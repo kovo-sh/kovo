@@ -1,7 +1,7 @@
 /**
  * The real job-done hook on a hermetic kernel branch, with every child scripted: the reviewer / repair session
- * (`scripts/dispatch-worker.mjs`), the clean-twin fuzzer and one check of the kernel fast guard are the fixture repo's own
- * scripts. Each logs when it starts and ends, and may wait for another's line first, so an order is proven by
+ * (`scripts/dispatch-worker.mjs`), the clean-twin fuzzer, one check and one suite of the kernel fast guard and a commit
+ * guard of the pre-enqueue check are the fixture repo's own scripts. Each logs when it starts and ends, and may wait for another's line first, so an order is proven by
  * construction and never by a clock. The review chain, its child process, the guard child and the fuzz child are real.
  */
 import assert from 'node:assert/strict'
@@ -20,9 +20,12 @@ import { dirname, join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runJobDoneWithResume } from '../../scripts/lib/kovo-dispatch-job-done.mts'
+import type { FlakeRecheckVerdict } from '../../scripts/lib/kovo-dispatch-auto-merge.mts'
+import type { GuardRecheck } from '../../scripts/lib/kovo-dispatch-flake-rechecks.mts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const LEASES = pathToFileURL(join(REPO_ROOT, 'scripts/lib/pool-leases.mjs')).href
 const SUMMARY = pathToFileURL(join(REPO_ROOT, 'scripts/lib/dispatch-worker-summary.mts')).href
 export const BRANCH = 'agents/feat'
 const KERNEL_FILE = 'src/server/kernel/a.ts'
@@ -40,8 +43,14 @@ export interface Act {
   /** A file it writes, and the message it commits everything with. */
   readonly writes?: string
   readonly commits?: string
+  /** It takes a pool lease for the process that waits for its caller (the pre-enqueue check's own). */
+  readonly leases?: boolean
 }
-export type Plan = Readonly<Partial<Record<'guard' | 'fuzz' | 'session', readonly Act[]>>>
+/** `suite`: a suite of the fast guard, on main (absent: none). `check`: the first commit guard of a real check. */
+export type Plan = Readonly<
+  Partial<Record<'guard' | 'fuzz' | 'session' | 'suite' | 'check', readonly Act[]>>
+>
+export const SUITE = 'tests/kernel-parity-pin.test.ts'
 
 export const verdict = (v: 'pass' | 'reject') =>
   `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: v, bypassCaseId: CASE_ID, summary: 'audited', findings: [] })}`
@@ -61,6 +70,14 @@ export async function act(child) {
   const plan = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'plan.json'))}, 'utf8'))
   const a = (plan[child] ?? [])[n - 1] ?? {}
   if (a.writes) writeFileSync(a.writes, child + n + '\\n')
+  appendFileSync(${JSON.stringify(join(dir, 'pids'))}, process.pid + '\\n')
+  if (a.leases) {
+    const { transactPlacement } = await import(${JSON.stringify(LEASES)})
+    const pid = Number(spawnSync('ps', ['-o', 'ppid=', '-p', String(process.ppid)], { encoding: 'utf8' }).stdout)
+    const jobKind = 'pre-enqueue-check'
+    const lease = () => ({ jobKind, caller: 'rig', pid, ttlMs: 600_000, cores: 1, ramGb: 1, containers: 0 })
+    transactPlacement({ jobKind, lease, select: () => ({ action: 'place', node: 'w1' }) })
+  }
   say('start')
   while (!(a.after ?? []).every(l => lines().includes(l))) await new Promise(r => setTimeout(r, 20))
   if (a.sleepMs) await new Promise(r => setTimeout(r, a.sleepMs))
@@ -81,6 +98,7 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
   mkdirSync(join(ctl, 'results'), { recursive: true })
   const jobLog = join(ctl, 'job.log')
   const env = hermeticHostEnv(join(root, 'host'), {
+    KOVO_POOL_LEASES_PATH: join(ctl, 'leases.json'),
     KOVO_POOL_OFF: '1',
     KOVO_ALLOW_LOCAL_HEAVY: '1',
     JOB_NAME: 'feat',
@@ -118,6 +136,13 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
       `const a = await act('session')\nconst res = { action: 'claude', exitCode: 0 }\n` +
       `console.log(formatDispatchSummary({ res, mode: 'review', resultText: a.says ?? '' }))\nprocess.exitCode = a.exit ?? 0\n`,
   )
+  if (plan.check) write('scripts/check-contract-change.ts', scripted('check'))
+  if (plan.suite)
+    write(
+      SUITE,
+      `import assert from 'node:assert/strict'\nimport { test } from 'node:test'\n${act}` +
+        `test('pins hold', async () => assert.equal((await act('suite')).exit ?? 0, 0))\n`,
+    )
   git('init', '-q', '-b', 'main')
   git('add', '-A')
   git('commit', '-q', '-m', 'base')
@@ -136,9 +161,28 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
       ? readFileSync(join(ctl, 'events.log'), 'utf8').trim().split('\n')
       : []
 
-  /** job-done of the finished job; `pre` = the concurrent merged-tree check's failure (null: it passes). */
+  /** The scripted children that still run. */
+  const alive = () =>
+    readFileSync(join(ctl, 'pids'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter(
+        pid => existsSync(`/proc/${pid}/cmdline`) && readFileSync(`/proc/${pid}/cmdline`).length,
+      )
+  /**
+   * job-done of the finished job. The concurrent merged-tree check is scripted (`pre` runs in it, `preFails`: it fails on
+   * `failedFile`), or the real child with `real: 'all'`. The flake rechecks are scripted too, unless `real` is set.
+   */
   const jobDone = async (
-    o: { job?: object; preFails?: boolean; recheck?: string; pre?: () => Promise<void> } = {},
+    o: {
+      job?: object
+      preFails?: boolean
+      failedFile?: string
+      recheck?: FlakeRecheckVerdict['kind']
+      guardRecheck?: GuardRecheck
+      real?: 'rechecks' | 'all'
+      pre?: () => Promise<void>
+    } = {},
   ) => {
     const job = {
       stream: 'feat',
@@ -158,8 +202,21 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
     const ctx = { repoRoot: repo, resultsDir: join(ctl, 'results'), jobs: { feat: job } }
     writeFileSync(ctxFile, JSON.stringify(ctx))
     const stats = { elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'scoped' }
-    const failure = { detail: 'red', failedFiles: ['tests/a.test.ts'], firstError: 'red' }
+    const failure = {
+      detail: 'red',
+      failedFiles: [o.failedFile ?? 'tests/a.test.ts'],
+      firstError: 'red',
+    }
+    const recheck = () => ({ kind: o.recheck ?? 'still-failing', files: [] })
     const lines: string[] = []
+    const check = async () => {
+      const [startedAt, headStart] = [Date.now(), tip()]
+      await o.pre?.()
+      const pre = o.preFails
+        ? { ...stats, ok: false, reason: 'fast-test', ...failure }
+        : { ...stats, ok: true, tsc: 'ok' }
+      return { pre, headStart, headEnd: tip(), startedAt, finishedAt: Date.now() }
+    }
     const deps = {
       env,
       stderr: { write: (l: string) => void lines.push(l) },
@@ -167,19 +224,22 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
       enqueueAutofix: () => undefined,
       proofGtEnqueueGates: () => ({ kind: 'pass' }),
       preR305StaticGate: async () => null,
-      recheckPreEnqueueFlake: () => ({ kind: o.recheck ?? 'still-failing', files: [] }),
-      startPreEnqueue: async () => {
-        const [startedAt, headStart] = [Date.now(), tip()]
-        await o.pre?.()
-        const pre = o.preFails
-          ? { ...stats, ok: false, reason: 'fast-test', ...failure }
-          : { ...stats, ok: true, tsc: 'ok' }
-        return { pre, headStart, headEnd: tip(), startedAt, finishedAt: Date.now() }
-      },
+      ...(o.real
+        ? {}
+        : {
+            flakeRechecks: () => ({
+              now: recheck,
+              beside: async () => recheck(),
+              guard: async () => o.guardRecheck ?? { kind: 'open', why: 'scripted' },
+            }),
+          }),
+      ...(o.real === 'all'
+        ? {}
+        : { startPreEnqueue: () => ({ done: check(), cancel: async () => {} }) }),
     }
     assert.equal(await runJobDoneWithResume(['--ctx', ctxFile], deps), 0)
     const result = JSON.parse(readFileSync(join(ctl, 'results', 'feat.json'), 'utf8'))
     return { result, log: lines.join(''), events: events() }
   }
-  return { repo, env, git, tip, jobDone, write }
+  return { repo, env, git, tip, jobDone, write, baseSha, events, alive }
 }

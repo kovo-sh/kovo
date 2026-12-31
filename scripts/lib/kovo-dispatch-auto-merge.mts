@@ -176,6 +176,16 @@ export type FlakeRerunResult =
   | { readonly kind: 'failed'; readonly detail: string; readonly firstError?: string }
   | { readonly kind: 'no_capacity'; readonly detail: string }
 
+/** One finished isolated retry and the two heads it merged (`main` as read before it started). */
+export interface FlakeRerun {
+  readonly files: readonly string[]
+  readonly tip: string
+  readonly main: string
+  readonly result: FlakeRerunResult
+}
+type FlakeRecheckJob = { stream: string; branch: string | null; baseSha?: string | null }
+type FlakeRecheckHost = { repoRoot: string; git: Git; env: Env; say: (line: string) => void }
+
 const FLAKE_RECHECK_CAPACITY_TIMEOUT = 'flake_recheck_capacity_timeout'
 
 export interface FlakeRecheckDeps {
@@ -254,7 +264,7 @@ export interface FlakeRecheckOffload {
   readonly place: JobDoneHeavyPlacer
   readonly say: (line: string) => void
 }
-const defaultOffload = (say: (line: string) => void): FlakeRecheckOffload => ({
+export const defaultOffload = (say: (line: string) => void): FlakeRecheckOffload => ({
   place: jobDoneHeavyPlacer(),
   say,
 })
@@ -340,19 +350,21 @@ export function rerunIsolatedOnMergedTree(
   return run
 }
 
+const sameFiles = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every(f => b.includes(f))
+
 /**
- * The ONE flake retry of a failed pre-enqueue check (job-done `recheckPreEnqueueFlake` and the train's background
- * unverified re-check, merge-train-unverified-recheck.mts): the job's own commits since `baseSha` decide
- * eligibility, then a merged-tree isolated retry. Its final outcome is ledgered on the head the retry ran on in
- * `queueDir` (the train's verdict ledger): a recovered retry is a pass, a load flake an inconclusive deferral, a
- * spent capacity wait an infra fault on the `--status` ledger.
+ * The recheck itself, nothing ledgered: the job's own commits since `baseSha` decide eligibility, then a merged-tree
+ * isolated retry. `earlier`: a finished retry, whose answer stands for the same files while neither head moved.
+ * `rerun` is null when no retry finished or the branch moved under it.
  */
-export function retryPreEnqueueFlake(
-  job: { stream: string; branch: string | null; baseSha?: string | null },
+export function unledgeredFlakeRecheck(
+  job: FlakeRecheckJob,
   pre: PreEnqueueResult,
-  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void; queueDir: string },
-  offload: FlakeRecheckOffload = defaultOffload(deps.say),
-): FlakeRecheckVerdict {
+  deps: FlakeRecheckHost,
+  offload: FlakeRecheckOffload,
+  earlier: FlakeRerun | null,
+): { readonly verdict: FlakeRecheckVerdict; readonly rerun: FlakeRerun | null } {
   const { branch, baseSha } = job
   const touched = () => {
     if (!branch || !baseSha) return null
@@ -363,20 +375,39 @@ export function retryPreEnqueueFlake(
       throw err
     }
   }
-  const tipOf = (b: string) =>
-    deps.git(deps.repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}^{commit}`]).stdout
-  let retried: { readonly branch: string; readonly sha: string } | null = null
-  let firstError: string | undefined
+  const shaOf = (ref: string) =>
+    deps.git(deps.repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).stdout
+  let ran: FlakeRerun | null = null
   const rerun = (files: readonly string[]) => {
     if (!branch) throw new Error('no branch')
-    const sha = tipOf(branch)
-    const r = rerunIsolatedOnMergedTree({ ...deps, branch }, files, undefined, offload)
+    const [tip, main] = [shaOf(`refs/heads/${branch}`), shaOf(MAIN_REF)]
+    if (earlier && sameFiles(earlier.files, files) && earlier.tip === tip && earlier.main === main)
+      return (ran = earlier).result
+    const result = rerunIsolatedOnMergedTree({ ...deps, branch }, files, undefined, offload)
     // the head the retry ran on (or waited for), unmoved
-    retried = tipOf(branch) === sha ? { branch, sha } : null
-    if (r.kind === 'failed') firstError = r.firstError
-    return r
+    if (shaOf(`refs/heads/${branch}`) === tip) ran = { files, tip, main, result }
+    return result
   }
-  const first = preEnqueueFlakeRecheck(job.stream, pre, { touched, rerun, say: deps.say })
+  const verdict = preEnqueueFlakeRecheck(job.stream, pre, { touched, rerun, say: deps.say })
+  return { verdict, rerun: ran }
+}
+
+/**
+ * The ONE flake retry of a failed pre-enqueue check (job-done `recheckPreEnqueueFlake` and the train's background
+ * unverified re-check, merge-train-unverified-recheck.mts): `unledgeredFlakeRecheck`, whose
+ * final outcome is ledgered on the head the retry ran on in `queueDir` (the train's verdict ledger): a recovered retry is a pass, a load flake an inconclusive deferral, a
+ * spent capacity wait an infra fault on the `--status` ledger.
+ */
+export function retryPreEnqueueFlake(
+  job: FlakeRecheckJob,
+  pre: PreEnqueueResult,
+  deps: FlakeRecheckHost & { queueDir: string },
+  offload: FlakeRecheckOffload = defaultOffload(deps.say),
+  earlier: FlakeRerun | null = null,
+): FlakeRecheckVerdict {
+  const { verdict: first, rerun } = unledgeredFlakeRecheck(job, pre, deps, offload, earlier)
+  const retried = rerun && job.branch ? { branch: job.branch, sha: rerun.tip } : null
+  const firstError = rerun?.result.kind === 'failed' ? rerun.result.firstError : undefined
   // The head's final pre-enqueue outcome is a pass: the train's admission must not refuse it on the first-try FAIL.
   // Only the full check's own ledgered FAIL on exactly these files turns into a pass (a crashed full check whose
   // kernel-guard failure recovered leaves the head unchecked).
@@ -403,14 +434,15 @@ export function retryPreEnqueueFlake(
 
 const queueDir = (deps: { env: Env }) => resolveMergeTrainQueueDir(deps.env)
 
-/** job-done entry point (kovo-dispatch-results failPre): `retryPreEnqueueFlake` against the train's queue dir. */
+/** job-done entry point (kovo-dispatch-flake-rechecks.mts): `retryPreEnqueueFlake` against the train's queue dir. */
 export function recheckPreEnqueueFlake(
-  job: { stream: string; branch: string | null; baseSha?: string | null },
+  job: FlakeRecheckJob,
   pre: PreEnqueueResult,
-  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void },
-  offload: FlakeRecheckOffload = defaultOffload(deps.say),
+  deps: FlakeRecheckHost,
+  earlier: FlakeRerun | null,
 ): FlakeRecheckVerdict {
-  return retryPreEnqueueFlake(job, pre, { ...deps, queueDir: queueDir(deps) }, offload)
+  const at = { ...deps, queueDir: queueDir(deps) }
+  return retryPreEnqueueFlake(job, pre, at, defaultOffload(deps.say), earlier)
 }
 
 /**

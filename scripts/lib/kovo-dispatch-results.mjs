@@ -23,7 +23,7 @@ import { SNIPER_POLL_INTERVAL_MS, runSniperVerifyGate } from './kovo-dispatch-sn
 import {
   defaultGit,
   runKernelReviewOverlap,
-  startPreEnqueueChild,
+  startPreEnqueueCheck,
 } from './kovo-dispatch-kernel-overlap.mts'
 import { startKernelReview } from './kovo-dispatch-kernel-steps.mts'
 import { reviewMemoPreservedLine } from './kovo-dispatch-pre-r305-static-gate.mts'
@@ -44,7 +44,7 @@ import { preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { PROVE_FLIP_INFRA_FAULT, runProofGtEnqueueGates } from './proof-gt-enqueue-gates.mts'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
-import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
+import { flakeRechecks } from './kovo-dispatch-flake-rechecks.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
@@ -560,19 +560,14 @@ export async function runJobDone(argv, deps = {}) {
     }
     // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR. One
     // verdict per failed result: the R3-05 overlap's pre-review recheck and failPre never re-run the same files.
-    const recheckFn = deps.recheckPreEnqueueFlake ?? recheckPreEnqueueFlake
-    const flakeVerdicts = new WeakMap()
-    const recheckFlake = pre => {
-      if (!flakeVerdicts.has(pre)) flakeVerdicts.set(pre, recheckFn(job, pre, preDeps))
-      return flakeVerdicts.get(pre)
-    }
+    const rechecks = (deps.flakeRechecks ?? flakeRechecks)(job, preDeps)
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
       // Only a recovered recheck (a ledgered pass) or a load flake (a ledgered merge-gate deferral) enqueues; anything
       // else (incl. capacity-timeout) is a repairable merge-failed row: a same-head enqueue would be refused on the
       // ledgered FAIL and dropped.
-      const { kind } = recheckFlake(pre)
+      const { kind } = rechecks.now(pre)
       if (kind !== 'recovered' && kind !== 'load-flake') mergeFailedRow(pre)
     }
     const mergeFailedRow = pre =>
@@ -602,14 +597,14 @@ export async function runJobDone(argv, deps = {}) {
     else if (proofGt.kind !== 'pass')
       Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
     else if (formatFirst) {
-      const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
+      const startPre = deps.startPreEnqueue ?? startPreEnqueueCheck
       const reviewDeps = { ...gateDeps, git, reviewFailureDetail: KERNEL_REVIEW_FAILED }
       const both = await runKernelReviewOverlap(job, {
         startReview: () => (deps.startKernelReview ?? startKernelReview)(job, reviewDeps),
         startPreEnqueue: lineSay => startPre(job, { ...preDeps, say: lineSay }),
         preReviewGuard: deps.preReviewGuard,
         preR305StaticGate: deps.preR305StaticGate,
-        recheckFlake,
+        rechecks,
         reviewFailureDetail: KERNEL_REVIEW_FAILED,
         git,
         repoRoot: ctx.repoRoot,
