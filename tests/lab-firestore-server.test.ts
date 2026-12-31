@@ -436,6 +436,16 @@ test('names and values arrive as they were sent, also those a JavaScript object 
   assert.equal(JSON.stringify(write.update.fields), fields)
   assert.deepEqual(write.updateMask, { fieldPaths: ['n'] })
   assert.equal((await post(':batchGet', { documents: [null] })).status, 400)
+
+  // A server library that was told to prefer plain calls sends words as numbers.
+  const numbered = (direction: number) => ({
+    structuredQuery: { ...QUERY, orderBy: [{ field: { fieldPath: 'a' }, direction }] },
+  })
+  const asked = ':runQuery?$alt=json%3Benum-encoding=int'
+  emulator.answerNext(200, [])
+  assert.equal((await post(asked, numbered(2))).status, 200)
+  assert.equal(emulator.received().at(-1)?.body.structuredQuery.orderBy[0].direction, 'DESCENDING')
+  assert.equal((await post(asked, numbered(3))).status, 400)
 })
 
 test("the emulator's refusals come in the real service's words, and one nobody knows is a plain 500", async t => {
@@ -448,7 +458,8 @@ test("the emulator's refusals come in the real service's words, and one nobody k
   const commit = async (status: number, code: string, message: string) => {
     emulator.refuseNext(status, code, message)
     const writes = [a, b, seven].map(name => ({ delete: name }))
-    const { status: got, body, text } = await post(':commit', { writes }, user)
+    // In a transaction: a change of its own waits while the emulator says ABORTED.
+    const { status: got, body, text } = await post(':commit', { writes, transaction: 'AAE=' })
     assert.equal(got, body.error.code)
     return { said: `${got} ${body.error.status} ${body.error.message}`, text }
   }

@@ -64,7 +64,7 @@ export interface SurfaceCoverage {
  * several inputs: a verdict there speaks for the one it probed.
  */
 export interface SurfaceWorkCounts {
-  /** Writes answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
+  /** Writes answered `2xx`, or only by a `302` / `303` that is no sign-in bounce, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
   readonly untriedWritesCount: number
   /** State-changing operations something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingCount: number
@@ -123,7 +123,7 @@ export interface RouteLedgerTally {
   readonly wireSent: number
   /** Distinct operations something named and no request reached. */
   readonly unsent: number
-  /** Distinct operations the wire answered `2xx` / `3xx`. */
+  /** Distinct operations the wire served (`isServedAnswer`) or answered `3xx`. */
   readonly live: number
   /** Answered sends per effective HTTP method (every send counted, not distinct operations; unsent methods absent). */
   readonly verbsSent: Readonly<Record<string, number>>

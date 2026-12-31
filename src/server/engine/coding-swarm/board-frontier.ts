@@ -43,7 +43,7 @@ import {
   unplacedGraphqlNameOf,
   type UnplacedGraphqlRow,
 } from './unplaced-graphql-frontier.ts'
-import type { OpenOperationRow, ProberOwnerPair } from './unproved-operations.ts'
+import { is2xx, type OpenOperationRow, type ProberOwnerPair } from './unproved-operations.ts'
 
 /** One exchange as the ledger sighted it: the operation it reached and the persona that sent it. */
 interface SightedOperation extends FrontierOperation {
@@ -246,17 +246,25 @@ const isWriteOn = ({ route }: Pick<FrontierOperation, 'route'>): boolean =>
 const placeOf = ({ origin, route }: Pick<FrontierOperation, 'origin' | 'route'>): string =>
   `${origin} ${operationPartsOf(route).template}`
 
-const answeredOf = (answers: OpenOperationRow['answeringPersonas']): string =>
-  Object.entries(answers)
-    .map(([persona, statuses]) => `${persona}:${statuses.join('/')}`)
+/** Whether `status` is a GraphQL `2xx` that served `persona` nothing. */
+const isGraphqlRefusal = (row: OpenOperationRow, persona: string, status: number): boolean =>
+  is2xx(status) && row.graphqlRefusedPersonas?.includes(persona) === true
+
+/** `ada:200/403,bob:200(graphql_errors)`: the statuses each of `personas` drew. */
+const answeredOf = (row: OpenOperationRow, personas: readonly string[]): string =>
+  personas
+    .map(persona => {
+      const drawn = (row.answeringPersonas[persona] ?? []).map(
+        status => `${status}${isGraphqlRefusal(row, persona, status) ? '(graphql_errors)' : ''}`,
+      )
+      return `${persona}:${drawn.join('/')}`
+    })
     .join(',') || 'none'
 
-/** The answers of each persona that drew only `4xx` / `5xx` there. */
-const refusalsOf = (
-  answers: OpenOperationRow['answeringPersonas'],
-): OpenOperationRow['answeringPersonas'] =>
-  Object.fromEntries(
-    Object.entries(answers).filter(([, statuses]) => statuses.every(status => status >= 400)),
+/** Each persona that drew only `4xx` / `5xx` there, or GraphQL errors in a `2xx`. */
+const refusedPersonasOf = (row: OpenOperationRow): string[] =>
+  Object.entries(row.answeringPersonas).flatMap(([persona, statuses]) =>
+    statuses.every(s => s >= 400 || isGraphqlRefusal(row, persona, s)) ? [persona] : [],
   )
 
 const pairsOf = (pairs: OpenOperationRow['proberOwnerPairs']): string =>
@@ -306,13 +314,13 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
       const { answeringPersonas, personaCoverage, redirectLocations } = item.row
       const { proveAttempts, proberOwnerPairs, servedOwners, outstandingProofFamilies } = item.row
       const { exploredOnlyParams } = item.row
-      const refusals = refusalsOf(answeringPersonas)
+      const refused = refusedPersonasOf(item.row)
       const facts = [
-        `answered=${answeredOf(answeringPersonas)}`,
+        `answered=${answeredOf(item.row, Object.keys(answeringPersonas))}`,
         // Whom it refused, and who has not been tried: one persona's refusal is no answer for another.
-        ...(Object.keys(refusals).length > 0
+        ...(refused.length > 0
           ? [
-              `refusedPersonas=${answeredOf(refusals)}`,
+              `refusedPersonas=${answeredOf(item.row, refused)}`,
               `untestedPersonas=${item.untestedPersonas.join(',') || 'none'}`,
             ]
           : []),

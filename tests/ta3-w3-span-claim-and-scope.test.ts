@@ -151,10 +151,14 @@ describe('2. the overturning rules stand', () => {
         'that accept the datum as live authentication or authorization authority establish the check) yet no cited ' +
         'restriction line accepts it as such',
       'or that an active grant on the path both authorizes managing that target in scope and holds or dominates the ' +
-        'target principal or granted tier;',
+        'target principal and any granted tier;',
       'when restrictionBasis is self_privilege_elevation (no guarded sibling is needed: cited restriction lines enforcing ' +
         'the written role or privilege binding as higher authorization authority establish the check) yet the PROBE is a ' +
-        "read, no cited restriction line enforces that binding above the actor's current tier,",
+        "read, no cited restriction line enforces that binding above the actor's current tier, or the CITED SPANS or PROBE show " +
+        'only own-account credential maintenance,',
+      'Leave to call the operation is no such concession when violationCase rests on a field, state, or higher privilege ' +
+        'tier that a cited restriction line withholds from or enforces above this actor; leave to set that field, state, ' +
+        'or tier is.',
       'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes ' +
         'the check',
       'Only its factual concession that a real guard, filter, configuration, deliberate open override, or active runtime ' +

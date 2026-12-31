@@ -58,7 +58,7 @@ function targetLogsHintOf(out: ExploreScriptOutcome): readonly string[] {
 }
 
 const priorSightingOf = (s: ExplorePriorSighting): string =>
-  `${s.persona} ${s.status} ${s.workerId}:${s.roundId}${s.universe === 'fork' ? ' fork' : ''}`
+  `${s.persona} ${s.status}${s.graphqlRefused ? '(graphql_errors)' : ''} ${s.workerId}:${s.roundId}${s.universe === 'fork' ? ' fork' : ''}`
 
 /** `prior: GET /api/b (member 403 w1:r1, owner 200 root:prove-r1)`: one line per operation drawn before this round. */
 const renderPrior = (rows: readonly ExplorePriorRow[]): readonly string[] =>

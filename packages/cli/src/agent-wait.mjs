@@ -3,7 +3,6 @@
 // terminal) reads there whether the agent goes on by itself. A wait that was killed leaves its file, which then names no live process.
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { lockHolder, lockRecord } from './setup-lock.mjs'
@@ -48,11 +47,8 @@ function readWait(file) {
   }
 }
 
-/** Whether the very process that wrote `file` still waits. A pid from before this start of the computer names another one. */
-const stillWaits = file => {
-  const owner = lockHolder(file, process.pid, 'held')
-  return owner !== null && Date.parse(owner.startedAt) >= Date.now() - uptime() * 1000
-}
+/** Whether the very process that wrote `file` still waits. */
+const stillWaits = file => lockHolder(file, process.pid, 'held') !== null
 
 /**
  * This process waits from now on. The files of waits that are over go.

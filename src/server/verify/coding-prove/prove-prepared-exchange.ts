@@ -7,6 +7,7 @@ import type {
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { HopRide } from './prove-auth-jar-account.ts'
 import type { HopJarBearer } from './prove-auth-jar-bearer.ts'
 import type { HopDial } from './prove-fork-universe.ts'
 import type { HopSecretDraw, HopWireForm } from './prove-hop-vault-secrets.ts'
@@ -19,6 +20,8 @@ import type { ProveWireBody } from './prove-http-body.ts'
 /** One `kovo.http` request resolved for the wire (handles substituted, scope pinned) but not yet sent. */
 export interface PreparedExchange {
   readonly persona: string
+  /** `jar`: sent as `anonymous` on the jar's session, and recorded as whom its wire credentials prove. */
+  readonly ride: HopRide
   readonly rawReq: ProveHttpRequest
   readonly followRedirects: boolean
   readonly signal: AbortSignal

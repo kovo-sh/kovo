@@ -107,6 +107,8 @@ const profile = (id: string, endpoint: string, priority = 100): ResolvedModelPro
   inputCostPerMtok: 0,
   cachedInputCostPerMtok: 0,
   outputCostPerMtok: 0,
+  retention: 'none',
+  region: 'any',
   healthState: 'closed',
   cooldownUntil: null,
   lastError: null,

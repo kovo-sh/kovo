@@ -18,6 +18,7 @@ import {
   isRemoteSession, keyPromptCommand, LINK_ENDED, prepareOpenRouter, remoteKeySteps, saveOpenRouter, SIGN_IN_TIMEOUT_MS,
 } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { forgetKeyLine } from './key-line.mjs'
 import { loadOffAnswer, resolveConnection } from './rpc.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { SIGN_IN_STAGES } from './setup-state.mjs'
@@ -143,7 +144,7 @@ export function recordListenerFailure(home, nowMs) {
 /** Real OS process port; tests inject a fake `{ kill, isAlive }`. */
 export const osProcessPort = { kill: (pid, sig) => process.kill(pid, sig), isAlive: isPidAlive }
 
-/** Stop a running listener and forget its progress. */
+/** Stop a running listener and forget its progress, and a line for a typed key: another key or link takes its place, or none is wanted. */
 export function stopSignInListener(home, port = osProcessPort) {
   const state = readSignInState(home)
   // Only an unexpired listener: after its lifetime the pid may belong to an unrelated process.
@@ -156,6 +157,7 @@ export function stopSignInListener(home, port = osProcessPort) {
   }
   rmSync(statePath(home), { force: true })
   rmSync(pidPath(home), { force: true })
+  forgetKeyLine(home)
 }
 
 /** The key as {@link pendingKeyFile} holds it: on Windows encrypted with DPAPI for the current user. */

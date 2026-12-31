@@ -26,6 +26,11 @@ const where = (projectId, { host, port }) => [FOLDER, projectId, host, String(po
 export const savingEntrypoint = (projectId, address, command) =>
   ['bash', '-c', literal(PROGRAM), 'save.sh', 'start', ...where(projectId, address), ...command]
 export const SAVES_MOUNT = Object.freeze({ type: 'volume', source: FIRESTORE_DATA_VOLUME, target: FOLDER })
+/**
+ * Whether this emulator's service saves its data. That of a lab an older Kovo started does not, and a restart runs it as it was.
+ * @param {{ volumes: { source: string }[] }} service as the lab's override has it
+ */
+export const savesItsData = service => service.volumes.some(({ source }) => source === FIRESTORE_DATA_VOLUME)
 
 /** @param {LabEngine} engine @param {string} container @param {string[]} args */
 const inContainer = (engine, container, args) =>

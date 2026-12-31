@@ -8,10 +8,12 @@ import {
   failedTurnLine,
   failedTurnsText,
   lineText,
+  markTitle,
   SOME_STEPS_FAILED,
   SOME_TURNS_FAILED,
   type FailedTurnLine,
 } from './failed-turn-reasons.ts'
+import type { FailedTurnMarks } from './failed-turn-marks.ts'
 import { postLoopRows, reviewTitleOf } from './post-loop-rows.ts'
 
 type Phase = RunTimeline['phases'][number]
@@ -100,6 +102,8 @@ export interface TimelineRow {
   readonly failedTurn?: FailedTurnLine
   /** Set on an agent with failed turns alone: its status opens and closes their list. */
   readonly failedTurnCount?: number
+  /** Set on an agent whose bar shows its failed turns, and on each line of their list, which shows its own turn alone. */
+  readonly marks?: FailedTurnMarks
   readonly action:
     | { readonly kind: 'toggle'; readonly expanded: boolean }
     | { readonly kind: 'open_step'; readonly stepId: string }
@@ -403,13 +407,21 @@ const spanTime = (state: LoopPhase['state']): RowTime =>
     ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
     : { kind: 'none' }
 
+const marksOf = ({ failedTurns, state }: LoopAgent): FailedTurnMarks => ({
+  turns: failedTurns.map(turn => ({
+    ...{ startedAt: turn.startedAt, title: markTitle(turn.name, failedTurnLine(turn)) },
+  })),
+  within: spanTime(state),
+})
+
 /** One line per failed turn of an agent; each opens the chat at its turn. */
-const failedTurnRows = ({ id, failedTurns }: LoopAgent): TimelineRow[] =>
-  failedTurns.map(turn => {
+const failedTurnRows = ({ id, failedTurns }: LoopAgent, marks: FailedTurnMarks): TimelineRow[] =>
+  failedTurns.map((turn, index) => {
     const line = failedTurnLine(turn)
     return {
       ...{ id: `${id}.turn-${turn.position}`, level: 3, parentId: id, name: turn.name },
       ...{ status: SOME_STEPS_FAILED, result: lineText(line), failedTurn: line },
+      marks: { ...marks, turns: marks.turns.slice(index, index + 1) },
       time: {
         ...{ kind: 'recorded', startedAt: turn.startedAt },
         end: { kind: 'unknown', lastSeenAt: turn.startedAt },
@@ -442,9 +454,14 @@ function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
     }
     if (!agent.failedTurns.length) return [{ ...row, action: chat }]
     const expanded = open.has(id)
+    const marks = marksOf(agent)
     return [
-      { ...row, failedTurnCount: agent.failedTurns.length, action: { ...chat, expanded } },
-      ...(expanded ? failedTurnRows(agent) : []),
+      {
+        ...{ ...row, failedTurnCount: agent.failedTurns.length, action: { ...chat, expanded } },
+        // The bar of an agent that itself failed is red from end to end.
+        ...(row.status.tone === 'failed' ? {} : { marks }),
+      },
+      ...(expanded ? failedTurnRows(agent, marks) : []),
     ]
   })
   const endRows = ends.flatMap((end): TimelineRow[] => [
