@@ -30,7 +30,7 @@ import type { SourceEvidenceDisposition } from '../../storage/schema-source-evid
 import { isStandingAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
 import { isStandingSourceEvidence } from '../../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import type { Store } from '../../store.ts'
+import type { Store, StorePart } from '../../store.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import { loadExportRedactionPolicy } from '../export/export-redaction-policy.ts'
 import {
@@ -151,7 +151,7 @@ export interface VerificationLeadsRpcResponse {
 
 /** Open, still-standing reviewed rows per advisory tier: the one count the run detail (rail, Overview, headline) and the RPC share. */
 export function countReviewedLeads(
-  db: Pick<Store, 'listPolicyCorroboratedAssessmentsForRun' | 'listSourceEvidencedFindingsForRun'>,
+  db: StorePart<'listPolicyCorroboratedAssessmentsForRun' | 'listSourceEvidencedFindingsForRun'>,
   runId: string,
 ): { judged: number; sourceEvidenced: number } {
   return {

@@ -11,17 +11,17 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import type { PersonaReauth } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import {
   carrierRotationCandidates,
   personaCredentialCarrier,
 } from '../src/server/boundary/transport/persona-credential-carrier.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.escrow-principal.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -58,13 +58,8 @@ const jsonResponse = (body: unknown) => ({
 function harness(p: ResolvedPersona, reauth: PersonaReauth) {
   const runId = `run-escrow-principal-${randomUUID()}`
   const valid = new Set([p.secret])
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const wire: Array<{ method: string; path: string; token: string }> = []
-  const storage: SecondOrderStore = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail: detail ?? {} }),
-  }
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const grant: Grant = {
     origin: ORIGIN,
     tier: 3,
@@ -128,7 +123,7 @@ function harness(p: ResolvedPersona, reauth: PersonaReauth) {
     const probes = wire.slice(mark).filter(w => w.path === '/api/me' && w.token !== '')
     return { res, probes }
   }
-  const kinds = () => events.map(e => e.kind)
+  const kinds = () => events().map(e => e.kind)
   return { valid, escrowThenDie, kinds, dispose: () => (unbind(), broker.disposeRun(runId)) }
 }
 

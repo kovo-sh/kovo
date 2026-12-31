@@ -25,6 +25,7 @@ import { decodeMultipartEnvelope } from '../src/server/protocol/multipart-envelo
 import { REQUEST_BODY_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const TOKEN = 'tok-5b1e9c7d3f20a846'
 const FIELD = 'csrf'
@@ -37,7 +38,7 @@ interface Received {
 }
 
 /** A broker whose session jar already holds the page's token, and the bytes the origin receives from it. */
-async function loopback(t: TestContext, onEvent: (kind: string) => void = () => undefined) {
+async function loopback(t: TestContext) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const received: Received[] = []
@@ -57,17 +58,12 @@ async function loopback(t: TestContext, onEvent: (kind: string) => void = () => 
       res.writeHead(200, { 'content-type': JSON_TYPE }).end('{"ok":true}')
     })
   })
-  const events: string[] = []
+  const { store, events, refuseEvents } = realRunStore(fn => t.after(fn))
   const grant: Grant = {
     ...{ origin, tier: 3, allowLocalLab: true, maxRpsPerOrigin: 1_000 },
     ...{ canRead: (o: string) => o === origin, audit: () => undefined, personas: new Map() },
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    storage: {
-      event: (_run: string | null, kind: string) => {
-        events.push(kind)
-        onEvent(kind)
-      },
-    } as unknown as NonNullable<Grant['storage']>,
+    storage: store,
   }
   const broker = new RequestBroker({ rejectUnauthorized: false, transportConfig: { http2: false } })
   t.after(() => broker.closeTransport())
@@ -88,7 +84,7 @@ async function loopback(t: TestContext, onEvent: (kind: string) => void = () => 
     const res = await execute({ method: 'POST', csrfBind, headers, ...req })
     return { ...received.at(-1)!, res }
   }
-  return { page, send, events, received }
+  return { page, send, events, refuseEvents, received }
 }
 
 const b64 = (body: string | Buffer): string => Buffer.from(body).toString('base64')
@@ -112,7 +108,7 @@ describe('byte-splice CSRF binding over a real loopback', () => {
       assert.deepEqual(bodyFields(asBytes), bodyFields(asText))
     }
     assert.equal((await send({}, FORM)).body.toString(), `${FIELD}=${TOKEN}`, 'an empty form')
-    assert.ok(events.includes('broker.csrf.body_spliced'))
+    assert.ok(events('broker.csrf.body_spliced').length > 0)
 
     assert.ok(echoed, 'the page shows the script a custody placeholder, not the token')
     const own = `t=a%20b&${FIELD}=${encodeURIComponent(echoed)}&z=%7e`
@@ -121,12 +117,12 @@ describe('byte-splice CSRF binding over a real loopback', () => {
   })
 
   test('a run log that refuses the splice event never fails the write', async t => {
-    const { send, events } = await loopback(t, kind => {
-      if (kind === 'broker.csrf.body_spliced') throw new Error('FOREIGN KEY constraint failed')
-    })
+    const { send, events, refuseEvents } = await loopback(t)
+    const refused = refuseEvents('broker.csrf.body_spliced')
     const got = await send({ body: 'title=a%20b' }, FORM)
     assert.equal(got.body.toString(), `title=a%20b&${FIELD}=${TOKEN}`)
-    assert.ok(events.includes('broker.csrf.body_spliced'))
+    assert.equal(refused(), 1)
+    assert.deepEqual(events('broker.csrf.body_spliced'), [])
   })
 
   test('JSON keeps 64-bit integers, whitespace, repeated and non-ASCII keys', async t => {
@@ -158,7 +154,7 @@ describe('byte-splice CSRF binding over a real loopback', () => {
       assert.deepEqual(got.body, Buffer.from(sent))
       assert.deepEqual(bodyFields(got) ?? [], [])
     }
-    assert.ok(!events.includes('broker.csrf.body_spliced'))
+    assert.deepEqual(events('broker.csrf.body_spliced'), [])
   })
 })
 

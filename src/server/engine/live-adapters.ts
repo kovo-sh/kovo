@@ -32,7 +32,7 @@ import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, Store, StorePart } from '../store.ts'
 import { MAIN_PART_STOPPED_AT_BUDGET_EVENT } from '../core/ports/llm-spend.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
@@ -162,7 +162,7 @@ interface SeamRunFailure {
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
 export function assertV9ModelConfigured(
-  storage: Pick<Store, 'event'>,
+  storage: StorePart<'event'>,
   run: Pick<Run, 'id'>,
   profiles: readonly ResolvedModelProfile[],
 ): void {
@@ -644,7 +644,7 @@ function bindLiveTurnDriver(
  * write failed is inserted instead.
  */
 export function bindSwarmLeadPersistence(
-  storage: Pick<Store, 'postBoardMessage' | 'routeBoardLead'>,
+  storage: StorePart<'postBoardMessage' | 'routeBoardLead'>,
   run: Run,
   secrets: readonly NamedSecret[],
 ): (lead: RuntimeSourceLead) => void {

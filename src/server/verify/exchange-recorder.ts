@@ -23,7 +23,7 @@ import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts
 import { redact, type NamedSecret } from '../redact.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { CapturedResponseExtent } from '../core/http/sealed-stored-body.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, Store, StorePart } from '../store.ts'
 
 /** A wire exchange as the broker returned it, or a host replay-transcript row projected onto the same fields. */
 export type WireExchange = Pick<
@@ -101,7 +101,7 @@ function keptResponseOf(ex: WireExchange, secrets: readonly NamedSecret[]): Kept
 
 /** Persist one wire exchange under the canonical row shape and return its host exchange id. */
 export function recordWireExchange(
-  storage: Pick<Store, 'recordExchange'>,
+  storage: StorePart<'recordExchange'>,
   input: RecordWireExchangeInput,
 ): { readonly id: string } {
   const ex = input.exchange

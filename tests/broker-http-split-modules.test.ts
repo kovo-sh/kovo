@@ -4,7 +4,7 @@
  * `v4-boundaries.test.ts` (cache busters) and `binary-upload-and-sql-ladder.test.ts` (binary bodies).
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 
 import { admitCacheBuster } from '../src/server/boundary/transport/broker-cache-buster.ts'
 import type { BrokerLocalDenialCode } from '../src/server/boundary/transport/broker-denial-codes.ts'
@@ -13,13 +13,13 @@ import {
   emitBinaryBodyEvent,
   emitRestoreDegradationEvent,
 } from '../src/server/boundary/transport/broker-http-events.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
-type Recorded = readonly [runId: unknown, kind: string, message: string, detail: unknown]
-
-function recorder(runKey: string): { events: Recorded[]; scopeOf: () => BrokerEventScope } {
-  const events: Recorded[] = []
-  const event = (...args: Recorded) => void events.push(args)
-  return { events, scopeOf: () => ({ runKey, store: { event } as never }) }
+/** A scope over a real store that knows `run-a`; `rows` are the stored events in the emitters' argument order. */
+function recorder(runKey: string) {
+  const { store, events } = realRunStore(after, { runs: ['run-a'] })
+  const rows = () => events().map(e => [e.runId, e.kind, e.message, e.detail])
+  return { store, rows, scopeOf: (): BrokerEventScope => ({ runKey, store }) }
 }
 
 const bytesBody = (partCount: number) =>
@@ -37,13 +37,13 @@ const throwingScope = (): never => {
 
 describe('broker HTTP events', () => {
   it('records a binary body by shape and size, never its bytes', () => {
-    const { events, scopeOf } = recorder('run-a')
+    const { rows, scopeOf } = recorder('run-a')
     emitBinaryBodyEvent('POST', bytesBody(0), scopeOf)
     emitBinaryBodyEvent('PUT', bytesBody(2), scopeOf)
     const shared = { runId: 'run-a', contentType: 'application/octet-stream', binaryBytes: 3 }
     const message = 'Binary multipart body staged for the brokered wire (raw bytes preserved).'
     const kind = 'verify.transport.binary_multipart_sent'
-    assert.deepEqual(events, [
+    assert.deepEqual(rows(), [
       [
         'run-a',
         kind,
@@ -71,9 +71,9 @@ describe('broker HTTP events', () => {
   })
 
   it('records a restore degradation, with no run id for the default scope', () => {
-    const { events, scopeOf } = recorder('default')
+    const { rows, scopeOf } = recorder('default')
     emitRestoreDegradationEvent({ message: 'restore denied', detail: { status: 403 } }, scopeOf)
-    assert.deepEqual(events, [
+    assert.deepEqual(rows(), [
       [
         null,
         'floor_recipe.restore_degraded',
@@ -84,10 +84,10 @@ describe('broker HTTP events', () => {
   })
 
   it('never throws when the scope or the store fails', () => {
-    const failingStore = (): BrokerEventScope => ({
-      runKey: 'run-a',
-      store: { event: throwingScope } as never,
-    })
+    // The database refuses an event of a run it does not hold.
+    const { scopeOf: failingStore } = recorder('run-unstored')
+    const { store } = failingStore()
+    assert.throws(() => store?.event('run-unstored', 'probe', ''))
     for (const scopeOf of [throwingScope, failingStore]) {
       assert.doesNotThrow(() => emitBinaryBodyEvent('POST', bytesBody(1), scopeOf))
       assert.doesNotThrow(() => emitRestoreDegradationEvent({ message: 'm', detail: {} }, scopeOf))

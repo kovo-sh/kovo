@@ -16,9 +16,10 @@ import {
   type StreamHorizon,
 } from '../src/server/core/http/stream-horizon.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import type { Store } from '../src/server/store.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const SSE = STREAM_CAPTURE_BUDGETS.sse
 const PERSONA_TOKEN = 'sse-persona-bearer-token-4c19e7d2'
@@ -39,9 +40,7 @@ async function sseOrigin(t: TestContext, handler: (res: ServerResponse) => void)
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 }
 
-type SeenEvent = { kind: string; detail: Record<string, unknown> | undefined }
-
-function grantFor(origin: string, seen: SeenEvent[] | null): Grant {
+function grantFor(origin: string, storage: Store | null): Grant {
   const persona: ResolvedPersona = {
     id: 'persona-sse',
     handle: HANDLE,
@@ -52,16 +51,6 @@ function grantFor(origin: string, seen: SeenEvent[] | null): Grant {
     secret: PERSONA_TOKEN,
     canaryMarkers: [],
   }
-  const storage = seen
-    ? ({
-        event: (
-          _runId: string | null,
-          kind: string,
-          _msg: string,
-          detail?: Record<string, unknown>,
-        ) => seen.push({ kind, detail }),
-      } as unknown as SecondOrderStore)
-    : undefined
   return {
     origin,
     tier: 3,
@@ -75,7 +64,7 @@ function grantFor(origin: string, seen: SeenEvent[] | null): Grant {
   }
 }
 
-async function fetchStream(origin: string, seen: SeenEvent[] | null) {
+async function fetchStream(origin: string, storage: Store | null) {
   return withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({
       resolve: async () => [{ address: '127.0.0.1', family: 4 }],
@@ -91,7 +80,7 @@ async function fetchStream(origin: string, seen: SeenEvent[] | null) {
           pathAndQuery: '/stream',
           persona: HANDLE,
         },
-        grantFor(origin, seen),
+        grantFor(origin, storage),
         AbortSignal.timeout(SSE.durationWindowMs + 5_000),
       )
     } finally {
@@ -109,8 +98,8 @@ test('idle_window cut: dispatched events are complete units, forwarded redacted;
   const origin = await sseOrigin(t, res => {
     res.write(`id: 1\ndata: hello\n\n: keep-alive\n\nevent: leak\ndata: token=${PERSONA_TOKEN}\n\n`)
   })
-  const seen: SeenEvent[] = []
-  const res = await fetchStream(origin, seen)
+  const { store, events } = realRunStore(fn => t.after(fn))
+  const res = await fetchStream(origin, store)
   const capture = res.sseCapture
   assert.ok(capture, 'sseCapture forwarded on the broker exchange result')
   assert.equal(capture.horizon.kind, 'idle_window')
@@ -139,7 +128,7 @@ test('idle_window cut: dispatched events are complete units, forwarded redacted;
     false,
     'H1 idle-window absence is declined',
   )
-  const telemetry = seen.filter(e => e.kind === 'broker.response.sse_capture')
+  const telemetry = events('broker.response.sse_capture')
   assert.equal(telemetry.length, 1)
   assert.equal(telemetry[0]!.detail?.['horizon'], 'idle_window')
   assert.equal(telemetry[0]!.detail?.['absenceAttested'], false)
@@ -170,8 +159,8 @@ test('complete_eof with no trailing fragment is the only horizon that attests ab
     res.write('data: a\n\n')
     res.end('event: b\ndata: b\n\n')
   })
-  const seen: SeenEvent[] = []
-  const res = await fetchStream(origin, seen)
+  const { store, events } = realRunStore(fn => t.after(fn))
+  const res = await fetchStream(origin, store)
   const capture = res.sseCapture
   assert.ok(capture)
   assert.equal(capture.horizon.kind, 'complete_eof')
@@ -182,7 +171,7 @@ test('complete_eof with no trailing fragment is the only horizon that attests ab
   )
   assertTicksIncrease(capture.events, capture.horizon)
   assert.equal(streamHorizonAttestsAbsence(capture.horizon), true)
-  const telemetry = seen.find(e => e.kind === 'broker.response.sse_capture')
+  const [telemetry] = events('broker.response.sse_capture')
   assert.equal(telemetry?.detail?.['absenceAttested'], true)
   assert.equal(telemetry?.detail?.['linksTruncated'], false)
 })

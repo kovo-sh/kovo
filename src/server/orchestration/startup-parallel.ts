@@ -21,7 +21,7 @@ import { registerRunDisposer } from '../run-disposers.ts'
 import { resolveRunWorkerConcurrency } from '../run-safety-budgets.ts'
 import { syncLinkedReposAtScanStart } from '../remediation/scan-start-repo-sync.ts'
 import type { ScanStartRepoSyncOutcome } from '../remediation/scan-start-repo-sync.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, StorePart } from '../store.ts'
 import { parseEnvPhaseBConcurrencyOverride } from './assignments/exec-dispatch.ts'
 
 export {
@@ -82,7 +82,7 @@ export interface ScaleRunWorkerConcurrencyInput {
  * resolved. Small 1–3 host runs resolve to the historical default and are never rewritten.
  */
 export function scaleRunWorkerConcurrency(
-  storage: Pick<Store, 'updateRun' | 'event'>,
+  storage: StorePart<'updateRun' | 'event'>,
   run: Run,
   input: ScaleRunWorkerConcurrencyInput,
 ): Run {

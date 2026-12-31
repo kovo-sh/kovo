@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
@@ -16,9 +16,9 @@ import {
   BrokerDenied,
   type BrokerHttpRequest,
 } from '../src/server/boundary/transport/broker-types.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import type { PersonaReauth } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.carrier-isolation.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -48,12 +48,7 @@ function harness(opts: { remint: boolean }) {
   const valid = new Set(['sessionid=alice-s1', 'sessionid=bob-s1'])
   const counts = { mints: 0, refreshes: 0 }
   const wire: Array<{ method: string; path: string; cookie: string; key: string }> = []
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage: SecondOrderStore = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail: detail ?? {} }),
-  }
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const alice = cookiePersona('alice')
   const grant: Grant = {
     origin: ORIGIN,
@@ -129,7 +124,7 @@ function harness(opts: { remint: boolean }) {
       grant,
       AbortSignal.timeout(4_000),
     )
-  const kinds = () => events.map(e => e.kind)
+  const kinds = () => events().map(e => e.kind)
   return {
     alice,
     valid,
@@ -222,7 +217,7 @@ test('a real 401 on the unmodified vault session still confirms death, blames th
   assert.equal(h.counts.mints, 1)
   assert.equal(h.counts.refreshes, 0, 'a run-bound re-mint ADT replaces the broker-wide refresh')
   assert.ok(!h.kinds().includes('broker.persona_auth.caller_carrier_rejected'))
-  const quarantine = h.events.find(e => e.kind === 'broker.session_self_brick_quarantined')
+  const quarantine = h.events('broker.session_self_brick_quarantined')[0]
   assert.equal(quarantine?.detail.blamedPersona, 'bob')
   const before = h.wire.length
   await assert.rejects(

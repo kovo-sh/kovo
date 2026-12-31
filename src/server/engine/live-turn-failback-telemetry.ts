@@ -6,7 +6,7 @@
  * turns those transitions into run events and trace counters; it holds no routing state and never touches prompt
  * messages or the KV prefix.
  */
-import type { Run, Store } from '../store.ts'
+import type { Run, StorePart } from '../store.ts'
 import { assertNever } from './coding-swarm/seam-contracts.ts'
 import type {
   ProviderFailbackDemotedLead,
@@ -30,7 +30,7 @@ interface FailbackTurnRef {
 }
 
 export interface FailbackTelemetrySink {
-  readonly storage: Pick<Store, 'event'>
+  readonly storage: StorePart<'event'>
   readonly run: Pick<Run, 'id'>
   readonly bumpCounter: (key: string, detail: Readonly<Record<string, unknown>>) => void
 }
