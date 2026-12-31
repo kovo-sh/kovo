@@ -9,7 +9,6 @@ import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labForCwd } from '../packages/cli/src/project-resolve.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
 import { waitingResult } from '../packages/cli/src/openrouter-signin.mjs'
-// @ts-expect-error untyped zero-dependency CLI module
 import { nodeRuntimeLabel } from '../packages/cli/src/version.mjs'
 
 test('kovo scan finds the lab record lab boot wrote for the repo containing the cwd', () => {
