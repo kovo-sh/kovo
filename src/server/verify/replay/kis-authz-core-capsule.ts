@@ -22,13 +22,14 @@ import { capturedCustodyOf, type KisProberIdentity } from './kernel-input-custod
 import type {
   KernelInputSnapshotV1,
   KisCanary,
-  KisCaptureMeta,
   KisClaims,
   KisExchangeSnapshotV1,
   KisFact,
   KisKernelResult,
   KisPersona,
+  KisWriteCaptureMeta,
 } from './kernel-input-snapshot.ts'
+import { withJarTakeovers } from './kis-takeover-db-codecs.ts'
 import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
   kisCapturedArmIdentityOf,
@@ -136,7 +137,7 @@ const rawOf = (f: KisFact, seq: number): RawFactExchangeInput => ({
 // ---- capture ----
 
 /** The capture metadata, plus the exchanges the capsule records. */
-export interface KisAuthzCaptureMeta extends KisCaptureMeta {
+export interface KisAuthzCaptureMeta extends KisWriteCaptureMeta {
   /** The raw exchanges the round's view was sealed over. */
   readonly exchanges: readonly RawFactExchangeInput[]
   /**
@@ -258,7 +259,7 @@ function captureCore(
   }
   if (!authzCoreParses({ ...snapshot }))
     throw refused('the ledger is not exactly the recorded exchanges')
-  return snapshot
+  return withJarTakeovers(snapshot, meta)
 }
 
 /** The kernel's claim with its handles bare; the DB stage must judge the round's own view. */
