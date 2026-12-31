@@ -795,7 +795,10 @@ test('persona test: an accepted password is never said to be refused, and the la
   )
   assert.doesNotMatch(r.stdout, /refused these credentials|persona remove/)
   assert.match(env.remediation[0].message, /^Firebase accepted the password, so do not change/)
-  assert.match(env.remediation[1].message, /Firebase Emulator Suite/)
+  assert.match(
+    env.remediation[1].message,
+    /firestore\.googleapis\.com is the app's database: turn it on in the lab, as "Firestore" in `kovo guide firebase` says/,
+  )
   assert.ok(asked.some(args => args.includes('logs --since 2026-12-01T00:00:00.000Z gate-1')))
 
   // Without the gate's log the verdict stands, and says what is missing.
@@ -1016,4 +1019,46 @@ test('persona test names the calls of the Auth0 tenant that the lab does not hav
   answer = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' }
   const unread = await test()
   assert.match(unread.data.message, /could not read which calls .* \(Cannot connect to the Docker/)
+})
+
+test('persona test says which name a server of the app has to use for another one', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const slug = labProjectName(repo).replace('kovo-lab-', '')
+  const host = `orders.${slug}.localhost`
+  const record = (origin: string) =>
+    writeFileSync(
+      join(home, 'labs', `${labProjectName(repo)}.json`),
+      JSON.stringify({ projectId: PROJECT_ID, origin, hostPorts: [] }),
+    )
+  const failed = `Failed to connect to ${host} port 3000 after 0 ms: Couldn't connect to server\n`
+  let log = { code: 0, stdout: '', stderr: failed }
+  const asked: string[] = []
+  const runner = async (_cmd: string, args: string[]) => {
+    if (args.includes('logs')) {
+      asked.push(args.slice(args.indexOf('logs')).join(' '))
+      return args.at(-1) === 'c-web' ? log : { code: 0, stdout: '', stderr: '' }
+    }
+    const rows = 'c-web web Up 1 minute\nc-orders orders Up 1 minute\nc-ext kovo-ext Up 1 minute\n'
+    return { code: 0, stdout: args.includes('ps') ? rows : '', stderr: '' }
+  }
+  const said = async (): Promise<string> => {
+    const args = ['persona', 'test', 'alice', ...conn(home, fake.url)]
+    const env = JSON.parse((await cli(repo, args, { runner })).stdout)
+    assert.equal(env.status, 'ok')
+    return env.data.message
+  }
+  record(`http://web.${slug}.localhost:3000`)
+  assert.ok((await said()).includes(`write \`http://orders:3000\` instead of \`${host}\``))
+  const since = 'logs --since 2026-12-01T00:00:00.000Z'
+  assert.deepEqual(asked.splice(0).sort(), [`${since} c-orders`, `${since} c-web`])
+  log = { code: 0, stdout: `GET http://${host}:3000/ 200\n`, stderr: '' }
+  assert.doesNotMatch(await said(), /Between containers|could not read/)
+  log = { code: 1, stdout: '', stderr: 'no such container' }
+  assert.match(await said(), /could not read what the app logged meanwhile \(no such container\)/)
+  // A lab without such names is not asked.
+  asked.length = 0
+  record(LAB_ORIGIN)
+  await said()
+  assert.deepEqual(asked, [])
 })

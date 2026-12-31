@@ -29,6 +29,11 @@ const ADA = {
 const BOB = { email: 'bob@app-b.test', password: 'lab-bob', persona: { tenant: 'org-b' } }
 const BLOCK = { redirectUris: ['/callback'], accounts: [ADA, BOB] }
 const ORIGIN = 'http://app-a-web:3000'
+const EVENTS = {
+  url: 'http://web:3000/api/webhooks/workos',
+  types: ['user.created', 'organization.created'],
+  secretEnv: 'WORKOS_WEBHOOK_SECRET',
+}
 
 /** A repo with this lab file. `write` replaces the block, `env` reads `.kovo/.env`. */
 function repoWith(t, manifest) {
@@ -76,7 +81,8 @@ function started(t, services, appOrigins = [ORIGIN]) {
     withServiceRoutes(services, []),
     Date.now(),
   )
-  const around = { appHosts: ['app-a-web'], appOrigins, signIn: { kind: 'off' } }
+  const names = { KOVO_HOST_WEB: 'app-a-web', KOVO_HOST_MY_API: 'app-a-my-api' }
+  const around = { appHosts: ['app-a-web'], appOrigins, signIn: { kind: 'off' }, names }
   const transparent = withServiceFiles(plan, services, around)
   const aliases = withSignInServices(
     '{"services":{"kovo-ext":{"image":"x"}}}',
@@ -126,6 +132,8 @@ test('a tenant is an organization, owner and admin are its admins, and a path is
   ])
   // Without `signOutUris` the front page is the one address, in both its texts.
   assert.deepEqual(settings.signOutUris.slice(0, 2), [`${ORIGIN}/`, ORIGIN])
+  // Nor does it say whose pages may read the answers, so those of the app may.
+  assert.deepEqual(settings.webOrigins, [ORIGIN, 'http://app-a-api:4000'])
   assert.deepEqual(settings.organizations, [{ id: 'org_seeded', name: 'org-a' }, { name: 'org-b' }])
   assert.deepEqual(settings.roles, [...roles, { slug: 'member' }])
   assert.deepEqual(
@@ -164,6 +172,9 @@ test('a wrong block is refused with words that say what is possible, and without
       /setting redirectUris\[0\] must be a full address/,
     ],
     [{ signOutUris: ['bye'] }, /signOutUris\[0\] must have a path/],
+    ...[['/callback'], ['*'], ['https://*.app-a.test'], ['http://${KOVO_APP_URL}'], '/'].map(
+      webOrigins => [{ webOrigins }, /workos\.webOrigins must (be a )?list/],
+    ),
     [
       { clientId: 'app-a' },
       /clientId must be the client id in the app's code, which begins with client_/,
@@ -203,6 +214,21 @@ test('a wrong block is refused with words that say what is possible, and without
     [
       account({ role: 'admin', persona: undefined }),
       /accounts\[0\]\.role is a role in an organization/,
+    ],
+    [
+      { redirectUris: ['http://${KOVO_APP_URL}/callback'] },
+      /redirectUris\[0\] must have a path of the app/,
+    ],
+    [{ events: {} }, /events\.url must be the address of the app's webhook handler/],
+    [{ events: { ...EVENTS, secret: 'x' } }, /events has "secret"; it takes url, types, secretEnv/],
+    [
+      { events: { ...EVENTS, types: ['invitation.created'] } },
+      /events\.types has "invitation\.created", which the lab does not send\. List.*user\.created/,
+    ],
+    [{ events: { ...EVENTS, types: [] } }, /events\.types is empty/],
+    [
+      { events: { ...EVENTS, secretEnv: 'KOVO_WORKOS_API_KEY' } },
+      /events\.secretEnv must be the name of the variable/,
     ],
     [account({ email: 'Check@kovo-lab.invalid' }), /is an account Kovo keeps for its own check/],
     [{ accounts: [ADA, ADA] }, /accounts\[1\] is there twice/],
@@ -259,6 +285,53 @@ test("a service with a key or a client that is not the lab's is refused, and the
   )
 })
 
+test('the events: a secret of the lab, made once and never shown, and a receiver that is a service of the lab', t => {
+  const { repo, env, read, services, write } = servicesOf(t, { ...BLOCK, events: EVENTS })
+  const { WORKOS_WEBHOOK_SECRET: secret } = env()
+  assert.match(secret, /^[0-9a-f]{48}$/)
+  makeServiceKeys(repo, read().services)
+  assert.equal(env().WORKOS_WEBHOOK_SECRET, secret)
+  const { url, types } = EVENTS
+  const lab = started(t, services)
+  assert.deepEqual(settingsIn(lab).events, { url, types, secret })
+  assert.equal(settingsIn(started(t, servicesOf(t, BLOCK).services)).events, undefined)
+  const [{ note }] = serviceReports(services, [])
+  assert.match(note, /signed events at http:\/\/web:3000\/.*pass \$\{WORKOS_WEBHOOK_SECRET\}/)
+  assert.ok(!note.includes(secret))
+
+  const model = { services: { web: {}, 'my-api': {} } }
+  assert.deepEqual(checkServicesLab(services, model), { kind: 'fine' })
+  const elsewhere = checkServicesLab(services, { services: { api: {} } })
+  assert.match(
+    elsewhere.hint,
+    /workos\.events\.url names web, which is no service.*of the lab: api\./,
+  )
+  write({ workos: { ...BLOCK, events: { ...EVENTS, types: ['user.created'] } } })
+  assert.equal(recordsSignInServices(lab.text, read().services).kind, 'changed')
+})
+
+test('an address of a second app service has the name that the lab file has for it', t => {
+  const block = {
+    ...BLOCK,
+    redirectUris: ['/callback', 'http://${KOVO_HOST_MY_API}:4000/callback'],
+    signOutUris: ['http://${KOVO_HOST_MY_API}:4000/bye'],
+    webOrigins: ['/', 'http://${KOVO_HOST_MY_API}:4000'],
+  }
+  const { services } = servicesOf(t, block)
+  const { redirectUris, signOutUris, webOrigins } = settingsIn(started(t, services))
+  assert.deepEqual(redirectUris, [`${ORIGIN}/callback`, 'http://app-a-my-api:4000/callback'])
+  assert.deepEqual(signOutUris, ['http://app-a-my-api:4000/bye'])
+  assert.deepEqual(webOrigins, [ORIGIN, 'http://app-a-my-api:4000'])
+  const fit = names =>
+    checkServicesLab(services, { services: Object.fromEntries(names.map(name => [name, {}])) })
+  assert.deepEqual(fit(['web', 'my-api']), { kind: 'fine' })
+  for (const names of [['web'], ['web', 'my-api', 'my_api']])
+    assert.match(
+      fit(names).hint,
+      /\$\{KOVO_HOST_MY_API\}, which names no one service of the lab file\. It has .*\$\{KOVO_HOST_WEB\}/,
+    )
+})
+
 test('the service has no rights and no port, its files are a whole program, and no secret stands outside them', async t => {
   const { services: on, env } = servicesOf(t, BLOCK)
   const { services, volumes, configs } = started(t, on)
@@ -295,6 +368,7 @@ test('the service has no rights and no port, its files are a whole program, and 
   const load = name => import(pathToFileURL(join(dir, 'lab-workos', name)).href)
   assert.equal(typeof (await load('server.mjs')).startLabWorkos, 'function')
   assert.equal(typeof (await load('check.mjs')).checkService, 'function')
+  assert.equal(typeof (await load('events.mjs')).toldApp, 'function')
   assert.equal(
     (await load('settings.mjs')).readSettings(join(dir, 'settings.json')).accounts.length,
     2,
@@ -311,6 +385,8 @@ test('a lab without the block starts nothing of it, and a restart knows a change
   const renamed = { ...ADA, persona: { ...ADA.persona, handle: 'ada-2' } }
   write({ workos: { ...BLOCK, accounts: [renamed, BOB] } })
   assert.deepEqual(now(), { kind: 'same' })
+  write({ workos: { accounts: [ADA, BOB], redirectUris: ['/callback'] } })
+  assert.deepEqual(now(), { kind: 'same' }, 'the order of the names')
   const moved = { ...ADA, persona: { ...ADA.persona, tenant: 'org-b' } }
   for (const workos of [
     { ...BLOCK, accounts: [moved, BOB] },
@@ -340,7 +416,20 @@ test('the ready message says that the copy runs, names both variables, and says 
     /WORKOS_API_KEY to \$\{KOVO_WORKOS_API_KEY\}, WORKOS_CLIENT_ID to \$\{KOVO_WORKOS_CLIENT_ID\}/,
   )
   for (const what of report.untested) assert.ok(report.note.includes(what), what)
-  assert.ok(report.untested.some(what => what.includes('authkit-react')))
+  // Kovo's own browser signs in there, with the setting.
+  assert.ok(!report.untested.some(what => what.includes('authkit-react')))
+  assert.match(
+    report.note,
+    /An app with authkit-react or authkit-js needs `"secureAddress": true` in \.kovo\/lab\.json; Kovo's own browser then signs in, a person's own browser cannot yet\./,
+  )
+  // The guide has the same list, each with what else there is to say of it.
+  const guide = readFileSync(new URL('../docs/llms-install/workos.md', import.meta.url), 'utf8')
+  const [, section] = /\n## What the lab does not have\n([^]*?)\n## /.exec(guide)
+  const [, ...points] = section.split(/\n\n(?!-)/)[0].split(/\n- /)
+  assert.deepEqual(
+    points.map(point => point.replace(/\s+/g, ' ').split(/\.(?: |$)/)[0]),
+    report.untested,
+  )
   const [own] = serviceReports(servicesOf(t, { ...BLOCK, clientId: 'client_01APPA' }).services, [])
   assert.match(own.note, /and WORKOS_CLIENT_ID to `workos\.clientId`/)
 })

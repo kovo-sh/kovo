@@ -24,9 +24,18 @@ import type { SpanClaimProbe } from './span-claim-check.ts'
 /** The bytes `text` takes inside a JSON request body: the transport counts the escaped form. */
 export const requestBytesOf = (text: string): number => Buffer.byteLength(JSON.stringify(text))
 
-/** The probe as a reader is shown it: the list of host mints is the host's own, and a sign-in is named only when recorded. */
-function shownProbeOf({ hostMints: _own, credentialSignIn, ...shown }: SpanClaimProbe) {
-  return credentialSignIn === 'none' ? shown : { ...shown, credentialSignIn }
+/** The probe as a reader is shown it: the list of host mints is the host's own; a sign-in and a token's mint are named only when recorded. */
+function shownProbeOf({
+  hostMints: _own,
+  credentialSignIn,
+  mintedCredential,
+  ...shown
+}: SpanClaimProbe) {
+  return {
+    ...shown,
+    ...(credentialSignIn === 'none' ? {} : { credentialSignIn }),
+    ...(mintedCredential === 'none' ? {} : { mintedCredential }),
+  }
 }
 
 const probeJsonOf = (probe: SpanClaimProbe): string => JSON.stringify(shownProbeOf(probe), null, 2)

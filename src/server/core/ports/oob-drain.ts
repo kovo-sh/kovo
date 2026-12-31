@@ -54,6 +54,18 @@ export class RunNotFoundError extends Error {
   }
 }
 
+/** Thrown by storage when an assignment row is gone; classified by type, never by message text. */
+export class AssignmentNotFoundError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'AssignmentNotFoundError')
+  }
+
+  constructor() {
+    super('Assignment not found.')
+    this.name = 'AssignmentNotFoundError'
+  }
+}
+
 /** SQLite extended result code `SQLITE_CONSTRAINT_FOREIGNKEY` (node:sqlite surfaces it on `errcode`). */
 const SQLITE_CONSTRAINT_FOREIGNKEY = 787
 

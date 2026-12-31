@@ -1,5 +1,7 @@
 /** One browser sign-in by the production driver on a loopback app, and the page scripts its tests are written in. */
-import type { LabPublicHeader, LabVendorRoutes, PersonaLoginConfig } from '../../src/domain.ts'
+import type { LabVendorRoutes, PersonaLoginConfig, StoredLabGateway } from '../../src/domain.ts'
+import { labGatewayOf } from '../../src/domain.ts'
+import { labPublicHeadersOf } from '../../src/server/boundary/custody/lab-gateway.ts'
 import type { SignInMail } from '../../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import {
@@ -69,7 +71,7 @@ export interface DriveOptions {
   /** The page stays open, and each session it gives is stored at `sessionPath`. */
   readonly keeps?: { readonly afterSignIn: AfterSignIn; readonly sessionPath: string }
   /** The lab's gateway, one more origin of the account, and its public client headers. */
-  readonly gateway?: { readonly origin: string; readonly publicHeaders: readonly LabPublicHeader[] }
+  readonly gateway?: Omit<Extract<StoredLabGateway, { kind: 'gateway' }>, 'kind'>
 }
 
 /** Sign in at `<origin>/login`: the session, or the error it ended with. */
@@ -94,6 +96,9 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
     timers,
     resolveHost = async () => ['127.0.0.1'],
   } = options
+  const labGateway = labGatewayOf(
+    gateway === undefined ? { kind: 'none' } : { kind: 'gateway', ...gateway },
+  )
   const originAllowlist = gateway === undefined ? [origin] : [origin, gateway.origin]
   const persona = {
     ...{ id: 'persona-code', handle: 'ada', roleLabel: 'User A', authKind: 'login' },
@@ -122,7 +127,8 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
       signIn: {
         ...{ idpOrigins: options.idpOrigins ?? [], assetOrigins: [], vendorRoutes },
         listedOrigins: options.listedOrigins ?? [],
-        publicHeaders: gateway?.publicHeaders ?? [],
+        publicHeaders: labPublicHeadersOf(labGateway),
+        gateway: labGateway,
         emailCode:
           mail ??
           (options.code === 'none'

@@ -16,6 +16,7 @@ import {
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { pathOf } from './provider-control.ts'
 import { onceAborted } from './provider-session.ts'
+import { pressAddressAlone } from './sign-in-address-press.ts'
 import { actOn, clearPath, CoveredFormError, type ClickCover } from './sign-in-cover.ts'
 import {
   firstReached,
@@ -236,9 +237,13 @@ export async function prepareSubmit(
       prepare: async ms => await prepareSubmit(p, filled, { ...submit, timeoutMs: ms }),
     }
     submitting.press()
-    await (choice.kind === 'click'
-      ? choice.control.click({ timeout: 5_000 })
-      : filled.press('Enter', { timeout: 5_000 }))
+    const act = async (): Promise<void> =>
+      await (choice.kind === 'click'
+        ? choice.control.click({ timeout: 5_000 })
+        : filled.press('Enter', { timeout: 5_000 }))
+    if (instead === null) return await act()
+    // The password field came after the look above: nothing was pressed, and the step goes on with that field.
+    if ((await pressAddressAlone(filled, act)) === 'held_back') covering.pressed = null
   }
   return { kind: 'press', off, press }
 }

@@ -280,6 +280,13 @@ async function askAll(driver, direct) {
   decoy.close()
   decoy.closeAllConnections()
 
+  try {
+    neon(undefined)
+    answers.withoutAddress = null
+  } catch (error) {
+    answers.withoutAddress = error.message
+  }
+
   neonConfig.fetchEndpoint = `https://${SQL_HOST}/sql`
   answers.authToken = (
     await failure(neon(ADDRESS, { authToken: 'a.token.here' })`select 1`)
@@ -361,6 +368,39 @@ async function askAll(driver, direct) {
   return answers
 }
 
+/** More at once than the database has connections, and what the log gets of it. */
+async function underLoad(direct, server) {
+  const { neon, Pool } = VERSIONS['1.2']
+  /** The new lines of the log, once every connection of it is closed. */
+  const linesOf = async ask => {
+    const before = server.output().length
+    await ask()
+    const count =
+      "select count(*)::int as n from pg_stat_activity where backend_type = 'client backend'"
+    while ((await direct.query(count)).rows[0].n > 1) await delay(50)
+    return server.output().slice(before).trimEnd().split('\n').filter(Boolean)
+  }
+  const sql = neon(ADDRESS)
+  let answered = 0
+  const https = await linesOf(async () => {
+    const all = Array.from({ length: 400 }, () => sql`select pg_sleep(0.05)`)
+    answered = (await Promise.all(all)).length
+  })
+  const said = []
+  const fill = as => async () => {
+    const pool = new Pool({ connectionString: addressOf(as), max: 120 })
+    pool.on('error', () => {})
+    const asked = Array.from({ length: 120 }, () => pool.query('select pg_sleep(0.2)'))
+    for (const end of await Promise.allSettled(asked))
+      if (end.status === 'rejected') said.push(end.reason.code)
+    await pool.end()
+  }
+  const socket = await linesOf(fill({}))
+  // Postgres keeps its last connections for an administrator, and tells anybody else so only after the password.
+  const reserved = await linesOf(fill({ as: 'old', secret: 'old-password' }))
+  return { answered, https, socket, reserved, refused: said.length, codes: [...new Set(said)] }
+}
+
 /** `drizzle-kit migrate` as an app runs it, and the migration of `drizzle-orm/neon-http`. */
 async function migrations(direct) {
   const app = mkdtempSync(join(tmpdir(), 'app-'))
@@ -440,6 +480,7 @@ try {
   result.answers = {}
   for (const [name, driver] of Object.entries(VERSIONS))
     result.answers[name] = await askAll(driver, direct)
+  result.load = await underLoad(direct, server)
   result.migrations = await migrations(direct)
   result.prisma = await prisma(direct)
   result.schemas = (

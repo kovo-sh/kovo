@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { uncoveredNote } from '../src/server/core/scope/uncovered-origins.ts'
 import { parseSourceOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
@@ -245,6 +246,20 @@ describe('kovo-board lead --route on a second origin', () => {
     assert.deepEqual(leadsOf(h), [])
     assert.deepEqual(h.operations(), [])
   })
+})
+
+it('a refused address of the project reads as not covered, and any other one does not', () => {
+  const allowed = new Set([requireCanonicalOrigin(TARGET)])
+  const reasonOf = (path: string) => {
+    const r = readScopedOperation({ method: 'GET', path }, null, allowed, new Set([OTHER]))
+    return r.kind === 'refused' ? [r.code, r.reason] : assert.fail(r.kind)
+  }
+  const scope = `is out of scope; in-scope origins: ${TARGET}`
+  assert.deepEqual(reasonOf(`${EVIL}/x`), ['out_of_scope_origin', `${EVIL} ${scope}`])
+  const [code, reason] = reasonOf(`${OTHER}/rest/v1/items`)
+  assert.equal(code, 'out_of_scope_origin')
+  assert.equal(reason, `${OTHER} ${scope}${uncoveredNote(OTHER, new Set([OTHER]))}`)
+  assert.match(reason!, /is an address of this project, but this run does not cover it/)
 })
 
 it('readScopedOperation refuses an origin that carries more than an origin, and two that disagree', () => {

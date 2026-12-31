@@ -177,7 +177,6 @@ const SEAM_COUNTERS = [
   'policy.review.streamed.claimed',
   'policy.review.streamed.superseded',
   'policy.tier2_live_verified.persisted',
-  'policy.tier3_source_evidenced.persisted',
   'policy.review.candidates_argued',
   'policy.review.witnesses_settled',
   'policy.review.observed_denials',

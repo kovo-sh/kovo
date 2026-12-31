@@ -21,6 +21,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { startLabExtFront } from '../../../../packages/cli/assets/lab-ext/front.mjs'
 import type { FrontConfig } from '../../../../packages/cli/assets/lab-ext/front.mjs'
+import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
 import { LAB_IDP_TOKEN_LIFETIME_SEC } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
@@ -61,6 +62,19 @@ export interface LabExtService {
   close(): Promise<void>
 }
 
+/**
+ * Who has the records. `closing` (the service was asked to stop) is independent of that: it only decides whether records
+ * that come back are served again.
+ */
+type Records =
+  | { readonly phase: 'serving'; readonly host: LabExternalServicesHost; readonly closing: boolean }
+  /** Promised to a scan. Stays here when `host` could not be closed, so that a stop closes and saves it once more. */
+  | { readonly phase: 'lending'; readonly host: LabExternalServicesHost; readonly closing: boolean }
+  /** A scan holds them, or they could not be loaded back. */
+  | { readonly phase: 'lent'; readonly closing: boolean }
+  /** Back from a scan after the service was asked to stop: only the file is left. */
+  | { readonly phase: 'withdrawn'; readonly closing: true }
+
 export async function startLabExtService(input: LabExtServiceInput): Promise<LabExtService> {
   const { dir, nowMs, onFailure, onSaveError } = input
   const statePath = join(dir, LAB_EXT_STATE_FILE)
@@ -82,10 +96,7 @@ export async function startLabExtService(input: LabExtServiceInput): Promise<Lab
       )
   first.applySignIn(input.config.signIn)
   await first.persist()
-  /** Null while a scan holds the records. */
-  let host: LabExternalServicesHost | null = await serve(first)
-  let holder: Socket | null = null
-  let closing = false
+  let records: Records = { phase: 'serving', host: await serve(first), closing: false }
 
   // One hand-over at a time, in the order the lease connections opened and ended.
   let step: Promise<void> = Promise.resolve()
@@ -96,24 +107,38 @@ export async function startLabExtService(input: LabExtServiceInput): Promise<Lab
   const onLease = (socket: Socket): void => {
     // A holder that dies resets the connection; `close` follows and takes the records back.
     socket.on('error', () => undefined)
-    if (holder !== null) {
-      answer(socket, 'busy')
-      socket.resume().end()
-      return
+    switch (records.phase) {
+      case 'lending':
+      case 'lent':
+        answer(socket, 'busy')
+        socket.resume().end()
+        return
+      case 'serving': {
+        const { host } = records
+        records = { ...records, phase: 'lending' }
+        then(async () => {
+          await host.close()
+          records = { phase: 'lent', closing: records.closing }
+          answer(socket, 'granted')
+        })
+        break
+      }
+      case 'withdrawn':
+        records = { phase: 'lent', closing: true }
+        then(async () => answer(socket, 'granted'))
+        break
+      default:
+        assertNever(records)
     }
-    holder = socket
-    then(async () => {
-      await host?.close()
-      host = null
-      answer(socket, 'granted')
-    })
-    let returned = false
     const takeBack = (): void => {
-      if (returned) return
-      returned = true
+      socket.off('data', takeBack).off('close', takeBack)
       then(async () => {
-        if (!closing) host = await serve(await LabExternalServicesHost.load(runtime))
-        holder = null
+        if (!records.closing) {
+          const host = await serve(await LabExternalServicesHost.load(runtime))
+          // The stop may have come meanwhile; it waits for this step and closes `host`.
+          records = { phase: 'serving', host, closing: records.closing }
+        } else if ('host' in records) records = { ...records, phase: 'serving' }
+        else records = { phase: 'withdrawn', closing: true }
         socket.end()
       })
     }
@@ -137,11 +162,11 @@ export async function startLabExtService(input: LabExtServiceInput): Promise<Lab
     ports: front.ports,
     tlsPort: front.tlsPort,
     close: async () => {
-      closing = true
+      records = { ...records, closing: true }
       await front.close()
       await scope.dispose()
       await step
-      await host?.close()
+      if ('host' in records) await records.host.close()
     },
   }
 }

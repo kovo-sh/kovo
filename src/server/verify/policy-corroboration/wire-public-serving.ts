@@ -3,6 +3,8 @@
  * recorded host facts; importers read it through `wire-facts.ts`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
@@ -66,6 +68,56 @@ export function servesAnonymously(f: KisFact): boolean {
   }
 }
 
+/** What one sealed credential plane holds: nothing, only the host's own guest cookies, or anything else. */
+type SealedPlane = 'empty' | 'guest' | 'credential'
+
+const sealedPlaneOf = (atomCount: number, isGuestOnly: boolean): SealedPlane =>
+  atomCount === 0 ? 'empty' : isGuestOnly ? 'guest' : 'credential'
+
+/**
+ * The broker custody of `f`. A guest cookie is one the server handed the host's own signed-out jar; settlement has
+ * already dropped the stamp of a value that a signed-in request of the run also carried.
+ */
+function wirePlaneOf({ wireAuthCustody: wire }: KisFact): SealedPlane {
+  if (wire?.kind !== 'projected') return 'empty'
+  const { wireCredentialAtoms: atoms, guestAtomHmacs, hostPersonaBinding } = wire.custody
+  const guest = new Set<string>(guestAtomHmacs ?? [])
+  const isGuestOnly =
+    hostPersonaBinding.kind === 'unbound' &&
+    atoms.every(a => a.carrier === 'cookie' && guest.has(a.valueHmac))
+  return sealedPlaneOf(atoms.length, isGuestOnly)
+}
+
+function armPlaneOf({ armIdentity: arm }: KisFact): SealedPlane {
+  if (arm?.kind !== 'attested') return 'empty'
+  const isGuestOnly =
+    arm.principal.kind === 'anonymous' &&
+    arm.atoms.every(a => a.carrier === 'cookie' && a.source.kind === 'jar_entry' && a.source.guest)
+  return sealedPlaneOf(arm.atoms.length, isGuestOnly)
+}
+
+/**
+ * Whether the host recorded a credential on the anonymous request `f`: a sealed atom (a forged header, a jar cookie bound
+ * to no persona), a credential fingerprint or a credential header. A cookie any visitor is handed (a CSRF warm-up, a
+ * consent or locale wall) is none, on condition that every sealed plane holds only such cookies. A plane an older capsule
+ * never recorded shows nothing, so a fact without any of them keeps counting as sent without a credential.
+ */
+function carriesWireCredential(f: KisFact): boolean {
+  const planes = [wirePlaneOf(f), armPlaneOf(f)]
+  if (planes.includes('credential') || (f.credentialFingerprint ?? '').trim() !== '') return true
+  const isGuest = planes.includes('guest')
+  return [...CREDENTIAL_HEADERS].some(
+    name => !(isGuest && name === 'cookie') && headerCI(f.requestHeaders, name) !== '',
+  )
+}
+
+/**
+ * {@link servesAnonymously} for a caller nobody signed in and no credential vouched for: the only serve that makes an
+ * object public. An anonymous label on a request that sent a cookie or a token shows what that credential opens.
+ */
+export const servesWithoutCredential = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
+  isAnonymousKisFact(snapshot, f) && servesAnonymously(f) && !carriesWireCredential(f)
+
 /**
  * Whether an anonymous 2xx refutes the capsule's claim: an access-control / tenancy one (an object served to anonymous is
  * public there), never one that stands on its own custody (a header contract, browser execution, OOB or protocol state) or
@@ -103,10 +155,7 @@ export function objectExposureOf(snapshot: KernelInputSnapshotV1, probe: KisFact
   const refusal = withholdingRefusalOf(snapshot, probe)
   if (refusal !== null) return { kind: 'withheld_elsewhere', refusalId: refusal.exchangeId }
   const isServed = sameOperationFactsOf(snapshot, probe).some(
-    f =>
-      f.path === probe.path &&
-      isAnonymousKisFact(snapshot, f) &&
-      servesProbeAnonymously(snapshot, f, probe),
+    f => f.path === probe.path && servesProbeAnonymously(snapshot, f, probe),
   )
   return { kind: isServed ? 'public' : 'unknown' }
 }
@@ -130,7 +179,7 @@ export function probedObjectServedAnonymously(
 }
 
 /**
- * {@link servesAnonymously} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
+ * {@link servesWithoutCredential} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
  * probe was served, disclosing nothing that names it, never served the probe's object (`anonBatchWithholdsProbedCalls`),
  * nor did an anonymous protocol read served another record of the endpoint ({@link servedAnotherObject}).
  */
@@ -140,7 +189,7 @@ export function servesProbeAnonymously(
   probe: KisFact,
 ): boolean {
   return (
-    servesAnonymously(f) &&
+    servesWithoutCredential(snapshot, f) &&
     !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot)) &&
     !servedAnotherObject(snapshot, f, probe)
   )

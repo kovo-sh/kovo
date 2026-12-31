@@ -162,7 +162,9 @@ export function signInBrowser({ routes }: { readonly routes: LabVendorRoutes }) 
     const { text } = await send({ url: SIGN_IN, body: JSON.stringify(account) })
     return JSON.parse(text).idToken
   }
-  return { send, signIn, end: () => session.end() }
+  /** What the end of the sign-in does. */
+  const endsChanges = () => session.endChanges(over.signal)
+  return { send, signIn, endsChanges, end: () => session.end() }
 }
 
 export const listens = (more: object = {}): string =>

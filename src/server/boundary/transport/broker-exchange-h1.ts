@@ -326,6 +326,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         s.personaHeaders = hopPersonaHeaders(req, held)
         s.url = new URL(prepared.url.href)
         s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
+        if (!options.renewalProof && !options.raceBurst) await this.proveHopRenewal(s, req, grant)
 
         // Its own answer is the evidence: the page a redirect leads to is another request.
         if (req.hostOmitCredentialAtoms !== undefined) s.followRedirects = false
@@ -706,7 +707,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     return mintRedirectHopArmIdentity(
       this.wireAuthCustody,
       runKey,
-      this.hopWireAuthInput(s, req, grant, secrets),
+      this.hopWireAuthInput(s, req, grant, s.activeMethod, secrets),
     )
   }
 
@@ -809,6 +810,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       },
       'redaction-projection': ctx => {
         ctx.result = this.projectExchangeResult(s, req, grant, {
+          method: s.activeMethod,
           redirectOrigins: [...s.redirectOrigins],
           redirectPaths: s.redirectPaths,
           redirectOutcome: s.redirectOutcome,

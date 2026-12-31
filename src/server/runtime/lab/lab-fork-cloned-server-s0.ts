@@ -70,8 +70,8 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
   const stagingDir = mkdtempSync(join(io.supervisor.stateDir, names.s0Staging))
   const volume = `${names.s0Volume}${hex()}`
   const init = `${names.s0Init}${hex()}`
-  let initNamed = false
-  let volumeNamed = false
+  /** How to remove each artifact claimed so far, the latest claim first. */
+  const undo: (() => Promise<void>)[] = []
   try {
     const restore = await adapter.stageS0(io, {
       spec,
@@ -84,7 +84,8 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     const digest = sha256OfParts([spec.image, restore.script, staged])
     const labels = labelArgs(io, runId, names.s0Role)
     io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
-    volumeNamed = true
+    // Before `volume create`, which may reject after the engine made it: an abort can land that late.
+    undo.unshift(() => removeVolume(io, runId, volume))
     await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
     const binds = restore.files.flatMap(({ source, target }) => [
       '--mount',
@@ -100,7 +101,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     ]
     assertSandboxRuleArgv(argv, 'lab')
     io.supervisor.claimArtifact(runId, { kind: 'container', name: init, scope: 'fork' })
-    initNamed = true
+    undo.unshift(() => removeContainer(io, runId, init))
     await io.pod.docker(argv, signal)
     io.supervisor.releaseArtifact(
       runId,
@@ -110,9 +111,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     return { spec, volume, layout: 'volume_root', digest, adapter }
   } catch (err) {
     const failures: unknown[] = [err]
-    if (initNamed) await removeContainer(io, runId, init).catch((e: unknown) => failures.push(e))
-    // Also when `volume create` itself rejected: an abort can land after the engine made it.
-    if (volumeNamed) await removeVolume(io, runId, volume).catch((e: unknown) => failures.push(e))
+    for (const remove of undo) await remove().catch((e: unknown) => failures.push(e))
     const who = spec.live.container
     throwAll(failures, `lab fork server: freezing S_0 of ${who} and its cleanup failed`)
     throw err

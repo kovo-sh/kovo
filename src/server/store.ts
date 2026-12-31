@@ -28,7 +28,7 @@ import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.t
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
 import { listStoredBoardLeads, writeBoardLeadRoute, type StoredBoardLead } from './storage/repos/runs-board.ts'
-import { recordSourceEvidencedFinding, SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
+import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
 import './storage/oob-relay.ts'
@@ -538,9 +538,6 @@ export class Store {
   }
 
   // --- Tier 3 Source-Evidenced Facade (reviewed source spans, never wire-proven, CI exit 0, never `findings`) ---
-  recordSourceEvidencedFinding(...args: Parameters<typeof recordSourceEvidencedFinding> extends [unknown, ...infer Rest] ? Rest : never) {
-    return recordSourceEvidencedFinding(this, ...args)
-  }
   listSourceEvidencedFindingsForRun(
     ...args: Parameters<SourceEvidencedFindingsRepository['listSourceEvidencedFindingsForRun']>
   ) {

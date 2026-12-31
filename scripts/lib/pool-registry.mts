@@ -695,7 +695,7 @@ type RegistryIo = {
 }
 
 /** The registry text in effect (KOVO_COMPUTE_POOL, then compute-pool.json) or null (DEFAULT_POOL). */
-function poolSource({
+export function poolSource({
   env = process.env,
   readFile = (p: string) => readFileSync(p, 'utf8'),
   exists = existsSync,
@@ -740,21 +740,24 @@ export function loadPoolConfig({
 
 /**
  * `nodes` with the lifecycle the registry gives each of them now. A waiting job keeps the node list it started with, so
- * every probe asks again: a node drained meanwhile takes nothing more, and one that is back takes jobs again. A node
+ * every probe asks again: a node drained meanwhile takes nothing more, and one that is back takes jobs again. One that
+ * is `testsOnly` since the list was read takes nothing more from it either: that list knows it as a full worker. A node
  * the registry does not name keeps its own state, as does every node while the registry cannot be read (one `warn`).
  */
-export function withCurrentLifecycle<T extends Pick<PoolNodeConfig, 'name' | 'state'>>(
-  nodes: readonly T[],
-  { warn = stderrWarn, ...io }: RegistryIo & { warn?: Warn } = {},
-): T[] {
+export function withCurrentLifecycle<
+  T extends Pick<PoolNodeConfig, 'name' | 'state'> & { readonly testsOnly?: boolean },
+>(nodes: readonly T[], { warn = stderrWarn, ...io }: RegistryIo & { warn?: Warn } = {}): T[] {
   try {
     const spec = poolSource(io)
     if (!spec) return [...nodes]
     const parsed = parsePoolSpec(spec.text, spec.source, { warn: () => {}, includeDisabled: true })
-    const now = new Map(parsed.map(n => [n.name, n.state]))
-    return nodes.map(n =>
-      now.has(n.name) && now.get(n.name) !== n.state ? { ...n, state: now.get(n.name) } : n,
-    )
+    const now = new Map(parsed.map(n => [n.name, n]))
+    return nodes.map(n => {
+      const current = now.get(n.name)
+      if (!current) return n
+      const state = current.testsOnly && !n.testsOnly ? 'draining' : current.state
+      return state === n.state ? n : { ...n, state }
+    })
   } catch (err) {
     warn(
       `compute pool lifecycle not re-read, waiting jobs keep the last one: ${(err as Error).message}`,

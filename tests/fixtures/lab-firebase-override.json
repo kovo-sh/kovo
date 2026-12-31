@@ -57,7 +57,8 @@
         "SSL_CERT_DIR": "/etc/kovo/certs",
         "REQUESTS_CA_BUNDLE": "/etc/kovo/ca-bundle.pem",
         "CURL_CA_BUNDLE": "/etc/kovo/ca-bundle.pem",
-        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH": "/etc/kovo/ca-bundle.pem"
+        "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH": "/etc/kovo/ca-bundle.pem",
+        "PHP_INI_SCAN_DIR": ":/etc/kovo/php"
       },
       "dns": "\u0000kovo-override:[\"10.0.0.254\"]",
       "cap_drop": [
@@ -131,7 +132,7 @@
         "/etc/kovo/firebase/settings.json"
       ],
       "labels": {
-        "sh.kovo.lab-firebase-block": "d8ca72a1f40b20c9bd8c390c9015fbc9ea4c510857f70e46402a1484a0d0825e",
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
         "sh.kovo.lab-firebase-files": "<files>"
       },
       "volumes": [
@@ -190,7 +191,7 @@
         "/etc/kovo/firestore/settings.json"
       ],
       "labels": {
-        "sh.kovo.lab-firebase-block": "d8ca72a1f40b20c9bd8c390c9015fbc9ea4c510857f70e46402a1484a0d0825e",
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
         "sh.kovo.lab-firebase-files": "<files>"
       },
       "depends_on": {
@@ -233,7 +234,9 @@
       },
       "networks": {
         "default": {
-          "aliases": []
+          "aliases": [
+            "app-a-<id>-firestore"
+          ]
         }
       },
       "environment": {
@@ -264,19 +267,19 @@
         "/home/ubuntu",
         "app-a",
         "127.0.0.1",
-        "8080",
+        "8082",
         "java",
         "-jar",
         "/emulator/cloud-firestore-emulator-v1.23.0.jar",
         "--host",
         "127.0.0.1",
         "--port",
-        "8080",
+        "8082",
         "--websocket_port",
         "8081"
       ],
       "labels": {
-        "sh.kovo.lab-firebase-block": "d8ca72a1f40b20c9bd8c390c9015fbc9ea4c510857f70e46402a1484a0d0825e",
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
         "sh.kovo.lab-firebase-files": "<files>",
         "sh.kovo.lab-firestore-emulator-file": "{\"url\":\"https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.23.0.jar\",\"name\":\"cloud-firestore-emulator-v1.23.0.jar\",\"size\":139904327,\"sha256\":\"05fc86a1b77fd2c2cb145b54a23755a48fdd990699aff2916b8d560bff55867a\"}"
       },
@@ -301,7 +304,7 @@
           "CMD",
           "bash",
           "-c",
-          "exec 3<>/dev/tcp/127.0.0.1/8080"
+          "exec 3<>/dev/tcp/127.0.0.1/8082"
         ],
         "interval": "10s",
         "timeout": "2s",
@@ -392,7 +395,7 @@
       "content": "{\"project\":\"app-a\",\"webKey\":\"<web key>\",\"authDomain\":\"app-a.firebaseapp.com\",\"signInMethods\":[\"password\"],\"hideAddresses\":true,\"accounts\":[{\"email\":\"ada@app-a.test\",\"password\":\"lab-ada\",\"emailVerified\":true,\"disabled\":false}],\"dataDir\":\"/home/node/projects/app-a\",\"accountFile\":\"/home/node/app/service-account.json\",\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firebase/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firebase/tls-key.pem\"},\"allowedDomains\":[\"localhost\",\"app-a.firebaseapp.com\",\"app-a.web.app\",\"app-a-<id>-web\"],\"smtp\":{\"host\":\"kovo-ext\",\"port\":2525},\"google\":null,\"googleStandIn\":null}"
     },
     "kovo-firestore-firestore-settings.json": {
-      "content": "{\"project\":\"app-a\",\"keysDir\":\"/kovo-firebase\",\"rulesFile\":\"/etc/kovo/firestore/app.rules\",\"rulesName\":\"firestore.rules\",\"emulator\":{\"host\":\"127.0.0.1\",\"port\":8080},\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firestore/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firestore/tls-key.pem\"}}"
+      "content": "{\"project\":\"app-a\",\"keysDir\":\"/kovo-firebase\",\"rulesFile\":\"/etc/kovo/firestore/app.rules\",\"rulesName\":\"firestore.rules\",\"emulator\":{\"host\":\"127.0.0.1\",\"port\":8082},\"plain\":{\"host\":\"0.0.0.0\",\"port\":8080},\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firestore/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firestore/tls-key.pem\"}}"
     },
     "kovo-firestore-firestore-app.rules": {
       "content": "rules one"

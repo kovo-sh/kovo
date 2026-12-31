@@ -39,8 +39,10 @@ import { join } from 'node:path'
 import { vendor as clerkVendor } from '../assets/emulate-compat/services/clerk.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { oldClerkLibrary, oldLibraryRefusal } from './lab-clerk-library.mjs'
-import { checkedKeys, clerkKeysInFolder, findLocalClerkKeys, KEYS_FROM_KOVO, keysFromProblem } from './lab-clerk-local-keys.mjs'
-import { clerkFrontendHost, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import {
+  checkedKeys, clerkKeysInFolder, findLocalClerkKeys, isTestSecretKey, KEYS_FROM_KOVO, keysFromProblem,
+} from './lab-clerk-local-keys.mjs'
+import { clerkFrontendHost, liveKeysText, liveLabKeys, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 
 /**
  * @typedef {import('./lab-clerk-local-keys.mjs').ClerkKeys} ClerkKeys
@@ -522,7 +524,8 @@ export async function registerLabSignIn(rpc, projectId, signIn) {
 
 /**
  * The secret key a persona command creates users with, and the sign-in provider the lab registers, for a lab whose
- * `.kovo/lab.json` runs Clerk in test mode (read as recorded: a persona command settles nothing).
+ * `.kovo/lab.json` runs Clerk in test mode (read as recorded: a persona command settles nothing). `none` too when the
+ * secret key typed into `.kovo/.env` is not a development key: Kovo never creates users in a live instance.
  * @param {string} home @param {string} project the lab's compose project @param {string} repo host path
  * @returns {PersonaClerk}
  */
@@ -533,8 +536,18 @@ export function personaClerk(home, project, repo) {
   if (clerk.kind === 'kovo_app' || clerk.kind === 'local_keys')
     return { kind: 'clerk', secretKey: clerk.keys.secretKey, devApp: clerk.kind === 'kovo_app' ? 'kovo' : 'user', organizations, signIn: clerkSignIn(clerk) }
   if (clerk.kind !== 'user_keys') return { kind: 'none' }
-  const user = /** @type {{ secretKey: string }} */ (userKeys(repo))
-  return { kind: 'clerk', secretKey: user.secretKey, devApp: 'user', organizations, signIn: clerkSignIn(clerk) }
+  const secretKey = userKeys(repo)?.secretKey
+  if (!isTestSecretKey(secretKey)) return { kind: 'none' }
+  return { kind: 'clerk', secretKey, devApp: 'user', organizations, signIn: clerkSignIn(clerk) }
+}
+
+/**
+ * Why Kovo creates no user in the Clerk of a lab in test mode: `.kovo/.env` holds a live key of it, as a boot says it. Null when it holds
+ * none. @param {string} repo host path @returns {string | null}
+ */
+export function liveClerkProblem(repo) {
+  if (labFileClerk(repo)?.use !== 'test') return null
+  return liveKeysText(liveLabKeys(repo).filter(({ variable }) => Object.values(CLERK_ENV).includes(variable)))
 }
 
 /**

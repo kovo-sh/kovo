@@ -151,7 +151,14 @@ test('the package holds every page, and else only what packages/cli holds', () =
 })
 
 test('an unknown page is a usage error with the list of the pages', () => {
-  for (const page of ['no-such-page', 'INVENTORY', 'guide', '../package', 'lab-file.md']) {
+  for (const page of [
+    'no-such-page',
+    'inventory',
+    'inventory/guide',
+    'guide',
+    '../package',
+    'lab-file.md',
+  ]) {
     const plain = kovo('guide', page)
     assert.deepEqual([plain.code, plain.stdout], [8, ''], page)
     assert.ok(plain.stderr.includes(PAGES.toSorted().join(', ')), plain.stderr)

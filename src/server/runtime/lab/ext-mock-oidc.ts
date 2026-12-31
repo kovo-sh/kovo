@@ -104,6 +104,8 @@ const grantSchema = z.discriminatedUnion('kind', [
     audience: z.string().optional(),
     /** The number of the organization the account signed in to, here and below; absent when it is none. */
     organization: z.string().optional(),
+    /** The number of the sign-in, here and below; absent when the provider gives none, as in every state saved before it did. */
+    session: z.string().optional(),
     nonce: z.string().nullable(),
     codeChallenge: z
       .strictObject({ method: z.enum(['S256', 'plain']), value: z.string() })
@@ -120,6 +122,7 @@ const grantSchema = z.discriminatedUnion('kind', [
     scope: z.string(),
     audience: z.string().optional(),
     organization: z.string().optional(),
+    session: z.string().optional(),
     /** When the account signed in, where a renewal still says so; absent: a renewal counts as a sign-in. */
     authTimeSec: z.number().int().optional(),
     consent: idpConsentSchema,
@@ -163,6 +166,10 @@ const NOT_ADMITTED: Readonly<
   no_member: {
     error: 'access_denied',
     error_description: 'the account is not a member of the organization',
+  },
+  not_invited: {
+    error: 'access_denied',
+    error_description: 'the invitation is not for this account and app, or is not good any more',
   },
   // Auth0's own words (https://auth0.com/docs/manage-users/user-accounts/block-and-unblock-users).
   blocked: { error: 'unauthorized', error_description: 'user is blocked' },
@@ -544,11 +551,12 @@ export class MockOidcProvider {
       )
     const nowMs = this.#nowMs()
     const authTimeSec = Math.floor(nowMs / 1000)
+    const session = this.#rules.newSession()
     if (wants.kind === 'id_token') {
       const { clientId } = client
       const { scope, audience } = asks
       const { idToken = null } =
-        this.#plan({ clientId, sub, audience, organization, scope }, authTimeSec) ?? {}
+        this.#plan({ clientId, sub, audience, organization, session, scope }, authTimeSec) ?? {}
       if (idToken === null)
         return back({ error: 'access_denied', error_description: 'the lab gives no ID token' })
       const id_token = this.#idToken(
@@ -567,6 +575,7 @@ export class MockOidcProvider {
       scope: asks.scope,
       ...(asks.audience === null ? {} : { audience: asks.audience }),
       ...(organization === null ? {} : { organization }),
+      ...(session === null ? {} : { session }),
       nonce: params.get('nonce'),
       codeChallenge:
         challenge === null
@@ -735,6 +744,7 @@ export class MockOidcProvider {
           ...code,
           audience: code.audience ?? null,
           organization: code.organization ?? null,
+          session: code.session ?? null,
           hasPkce: code.codeChallenge !== null,
         },
         { kind: 'mint' },
@@ -748,8 +758,10 @@ export class MockOidcProvider {
         return oauthError(400, 'invalid_grant', 'unknown refresh_token')
       const audience = grant.audience ?? null
       const organization = grant.organization ?? null
+      const session = grant.session ?? null
+      const { clientId, sub } = grant
       const scope = this.#rules.renewedScope(
-        { clientId: grant.clientId, sub: grant.sub, audience, organization, scope: grant.scope },
+        { clientId, sub, audience, organization, session, scope: grant.scope },
         form,
       )
       if (scope === null)
@@ -757,10 +769,11 @@ export class MockOidcProvider {
       return this.#issue(
         client.clientId,
         {
-          sub: grant.sub,
+          sub,
           scope,
           audience,
           organization,
+          session,
           nonce: null,
           authTimeSec: grant.authTimeSec ?? Math.floor(this.#nowMs() / 1000),
           consent: grant.consent,
@@ -808,6 +821,7 @@ export class MockOidcProvider {
       scope: string
       audience: string | null
       organization: string | null
+      session: string | null
       nonce: string | null
       authTimeSec: number
       consent: IdpConsent
@@ -816,7 +830,7 @@ export class MockOidcProvider {
     },
     refresh: { kind: 'mint' } | { kind: 'reuse'; token: string },
   ): ExtHttpReply {
-    const { sub, audience, organization, nonce, authTimeSec, consent } = grant
+    const { sub, audience, organization, session, nonce, authTimeSec, consent } = grant
     if (this.#claimsOf(sub) === null)
       return oauthError(400, 'invalid_grant', 'subject is no longer registered')
     const asked: OidcOrganizationAsk =
@@ -825,7 +839,8 @@ export class MockOidcProvider {
     if (admission.kind !== 'admitted')
       return oauthError(400, 'invalid_grant', NOT_ADMITTED[admission.kind].error_description)
     const iat = Math.floor(this.#nowMs() / 1000)
-    const plan = this.#plan({ clientId, sub, audience, organization, scope: grant.scope }, iat)
+    const given = { clientId, sub, audience, organization, session, scope: grant.scope }
+    const plan = this.#plan(given, iat)
     if (plan === null) return oauthError(400, 'invalid_grant', 'the audience is no longer served')
     const { scope } = plan
     const provenance: Provenance = {
@@ -850,6 +865,7 @@ export class MockOidcProvider {
         scope,
         ...(audience === null ? {} : { audience }),
         ...(organization === null ? {} : { organization }),
+        ...(session === null ? {} : { session }),
         ...(plan.refreshToken === 'once' ? { authTimeSec } : {}),
         consent,
       })

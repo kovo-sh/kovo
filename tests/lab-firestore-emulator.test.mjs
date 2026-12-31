@@ -261,9 +261,15 @@ test('the download of another lab is removed only when nobody starts it any more
 test('the emulator counts as hidden only when every port beside the server refuses, on every network', async () => {
   let time = 0
   const clock = { now: () => time, sleep: async ms => void (time += ms) }
-  const PORTS = [8080, 8081, 9443, 40001]
-  const HIDDEN = { 8080: 'closed', 8081: 'closed', 9443: 'open', 40001: 'closed' }
-  const prove = async (answers, { ports = PORTS, networks = ['one', 'two'] } = {}) => {
+  const PORTS = [8080, 8081, 8082, 9443, 40001]
+  const HIDDEN = { 8080: 'open', 8081: 'closed', 8082: 'closed', 9443: 'open', 40001: 'closed' }
+  const started = port => ({
+    'kovo-firestore-emulator': { entrypoint: ['java', '--port', String(port), '--websocket_port'] },
+  })
+  const prove = async (
+    answers,
+    { ports = PORTS, networks = ['one', 'two'], emulator = 8082 } = {},
+  ) => {
     time = 0
     const asked = []
     const docker = async args => {
@@ -274,21 +280,24 @@ test('the emulator counts as hidden only when every port beside the server refus
       const answer = answers[asked.at(-1)]
       return answer === undefined ? no('no such network') : ok(JSON.stringify(answer))
     }
-    const lab = { project: 'lab', networks, deadline: 1 }
+    const override = JSON.stringify({ services: started(emulator) })
+    const lab = { project: 'lab', override, networks, deadline: 1 }
     return { asked, ...(await proveEmulatorHidden(clock, { docker }, lab)) }
   }
   const fine = await prove({ one: HIDDEN, two: HIDDEN })
   assert.deepEqual(fine, { kind: 'hidden', asked: ['one', 'two'] })
-  for (const port of [8080, 8081, 40001]) {
+  for (const port of [8081, 8082, 40001]) {
     const seen = await prove({ one: HIDDEN, two: { ...HIDDEN, [port]: 'open' } })
     assert.equal(seen.kind, 'reachable')
     assert.match(seen.reason, new RegExp(`answers in the lab network two \\(port ${port}\\)`))
   }
   for (const [answers, more, says] of [
-    [{ one: { ...HIDDEN, 8080: 'unclear' } }, {}, /gave no clear answer/],
+    [{ one: { ...HIDDEN, 8082: 'unclear' } }, {}, /gave no clear answer/],
+    [{ one: { ...HIDDEN, 8080: 'closed' } }, {}, /server does not answer/],
     [{ one: { ...HIDDEN, 9443: 'closed' } }, {}, /server does not answer/],
     [{ one: HIDDEN }, {}, /no such network/],
     [{}, { ports: [9443] }, /does not listen where Kovo started it/],
+    [{}, { ports: [8081, 8082, 9443] }, /does not listen where Kovo started it/],
     [{}, { ports: 'x' }, /could not check/],
     [{}, { networks: [] }, /no network/],
   ]) {
@@ -296,4 +305,10 @@ test('the emulator counts as hidden only when every port beside the server refus
     assert.equal(unproven.kind, 'unproven')
     assert.match(unproven.reason, says)
   }
+
+  // A lab that an older Kovo started has the emulator where plain calls are answered now, and a restart leaves it there.
+  const old = { ports: [8080, 8081, 9443], emulator: 8080, networks: ['one'] }
+  const OLD = { 8080: 'closed', 8081: 'closed', 9443: 'open' }
+  assert.equal((await prove({ one: OLD }, old)).kind, 'hidden')
+  assert.equal((await prove({ one: { ...OLD, 8080: 'open' } }, old)).kind, 'reachable')
 })

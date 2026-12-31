@@ -3,16 +3,21 @@
  * innermost object or list around them, once, so the sentence and the work for it grow no faster than the two requests.
  */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import test from 'node:test'
+import { promisify } from 'node:util'
 import { jsonLeavesOf } from '../src/server/app/export/reproduction/answer-clue.ts'
 import { scriptOf } from '../src/server/app/export/reproduction/finding-reproduction.ts'
 import type {
   RecordedRequest,
   SentValue,
 } from '../src/server/app/export/reproduction/recorded-requests.ts'
+import { browserWayNote } from '../src/server/app/export/reproduction/redacted-command.ts'
 import { requestStepsOf } from '../src/server/app/export/reproduction/request-steps.ts'
 import { redactorOf } from '../src/server/app/export/reproduction/shown-text.ts'
 import type { JsonPlace } from '../src/server/core/json/json-walk.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
 const clean = redactorOf({ zdr: false, secrets: [] })
 
@@ -22,6 +27,7 @@ function request(body: string, sent: readonly SentValue[], query = ''): Recorded
     ...{ pathAndQuery: `/orders${query}`, pathname: '/orders', headers: {}, body, sent },
     ...{ status: 200, location: null, mediaType: 'application/json', answer: '{}' },
     ...{ answerSha: 'sha', startedAt: 0, endedAt: 1, forkId: null, isControl: false },
+    productionOrigin: null,
   }
 }
 
@@ -146,23 +152,92 @@ test('a value on every level: twice the levels is twice the steps up from place 
   assert.ok(long <= short * 1.1, `${short} and then ${long} for each level`)
 })
 
-test("a command for a lab's secure address says once where it leads and which port to publish", () => {
-  const at = (origin: string, body: string): RecordedRequest => ({ ...json(body), origin })
-  const secure = 'http://web.shop-0123abcd.localhost:3000'
-  const [first, second, other] = stepsOf([
-    at(secure, '1'),
-    at(secure, '2'),
-    at('http://api.shop-0123abcd.localhost', '1'),
-  ])
+test('a request to the gateway of a lab names the address of production beside the command that asks the lab', () => {
+  const path = '/v1/projects/app-a/databases/(default)/documents/users/ada'
+  const read: RecordedRequest = {
+    ...{ ...request('', []), method: 'GET', pathAndQuery: path, pathname: path, body: null },
+    ...{ origin: 'http://app-a-firestore:8080', productionOrigin: 'https://data.example.test' },
+  }
+  const [step] = stepsOf([read])
   assert.ok(
-    first!.text.endsWith(
-      ` The address \`${secure}\` leads to your own computer, with \`curl\` always. So do this on the computer that ` +
-        'runs the lab, and publish port 3000 there first: `127.0.0.1:3000:3000` under `ports` of that service in the lab file.',
-    ),
-    first!.text,
+    step?.text.includes(`to \`https://data.example.test${path}\`; the command asks the lab.`),
   )
-  assert.doesNotMatch(second!.text, /your own computer/)
-  assert.match(other!.text, /`127\.0\.0\.1:80:80`/)
-  for (const origin of ['http://shop-0123abcd-web:3000', 'http://app.localhost:3000'])
-    assert.doesNotMatch(stepsOf([at(origin, '1')])[0]!.text, /your own computer/)
+  assert.match(step?.command ?? '', /http:\/\/app-a-firestore:8080\/v1/)
+  assert.ok(!step?.command?.includes('data.example.test'))
+  assert.doesNotMatch(stepsOf([{ ...read, productionOrigin: null }])[0]!.text, /production/)
+})
+
+test('a command for an address of a lab says once which port to publish, and leads there', () => {
+  const at = (origin: string, body: string): RecordedRequest => ({ ...json(body), origin })
+  const published = (text: string): string =>
+    /`127\.0\.0\.1:(\d+):\d+` under `ports`/.exec(text)?.[1] ?? assert.fail(text)
+  for (const [web, api] of [
+    ['web.shop-0123abcd.localhost', 'api.shop-0123abcd.localhost'],
+    ['shop-0123abcd-web', 'shop-0123abcd-api'],
+  ]) {
+    const [first, second, other, https] = stepsOf([
+      at(`http://${web}:3000`, '1'),
+      at(`http://${web}:3000`, '2'),
+      at(`http://${api}:3000`, '1'),
+      at(`https://${web}`, '1'),
+    ])
+    const port = published(first!.text)
+    assert.ok(
+      first!.text.endsWith(
+        ` Only inside the lab does the address \`http://${web}:3000\` lead to the app. So do this on the computer that runs the ` +
+          `lab, and publish port 3000 there first: \`127.0.0.1:${port}:3000\` under \`ports\` of that service in the lab file, ` +
+          `then boot the lab again. If something else has port ${port}, take another one, there and below.`,
+      ),
+      first!.text,
+    )
+    assert.doesNotMatch(second!.text, /publish port/)
+    for (const { command } of [first!, second!])
+      assert.ok(command!.includes(`--connect-to '${web}:3000:127.0.0.1:${port}'`), command!)
+    // Two services with the same port cannot both be published at one.
+    assert.notEqual(published(other!.text), port)
+    assert.match(https!.command!, new RegExp(`--connect-to '${web}:443:127`))
+    assert.ok(
+      browserWayNote(`http://${web}:3000`, clean).includes(`"MAP ${web}:3000 127.0.0.1:${port}"`),
+    )
+  }
+  for (const origin of [
+    'http://app.localhost:3000',
+    'http://127.0.0.1:3000',
+    'https://app.example',
+  ]) {
+    const [step] = stepsOf([at(origin, '1')])
+    assert.doesNotMatch(`${step!.text} ${step!.command}`, /publish|--connect-to/)
+    assert.equal(browserWayNote(origin, clean), '')
+  }
+})
+
+test("the command as it stands gets the app's answer, also for a port that something else has", async t => {
+  /** False when the port is taken. */
+  const answering = async (port: number, answer: string): Promise<boolean> => {
+    try {
+      await listenDisposable(t, (req, res) => res.end(`${answer} ${req.headers.host}`), { port })
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') return false
+      throw error
+    }
+  }
+  // When this fails, something else has the port already, which is the case under test.
+  await answering(8000, 'something else')
+  for (const port of [3000, 8000])
+    for (const nameOf of [(lab: string) => `web.${lab}.localhost`, (lab: string) => `${lab}-web`]) {
+      let host = ''
+      let command = ''
+      let isPublished = false
+      // The published port follows from the lab's name: take a lab whose port is free here.
+      while (!isPublished) {
+        host = `${nameOf(`shop-${randomBytes(4).toString('hex')}`)}:${port}`
+        const [step] = stepsOf([{ ...json('1'), origin: `http://${host}` }])
+        command = step!.command!
+        const published = /`127\.0\.0\.1:(\d+):/.exec(step!.text)![1]
+        isPublished = await answering(Number(published), 'the app at')
+      }
+      const { stdout } = await promisify(execFile)('sh', ['-c', command])
+      assert.ok(stdout.endsWith(`the app at ${host}`), stdout)
+    }
 })

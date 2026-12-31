@@ -53,9 +53,13 @@ export async function acquireUnderSignal<T>(
 /**
  * Run one browser teardown step within {@link BROWSER_TEARDOWN_STEP_DEADLINE_MS}. Never rejects, never silent: a failed
  * step warns `KOVO_BROWSER_TEARDOWN_FAILED`, a step still pending at the ceiling is abandoned with a
- * `KOVO_BROWSER_TEARDOWN_TIMEOUT` warning, and the owner's teardown proceeds to its next step either way.
+ * `KOVO_BROWSER_TEARDOWN_TIMEOUT` warning, and the owner's teardown proceeds to its next step either way. Returns how the
+ * step ended.
  */
-export async function disposeBounded(what: string, step: () => Promise<void>): Promise<void> {
+export async function disposeBounded(
+  what: string,
+  step: () => Promise<void>,
+): Promise<TeardownStepOutcome['kind']> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<TeardownStepOutcome>(resolve => {
     timer = setTimeout(() => resolve({ kind: 'timed_out' }), BROWSER_TEARDOWN_STEP_DEADLINE_MS)
@@ -75,19 +79,19 @@ export async function disposeBounded(what: string, step: () => Promise<void>): P
   const outcome = await Promise.race([settled, deadline]).finally(() => clearTimeout(timer))
   switch (outcome.kind) {
     case 'settled':
-      return
+      return outcome.kind
     case 'failed':
       process.emitWarning(`${what} teardown failed: ${String(outcome.error)}`, {
         code: 'KOVO_BROWSER_TEARDOWN_FAILED',
       })
-      return
+      return outcome.kind
     case 'timed_out':
       process.emitWarning(
         `${what} teardown did not settle within ${BROWSER_TEARDOWN_STEP_DEADLINE_MS}ms; abandoned`,
         { code: 'KOVO_BROWSER_TEARDOWN_TIMEOUT' },
       )
-      return
+      return outcome.kind
     default:
-      assertNever(outcome)
+      return assertNever(outcome)
   }
 }

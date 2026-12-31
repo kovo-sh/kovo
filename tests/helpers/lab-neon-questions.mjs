@@ -2,8 +2,9 @@
  * The questions a lab with `@neon/auth` depends on, asked of the lab's own Neon Auth (`packages/cli/assets/lab-neon/`) in a
  * container, through Neon's unchanged libraries. `tests/lab-neon-auth.test.mjs` starts it and holds the expected answers; the
  * packages are those of the test's image, never of this repository.
- *   node lab-neon-questions.mjs <settings.json without `smtp`> ask|start
- * The last line it prints is a JSON document. `start` only starts the server and waits until it is healthy.
+ *   node lab-neon-questions.mjs <settings.json without `smtp`> ask|confirm|start
+ * The last line it prints is a JSON document. `confirm` asks a server with `confirmAddress`; `start` only starts one and waits until
+ * it is healthy.
  */
 import { generateKeyPairSync } from 'node:crypto'
 import { once } from 'node:events'
@@ -11,6 +12,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import pg from 'pg'
 import { startMailServer } from './lab-firebase-rig.mjs'
 import { startForTest } from './spawn-async.ts'
 
@@ -89,11 +91,11 @@ const partsOf = token =>
 const altered = (text, at) =>
   text.slice(0, at) + (text[at] === 'A' ? 'B' : 'A') + text.slice(at + 1)
 
-async function ask(library, nextMail) {
+/** An app with this library, and the people who use it. @param {string} library @param {() => Promise<{ to: string, text: string }>} nextMail */
+async function appWith(library, nextMail) {
   const { createAuthServer, handleAuthProxyRequest, parseSetCookies } = await import(
     fromClient.resolve(`${library}/server`)
   )
-  const jose = await import(fromClient.resolve('jose'))
   const tag = library.slice(1).replace('/', '-')
   const cookieSecret = 'c'.repeat(32)
 
@@ -143,6 +145,26 @@ async function ask(library, nextMail) {
     must(await one.call('sign-in/email', { email, password }))
     return one
   }
+  /** The next mail, with the code or the link in it. */
+  const mailed = async () => {
+    const { to, text } = await nextMail()
+    const [, secret] = text.split('\r\n\r\n')
+    secrets.add(secret)
+    return { to, secret }
+  }
+  /** Another code of the same form. @param {string} code */
+  const otherThan = code => (code[0] === '1' ? '2' : '1') + code.slice(1)
+  return {
+    ...{ createAuthServer, tag, cookieSecret, appRoute, visitor, said, must, signedIn },
+    ...{ mailed, otherThan },
+  }
+}
+
+async function ask(library, nextMail) {
+  const app = await appWith(library, nextMail)
+  const { createAuthServer, tag, cookieSecret, appRoute, visitor, said, must, signedIn } = app
+  const { mailed, otherThan } = app
+  const jose = await import(fromClient.resolve('jose'))
   let people = 0
   async function newPerson() {
     const person = {
@@ -444,13 +466,10 @@ async function ask(library, nextMail) {
     administrator: said(await eager.call('admin/list-users')),
   }
 
-  // The part of question 27 that needs no other time.
-  const codeFor = async email => {
-    must(await visitor().call('email-otp/send-verification-otp', { email, type: 'sign-in' }))
-    const { to, text } = await nextMail()
-    const [otp] = /\d{6}/.exec(text)
-    secrets.add(otp)
-    return { to, otp }
+  const codeFor = async (email, type = 'sign-in') => {
+    must(await visitor().call('email-otp/send-verification-otp', { email, type }))
+    const { to, secret } = await mailed()
+    return { to, otp: secret }
   }
   const { to, otp } = await codeFor(CLEO.email)
   const useCode = async code =>
@@ -459,27 +478,164 @@ async function ask(library, nextMail) {
   const twice = await useCode(otp)
   const { otp: later } = await codeFor(CLEO.email)
   const misses = []
-  for (let n = 0; n < 3; n++)
-    misses.push(await useCode(altered(later, 0).replace(/^\D/, later[0] === '1' ? '2' : '1')))
-  answers[27] = { mailedTo: to, once, twice, misses, rightAfterThem: await useCode(later) }
+  for (let n = 0; n < 3; n++) misses.push(await useCode(otherThan(later)))
+  const rightAfterThem = await useCode(later)
+  const { otp: last } = await codeFor(CLEO.email)
+  const seconds = await runOut(`sign-in-otp-${CLEO.email}`)
+  answers[27] = {
+    ...{
+      mailedTo: to,
+      digits: /^\d+$/.test(otp) && otp.length,
+      once,
+      twice,
+      misses,
+      rightAfterThem,
+    },
+    ...{ seconds, late: await useCode(last) },
+  }
+
+  // Somebody who forgot the password, with the two ways to a new one. Each time the old one is refused after it.
+  const forgetful = await newPerson()
+  const newPassword = n => {
+    const password = `password-${tag}-anew-${n}`
+    secrets.add(password)
+    return password
+  }
+  const { email, password: forgotten } = forgetful
+  const signInWith = async password =>
+    said(await visitor().call('sign-in/email', { email, password }))
+  const byCode = async (otp, password) =>
+    said(await visitor().call('email-otp/reset-password', { email, otp, password }))
+  // The call that Neon's document names.
+  must(await visitor().call('forget-password/email-otp', { email }))
+  const forCode = await mailed()
+  const [next, newest] = [newPassword(1), newPassword(2)]
+  answers.newPasswordByCode = {
+    mailedToIt: forCode.to === email,
+    wrong: await byCode(otherThan(forCode.secret), next),
+    right: await byCode(forCode.secret, next),
+    again: await byCode(forCode.secret, newest),
+    old: await signInWith(forgotten),
+    new: await signInWith(next),
+  }
+
+  const askForLink = (email, origin = APP, redirectTo = '/auth/reset-password') =>
+    visitor(origin).call('request-password-reset', { email, redirectTo })
+  /** What the app's route answers to the link, as a browser gets it. */
+  const open = async () => {
+    const { pathname, search } = new URL(forLink.secret)
+    const answer = await appRoute(`${pathname.slice('/api/auth/'.length)}${search}`, {})
+    const location = answer.headers.get('location')?.replace(inLink, 'its token') ?? 'nowhere'
+    return `${answer.status} ${location}`
+  }
+  const byLink = async newPassword =>
+    said(await visitor().call('reset-password', { newPassword, token: inLink }))
+  must(await askForLink(email))
+  const forLink = await mailed()
+  const inLink = new URL(forLink.secret).pathname.split('/').at(-1) ?? ''
+  secrets.add(inLink)
+  const opened = await open()
+  const linkSeconds = await secondsOf(`reset-password:${inLink}`)
+  const right = await byLink(newest)
+  const again = await byLink(newPassword(3))
+  const openedAgain = await open()
+  // Nobody has that address, so the next mail is the one after it.
+  const unknown = said(await askForLink('nobody@app-a.test'))
+  // Without cookies Better Auth lets it pass: the address of the link is still the app's.
+  const headers = { origin: 'https://elsewhere.test' }
+  must(await direct('/request-password-reset', { headers, body: { email } }))
+  const fromElsewhere = await mailed()
+  answers.newPasswordByLink = {
+    mailedToIt: forLink.to === email,
+    leadsTo: forLink.secret.replace(inLink, 'its token'),
+    ...{ opened, seconds: linkSeconds, right, again },
+    ...{ openedAgain, unknown, old: await signInWith(next), new: await signInWith(newest) },
+    foreign: said(await askForLink(email, 'https://elsewhere.test')),
+    foreignPage: said(await askForLink(email, APP, 'https://elsewhere.test/')),
+    foreignOriginInLink: fromElsewhere.to !== email || new URL(fromElsewhere.secret).origin !== APP,
+  }
 
   return answers
 }
 
+/** What a server with `confirmAddress` answers. BEN has no confirmed address, and CLEO has one. */
+async function askConfirm(library, nextMail) {
+  const { tag, visitor, said, must, mailed, otherThan } = await appWith(library, nextMail)
+  const signIn = async ({ email, password }) => {
+    const one = visitor()
+    return { said: said(await one.call('sign-in/email', { email, password })), one }
+  }
+  const emailOf = async one =>
+    must(await one.call('get-session?disableCookieCache=true'))?.user.email ?? null
+  const noSession = ({ jar }) => !jar.has(SESSION_COOKIE)
+
+  const listed = await signIn(BEN)
+  const toListed = await mailed()
+  const person = {
+    email: `${tag}-confirms@app-a.test`,
+    password: `password-${tag}-confirms`,
+    name: 'Confirms',
+  }
+  secrets.add(person.password)
+  const one = visitor()
+  const { user } = must(await one.call('sign-up/email', person))
+  const atSignUp = await mailed()
+  const refused = await signIn(person)
+  const atSignIn = await mailed()
+  const wrongPassword = await signIn({ ...person, password: 'not-the-password' })
+  const again = said(await visitor().call('send-verification-email', { email: person.email }))
+  const atRequest = await mailed()
+  const confirm = async (who, otp) =>
+    said(await who.call('email-otp/verify-email', { email: person.email, otp }))
+  const codes = [atSignUp, atSignIn, atRequest]
+  const answers = {
+    confirmed: (await signIn(CLEO)).said,
+    notConfirmed: listed.said,
+    mailedToIt: toListed.to === BEN.email,
+    signUp: { emailVerified: user.emailVerified, noSession: noSession(one) },
+    signIn: { said: refused.said, noSession: noSession(refused.one) },
+    wrongPassword: wrongPassword.said,
+    again,
+    mailedTo: codes.every(({ to }) => to === person.email),
+    // Each new one takes the place of the one before.
+    older: await confirm(one, atSignIn.secret === atRequest.secret ? 'none' : atSignIn.secret),
+    wrong: await confirm(one, otherThan(atRequest.secret)),
+    right: await confirm(one, atRequest.secret),
+    signedIn: (await emailOf(one)) === person.email,
+    twice: await confirm(visitor(), atRequest.secret),
+    then: (await signIn(person)).said,
+  }
+  return answers
+}
+
+/** How long what Neon Auth mailed is good for. @param {string} identifier its name in the database */
+async function secondsOf(identifier) {
+  const { rows } = await database.query(
+    'select "createdAt" as made, "expiresAt" as ends from neon_auth.verification where identifier = $1',
+    [identifier],
+  )
+  return Math.round((rows[0].ends - rows[0].made) / 1000)
+}
+/** Its time is over. @param {string} identifier */
+async function runOut(identifier) {
+  const seconds = await secondsOf(identifier)
+  const past = 'update neon_auth.verification set "expiresAt" = "createdAt" where identifier = $1'
+  await database.query(past, [identifier])
+  return seconds
+}
+
 /** Calls that are no part of Neon Auth here, by what they answer. */
 async function askNotServed() {
-  const link = 'reset-password/a-token-in-a-path'
-  secrets.add('a-token-in-a-path')
   const paths = [
     'ok',
     'error',
     'sign-in/social',
     'callback/google?code=a-code-in-a-query',
-    link,
+    'verify-email?token=a-token-in-a-query',
     'delete-user',
     'magic-link/verify',
   ]
-  secrets.add('a-code-in-a-query')
+  secrets.add('a-code-in-a-query').add('a-token-in-a-query')
   const statuses = {}
   for (const path of [...paths, 'token/anonymous', 'sign-in/social/', '../../elsewhere'])
     for (const method of ['GET', 'POST']) {
@@ -495,15 +651,22 @@ async function askNotServed() {
 }
 
 const result = {}
+const database = new pg.Pool(settings.database)
+run.after(() => database.end())
+const what = process.argv[3]
+if (what === 'confirm') settings.confirmAddress = true
 try {
   const mail = await startMailServer(run)
   const server = await startServer(mail.settings)
-  result.health = await (await fetch(`${settings.origin}/health`)).json()
-  if (process.argv[3] === 'ask') {
+  // No answer of Neon Auth, so it has no line in the log.
+  result.health = await (await plainFetch(`${settings.origin}/health`)).json()
+  if (what !== 'start') {
+    const asked = what === 'ask' ? ask : askConfirm
     result.answers = {}
-    for (const library of LIBRARIES) result.answers[library] = await ask(library, mail.next)
-    result.notServed = await askNotServed()
+    for (const library of LIBRARIES) result.answers[library] = await asked(library, mail.next)
+    result.mailsLeft = mail.mails.length
   }
+  if (what === 'ask') result.notServed = await askNotServed()
   const closed = once(server.child, 'close')
   server.child.kill('SIGTERM')
   await closed

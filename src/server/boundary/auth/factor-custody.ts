@@ -87,7 +87,15 @@ class SpentFactorSteps {
     this.byRun.delete(runId)
   }
 }
-const spentFactorSteps = new SpentFactorSteps()
+
+const SPENT_FACTOR_STEPS = Symbol.for('kovo.spentFactorSteps')
+
+/** The one ledger of this server process, which holds this module twice (`module-copy-brand.ts`). */
+function processSpentFactorSteps(): SpentFactorSteps {
+  const g = globalThis as Record<symbol, SpentFactorSteps | undefined>
+  return (g[SPENT_FACTOR_STEPS] ??= new SpentFactorSteps())
+}
+const spentFactorSteps = processSpentFactorSteps()
 
 /** Run-scope disposer of the spent steps, registered by the run composition root. */
 export function disposeRunFactorSteps(runId: string): void {

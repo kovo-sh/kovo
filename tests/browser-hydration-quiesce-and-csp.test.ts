@@ -158,7 +158,8 @@ describe('structural hydration quiescence', () => {
       // The same request stays open.
       if (cycle === 3) awaited = []
     })
-    const listening = { awaitedBy: () => awaited, awaited: () => awaited }
+    const onlyListens = () => awaited.length === 0
+    const listening = { awaitedBy: () => awaited, awaited: () => awaited, onlyListens }
     const probe = await attachHydrationCspProbe(cdp.context, page, null, listening)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
     assert.ok(report.quiescence.kind === 'quiesced')

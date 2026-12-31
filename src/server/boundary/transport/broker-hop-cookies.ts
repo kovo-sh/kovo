@@ -7,19 +7,36 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
-import { attachedSameSite, recordedDomainOf } from '../custody/session-snapshot-codec.ts'
-import { orderCookiesByPathSpecificity } from '../custody/vault-bundle.ts'
+import {
+  attachedSameSite,
+  custodyCookieOfRecord,
+  recordedDomainOf,
+} from '../custody/session-snapshot-codec.ts'
+import { orderCookiesByPathSpecificity, type PersonaCookieRecord } from '../custody/vault-bundle.ts'
 import {
   cookieDomainMatchesHost,
   cookiePathMatches,
   recordedCookieAdmitsHost,
 } from '../../core/http/cookie-scope.ts'
 
-/** Path scope of one credential cookie the vault (or an isolated login) holds. */
-export interface VaultCookieScope {
+/** Where one cookie slot lives, its name aside. */
+export interface CookieSlotScope {
+  readonly path: string
+  /** Its recorded spelling (`recordedCookieDomain`); `null`: custody never observed the cookie's own `Set-Cookie`. */
+  readonly domain: string | null
+}
+
+/** Scope of one credential cookie the vault (or an isolated login) holds. */
+export interface VaultCookieScope extends CookieSlotScope {
   readonly name: string
   readonly value: string
-  readonly path: string
+}
+
+/** A held cookie's scope. A `Cookie` request pair (no attribute was ever recorded) names no `Domain` of its own. */
+export function vaultCookieScopeOf(record: PersonaCookieRecord): VaultCookieScope {
+  const { name, value, path } = record
+  const isRequestPair = custodyCookieOfRecord(record).sameSite.kind === 'unknown'
+  return { name, value, path, domain: isRequestPair ? null : record.domain }
 }
 
 /** Every `name=value` pair of a `Cookie` header in wire order, repeated names included. */
@@ -33,10 +50,10 @@ export function cookieHeaderPairs(headerValue: string): Array<readonly [string, 
   return out
 }
 
-/** The vault cookies riding one hop, and the custody path of each one whose path the vault knows. */
+/** The vault cookies riding one hop, and the custody scope of each one whose scope the vault knows. */
 export interface VaultHopCookies {
   readonly cookies: Map<string, string>
-  readonly pathByName: ReadonlyMap<string, string>
+  readonly scopeByName: ReadonlyMap<string, CookieSlotScope>
 }
 
 /**
@@ -50,7 +67,7 @@ export function selectVaultHopCookies(
   url: Pick<URL, 'pathname'>,
 ): VaultHopCookies {
   const cookies = new Map<string, string>()
-  const pathByName = new Map<string, string>()
+  const scopeByName = new Map<string, CookieSlotScope>()
   for (const [name, value] of cookieHeaderPairs(cookieHeader ?? '')) {
     if (cookies.has(name)) continue
     const held = scopes.filter(s => s.name === name && s.value === value)
@@ -59,9 +76,9 @@ export function selectVaultHopCookies(
     )
     if (held.length > 0 && riding === undefined) continue
     cookies.set(name, value)
-    if (riding !== undefined) pathByName.set(name, riding.path)
+    if (riding !== undefined) scopeByName.set(name, { path: riding.path, domain: riding.domain })
   }
-  return { cookies, pathByName }
+  return { cookies, scopeByName }
 }
 
 /** Whether cookie path `a` is more specific than `b` (RFC 6265 §5.4 step 2: the longer one, `/app/` over `/app`). */

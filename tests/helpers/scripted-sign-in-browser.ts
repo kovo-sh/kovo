@@ -4,6 +4,7 @@
  * page asks for a code first and posts it to `/auth/code`; `segmented` splits its field into six one-character boxes. A
  * `formless` page has no `<form>`: Enter does nothing there, and only its one untyped button submits.
  */
+import assert from 'node:assert/strict'
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import {
   PersonaAuthManager,
@@ -16,6 +17,9 @@ import { SIGN_IN_STEP_BUDGET } from '../../src/server/core/budgets/run-safety-bu
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
 import { evaluateFieldOf } from './auth-browser-driver-fake.ts'
 import { virtualHostRuntime } from './virtual-host-runtime.ts'
+
+/** Where a page signs in with a password at Firebase. */
+export const FIREBASE_SIGN_IN = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=AIza${'Ab1_-'.repeat(7)}`
 
 /** One request of the app's script; `path` may be another origin's absolute URL. */
 export type Send = (
@@ -33,6 +37,8 @@ export interface PageScript {
   readonly cookies: Cookies | (() => Cookies)
   readonly oneTimeCode?: true | 'segmented'
   readonly formless?: true
+  /** The page signs in at the lab's Firebase first, through Kovo's own router (`scripted-firebase-service.ts`). */
+  readonly asksFirebase?: true
   /** What each origin's web storage holds once signed in (none when absent). */
   readonly storage?: PlaywrightStorageState['origins'] | (() => PlaywrightStorageState['origins'])
   /** For a page that stays open after the sign-in. */
@@ -83,6 +89,23 @@ export function scriptedSignInBrowser(
     }
     let signedIn = false
     let asksCode = false
+    let router: ((route: unknown) => Promise<void>) | null = null
+    const askFirebase = async (typed: object) => {
+      const body = Buffer.from(JSON.stringify({ ...typed, returnSecureToken: true }))
+      const headers = { origin, 'content-type': 'application/json' }
+      const request = {
+        ...{ url: () => FIREBASE_SIGN_IN, method: () => 'POST', resourceType: () => 'fetch' },
+        ...{ headers: () => headers, postDataBuffer: () => body, frame: () => null },
+        isNavigationRequest: () => false,
+      }
+      const ended = Promise.withResolvers<number | string>()
+      await router?.({
+        request: () => request,
+        fulfill: async ({ status }: { status: number }) => ended.resolve(status),
+        abort: async (code: string) => ended.resolve(code),
+      })
+      assert.equal(await ended.promise, 200, 'the sign-in service of the lab')
+    }
     const send: Send = async (method, path, headers, body) => {
       const url = new URL(path, origin).href
       const request = {
@@ -106,6 +129,7 @@ export function scriptedSignInBrowser(
       const typed = asksCode
         ? { code: segmented ? boxes.join('') : filled.get('code') }
         : { email: filled.get('email'), password: filled.get('password') }
+      if (script.asksFirebase && !asksCode) await askFirebase(typed)
       const { res, body } = await send(
         'POST',
         asksCode ? '/auth/code' : '/auth/sign_in',
@@ -204,7 +228,8 @@ export function scriptedSignInBrowser(
         ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
       }))
     const context = {
-      ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
+      route: async (_every: string, handle: typeof router) => void (router = handle),
+      ...{ addInitScript: async () => {}, routeWebSocket: async () => {} },
       storageState: async () => ({
         cookies: [],
         origins: stored().map(({ sessionStorage: _tabOnly, ...entry }) => entry),

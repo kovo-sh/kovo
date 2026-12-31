@@ -32,7 +32,7 @@ import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { gunzipSync } from 'node:zlib'
 
-import { addGuide, GUIDE_SOURCE } from './helpers/cli-guide.ts'
+import { addGuide, GUIDE_SOURCE, guideFiles } from './helpers/cli-guide.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -538,7 +538,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
       { ref: 'test-branch', tag: false, version: log[0].sha },
       { ref: null, tag: false, version: `v${OLDER}` },
     ]
-    const pages = readdirSync(GUIDE_SOURCE).filter(name => name !== 'INVENTORY.md')
+    const pages = guideFiles()
     const install = async (ref: string | null, tag: boolean, older: boolean) => {
       const git = ref === null ? {} : { git: { ref, tag, log } }
       const c = newCase({ ...git, ...(older ? { olderSource: true, latest: OLDER } : {}) })

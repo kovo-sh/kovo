@@ -8,7 +8,8 @@
  *
  * - `decisive_exchange`: a two-round proof's decisive exchange (`probeExchangeOf`: the decisive round's
  *   `role: 'probe'` exchange, else its last host-recorded exchange when the probe never fired);
- * - `navigated_request`: a `browser_csrf` proof's cross-site request, read off the sealed CDP log. The fact log never holds
+ * - `navigated_request`: a `browser_csrf` proof's cross-site request (or a `browser_sso` page-minted callback),
+ *   read off the sealed CDP log. The fact log never holds
  *   Chromium's own hop, so its exchange id is `null`; the round's recorded exchanges are readbacks and never stand in;
  * - `unattributed`: no recorded exchange exists (preflight refusal, no wire sent) or the run has no fact log: an
  *   explicit gap, never a guessed route. A `browser_csrf` proof that observed no single cross-site request is one too.
@@ -95,16 +96,20 @@ export const navigatedTargetOf = (outcome: ProofScriptOutcome): ProofNavigatedTa
     outcome.confirmed ? confirmingRound(outcome)?.['navigatedTarget'] : outcome.navigatedTarget,
   )
 
-/** The target route of one prove verdict: a `browser_csrf` one names its navigated request or a gap, never an exchange. */
+/**
+ * The target route of one prove verdict: the navigated request it stamped (`browser_csrf`, or `browser_sso` on a
+ * page-minted callback), else its decisive exchange. An unstamped `browser_csrf` one is a gap, never an exchange.
+ */
 export function outcomeTargetRouteOf(
   factLog: TargetRouteFactLog | null,
   outcome: ProofScriptOutcome,
   probeExchangeId: string | null,
 ): VerdictTargetRoute {
-  if (resolveOracleRoute(outcome.oracle)?.canonical !== BROWSER_CSRF_ROUTE.route[0])
-    return verdictTargetRouteOf(factLog, probeExchangeId)
   const target = navigatedTargetOf(outcome)
-  if (target === null) return { kind: 'unattributed', gap: 'no_navigated_request' }
+  if (target === null)
+    return resolveOracleRoute(outcome.oracle)?.canonical === BROWSER_CSRF_ROUTE.route[0]
+      ? { kind: 'unattributed', gap: 'no_navigated_request' }
+      : verdictTargetRouteOf(factLog, probeExchangeId)
   const { origin, method, path, protocolOp } = target
   return {
     kind: 'attributed',

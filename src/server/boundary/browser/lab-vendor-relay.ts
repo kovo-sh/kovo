@@ -13,7 +13,7 @@
  *            key never leaves this process; a lab-vendor launch pins only that CA's SPKI
  *            (`buildLabVendorRelayPlaywrightChromiumLaunchOptions`). An undeclared SNI name gets no certificate.
  *   exchange each request is sent through the lab gate by the context's {@link LabVendorSession} (credentialless,
- *            persona-secret refusal, the rules of the lab's Firebase sign-in service, lab-CA TLS, vendor cookies kept
+ *            persona-secret refusal, the rules of the lab's own Firebase services, lab-CA TLS, vendor cookies kept
  *            host-side), the same session the context's route handler answers routed vendor requests with.
  *   end      closing the relay, or aborting its `signal`, ends the session: what the route handler sends goes with it.
  *   refusal  a refused hop is answered with an `x-kovo-egress-denied` error page and reported, never sent elsewhere.

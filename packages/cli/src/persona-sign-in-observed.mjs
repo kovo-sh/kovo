@@ -8,6 +8,7 @@
 
 import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { pinnedNote } from './install-behind.mjs'
+import { SEED_AGAIN } from './lab-database.mjs'
 import { isOtherLabs } from './lab-own-names.mjs'
 import { removeEach } from './persona-test-output.mjs'
 import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
@@ -31,13 +32,13 @@ import { assertNever } from './util.mjs'
  * @typedef {{ text: string, command: string | null }} Fix
  * @typedef {{ kind: 'read', hosts: string[] } | { kind: 'unread', reason: string }} RefusedToApp the outside
  *   hosts the lab's gate refused to the app's own server while Kovo signed in
- * @typedef {{ project: string | null, firebase: boolean, refusedToApp: RefusedToApp }} SignInLab `project`: the lab's compose project,
- *   null without a lab; `firebase`: Google's sign-in addresses lead to Kovo's
+ * @typedef {{ project: string | null, service: string | null, firebase: boolean, refusedToApp: RefusedToApp }} SignInLab `project`: the
+ *   lab's compose project, null without a lab; `service`: the one of the lab that failed the sign-in, null when Kovo does not know it; `firebase`: Google's sign-in addresses lead to Kovo's
  *   service, and only inside the lab
  */
 
 /** Of a project without a lab, or one whose cause does not ask. @type {SignInLab} */
-export const NO_LAB = Object.freeze({ project: null, firebase: false, refusedToApp: Object.freeze({ kind: 'read', hosts: [] }) })
+export const NO_LAB = Object.freeze({ project: null, service: null, firebase: false, refusedToApp: Object.freeze({ kind: 'read', hosts: [] }) })
 
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
@@ -146,7 +147,14 @@ const CAUSE_READERS = {
     const request = parseErrorResponse(raw.request)
     return request?.responder === 'kovo_proxy' ? { request } : null
   },
-  no_session_after_provider: readNothing,
+  provider_refused_app: raw => {
+    const answer = readAnswer(raw)
+    return answer === null ? null : { ...answer, returnTo: typeof raw.returnTo === 'string' ? raw.returnTo : null }
+  },
+  no_session_after_provider: ({ returned }) => {
+    const answer = parseErrorResponse(returned)
+    return { returned: answer === null || answer.responder === 'kovo_proxy' ? null : answer }
+  },
   no_way_back_from_provider: ({ address }) => ({ address: typeof address === 'string' ? address : null }),
   app_did_not_finish: readUnfinished,
   no_account_at_provider: readNothing,
@@ -422,14 +430,25 @@ const NO_WAY_BY_HAND = "tell the user that Kovo cannot sign in to this account: 
 const FIRESTORE = 'firestore.googleapis.com'
 
 /**
+ * The page asked for something at the lab's Firestore that Kovo does not let it do, most often to make a record that is not the
+ * account's own. @returns {Fix[]}
+ */
+const seedMakesIt = () => [{
+  text: 'Do not change the app, --login-url or the secret. The reason in data.check.signIn.blockedRequests names where in Firestore the '
+    + "page wanted to change something. See in the app's code what it makes there, let the lab's seed make that, boot again, and test "
+    + `again. If the page needs more than a record that is there, ${NO_WAY_BY_HAND}`,
+  command: SEED_AGAIN,
+}]
+
+/**
  * Outside hosts that the page or the app's server asked in vain while Kovo signed in: the sign-in may wait for them for good.
  * @param {readonly string[]} hosts @returns {Fix[]}
  */
 function missingHostsFix(hosts) {
   if (hosts.length === 0) return []
   const others = hosts.filter(host => host !== FIRESTORE)
-  const firestore = others.length === hosts.length ? '' : `${FIRESTORE} is the app's database, for which Kovo has nothing: run Google's `
-    + 'Firebase Emulator Suite in the lab, as "Firebase" in `kovo guide external-services` says. '
+  const firestore = others.length === hosts.length ? '' : `${FIRESTORE} is the app's database: turn it on in the lab, as "Firestore" in `
+    + '`kovo guide firebase` says. '
   const rest = others.length === 0 ? '' : `Give the lab a stand-in for each of ${others.join(', ')} that the sign-in needs (leave out `
     + 'analytics and ads), as `kovo guide external-services` says. '
   return [{
@@ -571,6 +590,7 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         + flag)
     }
     case 'write_refused':
+      if (cause.refused.url !== null && new URL(cause.refused.url).hostname === FIRESTORE) return seedMakesIt()
       return addAnotherWay(handles, projectId, known(), lab.firebase)
     case 'refused_by_kovo': {
       // Nothing in the persona can fix that.
@@ -584,12 +604,27 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         command,
       }]
     }
-    case 'no_session_after_provider':
+    case 'provider_refused_app':
+      return [{
+        text: "The lab's sign-in provider refused the app's own request, whoever signs in, so do not change the account, its secret or "
+          + '--login-url: correct what the provider names. A return address that is not registered goes into `redirectUris` of that provider '
+          + `in .kovo/lab.json${cause.returnTo === null ? '' : ` (the app asks for ${cause.returnTo})`}, unless the lab file gives the app a `
+          + "wrong address or client id. Boot the lab, then test again",
+        command: 'kovo lab boot --json',
+      }]
+    case 'no_session_after_provider': {
+      const { returned } = cause
+      const log = `\`${kovoCommand(['lab', 'logs', ...(lab.service === null ? [] : [lab.service]), '--json'], ctx)}\``
+      const next = returned === null
+        ? "Do what the message says; the app's log (`kovo lab logs`) may say why"
+        : `It answered its own callback address, ${requestText(returned)}, with HTTP ${returned.status}: `
+          + `${lab.project === null ? "read the app's own log" : `look at ${log}`} for the reason, and correct that in the app`
       return [{
         text: "The lab's sign-in provider accepted the account, so the account and its secret are not the problem: the app kept no "
-          + "session after it. Do what the message says; the app's log (`kovo lab logs`) may say why. Then test again",
+          + `session after it. ${next}. Then test again`,
         command: again,
       }]
+    }
     case 'no_way_back_from_provider':
       return [{
         text: 'The identity provider took what Kovo typed without an error, so do not change the secret: the sign-in then stopped at '
@@ -615,7 +650,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return [...listScriptHosts(cause.scriptHosts), ...remove(
         "The sign-in page does not lead to the lab's sign-in provider: remove the persona and add it again with "
           + "--login-url set to the app's page or URL that starts that sign-in. An account that signs in with the app's own "
-          + 'password form does not belong in `signIn.accounts` of .kovo/lab.json')]
+          + 'password form does not belong in `signIn.accounts` of .kovo/lab.json. If the message quotes an error that the page threw, '
+          + 'keep the persona and correct that error first')]
     case 'no_secret_step':
       return [...listScriptHosts(cause.scriptHosts), ...remove(
         'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '

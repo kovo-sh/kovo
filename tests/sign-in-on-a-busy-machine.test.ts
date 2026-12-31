@@ -20,7 +20,14 @@ import { SIGN_IN_STEP_BUDGET } from '../src/server/core/budgets/run-safety-budge
 import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
 import { launchDefaultChromium } from '../src/server/boundary/auth/persona-auth.ts'
 import type { PlaywrightCdpSession } from '../src/server/boundary/browser/launch.ts'
-import { FORM, LANDED, signInAt, type DriveOptions } from './helpers/form-login-driver.ts'
+import {
+  ACCOUNT,
+  FORM,
+  LANDED,
+  SESSION,
+  signInAt,
+  type DriveOptions,
+} from './helpers/form-login-driver.ts'
 import { mailSignInApp } from './helpers/mail-sign-in-app.ts'
 import { outsideHost } from './helpers/outside-host.ts'
 import { chromiumGap } from './helpers/real-sign-in-browser.ts'
@@ -107,6 +114,51 @@ test('a control that computes before it fetches its form is seen to open it', as
   assert.deepEqual(app.writes, ['POST /login'])
 })
 
+/** Its password field comes only once `shows` happened, and moves no button; an app counts each form it gets as a try. */
+const showsPassword = (shows: string, button: string) => `
+  <form id="login"><input name="username" autocomplete="username">${button}<span id="rest"></span></form>
+  <script>
+    const form = document.getElementById('login')
+    const show = event => {
+      if (form.password) return
+      if (event.type === 'click') event.preventDefault()
+      document.getElementById('rest').innerHTML = '<input name="password" type="password">'
+    }
+    form.onsubmit = event => {
+      event.preventDefault()
+      if (form.password) fetch('/login', { method: 'POST', body: new URLSearchParams(new FormData(form)) })
+        .then(() => { location.href = '/home' })
+    }
+    ${shows}
+  </script>`
+const GO = '<button type="submit">Go</button>'
+for (const [what, page] of [
+  [
+    'a password field that comes just as Kovo presses the button is never sent empty',
+    showsPassword("form.querySelector('button').onpointerdown = show", GO),
+  ],
+  [
+    'a password field that comes just as Kovo presses Enter is never sent empty',
+    showsPassword('form.username.onkeydown = show', GO.replace('>', ' hidden>')),
+  ],
+  [
+    'a page that shows its password field because of the press gets that press',
+    showsPassword("form.querySelector('button').onclick = show", GO),
+  ],
+] as const)
+  test(what, async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const bodies: string[] = []
+    const app = await signInFlowApp(t, {
+      'GET /login': { body: page },
+      'POST /login': (_req, body) => (bodies.push(body), { json: {}, headers: SESSION }),
+    })
+    const ended = await signInAt(app.origin, { timeoutMs: 15_000 })
+    assert.ok(!(ended instanceof Error), String(ended))
+    const typed = new URLSearchParams({ username: ACCOUNT.email, password: ACCOUNT.password })
+    assert.deepEqual(bodies, [typed.toString()])
+  })
+
 test('a script of a listed host loads although the browser tells late what asked for it', async t => {
   if (SKIP !== null) return t.skip(SKIP)
   const cdn = await outsideHost(t, 'cdn.example.test', {
@@ -154,6 +206,62 @@ test('a wait for silence that nobody waits for any more does not end the next on
   listeners.get('requestfinished')?.(request as never)
   await settling(quietSettleMs)
   await step
+})
+
+test('a password counts as kept only when the page had its turn and nobody told of a request with it', async () => {
+  const [EMAIL, PASSWORD, LIMIT_MS] = [ACCOUNT.email, ACCOUNT.password, 60_000]
+  /** The body of a request, as one of the two tells it. */
+  type Body = string | 'not_shown'
+  /** `browser` stays silent for as long as its network process gets no processor. */
+  const kept = async (told: {
+    readonly page?: Body
+    readonly browser?: Body
+    readonly turn?: 'never'
+  }): Promise<boolean> => {
+    const clock = virtualHostRuntime()
+    const listeners = new Map<string, (value: unknown) => void>()
+    const on = (event: string, listener: (value: unknown) => void) => listeners.set(event, listener)
+    const activity = new SignInPageActivity(clock, LISTENS_NOWHERE)
+    activity.attach({ on } as unknown as AuthBrowserContext)
+    await activity.followSession({
+      on,
+      send: async (method: string) =>
+        await (method === 'Runtime.evaluate' && told.turn === 'never' ? new Promise(() => {}) : {}),
+    } as unknown as PlaywrightCdpSession)
+    activity.typesPassword({ typed: PASSWORD, account: EMAIL })
+    const [url, method] = ['http://app-a.test/login', 'POST']
+    const headers = { 'content-type': 'application/x-www-form-urlencoded' }
+    const { page, browser } = told
+    if (page !== undefined) {
+      const postData = page === 'not_shown' ? {} : { postData: page }
+      const request = { url, method, headers, ...postData }
+      listeners.get('Network.requestWillBeSent')?.({ requestId: 'sent', type: 'Fetch', request })
+    }
+    if (browser !== undefined)
+      listeners.get('request')?.({
+        ...{ url: () => url, method: () => method, headers: () => headers },
+        postDataBuffer: () => (browser === 'not_shown' ? null : Buffer.from(browser)),
+      })
+    const answer = activity.keptPassword(new AbortController().signal, LIMIT_MS)
+    for (const ms of [0, quietSettleMs, LIMIT_MS]) {
+      await clock.advance(ms)
+      await new Promise(done => setImmediate(done))
+    }
+    return await answer
+  }
+  const [ADDRESS, BOTH] = [`email=${EMAIL}`, `email=${EMAIL}&password=${PASSWORD}`]
+  for (const [told, expected] of [
+    [{}, true],
+    [{ page: ADDRESS }, true],
+    // A form that opens a page: only the browser shows what is in it.
+    [{ page: 'not_shown', browser: ADDRESS }, true],
+    [{ page: BOTH }, false],
+    [{ page: 'not_shown' }, false],
+    [{ page: 'not_shown', browser: BOTH }, false],
+    [{ browser: BOTH }, false],
+    [{ turn: 'never' }, false],
+  ] as const)
+    assert.equal(await kept(told), expected, JSON.stringify(told))
 })
 
 /** What never yields: the page itself, or only a frame of another site, which has a process of its own. */

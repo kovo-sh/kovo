@@ -6,8 +6,8 @@
  * Judged verdict / thin wire / storage seam (`JUDGED_SEAM_FILES`), and none of those imports Tier 3. The review's
  * neutral helpers (`NEUTRAL_HELPERS`) import no tier file themselves, so they can never bridge a Tier 3 row into a
  * Tier 1 / Tier 2 sink. The one review pass (`REVIEW_COORDINATOR_FILES`) never imports Tier 1, and nothing in a tier
- * imports it back. The symbol half (a tier brand named in another tier's
- * seam or in the coordinator) is `scripts/lib/adt-tier-firewall.mts`.
+ * imports it back. The symbol half (a lower tier brand named in the
+ * confirmation seam or in the coordinator) is `scripts/lib/adt-tier-firewall.mts`.
  */
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { JUDGED_SEAM_FILES, REVIEW_COORDINATOR_FILES } from '../lib/adt-tier-firewall.mts'

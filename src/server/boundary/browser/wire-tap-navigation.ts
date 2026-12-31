@@ -8,11 +8,14 @@ import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { originRoleFor } from '../../core/scope/policy.ts'
+import { isRedirectStatus } from '../egress/gateway-headers.ts'
 import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import type { Grant } from '../transport/broker.ts'
-import type { RedirectOutcome } from '../transport/broker-redirect-outcome.ts'
-import type { BrokerExchangeResult } from '../transport/broker-types.ts'
 import type { TappedNavigation } from './browser-session-hydration.ts'
+import { isAssetOriginAllowed } from './scoped-browser-request-policy.ts'
+import type { AssetOriginScope } from './scoped-browser-types.ts'
 import { deniedRequestOf, type DeniedRequest } from './wire-tap-nav-ledger.ts'
 
 /** The request fields navigation helpers read (structurally the WireTap's tapped request). */
@@ -25,7 +28,7 @@ interface NavigationRequest {
 
 /** The visit scope navigation helpers read (structurally a `WireTapSite`). */
 interface NavigationScope {
-  readonly grant: Pick<Grant, 'canRead' | 'labVendorRoutes'>
+  readonly grant: Pick<Grant, 'canRead' | 'labVendorRoutes' | 'scopePolicy'>
   readonly pageOrigin: string
   readonly secrets: readonly NamedSecret[]
   readonly onDenied: (denied: DeniedRequest) => void
@@ -56,7 +59,8 @@ export function requestPageUrl(site: NavigationScope, req: NavigationRequest): s
  * Document 3xx passthrough: the redirect target Chromium should follow itself (so `window.location` and the SPA router
  * hydrate at the real post-redirect URL); the followed request is brokered like the first (`wire-tap-native-hops.ts`). An unparseable, non-http(s) or out-of-grant target is reported as a
  * full `redirect_refused` {@link DeniedRequest} (a root-document redirect is a root navigation attempt) and never
- * passed on (`null`); `undefined` when the response is not a document redirect.
+ * passed on (`null`); `undefined` when the response is not a document redirect. A sub-resource's is
+ * {@link subresourceRedirectOf}.
  */
 export function documentRedirectTarget(
   site: NavigationScope,
@@ -83,11 +87,35 @@ export function documentRedirectTarget(
   return target
 }
 
-/** The refusal of a sub-resource's redirect (`null`: none). A document's 3xx is Chromium's to follow, never refused here. */
-export function refusedSubresourceRedirect(
-  resourceType: string,
-  exchange: Pick<BrokerExchangeResult, 'redirectOutcome'>,
-): Extract<RedirectOutcome, { kind: 'redirect_refused' }> | null {
-  const outcome = exchange.redirectOutcome
-  return resourceType !== 'document' && outcome?.kind === 'redirect_refused' ? outcome : null
+/** A sub-resource's redirect: Chromium follows it (by its own CORS rules), or the host refuses its target first. */
+export type SubresourceRedirect =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'followed'; readonly target: URL }
+  | { readonly kind: 'refused'; readonly code: 'malformed_location' | 'out_of_scope' }
+
+/**
+ * Judged before Chromium is handed the 3xx: a target the visit's scope gives no role is never followed. A target on the
+ * redirecting origin itself needs none (a passive asset's host); every followed request is judged in full again.
+ */
+export function subresourceRedirectOf(
+  site: NavigationScope & { readonly assetScope: AssetOriginScope | undefined },
+  req: NavigationRequest,
+  status: number,
+  responseHeaders: HeaderBag,
+): SubresourceRedirect {
+  const location = headerCI(responseHeaders, 'location')
+  if (req.resourceType === 'document' || !isRedirectStatus(status) || location === '')
+    return { kind: 'none' }
+  const target = URL.parse(location, req.url)
+  if (target === null) return { kind: 'refused', code: 'malformed_location' }
+  const { canRead, scopePolicy, labVendorRoutes } = site.grant
+  const isAsset = whenCanonicalOrigin(origin => isAssetOriginAllowed(origin, site.assetScope))
+  const inScope =
+    target.origin === req.url.origin ||
+    canRead(target.origin) ||
+    (scopePolicy !== undefined && originRoleFor(scopePolicy, target.origin) !== null) ||
+    isAsset(target.origin) ||
+    matchLabVendorHost(labVendorRoutes ?? NO_LAB_VENDOR_ROUTES, target).kind === 'vendor'
+  const web = target.protocol === 'http:' || target.protocol === 'https:'
+  return web && inScope ? { kind: 'followed', target } : { kind: 'refused', code: 'out_of_scope' }
 }

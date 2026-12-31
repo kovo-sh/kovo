@@ -50,6 +50,7 @@ import type {
   ResolvedPersona,
 } from '../custody/vault.ts'
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
+import { frameForGateway, namedBySignIn } from '../custody/lab-gateway.ts'
 import { loginRequestHeaders } from '../custody/vault-login-headers.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -280,7 +281,9 @@ function jsonSessionRefresh(
           carrier,
           refreshToken: currentRefreshToken,
         })
-        commitPersonaSessionSnapshot(persona.sessionPath!, rotated)
+        // Who the account is, its login said: a renewal that answers with somebody else's token changes nothing of that.
+        const { signedInAs } = session
+        commitPersonaSessionSnapshot(persona.sessionPath!, { ...rotated, signedInAs })
       },
       { persist: true, runId, signal: refreshSignal },
     )
@@ -523,6 +526,7 @@ export async function jsonLoginStrategy(
     normalizeVerifyPath(config.verifyPath),
     config.verifyOrigin ?? loginTarget.url,
   ).href
+  const gateway = persona.labGateway ?? { kind: 'none' as const }
   const probe: JsonLoginReplayProbe = async (credential, cookieBundle, purpose) => {
     const probeTarget = await deps.assertCredentialTarget(
       probeUrl,
@@ -544,8 +548,15 @@ export async function jsonLoginStrategy(
       Accept: '*/*',
       ...credentialUserAgent(config.headers),
     }
-    if (credential) setHeader(headers, credential.name, credential.value)
-    if (frameCookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(frameCookies)
+    const own = credential ? { [credential.name]: credential.value } : {}
+    const sent = frameForGateway(
+      { headers: own, cookies: frameCookies, storage: null },
+      gateway,
+      probeOrigin,
+      { kind: 'as_given' },
+    )
+    for (const [name, value] of Object.entries(sent?.headers ?? {})) setHeader(headers, name, value)
+    if (sent?.cookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(sent.cookies)
     const probeInit = { method: 'GET', headers, redirect: 'manual' as const }
     const probeTimeoutMs = Math.min(deps.timeoutMs, 8_000)
     const probeRes = await deps.credentialFetch(
@@ -582,7 +593,9 @@ export async function jsonLoginStrategy(
     submittedSecrets: [email, password],
     probe,
   })
-  const session = deps.finishSession(persona.sessionPath, minted, persist)
+  const signedInAs = namedBySignIn(gateway, [minted.value])
+  const named = signedInAs === undefined ? minted : { ...minted, signedInAs }
+  const session = deps.finishSession(persona.sessionPath, named, persist)
   const { headerType, expiresAt } = session
   const holdsToken = tokenSource.kind !== 'cookie_only'
   // A cookie session has a refresh of its own only when the operator declared the cookie grant.
@@ -625,7 +638,7 @@ export async function jsonLoginStrategy(
     handle: persona.handle,
     adapterUsed: 'json',
     headerType,
-    ...{ pageGets: [], accountAnswers: [], heldBack: [] },
+    ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session,
     ...(holdsToken ? { expiresAt } : {}),
     ...(renewer ? { refresh: renewer, refreshIntervalSec } : {}),

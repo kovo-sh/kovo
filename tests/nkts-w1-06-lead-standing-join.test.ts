@@ -2,8 +2,7 @@
  * Rung-1 (<5s, no network, no LLM, real `Store`): a reviewed Tier 2 / Tier 3 row is exported, counted and listed only
  * while the `verification_leads` row it was reviewed from still stands.
  *   - true positive: a standing row exports on every surface; a board lead has no backing row to lose;
- *   - clean twin: a lead a later close retracted, or a Tier 1 finding superseded, takes its reviewed row with it;
- *   - recall: an orphaned row never silences, nor swallows the verdict of, a later review of the same question.
+ *   - clean twin: a lead a later close retracted, or a Tier 1 finding superseded, takes its reviewed row with it.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -37,7 +36,7 @@ import type {
   VerificationLeadInput,
 } from '../src/server/storage/repos/verification-leads.ts'
 import { Store } from '../src/server/store.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -79,44 +78,23 @@ async function harness(t: TestContext) {
     kisSnapshotId: `kis-${path}`,
   })
   const lead = (path: string) => storage.upsertVerificationLead(inputOf(path))
-  const subjectOf = (path: string, sourceLeadRef: string) => {
-    const { origin, method, pathTemplate, operationKey } = inputOf(path)
-    return { sourceLeadRef, origin, method, pathTemplate, operationKey }
-  }
   const tier2 = (l: StoredVerificationLead) =>
     storage.recordPolicyCorroboratedAssessment(runId, l, JUDGED, null)
-  const tier3 = (l: StoredVerificationLead) => {
-    const verdict = mintSourceEvidence(
-      {
-        intakeSource: 'kernel_reject_unreviewed',
-        wireWitness: {
-          leadId: l.id,
-          kisSnapshotId: l.kisSnapshotId!,
-          admitClass: 'premise_gap',
-          rejectCode: 'missing_victim_canary',
-        },
+  const tier3 = (l: StoredVerificationLead) =>
+    insertSourceEvidencedRow(storage, runId, {
+      ...{ sourceLeadRef: l.id, origin: ORIGIN, method: 'GET', pathTemplate: l.pathTemplate },
+      ...{ vulnClass: 'bola', vulnerabilityCase: 'The handler never checks the owner.' },
+      wireWitness: {
+        kisSnapshotId: l.kisSnapshotId!,
+        admitClass: 'premise_gap',
+        rejectCode: 'missing_victim_canary',
       },
-      'The handler never checks the owner.',
-    )
-    return storage.recordSourceEvidencedFinding(
-      runId,
-      subjectOf(l.pathTemplate, l.id),
-      { ...verdict, vulnClass: 'bola' },
-      'test-model',
-      () => false,
-    )
-  }
-  const boardTier3 = (path: string, vulnClass: string, conflictsWith = () => false) =>
-    storage.recordSourceEvidencedFinding(
-      runId,
-      subjectOf(path, `board-${path}`),
-      {
-        ...mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, 'No check.'),
-        vulnClass,
-      },
-      'test-model',
-      conflictsWith,
-    )
+    })
+  const boardTier3 = (path: string, vulnClass: string) =>
+    insertSourceEvidencedRow(storage, runId, {
+      ...{ sourceLeadRef: `board-${path}`, origin: ORIGIN, method: 'GET', pathTemplate: path },
+      ...{ vulnClass, vulnerabilityCase: 'No check.' },
+    })
   /** A later close that admits only `kept`: every other open lead is refuted and deleted. */
   const retractAllBut = (...kept: string[]) =>
     storage.reconcileRunLeads(runId, kept.map(inputOf)).retracted
@@ -214,26 +192,14 @@ test('Tier 3: a row an older build reviewed from an unproved explore lead still 
     exchangeIds: ['x-probe', 'x-refused'],
   })
   for (const path of ['/kept', '/refuted', '/proved']) {
-    const { id, origin, method, pathTemplate, operationKey } = storage.upsertVerificationLead(
-      inputOf(path),
-    )
-    const verdict = mintSourceEvidence(
-      { intakeSource: 'board_lead', wireWitness: null },
-      'The handler never checks the owner.',
-    )
-    const row = storage.recordSourceEvidencedFinding(
-      runId,
-      { sourceLeadRef: id, origin, method, pathTemplate, operationKey },
-      { ...verdict, vulnClass: 'bola' },
-      'test-model',
-      () => false,
-    )
+    const { id } = storage.upsertVerificationLead(inputOf(path))
     // Nothing mints this source any more; a store of an older build still holds it.
-    storage.client
-      .prepare("UPDATE source_evidenced_findings SET intake_source = 'explore_wire' WHERE id = ?")
-      .run(row.id)
-    const stored = storage.listSourceEvidencedFindingsForRun(runId).find(f => f.id === row.id)
-    assert.ok(stored?.intakeSource === 'explore_wire')
+    const stored = insertSourceEvidencedRow(storage, runId, {
+      ...{ sourceLeadRef: id, origin: ORIGIN, method: 'GET', pathTemplate: path },
+      ...{ vulnClass: 'bola', vulnerabilityCase: 'The handler never checks the owner.' },
+      intakeSource: 'explore_wire',
+    })
+    assert.ok(stored.intakeSource === 'explore_wire')
     assert.deepEqual(stored.leadStanding, { kind: 'standing' })
   }
   assert.deepEqual(surfaces().tier3, ['/kept', '/proved', '/refuted'])
@@ -247,32 +213,6 @@ test('Tier 3: a row an older build reviewed from an unproved explore lead still 
   )
   assert.equal(storage.reconcileRunLeads(runId, [inputOf('/kept')]).retracted, 1)
   assert.deepEqual(surfaces(), { tier2: [], tier3: ['/kept'], internal: 0 })
-})
-
-test('a new Tier 3 verdict replaces an orphaned row, never a standing or a dismissed one', async t => {
-  const h = await harness(t)
-  const kept = h.tier3(h.lead('/kept'))
-  const orphan = h.tier3(h.lead('/refuted'))
-  const related = h.tier3(h.lead('/related'))
-  const dismissed = h.tier3(h.lead('/dismissed'))
-  h.storage.dismissSourceEvidencedFinding(h.runId, dismissed.id, 'by design')
-  h.retractAllBut('/kept')
-
-  assert.equal(h.boardTier3('/kept', 'bola').id, kept.id, 'a standing row answers the question')
-  const same = h.boardTier3('/refuted', 'bola')
-  assert.notEqual(same.id, orphan.id)
-  const other = h.boardTier3('/related', 'idor', () => true)
-  assert.notEqual(other.id, related.id)
-  const triaged = h.boardTier3('/dismissed', 'bola')
-  assert.deepEqual([triaged.id, triaged.operatorNote], [dismissed.id, 'by design'])
-  assert.deepEqual(
-    h.storage
-      .listSourceEvidencedFindingsForRun(h.runId)
-      .map(f => f.id)
-      .toSorted(),
-    [kept.id, same.id, other.id, dismissed.id].toSorted(),
-  )
-  assert.deepEqual(h.surfaces().tier3, ['/kept', '/refuted', '/related'])
 })
 
 test('the live close: board posts change no stored row, standing or retracted, and open no review', async t => {

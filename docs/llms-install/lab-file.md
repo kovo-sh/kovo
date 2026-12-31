@@ -269,6 +269,7 @@ clone:
 Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env` on the services that need
 them (relative to `.kovo/`), or `${NAME}`. Never paste a secret value into any other file. Use test-mode keys only
 (for example `sk_test_...`), never live keys, and never point the lab at an account where a test could destroy data.
+A lab with a live Stripe or Clerk key (`sk_live_...`) does not start: Kovo names the variable, and the line in `.kovo/.env`.
 
 Variables like `${DATABASE_URL}` in the lab file come only from the repo's own `.env.example` and `.env` (in the
 repo root) and from `.kovo/.env`, in that order (later files win). Kovo never passes the host's environment to the
@@ -309,7 +310,8 @@ Kovo checks the file before it starts anything. It stops a lab that still runs w
 - a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`: Kovo's Firebase sign-in service (see
   `kovo guide firebase`), and with it a service that sets `FIREBASE_AUTH_EMULATOR_HOST`;
 - a service or alias named `kovo-firestore` or `kovo-firestore-emulator`, and a volume named `kovo-firestore-emulator` or
-  `kovo-firestore-data`: Kovo's Firestore (same page), and with it a service that sets `FIRESTORE_EMULATOR_HOST`;
+  `kovo-firestore-data`: Kovo's Firestore (same page), and with it a service that sets `FIRESTORE_EMULATOR_HOST`
+  or is named `firestore`;
 - a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`: Kovo's Neon (see `kovo guide neon`), and with it
   a `NEON_AUTH_BASE_URL` that is not the lab's;
 - a service or alias named `kovo-workos` and a volume named `kovo-workos-data`: Kovo's WorkOS sign-in service (see

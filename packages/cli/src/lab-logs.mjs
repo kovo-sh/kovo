@@ -18,6 +18,7 @@ import { refusedCall } from './lab-refused-calls.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
+import { wrongNames, wrongNamesText } from './lab-wrong-names.mjs'
 import { resolveHome } from './rpc.mjs'
 import { machineOff, machineOffText } from './sandbox-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -48,14 +49,14 @@ function labSecrets(home, repo) {
 }
 
 /** What only its name brings up: a copy of a vendor, or the container of Kovo's stand-ins. @param {string} name a service's */
-const isReadByName = name => isVendorCopy(name) || name === LAB_EXT_SERVICE
+export const isReadByName = name => isVendorCopy(name) || name === LAB_EXT_SERVICE
 
 /**
  * The lab's containers, stopped ones included. Of those Kovo puts into every lab only the one of its stand-ins.
  * @param {LabEngine} engine @param {string} project
  * @returns {Promise<{ kind: 'listed', containers: LabContainer[] } | { kind: 'failed', reason: string }>}
  */
-async function labContainers(engine, project) {
+export async function labContainers(engine, project) {
   const format = `{{.ID}} {{.Label "${SERVICE_LABEL}"}} {{.Status}}`
   const res = await engine.docker(['ps', '-a', '--no-trunc', '--filter', `label=${PROJECT_LABEL}=${project}`, '--format', format])
   if (res.code !== 0) return { kind: 'failed', reason: lastLine(res) }
@@ -83,19 +84,20 @@ function stampedLines(text) {
 
 /**
  * @param {LabEngine} engine @param {LabContainer} container @param {LogRange} range
- * @param {(line: string) => string} scrub @returns {Promise<ServiceLog>}
+ * @param {(line: string) => string} scrub @param {(lines: string[]) => void} onRead gets the lines before anything in them is hidden
+ * @returns {Promise<ServiceLog>}
  */
-async function serviceLog(engine, { id, name, state }, { count, since }, scrub) {
+async function serviceLog(engine, { id, name, state }, { count, since }, scrub, onRead) {
   const res = await engine.docker(['logs', '--timestamps', '--tail', String(count), ...since, id], { newestLines: count })
   if (res.code !== 0) return { kind: 'unreadable', name, state, reason: redactText(scrub(lastLine(res))) }
   // An app logs requests to stdout and its crash to stderr: the two streams in the order they were written. A line that the app
   // wrote over again and again (a progress bar) is many.
-  const lines = [...stampedLines(res.stdout), ...stampedLines(res.stderr)]
+  const raw = [...stampedLines(res.stdout), ...stampedLines(res.stderr)]
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     .slice(-count)
     .flatMap(({ line }) => (name === LAB_EXT_SERVICE ? refusedCall(line)?.line ?? [] : line))
-    .map(line => redactText(scrub(line)))
-  return { kind: 'read', name, state, lines }
+  onRead(raw)
+  return { kind: 'read', name, state, lines: raw.map(line => redactText(scrub(line))) }
 }
 
 const usage = message => new CliError(message, { exitCode: 8, hint: 'See `kovo lab --help`.' })
@@ -160,8 +162,12 @@ export async function cmdLabLogs(ctx, flags, overrides = {}, positionals = []) {
     const chosen = service === undefined ? ofTheApp : containers.filter(c => c.name === service)
     if (chosen.length === 0) throw usage(`The lab has no service "${service}". Its services: ${namesOf(containers)}.`)
     const scrub = labSecretScrub(labSecrets(home, lab.repo))
-    const logs = await Promise.all(chosen.map(container => serviceLog(engine, container, range, scrub)))
-    const left = service === undefined ? ` Kovo's own services are left out.${more}` : ''
+    /** @type {import('./lab-wrong-names.mjs').ReadLog[]} */
+    const read = []
+    const logs = await Promise.all(chosen.map(container =>
+      serviceLog(engine, container, range, scrub, lines => read.push({ service: container.name, lines }))))
+    const wrong = wrongNamesText(wrongNames(labProjectName(lab.repo), containers.map(c => c.name), read))
+    const left = (service === undefined ? ` Kovo's own services are left out.${more}` : '') + (wrong && ` ${wrong}`)
     const what = service === LAB_EXT_SERVICE ? "requests that Kovo's stand-ins refused, from the log" : 'log lines'
     const head = `The newest ${what} of ${namesOf(chosen)}, at most ${range.count} per service (\`--tail <n>\` for more).${left}`
     return emit('ok', flags.json ? head : [head, ...logs.flatMap(shownLog)].join('\n'), { logs })

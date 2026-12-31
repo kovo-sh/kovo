@@ -20,7 +20,9 @@ export interface AppliedSubdomainDiscovery {
   thirdPartyOrigins: string[]
 }
 
-export function buildDnsSource(sub: DiscoveredSubdomain): DnsSource {
+/** DNS ownership evidence, or `undefined` when the CNAME lookup failed: the store then keeps its classification. */
+export function buildDnsSource(sub: DiscoveredSubdomain): DnsSource | undefined {
+  if (!Array.isArray(sub.cnames)) return undefined
   const recordTypes: ('A' | 'AAAA' | 'CNAME')[] = []
   if (sub.cnames.length > 0) recordTypes.push('CNAME')
   if (sub.addresses.some(addr => !addr.includes(':'))) recordTypes.push('A')
@@ -39,7 +41,8 @@ export function buildDnsSource(sub: DiscoveredSubdomain): DnsSource {
  *   (stripping only a leading `www.`), admitting ONLY `*.anchor` — never widening to a shared
  *   PaaS/SaaS vendor apex.
  * - Never auto-admits origins declined by the operator in scope review (`runs.declined_origins`),
- *   nor hosts that only answered because of wildcard DNS (`wildcardOnly` or `wildcardApexes`).
+ *   nor hosts that only answered because of wildcard DNS (`wildcardOnly` or `wildcardApexes`),
+ *   nor hosts whose CNAME lookup failed (ownership unknown).
  * - Routes all dynamic admissions through `storage.runsRepo.admitDynamicOrigin`, which bumps
  *   `scopeRevision` and emits `asset.auto_admitted`.
  */
@@ -55,9 +58,11 @@ export function applyDiscoveredSubdomainsToRun(
   // Operator-owned rows are never flipped (`reconcileAssetClassification`).
   const reclassifiedOrigins: string[] = []
   for (const sub of result.discovered) {
+    const dnsSource = buildDnsSource(sub)
+    if (!dnsSource) continue
     const reconciled = storage.projectsRepo.reconcileRunCandidateClassification(runId, sub.origin, {
       thirdParty: sub.thirdParty,
-      dnsSource: buildDnsSource(sub),
+      dnsSource,
       thirdPartyReason: sub.thirdParty ? 'phase0_third_party_cname' : 'phase0_first_party_dns',
     })
     if (reconciled.changed) reclassifiedOrigins.push(sub.origin)
@@ -113,6 +118,7 @@ export function applyDiscoveredSubdomainsToRun(
       [...allowedAnchors].find(anchor => matchesAutoAdmitAnchor(subHost, anchor)) ?? null
     const isDeclined = storage.runsRepo.isOriginDeclined(runId, sub.origin)
     const shouldAutoAdmit =
+      dnsSource !== undefined &&
       !sub.thirdParty &&
       !isWildcardHost &&
       !isDeclined &&

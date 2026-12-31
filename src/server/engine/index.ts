@@ -5,6 +5,7 @@
  */
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-seam-browser.ts'
+import type { LabGateway } from '../../domain.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
@@ -178,8 +179,12 @@ export interface V9Option7ExecutionSeam {
     readonly phase0SpecDocuments?: readonly Phase0ServedDocument[]
     /** Where the project's lab keeps its data (`projectLabDataStores`), read once per run; absent => none known. */
     readonly labDataStores?: readonly string[]
+    /** The gateway of the project's lab (`projectLabGateway`), read once per run; absent => none. */
+    readonly labGateway?: LabGateway
     /** What the services Kovo runs in the lab mean for the run (`projectLabNotes`), read once per run; absent => none. */
     readonly labNotes?: readonly string[]
+    /** The project's own addresses that this run does not cover (`uncoveredOriginsOf`); absent => none known. */
+    readonly uncoveredOrigins?: readonly string[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>

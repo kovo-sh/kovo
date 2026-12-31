@@ -304,13 +304,16 @@ describe('an admitted guard at the WireTap', () => {
   })
 
   for (const status of [307, 308] as const)
-    test(`a fetch the broker follows never repeats its write through a ${status} at a refused target`, async () => {
+    test(`a fetch never repeats its write through a ${status} at a refused target`, async () => {
       const refused = await tapped('POST', `${LAB}/notes`, { to: PRINCIPAL, status }, 'fetch')
       assert.deepEqual(refused.wire, ['POST /notes'], 'nothing is sent to the redirect target')
       assert.deepEqual([refused.aborted, refused.fulfilled], [true, false])
       const other = { to: `${LAB}/other`, status }
       const admitted = await tapped('POST', `${LAB}/notes`, other, 'fetch')
-      assert.deepEqual(admitted.wire, ['POST /notes', 'POST /other'])
-      assert.equal(admitted.fulfilled, true)
+      assert.deepEqual(admitted.wire, ['POST /notes'], 'the host follows nothing itself')
+      assert.deepEqual([admitted.aborted, admitted.fulfilled], [false, true])
+      // Chromium does, and that request is judged like any other (`tests/ui/scan-browser-cors-redirects.test.ts`).
+      const followed = await tapped('POST', PRINCIPAL, null, 'fetch')
+      assert.deepEqual([followed.wire, followed.aborted], [[], true])
     })
 })

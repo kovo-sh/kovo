@@ -42,6 +42,7 @@ import {
   renewedAs,
   renewingService,
 } from './helpers/firebase-fresh-token-review.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const SIGN_IN_BROWSER: FirebaseBrowser = {
   kind: 'sign_in',
@@ -163,7 +164,7 @@ describe('whose renewal token it is', () => {
     const others: readonly FirebaseBrowser[] = [
       SIGN_IN_BROWSER,
       { kind: 'sign_in', typed: () => ({ password: BOB.password, account: BOB.email }) },
-      { kind: 'scan', passwords: () => [ADA.password] },
+      scanBrowser(() => [ADA.password]),
       { kind: 'no_account' },
     ]
     for (const place of [lab, second])

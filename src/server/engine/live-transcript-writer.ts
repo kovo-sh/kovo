@@ -30,6 +30,7 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { type HostRuntime, type HostTimer, liveHostRuntime } from '../core/fx/host-runtime.ts'
 import { type Option7TurnUsage } from '../core/usage/turn-usage.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher, type NamedSecret, type SecretMatcher } from '../redact.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import { SQLITE_DEFAULT_BUSY_TIMEOUT_MS } from '../storage/store-session.ts'
 import type { AssistantReasoning } from './engine-contracts.ts'
 
@@ -214,6 +215,21 @@ async function retryTranscriptBusy<T>(runtime: HostRuntime, write: () => Promise
   }
 }
 
+type TurnData = { assetId: string; branchId: string; turn: number; turnsExecuted: number; usage?: Option7TurnUsage }
+type PendingTurn = { model: Array<Record<string, unknown>>; data: TurnData; turnsExecuted: number }
+
+/**
+ * The one state of a writer. `failure` is the first diagnostic (`null` while nothing failed) and is independent of the
+ * phase: opening, committing and closing can each fail in any phase, and a failed writer still drains what waits.
+ */
+type WriterState = { readonly failure: string | null } & (
+  | { readonly phase: 'idle' }
+  /** Turns wait for the batch window; `timer` ends it. */
+  | { readonly phase: 'batching'; readonly rows: PendingTurn[]; readonly timer: HostTimer }
+  /** No turn is accepted any more; `done` settles once the last batch and the storage are finished. */
+  | { readonly phase: 'closed'; readonly done: Promise<void> }
+)
+
 /** Open (or create) the durable v9 transcript for one worker session. Never throws; degrades to a no-op writer. */
 export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWriterOptions): V9DurableTranscriptWriter {
   const sessionsDir = join(options.directory, 'agent-sessions')
@@ -221,16 +237,13 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   const runtime = options.runtime ?? liveHostRuntime
   const secrets = options.secrets ?? []
   const matcher: SecretMatcher | undefined = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
-  let disabled = false
-  let closed = false
   let written = 0
   let recorded = 0
   let dropped = 0
-  let firstError: string | null = null
+  let state: WriterState = { phase: 'idle', failure: null }
   const fail = (message: string): void => {
-    if (disabled) return
-    disabled = true
-    firstError = message
+    if (state.failure !== null) return
+    state = { ...state, failure: message }
     try {
       if (options.onError) options.onError(message)
       else console.warn(`[kovo] v9 transcript: ${message}`)
@@ -283,23 +296,17 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     ]
   }
 
-  type TurnData = { assetId: string; branchId: string; turn: number; turnsExecuted: number; usage?: Option7TurnUsage }
-  type PendingTurn = { model: Array<Record<string, unknown>>; data: TurnData; turnsExecuted: number }
-  let pending: PendingTurn[] = []
-  let timer: HostTimer | null = null
-
   /** Commit every pending turn in ONE transaction (one commit seq per turn, so read order never depends on ties). */
   const drain = (): void => {
-    timer?.dispose()
-    timer = null
-    if (pending.length === 0) return
-    const rows = pending
-    pending = []
+    if (state.phase !== 'batching') return
+    const { rows, timer, failure } = state
+    timer.dispose()
+    state = { phase: 'idle', failure }
     let stored = 0
     queue = queue.then(async () => {
       const handle = await opened
       // A degraded writer never commits again: the queued rows are counted as dropped, never silently discarded.
-      if (!handle || disabled) return void (dropped += rows.length)
+      if (!handle || state.failure !== null) return void (dropped += rows.length)
       const batches: StorageWrite[][] = []
       for (const row of rows) {
         const id = await handle.storage.mintId<EntryId>()
@@ -325,8 +332,10 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
   const owesRow = (r: Option7TurnRecord): boolean => Boolean(r.thinking?.trim() || r.text?.trim() || r.entries.length > 0)
   const recordTurn = (record: Option7TurnRecord): void => {
     // A degraded or closed writer still counts the row it owes as dropped (never silently discarded).
-    if ((disabled || closed) && owesRow(record)) { recorded += 1; dropped += 1 }
-    if (disabled || closed) return
+    if (state.phase === 'closed' || state.failure !== null) {
+      if (owesRow(record)) { recorded += 1; dropped += 1 }
+      return
+    }
     let model: Array<Record<string, unknown>> | null
     try { model = buildMessages(record) } catch (err) {
       recorded += 1
@@ -340,18 +349,25 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
       assetId: record.assetId, branchId: record.branchId, turn: record.turn, turnsExecuted: record.turnsExecuted,
       ...(record.usage ? { usage: { ...record.usage, model: clean(record.usage.model) } } : {}),
     }
-    pending.push({ model, data, turnsExecuted: record.turnsExecuted })
-    // Referenced timer: a process with queued turns stays alive until the window commits them.
-    if (pending.length >= TRANSCRIPT_BATCH_MAX_ROWS) drain()
-    else timer ??= runtime.schedule(TRANSCRIPT_BATCH_FLUSH_MS, drain, 'ref')
+    const row: PendingTurn = { model, data, turnsExecuted: record.turnsExecuted }
+    switch (state.phase) {
+      case 'idle':
+        // Referenced timer: a process with queued turns stays alive until the window commits them.
+        state = { ...state, phase: 'batching', rows: [row], timer: runtime.schedule(TRANSCRIPT_BATCH_FLUSH_MS, drain, 'ref') }
+        return
+      case 'batching':
+        state.rows.push(row)
+        if (state.rows.length >= TRANSCRIPT_BATCH_MAX_ROWS) drain()
+        return
+      default: assertNever(state)
+    }
   }
 
-  const durability = (): TranscriptDurability => ({ recorded, committed: written, dropped, error: firstError })
+  const durability = (): TranscriptDurability => ({ recorded, committed: written, dropped, error: state.failure })
   const flush = (): Promise<TranscriptDurability> => {
     drain()
     return queue.then(durability, durability)
   }
-  let closing: Promise<void> | null = null
   return {
     sessionPath,
     recordTurn,
@@ -359,12 +375,13 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     turnsWritten: () => written,
     durability,
     close: () => {
-      closed = true
-      closing ??= flush().then(async () => {
+      if (state.phase === 'closed') return state.done
+      const done = flush().then(async () => {
         const handle = await opened
         await handle?.storage.close(BACKGROUND_CONTEXT)
       }).catch(err => fail(`could not close durable transcript: ${errorMessage(err)}`))
-      return closing
+      state = { phase: 'closed', failure: state.failure, done }
+      return done
     },
   }
 }

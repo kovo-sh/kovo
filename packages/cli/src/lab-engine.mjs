@@ -110,6 +110,7 @@ export const sandboxOf = ({ homedir, runner, env, now, sleep, err }) => ({ homed
 export function labEngine(ctx, home, config = resolveStackConfig(ctx, home)) {
   return {
     kovoProject: config.project,
+    kovoPort: config.port,
     docker: (args, options = {}) => runStackDocker(ctx, config, args, options),
     compose: (args, options = {}) => runCompose(ctx, config, args, { ...options, env: labComposeEnv(ctx.env, options.env ?? {}) }),
     sandbox: sandboxOf(ctx),
@@ -213,6 +214,9 @@ export function labHosts({ project, form }, service) {
 
 /** The name in the addresses of a service. @param {LabNaming} naming @param {string} service @returns {string} */
 export const labHost = (naming, service) => /** @type {string} */ (labHosts(naming, service).at(-1))
+
+/** The variable with the name of a service's container, for the lab file (`lab-own-names.mjs`). @param {string} service */
+export const hostVariable = service => `KOVO_HOST_${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 
 /** The `<app folder>-<8 hex digits>` in a secure name; the Kovo server reads it the same way (`secureLabAppOf`). @param {string} host */
 export const secureLabOf = host => /^[a-z0-9-]+\.([a-z0-9-]+-[0-9a-f]{8})\.localhost$/.exec(host)?.[1] ?? null

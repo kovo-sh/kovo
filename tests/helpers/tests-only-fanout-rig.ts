@@ -94,8 +94,8 @@ export interface RigScript {
 }
 export interface RigRun {
   /** `plan`: a plan alone; the plan beside the checks is `checks`. `gate`: a merge-gate shard (mac-gate-rig.ts);
-   *  `queue`: the moment one was told END. */
-  readonly kind: 'checks' | 'stream' | 'retry' | 'plan' | 'gate' | 'queue'
+   *  `batch`: one it pulled; `queue`: the moment one was told END. */
+  readonly kind: 'checks' | 'stream' | 'retry' | 'plan' | 'gate' | 'batch' | 'queue'
   readonly node: string
   readonly files: readonly string[]
   /** `end`: it reached its own end (a cancelled run has none). */

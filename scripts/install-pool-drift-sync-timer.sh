@@ -6,12 +6,17 @@
 # `systemctl --user daemon-reload` + `enable --now` the timer. `--dry-run` prints the units and the
 # systemctl commands and writes nothing. Re-running is idempotent (units are rewritten in place).
 #
+# `--states-only` installs ONLY kovo-pool-states-sync.{service,timer} instead: every 2 minutes, `kovo-pool-sync.mjs
+# --states-only` tells each full worker which machines take jobs. It neither writes nor starts the timer above, which
+# also ships credentials.
+#
 # Usage:
-#   scripts/install-pool-drift-sync-timer.sh [--dry-run] [--repo <path>]
-( [ -z "${NODE_TEST_CONTEXT:-}" ] || exit 0; d="${KOVO_STATE_DIR:-${HOME:-}/.config/kovo}"; { mkdir -p "$d" && printf '%s"ts":"%s","host":"%s"}\n' '{"path":"scripts/install-pool-drift-sync-timer.sh","repo":"kovo",' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(uname -n)" >>"$d/script-usage.jsonl"; } 2>/dev/null; printf '%s\n' '[stale-watch] scripts/install-pool-drift-sync-timer.sh has no caller and is due for deletion; add a caller or "# @keep-rare: <reason>" to keep it' >&2 ) || :
+#   scripts/install-pool-drift-sync-timer.sh [--states-only] [--dry-run] [--repo <path>]
+# @keep-rare: an operator runs it once per coordinator to install the pool timers
 set -euo pipefail
 
 DRY_RUN=0
+STATES_ONLY=0
 REPO_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -19,12 +24,16 @@ while [[ $# -gt 0 ]]; do
       DRY_RUN=1
       shift
       ;;
+    --states-only)
+      STATES_ONLY=1
+      shift
+      ;;
     --repo)
       REPO_ARG="${2:?--repo requires a path}"
       shift 2
       ;;
     -h|--help)
-      sed -n '2,10p' "$0"
+      sed -n '2,14p' "$0"
       exit 0
       ;;
     *)
@@ -42,12 +51,34 @@ COMMON_DIR="$(git -C "$START" rev-parse --path-format=absolute --git-common-dir 
   exit 2
 }
 REPO_ROOT="$(dirname "$COMMON_DIR")"
-CRON_SCRIPT="${REPO_ROOT}/scripts/pool-drift-sync-cron.mts"
-if [[ ! -f "$CRON_SCRIPT" ]]; then
+if [[ "$STATES_ONLY" == 1 ]]; then
+  UNIT="kovo-pool-states-sync"
+  DESCRIPTION="Kovo pool machine states (which machines take jobs), to every full worker"
+  CRON_SCRIPT="${REPO_ROOT}/scripts/kovo-pool-sync.mjs"
+  CRON_ARGS=" --states-only"
+  ENV_NAMES=(KOVO_POOL_CONFIG KOVO_STATE_DIR)
+  BOOT_SEC="1min"
+  EVERY="2min"
+  EVERY_TEXT="2 minutes"
+  # systemd may otherwise start the job up to a minute late.
+  ACCURACY=$'\nAccuracySec=5s'
+else
+  UNIT="kovo-pool-drift-sync"
+  DESCRIPTION="Kovo drift-only pool sync (repos, worker image, credentials)"
+  CRON_SCRIPT="${REPO_ROOT}/scripts/pool-drift-sync-cron.mts"
+  CRON_ARGS=""
+  ENV_NAMES=(KOVO_DATA_DIR KOVO_FOUNDRY_DIR KOVO_POOL_CONFIG KOVO_STATE_DIR KOVO_WORKER_IMAGE)
+  BOOT_SEC="5min"
+  EVERY="30min"
+  EVERY_TEXT="30 minutes"
+  ACCURACY=""
+fi
+# An older kovo-pool-sync.mjs is there but does not know the option: the timer would fail on every run.
+if [[ ! -f "$CRON_SCRIPT" ]] || { [[ "$STATES_ONLY" == 1 ]] && ! grep -q "'states-only'" "$CRON_SCRIPT"; }; then
   if [[ "$DRY_RUN" == 1 ]]; then
-    echo "install-pool-drift-sync-timer: WARN — ${CRON_SCRIPT} not on the primary checkout yet (merge first)" >&2
+    echo "install-pool-drift-sync-timer: WARN — ${CRON_SCRIPT}${CRON_ARGS} not on the primary checkout yet (merge first)" >&2
   else
-    echo "install-pool-drift-sync-timer: FAIL — missing ${CRON_SCRIPT} (merge it to the primary checkout first)" >&2
+    echo "install-pool-drift-sync-timer: FAIL — missing ${CRON_SCRIPT}${CRON_ARGS} (merge it to the primary checkout first)" >&2
     exit 1
   fi
 fi
@@ -57,15 +88,15 @@ NODE_BIN="$(command -v node)" || {
 }
 
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-SERVICE="kovo-pool-drift-sync.service"
-TIMER="kovo-pool-drift-sync.timer"
+SERVICE="${UNIT}.service"
+TIMER="${UNIT}.timer"
 
 # systemd user units start with a minimal env: pin PATH (node/git/ssh/flock) and pass through the
 # operator's pool/data/foundry locations when set. Values are paths, never credentials.
 env_lines() {
   printf 'Environment="PATH=%s"\n' "$PATH"
   local name
-  for name in KOVO_DATA_DIR KOVO_FOUNDRY_DIR KOVO_POOL_CONFIG KOVO_STATE_DIR KOVO_WORKER_IMAGE; do
+  for name in "${ENV_NAMES[@]}"; do
     if [[ -n "${!name:-}" ]]; then
       printf 'Environment="%s=%s"\n' "$name" "${!name}"
     fi
@@ -75,7 +106,7 @@ env_lines() {
 SERVICE_BODY="$(
   cat <<EOF
 [Unit]
-Description=Kovo drift-only pool sync (repos, worker image, credentials)
+Description=${DESCRIPTION}
 Wants=network-online.target
 After=network-online.target
 
@@ -83,7 +114,7 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=${REPO_ROOT}
 $(env_lines)
-ExecStart=${NODE_BIN} ${CRON_SCRIPT}
+ExecStart=${NODE_BIN} ${CRON_SCRIPT}${CRON_ARGS}
 Nice=10
 EOF
 )"
@@ -91,11 +122,11 @@ EOF
 TIMER_BODY="$(
   cat <<EOF
 [Unit]
-Description=Run kovo-pool-drift-sync every 30 minutes
+Description=Run ${UNIT} every ${EVERY_TEXT}
 
 [Timer]
-OnBootSec=5min
-OnUnitActiveSec=30min
+OnBootSec=${BOOT_SEC}
+OnUnitActiveSec=${EVERY}${ACCURACY}
 Persistent=true
 Unit=${SERVICE}
 
@@ -120,5 +151,5 @@ printf '%s\n' "$SERVICE_BODY" >"${UNIT_DIR}/${SERVICE}"
 printf '%s\n' "$TIMER_BODY" >"${UNIT_DIR}/${TIMER}"
 systemctl --user daemon-reload
 systemctl --user enable --now "$TIMER"
-echo "install-pool-drift-sync-timer: PASS (${UNIT_DIR}/${TIMER} every 30min, repo=${REPO_ROOT})"
+echo "install-pool-drift-sync-timer: PASS (${UNIT_DIR}/${TIMER} every ${EVERY}, repo=${REPO_ROOT})"
 echo "install-pool-drift-sync-timer: hint — 'loginctl enable-linger ${USER:-\$USER}' keeps the timer running while logged out"

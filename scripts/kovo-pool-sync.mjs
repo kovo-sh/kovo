@@ -3,7 +3,7 @@
  * kovo-pool-sync: one-command, stateless, idempotent lockstep sync of every headless pool node.
  *
  *   node scripts/kovo-pool-sync.mjs [--nodes w1,w2,w3] [--check] [--with-creds] [--with-image] [--json]
- *        [--branch main] [--data-dir <local kovo data dir>] [--remote-data-dir ~/guardian-data]
+ *        [--states-only] [--branch main] [--data-dir <local kovo data dir>] [--remote-data-dir ~/guardian-data]
  *
  * Select headless nodes with `--nodes name[=host],...`, `KOVO_POOL_CONFIG`, or the compute pool registry.
  * A legacy `pool.json` is used only when it is the sole config. SSH and SCP share a ControlMaster per node.
@@ -17,6 +17,8 @@
  * Missing lab manifests produce a warning because lab admission requires them.
  * GitHub credentials and pin ledgers stay node-local. Each registered node also gets ONLY its own registry entry as
  * its ~/.config/kovo/compute-pool.json (0600; lib/pool-node-registry.mts), so nodeRole() there resolves headless.
+ * It also gets the state of every machine as pool-machine-states.json (lib/pool-machine-states.mts); `--states-only`
+ * ships just that file, with no other step, and refuses --with-creds and --with-image.
  * A `testsOnly` node gets the guardian checkout (created when missing) and its deps, never credentials, state files, the
  * worker image or foundry, whatever the flags; a missing Playwright Chromium is drift (lib/pool-sync-tests-only.mts).
  * `--check` reports drift without repairing it. Only structured remote state is reported.
@@ -31,6 +33,7 @@ import { parseArgs as parseCliArgs } from 'node:util'
 import { findRemoteNode, remoteLayoutDir } from './lib/kovo-paths.mts'
 import { CYBER_ENV_FILENAME, cyberEnvFile } from './lib/dispatch-cyber-env.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import * as machines from './lib/pool-machine-states.mts'
 import * as ownRegistry from './lib/pool-node-registry.mts'
 import * as stateFiles from './lib/pool-sync-state-files.mts'
 import {
@@ -102,10 +105,10 @@ const WORKER_DEPS_SENTINEL = 'worker/node_modules/just-bash'
 const WORKER_DEPS_STAMP = 'worker/node_modules/.kovo-worker-lock.sha256'
 const WORKER_DEPS_LOCK = 'worker/package-lock.json'
 const STRING_ARGS = ['nodes', 'branch', 'data-dir', 'remote-data-dir']
-const BOOLEAN_ARGS = ['check', 'with-creds', 'with-image', 'json']
+const BOOLEAN_ARGS = ['check', 'with-creds', 'with-image', 'json', 'states-only']
 const camel = k => k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())
 const USAGE = `usage: node scripts/kovo-pool-sync.mjs [--nodes w1,w2=host] [--check] [--with-creds] [--with-image] [--json]
-       [--branch main] [--data-dir <dir>] [--remote-data-dir ~/guardian-data]
+       [--states-only] [--branch main] [--data-dir <dir>] [--remote-data-dir ~/guardian-data]
 `
 
 /** `node:util` parseArgs; kebab-case options come back camelCase (`--with-creds` -> `withCreds`). */
@@ -133,6 +136,8 @@ export function parseArgs(argv) {
     })
   const opts = Object.fromEntries(Object.entries(values).map(([k, v]) => [camel(k), v]))
   Object.assign(opts, { nodes, branch: validateBranchName(values.branch ?? 'main') })
+  if (opts.statesOnly && (opts.withCreds || opts.withImage))
+    throw new PoolConfigError('--states-only cannot be combined with --with-creds or --with-image')
   if (opts.remoteDataDir !== undefined) validateRemoteRepoDir(opts.remoteDataDir)
   return opts
 }
@@ -161,6 +166,15 @@ export function resolvePoolSource(env, exists = existsSync) {
   return { file: legacy, warnings: [warn] }
 }
 
+/** What the one registry parser reads: a pool file shares the compute-pool schema. */
+function registryIo(
+  { env, readFile = p => readFileSync(p, 'utf8'), exists = existsSync },
+  source = resolvePoolSource(env, exists),
+) {
+  const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
+  return { env: poolEnv, readFile, exists }
+}
+
 /**
  * Headless targets: --nodes, else KOVO_POOL_CONFIG, else the compute pool registry. `--nodes` only narrows the
  * set: each named node still takes its registry entry (layout, and its ssh alias unless `name=host` overrides it).
@@ -172,9 +186,7 @@ export function resolveNodes(
   { env = process.env, readFile = p => readFileSync(p, 'utf8'), exists = existsSync } = {},
 ) {
   const source = resolvePoolSource(env, exists)
-  // A pool file shares the compute-pool schema: parse it through the one registry parser.
-  const poolEnv = source.file ? { ...env, KOVO_COMPUTE_POOL: readFile(source.file) } : env
-  const io = { env: poolEnv, readFile, exists }
+  const io = registryIo({ env, readFile, exists }, source)
   const registry = loadPoolConfig({ ...io, includeTestsOnlyNodes: true })
   const nodes = opts.nodes.length
     ? opts.nodes.map(n => {
@@ -202,12 +214,13 @@ export function resolveNodes(
 }
 
 /** Child-process runner: { code, stdout, stderr }, never rejects; `input` is written to the child's stdin. */
-export function spawnRun(cmd, args, { env = process.env, input } = {}) {
+export function spawnRun(cmd, args, { env = process.env, input, timeout } = {}) {
   return new Promise(done => {
     let child
     try {
       child = spawn(cmd, args, {
         env,
+        timeout,
         stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       })
     } catch (err) {
@@ -448,6 +461,7 @@ const emptyResult = (node, local) => ({
   image: blankImage(node.testsOnly ? 'skip' : 'error'),
   creds: { state: 'skip' },
   nodeRegistry: { state: 'skip' },
+  machineStates: { state: 'skip' },
 })
 
 export async function syncNode(node, poolCtx) {
@@ -550,11 +564,13 @@ export async function syncNode(node, poolCtx) {
     NODE_REGISTRY_FILE,
     node.ownRegistry,
   )
+  result.machineStates = await machines.syncNodeMachineStates(node, ctx, ctx.registryIo)
   if (node.testsOnly) {
     const converged = ['ok', 'synced'].includes(result.guardian.state)
     result.chromium = await probeChromium(node, { ssh: ctx.ssh, converged })
   }
   const stateFileCells = [...STATE_FILES.map(([key]) => result.creds[key]), result.nodeRegistry]
+  stateFileCells.push(result.machineStates)
   const nodeCells = [result.guardian, result.foundry, result.image, result.creds, result.chromium]
   const cells = [...nodeCells, ...stateFileCells]
   const states = cells.filter(Boolean).map(c => c.state)
@@ -605,6 +621,15 @@ export async function poolSync(opts, deps = {}) {
   const run = controlMasterRun(baseRun, { sshBin, scpBin, controlPath })
   const { nodes, warnings } = resolveNodes(opts, { env })
   if (!nodes.length) throw new PoolConfigError('no headless pool nodes configured')
+  const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
+  const sshBase = sshOptions([`ConnectTimeout=${connectSec}`, 'BatchMode=yes'])
+  const mode = opts.check ? 'check' : 'sync'
+  const readRegistry = () => registryIo({ env })
+  if (opts.statesOnly) {
+    const wire = { check: opts.check === true, run: baseRun, sshBin, sshBase }
+    const res = await machines.syncMachineStatesOnly({ nodes, registryIo: readRegistry, ...wire })
+    return { schema: SCHEMA, mode, warnings, ...res }
+  }
   const image = env.KOVO_WORKER_IMAGE || 'kovo-worker:v4'
   if (!IMAGE_RE.test(image))
     throw new PoolConfigError(`invalid KOVO_WORKER_IMAGE ${JSON.stringify(image)}`)
@@ -640,9 +665,8 @@ export async function poolSync(opts, deps = {}) {
         )
     }
   }
-  const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
-  const sshBase = sshOptions([`ConnectTimeout=${connectSec}`, 'BatchMode=yes'])
   const ctx = {
+    registryIo: readRegistry,
     check: opts.check,
     withImage: opts.withImage,
     branch: opts.branch,
@@ -674,7 +698,7 @@ export async function poolSync(opts, deps = {}) {
   const ok = results.every(r => r.status === 'converged' || r.status === 'synced')
   return {
     schema: SCHEMA,
-    mode: opts.check ? 'check' : 'sync',
+    mode,
     ok,
     warnings,
     exitCode: ok ? 0 : 1,
@@ -716,6 +740,7 @@ export function formatTable(res) {
         n.status,
         n.error,
         `registry=${n.nodeRegistry?.state ?? 'skip'}`,
+        `states=${n.machineStates?.state ?? 'skip'}`,
         n.chromium && `chromium=${cell(n.chromium)}`,
       ),
     ])
@@ -760,7 +785,8 @@ async function main(argv = process.argv.slice(2)) {
     return
   }
   for (const w of res.warnings) process.stderr.write(`[kovo-pool-sync] warning: ${w}\n`)
-  process.stdout.write(opts.json ? `${JSON.stringify(res)}\n` : formatTable(res))
+  const format = opts.statesOnly ? machines.formatMachineStates : formatTable
+  process.stdout.write(opts.json ? `${JSON.stringify(res)}\n` : format(res))
   process.exitCode = res.exitCode
 }
 

@@ -176,7 +176,7 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
       const left = leaveToOther(state)
       if (left !== null) return left
       const compose = (args, options) => run(['compose', ...args], options)
-      const labs = { kovoProject: config.project, docker: run, compose, sandbox: sandboxOf(ctx) }
+      const labs = { kovoProject: config.project, kovoPort: config.port, docker: run, compose, sandbox: sandboxOf(ctx) }
       await addTarget({ docker: run, labs, command, down: null }, state)
       return { kind: 'done', detail: 'Checked the Docker on this computer for an earlier Kovo.' }
     } catch (error) {

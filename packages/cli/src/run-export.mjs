@@ -3,11 +3,13 @@
 //
 //   report.md       summary + one section per reportable finding (title, severity, source, route, proof, the steps to repeat it)
 //                   + a part of its own for the findings seen live and judged, but not proven (`finding-levels.mjs`)
-//                   + the routes Kovo found and never sent a request to, and whether the scan had private copies of the lab
+//                   + the routes Kovo found and never sent a request to, the addresses it did not cover, and whether the scan had
+//                   private copies of the lab
 //   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag), and those seen
 //                   live and judged; `level` tells them apart (null: Kovo stands for neither), `levels` counts each level
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
-//   run.json        id, app, start/end, budget, spend, status, and what of the app the lab leaves out (`notCovered`)
+//   run.json        id, app, start/end, budget, spend, status, what of the app the lab leaves out (`notCovered`), and which addresses
+//                   of the project the scan covers (`addresses`, null: not recorded)
 //
 // Full evidence (raw exchanges, transcripts) stays in the server. Every file passes the CLI redactor, so no
 // credential, cookie or auth header reaches the repo. Each file is written through tmp + fsync + rename.
@@ -24,6 +26,7 @@ import { databaseGap } from './lab-database.mjs'
 import { ensureLabGitignore, readLabManifest } from './lab-repo-config.mjs'
 import { liveVerifiedCount } from './live-verified.mjs'
 import { reproduceLines, reproductionOf } from './report-steps.mjs'
+import { scanCoverage } from './scan-scope.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
 
@@ -220,6 +223,7 @@ function buildFiles(input, repo) {
     .sort((a, b) => Number(b.reportable) - Number(a.reportable) || rank(b.severity) - rank(a.severity))
   const copies = labCopiesOf(data)
   const gaps = leftOut(input, repo, String(run.projectId ?? ''), copies)
+  const coverage = scanCoverage(input.home, data)
   const runInfo = redactDeep({
     schema: EXPORT_SCHEMA,
     id: run.id,
@@ -235,6 +239,7 @@ function buildFiles(input, repo) {
     judgingUsd: run.judgingUsd ?? null,
     dashboardUrl: input.dashboardUrl,
     notCovered: gaps.kind === 'listed' ? gaps.services : null,
+    addresses: coverage.kind === 'recorded' ? { covers: coverage.covers, notCovered: coverage.notCovered } : null,
   })
   const verified = findings.filter(f => f.reportable)
   const seenLive = live.kind === 'given' ? live.findings.map(f => ({ ...f, reportable: false })) : []
@@ -291,8 +296,8 @@ function redactDeep(value) {
   return value
 }
 
-/** @param {ReturnType<typeof leftOut>} gaps @returns {string[]} */
-function gapLines(gaps) {
+/** @param {ReturnType<typeof leftOut>} gaps @param {import('./scan-scope.mjs').LeftOutAddress[]} addresses @returns {string[]} */
+function gapLines(gaps, addresses) {
   const unread = gaps.kind === 'unread' ? ['', `Kovo could not read which services the lab leaves out: ${gaps.reason}`] : []
   const left = gaps.kind === 'listed' && gaps.services.length > 0
     ? [
@@ -301,7 +306,14 @@ function gapLines(gaps) {
       ]
     : []
   const data = gaps.database === null ? [] : ['', gaps.database]
-  return [...unread, ...(left.length + data.length > 0 ? ['', '## Not tested', ...left, ...data] : [])]
+  const elsewhere = addresses.length > 0
+    ? [
+        '', 'The project has these addresses too, but the scan did not cover them, so it says nothing about what is there:', '',
+        ...addresses.map(({ origin, reason }) => `- ${origin} (${reason})`),
+      ]
+    : []
+  const all = [...left, ...elsewhere, ...data]
+  return [...unread, ...(all.length > 0 ? ['', '## Not tested', ...all] : [])]
 }
 
 /** @param {RouteSurface} surface */
@@ -344,6 +356,7 @@ function emptyLines(verified, live, runUrl) {
  *   live: import('./live-verified.mjs').LiveVerifiedRead }} given
  */
 function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproductions, live }) {
+  const { addresses } = runInfo
   const reportable = findings.filter(f => f.reportable)
   const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
   const costSplit = ({ spentUsd, judgingUsd }) =>
@@ -357,6 +370,7 @@ function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproduction
     `- **Started:** ${runInfo.startedAt ?? 'unknown'}${runInfo.endedAt ? ` · **Ended:** ${runInfo.endedAt}` : ''}`,
     `- **Spend:** ${money(runInfo.spentUsd)} of ${money(runInfo.budgetUsd)} budget${costSplit(runInfo)}`,
     ...countLines(reportable, live),
+    ...(addresses === null ? [] : [`- **Addresses covered:** ${addresses.covers.join(', ')}`]),
     `- **Dashboard:** ${runInfo.dashboardUrl}`,
     '',
     ...routeLines(surface),
@@ -373,7 +387,7 @@ function reportMarkdown(runInfo, findings, surface, gaps, { copies, reproduction
     lines.push('', `${LEVEL_NAMES.tier_3_source_evidenced}: ${live.sourceOnly} finding(s) rest on the source code alone; `
       + `Kovo did not see them on the running app. See the dashboard: ${runInfo.dashboardUrl}`)
   }
-  lines.push(...gapLines(gaps))
+  lines.push(...gapLines(gaps, addresses?.notCovered ?? []))
   reportable.forEach((f, i) => lines.push('', ...findingSection(f, i + 1, reproductions, runInfo.dashboardUrl)))
   if (live.kind === 'given' && live.findings.length > 0) {
     lines.push('', `## ${LIVE_VERIFIED} (${live.findings.length})`, '', LIVE_VERIFIED_MEANS)

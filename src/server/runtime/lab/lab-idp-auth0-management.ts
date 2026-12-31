@@ -1,7 +1,8 @@
 /**
- * The part of Auth0's Management API that the lab's tenant has: users, their roles and their rights, under
- * `https://<domain>/api/v2/`. {@link CALLS} is the whole of it. Pure functions over the tenant's {@link Auth0Directory}; `lab-idp.ts`
- * checks the token's signature and serves the answers.
+ * The part of Auth0's Management API that the lab's tenant has: users, their roles and their rights, and organizations, under
+ * `https://<domain>/api/v2/`. {@link CALLS} is the whole of it; what those of organizations do is in
+ * `lab-idp-auth0-management-organizations.ts`. Functions over the tenant's {@link Auth0Directory}; `lab-idp.ts` checks the token's
+ * signature and serves the answers.
  *
  * Rights, statuses, fields and error texts are those of Auth0's own description of the API
  * (https://auth0.com/docs/api/management/v2, read on 2026-12-30). A filter, field or value that the lab does not know is refused and
@@ -18,10 +19,47 @@ import {
   auth0ProfileOf,
   auth0UserId,
 } from './lab-idp-auth0-directory.ts'
-import type { Auth0Directory, Auth0Role, Auth0User } from './lab-idp-auth0-directory.ts'
+import type { Auth0Directory, Auth0User } from './lab-idp-auth0-directory.ts'
+import {
+  badBody,
+  badQuery,
+  done,
+  existingRoles,
+  FROM,
+  merged,
+  noRole,
+  noted,
+  ok,
+  PAGE,
+  paged,
+  read,
+  Auth0ManagementRefusal,
+  shownRole,
+  userOf,
+} from './lab-idp-auth0-management-answers.ts'
+import type { Ask, Auth0MailSender } from './lab-idp-auth0-management-answers.ts'
+import {
+  addMembers,
+  changeMemberRoles,
+  changeOrganization,
+  createInvitation,
+  createOrganization,
+  deleteInvitation,
+  listInvitations,
+  listMemberRoles,
+  listMembers,
+  listOrganizations,
+  oneOrganization,
+  organizationByName,
+  organizationOf,
+  organizationsOfUser,
+  removeMembers,
+} from './lab-idp-auth0-management-organizations.ts'
 import type { LabIdpAuth0Config } from './lab-idp-config.ts'
 
 export const AUTH0_MANAGEMENT_PATH = '/api/v2/'
+/** What a call that is not in {@link CALLS} is told. */
+export const AUTH0_NO_CALL = "The lab's Auth0 does not have this call."
 /** Whom a token for the Management API is for. */
 const managementAudience = ({ domain }: LabIdpAuth0Config): string =>
   `https://${domain}${AUTH0_MANAGEMENT_PATH}`
@@ -89,60 +127,7 @@ export interface Auth0Tenant {
   /** Null while no client of the tenant has `management`: then nobody can have a good token either. */
   readonly directory: Auth0Directory | null
   readonly nowMs: number
-}
-
-/** One call whose token is good and has the right. */
-interface Ask {
-  readonly provider: LabIdpAuth0Config
-  readonly directory: Auth0Directory
-  readonly nowMs: number
-  /** What stands in the path for `{id}`; '' when it has none. */
-  readonly id: string
-  readonly query: URLSearchParams
-  readonly body: () => unknown
-}
-
-const reply = (status: number, body: string): ExtHttpReply => ({
-  status,
-  headers: [
-    ['content-type', 'application/json'],
-    ['cache-control', 'no-store'],
-  ],
-  body,
-})
-const ok = (value: unknown, status = 200): ExtHttpReply => reply(status, JSON.stringify(value))
-const done = (): ExtHttpReply => ({
-  status: 204,
-  headers: [['cache-control', 'no-store']],
-  body: '',
-})
-
-/** An answer that is an error, in the shape Auth0's libraries read. Its texts hold nothing of the request but names of fields. */
-class Refusal extends Error {
-  readonly reply: ExtHttpReply
-  constructor(status: keyof typeof REASONS, message: string, errorCode: string | null) {
-    super(message)
-    const code = errorCode === null ? {} : { errorCode }
-    this.reply = ok({ statusCode: status, error: REASONS[status], message, ...code }, status)
-  }
-}
-const REASONS = {
-  400: 'Bad Request',
-  401: 'Unauthorized',
-  403: 'Forbidden',
-  404: 'Not Found',
-  409: 'Conflict',
-}
-
-const badQuery = (why: string): Refusal =>
-  new Refusal(400, `Query validation error: ${why}`, 'invalid_query_string')
-const badBody = (why: string): Refusal =>
-  new Refusal(400, `Payload validation error: ${why}`, 'invalid_body')
-
-function userOf({ directory, id }: Ask): Auth0User {
-  const user = directory.user(id)
-  if (user === null) throw new Refusal(404, 'The user does not exist.', 'inexistent_user')
-  return user
+  readonly sendMail: Auth0MailSender
 }
 
 function shownUser(user: Auth0User): Record<string, unknown> {
@@ -158,38 +143,15 @@ function shownUser(user: Auth0User): Record<string, unknown> {
     identities: [isOwn ? { ...identity, isSocial: false } : identity],
   }
 }
-const shownRole = ({ id, name }: Auth0Role) => ({ id, name, description: '' })
 
-const PAGE = ['page', 'per_page', 'include_totals']
-/** Auth0's own default and maximum of `per_page`. */
-const PER_PAGE = { usual: 50, most: 100 }
-
-/** One page of a list; the key `name` holds it when the app asks for the totals too. */
-function paged(query: URLSearchParams, name: string, rows: readonly unknown[]): ExtHttpReply {
-  const whole = (key: string, usual: number): number => {
-    const sent = query.get(key)
-    if (sent === null) return usual
-    const value = Number(sent)
-    // One number has one spelling: no sign, no blank, no `1e2`.
-    if (!Number.isSafeInteger(value) || value < 0 || String(value) !== sent)
-      throw badQuery(`${key} must be a whole number`)
-    return value
-  }
-  const page = whole('page', 0)
-  const limit = whole('per_page', PER_PAGE.usual)
-  if (limit > PER_PAGE.most) throw badQuery(`per_page must be ${PER_PAGE.most} or less`)
-  const totals = query.get('include_totals') ?? 'false'
-  if (totals !== 'true' && totals !== 'false')
-    throw badQuery('include_totals must be true or false')
-  const start = page * limit
-  const shown = rows.slice(start, start + limit)
-  if (totals === 'false') return ok(shown)
-  // Auth0 says the length of the page only for users.
-  const length = name === 'users' ? { length: shown.length } : {}
-  return ok({ start, limit, ...length, total: rows.length, [name]: shown })
-}
+/**
+ * `search_engine` names the version of the search. `v3` is the only one there is since June 2019, so it changes nothing
+ * (https://auth0.com/docs/troubleshoot/product-lifecycle/past-migrations/migrate-v2-v3, read on 2026-12-31).
+ */
+const SEARCH_ENGINE = 'search_engine'
 
 function listUsers({ directory, query }: Ask): ExtHttpReply {
+  if ((query.get(SEARCH_ENGINE) ?? 'v3') !== 'v3') throw badQuery(`${SEARCH_ENGINE} must be v3`)
   const q = query.get('q')
   if (q === null) return paged(query, 'users', directory.users.map(shownUser))
   const [open, close] = ['email:"', '"']
@@ -245,16 +207,6 @@ const changedUser = z.strictObject({
   given_name: name.nullable().optional(),
   family_name: name.nullable().optional(),
 })
-const someRoles = z.strictObject({ roles: z.array(name).min(1) })
-
-function read<T>(schema: z.ZodType<T>, { body }: Ask): T {
-  const read = schema.safeParse(body())
-  if (read.success) return read.data
-  const why = read.error.issues.map(({ path, message }) => [...path, message].join(': '))
-  throw badBody(why.join('; '))
-}
-
-const noted = (at: number): string => new Date(at).toISOString()
 
 function createUser(ask: Ask): ExtHttpReply {
   const { directory, nowMs } = ask
@@ -262,7 +214,7 @@ function createUser(ask: Ask): ExtHttpReply {
   const email = asked.email.toLowerCase()
   const id = asked.user_id === undefined ? directory.newId() : `auth0|${asked.user_id}`
   if (directory.byEmail(email) !== null || directory.isUsed(id))
-    throw new Refusal(409, 'The user already exists.', 'auth0_idp_error')
+    throw new Auth0ManagementRefusal(409, 'The user already exists.', 'auth0_idp_error')
   const made = auth0ProfileOf(email)
   const user: Auth0User = {
     user_id: id,
@@ -286,23 +238,19 @@ function createUser(ask: Ask): ExtHttpReply {
   return ok(shownUser(user), 201)
 }
 
-/** Metadata is merged at its first level: null takes one entry away, and an empty object all of them. */
-function merged(old: Auth0User['app_metadata'], change: Auth0User['app_metadata'] | undefined) {
-  if (change === undefined) return old
-  if (Object.keys(change).length === 0) return {}
-  const all = Object.entries({ ...old, ...change })
-  return Object.fromEntries(all.filter(([, value]) => value !== null))
-}
+/** An empty object takes all of a user's metadata away. */
+const changed = (old: Auth0User['app_metadata'], change: Auth0User['app_metadata'] | undefined) =>
+  change === undefined ? old : Object.keys(change).length === 0 ? {} : merged(old, change)
 
 function changeUser(ask: Ask): ExtHttpReply {
-  const { directory, nowMs } = ask
-  const old = userOf(ask)
+  const { directory, nowMs, id } = ask
+  const old = userOf(directory, id)
   const change = read(changedUser, ask)
   if (Object.keys(change).length === 0) throw badBody('there is nothing to change')
   const { verify_email: _false, connection: _theOnly, ...values } = change
   const ofTheStore = [values.email, values.email_verified, values.password]
   if (auth0Identity(old.user_id).provider !== 'auth0' && ofTheStore.some(v => v !== undefined))
-    throw new Refusal(
+    throw new Auth0ManagementRefusal(
       400,
       "The user's main connection does not support this operation.",
       'operation_not_supported',
@@ -310,7 +258,11 @@ function changeUser(ask: Ask): ExtHttpReply {
   const email = values.email?.toLowerCase() ?? old.email
   const holder = directory.byEmail(email)
   if (holder !== null && holder.user_id !== old.user_id)
-    throw new Refusal(400, 'The specified new email already exists.', 'auth0_idp_error')
+    throw new Auth0ManagementRefusal(
+      400,
+      'The specified new email already exists.',
+      'auth0_idp_error',
+    )
   const said = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined))
   const user: Auth0User = {
     ...old,
@@ -319,8 +271,8 @@ function changeUser(ask: Ask): ExtHttpReply {
     blocked: values.password === undefined && old.blocked,
     ...said,
     email,
-    user_metadata: merged(old.user_metadata, values.user_metadata),
-    app_metadata: merged(old.app_metadata, values.app_metadata),
+    user_metadata: changed(old.user_metadata, values.user_metadata),
+    app_metadata: changed(old.app_metadata, values.app_metadata),
     updated_at: noted(nowMs),
   }
   directory.put(user)
@@ -333,16 +285,18 @@ function deleteUser({ directory, id }: Ask): ExtHttpReply {
   return done()
 }
 
+type RoleChange = (has: readonly string[], named: readonly string[]) => string[]
+const given: RoleChange = (has, named) => [...new Set([...has, ...named])]
+const taken: RoleChange = (has, named) => has.filter(id => !named.includes(id))
+
 /** All of the roles named, or none when one of them does not exist. */
-function changeRoles(ask: Ask, next: (has: string[], named: string[]) => string[]): ExtHttpReply {
-  const { directory } = ask
-  const user = userOf(ask)
-  const { roles } = read(someRoles, ask)
-  if (!roles.every(id => directory.roles.some(role => role.id === id))) throw noRole()
+function changeRoles(ask: Ask, next: RoleChange): ExtHttpReply {
+  const { directory, id } = ask
+  const user = userOf(directory, id)
+  const roles = existingRoles(ask)
   directory.put({ ...user, roles: next(user.roles, roles) })
   return done()
 }
-const noRole = (): Refusal => new Refusal(404, 'The role does not exist.', null)
 
 function oneRole({ directory, id }: Ask): ExtHttpReply {
   const role = directory.roles.find(r => r.id === id)
@@ -352,8 +306,8 @@ function oneRole({ directory, id }: Ask): ExtHttpReply {
 
 /** The rights the lab file gives the account. It gives none to a role, so every one is the user's own. */
 function userPermissions(ask: Ask): ExtHttpReply {
-  const { provider, query } = ask
-  const { user_id } = userOf(ask)
+  const { provider, directory, id, query } = ask
+  const { user_id } = userOf(directory, id)
   const own = provider.accounts.find(a => auth0UserId(provider, a.email) === user_id)
   const rows = provider.apis.flatMap(({ audience, permissions }) =>
     permissions
@@ -392,11 +346,66 @@ const call = (
   takes: readonly string[] = [],
 ): Call => ({ method, path, right, takes, run })
 
+/** Auth0's names of the second factors a tenant can switch on. */
+const FACTORS = [
+  ...['sms', 'push-notification', 'email', 'duo', 'otp', 'webauthn-roaming', 'webauthn-platform'],
+  ...['recovery-code', 'passkey'],
+]
+/** The user store as a connection. Every lab has the same id, so an app can have it in a variable (`docs/llms-install/auth0.md`). */
+const USER_STORE_CONNECTION = {
+  connection_id: 'con_KovoLabUserStore',
+  assign_membership_on_login: false,
+  is_signup_enabled: false,
+  connection: { name: AUTH0_USER_STORE, strategy: 'auth0' },
+}
+
+interface FixedList {
+  readonly path: string
+  readonly right: string
+  /** The key that holds a page of it; null when Auth0 gives it whole and takes no parameter. */
+  readonly key: string | null
+  /** Refuses the call when what the path names is not there. */
+  readonly checks: (ask: Ask) => unknown
+  readonly rows: readonly unknown[]
+}
+
+/**
+ * What an app may ask for although the lab has none of it: no second factor and no company sign-in. Only reading; every other call to
+ * these addresses is unknown, so nothing can be switched on or enrolled.
+ */
+const FIXED_LISTS: readonly FixedList[] = [
+  {
+    path: 'guardian/factors',
+    right: 'read:guardian_factors',
+    key: null,
+    checks: () => undefined,
+    rows: FACTORS.map(name => ({ name, enabled: false, trial_expired: false })),
+  },
+  {
+    path: 'users/{id}/authentication-methods',
+    right: 'read:authentication_methods',
+    key: 'authenticators',
+    checks: ({ directory, id }) => userOf(directory, id),
+    rows: [],
+  },
+  {
+    // Members sign in to an organization through a connection that is enabled for it (Auth0's "Enable Organization Connections"). In the
+    // lab all of them do with their password, also in an organization the app made, so each one has the user store and no other.
+    path: 'organizations/{id}/enabled_connections',
+    right: 'read:organization_connections',
+    key: 'enabled_connections',
+    checks: organizationOf,
+    rows: [USER_STORE_CONNECTION],
+  },
+]
+
 /** Every call the lab has. Rights that only a user's own token or another provider's tokens need are not here. */
 const CALLS: readonly Call[] = [
-  call('GET', 'users', any('read:users'), listUsers, [...PAGE, 'q']),
+  call('GET', 'users', any('read:users'), listUsers, [...PAGE, 'q', SEARCH_ENGINE]),
   call('POST', 'users', any('create:users'), createUser),
-  call('GET', 'users/{id}', any('read:users'), ask => ok(shownUser(userOf(ask)))),
+  call('GET', 'users/{id}', any('read:users'), ({ directory, id }) =>
+    ok(shownUser(userOf(directory, id))),
+  ),
   call('PATCH', 'users/{id}', any('update:users'), changeUser),
   call('DELETE', 'users/{id}', any('delete:users'), deleteUser),
   call('GET', 'users-by-email', any('read:users'), usersByEmail, ['email']),
@@ -404,14 +413,15 @@ const CALLS: readonly Call[] = [
     'GET',
     'users/{id}/roles',
     all('read:users', 'read:roles', 'read:role_members'),
-    ask => paged(ask.query, 'roles', ask.directory.rolesOf(userOf(ask)).map(shownRole)),
+    ({ directory, id, query }) =>
+      paged(query, 'roles', directory.rolesOf(userOf(directory, id)).map(shownRole)),
     PAGE,
   ),
   call('POST', 'users/{id}/roles', any('update:users', 'create:role_members'), ask =>
-    changeRoles(ask, (has, named) => [...new Set([...has, ...named])]),
+    changeRoles(ask, given),
   ),
   call('DELETE', 'users/{id}/roles', any('update:users', 'delete:role_members'), ask =>
-    changeRoles(ask, (has, named) => has.filter(id => !named.includes(id))),
+    changeRoles(ask, taken),
   ),
   call(
     'GET',
@@ -422,20 +432,92 @@ const CALLS: readonly Call[] = [
   ),
   call('GET', 'roles/{id}', any('read:roles'), oneRole),
   call('GET', 'users/{id}/permissions', any('read:users'), userPermissions, PAGE),
+  call(
+    'GET',
+    'users/{id}/organizations',
+    any('read:users', 'read:organizations'),
+    organizationsOfUser,
+    FROM,
+  ),
+  call('GET', 'organizations', any('read:organizations'), listOrganizations, FROM),
+  call('POST', 'organizations', any('create:organizations'), createOrganization),
+  call('GET', 'organizations/{id}', any('read:organizations'), oneOrganization),
+  call('PATCH', 'organizations/{id}', any('update:organizations'), changeOrganization),
+  call('GET', 'organizations/name/{name}', any('read:organizations'), organizationByName),
+  call(
+    'GET',
+    'organizations/{id}/members',
+    any('read:organization_members', 'read:organization_member_roles'),
+    listMembers,
+    [...FROM, 'fields', 'include_fields'],
+  ),
+  call('POST', 'organizations/{id}/members', any('create:organization_members'), addMembers),
+  call('DELETE', 'organizations/{id}/members', any('delete:organization_members'), removeMembers),
+  call(
+    'GET',
+    'organizations/{id}/members/{user_id}/roles',
+    any('read:organization_member_roles'),
+    listMemberRoles,
+    PAGE,
+  ),
+  call(
+    'POST',
+    'organizations/{id}/members/{user_id}/roles',
+    any('create:organization_member_roles'),
+    ask => changeMemberRoles(ask, given),
+  ),
+  call(
+    'DELETE',
+    'organizations/{id}/members/{user_id}/roles',
+    any('delete:organization_member_roles'),
+    ask => changeMemberRoles(ask, taken),
+  ),
+  call(
+    'GET',
+    'organizations/{id}/invitations',
+    any('read:organization_invitations'),
+    listInvitations,
+    PAGE,
+  ),
+  call(
+    'POST',
+    'organizations/{id}/invitations',
+    any('create:organization_invitations'),
+    createInvitation,
+  ),
+  call(
+    'DELETE',
+    'organizations/{id}/invitations/{invitation_id}',
+    any('delete:organization_invitations'),
+    deleteInvitation,
+  ),
+  ...FIXED_LISTS.map(({ path, right, key, checks, rows }) =>
+    call(
+      'GET',
+      path,
+      any(right),
+      ask => {
+        checks(ask)
+        return key === null ? ok(rows) : paged(ask.query, key, rows)
+      },
+      key === null ? [] : PAGE,
+    ),
+  ),
 ]
 
-/** The call a request is for, with what stands for `{id}`; null when the lab has none. */
-function callOf(method: string, path: string): { call: Call; id: string } | null {
+/** The call a request is for, with what stands for each `{...}` of its path; null when the lab has none. */
+function callOf(method: string, path: string): { call: Call; ids: readonly string[] } | null {
   const parts = path.slice(AUTH0_MANAGEMENT_PATH.length).split('/')
+  const isId = (part: string): boolean => part.startsWith('{')
   for (const row of CALLS) {
     const wanted = row.path.split('/')
-    const fits = wanted.every((part, i) => part === parts[i] || (part === '{id}' && !!parts[i]))
+    const fits = wanted.every((part, i) => part === parts[i] || (isId(part) && !!parts[i]))
     if (row.method !== method || wanted.length !== parts.length || !fits) continue
-    const at = wanted.indexOf('{id}')
     try {
-      return { call: row, id: at < 0 ? '' : decodeURIComponent(parts[at] ?? '') }
+      const ids = parts.filter((_, i) => isId(wanted[i] ?? '')).map(decodeURIComponent)
+      return { call: row, ids }
     } catch {
-      // A `%` that starts no character: no user or role has such an id.
+      // A `%` that starts no character: nothing in the tenant has such an id.
       return null
     }
   }
@@ -457,8 +539,8 @@ function isServerToken(
 
 function checkRight({ kind, of }: Right, scope: string): void {
   const has = (right: string): boolean => hasScope(scope, right)
-  const refused = (words: string): Refusal =>
-    new Refusal(
+  const refused = (words: string): Auth0ManagementRefusal =>
+    new Auth0ManagementRefusal(
       403,
       `Insufficient scope, expected ${words} of: ${of.join(', ')}`,
       'insufficient_scope',
@@ -491,25 +573,30 @@ function readJson({ headers, body }: ExtHttpRequest): unknown {
  * live, else null.
  */
 export function auth0Management(
-  { provider, directory, nowMs }: Auth0Tenant,
+  { provider, directory, nowMs, sendMail }: Auth0Tenant,
   req: ExtHttpRequest,
   { pathname, searchParams: query }: URL,
   token: OidcVerifiedToken | null,
 ): ExtHttpReply {
   try {
     const asked = callOf(req.method, pathname)
-    if (asked === null) throw new Refusal(404, "The lab's Auth0 does not have this call.", null)
+    if (asked === null) throw new Auth0ManagementRefusal(404, AUTH0_NO_CALL, null)
     if (directory === null || token === null || !isServerToken(provider, token))
-      throw new Refusal(401, 'Invalid token.', null)
+      throw new Auth0ManagementRefusal(401, 'Invalid token.', null)
     const { right, takes, run } = asked.call
-    checkRight(right, String(token.payload['scope']))
+    const scope = String(token.payload['scope'])
+    checkRight(right, scope)
     const names = [...query.keys()]
     if (new Set(names).size !== names.length) throw badQuery('a parameter is there twice')
     if (!names.every(key => takes.includes(key)))
       throw badQuery(`the lab takes ${takes.length === 0 ? 'none' : takes.join(', ')} here`)
-    return run({ provider, directory, nowMs, id: asked.id, query, body: () => readJson(req) })
+    const [id = '', second = ''] = asked.ids
+    return run({
+      ...{ provider, directory, nowMs, sendMail, id, second, query, body: () => readJson(req) },
+      needs: own => checkRight(any(own), scope),
+    })
   } catch (err) {
-    if (err instanceof Refusal) return err.reply
+    if (err instanceof Auth0ManagementRefusal) return err.reply
     throw err
   }
 }

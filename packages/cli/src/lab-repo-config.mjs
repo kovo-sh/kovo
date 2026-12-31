@@ -16,6 +16,8 @@
 //            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value,
 //            unless the lab already overrides the variable as the warning asks (`.kovo/.env`, or after compose
 //            normalizes the lab file, a service `environment` / `build.args`: `withoutOverriddenVendorKeys`)
+//   live     refuses the start, at a boot and a restore, when a value the lab gets says itself that it is live (`sk_live_`): in
+//            `.kovo/.env` before anything is written (`liveLabKeys`), and in what compose makes of the lab file (`liveModelKeys`)
 //
 // After compose normalizes the lab file, it also refuses a `.kovo/` mount or build source holding a git-ignored file.
 //
@@ -345,6 +347,32 @@ export function readAddressForm(repo) {
 }
 
 /**
+ * The addresses that a sign-in service of the lab takes, from a list of `.kovo/lab.json`: a path is one on each address of the app, any
+ * other text stays as it is. The front page has two texts, with its last slash and without: apps send both, and a provider compares them
+ * to the letter.
+ * @param {string[]} uris @param {string[]} origins the app's own @returns {string[]}
+ */
+export const atOrigins = (uris, origins) => [
+  ...new Set(uris.flatMap(uri => (uri.startsWith('/') ? origins.flatMap(at => (uri === '/' ? [`${at}/`, at] : [`${at}${uri}`])) : [uri]))),
+]
+
+/**
+ * Whether `v` stands for an address whose pages may read a sign-in service's answers: `/` for the app's own, or scheme, host and port. A
+ * browser names a page so, never with a path. @param {unknown} v
+ */
+export function isWebOrigin(v) {
+  if (v === '/') return true
+  if (typeof v !== 'string' || !/^https?:\/\/[^*${}]+$/i.test(v) || !URL.canParse(v)) return false
+  const { href, origin } = new URL(v)
+  return href === `${origin}/`
+}
+export const WEB_ORIGINS_RULE = 'must list whose pages may read the answers: "/" for the app\'s own address, or scheme, host and port ' +
+  'such as http://localhost:5173, without a path or *'
+
+/** Such a list as a browser writes them. @param {string[]} listed @param {string[]} origins the app's own @returns {string[]} */
+export const webOriginsAt = (listed, origins) => [...new Set(atOrigins(listed, origins).map(uri => new URL(uri).origin))]
+
+/**
  * The services the lab leaves out, as the ready message lists them beside the lab's fakes.
  * @param {NotCovered[]} services @returns {import('./lab-vendors.mjs').VendorReport[]}
  */
@@ -577,6 +605,62 @@ export function liveVendor(value) {
   return null
 }
 
+/**
+ * Whether `value` says itself that it is a live key: a {@link liveVendor} key with `_live_` in its documented prefix. A token of a
+ * vendor without test keys (GitHub, Slack) says nothing, and a lab may need one to install packages.
+ * @param {string} value
+ */
+const saysLive = value =>
+  LIVE_KEY_PREFIXES.some(({ prefixes }) => prefixes.some(p => p.endsWith('_live_') && value.startsWith(p))) && liveVendor(value) !== null
+
+/** @typedef {{ variable: string, line: number, isMaybeClerk: boolean }} LiveKey a live key in `.kovo/.env`, never its value */
+
+/**
+ * The live keys in `.kovo/.env`; none while compose refuses the file, which {@link labEnvProblem} reports.
+ * @param {string} repo @returns {LiveKey[]}
+ */
+export function liveLabKeys(repo) {
+  const file = hostPath(repo, LAB_ENV_FILE)
+  if (!isFile(file)) return []
+  const text = readFileSync(file, 'utf8')
+  const { entries, refusal } = readDotenv(text)
+  if (refusal !== null) return []
+  return entries.filter(({ value }) => saysLive(value)).map(({ name, value, start }) =>
+    ({ variable: name, line: text.slice(0, start).split('\n').length, isMaybeClerk: isMaybeClerk(value) }))
+}
+
+/** Whether a live key can be one of Clerk, whose secret keys look like those of Stripe. @param {string} value */
+const isMaybeClerk = value => liveVendor(value)?.includes('Clerk') === true
+
+const NEVER_LIVE = 'A scan changes data, so Kovo starts no lab with a live key.'
+
+/**
+ * Why no lab runs with these keys, and what to do; null without any. @param {LiveKey[]} keys @returns {string | null}
+ */
+export function liveKeysText(keys) {
+  if (keys.length === 0) return null
+  const where = keys.map(({ variable, line }) => `${LAB_ENV_FILE}:${line} sets ${variable} to a live key`).join(', and ')
+  const clerk = keys.some(key => key.isMaybeClerk)
+    ? ' For Clerk, you can also delete the lines of both keys, the secret and the publishable one: in test mode Kovo then uses the ' +
+      "app's own development keys, or makes a Clerk development app by itself."
+    : ''
+  return `${where}. ${NEVER_LIVE} Put the vendor's test key there instead, then retry.${clerk}`
+}
+
+/**
+ * The same for a live key that reaches a service another way: written in the lab file, from another `env_file`, or from the repo's own
+ * `.env`. Compose has put them all into the model. @param {any} model normalized `docker compose config --format json`
+ * @returns {string | null}
+ */
+export function liveModelKeysText(model) {
+  const found = Object.entries(model?.services ?? {}).flatMap(([service, svc]) =>
+    [svc?.environment, svc?.build?.args].flatMap(composeVars).filter(([, value]) => saysLive(value))
+      .map(([variable]) => `${variable} of service ${service}`))
+  if (found.length === 0) return null
+  return `The lab file gives a live key to ${[...new Set(found)].join(' and ')}: written there, from an \`env_file\`, or from the repo's ` +
+    `.env. ${NEVER_LIVE} Put the vendor's test key into ${LAB_ENV_FILE}, let the lab file take it from there, then retry.`
+}
+
 /** A repo env file compose or the app reads (`.env`, `.env.*`), other than the lab's own secrets file. */
 const isRepoEnvFile = rel => {
   const name = rel.split('/').pop() ?? ''
@@ -622,13 +706,14 @@ export async function committedVendorKeyWarnings(repo, git) {
   return { kind: 'scanned', warnings }
 }
 
-/** The variable names a normalized compose map (`{ NAME: value }`) or list (`NAME=value`) sets. @returns {string[]} */
-const composeVarNames = vars =>
+/** The variables a normalized compose map (`{ NAME: value }`) or list (`NAME=value`) sets. @returns {[name: string, value: string][]} */
+const composeVars = vars =>
   Array.isArray(vars)
-    ? vars.map(v => String(v).split('=')[0])
+    ? vars.map(v => [String(v).split('=')[0], String(v).split('=').slice(1).join('=')])
     : vars !== null && typeof vars === 'object'
-      ? Object.keys(vars)
+      ? Object.entries(vars).map(([name, value]) => [name, String(value ?? '')])
       : []
+const composeVarNames = vars => composeVars(vars).map(([name]) => name)
 
 /**
  * Drop each `committed_vendor_key` warning whose variable a lab service already sets in its `environment` or

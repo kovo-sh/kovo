@@ -2,7 +2,7 @@
  * Tier 3 **Source-Evidenced** findings (`storage/repos/source-evidenced-findings.ts`): one advisory row per
  * `(run_id, origin, operation_key, vuln_class)` for a defect a blind Defense-Attorney argued over source spans the host
  * re-read at the pinned intake commit. Explicitly not wire proof: never a `findings` row, never a confirmed count, and
- * `tier` / `ci_exit_policy` / `label` are pinned by CHECK constraints mirroring the `SourceEvidencedVerdict` literals.
+ * `tier` / `ci_exit_policy` / `label` are pinned by CHECK constraints.
  *
  * The table is declared through `defineSourceEvidencedFindingsTable` so this module imports nothing from `schema.ts`
  * (which re-exports the table bound to `runs.id`): no runtime import cycle, one Drizzle table, one DDL.
@@ -12,7 +12,7 @@ import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
 export const SOURCE_EVIDENCED_FINDINGS_TABLE = 'source_evidenced_findings'
 
-/** Where a reviewed Tier 3 row came from (`SourceEvidenceIntake['intakeSource']` in `src/shared/brands.ts`). */
+/** Where a reviewed Tier 3 row came from. */
 export type SourceEvidenceIntakeSource = 'board_lead' | 'kernel_reject_unreviewed' | 'explore_wire'
 /** Operator triage of a Tier 3 row: it never re-verifies (there is no wire proof to replay), it is only dismissed. */
 export type SourceEvidenceDisposition = 'open' | 'dismissed'
@@ -68,8 +68,8 @@ export function defineSourceEvidencedFindingsTable(runsId: () => AnySQLiteColumn
 
 /**
  * Additive + idempotent DDL (like `VERIFICATION_LEADS_DDL`): part of the v1 baseline for fresh stores and re-applied on
- * every writable open. The intake CHECK is the storage half of `SourceEvidenceIntake`: a `board_lead` row carries no
- * wire witness, a `kernel_reject_unreviewed` row always carries its KIS snapshot, admit class and reject code, and an
+ * every writable open. The intake CHECK: a `board_lead` row carries no wire
+ * witness, a `kernel_reject_unreviewed` row always carries its KIS snapshot, admit class and reject code, and an
  * `explore_wire` row names no kernel snapshot (its lead row and its `missing_runtime_proof_reason` name the exchanges).
  */
 export const sourceEvidenceTableDdl = (table: string): string => `

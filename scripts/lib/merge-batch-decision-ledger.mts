@@ -19,6 +19,25 @@ export const BATCH_DECISION_LEDGER_FILE = 'merge-batch-decisions.jsonl'
 export type TriageVerdictKind = 'culprit' | 'safe' | 'unsure'
 export type TriageConfidence = 'high' | 'med' | 'low'
 
+/**
+ * How the short run of a lone culprit ended (merge-batch-smart-triage): `failed_alone` settles it GATE_FAILED; every
+ * other end is why its whole gate decides instead.
+ */
+export type ShortRunOutcome =
+  | 'failed_alone'
+  | 'green'
+  /** It does not compose alone on the base, or its own commits broke a train-owned row there. */
+  | 'conflict'
+  | 'branch_defect'
+  | 'machine_fault'
+  /** Already in the base, or its tree holds none of the failed test files. */
+  | 'nothing_gated'
+  | 'main_red'
+  | 'main_unknown'
+  | 'flaky'
+  /** Red without a failing test file or a failed check to hold against the branch. */
+  | 'unnamed_red'
+
 /** One smart-triage decision (merge-batch-smart-triage). `batch` is the gated tip of the red batch. */
 export type TriageDecision =
   | {
@@ -40,6 +59,16 @@ export type TriageDecision =
       readonly batch: string
       readonly branches: readonly string[]
       readonly outcome: 'pass' | 'fail'
+    }
+  | {
+      /** The lone culprit gated on just the `files` that failed the batch, beside the rest's gate. */
+      readonly kind: 'triage_short_run'
+      readonly batch: string
+      readonly branch: string
+      readonly files: readonly string[]
+      readonly outcome: ShortRunOutcome
+      /** Its compose + gate wall. */
+      readonly runMs: number
     }
   | {
       readonly kind: 'triage_fallback'

@@ -4,7 +4,11 @@
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
-import { selectEligibleJarCookies } from './broker-hop-cookies.ts'
+import {
+  cookieHeaderPairs,
+  type CookieSlotScope,
+  selectEligibleJarCookies,
+} from './broker-hop-cookies.ts'
 import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merge.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
@@ -95,6 +99,10 @@ export interface ExchangeHopState {
   addresses: PublicAddress[]
   outboundHeaders: StagedOutboundHeaders
   vaultCookies: Map<string, string>
+  /** Custody scope of each vault cookie of the hop whose scope is known (`mergeHopCookies`). */
+  vaultCookieScopes: ReadonlyMap<string, CookieSlotScope>
+  /** Every cookie name the persona's vault or the jar held when the hop was built, whatever its path. */
+  heldCookieNames: ReadonlySet<string>
   /**
    * The persona companion headers the broker itself injected on the current hop (`missingCompanionHeaders`; lowercased
    * name -> exact value): persona session custody riding beside the vault credential, never a caller credential.
@@ -358,12 +366,19 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     const held = hop.tokenAlone ? [] : [...(jar?.cookies.values() ?? [])]
     const jarCookies = pin.kind === 'pinned' ? pin.entries : held
     const persona = personaHandle ? grant.personas?.get(personaHandle) : undefined
-    const { binding, vaultCookies, personaUpdatedAtMs } = mergeHopCookies({
+    const { binding, vaultCookies, vaultCookieScopes, personaUpdatedAtMs } = mergeHopCookies({
       ...{ jarCookies, jarVaultRefreshedAtMs: jar?.vaultRefreshedAt ?? 0 },
       ...{ personaCookieRaw: hop.personaCookieRaw, persona, login: s.effectivePersona },
       ...{ url, isCrossSiteHop: hop.isCrossSiteHop, activeMethod: hop.activeMethod },
     })
+    const vaultHeader = headerCI(s.personaHeaders ?? {}, 'cookie')
+    s.heldCookieNames = new Set([
+      ...cookieHeaderPairs(vaultHeader).map(([name]) => name),
+      ...(persona?.session?.bundle?.cookies ?? []).map(({ name }) => name),
+      ...[...(jar?.cookies.values() ?? []), ...jarCookies].map(({ cookie }) => cookie.name),
+    ])
     s.vaultCookies = vaultCookies
+    s.vaultCookieScopes = vaultCookieScopes
     // A session cookie is the server's handle on one identity. Two different personas presenting
     // the *same* login-minted session cookie are the same server session, so at most one of them
     // can be served its declared scope. Record it, withhold nothing (the credential is the

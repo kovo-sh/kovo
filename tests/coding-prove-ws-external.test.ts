@@ -337,10 +337,20 @@ test('the in-process seam wires kovo.ws end to end; off-scope, malformed and por
     targetOrigin: lb.origin,
     allowedOrigins: new Set([lb.origin]),
     canaryOrigins: new Set<string>(),
+    uncoveredOrigins: new Set<string>(),
   }
   assert.throws(
     () => planProveWebsocket({ url: 'ftp://127.0.0.1/graphql' }, scope, wsResolver()),
     (err: unknown) => err instanceof ProveWsRequestError && err.code === 'invalid_request',
+  )
+  // The gateway of a lab whose scan does not cover it: refused like any other address, and named as the project's own.
+  const uncovered = { ...scope, uncoveredOrigins: new Set(['http://gateway.test:8000']) }
+  assert.throws(
+    () => planProveWebsocket({ url: 'ws://gateway.test:8000/realtime' }, uncovered, wsResolver()),
+    (err: unknown) =>
+      err instanceof ProveWsRequestError &&
+      err.code === 'off_scope' &&
+      err.message.includes('is an address of this project, but this run does not cover it'),
   )
   // A GraphQL dialect name is a plain subprotocol offer: the script's frames go out verbatim, no host plan.
   assert.deepEqual(

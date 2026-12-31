@@ -1,4 +1,5 @@
 import type {
+  LabGateway,
   PersonaAuthKind,
   PersonaCustodyPolicy,
   PersonaLifecycle,
@@ -205,4 +206,6 @@ export interface ResolvedPersona {
    * undeclared (an opaque credential then attests no identity, fail closed).
    */
   principalIdentifier?: string
+  /** The gateway of the project's lab, which may take some tokens only (`lab-gateway.ts`). Absent = the project has none. */
+  labGateway?: Extract<LabGateway, { kind: 'gateway' }>
 }

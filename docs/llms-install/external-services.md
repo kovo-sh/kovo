@@ -125,10 +125,10 @@ app and then fails, read the app's own error with `kovo lab logs --json`. Do not
 or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
 `kovo guide test-accounts-more`.
 
-At Microsoft the answer may come as a form (`response_mode=form_post`), with a code or, given a `nonce`, with an ID token. The lab is
-plain HTTP, so **a `SameSite=None` cookie of the app does not come with that form**: unless its code says otherwise, ASP.NET Core
-keeps its sign-in in such cookies alone, fails with "Correlation failed", and cannot be signed in to yet. Do not change the app for it;
-tell the user.
+At Microsoft the answer may come as a form (`response_mode=form_post`), with a code or, given a `nonce`, with an ID token. **A
+`SameSite=None` cookie of the app comes with that form only when `secureAddress` is set** in `.kovo/lab.json` (`kovo guide lab-file`).
+Unless its code says otherwise, ASP.NET Core keeps its sign-in in such cookies alone, so set it for such an app: without it the app
+answers "Correlation failed". Do not change the app for it.
 
 ## Emulate
 
@@ -477,8 +477,8 @@ Point the app at the emulators with the settings it already has. The Admin SDKs 
 never `localhost`. Never set `FIREBASE_AUTH_EMULATOR_HOST`: the `auth` emulator accepts tokens that nobody issued, so a test with one
 proves nothing about the real app, and Kovo refuses a lab that has it beside the `firebase` block.
 
-**What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs Firestore or the Realtime Database. `kovo guide
-firebase` says what to tell the user then.
+**What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs the Realtime Database, or a Firestore that is
+not Kovo's. `kovo guide firebase` says what to tell the user then.
 
 ## WorkOS
 
@@ -715,7 +715,9 @@ stays in Kovo's own folder, never in the repo; do not copy any certificate into 
 Every lab service trusts that CA: Kovo mounts it read-only at `/etc/kovo/lab-ca.pem` and sets `NODE_EXTRA_CA_CERTS`
 to it, and sets `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` to `/etc/kovo/ca-bundle.pem` (the public roots plus the lab CA,
 so real hosts listed below keep working), `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` to the same bundle unless the lab file sets it, and
-`SSL_CERT_DIR` to `/etc/kovo/certs` (the same certificates, one per file).
+`SSL_CERT_DIR` to `/etc/kovo/certs` (the same certificates, one per file). For PHP's curl extension (Guzzle, Laravel's HTTP client)
+it adds the folder `/etc/kovo/php` to `PHP_INI_SCAN_DIR`, behind the folders the lab file names there or else PHP's built-in one. If the
+image itself sets `PHP_INI_SCAN_DIR`, repeat its value in the lab file, or PHP no longer reads those folders.
 It sets no `SSL_CERT_FILE`, which some apps read as a secret file. That covers Node, Bun, Python (`requests`, `httpx`,
 `ssl`), gRPC in Node and Python, curl, Go, Ruby, PHP and .NET on Linux. Other stacks need one line in the lab file, never a change that turns
 TLS checks off:
@@ -726,6 +728,7 @@ TLS checks off:
 - Deno: set `DENO_CERT: /etc/kovo/lab-ca.pem`.
 - Anything with its own CA setting: point it at `/etc/kovo/lab-ca.pem` (adds the lab CA) or `/etc/kovo/ca-bundle.pem`
   (replaces the system store).
+- PHP code that names its own bundle (`CURLOPT_CAINFO`, Guzzle's `verify`): have it name `/etc/kovo/ca-bundle.pem` in the lab.
 
 Only HTTPS on port 443 is routed to a fake; plain HTTP to a faked host is blocked. Kovo's scan and sign-in browsers
 reach the fakes too, whatever way a page gets there (a redirect from the app, a vendor's own redirects, a form post, a

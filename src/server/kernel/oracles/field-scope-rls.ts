@@ -44,8 +44,19 @@ import {
   bindEvidence,
   operationRequirement,
 } from '../support/evidence-binding.ts'
+import {
+  type RenewalBasis,
+  renewedWithin,
+  sealedPersonaSession,
+  sharesSealedLineage,
+} from '../support/evidence-binding-types.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { exchangeIsPostRedirectGet, foldSealedOutcome } from '../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldSealedOutcome,
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+} from '../support/typed-outcome.ts'
 import {
   credentialAtomContrast,
   credentialHeaderEntries,
@@ -527,37 +538,38 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   // P28-K2: sealed custody compares by run-scoped atom HMAC; a shared value or a sealed-vs-header pair never proves two.
   const custody = a.wireAuthCustody !== null || b.wireAuthCustody !== null
   if (custody && !['distinct', 'none'].includes(principalCredParity(a, b))) return true
+  // Two labels over one vault value stay one credential after the server renews either into its own cookie.
+  if (sharesSealedLineage(a.wireAuthCustody, b.wireAuthCustody)) return true
   const ea = credentialHeaderEntries(a),
     eb = credentialHeaderEntries(b)
   if (ea.length === 0 || eb.length === 0) return false
   return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
 }
-/**
- * P28-K2 (builder `hasAuthHeaders` parity): a vault-injected `Cookie` never rides the recorded header plane, so only
- * host-sealed custody attests it: a `persona` binding, no withheld liveness-ablated atom, and >= 1 persona-bound atom
- * on the wire that is not guest-stamped. Absent, unbound, guest-only, ablated or atom-free custody attests nothing.
- */
-function sealedPersonaCred(ex: FactExchange): boolean {
-  const c = ex.wireAuthCustody
-  if (c === null || c.hostPersonaBinding.kind !== 'persona' || c.livenessAblatedAtomHmac !== null)
-    return false
-  const persona = new Set<string>(c.hostPersonaBinding.atomHmacs),
-    guest = new Set<string>(c.guestAtomHmacs ?? [])
-  return c.wireCredentialAtoms.some(a => persona.has(a.valueHmac) && !guest.has(a.valueHmac))
+/** A `2xx` renews the session cookie. A safe read's `403` / `404` may hand out a visitor's; a `401` ended the session. */
+export function renewalBasisOf({
+  method,
+  status,
+}: Pick<FactExchange, 'method' | 'status'>): RenewalBasis {
+  if (isHttp2xx(status)) return 'renewed'
+  const outcome = foldStatus(status)
+  const refused = outcomeIsDeniedOrNotFound(outcome) && outcome.kind !== 'unauthenticated'
+  return refused && (method === 'GET' || method === 'HEAD') ? 'needs_proof' : 'none'
 }
 /**
  * A mask replays under `low`'s principal: its header-plane credential fingerprint, or (both sides headerless under
- * sealed persona custody) the sealed actor over one identical custody atom set; any other atom set is unobserved.
+ * sealed persona custody) the sealed actor over one identical custody atom set, or over the cookies the earlier read's
+ * own response renewed directly in one jar and slot (`renewedWithin`); any other atom set is unobserved.
  */
-function maskPrincipal(low: FactExchange, m: FactExchange) {
+function maskPrincipal(v: EvidenceView | null, low: FactExchange, m: FactExchange) {
   const sealed = [low, m].every(
-    x => credentialHeaderEntries(x).length === 0 && sealedPersonaCred(x),
+    x =>
+      credentialHeaderEntries(x).length === 0 && sealedPersonaSession(x.wireAuthCustody) !== null,
   )
   if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
-  return actorIdRequirement(
-    low.canonicalActor,
-    principalCredParity(low, m) === 'same' ? m.canonicalActor : null,
-  )
+  const renewed = (a: FactExchange, b: FactExchange): boolean =>
+    placedBefore(v, a, b) && renewedWithin(a, b, renewalBasisOf(a))
+  const same = principalCredParity(low, m) === 'same' || renewed(low, m) || renewed(m, low)
+  return actorIdRequirement(low.canonicalActor, same ? m.canonicalActor : null)
 }
 const isRedactedValue = (v: unknown): boolean =>
   v === undefined ||
@@ -675,7 +687,7 @@ const bindMask = (v: EvidenceView | null, priv: FactExchange, low: FactExchange,
   bindEvidence([
     operationRequirement(priv, m),
     { dimension: 'object', via: 'impact_step', claim: step(v, priv), citation: step(v, m) },
-    maskPrincipal(low, m),
+    maskPrincipal(v, low, m),
     { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
   ])
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
@@ -918,7 +930,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
           }),
     )
     .filter(side => !side.some(b => b.bound))
-  const lowCred = credPair(low).hasCred || sealedPersonaCred(low),
+  const lowCred = credPair(low).hasCred || sealedPersonaSession(low.wireAuthCustody) !== null,
     unobserved =
       lowCred && unbracketed.every(side => side.some(b => !b.bound && b.kind === 'missing'))
   if (!unobserved && (unbracketed.length > 0 || !lowCred)) {
@@ -926,6 +938,12 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   }
   if ([low, ...after].some(m => sharesCredential(m, priv))) {
     return reject('principal_not_distinct', 'p_low and p_priv share a credential (persona alias)', {
+      ...ctx,
+      masks: after,
+    })
+  }
+  if ([low, ...after].some(m => sharesSealedLineage(m.wireAuthCustody, mintEx.wireAuthCustody))) {
+    return reject('canary_owned_by_low', 'canary minted by p_low (persona alias)', {
       ...ctx,
       masks: after,
     })

@@ -91,8 +91,14 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
       web: service,
       emulate: {
         ...service,
-        environment: { GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: '/app/roots.pem' },
+        environment: {
+          GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: '/app/roots.pem',
+          PHP_INI_SCAN_DIR: ':/app/$$php',
+        },
       },
+      // Compose has null for a variable without a value, and PHP reads no folder at all when it is empty.
+      unset: { ...service, environment: { PHP_INI_SCAN_DIR: null } },
+      none: { ...service, environment: { PHP_INI_SCAN_DIR: '' } },
     },
     networks: { default: { name: 'lab' } },
   }
@@ -119,6 +125,15 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
     assert.equal(env.GRPC_DEFAULT_SSL_ROOTS_FILE_PATH, own, name)
     assert.equal(env.SSL_CERT_DIR, '/etc/kovo/certs')
   }
+  const phpFolders = ['web', 'emulate', 'unset', 'none'].map(
+    name => override.services[name].environment.PHP_INI_SCAN_DIR,
+  )
+  assert.deepEqual(phpFolders, [
+    ':/etc/kovo/php',
+    ':/app/$$php:/etc/kovo/php',
+    ':/etc/kovo/php',
+    '/etc/kovo/php',
+  ])
 
   // The real script of the one-shot trust service, on temp dirs standing in for its mounts.
   const trust = override.services['kovo-trust']
@@ -145,6 +160,10 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
   }
   const lab = new X509Certificate(transparent.caPem)
   const dir = at('/kovo/out/kovo-trust/certs')
+  assert.equal(
+    readFileSync(at('/kovo/out/kovo-trust/php/kovo.ini'), 'utf8'),
+    'curl.cainfo = /etc/kovo/ca-bundle.pem\n',
+  )
   const files = readdirSync(dir)
   assert.equal(files.length, transparent.bundlePem.match(/BEGIN CERTIFICATE/g).length)
   const [labName] = certDirNames(transparent.caPem)

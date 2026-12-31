@@ -5,7 +5,7 @@
  * `lab-neon-docker.test.ts` runs the real ones.
  */
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, sign } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -29,6 +29,7 @@ import {
   checkServicesLab,
   makeServiceKeys,
   readSignInServices,
+  recordsSignInServices,
   serviceDownloads,
   serviceReports,
   serviceWarnings,
@@ -101,6 +102,26 @@ test('the block gives the database, the accounts, and an organization with its r
   )
 })
 
+test('with `confirmAddress` every account has a confirmed address but one that says no, and that one is not added', t => {
+  const accounts = [ADA, { ...BOB, emailVerified: false }]
+  const manifest = confirmAddress => ({
+    neon: { database: DATABASE, auth: { accounts, ...confirmAddress } },
+  })
+  const seen = confirmAddress => {
+    const [{ entry, on }] = servicesOf(t, manifest(confirmAddress))
+    const listen = { host: '0.0.0.0', port: 443, certFile: 'cert', keyFile: 'key' }
+    const settings = parseSettings(entry.settings(on, { appOrigins: [], listen }))
+    const added = entry.accounts(repoWith(t, manifest(confirmAddress))).accounts
+    return [
+      settings.confirmAddress,
+      settings.accounts.map(({ emailVerified }) => emailVerified),
+      added.map(({ email }) => email),
+    ]
+  }
+  assert.deepEqual(seen({}), [false, [false, false], [ADA.email, BOB.email]])
+  assert.deepEqual(seen({ confirmAddress: true }), [true, [true, false], [ADA.email]])
+})
+
 test('a wrong block is refused with words that say what is possible, and without a password', t => {
   const auth = change => ({ auth: { ...AUTH, ...change } })
   const account = change => auth({ accounts: [{ ...ADA, ...change }] })
@@ -117,7 +138,7 @@ test('a wrong block is refused with words that say what is possible, and without
     ],
     [auth({ organizations: ['a'] }), /organizations must be true or false/],
     [auth({ signUp: false }), /signUp can only be true yet.*tell the user/],
-    [auth({ confirmAddress: true }), /confirmAddress can only be false yet/],
+    [auth({ confirmAddress: 'yes' }), /confirmAddress must be true or false/],
     [auth({ trustedOrigins: ['https://app-a.test/x'] }), /"trustedOrigins\[0\]".*without a path/],
     [auth({ accounts: {} }), /accounts must be a list/],
     [
@@ -289,6 +310,50 @@ test('the service starts after the database, everything else after it, and not w
   assert.equal(settings.accounts.length, 3)
 })
 
+test('a restart knows a block that the user changed, and not a setting that Kovo added', t => {
+  const { text } = started(t, servicesOf(t))
+  const { accounts, ...rest } = AUTH
+  const other = change => servicesOf(t, { neon: { ...NEON_BLOCK, auth: { ...AUTH, ...change } } })
+  const same = { kind: 'same' }
+  assert.deepEqual(recordsSignInServices(text, servicesOf(t)), same)
+  const reordered = servicesOf(t, { neon: { auth: { accounts, ...rest }, database: DATABASE } })
+  assert.deepEqual(recordsSignInServices(text, reordered), same)
+  const [{ entry, on }] = servicesOf(t)
+  const newer = [{ entry, on: { ...on, block: { ...on.block, madeUp: false } } }]
+  assert.deepEqual(recordsSignInServices(text, newer), same)
+  for (const now of [
+    other({ accounts: [{ ...ADA, password: 'lab-ada-2' }] }),
+    other({ confirmAddress: true }),
+    [],
+  ])
+    assert.deepEqual(recordsSignInServices(text, now), {
+      kind: 'changed',
+      what: '`neon` in .kovo/lab.json changed since this lab was booted.',
+    })
+})
+
+test('a lab that an older Kovo booted is called changed only when that is sure', t => {
+  const services = servicesOf(t)
+  const { text } = started(t, services)
+  /** As c956a7f673 recorded it: the hash of what that Kovo made of the block. */
+  const recorded = block => {
+    const hash = createHash('sha256').update(JSON.stringify(block)).digest('hex')
+    return text.replace(
+      /"sh\.kovo\.lab-neon-written":\s*"[0-9a-f]{64}"/,
+      `"sh.kovo.lab-neon-block":"${hash}"`,
+    )
+  }
+  const [{ on }] = services
+  const { confirmAddress: _, ...before } = on.block
+  assert.ok(!recorded(before).includes('lab-neon-written'))
+  assert.deepEqual(recordsSignInServices(recorded(on.block), services), { kind: 'same' })
+  const unsure = recordsSignInServices(recorded(before), services)
+  assert.equal(unsure.kind, 'cannot_tell')
+  assert.match(unsure.what, /^Another version of Kovo booted this lab, .*`neon` in/)
+  assert.equal(recordsSignInServices(recorded(before), []).kind, 'changed')
+  assert.equal(recordsSignInServices(started(t, []).text, services).kind, 'changed')
+})
+
 test('a lab without the block gets nothing of it', t => {
   const { services, volumes } = started(t, servicesOf(t, {}))
   assert.ok(!JSON.stringify([Object.keys(services), volumes]).includes('neon'))
@@ -454,9 +519,10 @@ test('a start gets the packages in a container without rights, and a lab of othe
 })
 
 /** The lab's Neon Auth as far as the check asks it, with the answers that `lab-neon-auth.test.mjs` gets from the real one. */
-function standIn() {
+function standIn({ confirmAddress }) {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
   const users = new Map()
+  const confirmed = new Set()
   const sessions = new Map()
   const organizations = new Map()
   const reply = (status, body, headers = {}) => ({
@@ -479,12 +545,13 @@ function standIn() {
   const calls = {
     '/sign-up/email': ({ email, password }) => {
       users.set(email, password)
-      return reply(200, { user: { email } }, cookieFor(email))
+      return reply(200, { user: { email } }, confirmAddress ? {} : cookieFor(email))
     },
     '/sign-in/email': ({ email, password }, _, origin) => {
       if (origin === undefined) return no(403, 'MISSING_OR_NULL_ORIGIN')
       if (origin !== 'http://app-a:3000') return no(403, 'INVALID_ORIGIN')
       if (users.get(email) !== password) return no(401, 'INVALID_EMAIL_OR_PASSWORD')
+      if (confirmAddress && !confirmed.has(email)) return no(403, 'EMAIL_NOT_VERIFIED')
       return reply(200, { user: { email } }, cookieFor(email))
     },
     '/get-session': (_, email) => reply(200, email === undefined ? null : { user: { email } }),
@@ -525,50 +592,60 @@ function standIn() {
       value,
     )
   }
+  const confirm = async () => CHECK_ACCOUNTS.forEach(email => confirmed.add(email))
   const remove = async () => {
+    confirmed.clear()
     for (const email of CHECK_ACCOUNTS) users.delete(email)
     organizations.clear()
   }
-  return { ask, remove, left: () => users.size + organizations.size }
+  return { ask, confirm, remove, left: () => users.size + organizations.size }
 }
-const settings = { origin: `https://${HOST}`, appOrigins: ['http://app-a:3000'] }
+const settingsWith = confirmAddress => ({
+  ...{ origin: `https://${HOST}`, appOrigins: ['http://app-a:3000'] },
+  confirmAddress,
+})
 
 /** The check, with its question `n` answered by `answer`; `asked`: how many it put. */
-async function checked(n = -1, answer = undefined) {
-  const lab = standIn()
+async function checked(confirmAddress, n = -1, answer = undefined) {
+  const settings = settingsWith(confirmAddress)
+  const lab = standIn(settings)
   let asked = 0
   const ask = async question => (asked++ === n ? answer : lab.ask(question))
-  const report = await checkService({ settings, ask, remove: lab.remove })
+  const report = await checkService({ ...lab, settings, ask })
   assert.equal(lab.left(), 0, 'no account and no organization stays')
   return { report, asked }
 }
 
 test('the check passes on right answers, and each question answered wrongly once fails it', async () => {
-  const { report, asked } = await checked()
-  assert.equal(report.kind, 'asked', JSON.stringify(report))
-  assert.deepEqual(
-    report.checks.map(({ tried, result }) => [tried, result]),
-    [
-      ['an account with a wrong password', 'refused'],
-      ['a made-up session cookie', 'refused'],
-      ['an altered session cookie', 'refused'],
-      ["a sign-in from an address that is not the app's", 'refused'],
-      ['a sign-in that does not say from where', 'refused'],
-      ["an ordinary account's call as administrator", 'refused'],
-      ['an account reading an organization it is not in', 'refused'],
-      ['the session of an account that signed out', 'refused'],
-    ],
-  )
-  assert.equal(asked, 18)
+  const right = async confirmAddress => {
+    const { report, asked } = await checked(confirmAddress)
+    assert.equal(report.kind, 'asked', JSON.stringify(report))
+    return { asked, checks: report.checks.map(({ tried, result }) => [tried, result]) }
+  }
+  const unconfirmed = ['a sign-in with an address that is not confirmed', 'refused']
+  const [plain, confirming] = [await right(false), await right(true)]
+  assert.deepEqual(confirming.checks, [unconfirmed, ...plain.checks])
+  assert.deepEqual(plain.checks, [
+    ['an account with a wrong password', 'refused'],
+    ['a made-up session cookie', 'refused'],
+    ['an altered session cookie', 'refused'],
+    ["a sign-in from an address that is not the app's", 'refused'],
+    ['a sign-in that does not say from where', 'refused'],
+    ["an ordinary account's call as administrator", 'refused'],
+    ['an account reading an organization it is not in', 'refused'],
+    ['the session of an account that signed out', 'refused'],
+  ])
+  assert.deepEqual([plain.asked, confirming.asked], [19, 20])
   const answers = {
     taken: { status: 200, headers: {}, text: '{"ok":true}', body: { ok: true } },
     page: { status: 200, headers: {}, text: '<html>', body: null },
     'another refusal': { status: 400, headers: {}, text: '{"code":"NO"}', body: { code: 'NO' } },
     nothing: { status: 0, headers: {}, text: '', body: null },
   }
-  for (let n = 0; n < asked; n++)
+  // The one with more questions has all of the other.
+  for (let n = 0; n < confirming.asked; n++)
     for (const [what, answer] of Object.entries(answers)) {
-      const { report } = await checked(n, answer)
+      const { report } = await checked(true, n, answer)
       const passes =
         report.kind === 'asked' && report.checks.every(({ result }) => result === 'refused')
       assert.ok(!passes, `question ${n}, ${what}: ${JSON.stringify(report)}`)
@@ -576,12 +653,13 @@ test('the check passes on right answers, and each question answered wrongly once
 })
 
 test('accounts that cannot be removed fail the check', async () => {
-  const { ask, remove } = standIn()
+  const settings = settingsWith(false)
+  const { ask, confirm, remove } = standIn(settings)
   const { NotWorking } = await import('../packages/cli/assets/lab-sign-in/boot-check.mjs')
   let removals = 0
   const failing = () =>
     removals++ === 0 ? remove() : Promise.reject(new NotWorking('x', 'failed (57P01)', false))
-  assert.deepEqual(await checkService({ settings, ask, remove: failing }), {
+  assert.deepEqual(await checkService({ settings, ask, confirm, remove: failing }), {
     kind: 'account_left',
     said: 'x failed (57P01)',
   })

@@ -13,6 +13,7 @@ import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/l
 import { egressViolations, readOverride } from '../packages/cli/src/lab-egress.mjs'
 import { firestoreEmptied } from '../packages/cli/src/lab-firestore.mjs'
 import { helperNames, isVendorCopy } from '../packages/cli/src/lab-helpers.mjs'
+import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { leftRunning } from '../packages/cli/src/lab-up-failure.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
@@ -95,14 +96,15 @@ function firebaseLab(t, block = BLOCK) {
     docker: async (args, options) => {
       const cmd = args.join(' ')
       if (args[0] === 'image' && cmd.includes('eclipse-temurin')) return ok('id\n')
+      if (cmd.includes('kovo-neon-packages-download')) return ok('{"kind":"here"}\n')
       if (cmd.includes('kovo-firestore-emulator-download'))
         return ok(`${JSON.stringify(state.download)}\n`)
-      if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,9443]')
+      if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,8082,9443]')
       if (args[0] === 'run' && args.at(-1).startsWith('{"host":"kovo-firestore"')) {
         const { ports } = JSON.parse(args.at(-1))
         const answers = ports.map(p => [
           p,
-          p === 9443 || state.open.includes(p) ? 'open' : 'closed',
+          [8080, 9443].includes(p) || state.open.includes(p) ? 'open' : 'closed',
         ])
         return ok(JSON.stringify(Object.fromEntries(answers)))
       }
@@ -130,7 +132,7 @@ function firebaseLab(t, block = BLOCK) {
       }
       if (cmd.startsWith('ps -q --filter'))
         return ok(
-          /=kovo-(firebase|firestore|mimic|workos)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n',
+          /=kovo-(firebase|firestore|mimic|neon|workos)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n',
         )
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
@@ -149,6 +151,8 @@ function firebaseLab(t, block = BLOCK) {
     rpc: async (name, data) => {
       state.rpc[name] = data
       if (name === 'createProject') return { id: '00000000-0000-4000-8000-0000000000ef' }
+      if (name === 'registerLabGateway') state.labGateway = data.gateway
+      if (name === 'projectData') return { project: { labGateway: state.labGateway }, assets: [] }
       return name === 'workspaceData' ? { projects: [] } : { hosts: [] }
     },
     onProgress: ({ label, step, total }) => state.progress.push({ label, step, total }),
@@ -166,7 +170,7 @@ function firebaseLab(t, block = BLOCK) {
     return labRestore(clock, input)
   }
   const writeRules = text => writeFileSync(join(repo, 'firestore.rules'), text)
-  return { repo, state, web, write, writeLab, writeRules, boot, restore }
+  return { repo, home: input.home, state, web, model, write, writeLab, writeRules, boot, restore }
 }
 
 test("a boot and a restart check the service, and Kovo's browsers get its hosts", async t => {
@@ -185,6 +189,8 @@ test("a boot and a restart check the service, and Kovo's browsers get its hosts"
     assert.deepEqual(input.gate, { host: 'kovo-egress', port: 3128 })
     assert.ok(!JSON.stringify([ready, args, input]).includes(WEB_KEY))
   }
+  assert.ok(!('registerLabGateway' in state.rpc), 'without Firestore the project has one address')
+  assert.ok(!('addProjectAsset' in state.rpc))
   const hosts = state.rpc.registerLabVendorRoutes.routes.hosts.map(h => h.host)
   assert.deepEqual(hosts, [
     'accounts.google.com',
@@ -325,16 +331,73 @@ test('a wrong block stops a boot, and a changed one a restart', async t => {
   assert.equal((await boot()).kind, 'ready')
 })
 
+test('a lab with Neon Auth of an older Kovo comes back as it was booted, and other packages need a boot', async t => {
+  const { repo, home, state, model, writeLab, boot, restore } = firebaseLab(t)
+  model.services.db = {
+    ...{ image: 'postgres', networks: { default: null } },
+    healthcheck: { test: ['CMD', 'pg_isready'] },
+  }
+  const accounts = [{ email: 'ada@app-a.test', password: 'lab-ada', persona: { tenant: 'org-a' } }]
+  const auth = { organizations: true, accounts }
+  const database = 'postgres://app:lab-db-pw@db:5432/app'
+  writeLab({ secureAddress: true, neon: { database, auth } })
+  assert.equal((await boot()).kind, 'ready')
+  const told = ({ warnings }) => warnings.filter(({ code }) => code === 'lab_of_another_kovo')
+  const same = await restore()
+  assert.deepEqual([same.kind, told(same)], ['ready', []], JSON.stringify(same))
+
+  const project = labProjectName(repo)
+  const record = readLabRecord(home, project)
+  // The label of c956a7f673, with the hash of a block that had no `confirmAddress`.
+  const older = record.restore.override.replace('lab-neon-written', 'lab-neon-block')
+  const runs = override =>
+    writeLabRecord(home, project, { ...record, restore: { ...record.restore, override } })
+  runs(older)
+  const back = await restore()
+  assert.equal(back.kind, 'ready', JSON.stringify(back))
+  assert.ok(state.verbs.includes('up'))
+  const [{ message }] = told(back)
+  assert.match(message, /^Another version of Kovo booted this lab.*Run `kovo lab boot --json`/)
+  assert.ok(!/changed|lab-ada|lab-db-pw/.test(message), message)
+
+  runs(older.replace(/[0-9a-f]{64}(?=\/node_modules)/, '0'.repeat(64)))
+  const packages = await restore()
+  assert.equal(packages.kind, 'failed')
+  assert.match(packages.hint, /^Another version of Kovo booted this lab, with other packages/)
+  runs(record.restore.override)
+  writeLab({ secureAddress: true, neon: { database, auth: { ...auth, accounts: [] } } })
+  assert.match((await restore()).hint, /^`neon` in \.kovo\/lab\.json changed since/)
+})
+
 test("a lab with WorkOS makes its key, sends the app's paths to the service, and never runs with another key", async t => {
   const { repo, state, web, writeLab, boot, restore } = firebaseLab(t)
   const accounts = [{ email: 'ada@app-a.test', password: 'lab-ada', persona: { tenant: 'org-a' } }]
-  writeLab({ workos: { redirectUris: ['/callback'], accounts } })
+  const events = {
+    url: 'http://web:3000/hook',
+    types: ['user.created'],
+    secretEnv: 'WORKOS_WEBHOOK_SECRET',
+  }
+  writeLab({ workos: { redirectUris: ['/callback'], accounts, events } })
+  const answer = { kind: 'http', status: 500, body: 'no table', bodyChars: 8 }
+  const refusal = { event: 'event_1', type: 'user.created', url: events.url, answer }
+  const told = { kind: 'told', deliveries: [{ ...refusal, state: 'failed', attempts: 4 }] }
+  state.reports = [PASSES, told, PASSES]
   const booted = await boot()
+  // After the check of the service, and only at a boot.
+  assert.equal(state.checks[1].args.at(-2), '/etc/kovo/workos/lab-workos/events.mjs')
+  assert.deepEqual(
+    booted.warnings.map(({ code, message }) => [code, message.includes('HTTP 500 no table')]),
+    [['sign_in_events_not_taken', true]],
+  )
+  const { step, total } = state.progress.at(-1)
+  assert.equal(step, total)
   const key = /^KOVO_WORKOS_API_KEY="?([^"\n]+)/m.exec(
     readFileSync(join(repo, '.kovo', '.env'), 'utf8'),
   )[1]
   web.environment = { WORKOS_API_KEY: key }
-  for (const ready of [booted, await restore()]) {
+  const restored = await restore()
+  assert.equal(state.checks.length, 1)
+  for (const ready of [booted, restored]) {
     assert.equal(ready.kind, 'ready', JSON.stringify(ready))
     assert.equal(ready.vendors.at(-1).vendor, 'workos')
     assert.equal(ready.credentialChecks.at(-1).service, 'WorkOS sign-in')
@@ -509,10 +572,15 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
   assert.deepEqual(empties(ready), [])
   assert.ok(readOverride(state.overrides.at(-1)).services['kovo-firestore-emulator'])
   const save = {
-    args: ['save', '/home/ubuntu', 'app-a', '127.0.0.1', '8080'],
+    args: ['save', '/home/ubuntu', 'app-a', '127.0.0.1', '8082'],
     registered: true,
   }
   assert.deepEqual(state.saves, [save])
+  const { gateway } = state.rpc.registerLabGateway
+  assert.equal(state.rpc.addProjectAsset.origin, gateway.origin)
+  assert.match(gateway.origin, /^http:\/\/app-a-[0-9a-f]{8}-firestore:8080$/)
+  const issuer = 'https://securetoken.google.com/app-a'
+  assert.deepEqual(gateway.tokens, { kind: 'audience', audience: 'app-a', issuer })
   const { hosts } = state.rpc.registerLabVendorRoutes.routes
   assert.equal(hosts.find(({ host }) => host === 'firestore.googleapis.com').vendor, 'firebase')
 

@@ -12,11 +12,12 @@ import { posix } from 'node:path'
 import { GOOGLE_SIGN_IN_HOST, OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { parseSettings } from '../assets/lab-firebase/settings.mjs'
 import { FIRESTORE_HOST } from '../assets/lab-firestore/names.mjs'
+import { labDnsNames } from './lab-compose-policy.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { labFirebaseAccounts, readLabFirebase } from './lab-firebase-config.mjs'
 import {
-  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE,
-  SERVICE_ACCOUNT_PATH,
+  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_NAME,
+  FIRESTORE_SERVICE, SERVICE_ACCOUNT_PATH,
 } from './lab-firebase-names.mjs'
 import { getFirestoreEmulator } from './lab-firestore-emulator.mjs'
 import {
@@ -36,9 +37,14 @@ const NOT_COVERED = Object.freeze([
   'sign-in with Google through Firebase', 'phone sign-in', 'other sign-in providers', 'multi-factor sign-in', 'App Check', 'Firestore',
   'Realtime Database', 'Storage', 'Functions',
 ])
-/** @param {FirebaseOn} firebase */
-const notCovered = ({ firestore }) =>
-  firestore.kind === 'on' ? [...NOT_COVERED.filter(what => what !== 'Firestore'), ...FIRESTORE_NOT_COVERED] : [...NOT_COVERED]
+/** @param {FirebaseOn} firebase @param {import('./lab-sign-in-services.mjs').LabGatewayOf} gatewayOf */
+const notCovered = ({ firestore }, gatewayOf) =>
+  firestore.kind === 'on'
+    ? [
+        ...NOT_COVERED.filter(what => what !== 'Firestore'), ...FIRESTORE_NOT_COVERED,
+        ...(gatewayOf === 'none' ? [] : ['Firestore: by requests of a scan']),
+      ]
+    : [...NOT_COVERED]
 const EMULATOR_VARIABLE = 'FIREBASE_AUTH_EMULATOR_HOST'
 
 /** @param {FirebaseOn} firebase @param {FakeRoute[]} signInRoutes @returns {FakeRoute[]} */
@@ -86,7 +92,7 @@ function beside(firebase) {
     files: leaf => firestoreFiles(firebase, leaf),
     // The emulator is there to be stopped after the app: it saves its data when it stops, and the app may write until it ends.
     waitedFor: { [FIRESTORE_SERVICE]: { condition: 'service_healthy' }, [FIRESTORE_EMULATOR_SERVICE]: { condition: 'service_started' } },
-    containers: labels => firestoreServices(firebase, labels),
+    containers: (labels, lab) => firestoreServices(firebase, labels, lab),
   }]
 }
 
@@ -117,11 +123,12 @@ const MORE = Object.freeze({
 })
 
 /**
- * The services of the lab file that turn on what the real service does not do, and why the lab does not start with them.
- * @param {FirebaseOn} firebase @param {any} model the lab file's normalized model
+ * The services of the lab file that turn on what the real service does not do, or that have the name of the lab's Firestore, and why the
+ * lab does not start with them. @param {FirebaseOn} firebase @param {any} model the lab file's normalized model
+ * @param {import('./lab-sign-in-services.mjs').LabNames['aliasOf']} aliasOf
  * @returns {import('./lab-sign-in-services.mjs').LabFit}
  */
-function refuses(firebase, model) {
+function refuses(firebase, model, aliasOf) {
   /** @param {string} variable */
   const setting = variable => Object.keys(model.services).filter(name => model.services[name]?.environment?.[variable]).sort()
   /** @param {string[]} names @param {string} hint */
@@ -139,7 +146,18 @@ function refuses(firebase, model) {
         `GOOGLE_APPLICATION_CREDENTIALS=${SERVICE_ACCOUNT_PATH}. Then retry.`,
     )
   // Without `firestore` in the block the lab file may run Google's emulator itself (`kovo guide external-services`).
-  const data = firebase.firestore.kind === 'on' ? setting(FIRESTORE_EMULATOR_VARIABLE) : []
+  if (firebase.firestore.kind !== 'on') return { kind: 'fine' }
+  // Where an account's token goes, nothing else of the lab may answer.
+  const alias = aliasOf(FIRESTORE_NAME)
+  const sharing = Object.keys(model.services).sort()
+    .filter(name => aliasOf(name) === alias || labDnsNames(name, model.services[name] ?? {}).some(({ dns }) => dns.toLowerCase() === alias))
+  if (sharing.length > 0)
+    return refused(
+      sharing,
+      `${sharing.join(', ')} would answer as ${alias}, where Kovo's own Firestore answers in this lab (\`firebase.firestore\` in ` +
+        '.kovo/lab.json). Remove the service if it is a Firestore emulator, or give it another name, then retry.',
+    )
+  const data = setting(FIRESTORE_EMULATOR_VARIABLE)
   if (data.length === 0) return { kind: 'fine' }
   return refused(
     data,
@@ -149,15 +167,15 @@ function refuses(firebase, model) {
   )
 }
 
-/** @param {FirebaseOn} firebase */
-function report(firebase) {
-  const untested = notCovered(firebase)
+/** @type {import('./lab-sign-in-services.mjs').SignInService<FirebaseOn>['report']} */
+function report(firebase, _form, gatewayOf) {
+  const untested = notCovered(firebase, gatewayOf)
   const note =
     `${LABEL}: Kovo runs a strict copy of Firebase's sign-in service for the project ${firebase.projectId}; mailed links are in ` +
     `\`kovo lab mail --json\`. The key of the lab's own service account is at ${SERVICE_ACCOUNT_PATH} in every service: set ` +
     "GOOGLE_APPLICATION_CREDENTIALS to that path for the app's server. `accounts` of .kovo/lab.json are made at the lab's first start " +
     'only, and `kovo persona add --all-lab-accounts` adds them as test accounts. Kovo\'s own browser signs in there by password alone. ' +
-    `Not in the lab, so untested: ${untested.join(', ')}${firestoreNote(firebase)}`
+    `Not in the lab, so untested: ${untested.join(', ')}${firestoreNote(firebase, gatewayOf)}`
   return { untested, note }
 }
 
@@ -185,6 +203,7 @@ export const FIREBASE = Object.freeze({
   accountsAt: 'firebase.accounts',
   accounts: labFirebaseAccounts,
   refuses,
+  events: () => null,
   report,
   warnings: () => [],
 })

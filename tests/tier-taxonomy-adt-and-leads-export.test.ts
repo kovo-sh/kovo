@@ -1,7 +1,7 @@
 /**
  * dj-tier-taxonomy-v1 S1 (Rung 1, `<2s`, `$0`, zero internal mocks): the single exported tier ADT (`src/lead.ts`)
  * and its `leads.json` / Markdown projection. Real `selectWireLeads` leads, a real
- * `settleTier2Assessment` verdict, stored-shape `SourceEvidencedVerdict`s and a real `Store` feed
+ * `settleTier2Assessment` verdict, stored Tier 3 rows and a real `Store` feed
  * `formatReviewedLeadsJson` + `buildReviewedLeadsAppendix`:
  *   - only reviewed rows export: Tier 2 Live Verified and Tier 3 Source-Evidenced (CI exit 0, never confirmed);
  *   - every unreviewed stored lead (sealed kernel reject, an older build's unproved explore row) is absent and only counted as internal;
@@ -41,7 +41,7 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
@@ -248,49 +248,30 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     },
   )
 
+  const argued = `The handler trusts req.body.accountId; ${SECRET} is never checked.`
   const subject = {
     sourceLeadRef: 'board-1',
     origin: EXPLORE_ORIGIN,
     method: 'POST',
     pathTemplate: '/api/webhooks/billing',
-    operationKey: 'POST /api/webhooks/billing',
+    vulnerabilityCase: argued,
   }
-  const board = { intakeSource: 'board_lead', wireWitness: null } as const
-  const argued = `The handler trusts req.body.accountId; ${SECRET} is never checked.`
-  const boardRow = storage.recordSourceEvidencedFinding(
-    runId,
-    subject,
-    mintSourceEvidence(board, argued),
-    'test-model',
-    () => false,
-  )
+  const boardRow = insertSourceEvidencedRow(storage, runId, subject)
   const wireWitness = {
     leadId: witnessRow.id,
     kisSnapshotId: rejectedLead!.kisSnapshotId!,
     admitClass: 'safety_blocked_destructive',
     rejectCode: rejectedLead!.reasonCode!,
   } as const
-  const witnessed = storage.recordSourceEvidencedFinding(
-    runId,
-    {
-      ...subject,
-      sourceLeadRef: witnessRow.id,
-      method: 'DELETE',
-      pathTemplate: '/api/admin/purge',
-      operationKey: 'DELETE /api/admin/purge',
-    },
-    mintSourceEvidence({ intakeSource: 'kernel_reject_unreviewed', wireWitness }, argued),
-    'test-model',
-    () => false,
-  )
+  const witnessed = insertSourceEvidencedRow(storage, runId, {
+    ...subject,
+    sourceLeadRef: witnessRow.id,
+    method: 'DELETE',
+    pathTemplate: '/api/admin/purge',
+    wireWitness,
+  })
   const other = (operationKey: string, origin: string) =>
-    storage.recordSourceEvidencedFinding(
-      runId,
-      { ...subject, origin, operationKey },
-      mintSourceEvidence(board, argued),
-      'test-model',
-      () => false,
-    )
+    insertSourceEvidencedRow(storage, runId, { ...subject, origin, operationKey })
   storage.dismissSourceEvidencedFinding(runId, other('POST /dismissed', EXPLORE_ORIGIN).id, null)
   other('POST /out-of-scope', 'http://127.0.0.1:4499')
 

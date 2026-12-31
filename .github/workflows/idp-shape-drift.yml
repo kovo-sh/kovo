@@ -1,12 +1,11 @@
 name: Sign-in fake drift
 
 # Compares the lab's Google- and Microsoft-shaped sign-in fake with the vendors' live public documents. It needs the
-# network, so it runs weekly and before a release (release.yml), never in a merge gate. A red run means the vendor
-# changed something client libraries act on (or could not be read): update src/server/runtime/lab/lab-idp-shapes.ts.
-# A release passes `unreadable_is_warning`, so a vendor outage warns there and is red only in weekly and manual runs.
+# network, so it runs before a release (release.yml) and by hand, never in a merge gate. The weekly run is a timer of the
+# merge host (`kovo-idp-shape-drift` in scripts/host-control-plane.json). A red run means the vendor changed something
+# client libraries act on (or could not be read): update src/server/runtime/lab/lab-idp-shapes.ts.
+# A release passes `unreadable_is_warning`, so a vendor outage warns there and is red only in manual runs.
 on:
-  schedule:
-    - cron: '17 6 * * 1'
   workflow_dispatch:
   workflow_call:
     inputs:

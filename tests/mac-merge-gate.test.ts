@@ -6,12 +6,12 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { createBatchDispatch } from '../scripts/lib/gate-batch-dispatch.mts'
 import { gateLogHostRuns } from '../scripts/lib/gate-worker-health-evidence.mts'
 import { harvestShardFlakeRows } from '../scripts/lib/flake-ledger-sink.mts'
 import { failingTestFilesFromGateLog } from '../scripts/lib/merge-batch-main-red.mts'
-import { openFiles, type SuiteCases } from '../scripts/lib/tests-only-failures.mts'
+import { filesKeptOff, openFiles, type SuiteCases } from '../scripts/lib/tests-only-failures.mts'
 import { RESULT_MARKER } from '../scripts/lib/tests-only-trust.mts'
 import {
   BATCHES,
@@ -21,6 +21,7 @@ import {
   macGateRig,
   SECONDS,
 } from './helpers/mac-gate-rig.ts'
+import { MAC2, onMacs, rigFor as checkRig, TESTS } from './helpers/placed-check-rig.ts'
 import {
   FILES,
   fanoutRig,
@@ -53,8 +54,8 @@ const share = (g: Gate) => {
   return { node: m[1], handed: Number(m[2]), proven: Number(m[3]), open: Number(m[4]) }
 }
 const provenIn = (g: Gate): string[] => {
-  const files = /^MAC_PROVEN node=\S+ files=(\S+)$/m.exec(g.log)?.[1] ?? '-'
-  return files === '-' ? [] : files.split(',')
+  const runs = [...g.log.matchAll(/^MAC_PROVEN node=\S+ files=(\S+)$/gm)]
+  return runs.flatMap(([, files = '-']) => (files === '-' ? [] : files.split(',')))
 }
 const green = (g: Gate) => {
   assert.deepEqual([g.r.ok, g.r.unavailable], [true, false], `${g.log}\n${g.stderr}`)
@@ -277,6 +278,39 @@ describe('who joins', { concurrency: 4 }, () => {
     for (const i of [7, 9]) assert.ok(!mac.includes(FILES[i]!))
   })
 
+  // No machine has Docker here, so the file skips cases wherever it runs. The check asks for its worker when it needs one.
+  const skipsEverywhere = async (t: TestContext, text: string) => {
+    const [, file = ''] = TESTS
+    const rig = checkRig(t, { taken: false, change: { [file]: text } })
+    const skips = { skip: [file] }
+    const script = {
+      [MAC]: skips,
+      [MAC2]: skips,
+      [PRIMARY]: skips,
+      checksInTurn: ['pass'],
+    } as const
+    return { file, ...(await rig.check(script)) }
+  }
+
+  test('a pre-queue check of a new Docker test: only its worker runs the file, and there is a verdict', async t => {
+    const { file, result, runs, stderr } = await skipsEverywhere(
+      t,
+      '// @landing-docker-images alpine\n// KOVO_REQUIRE_DOCKER_TESTS\n',
+    )
+    assert.ok(result.ok && !result.skipped, stderr)
+    assert.deepEqual(ranOn(runs, PRIMARY), [file])
+    assert.deepEqual(onMacs(runs).sort(), TESTS.filter(f => f !== file).sort())
+    assert.deepEqual([...(result.ran ?? [])].sort(), [...TESTS].sort())
+    assert.doesNotMatch(stderr, /PRE_ENQUEUE_SECOND_RUN|left open too/)
+  })
+
+  test('a pre-queue check of an ordinary file that skips cases on both: it stays open, no verdict', async t => {
+    const { file, result, runs, stderr } = await skipsEverywhere(t, '// ordinary\n')
+    assert.ok(result.ok && /^infra-inconclusive:/.test(result.skipped ?? ''), stderr)
+    assert.ok(onMacs(runs).includes(file) && ranOn(runs, PRIMARY).includes(file))
+    assert.match(stderr, new RegExp(`${PRIMARY} left open too: ${file}`))
+  })
+
   test('gateDisabled keeps the machine out of gates, silently, and in the pre-queue check', async t => {
     const off = (rig: Pick<Rig, 'env'>) => {
       const { nodes } = JSON.parse(String(rig.env.KOVO_COMPUTE_POOL)) as {
@@ -312,6 +346,44 @@ describe('who joins', { concurrency: 4 }, () => {
     assert.match(g.log, /SHARD_GATE_DEMAND nodes=1/)
     green(g)
     assert.ok(share(g).proven > 0)
+  })
+
+  const macRuns = (g: Gate) =>
+    g.runs.filter(r => r.node === MAC && r.phase === 'start').map(r => r.files)
+
+  const [H0 = '', H1 = '', TOO_LONG = '', LONG = '', , , SHORT = ''] = FILES
+  /** The machine's first run gets `LONG` and nothing after it: a pool shard has taken `TOO_LONG`. Short files still pay. */
+  const longFirst = (t: TestContext, then: 'mac-away' | 'mac-back', mac: NodeScript = {}) => {
+    const seconds = Object.fromEntries(FILES.map((f, i) => [f, i === 4 || i === 5 ? 20 : 1]))
+    return macGateRig(t).gate(
+      {
+        [PRIMARY]: { pullAfter: 'mac-started', thenAfter: then },
+        [LINUX]: { pullAfter: then },
+        [MAC]: { ...mac, holdFor: `${PRIMARY}:batch` },
+      },
+      {
+        heads: [[H0], [H1]],
+        batches: [[TOO_LONG], [LONG], ...FILES.slice(4).map(f => [f])],
+        seconds: { ...seconds, [TOO_LONG]: 1000, [LONG]: 450 },
+      },
+    )
+  }
+
+  test('its run ended after a long file: it comes back for the short ones while they still pay', async t => {
+    const g = await longFirst(t, 'mac-back')
+    green(g)
+    assert.deepEqual(macRuns(g).slice(0, 2), [[LONG], [SHORT]])
+    for (const f of [LONG, SHORT]) assert.ok(provenIn(g).includes(f), f)
+  })
+
+  test('its run left a file open, or was lost: it does not come back, though short files still pay', async t => {
+    const red = await longFirst(t, 'mac-away', { fail: [LONG] })
+    const lost = await macGateRig(t).gate({ ...pool('mac-away'), [MAC]: { die: true } })
+    for (const g of [red, lost]) {
+      green(g)
+      assert.equal(macRuns(g).length, 1)
+      assert.equal(g.stderr.match(/TESTS_ONLY_JOIN/g)?.length, 1)
+    }
   })
 
   test('a nearly drained queue: it takes none', async t => {
@@ -360,4 +432,26 @@ test('openFiles: two rows for one file prove nothing', () => {
   const ok = { file: 'a', ok: true, tests: 1, pass: 1, skipped: 0, reason: '' }
   assert.deepEqual(openFiles({ ok: true, suites: [ok] }, ['a']), [])
   assert.equal(openFiles({ ok: true, suites: [ok, ok] }, ['a'])[0]?.why, 'unrun')
+})
+
+test('filesKeptOff: files that name Docker or KVM, of the asked ones only; a git error throws', t => {
+  const rig = fanoutRig(t)
+  const [ordinary = '', docker = '', header = '', kvm = '', other = ''] = FILES
+  const before = rig.tip()
+  rig.change({
+    [docker]: "const on = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'\n",
+    [header]: '/** @landing-docker-images alpine */\n',
+    [kvm]: "existsSync('/dev/kvm')\n",
+    [other]: '// KOVO_REQUIRE_DOCKER_TESTS\n',
+  })
+  const at = { repo: rig.local, commit: rig.tip(), env: rig.env, say: assert.fail }
+  const asked = [ordinary, docker, header, kvm]
+  assert.deepEqual([...filesKeptOff(at, asked)].sort(), [docker, header, kvm])
+  assert.deepEqual(
+    [...filesKeptOff({ ...at, commit: before }, asked)],
+    [],
+    'the checked commit counts',
+  )
+  assert.throws(() => filesKeptOff({ ...at, commit: 'f'.repeat(40) }, asked), /git grep f{40}: \S/)
+  assert.throws(() => filesKeptOff({ ...at, repo: rig.dir }, asked), /git grep/)
 })

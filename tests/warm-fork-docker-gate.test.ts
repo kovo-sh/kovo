@@ -488,18 +488,29 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
     }
   })
 
-  test('a suite that failed or timed out on a node runs once more, on another, whose answer stands; nothing else is repeated', () => {
+  test('a suite that failed, timed out or was lost on a node runs once more, on another, whose answer stands; nothing else is repeated', () => {
     const exited = (code: number, node: string | null): RowToolOutcome => ({
       ...{ kind: 'failed', detail: `exited ${code}`, node, output: '' },
       exit: { kind: 'exited', code },
     })
-    const lost: RowToolOutcome = { kind: 'unplaced', detail: 'no node', cause: 'routing' }
+    const unplaced = (detail: string, lostNode: string | null): RowToolOutcome => ({
+      ...{ kind: 'unplaced', detail, cause: 'routing', lostNode },
+    })
+    const never = unplaced('no node', null)
+    const lost = (node: string) => unplaced(`${node} unreachable`, node)
+    const infra = (node: string | null) => exited(INFRA_FAULT_EXIT, node)
     const hung = (node: string | null) => exited(SUITE_TIMED_OUT_EXIT, node)
     const passed = (node: string | null): RowToolOutcome => ({ kind: 'passed', node })
     const cutOff: RowToolOutcome = {
       ...{ kind: 'failed', detail: '', node: 'b', output: '' },
       exit: { kind: 'timed_out', detail: '' },
     }
+    const killed: RowToolOutcome = { ...cutOff, exit: { kind: 'signaled', signal: 'unknown' } }
+    const gone = (outcome: string, decides: string) =>
+      `${line('b', 'no_verdict', outcome, decides)} first_reason="a unreachable"`
+    const why75 = `row tool: exit ${INFRA_FAULT_EXIT} (infra fault, no verdict; retry elsewhere): exited ${INFRA_FAULT_EXIT}`
+    const gone75 = (outcome: string, decides: string) =>
+      `${line('b', 'no_verdict', outcome, decides)} first_reason="${why75}"`
     const line = (to: string, first: string, outcome: string, decides: string) =>
       `RETRY suite=s from=a to=${to} first=${first} outcome=${outcome} decides=${decides}`
     const skipped = (first: string, decides: string) =>
@@ -519,7 +530,11 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
         [exited(1, 'a'), hung('b')],
         ...['failed', [null, 'a'], line('b', 'failed', 'suite_timed_out', 'first_failure')],
       ],
-      [[exited(1, 'a'), lost], 'failed', [null, 'a'], skipped('failed', 'first_failure')],
+      [[exited(1, 'a'), never], 'failed', [null, 'a'], skipped('failed', 'first_failure')],
+      [
+        [exited(1, 'a'), lost('b')],
+        ...['failed', [null, 'a'], noVerdict('failed', 'first_failure')],
+      ],
       [
         [exited(1, 'a'), exited(INFRA_FAULT_EXIT, 'b')],
         ...['failed', [null, 'a'], noVerdict('failed', 'first_failure')],
@@ -538,13 +553,27 @@ describe('merge-stream.sh run_docker_fidelity', { concurrency: true }, () => {
         [hung('a'), exited(1, 'b')],
         ...['failed', [null, 'a'], line('b', 'suite_timed_out', 'failed', 'failed_again')],
       ],
-      [[hung('a'), lost], 'no_verdict', [null, 'a'], skipped('suite_timed_out', 'no_verdict')],
+      [[hung('a'), never], 'no_verdict', [null, 'a'], skipped('suite_timed_out', 'no_verdict')],
       [
         [hung('a'), exited(INFRA_FAULT_EXIT, 'b')],
         ...['no_verdict', [null, 'a'], noVerdict('suite_timed_out', 'no_verdict')],
       ],
-      [[lost], 'no_verdict', [null], ''],
-      [[exited(INFRA_FAULT_EXIT, 'a')], 'no_verdict', [null], ''],
+      // Its worker was lost, or gave exit 75: the second run decides alone, and one timeout is no verdict.
+      [[lost('a'), passed('b')], 'passed', [null, 'a'], gone('passed', 'host_cleared')],
+      [[lost('a'), exited(1, 'b')], 'failed', [null, 'a'], gone('failed', 'second_failure')],
+      [[lost('a'), lost('b')], 'no_verdict', [null, 'a'], gone('no_verdict', 'no_verdict')],
+      [[lost('a'), hung('b')], 'no_verdict', [null, 'a'], gone('suite_timed_out', 'no_verdict')],
+      [
+        [lost('a'), never],
+        ...['no_verdict', [null, 'a']],
+        `${skipped('no_verdict', 'no_verdict')} first_reason="a unreachable"`,
+      ],
+      [[infra('a'), passed('b')], 'passed', [null, 'a'], gone75('passed', 'host_cleared')],
+      [[infra('a'), exited(1, 'b')], 'failed', [null, 'a'], gone75('failed', 'second_failure')],
+      [[infra('a'), infra('b')], 'no_verdict', [null, 'a'], gone75('no_verdict', 'no_verdict')],
+      [[never], 'no_verdict', [null], ''],
+      [[infra(null)], 'no_verdict', [null], ''],
+      [[killed], 'no_verdict', [null], ''],
       // The wait itself ran out, or this host is the only one: nobody attests that the suite had its time twice.
       [[cutOff], 'no_verdict', [null], ''],
       [[hung(null)], 'no_verdict', [null], ''],

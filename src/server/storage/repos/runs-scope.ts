@@ -31,11 +31,16 @@ export abstract class RunsScopeRepository extends RunsArtifactsRepository {
       actorId: this.session.workspace.actorId,
       seeds: project.seeds,
     })
-    const inventory = this.session.db
+    const assets = this.session.db
       .select()
       .from(tables.projectAssets)
       .where(eq(tables.projectAssets.projectId, run.projectId))
       .all()
+    // The rows come in the order of their addresses, and the first approved one is the run's target (`runPrimaryOriginOf`). In a
+    // lab that is the app, its seed: never the gateway or API beside it, whose name may sort first.
+    const isApp = (asset: { origin: string }) =>
+      project.environment === 'local-lab' && project.seeds.includes(asset.origin)
+    const inventory = [...assets.filter(isApp), ...assets.filter(asset => !isApp(asset))]
     this.updateRun(run.id, { phase: 'discovery', status: 'running' })
     const worker = this.makeWorker(
       run,

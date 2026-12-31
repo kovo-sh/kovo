@@ -2,7 +2,7 @@
  * c111 Tier 2 **Judged** store: one advisory row per `(runId, leadId)` for an open Tier 3 lead the single blind
  * Defense-Attorney corroborated over host-attested source spans. Rows are written ONLY from a `judged` assessment the
  * Tier 2 host gate minted (the input is the branded `PolicyCorroboratedVerdict`, so a structural `{ tier: 'judged' }`
- * literal or a Tier 3 `SourceEvidencedVerdict` is a `tsc` error), never touch `findings` or `verification_leads`, never
+ * literal or a stored Tier 3 row is a `tsc` error), never touch `findings` or `verification_leads`, never
  * count as confirmed, and never change a CI exit code. Exposed on the `Store` facade.
  */
 import { randomUUID } from 'node:crypto'

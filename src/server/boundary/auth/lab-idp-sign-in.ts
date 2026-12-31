@@ -49,6 +49,12 @@ function labIdpAt(routes: LabVendorRoutes, url: URL) {
   return routed === undefined ? undefined : labIdpOf(routed)
 }
 
+/** Whether `raw` is on a host that the lab leads to a sign-in service of Kovo's own. */
+export function isLabIdpAddress(routes: LabVendorRoutes, raw: string): boolean {
+  const url = URL.parse(raw)
+  return url !== null && labIdpAt(routes, url) !== undefined
+}
+
 /** A sign-in page, and the part of the lab file whose accounts its service knows. */
 type ShownPage = LabIdpPage & { readonly block: (typeof LAB_IDP_VENDORS)[number]['block'] }
 

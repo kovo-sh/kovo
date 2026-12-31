@@ -305,7 +305,7 @@ describe('non-kernel query / form decoders keep Object.prototype-named keys', ()
     const ask = (target: string) =>
       queryRbacPremise(
         deps,
-        { targetOrigin: origin, allowedOrigins: new Set([origin]) },
+        { targetOrigin: origin, allowedOrigins: new Set([origin]), uncoveredOrigins: new Set() },
         { kind: 'operation', method: 'GET', target, persona: 'member' },
       )
     for (const k of PROTO_NAMES) {

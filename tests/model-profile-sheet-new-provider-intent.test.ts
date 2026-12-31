@@ -85,6 +85,25 @@ test('"Add a new provider…" while editing a model moves only that model to the
   assert.deepEqual(keysByModel(store), { 'Model A': KEY_2, 'Model B': KEY_1 })
 })
 
+test('a second key on the same endpoint keeps the typed prices when the save leaves them blank', async t => {
+  const { store, modelAId } = await seed(t)
+  await saveModelProfile(
+    {
+      id: modelAId,
+      name: 'Model A',
+      model: MODEL_FIELDS.model,
+      endpoint: `${ENDPOINT}/`,
+      protocol: 'responses',
+      key: KEY_2,
+    },
+    store,
+    { skipConnectionCheck: true },
+  )
+  const { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } =
+    store.modelProfileRows.find(modelAId)!
+  assert.deepEqual([inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok], [0, 0, 0])
+})
+
 test('clean twin: the same key on the same endpoint reuses the existing provider', async t => {
   const { store, providerId } = await seed(t)
   const saved = await saveModelProfile(

@@ -25,7 +25,7 @@ import {
 } from '../assets/lab-neon/settings.mjs'
 import { readOverride } from './lab-egress.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { parsePersonaLabels } from './lab-persona-labels.mjs'
+import { accountsAsWritten, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { getSharedDownload, SHARED_FOLDER } from './lab-shared-downloads.mjs'
 import { ref } from './lab-supabase-names.mjs'
@@ -35,11 +35,11 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  * @typedef {import('../assets/lab-neon/settings.mjs').Settings} Settings
  * @typedef {{ email: string, name: string, password: string, id?: string, role?: 'user' | 'admin', emailVerified?: boolean }} NeonAccount
  * @typedef {{ name: string, slug: string, members: import('../assets/lab-neon/settings.mjs').Member[] }} NeonOrganization
- * @typedef {{ database: Settings['database'], accounts: NeonAccount[], organizations: NeonOrganization[], trustedOrigins: string[] }}
- *   NeonAuthBlock
+ * @typedef {{ database: Settings['database'], accounts: NeonAccount[], organizations: NeonOrganization[], trustedOrigins: string[],
+ *   confirmAddress: boolean }} NeonAuthBlock
  * @typedef {{ database: Settings['database'], accounts: null }} NeonDriverBlock the app has Neon's driver and no Neon Auth
  * @typedef {NeonAuthBlock | NeonDriverBlock} NeonBlock what the service is started from
- * @typedef {{ kind: 'on', block: NeonBlock }} NeonOn
+ * @typedef {{ kind: 'on', block: NeonBlock, written: object }} NeonOn `written`: the block as the lab file has it
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | NeonOn} LabNeon
  * @typedef {import('./lab-engine.mjs').AddressForm} AddressForm
  */
@@ -57,7 +57,7 @@ const AUTH_SECRET = 'KOVO_NEON_AUTH_SECRET'
 const HOSTS = [HOST, SQL_HOST, DATABASE_HOST]
 const NOT_COVERED = Object.freeze(['the Data API', '`authToken` of the driver', 'a second database at Neon'])
 const AUTH_NOT_COVERED = Object.freeze([
-  'sign-in with Google, GitHub and others', 'mailed links', "pages that call Neon Auth themselves",
+  'sign-in with Google, GitHub and others', 'mailed links that sign in or confirm an address', "pages that call Neon Auth themselves",
   "Neon Auth's webhooks and limits on tries",
 ])
 
@@ -97,17 +97,16 @@ export function readLabNeon(repo) {
   if (both !== undefined)
     return invalid(` answers for ${both}, which externalServices also lists; Kovo never forwards such a host. Remove it there`)
   const { auth } = neon
-  if (auth === undefined) return { kind: 'on', block: { database, accounts: null } }
+  if (auth === undefined) return { kind: 'on', block: { database, accounts: null }, written: neon }
   if (!isObject(auth)) return invalid('.auth must be an object')
   const extraInAuth = unknown('.auth', auth, AUTH_KEYS)
   if (extraInAuth !== null) return extraInAuth
   const { accounts: listed = [], organizations: hasOrganizations = false, trustedOrigins = [] } = auth
   const { signUp = true, confirmAddress = false } = auth
   if (typeof hasOrganizations !== 'boolean') return invalid('.auth.organizations must be true or false')
-  const only = (name, value) =>
-    invalid(`.auth.${name} can only be ${value} yet. Leave it out and tell the user that this is not as in production`)
-  if (signUp !== true) return only('signUp', true)
-  if (confirmAddress !== false) return only('confirmAddress', false)
+  if (typeof confirmAddress !== 'boolean') return invalid('.auth.confirmAddress must be true or false')
+  if (signUp !== true)
+    return invalid('.auth.signUp can only be true yet. Leave it out and tell the user that this is not as in production')
   if (!Array.isArray(listed)) return invalid('.auth.accounts must be a list of test accounts')
 
   /** @type {NeonAccount[]} */
@@ -137,7 +136,7 @@ export function readLabNeon(repo) {
     organization.members.push({ email, role: roleOf(privilege) })
     organizations.set(tenant, organization)
   }
-  const block = { database, accounts, organizations: [...organizations.values()], trustedOrigins }
+  const block = { database, accounts, organizations: [...organizations.values()], trustedOrigins, confirmAddress }
   try {
     // The service's own rules, so that it never stops at its start over the block.
     parseSettings(written(block, { host: '0.0.0.0', port: 443, certFile: 'cert', keyFile: 'key' }, []))
@@ -145,7 +144,8 @@ export function readLabNeon(repo) {
     return invalid(`.auth is not valid: ${error?.message}. An \`id\` is a UUID in small letters, \`role\` is user or admin, and a ` +
       'trusted origin is an address without a path, such as https://app-a.test or https://*.app-a.test')
   }
-  return { kind: 'on', block }
+  const asWritten = auth.accounts === undefined ? auth : { ...auth, accounts: accountsAsWritten(listed) }
+  return { kind: 'on', block, written: { ...neon, auth: asWritten } }
 }
 
 /** The settings file of the service. @param {NeonBlock} block @param {Settings['listen']} listen @param {string[]} appOrigins */
@@ -159,7 +159,7 @@ const written = (block, listen, appOrigins) =>
   }
 
 /**
- * The accounts for `kovo persona add --all-lab-accounts`.
+ * The accounts for `kovo persona add --all-lab-accounts`, without those whose password signs nobody in: `confirmAddress` refuses it.
  * @param {string} repo @returns {import('./lab-sign-in-services.mjs').ServiceAccounts}
  */
 function accountsOf(repo) {
@@ -167,7 +167,10 @@ function accountsOf(repo) {
   if (neon.kind === 'invalid') return neon
   if (neon.kind === 'off') return { kind: 'accounts', accounts: [] }
   const read = readManifestObject(repo)
-  return read.kind === 'invalid' ? read : { kind: 'accounts', accounts: read.value.neon.auth?.accounts ?? [] }
+  if (read.kind === 'invalid') return read
+  const { accounts = [], confirmAddress = false } = read.value.neon.auth ?? {}
+  const canSignIn = ({ emailVerified }) => !(confirmAddress && emailVerified === false)
+  return { kind: 'accounts', accounts: accounts.filter(canSignIn) }
 }
 
 /**
@@ -312,7 +315,8 @@ function report(neon, form) {
   const auth =
     `${AUTH_LABEL}: Kovo runs Better Auth, which is what Neon runs, with Neon's settings on the lab's own database. Answers with ` +
     '`x-neon-ret-request-id: kovo-lab-...` come from it and not from the app. The app needs ' +
-    `${URL_VARIABLE}=${BASE_URL} and NEON_AUTH_COOKIE_SECRET=${ref(COOKIE_SECRET)}. Mailed codes are in \`kovo lab mail --json\`. `
+    `${URL_VARIABLE}=${BASE_URL} and NEON_AUTH_COOKIE_SECRET=${ref(COOKIE_SECRET)}. Mailed codes and links are in ` +
+    '`kovo lab mail --json`. '
   const note =
     `${blocked === null ? '' : `${blocked} `}${hasAuth ? auth : ''}Neon's database driver: its queries go to the lab's own database ` +
     'when the app has the address ' +
@@ -348,6 +352,7 @@ export const NEON = Object.freeze({
   accountsAt: 'neon.auth.accounts',
   accounts: accountsOf,
   refuses,
+  events: () => null,
   report,
   warnings,
 })

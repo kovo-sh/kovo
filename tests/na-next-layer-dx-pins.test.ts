@@ -219,14 +219,9 @@ describe('causal slot refusals', () => {
     assert.ok(text.includes('move preparation into setup'))
     assert.match(text, AFTER_READ)
     assert.match(text, AFTER_OPTION)
+    assert.match(text, /\{ observe: \(\) => user\.fetch\(url\) \}/)
     assert.match(text, /own kovo\.mint\('fsSnapshot'\) window/)
     assert.match(text, /never put both uploads in kovo\.setup/)
-  })
-  it('a request after the write names the follow-up trigger beside the re-read', () => {
-    const text = causalSlotRefusalMessage('probe', { kind: 'trailing_after_write', trailing: 1 })
-    assert.match(text, /\{ observe: \(\) => user\.fetch\(url\) \}/)
-    assert.match(text, AFTER_READ)
-    assert.match(text, AFTER_OPTION)
   })
 })
 
@@ -411,7 +406,7 @@ describe('oob_custody: configure, then trigger', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'oob_no_connection_hit', JSON.stringify(out))
     assert.equal(out.trace?.filter(line => line.includes('[afterRead]')).length, 2)
-    assert.doesNotMatch(JSON.stringify(out), /ambiguous_writes|trailing_after_write|state-changing/)
+    assert.doesNotMatch(JSON.stringify(out), /ambiguous_writes|state-changing/)
     assert.match(out.hint ?? '', AFTER_READ)
   })
 

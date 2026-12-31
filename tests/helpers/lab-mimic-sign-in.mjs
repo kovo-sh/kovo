@@ -12,7 +12,9 @@ const mimicEntry = signInVia => ({
   product: 'Mimic',
   read: repo => {
     const mimic = blockOf(repo)
-    return mimic === undefined ? { kind: 'off' } : { kind: 'on', block: mimic, host: mimic.host }
+    return mimic === undefined
+      ? { kind: 'off' }
+      : { kind: 'on', block: mimic, written: mimic, host: mimic.host }
   },
   alsoReads: () => [],
   makeKeys: () => {},
@@ -41,6 +43,7 @@ const mimicEntry = signInVia => ({
     services.web.environment.MIMIC_OPEN === undefined
       ? { kind: 'fine' }
       : { kind: 'refused', services: [], hint: 'web sets MIMIC_OPEN.' },
+  events: () => null,
   report: ({ host }) => ({ untested: ['the rest'], note: `Mimic sign-in at ${host}` }),
   warnings: () => [],
 })

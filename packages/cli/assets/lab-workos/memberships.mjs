@@ -11,6 +11,21 @@ const ROLE_FIELDS = ['role_slug', 'role_slugs']
 /** `pending` is a member who was invited, and the lab has no invitations. */
 const STATUSES = ['active', 'inactive', 'pending']
 
+/** What an event has of a membership. @param {import('./store.mjs').Membership} membership */
+export const membershipOf = ({ id, userId, organizationId, role, status, ...own }) => ({
+  object: 'organization_membership',
+  id,
+  user_id: userId,
+  organization_id: organizationId,
+  status,
+  role: { slug: role },
+  roles: [{ slug: role }],
+  directory_managed: false,
+  custom_attributes: {},
+  created_at: timeText(own.createdAt),
+  updated_at: timeText(own.updatedAt),
+})
+
 /** @param {{ settings: import('./settings.mjs').Settings, store: import('./store.mjs').Store, now: () => number }} lab */
 export function createMemberships({ settings, store, now }) {
   /** @param {string} id */
@@ -26,24 +41,14 @@ export function createMemberships({ settings, store, now }) {
     return organization
   }
 
-  /** @param {import('./store.mjs').Membership} membership */
-  function shown({ id, userId, organizationId, role, status, createdAt, updatedAt }) {
-    const user = store.data().accounts.find(own => own.id === userId)
+  /** The answer of a call. @param {import('./store.mjs').Membership} membership */
+  function shown(membership) {
+    const user = store.data().accounts.find(own => own.id === membership.userId)
     if (user === undefined) throw new Error('a membership of nobody was to be shown')
     return {
-      object: 'organization_membership',
-      id,
-      user_id: userId,
-      organization_id: organizationId,
-      organization_name: organizationWith(organizationId).name,
-      status,
-      role: { slug: role },
-      roles: [{ slug: role }],
-      directory_managed: false,
-      custom_attributes: {},
+      ...membershipOf(membership),
+      organization_name: organizationWith(membership.organizationId).name,
       user: userOf(user),
-      created_at: timeText(createdAt),
-      updated_at: timeText(updatedAt),
     }
   }
 

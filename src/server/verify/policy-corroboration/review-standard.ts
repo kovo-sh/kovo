@@ -32,6 +32,9 @@ The case file also states, when recorded, what the host itself settled about thi
   the write moves the record where this actor may not.
 - "actor order on the wire": who the application itself served what it refused another. When every other persona is listed below this
   actor and was refused the operation that served it, a check that refuses them worked: it does not restrict this actor.
+- "minted credential": this actor is the token another recorded request minted, so when production code limits such a token by
+  scope or audience, judge by (a) to (d) whether that limit covers the change or the other principal's record the wire shows,
+  whatever its minter may do; a limit no production code enforces restricts nothing.
 `
 
 /** The symmetric policy question, stated once (never per-oracle). */

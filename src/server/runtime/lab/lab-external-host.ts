@@ -20,8 +20,8 @@
  *   `signIn`. Without it the file and the listener are unchanged.
  * - Snapshot-fork clones: {@link LabExternalServicesHost.openCloneScope} gives a clone its own mail inbox, HTTP sink and
  *   sensor journal behind its own sockets, so siblings that dial the same frozen address never see each other's captures.
- *   Sign-in stays the one shared provider: a clone's sessions were issued by it. Only users and roles that the app may change at its
- *   Auth0 tenant are the clone's own copy ({@link LabIdp.forClone}). Neither copy nor captures of a clone are persisted.
+ *   Sign-in stays the one shared provider: a clone's sessions were issued by it. Only what the app may change at its Auth0 tenant
+ *   (users, roles, organizations) is the clone's own copy ({@link LabIdp.forClone}). Neither copy nor captures of a clone are persisted.
  * - Custody isolation: this module owns its own state file and imports nothing from Kovo's auth vault / persona
  *   custody, so no mutable state is shared with it.
  */
@@ -44,6 +44,7 @@ import { MockOidcProvider } from './ext-mock-oidc.ts'
 import type { LabIdpConfig } from './lab-idp-config.ts'
 import { LabIdp } from './lab-idp.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
+import type { OutgoingMail } from './ext-mock-smtp.ts'
 import { writePaced } from './lab-paced-socket.ts'
 import type { VmCloneListener } from './lab-proxy-egress-sink.ts'
 import {
@@ -282,7 +283,8 @@ export class LabExternalServicesHost {
       primary: this.oidc,
       grantBudgetBytes: this.#seed.captureBudgetBytes,
       nowMs: this.#runtime.nowMs,
-      log: (line: string) => console.info(`kovo-ext: ${line}`),
+      log: LOG,
+      sendMail: mailInto(this.smtp),
     }
   }
 
@@ -412,7 +414,7 @@ export class LabExternalServicesHost {
     const sensors = new LabPhysicalSensorJournal(budget, nowMs, processHostOrderClock())
     const smtp = MockSmtpInbox.create(budget, nowMs, sensors)
     const http = MockHttpSink.create(budget, nowMs, sensors)
-    const signIn = this.#state.signIn?.forClone() ?? null
+    const signIn = this.#state.signIn?.forClone(mailInto(smtp)) ?? null
     const listeners = new RunScope()
     const scope: LabExtCloneScope = {
       clone,
@@ -627,6 +629,14 @@ export class LabExternalServicesHost {
       res.end(reply.body)
     })
   }
+}
+
+const LOG = (line: string): void => console.info(`kovo-ext: ${line}`)
+
+/** Puts the mail of the sign-in fake straight into `inbox`: the fake runs in this same process. */
+const mailInto = (inbox: MockSmtpInbox) => (mail: OutgoingMail) => {
+  if (inbox.deliver(mail) === null)
+    LOG('a mail of the sign-in fake is too large for the mail catcher')
 }
 
 /** The request's Host header without its port. */

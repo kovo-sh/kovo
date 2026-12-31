@@ -40,9 +40,10 @@ function subresourceFacts(probe: BrowserAttestationRecord): string {
         .map(d => `${d.origin} parser:${d.parser} script:${d.script} other:${d.other}`)
         .join(', ')}]`
     : ''
+  const heldBack = facts.heldBack.map(h => ` pageChangeHeldBack=${h.reason} x ${h.count}`).join('')
   return (
     `probeDocumentBytes=${facts.documentBytes ?? 'none'} ` +
-    `subresourceDenied=[${denied}]${initiators} subresourcePinned=[${pinned}]`
+    `subresourceDenied=[${denied}]${initiators} subresourcePinned=[${pinned}]${heldBack}`
   )
 }
 

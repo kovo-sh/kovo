@@ -27,7 +27,7 @@ import {
 import { redactCredentialText } from '../src/secret-redaction.ts'
 import { exportReportSarif } from '../src/server/sarif-export.ts'
 import { Store } from '../src/server/store.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 
 const ORIGIN = 'https://da2-export.example.test'
 const PERSONA_SECRET = 'da2-persona-bearer-0001-zz'
@@ -263,22 +263,13 @@ test('Markdown report and SARIF RPC: a reviewed Tier 3 row ships redacted; an un
     oracle: 'cross_tenant_read',
     exchangeIds: ['ex-1'],
   })
-  store.recordSourceEvidencedFinding(
-    runId,
-    {
-      sourceLeadRef: 'board-1',
-      origin: ORIGIN,
-      method: 'POST',
-      pathTemplate: '/api/webhooks/billing',
-      operationKey: 'POST /api/webhooks/billing',
-    },
-    mintSourceEvidence(
-      { intakeSource: 'board_lead', wireWitness: null },
-      `The handler accepts ${PERSONA_SECRET} from any caller.`,
-    ),
-    'test-model',
-    () => false,
-  )
+  insertSourceEvidencedRow(store, runId, {
+    sourceLeadRef: 'board-1',
+    origin: ORIGIN,
+    method: 'POST',
+    pathTemplate: '/api/webhooks/billing',
+    vulnerabilityCase: `The handler accepts ${PERSONA_SECRET} from any caller.`,
+  })
   const ctx = { store: () => store } as unknown as ActionContext
   const md = reportsRpc.downloadReportMarkdown(ctx, { runId, reportId }).content
   assert.match(md, /### Tier 3: Source-Evidenced \(1\)/)
