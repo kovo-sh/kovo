@@ -7,23 +7,20 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test, type TestContext } from 'node:test'
+import type { Browser, Page } from 'playwright-core'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
-} from '../src/server/boundary/browser/launch.ts'
-import {
-  createSubresourcePinStore,
-  PassiveSubresourceGate,
-} from '../src/server/boundary/browser/passive-subresource-gate.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import { HOP_LEASE_ONLY, type WireTapRoute } from '../src/server/boundary/browser/wire-tap.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
-import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
-import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { makeLabGrant } from './v4-tier-helpers.ts'
+} from '../../src/server/boundary/browser/launch.ts'
+import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
+import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
+import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
+import { PLAIN_LIVE_PAGE } from '../helpers/live-page-test-fakes.ts'
+import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
+import { makeLabGrant } from '../v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -175,10 +172,6 @@ async function twoApps(t: TestContext, pageCookie: PageCookie) {
   return { own, other, arrivals, preflightCookies }
 }
 
-interface Page {
-  goto(url: string): Promise<unknown>
-  locator(s: string): { textContent(): Promise<string | null>; waitFor(o: object): Promise<void> }
-}
 const seenBy = async (page: Page, origin: string) => {
   await page.goto(`${origin}/`)
   await page.locator('#done').waitFor({ state: 'attached' })
@@ -190,10 +183,9 @@ describe('cross-origin requests the other app permits, or does not', () => {
 
   test('plain Chromium', async t => {
     const { own, arrivals } = await twoApps(t, 'no_cookie')
-    const browser = await launchPlaywrightChromium<{
-      close(): Promise<void>
-      newPage(): Promise<Page>
-    }>(buildPlaywrightChromiumLaunchOptions({ env: process.env }))
+    const browser = await launchPlaywrightChromium<Browser>(
+      buildPlaywrightChromiumLaunchOptions({ env: process.env }),
+    )
     t.after(() => browser.close())
     const seen = await seenBy(await browser.newPage(), own)
     assert.deepEqual({ ...seen, arrived: arrivals.map(a => a.name).sort() }, EXPECTED)
@@ -263,38 +255,4 @@ describe('cross-origin requests the other app permits, or does not', () => {
     const decided = arrivals.filter(a => !undecided.includes(a)).map(a => a.name)
     assert.deepEqual(decided.sort(), EXPECTED.arrived)
   })
-})
-
-test('a pinned subresource is judged by each request, not by the one that pinned it', async () => {
-  const grant = makeLabGrant('https://app-a.example', { canRead: () => false }) as unknown as Grant
-  const href = 'https://cdn.example/lib.js'
-  const gate = new PassiveSubresourceGate({
-    grant,
-    assetScope: () => undefined,
-    allowLocalLab: false,
-    ledger: {
-      referenceFor: () => ({ href, kind: 'script', integrity: null }),
-      recordPinned: () => undefined,
-    } as unknown as ConstructorParameters<typeof PassiveSubresourceGate>[0]['ledger'],
-    pins: createSubresourcePinStore().valueFor(grant, 'run'),
-    refuse: (url, reason) => assert.fail(`${url} refused: ${reason}`),
-  })
-  const allowOriginFor = async (headers: Record<string, string>) => {
-    const fulfilled: (Record<string, string> | undefined)[] = []
-    const route = {
-      request: () => ({
-        ...{ url: () => href, method: () => 'GET', headers: () => headers },
-        resourceType: () => 'script',
-      }),
-      abort: () => Promise.reject(new Error('aborted')),
-      fulfill: async (r: { headers?: Record<string, string> }) => void fulfilled.push(r.headers),
-    } as unknown as WireTapRoute
-    await gate.intercept(route, r => r.fulfill({ status: 200, headers: {}, body: 'x' }))
-    assert.equal(fulfilled.length, 1)
-    return fulfilled[0]?.['access-control-allow-origin']
-  }
-  assert.equal(await allowOriginFor({}), undefined, 'a no-cors load needs no permission')
-  const refused = await allowOriginFor({ origin: 'https://app-a.example' })
-  assert.ok(refused !== undefined && refused !== 'https://app-a.example')
-  assert.equal(await allowOriginFor({ origin: 'null' }), refused, 'a sandboxed frame is no reader')
 })

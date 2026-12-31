@@ -6,19 +6,20 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test, type TestContext } from 'node:test'
+import type { Browser, Page } from 'playwright-core'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
-} from '../src/server/boundary/browser/launch.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
-import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
-import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
-import { PLAIN_LIVE_PAGE } from './helpers/live-page-test-fakes.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
-import { makeLabGrant } from './v4-tier-helpers.ts'
+} from '../../src/server/boundary/browser/launch.ts'
+import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
+import { HOP_LEASE_ONLY } from '../../src/server/boundary/browser/wire-tap.ts'
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
+import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
+import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
+import { PLAIN_LIVE_PAGE } from '../helpers/live-page-test-fakes.ts'
+import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
+import { makeLabGrant } from '../v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -70,10 +71,6 @@ async function twoApps(t: TestContext) {
   return { own, other, deletes }
 }
 
-interface Page {
-  goto(url: string): Promise<unknown>
-  locator(s: string): { textContent(): Promise<string | null>; waitFor(o: object): Promise<void> }
-}
 const readsOf = async (page: Page, origin: string) => {
   await page.goto(`${origin}/`)
   await page.locator('#done').waitFor({ state: 'attached' })
@@ -83,10 +80,9 @@ const readsOf = async (page: Page, origin: string) => {
 describe('reads across origins without permission', () => {
   test('plain Chromium refuses them', async t => {
     const { own, deletes } = await twoApps(t)
-    const browser = await launchPlaywrightChromium<{
-      close(): Promise<void>
-      newPage(): Promise<Page>
-    }>(buildPlaywrightChromiumLaunchOptions({ env: process.env }))
+    const browser = await launchPlaywrightChromium<Browser>(
+      buildPlaywrightChromiumLaunchOptions({ env: process.env }),
+    )
     t.after(() => browser.close())
     assert.deepEqual(await readsOf(await browser.newPage(), own), BLOCKED)
     assert.deepEqual(deletes, [])
