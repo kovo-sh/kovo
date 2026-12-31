@@ -348,16 +348,15 @@ export async function parkIfYielded(role: SwarmSessionRole, signal: AbortSignal)
 
 /** One push as the Root reads it: whole reports, changed frontier entries, and the full coverage pointer. */
 export function renderWorkerEvents(b: RootEventPush, prior: RootFrontier | null = null): string {
-  type FrontierChanges = Partial<Record<keyof RootFrontier, readonly string[]>>
-  const added: FrontierChanges = {}
-  const removed: FrontierChanges = {}
+  const added = new Map<keyof RootFrontier, readonly string[]>()
+  const removed = new Map<keyof RootFrontier, readonly string[]>()
   for (const key of Object.keys(b.frontier) as (keyof RootFrontier)[]) {
     const before = new Set(prior?.[key])
     const after = new Set(b.frontier[key])
     const entered = [...after].filter(row => !before.has(row))
     const left = [...before].filter(row => !after.has(row))
-    if (entered.length > 0) added[key] = entered
-    if (left.length > 0) removed[key] = left
+    if (entered.length > 0) added.set(key, entered)
+    if (left.length > 0) removed.set(key, left)
   }
   return [
     `[worker events ${b.batchId}] reports=${b.reports.length} running=${b.workers.length}`,
@@ -365,8 +364,10 @@ export function renderWorkerEvents(b: RootEventPush, prior: RootFrontier | null 
     ...b.quietWorkers.map(q => `quiet_worker=${q.workerId} silent_sec=${q.silentSec}`),
     ...b.workers.map(w => `running ${JSON.stringify(w)}`),
     ...b.openLeads.map(l => `open_lead ${JSON.stringify(l)}`),
-    ...(Object.keys(added).length > 0 ? [`frontier_added ${JSON.stringify(added)}`] : []),
-    ...(Object.keys(removed).length > 0 ? [`frontier_removed ${JSON.stringify(removed)}`] : []),
+    ...(added.size > 0 ? [`frontier_added ${JSON.stringify(Object.fromEntries(added))}`] : []),
+    ...(removed.size > 0
+      ? [`frontier_removed ${JSON.stringify(Object.fromEntries(removed))}`]
+      : []),
     ...(b.routeCoverageFile === null ? [] : [`route_coverage=${b.routeCoverageFile}`]),
   ].join('\n')
 }
