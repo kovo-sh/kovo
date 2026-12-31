@@ -1237,6 +1237,10 @@ test('the calls of an app with pages for the members and settings of an organiza
   const { lab, api, first, second, admin, viewer, ada } = b2bLab(t)
   const own = `organizations/${first.id}`
   const shown = { ...first, display_name: first.name }
+  assert.deepEqual(
+    lab.tenant.clients.map(({ loginUri }) => loginUri),
+    [`${APP}/auth/login?from=mail`, 'https://app-a.test/login', undefined],
+  )
 
   await t.test('the frame of the pages: whose organizations are there', () => {
     const query = 'page=0&per_page=50&include_totals=true'

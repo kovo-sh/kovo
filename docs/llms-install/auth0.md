@@ -41,7 +41,8 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
   URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
   `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
   `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `management` is for a
-  client whose server calls the Management API ("Users and roles through the Management API" below).
+  client whose server calls the Management API ("Users and roles through the Management API" below), and `loginUri` for one that people
+  are invited to ("Organizations and invitations through the Management API").
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
   `"rbac": true` stands for "Enable RBAC" together with "Add Permissions in the Access Token" in Auth0's settings: then a token holds
   only the rights of its account. Without it, **every account gets every right of that API it asks for**, as at Auth0. The code does not
@@ -117,19 +118,67 @@ call work**:
   `management` there. Hand its id and secret over as in "What the app keeps". A `public` client gets no such token.
 - Without `management` a client gets no token for the Management API. For an API in `apis` every client with a secret gets one, with
   **all** rights of that API: the lab file does not say which ones it has in production.
-- The calls: list users (`page`, `per_page`, `include_totals`, and `q` only as `email:"..."`), get, create, change and delete one,
-  `users-by-email`, a user's roles (list, add, take away), all roles, one role, and a user's permissions (list). Another call answers 404,
-  and another filter or field 400: Kovo ignores none, because the app would see too many users.
+- The calls: list users (`page`, `per_page`, `include_totals`, `q` only as `email:"..."`, and `search_engine` only as `v3`), get, create,
+  change and delete one, `users-by-email`, a user's roles (list, add, take away), all roles, one role, a user's permissions (list), and
+  those of organizations (next section). Another call answers 404, and another filter or field 400: Kovo ignores none, because the app
+  would see too many users.
 - What the app changes counts at once: a new name or role is in the next token, and a blocked or deleted user neither signs in nor renews.
   It stays over a restart.
 - **With `management`, `accounts` are made at the lab's first start only.** After a change to them run `kovo lab down --json` (it deletes
   the lab's data) and boot again.
-- The roles are those the accounts have in the lab file. Kovo makes each id (`rol_...`) from the name, so it stays the same; the Auth0 line
+- The roles are those the accounts have in the lab file; with `organizations` see the next section too. Kovo makes each id (`rol_...`) from the name, so it stays the same; the Auth0 line
   in `data.vendors` lists them. If the app has a role's id in a variable, set it to that one. A role brings no permissions here.
-- Users live in one connection, `Username-Password-Authentication`. The lab sends no mail (`verify_email` has to be false), does not
+- Users live in one connection, `Username-Password-Authentication`. The lab sends no mail to confirm an address (`verify_email` has to
+  be false), does not
   check how strong a password is, and keeps no `last_login` or `logins_count`.
 - 403 `insufficient_scope` names the right that is missing. 401 means that the token is not for `https://<domain>/api/v2/`, or is
   a user's own.
+
+## Organizations and invitations through the Management API
+
+Only when the app's own server reads or changes organizations: a page for the members, for the settings of a company, or for inviting
+somebody. Give the client the rights it has in production, as above, and a `loginUri` when the app invites people:
+
+```json
+{
+  "signIn": {
+    "auth0": {
+      "domain": "app-a.eu.auth0.com",
+      "clients": [
+        { "name": "web", "redirectUris": ["/auth/callback"], "loginUri": "/auth/login" },
+        {
+          "name": "server",
+          "management": [
+            "read:organizations",
+            "read:organization_members",
+            "create:organization_invitations"
+          ]
+        }
+      ],
+      "organizations": true
+    }
+  }
+}
+```
+
+- The calls: list organizations, get one by id or name, create and change one; a user's organizations; the members (list, add, take away)
+  and a member's roles (list, add, take away); and invitations (create, list, take back).
+- What the app changes counts at once. Whoever is taken out of an organization neither signs in to it nor renews there.
+- **The `roles` of an account that is in an organization are its roles there, as a member**, once a client has `management`. The role claim
+  has them only after a sign-in to that organization, as at Auth0. An account in no organization has them as its own, everywhere. If the
+  app reads roles without organizations, tell the user that the lab differs, or leave `organizations` out.
+- **With `management`, `organizations` are made at the lab's first start only**, like `accounts`: after a change run
+  `kovo lab down --json` (it deletes the lab's data) and boot again.
+- `loginUri` is Auth0's "Application Login URI", the app's address that starts a sign-in: a path of the app or a full URL. The link of an
+  invitation leads there, with `invitation`, `organization` and `organization_name`. The app has to send the first two on to
+  `/authorize`; `@auth0/nextjs-auth0` does. Without `loginUri` the invitation answers 400, as at Auth0.
+- The mail lands in the lab's catcher: `kovo lab mail` shows it with its link (`send_invitation_email: false` sends none).
+- **The lab has no sign-up, so the invited address needs an account in `accounts`** (or one the app made). To try an invitation, list one
+  without a `persona.tenant`. Signing in with the link makes it a member with the roles of the invitation and confirms its address, once.
+  Another account, another app, a link that was used or taken back, and one after its time (seven days, or `ttl_sec`) come back with
+  `access_denied`.
+- Refused, because the lab has no such thing: `enabled_connections` of a new organization (make it without), `connection_id`,
+  `user_metadata` and `app_metadata` of an invitation, and `sort`.
 
 ## What the app keeps, and what it gets
 
@@ -194,7 +243,8 @@ services:
 | Refresh token                   | Only with the scope `offline_access`. A renewal gives no new one                                                                                                   |
 
 An API answers 401: compare the `audience` the app asks for with the one the API checks, and both with `apis`. Do not change the API's
-check. The picture is a link to Gravatar, which the lab does not reach. An access token stays good for its day whatever happens to the
+check. The picture is a link to Gravatar, which the lab does not reach. Every ID token has a `sid`, the number of the sign-in: a renewal keeps
+it, and the next sign-in has another one. An access token stays good for its day whatever happens to the
 session: Auth0 means it that way, so it is no flaw of the app.
 
 ## Signing out
@@ -215,8 +265,10 @@ again. It asks nobody to confirm signing out, and `logout_hint` and `federated` 
 
 ## What the lab does not have
 
-- The rest of the Management API: clients, connections, organizations, tickets, logs, bulk jobs, and making or changing roles.
-- Invitations to an organization (`invitation`), and Auth0's own page to choose one.
+- The rest of the Management API: clients, tickets, logs, bulk jobs, deleting an organization, and making or changing roles.
+- **Connections, also an organization's own (`enabled_connections`), SCIM, and a user's second factors** (`authentication-methods`,
+  `guardian`): these calls answer 404. A page of the app for company sign-in, for user provisioning or for second factors stays untested.
+- Auth0's own page to choose an organization.
 - An access token without a code (`response_type` with `token`), `code id_token`, and answers after the `#` or to another window
   (`response_mode` `fragment` and `web_message`).
 - Apps that sign in in the browser alone (`@auth0/auth0-react`, `@auth0/auth0-spa-js`): they need a secure address, which a lab does not
