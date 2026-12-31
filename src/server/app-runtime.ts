@@ -43,6 +43,7 @@ import {
   type ReclaimedLabContainerRef,
 } from './lifecycle.ts'
 import { licenseAllows, readLicense, type LicenseOptions } from './license.ts'
+import { assertNever } from '../shared/run-status.ts'
 import { ProjectScheduler, type LaunchScan } from './scheduler/project-scheduler.ts'
 import { OobRelay } from './storage/oob-relay.ts'
 import { assertValidRunId, InvalidRunIdError, RunContext } from './run-context.ts'
@@ -154,6 +155,41 @@ function getSharedStoreSlot(dir: string, autoRecover = true): Store {
   return existing
 }
 
+/** A part built on first use. */
+type Lazy<T> = { readonly kind: 'none' } | { readonly kind: 'built'; readonly value: T }
+const NONE = { kind: 'none' } as const
+
+/** A maintenance controller exists only together with the Store it was made for. */
+type StoreSlot =
+  | typeof NONE
+  | { readonly kind: 'bare'; readonly store: Store }
+  | { readonly kind: 'maintained'; readonly store: Store; readonly maintenance: StorageMaintenanceController }
+
+/** The relay of a `broker` is its own; `split` is a broker beside a different relay that the caller handed in. */
+type OobSlot =
+  | typeof NONE
+  | { readonly kind: 'relay'; readonly relay: OobRelay }
+  | { readonly kind: 'broker'; readonly broker: CanaryBroker }
+  | { readonly kind: 'split'; readonly broker: CanaryBroker; readonly relay: OobRelay }
+
+interface Parts {
+  readonly store: StoreSlot
+  readonly oob: OobSlot
+  readonly scheduler: Lazy<ProjectScheduler>
+  readonly recovery: Lazy<Promise<AppRuntimeStartupRecoveryReport>>
+}
+
+/** `closing` can still build parts. `closed` keeps the OOB part, as one built after `dispose()` took the first stays open. */
+type RuntimeState =
+  | ({ readonly phase: 'live' } & Parts)
+  | ({ readonly phase: 'closing'; readonly report: Promise<AppRuntimeDisposeReport> } & Parts)
+  | { readonly phase: 'closed'; readonly report: Promise<AppRuntimeDisposeReport>; readonly oob: OobSlot }
+
+function oobSlot(broker: CanaryBroker | undefined, relay: OobRelay | undefined): OobSlot {
+  if (!broker) return relay ? { kind: 'relay', relay } : NONE
+  return !relay || relay === broker.oob ? { kind: 'broker', broker } : { kind: 'split', broker, relay }
+}
+
 export class AppRuntime {
   readonly dataDir: string
   /** C15: deeply frozen typed `KovoConfig`, loaded once per runtime at the composition root. */
@@ -168,18 +204,10 @@ export class AppRuntime {
   private readonly autoStartMaintenance: boolean
   private readonly autoRecoverStore: boolean
   private readonly maintenanceOptions: Omit<StorageMaintenanceOptions, 'store' | 'dataDir' | 'getActiveRunIds'>
-  private storeInstance: Store | null
-  private oobRelayInstance: OobRelay | null
-  private canaryBrokerInstance: CanaryBroker | null
-  private maintenanceInstance: StorageMaintenanceController | null = null
-  private projectSchedulerInstance: ProjectScheduler | null = null
   private readonly licenseOptions: LicenseOptions
   private readonly dashboardOrigin: () => string
   private readonly disposers = new Map<string, () => void | Promise<void>>()
-  private disposed = false
-  private disposePromise: Promise<AppRuntimeDisposeReport> | null = null
-  private startupRecoveryPromise: Promise<AppRuntimeStartupRecoveryReport> | null = null
-  private startupRecovered = false
+  private state: RuntimeState = { phase: 'live', store: NONE, oob: NONE, scheduler: NONE, recovery: NONE }
 
   constructor(options: AppRuntimeOptions = {}) {
     this.dataDir = resolve(options.dataDir ?? this.config.safety.dataDir)
@@ -192,9 +220,7 @@ export class AppRuntime {
     this.maintenanceOptions = options.maintenance || { ttlRetention: { kind: 'from_env' } }
     this.licenseOptions = options.licensePublicKeys ? { publicKeys: options.licensePublicKeys } : {}
     this.dashboardOrigin = options.dashboardOrigin ?? (() => 'http://127.0.0.1:8000')
-    this.storeInstance = options.store ?? null
-    this.oobRelayInstance = options.oobRelay ?? options.canaryBroker?.oob ?? null
-    this.canaryBrokerInstance = options.canaryBroker ?? null
+    this.update({ oob: oobSlot(options.canaryBroker, options.oobRelay) })
 
     const ksOpts: KillSwitchOptions = {
       ...(options.killSwitchOptions ?? {}),
@@ -207,66 +233,58 @@ export class AppRuntime {
     } else {
       this.killSwitch = new GlobalKillSwitch(ksOpts)
     }
-    if (this.storeInstance && this.maintenanceEnabled && this.autoStartMaintenance) {
-      this.ensureMaintenanceStarted()
-    }
+    if (options.store) this.adoptStore(options.store)
   }
 
   /** Lazily initialized Store instance owned by this runtime. */
   get store(): Store {
-    this.assertNotDisposed()
-    if (this.useSharedStoreRegistry && !this.storeFactory && !this.storeInstance) {
-      const shared = getSharedStoreSlot(this.dataDir, this.autoRecoverStore)
-      this.storeInstance = shared
-      if (this.maintenanceEnabled && this.autoStartMaintenance) {
-        this.ensureMaintenanceStarted()
-      }
-      return shared
+    const slot = this.open().store
+    const isShared = this.useSharedStoreRegistry && !this.storeFactory
+    if (slot.kind === 'none') {
+      if (isShared) return this.adoptStore(getSharedStoreSlot(this.dataDir, this.autoRecoverStore))
+      return this.adoptStore(
+        this.storeFactory ? this.storeFactory(this.dataDir) : new Store(this.dataDir, { autoRecover: this.autoRecoverStore }),
+      )
     }
-    if (this.useSharedStoreRegistry && !this.storeFactory && this.storeInstance) {
+    if (isShared) {
       // If an external caller closed the shared Store directly, re-acquire cleanly.
-      const g = globalThis as Record<symbol, Map<string, Store> | undefined>
-      const registry = g[STORE_SINGLETON_SYMBOL]
-      if (registry && registry.get(this.dataDir) !== this.storeInstance) {
+      const registry = (globalThis as Record<symbol, Map<string, Store> | undefined>)[STORE_SINGLETON_SYMBOL]
+      if (registry && registry.get(this.dataDir) !== slot.store) {
         const shared = getSharedStoreSlot(this.dataDir, this.autoRecoverStore)
-        this.storeInstance = shared
-        if (this.maintenanceInstance) {
-          this.maintenanceInstance.stop()
-          this.maintenanceInstance = null
-        }
-        if (this.maintenanceEnabled && this.autoStartMaintenance) {
-          this.ensureMaintenanceStarted()
-        }
-        return shared
-      }
-      return this.storeInstance
-    }
-    if (!this.storeInstance) {
-      this.storeInstance = this.storeFactory ? this.storeFactory(this.dataDir) : new Store(this.dataDir, { autoRecover: this.autoRecoverStore })
-      if (this.maintenanceEnabled && this.autoStartMaintenance) {
-        this.ensureMaintenanceStarted()
+        if (slot.kind === 'maintained') slot.maintenance.stop()
+        return this.adoptStore(shared)
       }
     }
-    return this.storeInstance
+    return slot.store
+  }
+
+  /** Make `store` this runtime's Store and start its maintenance timers unless they are switched off. */
+  private adoptStore(store: Store): Store {
+    this.update({ store: { kind: 'bare', store } })
+    if (this.maintenanceEnabled && this.autoStartMaintenance) this.addMaintenance(store).start()
+    return store
+  }
+
+  private addMaintenance(store: Store): StorageMaintenanceController {
+    const maintenance = this.createMaintenanceController(store)
+    this.update({ store: { kind: 'maintained', store, maintenance } })
+    return maintenance
   }
 
   /** Lazily initialized StorageMaintenanceController owned by this runtime. */
   get maintenance(): StorageMaintenanceController {
-    this.assertNotDisposed()
-    if (!this.maintenanceInstance) {
-      this.maintenanceInstance = this.createMaintenanceController(this.store)
-    }
-    return this.maintenanceInstance
+    const slot = this.open().store
+    return slot.kind === 'maintained' ? slot.maintenance : this.addMaintenance(this.store)
   }
 
   /** Whether a StorageMaintenanceController has been materialized. */
   hasMaintenance(): boolean {
-    return this.maintenanceInstance !== null
+    return this.storeSlot.kind === 'maintained'
   }
 
   /** Start the runtime-owned StorageMaintenanceController with `.unref()` timers. */
   startMaintenance(): StorageMaintenanceController | null {
-    this.assertNotDisposed()
+    this.open()
     if (!this.maintenanceEnabled) return null
     const controller = this.maintenance
     controller.start()
@@ -275,8 +293,9 @@ export class AppRuntime {
 
   /** Stop the runtime-owned StorageMaintenanceController timers if initialized. */
   stopMaintenance(): boolean {
-    if (!this.maintenanceInstance) return false
-    this.maintenanceInstance.stop()
+    const slot = this.storeSlot
+    if (slot.kind !== 'maintained') return false
+    slot.maintenance.stop()
     return true
   }
 
@@ -301,64 +320,49 @@ export class AppRuntime {
     })
   }
 
-  private ensureMaintenanceStarted(): void {
-    if (!this.maintenanceEnabled || this.disposed || !this.storeInstance) return
-    if (!this.maintenanceInstance) {
-      this.maintenanceInstance = this.createMaintenanceController(this.storeInstance)
-    }
-    this.maintenanceInstance.start()
-  }
-
   /**
    * The per-project scan scheduler, started on the first call. The caller hands in `launchScan`, because starting a
    * scan needs `Execution`, which sits above this module. `dispose()` stops the scheduler before the Store closes.
    * The license is read on every check, so activating, renewing or losing one takes effect without a restart.
    */
   startProjectScheduler(launchScan: LaunchScan): ProjectScheduler {
-    this.assertNotDisposed()
-    if (!this.projectSchedulerInstance) {
-      const scheduler = new ProjectScheduler({
-        client: () => this.store.client,
-        launchScan,
-        isSchedulerEnabled: () =>
-          !this.killSwitch.isActive() && licenseAllows(readLicense(this.store, this.licenseOptions), 'scheduler'),
-        dashboardOrigin: this.dashboardOrigin,
-        webhookPolicy: { allowLoopback: this.config.safety.allowLoopbackSlackWebhook },
-        redactionPolicy: run =>
-          loadExportRedactionPolicy(this.store, run, { zdr: undefined, extraSecrets: [], context: 'Slack alert' }),
-        now: Date.now,
-      })
-      this.registerDisposer('project-scheduler', () => scheduler.stop())
-      scheduler.start()
-      this.projectSchedulerInstance = scheduler
-    }
-    return this.projectSchedulerInstance
+    const existing = this.open().scheduler
+    if (existing.kind === 'built') return existing.value
+    const scheduler = new ProjectScheduler({
+      client: () => this.store.client,
+      launchScan,
+      isSchedulerEnabled: () =>
+        !this.killSwitch.isActive() && licenseAllows(readLicense(this.store, this.licenseOptions), 'scheduler'),
+      dashboardOrigin: this.dashboardOrigin,
+      webhookPolicy: { allowLoopback: this.config.safety.allowLoopbackSlackWebhook },
+      redactionPolicy: run =>
+        loadExportRedactionPolicy(this.store, run, { zdr: undefined, extraSecrets: [], context: 'Slack alert' }),
+      now: Date.now,
+    })
+    this.registerDisposer('project-scheduler', () => scheduler.stop())
+    scheduler.start()
+    this.update({ scheduler: { kind: 'built', value: scheduler } })
+    return scheduler
   }
 
   /** Whether `store` has been materialized yet (useful for lazy-init assertions). */
   hasStore(): boolean {
-    return this.storeInstance !== null
+    return this.storeSlot.kind !== 'none'
   }
 
   /** Whether an OobRelay instance has been materialized or attached. */
   hasOobRelay(): boolean {
-    return this.oobRelayInstance !== null
+    return this.state.oob.kind !== 'none'
   }
 
   /** Whether a CanaryBroker instance has been materialized or attached. */
   hasCanaryBroker(): boolean {
-    return this.canaryBrokerInstance !== null
+    return 'broker' in this.state.oob
   }
 
   /** Attach an externally constructed Store if none is attached yet. */
   attachStore(storeInstance: Store): void {
-    this.assertNotDisposed()
-    if (!this.storeInstance) {
-      this.storeInstance = storeInstance
-      if (this.maintenanceEnabled && this.autoStartMaintenance) {
-        this.ensureMaintenanceStarted()
-      }
-    }
+    if (this.open().store.kind === 'none') this.adoptStore(storeInstance)
   }
 
   /**
@@ -370,15 +374,12 @@ export class AppRuntime {
    * Coalesces concurrent calls and is idempotent across restarts (pass `{ force: true }` to re-run).
    */
   startupRecover(options: AppRuntimeStartupRecoveryOptions = {}): Promise<AppRuntimeStartupRecoveryReport> {
-    this.assertNotDisposed()
-    if (!options.force && this.startupRecoveryPromise) {
-      return this.startupRecoveryPromise.then(report => ({
-        ...report,
-        alreadyRecovered: this.startupRecovered,
-      }))
+    const { recovery } = this.open()
+    if (!options.force && recovery.kind === 'built') {
+      return recovery.value.then(report => ({ ...report, alreadyRecovered: true }))
     }
     const task = this.performStartupRecover(options)
-    this.startupRecoveryPromise = task
+    this.update({ recovery: { kind: 'built', value: task } })
     return task
   }
 
@@ -414,7 +415,6 @@ export class AppRuntime {
       : labRunner.ensureStartupRecovery
         ? await labRunner.ensureStartupRecovery(storeInstance, labOpts)
         : []
-    this.startupRecovered = true
     return {
       storeReport,
       reclaimedContainers,
@@ -431,16 +431,17 @@ export class AppRuntime {
   async reapStartupLabContainers(
     options: Pick<AppRuntimeStartupRecoveryOptions, 'labRunner' | 'includeLiveOwners'> = {},
   ): Promise<LabRecoveryResult[]> {
-    if (this.disposed || !this.storeInstance) return []
-    const stashed = consumeStoreStartupReclaimedContainers(this.storeInstance)
+    const slot = this.storeSlot
+    if (slot.kind === 'none') return []
+    const stashed = consumeStoreStartupReclaimedContainers(slot.store)
     if (stashed.length === 0) return []
     const labRunner: StartupRecoveryLabRunner = options.labRunner ?? getSharedLabRunner()
     const labOpts = {
       persistedContainers: stashed,
       ...(options.includeLiveOwners !== undefined ? { includeLiveOwners: options.includeLiveOwners } : {}),
     }
-    if (labRunner.recoverOnStartup) return await labRunner.recoverOnStartup(this.storeInstance, labOpts)
-    if (labRunner.ensureStartupRecovery) return await labRunner.ensureStartupRecovery(this.storeInstance, labOpts)
+    if (labRunner.recoverOnStartup) return await labRunner.recoverOnStartup(slot.store, labOpts)
+    if (labRunner.ensureStartupRecovery) return await labRunner.ensureStartupRecovery(slot.store, labOpts)
     return []
   }
 
@@ -450,7 +451,7 @@ export class AppRuntime {
    */
   registerDisposer(name: string, disposeFn: () => void | Promise<void>): () => void {
     const key = name.trim() || `disposer-${this.disposers.size + 1}`
-    if (this.disposed) {
+    if (this.isDisposed) {
       try { void Promise.resolve(disposeFn()).catch(() => undefined) } catch { /* ignore */ }
       return () => {}
     }
@@ -464,39 +465,44 @@ export class AppRuntime {
 
   /** Lazily initialized durable OOB relay owned by this runtime. */
   get oob(): OobRelay {
-    this.assertNotDisposed()
-    if (!this.oobRelayInstance) {
-      this.oobRelayInstance = this.canaryBrokerInstance
-        ? this.canaryBrokerInstance.oob
-        : new OobRelay({ directory: this.dataDir })
+    const slot = this.open().oob
+    switch (slot.kind) {
+      case 'none': {
+        const relay = new OobRelay({ directory: this.dataDir })
+        this.update({ oob: { kind: 'relay', relay } })
+        return relay
+      }
+      case 'broker':
+        return slot.broker.oob
+      case 'relay':
+      case 'split':
+        return slot.relay
+      default:
+        return assertNever(slot)
     }
-    return this.oobRelayInstance
   }
 
   /** Lazily initialized CanaryBroker owned by this runtime. */
   get canaryBroker(): CanaryBroker {
-    this.assertNotDisposed()
-    if (!this.canaryBrokerInstance) {
-      this.canaryBrokerInstance = new CanaryBroker({
-        ...(this.storeInstance ? { storage: this.storeInstance } : {}),
-        ...(this.oobRelayInstance ? { oobRelay: this.oobRelayInstance } : { oobDirectory: this.dataDir }),
-      })
-      this.oobRelayInstance = this.canaryBrokerInstance.oob
-    }
-    return this.canaryBrokerInstance
+    const { store, oob } = this.open()
+    if ('broker' in oob) return oob.broker
+    const broker = new CanaryBroker({
+      ...(store.kind === 'none' ? {} : { storage: store.store }),
+      ...(oob.kind === 'relay' ? { oobRelay: oob.relay } : { oobDirectory: this.dataDir }),
+    })
+    this.update({ oob: { kind: 'broker', broker } })
+    return broker
   }
 
   /** Attach an externally constructed OobRelay so `RunContext` and `dispose()` manage its lifecycle. */
   attachOobRelay(relay: OobRelay): void {
-    this.assertNotDisposed()
-    this.oobRelayInstance = relay
+    const { oob } = this.open()
+    this.update({ oob: oobSlot('broker' in oob ? oob.broker : undefined, relay) })
   }
 
   /** Attach an externally constructed CanaryBroker so `RunContext` and `dispose()` manage its lifecycle. */
   attachCanaryBroker(broker: CanaryBroker): void {
-    this.assertNotDisposed()
-    this.canaryBrokerInstance = broker
-    this.oobRelayInstance = broker.oob
+    this.update({ oob: { kind: 'broker', broker } })
   }
 
   /** Compose `Execution`'s long-lived services (composition root: `app/compose/compose-app.ts`). */
@@ -519,7 +525,7 @@ export class AppRuntime {
     runId: string,
     opts: Omit<RunContextOptions, 'runId' | 'killSwitch' | 'onDispose'> = {},
   ): RunContext {
-    this.assertNotDisposed()
+    this.open()
     const validRunId = assertValidRunId(runId, 'AppRuntime.createRunContext')
     if (this.runs.has(validRunId)) {
       throw new Error(`RunContext for runId "${validRunId}" already exists.`)
@@ -538,11 +544,9 @@ export class AppRuntime {
       },
     })
     ctx.registerResource('oob:unsubscribe', () => {
-      if (this.canaryBrokerInstance) {
-        this.canaryBrokerInstance.unsubscribeRun(validRunId)
-      } else if (this.oobRelayInstance) {
-        this.oobRelayInstance.unsubscribeRun(validRunId)
-      }
+      const { oob } = this.state
+      if ('broker' in oob) oob.broker.unsubscribeRun(validRunId)
+      else if (oob.kind === 'relay') oob.relay.unsubscribeRun(validRunId)
     })
     this.runs.set(validRunId, ctx)
     return ctx
@@ -578,7 +582,7 @@ export class AppRuntime {
   }
 
   get isDisposed(): boolean {
-    return this.disposed
+    return this.state.phase === 'closed'
   }
 
   /**
@@ -589,11 +593,13 @@ export class AppRuntime {
    *  4. Remove this runtime from the process-wide registry if registered.
    */
   dispose(options: { timeoutMs?: number } = {}): Promise<AppRuntimeDisposeReport> {
-    if (this.disposePromise) {
-      return this.disposePromise.then(report => ({ ...report, alreadyDisposed: true }))
+    if (this.state.phase !== 'live') {
+      return this.state.report.then(report => ({ ...report, alreadyDisposed: true }))
     }
-    this.disposePromise = this.performDispose(options.timeoutMs)
-    return this.disposePromise
+    // Still `live` until the first wait: a run's abort listener that calls `dispose()` starts a second shutdown.
+    const report = this.performDispose(options.timeoutMs)
+    this.state = { ...this.open(), phase: 'closing', report }
+    return report
   }
 
   private async performDispose(timeoutMs?: number): Promise<AppRuntimeDisposeReport> {
@@ -628,17 +634,15 @@ export class AppRuntime {
     this.runs.clear()
 
     let oobClosed = false
-    const broker = this.canaryBrokerInstance
-    const relay = this.oobRelayInstance
-    this.canaryBrokerInstance = null
-    this.oobRelayInstance = null
-    if (broker || relay) {
+    const { oob } = this.state
+    if (oob.kind !== 'none') {
+      this.update({ oob: NONE })
       const oobTasks: Array<Promise<unknown>> = []
-      if (broker) {
-        oobTasks.push(Promise.resolve().then(() => broker.stop()))
-        oobTasks.push(Promise.resolve().then(() => broker.closeOob()))
-      } else if (relay) {
-        oobTasks.push(Promise.resolve().then(() => relay.close()))
+      if ('broker' in oob) {
+        oobTasks.push(Promise.resolve().then(() => oob.broker.stop()))
+        oobTasks.push(Promise.resolve().then(() => oob.broker.closeOob()))
+      } else {
+        oobTasks.push(Promise.resolve().then(() => oob.relay.close()))
       }
       const oobOutcomes = await Promise.allSettled(oobTasks)
       for (const outcome of oobOutcomes) {
@@ -650,9 +654,10 @@ export class AppRuntime {
     }
 
     let maintenanceStopped = false
-    const maint = this.maintenanceInstance
-    this.maintenanceInstance = null
-    if (maint) {
+    const slot = this.storeSlot
+    if (slot.kind === 'maintained') {
+      const { store, maintenance: maint } = slot
+      this.update({ store: { kind: 'bare', store } })
       try {
         maint.stop()
         maintenanceStopped = true
@@ -664,18 +669,18 @@ export class AppRuntime {
     }
 
     let storeClosed = false
-    const st = this.storeInstance
-    this.storeInstance = null
-    if (st) {
+    if (slot.kind !== 'none') {
+      this.update({ store: NONE })
       try {
-        st.close()
+        slot.store.close()
         storeClosed = true
       } catch (err) {
         errors.push(`store-close: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
 
-    this.disposed = true
+    // A second shutdown (see `dispose()`) can find the runtime closed already.
+    if (this.state.phase === 'closing') this.state = { phase: 'closed', report: this.state.report, oob: this.state.oob }
     const registry = getAppRuntimeRegistry()
     if (registry.get(this.dataDir) === this) {
       registry.delete(this.dataDir)
@@ -693,10 +698,19 @@ export class AppRuntime {
     }
   }
 
-  private assertNotDisposed(): void {
-    if (this.disposed) {
-      throw new Error('AppRuntime has been disposed.')
-    }
+  /** The Store part in any phase: a closed runtime has none. */
+  private get storeSlot(): StoreSlot {
+    return this.state.phase === 'closed' ? NONE : this.state.store
+  }
+
+  /** The state while parts may still be read and built: until `dispose()` has finished, not until it is called. */
+  private open(): Exclude<RuntimeState, { phase: 'closed' }> {
+    if (this.state.phase === 'closed') throw new Error('AppRuntime has been disposed.')
+    return this.state
+  }
+
+  private update(parts: Partial<Parts>): void {
+    this.state = { ...this.open(), ...parts }
   }
 }
 
