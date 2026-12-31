@@ -121,7 +121,15 @@ describe("the owner's own read of the object turns from 200 to 404", () => {
     ['a failed delete of it', [before(), other('DELETE', RECORD, 500), probe(), after()]],
     ["the owner's own run of the probe", [before(), other('GET', ITEM), probe(), after()]],
     ['a record already gone', [before(answered(404)), probe(), after()]],
-    ['a record served again', [before(), probe(), after(), { ...before(), exchangeId: 'again', seq: 11, sentOrder: 110, doneOrder: 111 }]],
+    [
+      'a record served again',
+      [
+        before(),
+        probe(),
+        after(),
+        { ...before(), exchangeId: 'again', seq: 11, sentOrder: 110, doneOrder: 111 },
+      ],
+    ],
     [
       'another object',
       [before(), probe(404, 'GET', '/api/items/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d'), after()],

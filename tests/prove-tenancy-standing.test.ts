@@ -136,7 +136,10 @@ describe("an owner's object that is gone after a probe that says it changed noth
   const afterRead = ex('aft', { seq: 5, status: 404 })
   const settled = (
     over: Partial<RecordedProveExchange> = {},
-    { beside = [], ...rest }: Partial<TenancyStandingRound> & {
+    {
+      beside = [],
+      ...rest
+    }: Partial<TenancyStandingRound> & {
       readonly beside?: readonly RecordedProveExchange[]
     } = {},
   ) => {

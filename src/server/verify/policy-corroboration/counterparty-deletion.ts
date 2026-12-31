@@ -94,7 +94,8 @@ export function counterpartyDeletionOf(
   probe: KisFact,
 ): StateDelta | null {
   const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state') return null
+  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
+    return null
   const { exchangeId: probeExchangeId } = probe
   const row = dbRowDeletionOf(snapshot)
   if (row?.kind === 'db_row_mutation' && row.probeExchangeId === probeExchangeId)
