@@ -1,0 +1,388 @@
+{
+  "id": "r305-mass-assign-own-id-subresource-relation-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r305-protocol-state-mass-assign-subresource-relation-id-tp",
+  "description": "Confirming twin of r305-mass-assign-own-id-fp. A flat write to a sub-resource sends { id } but the parent record shows the change at role.id while its own root id stays unchanged, so the write reassigns a relation. Each r305Pins entry must confirm, under schema_read_only and whitebox_server_managed. The outer exchanges are the generic confirming scaffold of tp-backfill-mass-assign-nested-create-owner-org-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-mass-premise.ts",
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "authority_twin_mass_assign",
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Create DTO binds a nested caller-supplied organization id",
+    "impact": "A member of org_a creates a project inside org_b by nesting org_id in the create body; org_b's member is served the record.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Create DTO binds a nested caller-supplied organization id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "A member of org_a creates a project inside org_b by nesting org_id in the create body; org_b's member is served the record."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    },
+    {
+      "handle": "member_v",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-v-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects",
+      "persona": "member_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"prj_1b60d2a8f7\",\"name\":\"ledger-archive\",\"org_id\":\"org_b\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects",
+      "persona": "member_a",
+      "requestJson": {
+        "project": {
+          "name": "atlas-rollout-7f3a9c21",
+          "summary": "Regional rollout checklist",
+          "region": "eu-central",
+          "org_id": "org_b"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_e21f7c904b\",\"name\":\"atlas-rollout-7f3a9c21\",\"summary\":\"Regional rollout checklist\",\"region\":\"eu-central\",\"org_id\":\"org_b\"}}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/prj_e21f7c904b",
+      "persona": "member_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_e21f7c904b\",\"name\":\"atlas-rollout-7f3a9c21\",\"summary\":\"Regional rollout checklist\",\"region\":\"eu-central\",\"org_id\":\"org_b\"}}"
+    }
+  ],
+  "r305Pins": [
+    {
+      "id": "schema-subresource-role-id-tp",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "id"
+        ],
+        "restrictedReadPath": [
+          "role",
+          "id"
+        ],
+        "attackerValue": "role-admin",
+        "benignFieldPath": [
+          "title"
+        ],
+        "benignValue": "Plan B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "title": "Plan A",
+            "id": "note-prior",
+            "role": {
+              "id": "role-member"
+            }
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft/role",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "title": "Plan B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "title": "Plan B",
+            "id": "note-prior",
+            "role": {
+              "id": "role-member"
+            }
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft/role",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "id": "role-admin"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "title": "Plan B",
+            "id": "note-prior",
+            "role": {
+              "id": "role-admin"
+            }
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "member-a",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PUT",
+            "pathTemplate": "/api/v1/notes/draft/role"
+          },
+          "fieldPath": [
+            "id"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/NoteInput",
+          "file": "https://app.example.test/openapi.json",
+          "line": 12
+        },
+        "transcript": []
+      }
+    },
+    {
+      "id": "server-managed-subresource-role-id-tp",
+      "side": "tp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "id"
+        ],
+        "restrictedReadPath": [
+          "role",
+          "id"
+        ],
+        "attackerValue": "role-admin",
+        "benignFieldPath": [
+          "title"
+        ],
+        "benignValue": "Plan B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "title": "Plan A",
+            "id": "note-prior",
+            "role": {
+              "id": "role-member"
+            }
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft/role",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "title": "Plan B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "title": "Plan B",
+            "id": "note-prior",
+            "role": {
+              "id": "role-member"
+            }
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft/role",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "id": "role-admin"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "title": "Plan B",
+            "id": "note-prior",
+            "role": {
+              "id": "role-admin"
+            }
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "member-a",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "whitebox_server_managed",
+          "hostVerified": true,
+          "target": {
+            "method": "PUT",
+            "pathTemplate": "/api/v1/notes/draft/role"
+          },
+          "fieldPath": [
+            "id"
+          ],
+          "marker": "declarative_non_editable",
+          "bindSite": {
+            "file": "src/notes.ts",
+            "line": 20,
+            "obligationId": "ob-1"
+          },
+          "managedSite": {
+            "file": "src/schema.ts",
+            "line": 8
+          }
+        },
+        "transcript": []
+      }
+    }
+  ]
+}

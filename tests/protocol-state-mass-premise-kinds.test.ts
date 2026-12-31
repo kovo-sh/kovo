@@ -226,6 +226,18 @@ describe('mass-assign own primary id (@kernel)', () => {
       }
   })
 
+  it('TP twin: a flat sub-resource write that lands on a relation id confirms', () => {
+    const pins = pinsOf('r305-mass-assign-own-id-subresource-relation-tp')
+    assert.deepEqual(
+      pins.map(p => p.input.restrictedFieldPremise!.kind),
+      OWN_ID_PINS.map(([kind]) => kind),
+    )
+    for (const p of pins) {
+      const v = evaluateProtocolStateOracle(p as never)
+      assert.equal(v.confirmed, true, `${p.id}: ${v.rejectedBy} ${v.reason}`)
+    }
+  })
+
   it('TP twin: the same rounds on a non-identity field still confirm', () => {
     const keys = ['role', 'is_admin', 'owner_id', 'tenant_id', 'user_id', 'org_id', 'status']
     for (const [kind, pinId] of OWN_ID_PINS)

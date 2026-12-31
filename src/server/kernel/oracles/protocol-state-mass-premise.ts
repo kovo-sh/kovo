@@ -102,13 +102,14 @@ const PREMISE_KINDS: ReadonlySet<string> = new Set([
   ...ROLE_DEPENDENT,
 ])
 /**
- * The write path names the edited record's own primary id: a root field, never a relation's id such as `role.id`. The
- * key (case, `_` and `-` ignored) is judged by the kernel's shared own-id reader (`id` / `_id` / `uuid`); `uid` or
- * `object_id` is not one, since it can reference another record beside the record's own id.
+ * The write sets the record's own primary id: a root field both in the request and in the readback. A flat write to a
+ * sub-resource (`{ id }` read back as `role.id`) sets a relation's id instead. The key (case, `_` and `-` ignored) is
+ * judged by the kernel's shared own-id reader (`id` / `_id` / `uuid`); `uid` or `object_id` is not one, since it can
+ * reference another record beside the record's own id.
  */
-const isOwnRecordId = (wp: H.JsonPath): boolean => {
+const isOwnRecordId = ({ wp, rp }: MassPremiseContext): boolean => {
   const key = wp[0]!.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '')
-  return wp.length === 1 && readOwnPrimaryId({ [key]: key }) !== null
+  return wp.length === 1 && rp.length === 1 && readOwnPrimaryId({ [key]: key }) !== null
 }
 const FOREIGN_MINT_PURPOSES: ReadonlySet<string> = new Set(['victim_seed', 'victim_baseline_id'])
 
@@ -334,7 +335,7 @@ export function assessMassPremise(
   // These kinds only prove the server normally sets the field. For a record's own primary id that is no boundary: a
   // caller choosing an unused id for its own record gains nothing, so only a foreign host mint proves harm.
   const serverSet = p.kind === 'schema_read_only' || p.kind === 'whitebox_server_managed'
-  if (serverSet && isOwnRecordId(ctx.wp)) return 'restricted_premise_identity_field'
+  if (serverSet && isOwnRecordId(ctx)) return 'restricted_premise_identity_field'
   // R3-05 review: only an explicit schema `readOnly` is role-independent; a closed-DTO omission documents the input
   // surface a role-branching permit list may widen for an elevated writer (an admin setting `role` is not an FP proof).
   const roleDependent =
