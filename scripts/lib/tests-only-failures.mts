@@ -2,10 +2,11 @@
  * What a test shard on a tests-only machine (pool-registry `testsOnly`) proved, and the files it keeps getting wrong.
  * Such a machine lacks Docker, KVM or Linux itself, so only a file whose every case ran and passed there counts as
  * checked. Any other file is `open`: the pre-queue check (`pre-enqueue-sharded.mts`) or the merge gate
- * (`tests-only-gate.mts`) runs it again on another pool node, and that run decides.
+ * (`tests-only-gate.mts`) runs it again on another pool node, and that run decides. A `todo` case is a known gap that
+ * no other machine closes: it leaves nothing open.
  *
  * Receipt: `suites` (one row per file the runner finished, `suiteCasesField`). A file skipped cases when it has fewer
- * passed than total cases, or none at all. A receipt without rows (an older checkout, or a red run that names no file)
+ * passed or `todo` than total cases, or none at all. A receipt without rows (an older checkout, or a red run that names no file)
  * leaves every file open.
  *
  * A skipped `describe` block counts as one skipped case, however many cases it holds: node:test never names them. So a
@@ -28,8 +29,10 @@ export interface SuiteCases {
   readonly ok: boolean
   readonly tests: number
   readonly pass: number
-  /** Cases that did not run (skipped, todo, or a quarantined failure). */
+  /** Cases that did not pass (skipped, todo, or a quarantined failure). */
   readonly skipped: number
+  /** Those of `skipped` that are marked `todo`; 0 from an older checkout. */
+  readonly todo: number
   /** The runner's failure reason (a timeout included); '' when it passed. */
   readonly reason: string
 }
@@ -41,8 +44,9 @@ function readRow(v: unknown): SuiteCases | null {
   if (typeof o?.file !== 'string' || typeof o.ok !== 'boolean') return null
   if (!isCount(o.tests) || !isCount(o.pass) || o.pass > o.tests) return null
   const skipped = Math.max(0, o.tests - o.pass, isCount(o.skipped) ? o.skipped : 0)
+  const todo = isCount(o.todo) ? o.todo : 0
   const reason = typeof o.reason === 'string' ? o.reason : ''
-  return { file: o.file, ok: o.ok, tests: o.tests, pass: o.pass, skipped, reason }
+  return { file: o.file, ok: o.ok, tests: o.tests, pass: o.pass, skipped, todo, reason }
 }
 
 /** The receipt field of a receipt's `suites`: absent unless every row is well-formed. */
@@ -91,8 +95,9 @@ export function openFiles(
     if (!row || unnamed || doubled)
       return [{ file, why: 'unrun', reason: 'no result for this file' }]
     if (!row.ok) return [{ file, why: 'failed', reason: row.reason }]
-    if (row.tests > 0 && row.skipped === 0) return []
-    return [{ file, why: 'skipped', reason: `${row.skipped} of ${row.tests} cases skipped` }]
+    const unproven = row.skipped - row.todo
+    if (row.pass > 0 && unproven === 0) return []
+    return [{ file, why: 'skipped', reason: `${unproven} of ${row.tests} cases skipped` }]
   })
 }
 

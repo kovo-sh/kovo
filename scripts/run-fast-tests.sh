@@ -1502,6 +1502,7 @@ function evaluateFileExecution(file, execRes) {
     fail: unlistedFailures.length,
     quarantinedFail: quarantinedFailures.length,
     skipped: skippedCases.length,
+    todo: skippedCases.filter(c => c.status === 'todo').length,
     unlistedFailures,
     quarantinedFailures,
     nowPassingQuarantined,
@@ -1952,7 +1953,7 @@ const toolchain = toolchainMod.attestRunnerToolchain(repoRoot)
 
 // limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by lib/pre-enqueue-slow-tests.mts.
 const fileRows = results.map(r => ({
-  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, ok: r.ok,
+  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
   mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),
