@@ -117,6 +117,7 @@ describe('dynamic surfacing', () => {
       'declared_spec_ops',
       'unplaced_graphql_operations',
       'unanchored_sibling_files',
+      'route_files',
     ])
   })
 })

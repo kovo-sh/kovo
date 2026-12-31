@@ -8,7 +8,7 @@
  *   (c) every valid `finish_scan` spills `/kovo-shared/finish-facts.json` (`root.finish.facts_spilled`): the model's
  *       advisory disposition beside the receipt-derived `hostVerified` and EVERY unclaimed board lead, refused write and
  *       repeated reject code (zero `(+N more)`), while call #1 is still accepted; an unbound plane is counted;
- *       a held call and the spill also name every unproved write the target served, which hold nothing themselves;
+ *       the lines under each `[host progress]` line and the spill also name every unproved write the target served, which hold nothing themselves;
  *   (d) Reflex #19: `hostFacts` carries the raw `status_403=<n>/<sends>` share of the run ledger's brokered sends.
  */
 import assert from 'node:assert/strict'
@@ -30,6 +30,10 @@ import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import {
+  FRESH_OPEN_WORK,
+  renderRootOpenWork,
+} from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -259,24 +263,22 @@ describe('(c) finish facts name every unproved served write', () => {
     return { adapter, judge }
   }
   const ALL = '(authz,input_execution,header_contract)'
+  const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
   const NAMED = `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${ALL}; POST /notes ${ALL}]`
 
-  it('on a call held by a running sub-worker, until each write is judged', async () => {
+  it('on every turn, a held finish_scan or not, until each write is judged', async () => {
     const { adapter, judge } = served()
     const live = { surfaceTally: () => adapter.tally(), activeChildren: () => 1 }
     const h = harness(0, [], undefined, live)
+    assert.equal(linesOf(h.root), NAMED)
     const held = await h.finish()
     assert.ok(held.kind === 'output')
-    assert.ok(held.text.includes(NAMED), held.text)
+    assert.doesNotMatch(held.text, /unproved_served_claims/, 'the turn has already named them')
     assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
     judge('PATCH', '/orders/7', 'alice')
-    const next = await h.finish()
-    assert.ok(next.kind === 'output')
-    assert.ok(next.text.includes(` unproved_served_claims=1 [POST /notes ${ALL}]`), next.text)
+    assert.equal(linesOf(h.root), `\n[host facts] unproved_served_claims=1 [POST /notes ${ALL}]`)
     for (const persona of ['alice', 'bob']) judge('POST', '/notes', persona)
-    const last = await h.finish()
-    assert.ok(last.kind === 'output')
-    assert.doesNotMatch(last.text, /unproved_served_claims/)
+    assert.equal(linesOf(h.root), '')
   })
 
   it('on a call paired with an unread tool result; the next call is accepted with both open', async () => {
@@ -288,7 +290,8 @@ describe('(c) finish facts name every unproved served write', () => {
       h.root.noteToolResult()
       const held = await h.finish()
       assert.ok(held.kind === 'output')
-      assert.ok(held.text.endsWith(NAMED), held.text)
+      assert.doesNotMatch(held.text, /unproved_served_claims/)
+      assert.equal(linesOf(h.root), NAMED)
       h.root.acknowledgeDeliveries()
       assert.equal((await h.finish()).kind, 'finished', 'the names never hold a finish')
       const facts = JSON.parse(readFileSync(join(dir, FINISH_FACTS_FILE), 'utf8'))

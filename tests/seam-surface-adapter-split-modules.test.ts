@@ -22,6 +22,7 @@ import {
   spellingOf,
   transportOf,
 } from '../src/server/engine/coding-swarm/surface-spelling.ts'
+import { SourceReadRanges } from '../src/server/engine/coding-swarm/source-read-ranges.ts'
 import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { tappedHop } from './helpers/route-hops.ts'
@@ -108,6 +109,7 @@ describe('surface readings', () => {
     const reading = {
       ...{ snapshot, params, siblings, personas: ['alice'] },
       ...{ unplaced: [], tracedSinks: [], verbsSent },
+      sourceReads: new SourceReadRanges(),
     }
     const tally = surfaceTallyOf(reading)
     assert.deepEqual(tally.openWork, {
@@ -139,6 +141,7 @@ describe('surface readings', () => {
   test('the coverage lists every operation, and the open ones once', () => {
     const read = surfaceCoverageOf({
       ...{ snapshot, params, siblings, personas: ['alice'], unplaced: [] },
+      sourceReads: new SourceReadRanges(),
     })
     assert.deepEqual(
       read.operations.map(o => [o.op, o.state]),

@@ -60,6 +60,7 @@ import {
   dispatchCodingSwarmToolCall,
   runToolCallBatch,
   NO_RELAY_USAGE,
+  shellWordsOf,
   usageError,
   type CodingSwarmToolHandlers,
   type KovoRunOrigin,
@@ -471,6 +472,7 @@ class MinimalCodingWorker {
       const msg = { role: 'tool', tool_call_id: call.id, content } as const
       await this.session.append(msg, { toolName: call.function.name })
       role.noteRoleToolResult(this.o.role, call)
+      this.o.ledger.sourceRoutes.noteServedText(shellWordsOf(call), content)
       if (!this.o.signal.aborted) this.usage.noteActive(this.now())
     },
     stopped: () => this.finished || this.o.signal.aborted, // an abort mid-batch skips every later call

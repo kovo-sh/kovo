@@ -220,11 +220,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
-      'unanchored_sibling_files: [path]} ' +
+      'unanchored_sibling_files: [path], ' +
+      'route_files: [{path, registeredOperations, read: {totalLines, ranges: [{start, end}]} | null}]} ' +
       '(wireObservedServedIdParams: the query parameters, form fields and JSON body paths (source.ref) sent with the id of ' +
       'an object the app had already served; every ' +
       'open_operations row has it, one row per distinct set, each proved on its own, and ' +
       'kovo-board open spells each ?name=:id, body ones too; ' +
+      'route_files: every file a registered route is anchored in, the operations registered there and the lines of it bash ' +
+      'results showed any session by the last write of this file (null: none seen); ' +
       'unvisitedDirs: the topmost source directories with live code and no verified file:line anywhere below them; one that ' +
       'holds an anchoredDirs entry further down is listed for its own files alone; ' +
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +

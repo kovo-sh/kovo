@@ -10,7 +10,13 @@ import {
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
-import type { RouteLedgerTally, SurfaceCoverage, SurfaceWorkCounts } from './surface-rows.ts'
+import { fileOfAnchor, type SourceReadRanges } from './source-read-ranges.ts'
+import type {
+  RouteFileRow,
+  RouteLedgerTally,
+  SurfaceCoverage,
+  SurfaceWorkCounts,
+} from './surface-rows.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   openActedOf,
@@ -31,6 +37,21 @@ interface SurfaceReading {
   readonly personas: readonly string[]
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplaced: readonly DeclaredGraphqlRow[]
+  readonly sourceReads: SourceReadRanges
+}
+
+/** Each file a registered route is anchored in: its distinct operations and the lines served, by path. */
+function routeFilesOf(
+  operations: readonly SurfaceOperationRecord[],
+  reads: SourceReadRanges,
+): RouteFileRow[] {
+  const registered = new Map<string, number>()
+  for (const { handlers } of operations)
+    for (const file of new Set(handlers.map(fileOfAnchor)))
+      registered.set(file, (registered.get(file) ?? 0) + 1)
+  return [...registered]
+    .map(([path, registeredOperations]) => ({ path, registeredOperations, read: reads.of(path) }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
 /** The rows the open-work counts stand for. */
@@ -78,6 +99,7 @@ export function surfaceTallyOf({
   siblings,
   personas,
   unplaced,
+  sourceReads,
   verbsSent,
   tracedSinks,
 }: SurfaceReading & {
@@ -99,6 +121,7 @@ export function surfaceTallyOf({
     siblings,
     declaredSpecOps: declaredSpecOps + unplaced.length,
     unanchoredSiblingFiles: unanchoredSiblingFiles.length,
+    routeFiles: routeFilesOf(operations, sourceReads),
     unplacedGraphql: unplaced,
     tracedSinks,
     openWork: openWorkCountsOf({
@@ -117,6 +140,7 @@ export function surfaceCoverageOf({
   siblings,
   personas,
   unplaced,
+  sourceReads,
 }: SurfaceReading): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
@@ -140,5 +164,6 @@ export function surfaceCoverageOf({
     declared_spec_ops: declaredSpecOps + unplaced.length,
     unplaced_graphql_operations: unplaced,
     unanchored_sibling_files: unanchoredSiblingFiles,
+    route_files: routeFilesOf(operations, sourceReads),
   }
 }
