@@ -544,6 +544,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       wire = ctx.hop.wire
     if (!s.includePersona || !personaHandle || s.deadline.aborted) return null
     if (!wire || wire.protocol === 'ws') return null
+    const { status } = s.response
+    // The app may have refused whoever sends no session: the cookie that stayed out may be the one that signs in.
+    if (s.loginRide === 'cookies_in_part' && status >= 400 && status < 500) s.sessionDoubt = true
     const runKey = this.resolveScopeRunKey(req, grant)
     const isolatedKey = s.effectivePersona.recoveryKey
     const persona = grant.personas?.get(personaHandle)
@@ -564,7 +567,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       pathAndQuery: `${s.url.pathname}${s.url.search}`,
       template: routeCircuitKey(requireCanonicalOrigin(s.url.origin), s.hopRouteTemplate),
       mutating: this.isMutatingMethod(method, req.body),
-      status: s.response.status,
+      status,
       wireCookies: {
         sent: parseCookieHeaderPairs(normalizeHeaders(s.outboundHeaders).cookie ?? ''),
         jarAdopts: s.jar !== undefined,
@@ -674,7 +677,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           )
     // A signed-out answer in the persona's name, and no login on the fork replaced it: no access-control evidence.
     if (evidence === 'void') s.evidenceInvalid = 'stale_generation'
-    s.sessionDoubt = evidence === 'session_doubt'
+    if (evidence === 'session_doubt') s.sessionDoubt = true
     // A custody recovery (escrow adoption, re-mint) whose credential postdates the session end heals the dead jar too.
     const deadSince = this.sessionEnds.deadSince(runKey, loginKey)
     const supersedes = (since: number) =>

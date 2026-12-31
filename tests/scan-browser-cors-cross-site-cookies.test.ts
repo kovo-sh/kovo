@@ -46,6 +46,7 @@ async function signedIn(t: TestContext) {
       const attribute = level === 'omitted' ? '' : `; SameSite=${level}`
       return `set_${level}=${VALUE}; Path=/${attribute}${level === 'None' ? '; Secure' : ''}`
     })
+    if (req.url === '/refused') return void res.writeHead(403).end('no')
     if (req.url === '/fresh') {
       const lines = [`fresh=${FRESH}; Path=/; SameSite=Lax`]
       return void res.writeHead(200, { 'set-cookie': lines }).end(`started ${FRESH} for you`)
@@ -69,7 +70,7 @@ async function signedIn(t: TestContext) {
     broker.executeHttp(
       {
         ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-cross-site' },
-        ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+        ...{ session: 'jar-cross-site', hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
         ...(hostCrossSite === undefined ? {} : { hostCrossSite }),
       },
       grant,
@@ -109,6 +110,19 @@ describe('cookies on a request from another site', () => {
     await linked.send('/enter', 'navigation')
     assert.equal(setOf((await linked.send('/items')).cookies).length, LEVELS.length)
     assert.deepEqual(setOf((await linked.send('/items', 'subresource')).cookies), ['set_None'])
+  })
+
+  test('one that left a cookie out proves nothing about the session, nor what its jar sends', async t => {
+    const { exchange } = await signedIn(t)
+    const facts = async (hostCrossSite?: BrokerHttpRequest['hostCrossSite']) => {
+      const refused = await exchange('/refused', hostCrossSite)
+      const read = await exchange('/items', hostCrossSite)
+      assert.deepEqual([refused.status, read.status, read.sessionDoubt], [403, 200, undefined])
+      return [refused.sessionDoubt, read.jarLineage?.kind, read.jarSnapshot !== undefined]
+    }
+    assert.deepEqual(await facts(), [undefined, 'attested', true])
+    // The token rode, so a refusal is the persona's; what the jar sent is still not all of it.
+    assert.deepEqual(await facts('subresource'), [undefined, 'gap', false])
   })
 
   test('the value of a cookie it may not store is masked in its answer like that of a stored one', async t => {
@@ -167,7 +181,7 @@ async function expired(
     writeFileSync(sessionPath, JSON.stringify(sessionOf('renewed2')), { mode: 0o600 })
     return { kind: 'refreshed' }
   })
-  const { status } = await broker.executeHttp(
+  const { status, sessionDoubt } = await broker.executeHttp(
     {
       ...{ origin, method: 'GET', pathAndQuery: '/items', persona: 'viewer', runId: 'run-expired' },
       ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
@@ -176,7 +190,7 @@ async function expired(
     grant,
     AbortSignal.timeout(4_000),
   )
-  return { status, renewals, arrivals }
+  return { status, renewals, arrivals, sessionDoubt }
 }
 
 describe('an expired login on a request from another site', () => {
@@ -185,16 +199,16 @@ describe('an expired login on a request from another site', () => {
 
   test('is renewed when its token or every cookie rode', async t => {
     assert.deepEqual(await expired(t, { cookies: [strict], token: true }, 'subresource'), {
-      ...{ status: 200, renewals: 1, arrivals: ['Bearer expired1', 'Bearer renewed2'] },
+      ...{ status: 200, sessionDoubt: undefined, renewals: 1, arrivals: ['Bearer expired1', 'Bearer renewed2'] },
     })
     assert.deepEqual(await expired(t, { cookies: [sid], token: false }, 'subresource'), {
-      ...{ status: 200, renewals: 1, arrivals: ['sid=expired1', 'sid=renewed2'] },
+      ...{ status: 200, sessionDoubt: undefined, renewals: 1, arrivals: ['sid=expired1', 'sid=renewed2'] },
     })
   })
 
   test('is left alone when a cookie stayed out: that one may be the session', async t => {
     assert.deepEqual(await expired(t, { cookies: [sid, strict], token: false }, 'subresource'), {
-      ...{ status: 401, renewals: 0, arrivals: ['sid=expired1'] },
+      ...{ status: 401, sessionDoubt: true, renewals: 0, arrivals: ['sid=expired1'] },
     })
   })
 })

@@ -131,7 +131,7 @@ export interface ExchangeHopState {
   quiesceAdmitted: boolean
   /** The hop is an expiry sent under a superseded persona credential generation (custody generation check). */
   evidenceInvalid: 'stale_generation' | null
-  /** The hop's refusal may be the answer to nobody signed in (`ForkSentinelResult`). */
+  /** The hop's refusal may be the answer to nobody signed in (`ForkSentinelResult`, or `cookies_in_part`). */
   sessionDoubt: boolean
   /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
   personaLease: PersonaRoundLease | null
@@ -462,9 +462,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         [...binding.mergedCookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '),
       )
     }
-    // A followed redirect presents a jar per hop: no one snapshot reproduces the exchange.
+    // A followed redirect presents a jar per hop: no one snapshot reproduces the exchange. Nor does one of a hop that
+    // left cookies out: the replay sends the whole login beside it.
     s.jarSnapshot =
-      s.hopCookieLineage === null && hop.onlyCookies === null
+      s.hopCookieLineage === null && hop.onlyCookies === null && s.loginRide === 'whole'
         ? captureJarSnapshot(snapshotHop, eligibleJarEntries)
         : null
     s.hopCookieLineage = { binding, eligibleJarEntries }
@@ -499,7 +500,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
             sent:
               req.hostCookieSlotSwap !== undefined ||
               req.pinnedJarSnapshot !== undefined ||
-              req.hostOmitCredentialAtoms !== undefined
+              req.hostOmitCredentialAtoms !== undefined ||
+              s.loginRide !== 'whole'
                 ? { kind: 'gap', reason: 'foreign_cookie' }
                 : computeSentCookieSources({
                     wireCookieHeader: headerCI(s.outboundHeaders, 'cookie'),
