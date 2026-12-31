@@ -206,7 +206,8 @@ test('a committed live-vendor-shaped key becomes a warning with file:line and th
     '.env': `${env}\n`,
     'apps/api/.env.production': `GITHUB_TOKEN=${githubToken}\n`,
     'src/keys.txt': `${stripeLive}\n`,
-    '.kovo/.env': `STRIPE_SECRET_KEY=${stripeLive}\n`,
+    // The override is a test key: a live one there stops the boot (`lab-clerk-persona-live-secret-key.test.mjs`).
+    '.kovo/.env': `STRIPE_SECRET_KEY=${stripeLive.replace('live', 'test')}\n`,
   })
   const result = await boot(f, model(f.repo, f.project))
   assert.equal(result.kind, 'ready', JSON.stringify(result))

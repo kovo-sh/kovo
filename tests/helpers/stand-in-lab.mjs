@@ -128,5 +128,5 @@ export async function standInLab(t, { edit = () => {}, report = null } = {}) {
     Object.assign(state, { verbs: [], joined: [] })
     return labRestore(clock, input)
   }
-  return { state, boot, restore, model }
+  return { state, boot, restore, model, repo, home: input.home }
 }

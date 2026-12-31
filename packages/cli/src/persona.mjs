@@ -3,7 +3,7 @@
 // Secrets come only from stdin (`--secret-stdin`) or a hidden TTY prompt (`--secret-prompt`): never argv, never echoed.
 import { randomUUID } from 'node:crypto'
 import { checkLabAddresses } from './lab-address.mjs'
-import { clerkTestAddress, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
+import { clerkTestAddress, liveClerkProblem, newClerkPassword, personaClerk, registerLabSignIn } from './lab-clerk.mjs'
 import { recordToldUser } from './lab-clerk-events.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
@@ -121,6 +121,8 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       return addLabAccounts(ctx, flags, conn, { project, detail, origins, reader, io }, emit)
     }
     const clerk = await labClerk(ctx, resolveHome(ctx, flags.dir), project)
+    const live = flags['create-in-clerk'] && lab !== null ? liveClerkProblem(lab.repo) : null
+    if (live !== null) throw new CliError(live, { hint: 'kovo lab boot --json' })
     if (flags['create-in-clerk'] && clerk.kind === 'none') {
       throw usage('--create-in-clerk needs a lab that runs Clerk in test mode (`kovo lab vendor clerk --use test`, then '
         + '`kovo lab boot --json`): run it in that lab\'s repo.', 'kovo lab boot --json')

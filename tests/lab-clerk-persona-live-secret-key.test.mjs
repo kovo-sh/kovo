@@ -2,13 +2,24 @@
 // (`packages/cli/src/lab-clerk.mjs`). A lab runs Clerk in test mode only, so that key must be a development `sk_test_`
 // key: a production `sk_live_` key hand-copied into `.kovo/.env` would point persona creation at a live Clerk
 // instance. Keys Kovo stores itself are checked (`readStoredApp` → `checkedKeys`); this pins the user-supplied path.
+// A lab with any live key does not start in the first place, at a boot or a restore: the last tests here.
 // Temp dirs only; no Clerk request is made.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { standInLab } from './helpers/stand-in-lab.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const { personaClerk } = await import(
@@ -68,4 +79,73 @@ test('a production sk_live_ key beside a development pk_test_ key is never hande
     clerk.kind !== 'clerk' || /^sk_test_/.test(clerk.secretKey),
     `personaClerk handed back ${clerk.secretKey?.slice(0, 8)}…`,
   )
+})
+
+const BODY = 'A1b2C3d4'.repeat(3)
+const LIVE = {
+  STRIPE_SECRET_KEY: ['sk', 'live', BODY].join('_'),
+  STRIPE_RESTRICTED_KEY: ['rk', 'live', BODY].join('_'),
+  STRIPE_PUBLISHABLE_KEY: ['pk', 'live', BODY].join('_'),
+  CLERK_PUBLISHABLE_KEY: ['pk', 'live', btoa('clerk.app-a.example$')].join('_'),
+}
+
+/** The start failed over this variable before any container changed, and nothing Kovo said or wrote holds a part of the key. */
+function assertRefused({ state, home }, result, says, value) {
+  assert.equal(result.kind, 'failed', JSON.stringify(result))
+  assert.equal(result.stage, 'validate')
+  assert.match(result.hint, says)
+  assert.match(result.hint, /A scan changes data.*Put the vendor's test key/)
+  assert.deepEqual(state.verbs, [])
+  // A first boot that is refused has not even made the home.
+  const names = existsSync(home) ? readdirSync(home, { recursive: true }) : []
+  const files = names.map(rel => join(home, rel))
+  const written = files.filter(file => statSync(file).isFile()).map(file => readFileSync(file))
+  const said = [JSON.stringify(result), ...written].join('\n')
+  for (const part of [value, value.split('_')[2], 'clerk.app-a.example', '_live_'])
+    assert.ok(!said.includes(part), 'a part of the key shows')
+}
+
+test('a live key in .kovo/.env stops a boot and a restore before any container starts; other values do not', async t => {
+  const lab = await standInLab(t)
+  const env = text => writeFileSync(join(lab.repo, '.kovo', '.env'), text)
+  const refuses = async start => {
+    for (const [name, value] of Object.entries(LIVE)) {
+      env(`# keys\nexport ${name}="${value}"\n`)
+      const result = await start()
+      assertRefused(lab, result, new RegExp(`^\\.kovo/\\.env:2 sets ${name} to a live key\\.`), value)
+      const isMaybeClerk = name !== 'STRIPE_PUBLISHABLE_KEY'
+      assert.equal(result.hint.includes('makes a Clerk development app by itself'), isMaybeClerk)
+    }
+  }
+  await refuses(lab.boot)
+
+  env(
+    [
+      `STRIPE_SECRET_KEY=sk_test_${BODY}`,
+      `CLERK_SECRET_KEY=${DEV_SK}`,
+      `CLERK_PUBLISHABLE_KEY=${DEV_PK}`,
+      `NODE_AUTH_TOKEN=ghp_${'Z9y8X7w6'.repeat(5)}`,
+      `NOTE="never put ${LIVE.STRIPE_SECRET_KEY} here"`,
+      `# OLD=${LIVE.STRIPE_SECRET_KEY}`,
+    ].join('\n'),
+  )
+  const booted = await lab.boot()
+  assert.equal(booted.kind, 'ready', JSON.stringify(booted))
+  const restored = await lab.restore()
+  assert.equal(restored.kind, 'ready', JSON.stringify(restored))
+
+  await refuses(lab.restore)
+})
+
+test('a live key that compose puts into a service from elsewhere stops a boot and a restore too', async t => {
+  const lab = await standInLab(t)
+  const { web } = lab.model.services
+  const value = LIVE.STRIPE_SECRET_KEY
+  const says = /^The lab file gives a live key to STRIPE_SECRET_KEY of service web:/
+  web.environment = { STRIPE_SECRET_KEY: value }
+  assertRefused(lab, await lab.boot(), says, value)
+  web.environment = { STRIPE_SECRET_KEY: `sk_test_${BODY}`, EMPTY: null }
+  assert.equal((await lab.boot()).kind, 'ready')
+  web.build = { context: lab.repo, args: { STRIPE_SECRET_KEY: value } }
+  assertRefused(lab, await lab.restore(), says, value)
 })

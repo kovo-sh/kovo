@@ -269,6 +269,7 @@ clone:
 Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env` on the services that need
 them (relative to `.kovo/`), or `${NAME}`. Never paste a secret value into any other file. Use test-mode keys only
 (for example `sk_test_...`), never live keys, and never point the lab at an account where a test could destroy data.
+A lab with a live Stripe or Clerk key (`sk_live_...`) does not start: Kovo names the variable, and the line in `.kovo/.env`.
 
 Variables like `${DATABASE_URL}` in the lab file come only from the repo's own `.env.example` and `.env` (in the
 repo root) and from `.kovo/.env`, in that order (later files win). Kovo never passes the host's environment to the

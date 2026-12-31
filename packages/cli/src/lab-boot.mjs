@@ -107,6 +107,9 @@ import {
   LAB_ENV_FILES,
   labModelSources,
   labPullText,
+  liveKeysText,
+  liveLabKeys,
+  liveModelKeysText,
   notCoveredReports,
   scrubLabSecrets,
   withoutOverriddenVendorKeys,
@@ -277,6 +280,9 @@ async function bootLab(ctx, input, secrets, egress) {
     // A path to no file is a slip, and says nothing about the lab that runs.
     return existsSync(resolve(repo, input.composeFile)) ? refuse(result) : result
   }
+  // Before Kovo writes anything, and what runs of the lab goes on: it started with other keys.
+  const liveKeys = liveKeysText(liveLabKeys(repo))
+  if (liveKeys !== null) return failed('validate', 'compose_file', [], liveKeys)
   const files = await writeLabFiles(ctx, input, secrets)
   if (files.kind === 'refused') return failed('validate', files.fixBy, [], files.hint, files.fixes)
   if (files.kind !== 'written') return files
@@ -338,6 +344,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return refuse(failed('validate', 'compose_file', policy.services, policy.hint))
+  const liveInModel = liveModelKeysText(model)
+  if (liveInModel !== null) return failed('validate', 'compose_file', [], liveInModel)
   const strict = checkServicesLab(signInServices, model, hostOf)
   if (strict.kind === 'refused') return refuse(failed('validate', 'compose_file', strict.services, strict.hint))
   const foreign = foreignAddresses(model, { repo: repoDir, naming, composeFile: shown, read: file })
