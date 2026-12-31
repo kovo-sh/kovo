@@ -32,6 +32,13 @@ function gatedAttestor() {
     assert.ok(read, `peer-map read ${n} has not begun`)
     return read
   }
+  /** `attested`, or why the peer was refused. */
+  const attest = async (ip: string): Promise<string> => {
+    const outcome = await attestor.attest(ip)
+    if (outcome.kind === 'rejected') return outcome.reason
+    assert.equal(outcome.containerId, `cid-${ip}`)
+    return outcome.kind
+  }
   return {
     clear: () => attestor.clear(),
     readsBegun: () => reads.length,
@@ -42,13 +49,9 @@ function gatedAttestor() {
         ),
       ),
     fail: (n: number) => gate(n).reject(new Error('docker daemon unavailable')),
-    /** `attested`, or why the peer was refused. */
-    attest: async (ip: string): Promise<string> => {
-      const outcome = await attestor.attest(ip)
-      if (outcome.kind === 'rejected') return outcome.reason
-      assert.equal(outcome.containerId, `cid-${ip}`)
-      return outcome.kind
-    },
+    attest,
+    /** The answer a peer gets without any read being released. */
+    answerNow: (ip: string) => Promise.race([attest(ip), macrotask('still waiting')]),
   }
 }
 
@@ -67,7 +70,7 @@ async function holdingWhileReading() {
 describe('peer attestor: a finished map and a running read', () => {
   it('the held map answers a peer it knows while a newer read runs', async () => {
     const { rig, late } = await holdingWhileReading()
-    assert.equal(await rig.attest(OWN), 'attested')
+    assert.equal(await rig.answerNow(OWN), 'attested')
     assert.equal(rig.readsBegun(), 2)
     rig.land(2, [OWN, LATE])
     assert.equal(await late, 'attested')
@@ -77,7 +80,7 @@ describe('peer attestor: a finished map and a running read', () => {
     const { rig, late } = await holdingWhileReading()
     rig.fail(2)
     assert.equal(await late, 'attestation_failed')
-    assert.equal(await rig.attest(OWN), 'attested')
+    assert.equal(await rig.answerNow(OWN), 'attested')
     assert.equal(rig.readsBegun(), 2)
   })
 
@@ -119,7 +122,7 @@ describe('peer attestor: a finished map and a running read', () => {
     assert.equal(rig.readsBegun(), 2)
     rig.land(2, [OWN, LATE])
     assert.deepEqual(await Promise.all([late, own]), ['attested', 'attested'])
-    assert.equal(await rig.attest(OWN), 'attested')
+    assert.equal(await rig.answerNow(OWN), 'attested')
     assert.equal(rig.readsBegun(), 2, 'the read that outlived the clear is held')
   })
 
