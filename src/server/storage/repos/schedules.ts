@@ -4,6 +4,7 @@
  */
 import type { DatabaseSync } from 'node:sqlite'
 import type { Finding } from '../../../domain.ts'
+import { isCurrentGoalRevisionFinding } from '../../../findings-view.ts'
 import { ACTIVELY_EXECUTING_RUN_STATUSES, isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { ensureProjectSchedulesSchema } from '../store-facade-migrations-schedules.ts'
 import { COUNTED_FINDING_FILTER } from './telemetry-settings.ts'
@@ -274,13 +275,22 @@ export interface ConfirmedFindingRow {
   readonly finding: Finding
 }
 
+/** The confirmed findings the run page and the reports count: none of an earlier goal revision of the run. */
 export function confirmedFindingRows(client: DatabaseSync, runId: string): ConfirmedFindingRow[] {
   return client
     .prepare(
-      `SELECT fingerprint_hash, finding FROM findings
+      `SELECT fingerprint_hash, finding, goal_revision,
+         (SELECT goal_revision FROM runs WHERE id = findings.run_id) AS run_goal_revision
+       FROM findings
        WHERE run_id = ? AND status = 'confirmed' AND ${COUNTED_FINDING_FILTER} ORDER BY id`,
     )
     .all(runId)
+    .filter(row =>
+      isCurrentGoalRevisionFinding(
+        { goalRevision: nullableNumber(row.goal_revision) },
+        nullableNumber(row.run_goal_revision),
+      ),
+    )
     .map(row => ({
       fingerprintHash: nullableText(row.fingerprint_hash),
       finding: JSON.parse(String(row.finding)) as Finding,

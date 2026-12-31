@@ -15,9 +15,11 @@ import {
   SLACK_HEADER_TEXT_MAX_CHARS,
   SLACK_SECTION_TEXT_MAX_CHARS,
 } from '../core/budgets/run-safety-budgets-slack.ts'
-import { redact } from '../redact.ts'
+import { RedactionUnavailableError } from '../core/result/stage-result.ts'
+import { isZdrModeEnabled, redact, redactExportText, type RedactionPolicy } from '../redact.ts'
 import {
   confirmedFindingRows,
+  latestLiveRunId,
   parseSlackWebhookUrl,
   previousCompletedRunId,
   projectName,
@@ -27,11 +29,18 @@ import {
   type WebhookUrlPolicy,
 } from '../storage/repos/schedules.ts'
 
+/** The policy the report exports of this run use. Throws `RedactionUnavailableError` when its secrets cannot be read. */
+export type LoadRedactionPolicy = (run: {
+  readonly id: string
+  readonly projectId: string
+}) => RedactionPolicy
+
 export interface AlertContext {
   readonly client: DatabaseSync
   /** Origin of the dashboard, for the link to the run. */
   readonly dashboardOrigin: string
   readonly webhookPolicy: WebhookUrlPolicy
+  readonly redactionPolicy: LoadRedactionPolicy
   /** Aborted on shutdown. */
   readonly signal: AbortSignal
 }
@@ -107,19 +116,26 @@ function fitText(raw: string, maxChars: number, render: (char: string) => string
   return out
 }
 
-/** Untrusted text inside mrkdwn: escaped, so a finding title can never mention a channel or forge a link. */
-const mrkdwn = (raw: string, maxChars: number): string =>
-  fitText(redact(raw), maxChars, escapeMrkdwn)
-const plain = (raw: string): string =>
-  fitText(redact(raw), SLACK_HEADER_TEXT_MAX_CHARS, char => char)
+/**
+ * Untrusted text inside mrkdwn: escaped, so a finding title can never mention a channel or forge a link. It is redacted
+ * before it is cut, so the cut never leaves half of a secret or an address that the policy no longer recognises.
+ */
+const mrkdwn = (raw: string, maxChars: number, policy: RedactionPolicy): string =>
+  fitText(redactExportText(raw, policy), maxChars, escapeMrkdwn)
+const plain = (raw: string, policy: RedactionPolicy): string =>
+  fitText(redactExportText(raw, policy), SLACK_HEADER_TEXT_MAX_CHARS, char => char)
 
-function topFindingsText(findings: readonly Finding[], runUrl: string): string {
+function topFindingsText(
+  findings: readonly Finding[],
+  runUrl: string,
+  policy: RedactionPolicy,
+): string {
   const shown = findings.slice(0, SLACK_ALERT_TOP_FINDINGS)
   const omitted = findings.length - shown.length
   // The heading, every finding and the "more" line share one section.
   const lineMaxChars = Math.floor(SLACK_SECTION_TEXT_MAX_CHARS / (SLACK_ALERT_TOP_FINDINGS + 2)) - 1
   const lines = shown.map(finding =>
-    mrkdwn(`• [${finding.severity}] ${finding.title} · ${finding.origin}`, lineMaxChars),
+    mrkdwn(`• [${finding.severity}] ${finding.title} · ${finding.origin}`, lineMaxChars, policy),
   )
   return [
     '*Top new findings*',
@@ -132,8 +148,9 @@ export function buildDeltaMessage(input: {
   readonly projectName: string
   readonly runUrl: string
   readonly delta: FindingDelta
+  readonly policy: RedactionPolicy
 }): SlackMessage {
-  const { delta, runUrl } = input
+  const { delta, runUrl, policy } = input
   const counts = [
     ['New confirmed', delta.newConfirmed.length],
     ['Still open', delta.stillOpen.length],
@@ -143,11 +160,15 @@ export function buildDeltaMessage(input: {
     text: mrkdwn(
       `Kovo scan of ${input.projectName}: ${counts.map(([label, n]) => `${n} ${label.toLowerCase()}`).join(', ')}`,
       SLACK_SECTION_TEXT_MAX_CHARS,
+      policy,
     ),
     blocks: [
       {
         type: 'header',
-        text: { type: 'plain_text', text: plain(`Kovo scan finished: ${input.projectName}`) },
+        text: {
+          type: 'plain_text',
+          text: plain(`Kovo scan finished: ${input.projectName}`, policy),
+        },
       },
       {
         type: 'section',
@@ -157,7 +178,7 @@ export function buildDeltaMessage(input: {
         ? [
             {
               type: 'section',
-              text: { type: 'mrkdwn', text: topFindingsText(delta.newConfirmed, runUrl) },
+              text: { type: 'mrkdwn', text: topFindingsText(delta.newConfirmed, runUrl, policy) },
             } as const,
           ]
         : []),
@@ -182,13 +203,13 @@ export function buildDeltaMessage(input: {
   }
 }
 
-function buildTestMessage(name: string, projectUrl: string): SlackMessage {
+function buildTestMessage(name: string, projectUrl: string, policy: RedactionPolicy): SlackMessage {
   return {
-    text: mrkdwn(`Kovo test alert for ${name}`, SLACK_SECTION_TEXT_MAX_CHARS),
+    text: mrkdwn(`Kovo test alert for ${name}`, SLACK_SECTION_TEXT_MAX_CHARS, policy),
     blocks: [
       {
         type: 'header',
-        text: { type: 'plain_text', text: plain(`Kovo test alert: ${name}`) },
+        text: { type: 'plain_text', text: plain(`Kovo test alert: ${name}`, policy) },
       },
       {
         type: 'section',
@@ -214,6 +235,11 @@ export type SlackPostOutcome =
   | { readonly kind: 'failed'; readonly error: string }
   /** Shutdown cut the POST: nothing is known, so nothing is recorded and the next start sends it. */
   | { readonly kind: 'aborted' }
+
+/** `withheld`: the text could not be cleaned, so nothing was posted. Recorded as failed; the run still owes its alert. */
+export type RunAlertOutcome =
+  | SlackPostOutcome
+  | { readonly kind: 'withheld'; readonly error: string }
 
 type AttemptOutcome =
   | Exclude<SlackPostOutcome, { kind: 'failed' }>
@@ -282,20 +308,33 @@ export async function postToSlack(
   return outcome.kind === 'failed' ? { kind: 'failed', error: outcome.error } : outcome
 }
 
+function recordFailure(ctx: AlertContext, projectId: string, error: string): void {
+  recordAlertDelivery(ctx.client, projectId, { kind: 'failed', error, at: Date.now() })
+  console.warn(`[kovo] Slack alert for project ${projectId} failed: ${error}`)
+}
+
+/** Builds the message under one policy and posts it. Without the policy there is no message. */
 async function deliver(
   ctx: AlertContext,
-  projectId: string,
-  webhookUrl: string,
-  message: SlackMessage,
-): Promise<SlackPostOutcome> {
-  const outcome = await postToSlack(webhookUrl, message, ctx)
+  { projectId, webhookUrl }: { readonly projectId: string; readonly webhookUrl: string },
+  loadPolicy: () => RedactionPolicy,
+  compose: (policy: RedactionPolicy) => SlackMessage,
+): Promise<RunAlertOutcome> {
+  let policy: RedactionPolicy
+  try {
+    policy = loadPolicy()
+  } catch (error) {
+    if (!(error instanceof RedactionUnavailableError)) throw error
+    recordFailure(ctx, projectId, error.message)
+    return { kind: 'withheld', error: error.message }
+  }
+  const outcome = await postToSlack(webhookUrl, compose(policy), ctx)
   switch (outcome.kind) {
     case 'ok':
       recordAlertDelivery(ctx.client, projectId, { kind: 'ok', at: Date.now() })
       return outcome
     case 'failed':
-      recordAlertDelivery(ctx.client, projectId, { ...outcome, at: Date.now() })
-      console.warn(`[kovo] Slack alert for project ${projectId} failed: ${outcome.error}`)
+      recordFailure(ctx, projectId, outcome.error)
       return outcome
     case 'aborted':
       return outcome
@@ -308,21 +347,31 @@ async function deliver(
 export async function sendRunDeltaAlert(
   ctx: AlertContext,
   input: { readonly projectId: string; readonly runId: string; readonly webhookUrl: string },
-): Promise<SlackPostOutcome> {
+): Promise<RunAlertOutcome> {
   const { client } = ctx
-  const previousRunId = previousCompletedRunId(client, input.runId)
-  const message = buildDeltaMessage({
-    projectName: projectName(client, input.projectId),
-    runUrl: new URL(`/runs/${input.runId}`, ctx.dashboardOrigin).href,
-    delta: computeFindingDelta(
-      confirmedFindingRows(client, input.runId),
-      previousRunId === null ? null : confirmedFindingRows(client, previousRunId),
-    ),
-  })
-  return deliver(ctx, input.projectId, input.webhookUrl, message)
+  const { projectId, runId } = input
+  const previousRunId = previousCompletedRunId(client, runId)
+  return deliver(
+    ctx,
+    input,
+    () => ctx.redactionPolicy({ id: runId, projectId }),
+    policy =>
+      buildDeltaMessage({
+        projectName: projectName(client, projectId),
+        runUrl: new URL(`/runs/${runId}`, ctx.dashboardOrigin).href,
+        delta: computeFindingDelta(
+          confirmedFindingRows(client, runId),
+          previousRunId === null ? null : confirmedFindingRows(client, previousRunId),
+        ),
+        policy,
+      }),
+  )
 }
 
-/** The "Send Test Alert" button: a fixed message to the saved webhook. */
+/**
+ * The "Send Test Alert" button: a fixed message to the saved webhook. It is cleaned with the secrets of the latest scan, so
+ * it also shows that the alert of that scan could be cleaned.
+ */
 export async function sendTestAlert(
   projectId: string,
   ctx: AlertContext,
@@ -331,5 +380,15 @@ export async function sendTestAlert(
   const { slackWebhookUrl } = readProjectSchedule(ctx.client, projectId)
   if (slackWebhookUrl === null) throw new Error('Save a Slack webhook URL first.')
   const projectUrl = new URL(`/projects/${projectId}`, ctx.dashboardOrigin).href
-  return deliver(ctx, projectId, slackWebhookUrl, buildTestMessage(name, projectUrl))
+  const runId = latestLiveRunId(ctx.client, projectId)
+  const outcome = await deliver(
+    ctx,
+    { projectId, webhookUrl: slackWebhookUrl },
+    () =>
+      runId === null
+        ? { zdr: isZdrModeEnabled(), secrets: [] }
+        : ctx.redactionPolicy({ id: runId, projectId }),
+    policy => buildTestMessage(name, projectUrl, policy),
+  )
+  return outcome.kind === 'withheld' ? { kind: 'failed', error: outcome.error } : outcome
 }
