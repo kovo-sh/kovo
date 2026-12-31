@@ -1,12 +1,14 @@
 /**
  * One run's surface as raw facts: which operations something named, which the wire answered, how the kernel settled the
  * proves on them, and where mounts were seen. Every spelling of an operation joins on its `ScopedOperationKey`; an answer
- * recorded before a spec names its id-shaped literal route keeps the folded key it was recorded under.
+ * recorded before a spec names its id-shaped literal route keeps the folded key it was recorded under, while one whose
+ * request sent an action declared only later moves to that action's operation.
  * Re-observing a fact changes nothing (a repeated prove verdict only counts its round), and a malformed observation is
  * refused and counted, never guessed. A resumed run reads its prior run's facts back (`restore`), none of them `live`.
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../run-status.ts'
+import type { SurfaceOperation } from '../url/lead-operation-key.ts'
 import type {
   ParamDeclarationSource,
   ParamName,
@@ -15,6 +17,7 @@ import type {
 import { toCanonicalOrigin, type CanonicalOrigin } from '../ports/floor-and-load.ts'
 import {
   concreteIdentityOf,
+  isQueryVariant,
   OperationTemplateIndex,
   sourceIdentityOf,
   templateIdentityOf,
@@ -25,7 +28,6 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
-  isServedAnswer,
   surfaceOutcomeOf,
   type DeclaredParamSlot,
   type MountObservation,
@@ -57,7 +59,6 @@ interface OperationEntry {
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
   readonly proofs: Map<string, SurfaceProof>
-  readonly undeclared2xxActions: Set<string>
   /** One slot per location and name. */
   readonly paramSlots: Map<string, DeclaredParamSlot>
   liveExemplar: string | null
@@ -146,6 +147,7 @@ const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): 
     a.redirectTarget?.effect ?? null,
     a.graphqlErrors?.kind ?? null,
     a.graphqlErrors?.erroredFields.toSorted() ?? null,
+    a.undeclaredAction ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -175,6 +177,7 @@ const proofSlot = (p: SurfaceProof): string =>
     p.oracle,
     p.persona,
     p.attestedOwners.toSorted(),
+    p.undeclaredAction ?? null,
     p.wireObservedServedIdParams,
     p.verdict.kind,
     surfaceOutcomeOf(p.verdict),
@@ -183,6 +186,23 @@ const proofSlot = (p: SurfaceProof): string =>
     p.nonceReflection ?? 'unattested',
     p.probedInput?.kind === 'params' ? p.probedInput.params.map(paramSlot).toSorted() : null,
   ])
+
+/** One more round (or `proof.attempts` of them) on the verdict's row. */
+function addProof(proofs: Map<string, SurfaceProof>, proof: SurfaceProof): void {
+  const slot = proofSlot(proof)
+  proofs.set(slot, { ...proof, attempts: (proofs.get(slot)?.attempts ?? 0) + proof.attempts })
+}
+
+/** `fact` naming the action `request` sent that `readAs` leaves out. */
+function withSentAction<F extends SurfaceAnswer | SurfaceProof>(
+  fact: F,
+  request: OperationSpelling,
+  readAs: SurfaceOperation,
+): F {
+  const { undeclaredAction: _, ...rest } = fact
+  const action = undeclaredActionOf(request, readAs)
+  return { ...rest, ...(action === null ? {} : { undeclaredAction: action }) } as F
+}
 
 /** Whether a spec names the operation: the repo's own, or one the target served. */
 const namedBySpec = ({ sources }: OperationEntry): boolean =>
@@ -195,7 +215,6 @@ const recordOf = (e: OperationEntry, params: OperationParams): SurfaceOperationR
   handlers: [...e.handlers],
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
-  undeclared2xxActions: [...e.undeclared2xxActions],
   paramSlots: [...e.paramSlots.values()],
   liveExemplar: e.liveExemplar,
   ...params,
@@ -341,12 +360,11 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
-    const action = isServedAnswer(sighting)
-      ? undeclaredActionOf(exchange, result.identity.operation)
-      : null
-    if (action !== null) entry.undeclared2xxActions.add(action)
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
-    const fresh = addAnswer(entry.answers, answer)
+    const fresh = addAnswer(
+      entry.answers,
+      withSentAction(answer, exchange, result.identity.operation),
+    )
     return { kind: 'recorded', key: result.identity.key, fresh }
   }
 
@@ -359,8 +377,7 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const { proofs } = this.entryOf(result.identity)
     const row: SurfaceProof = { phase: 'live', ...settled, attempts: 1 }
-    const slot = proofSlot(row)
-    proofs.set(slot, { ...row, attempts: (proofs.get(slot)?.attempts ?? 0) + 1 })
+    addProof(proofs, withSentAction(row, prove, result.identity.operation))
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -412,12 +429,7 @@ export class RunSurfaceLedger {
       for (const s of sources) this.addSource(entry, s)
       entry.spelledInSource ||= spelledInSource
       for (const a of answers) addAnswer(entry.answers, { ...a, phase: restoredPhaseOf(a.phase) })
-      for (const p of proofs) {
-        const proof: SurfaceProof = { ...p, phase: restoredPhaseOf(p.phase) }
-        const slot = proofSlot(proof)
-        const attempts = (entry.proofs.get(slot)?.attempts ?? 0) + p.attempts
-        entry.proofs.set(slot, { ...proof, attempts })
-      }
+      for (const p of proofs) addProof(entry.proofs, { ...p, phase: restoredPhaseOf(p.phase) })
     }
     for (const m of prior.mounts) this.mounts.set(JSON.stringify([m.kind, m.origin, m.path]), m)
   }
@@ -509,7 +521,6 @@ export class RunSurfaceLedger {
       handlers: new Set(),
       answers: new Map(),
       proofs: new Map(),
-      undeclared2xxActions: new Set(),
       paramSlots: new Map(),
       liveExemplar: null,
     }
@@ -517,7 +528,43 @@ export class RunSurfaceLedger {
     const templates = this.templates.get(identity.origin) ?? new OperationTemplateIndex()
     templates.add(identity.operation)
     this.templates.set(identity.origin, templates)
+    if (isQueryVariant(identity.operation)) this.moveDeclaredActions(identity)
     return entry
+  }
+
+  /**
+   * `declared` names a query variant for the first time: every fact whose request sent it before moves to the operation
+   * that request names now, so an action never has one row under the bare path and another of its own.
+   */
+  private moveDeclaredActions({ origin, operation }: OperationIdentity): void {
+    for (const from of [...this.operations.values()]) {
+      const { method, template } = from.identity.operation
+      if (from.identity.origin !== origin || method !== operation.method) continue
+      const moved = new Map<ScopedOperationKey, OperationIdentity>()
+      const move = <F extends SurfaceAnswer | SurfaceProof>(
+        facts: Map<string, F>,
+        add: (to: OperationEntry, fact: F) => void,
+      ): void => {
+        for (const [slot, fact] of [...facts]) {
+          if (fact.undeclaredAction === undefined) continue
+          const sent = { origin, method, path: `${template}?${fact.undeclaredAction}` }
+          const now = this.identityOf(sent)
+          if (now.kind === 'rejected' || now.identity.key === from.identity.key) continue
+          // `entryOf` may itself move what is left here, when the action is served under a mount.
+          if (!facts.delete(slot)) continue
+          add(this.entryOf(now.identity), withSentAction(fact, sent, now.identity.operation))
+          moved.set(now.identity.key, now.identity)
+        }
+      }
+      move(from.answers, (to, a) => addAnswer(to.answers, a))
+      move(from.proofs, (to, p) => addProof(to.proofs, p))
+      // Which action sent which name is not kept: each may still owe a verdict there, and none counts as explored.
+      const { sentParams, unreadRequests } = this.paramsAt(from.identity.key)
+      for (const key of moved.keys())
+        this.recordSentParams(key, { names: sentParams, unread: unreadRequests > 0 }, false)
+      if (moved.size > 0 && from.answers.size + from.proofs.size + from.sources.size === 0)
+        this.operations.delete(from.identity.key)
+    }
   }
 
   private reject(reason: SurfaceRejection): {

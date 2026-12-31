@@ -193,7 +193,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'the host at boot, after every round and kovo-board route, and at finish_scan (rewritten whole; raw facts, never a gate). One ' +
       'operations row per operation and origin, parameters and ids as :id; a ?command= / ?action= of a write, or the query ' +
       'pairs of a script (/page.php?view=a/b.php), have their own row once source or a spec declares it, and so has a branch parameter (?source_id) once kovo-board route ' +
-      'names it. A source route stays as the source spells ' +
+      'names it; until then authEvidence and proofs name the action a write sent as undeclaredAction, and open_operations has ' +
+      'a row per action once the app acted on two or more (the bare path counts as one). A source route stays as the source spells ' +
       'it: when the app serves it under a base path, mounts names the path seen and the sent row shows the mounted one ' +
       '(open_operations and unsent_mutating_ops list the mounted one once the app answered on that path under a ' +
       'base path its served spec or its own redirect named, or under which two routes of the ' +
@@ -204,10 +205,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialIssued?, requestAuth?, ' +
-      'graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
+      'graphqlErrors?: {kind, erroredFields}, undeclaredAction?, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId, " +
       "baselineEpoch: {kind: 'attested', id} | {kind: 'unread'}}}], " +
-      'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
+      'proofs: [{phase, oracle, persona, attestedOwners, undeclaredAction?, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +

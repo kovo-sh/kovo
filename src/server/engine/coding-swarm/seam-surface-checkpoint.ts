@@ -9,7 +9,11 @@
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { sourceIdentityOf, type OperationIdentity } from '../../core/coverage/operation-identity.ts'
+import {
+  sourceIdentityOf,
+  undeclaredActionOf,
+  type OperationIdentity,
+} from '../../core/coverage/operation-identity.ts'
 import {
   surfaceOutcomeOf,
   type ObservedMountFact,
@@ -39,6 +43,8 @@ const phase = z.enum(['live', 'resumed', 'prior_run'])
 const wireObservedServedIdParams = z.array(text).readonly().default([])
 /** A row saved before it named the object's owners attests none. */
 const attestedOwners = z.array(text).readonly().default([])
+/** A row saved before it named the undeclared action its request sent holds none. */
+const undeclaredAction = text.optional()
 const relation = z.enum(['same_origin', 'cross_origin'])
 const redirectReading = z.strictObject({
   relation,
@@ -71,6 +77,7 @@ const legacyAnswerFields = {
     .optional(),
   workerId: z.string(),
   roundId: z.string(),
+  undeclaredAction,
   wireObservedServedIdParams,
   attestedOwners,
 }
@@ -115,6 +122,7 @@ const proofFields = {
   persona: z.string(),
   reasonCode: z.string().nullable(),
   attempts: z.number().int().positive(),
+  undeclaredAction,
   wireObservedServedIdParams,
 }
 const verdictSchema = z.discriminatedUnion('kind', [
@@ -329,6 +337,16 @@ function identityOf(origin: string, op: string): OperationIdentity | null {
   return identity.origin === origin && identity.operation.key === op ? identity : null
 }
 
+/** Whether a request to `identity` that sent `action` leaves exactly it out of the key. */
+const isActionCanonical = (
+  { origin, operation }: OperationIdentity,
+  action: string | undefined,
+): boolean => {
+  if (action === undefined) return true
+  const { method, template } = operation
+  return undeclaredActionOf({ origin, method, path: `${template}?${action}` }, operation) === action
+}
+
 const canonicalOriginOf = (raw: string): CanonicalOrigin | null => {
   const origin = toCanonicalOrigin(raw)
   return origin === raw ? origin : null
@@ -347,10 +365,10 @@ export function parseSurfaceCheckpoint(
   for (const { origin, op, ...facts } of parsed.data.operations) {
     const identity = identityOf(origin, op)
     if (identity === null) return { kind: 'invalid', reason: 'operation_not_canonical' }
-    operations.push({
-      ...{ identity, ...facts },
-      ...{ undeclared2xxActions: [], paramSlots: [], liveExemplar: null },
-    })
+    const named = [...facts.answers, ...facts.proofs]
+    if (!named.every(f => isActionCanonical(identity, f.undeclaredAction)))
+      return { kind: 'invalid', reason: 'action_not_canonical' }
+    operations.push({ ...{ identity, ...facts }, ...{ paramSlots: [], liveExemplar: null } })
   }
   if (new Set(operations.map(o => o.identity.key)).size !== operations.length)
     return { kind: 'invalid', reason: 'operation_repeated' }

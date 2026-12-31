@@ -27,9 +27,10 @@ export function servedLeadRowsOf(
 ): ServedLeadRow[] {
   const anchored = open.filter(r => r.lead.route !== null && isAnchored(r.lead.seq))
   if (anchored.length === 0) return []
-  const served = operations().filter(({ answers, identity }) =>
-    answers.some(a => a.phase === 'live' && hasActed(a, identity.operation)),
-  )
+  const served = operations().flatMap(({ answers, identity }) => {
+    const acted = answers.filter(a => a.phase === 'live' && hasActed(a, identity.operation))
+    return acted.length === 0 ? [] : [{ identity, sent: acted.map(a => a.undeclaredAction) }]
+  })
   return anchored.flatMap(({ lead: { seq, origin, route } }) => {
     if (route === null) return []
     const { method, path } = splitLeadOperationKey(route)
@@ -37,11 +38,11 @@ export function servedLeadRowsOf(
     const onPath = parseCanonicalOperationKey(route)
     if (named === null || onPath === null) return []
     // A ledger row leaves undeclared pairs out: a lead's page filter still names the bare script's row, and a lead's REST
-    // action the row whose `2xx` requests sent that action before anything declared it.
+    // action the row whose acted requests sent that action before anything declared it.
     const hit = served.find(
-      ({ identity, undeclared2xxActions }) =>
+      ({ identity, sent }) =>
         (namesDispatch(named, identity.operation.dispatch) ||
-          undeclared2xxActions.some(sent => takesSentDispatch(named, sent))) &&
+          sent.some(action => action !== undefined && takesSentDispatch(named, action))) &&
         operationMatchesLeadRoute(
           { origin, route: onPath },
           { origin: identity.origin, operationKey: identity.operation.key },
