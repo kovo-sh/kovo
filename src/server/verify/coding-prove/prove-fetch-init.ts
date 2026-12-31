@@ -16,7 +16,7 @@
  * over its own snapshot.
  */
 import { isRealmBodyStream } from './prove-realm-fetch-web.ts'
-import { isPrimitive, type ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
+import { isPrimitive, ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 
 const REDIRECT_MODES = { manual: true, error: true, follow: true } as const
 /** Fetch `RequestRedirect`. */
@@ -80,6 +80,25 @@ const BENIGN_INIT_FIELDS: Readonly<
   },
 }
 
+/** Options the wire codec reads after normalization. */
+const KOVO_HTTP_OPTIONS = {
+  url: true,
+  method: true,
+  headers: true,
+  query: true,
+  cookies: true,
+  body: true,
+  json: true,
+  form: true,
+  bodyBase64: true,
+  multipart: true,
+  skipOrigin: true,
+  csrf: true,
+  raw429: true,
+  redirect: true,
+}
+export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
+
 /** A request init in the one spelling the wire codec reads (`redirect` validated; pairs joined into a record). */
 export type NormalizedFetchInit = Record<string, unknown> & {
   readonly redirect: FetchRedirectMode
@@ -117,8 +136,10 @@ export function normalizeFetchInit(
     delete rest[key]
   }
   if (Object.hasOwn(rest, 'role'))
-    throw misuse(
-      "no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
+    throw new ProveSandboxApiMisuseError(
+      "user.fetch: no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
+      'user.fetch(url, init)',
+      'misuse_legacy_role_option',
     )
   if (isRealmBodyStream(rest['body']))
     throw new TypeError(
@@ -127,11 +148,19 @@ export function normalizeFetchInit(
     )
   if (!isRedirectMode(redirect))
     throw misuse(`redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`)
-  return {
+  const normalized = {
     ...rest,
     ...(headers === undefined ? {} : { headers: headersInitOf(headers, misuse) }),
     redirect,
   }
+  const unknownKeys = Object.keys(normalized).filter(key => !KOVO_HTTP_OPTION_KEYS.has(key))
+  if (unknownKeys.length > 0)
+    throw new ProveSandboxApiMisuseError(
+      `user.fetch: unknown option key(s): ${unknownKeys.join(', ')}`,
+      'user.fetch(url, init) with the unsupported keys removed from init',
+      'misuse_unknown_fetch_option',
+    )
+  return normalized
 }
 
 /** Fetch redirect statuses (a `redirect: 'error'` fetch rejects on one). */

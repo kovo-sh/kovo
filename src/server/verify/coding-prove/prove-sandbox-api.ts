@@ -37,6 +37,7 @@ import {
 } from '../../protocol/request-body-encoder.ts'
 
 export * from './prove-handle-subst.ts'
+export { KOVO_HTTP_OPTION_KEYS } from './prove-fetch-init.ts'
 export { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 export {
   buildProveSandboxGlobals,
@@ -81,25 +82,6 @@ interface NormalizedProveHttpCall {
 interface NormalizedUserFetchCall extends NormalizedProveHttpCall {
   readonly csrf: RuntimeCsrfMode | CsrfBinding | undefined
 }
-
-/** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
-const KOVO_HTTP_OPTIONS = {
-  url: true,
-  method: true,
-  headers: true,
-  query: true,
-  cookies: true,
-  body: true,
-  json: true,
-  form: true,
-  bodyBase64: true,
-  multipart: true,
-  skipOrigin: true,
-  csrf: true,
-  raw429: true,
-  redirect: true,
-}
-export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
@@ -246,8 +228,6 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
     throw misuse('persona must be a non-empty string')
   }
   const raw = normalizeFetchInit(shaped, misuse)
-  const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
-  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']
   if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0)
     throw misuse('url must be a non-empty string')
@@ -270,9 +250,10 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
   }
   const headerFields = new Map<string, string>()
   for (const [k, v] of realmHeaders ?? Object.entries(rawHeaders ?? {})) {
+    if (v === undefined) continue
     // Only a host primitive is ever coerced; a record (a structured mint, a nested object, a function stand-in) never
     // is (its `toString` / `valueOf` would run here): name the field to send instead.
-    if (v === null || v === undefined || isPrimitive(v)) headerFields.set(k, String(v))
+    if (v === null || isPrimitive(v)) headerFields.set(k, String(v))
     else throw misuse(`"headers.${k}" must be a string, number, or boolean`)
   }
   const headers = Object.fromEntries(headerFields)
