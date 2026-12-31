@@ -612,6 +612,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     const tab = await openSignIn(page, sheet)
     await tab.getByRole('link', { name: 'Authorize' }).click()
     await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
+    await tab.close()
     // The key is saved by now, and the page cannot read the list of providers.
     await sheet
       .getByRole('alert')
