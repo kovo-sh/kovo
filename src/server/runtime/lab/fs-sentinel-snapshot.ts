@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { RUN_FS_BUDGETS } from '../../core/budgets/run-safety-budgets-run-fs.ts'
 import type { NonceCarriage } from '../../kernel/oracles/file-boundary.ts'
+import { pinnedDirPath } from '../pinned-dir-path.ts'
 import type { LabFsSentinelDirEntry } from './lab-runner-types.ts'
 
 /** The lab sentinel read secret and write nonce encode 256 bits as lowercase hex. */
@@ -154,11 +155,11 @@ function openPinnedSubdir(path: Buffer): number {
 }
 
 /**
- * Enumerate one pinned directory descriptor. Linux procfs keeps enumeration and child opens anchored to the same
- * descriptor even if a path component is renamed; only names and digests escape.
+ * Enumerate one pinned directory descriptor. Its `pinnedDirPath` keeps enumeration and child opens anchored to the
+ * same folder even if a path component is renamed; only names and digests escape.
  */
 function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkState): WalkHalt {
-  const pinnedPath = `/proc/self/fd/${fd}`
+  const pinnedPath = pinnedDirPath(fd)
   // Node accepts buffer encoding here, although its Dirent typings declare string names.
   const dir = opendirSync(pinnedPath, { encoding: 'buffer' as BufferEncoding })
   try {

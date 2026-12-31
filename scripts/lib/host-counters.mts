@@ -1,16 +1,19 @@
 /**
  * The macOS side of every host counter a pool test shard reads (processes, CPU, memory, load, folders in use). Linux
- * reads `/proc` where it always did; a reader asks `hostSystem()` once and takes one of the two. An unknown system, a
- * command that fails and a value that does not parse are errors that name themselves, never a zero or a guess.
+ * reads `/proc` where it always did (only `reapedChildCpuMs` holds both sides); a reader asks `hostSystem()` once and
+ * takes one of the two. An unknown system, a command that fails and a value that does not parse are errors that name
+ * themselves, never a zero or a guess.
  *
  * Three forms, because the readers run in three places:
- *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `readMacCommands`): the test runner and the merge queue's scripts;
+ *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `readMacCommands`, `reapedChildCpuMs`): the test runner and the merge
+ *     queue's scripts;
  *   - POSIX sh (`MAC_PROBE_READ_SH`, `MAC_PROBE_PS_SH`): the ssh probe, on a Mac with no checkout needed;
  *   - CommonJS text (`MAC_PROCS_JS`): the clean-up scripts that ship to the node as `node -e`.
  * The system folders are appended to PATH: `sysctl` and `lsof` live in /usr/sbin, which an ssh command may lack.
  */
 import { execFileSync } from 'node:child_process'
 import { cpus } from 'node:os'
+import type { Metrology } from './gate-unit-metrology.mts'
 
 export type HostSystem = 'linux' | 'darwin'
 
@@ -40,6 +43,52 @@ export function macCpuTimes(cores: ReturnType<typeof cpus> = cpus()): {
     throw new Error(`os.cpus() holds no CPU times (${cores.length} cores)`)
   const ticks = (ms: number) => (ms * TICKS_PER_SEC) / 1000
   return { busy: ticks(busy), total: ticks(total) }
+}
+
+/**
+ * `proc_pid_rusage(pid, RUSAGE_INFO_V4)` as the raw system call behind it (`proc_info`, call 9), which needs no compiled
+ * helper: perl is on every Mac, and `ps` cannot show the time of ended children. After the 16-byte uuid the answer is a
+ * row of 64-bit numbers: 0 = own user time, 10 and 11 = user and system time of the reaped children.
+ */
+const MAC_REAPED_CPU_PERL = [
+  'my $b = "\\0" x 512;',
+  'syscall(336, 9, $ARGV[0] + 0, 4, 0, $b, 0) == 0 or die "proc_pid_rusage: $!\\n";',
+  'my @q = unpack("x16 Q12", $b);',
+  'print "$q[0] $q[10] $q[11]\\n";',
+].join(' ')
+
+/** The whole numbers `text` consists of, exactly `count` of them; anything else throws. */
+function wholeNumbers(what: string, text: string, count: number): number[] {
+  const words = text.trim().split(/\s+/)
+  if (words.length !== count || !words.every(w => /^\d+$/.test(w)))
+    throw new Error(`unreadable ${what}: ${JSON.stringify(text)}`)
+  return words.map(Number)
+}
+
+/**
+ * User + system CPU, in ms, of every child this process has reaped so far, each with the children it reaped itself.
+ * `io` is the caller's `metrology()`, so the meter's own reads are no input of the test it runs in. On macOS the two
+ * commands of a reading are children too: a difference of two readings holds the few ms of one such pair.
+ */
+export function reapedChildCpuMs(io: Metrology, platform: string = process.platform): number {
+  if (hostSystem(platform) === 'linux') {
+    const stat = io.readFileSync('/proc/self/stat', 'utf8')
+    // The name (field 2) may hold spaces and parens: count from its last `)`. 16 and 17 are cutime and cstime.
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+    const times = fields.slice(16 - 3, 18 - 3).join(' ')
+    const [user, system] = wholeNumbers('child CPU times in /proc/self/stat', times, 2)
+    return ((user! + system!) * 1000) / TICKS_PER_SEC
+  }
+  const read = (bin: string, args: string[]) =>
+    io.execFileSync(bin, args, { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
+  // 24 MHz on Apple silicon, 1 GHz on Intel.
+  const [hz] = wholeNumbers('hw.tbfrequency', read('/usr/sbin/sysctl', ['-n', 'hw.tbfrequency']), 1)
+  const rusage = read('/usr/bin/perl', ['-e', MAC_REAPED_CPU_PERL, String(process.pid)])
+  const [own, user, system] = wholeNumbers('proc_pid_rusage answer', rusage, 3)
+  // A running process has used CPU itself: a zero there is a buffer nobody filled.
+  if (hz === 0 || own === 0)
+    throw new Error(`empty CPU answer: hw.tbfrequency ${hz}, proc_pid_rusage ${rusage.trim()}`)
+  return ((user! + system!) * 1000) / hz!
 }
 
 export interface MacProcess {
