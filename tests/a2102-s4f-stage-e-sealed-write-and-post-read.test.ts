@@ -74,7 +74,7 @@ function capsuleOf(
   const s = exportSnapshotOf(
     // The host knows the seed's owner only as a recorded principal.
     [fact('owner-home', 0, 'ada', 'GET', { path: '/api/me' }), ...facts].sort(
-      (a, b) => a.seq - b.seq,
+      (a, b) => (a.seq ?? 0) - (b.seq ?? 0),
     ),
     'p',
   )
