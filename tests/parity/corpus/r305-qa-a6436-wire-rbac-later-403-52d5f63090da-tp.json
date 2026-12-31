@@ -1,8 +1,8 @@
 {
   "id": "r305-qa-a6436-wire-rbac-later-403-52d5f63090da-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-intra-tenant-rbac-c10-role-change-noisy-clean-up",
-  "description": "Noisy confirming twin: a member raises its own role to owner and the owner-gated audit log opens to it. The round ends in an ordinary clean-up: a served read with a charset media type, an RFC 3339 timestamp and a bare percent sign, a clean-up attempt answered 409, its retry answered 204, and the member then refused the audit log again. The refusal follows a served role assignment, so it does not contradict the unlock.",
+  "description": "Noisy confirming twin: a member raises its own role to owner and the owner-gated audit log opens to it. The round ends in an ordinary clean-up: a served read with a charset media type, an RFC 3339 timestamp and a bare percent sign, a clean-up attempt answered 409, its retry answered 204, and the member then refused the audit log again. Tier 1 settles it `effect_policy_open`: the role-defining mutation claim is retired, and nothing refused the member this write, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/authz/wire-rbac-core.ts"
@@ -33,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

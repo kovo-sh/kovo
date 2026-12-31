@@ -3,7 +3,8 @@
  *
  * The app refuses a guest write without that token `403`, before it looks at the caller. The warm-up walks past a
  * generic `<meta>` (it may be a map key) but must keep it when no page offers a better carrier: a control sent without
- * it meets the token `403`, which reads as a sign-in denial and would confirm a write that is open to everyone.
+ * it meets the token `403`, which reads as a sign-in denial and hides that the write is open to everyone. No kernel rule
+ * judges a role write, so neither app confirms: the statuses the guest control met tell the two apart.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -102,17 +103,19 @@ describe('guest CSRF warm-up on an app whose only carrier is a generic <meta>', 
         serve: () => serveApp({ writers: 'everyone', rootDrops }, guestStatuses),
       })
       assert.equal(out.confirmed, false, why)
+      assert.equal(out.reasonCode, 'effect_policy_open', why)
       assert.deepEqual(guestStatuses, [200], 'the control presented the page token')
     })
 
-    test(`TP twin: a member raising their own role confirms${label}`, async () => {
+    test(`a member raising their own role stays an open policy${label}`, async () => {
       const guestStatuses: number[] = []
       const { out, why } = await proveOnForks({
         ...{ oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE, guard: 'none' },
         script: ROLE_SCRIPT,
         serve: () => serveApp({ writers: 'any_member', rootDrops }, guestStatuses),
       })
-      assert.equal(out.confirmed, true, why)
+      assert.equal(out.confirmed, false, why)
+      assert.equal(out.reasonCode, 'effect_policy_open', why)
       assert.deepEqual(guestStatuses, [401], 'the control reached the session check')
     })
   }

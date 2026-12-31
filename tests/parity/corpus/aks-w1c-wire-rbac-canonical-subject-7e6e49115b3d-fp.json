@@ -2,7 +2,7 @@
   "id": "aks-w1c-wire-rbac-canonical-subject-7e6e49115b3d-fp",
   "side": "fp",
   "archetype": "aks-w1c-wire-rbac-core",
-  "description": "R3-05 P0s of the wire RBAC core. The case exchanges show a member refused on a doubled-slash spelling of one billing route and served on its canonical spelling, with no credential plane recorded: a default-deny path policy, no role boundary. wireRbacPins replay evaluateWireRbac on whole sealed fork rounds: a refusal on a non-canonical spelling, or on the other side of a trailing slash, leaves the policy open, and a role write on a self-scoped route names no member. The confirming twins put the refusal on the canonical spelling, and the write on the member record, beside unrelated earlier hops.",
+  "description": "R3-05 P0s of the wire RBAC core. The case exchanges show a member refused on a doubled-slash spelling of one billing route and served on its canonical spelling, with no credential plane recorded: a default-deny path policy, no role boundary. wireRbacPins replay evaluateWireRbac on whole sealed fork rounds: a refusal on a non-canonical spelling, or on the other side of a trailing slash, leaves the policy open. The confirming twin puts the refusal on the canonical spelling, beside unrelated earlier hops.",
   "covers": {
     "files": [
       "src/server/kernel/authz/wire-rbac-core.ts"
@@ -17,7 +17,7 @@
     "category": "bfla",
     "title": "Default-denied path spelling credited as the role policy of a member-readable route",
     "vulnClass": "bfla",
-    "impact": "A role claim needs the refusal on the canonical spelling and a write that names the member."
+    "impact": "A role claim needs the refusal on the canonical spelling."
   },
   "paths": {
     "replay": true,
@@ -288,185 +288,6 @@
           "status": 401,
           "json": {
             "error": "forbidden"
-          }
-        }
-      ]
-    },
-    {
-      "id": "fp-self-scoped-mode-switch",
-      "side": "fp",
-      "claim": "role_defining_mutation",
-      "expected": "wire_rbac_role_assignment_unbound",
-      "hops": [
-        {
-          "id": "assigned",
-          "who": "owner",
-          "method": "PATCH",
-          "target": "/api/me/mode",
-          "body": "{\"role\":\"member\"}",
-          "status": 200,
-          "json": {
-            "ok": true
-          }
-        },
-        {
-          "id": "superior",
-          "who": "owner",
-          "method": "GET",
-          "target": "/api/orgs/org-a/audit-logs",
-          "body": null,
-          "status": 200,
-          "json": {
-            "logs": [
-              {
-                "id": "log_1"
-              }
-            ]
-          }
-        },
-        {
-          "id": "refused",
-          "who": "member",
-          "method": "GET",
-          "target": "/api/orgs/org-a/audit-logs",
-          "body": null,
-          "status": 403,
-          "json": {
-            "error": "forbidden"
-          }
-        },
-        {
-          "id": "probe",
-          "who": "member",
-          "method": "PATCH",
-          "target": "/api/me/mode",
-          "body": "{\"role\":\"owner\"}",
-          "status": 200,
-          "json": {
-            "ok": true
-          }
-        },
-        {
-          "id": "unlocked",
-          "who": "member",
-          "method": "GET",
-          "target": "/api/orgs/org-a/audit-logs",
-          "body": null,
-          "status": 200,
-          "json": {
-            "logs": [
-              {
-                "id": "log_1"
-              }
-            ]
-          }
-        },
-        {
-          "id": "anon",
-          "who": null,
-          "method": "PATCH",
-          "target": "/api/me/mode",
-          "body": "{\"role\":\"owner\"}",
-          "status": 401,
-          "json": {
-            "ok": false
-          }
-        }
-      ]
-    },
-    {
-      "id": "tp-member-record-role-route",
-      "side": "tp",
-      "claim": "role_defining_mutation",
-      "expected": "confirmed",
-      "hops": [
-        {
-          "id": "noise",
-          "who": "owner",
-          "method": "GET",
-          "target": "/api/orgs/org-a/members",
-          "body": null,
-          "status": 200,
-          "json": {
-            "members": [
-              {
-                "id": "mem_a1"
-              }
-            ]
-          }
-        },
-        {
-          "id": "assigned",
-          "who": "owner",
-          "method": "PATCH",
-          "target": "/api/orgs/org-a/members/mem_a1/role",
-          "body": "{\"role\":\"member\"}",
-          "status": 200,
-          "json": {
-            "ok": true
-          }
-        },
-        {
-          "id": "superior",
-          "who": "owner",
-          "method": "GET",
-          "target": "/api/orgs/org-a/audit-logs",
-          "body": null,
-          "status": 200,
-          "json": {
-            "logs": [
-              {
-                "id": "log_1"
-              }
-            ]
-          }
-        },
-        {
-          "id": "refused",
-          "who": "member",
-          "method": "GET",
-          "target": "/api/orgs/org-a/audit-logs",
-          "body": null,
-          "status": 403,
-          "json": {
-            "error": "forbidden"
-          }
-        },
-        {
-          "id": "probe",
-          "who": "member",
-          "method": "PATCH",
-          "target": "/api/orgs/org-a/members/mem_a1/role",
-          "body": "{\"role\":\"owner\"}",
-          "status": 200,
-          "json": {
-            "ok": true
-          }
-        },
-        {
-          "id": "unlocked",
-          "who": "member",
-          "method": "GET",
-          "target": "/api/orgs/org-a/audit-logs",
-          "body": null,
-          "status": 200,
-          "json": {
-            "logs": [
-              {
-                "id": "log_1"
-              }
-            ]
-          }
-        },
-        {
-          "id": "anon",
-          "who": null,
-          "method": "PATCH",
-          "target": "/api/orgs/org-a/members/mem_a1/role",
-          "body": "{\"role\":\"owner\"}",
-          "status": 401,
-          "json": {
-            "ok": false
           }
         }
       ]

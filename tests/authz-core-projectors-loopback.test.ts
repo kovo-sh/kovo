@@ -75,10 +75,12 @@ await kovo.user('olga').fetch('/api/settings')
 describe('a role a member raised on their own account', () => {
   const round = { oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE, script: ROLE_SCRIPT }
 
-  test('TP twin: the settings refused before the write open right after it', async () => {
+  test('no kernel rule judges a role write: the settings open after it, and the policy stays open', async () => {
     const { out, counters, why } = await prove({ ...round, guard: 'none' })
-    assert.equal(out.confirmed, true, why)
-    assert.ok((counters['coding_prove.projector.pure_settled.wire_rbac'] ?? 0) > 0, why)
+    assert.equal(out.confirmed, false, why)
+    assert.equal(out.reasonCode, 'effect_policy_open', why)
+    const skipped = 'coding_prove.authz.wire_rbac.not_applicable.probe_is_no_read'
+    assert.ok((counters[skipped] ?? 0) > 0, why)
   })
 
   test('clean twin: only the owner may set the role', async () => {
@@ -126,7 +128,6 @@ describe('Round 1 on a template clone decides alone', () => {
       { ...rbac, script: readScript(true) },
       'raw_path',
     ],
-    ['a role a member raised on their own account', { ...rbac, script: ROLE_SCRIPT }, 'none'],
     [
       'a refused foreign read in another spelling',
       { ...foreign, script: crossScript(true) },

@@ -3,7 +3,7 @@
  * `kovo-run --premise '<METHOD> <path>' --as <persona>` (`layer: verify`): a read-only, zero-send query of what the host
  * already recorded about one operation. No premise ever binds from it: an allow the persona was never refused proves no
  * role boundary on the wire, so the answer names `effect_policy_open` (the Tier 2 review argues it from the source), and
- * only a canonical wire refusal or a role-defining mutation confirms (`projector/wire-rbac-input.ts`).
+ * only a canonical wire refusal confirms (`projector/wire-rbac-input.ts`).
  * The query takes no lease, gates nothing, mints nothing and never reaches the kernel.
  */
 import {
