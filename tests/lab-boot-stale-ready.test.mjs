@@ -65,7 +65,14 @@ async function labWorld(t, { setupDone, otherRepo = false }) {
       result,
     })
   const boot = (...flags) => h.cli(['lab', 'boot', '--json', '--repo', repo, ...flags])
-  return { world, home: h.home, repo, leaveUnread, boot, job: () => readJob(h.home, labJobName(repo)) }
+  return {
+    world,
+    home: h.home,
+    repo,
+    leaveUnread,
+    boot,
+    job: () => readJob(h.home, labJobName(repo)),
+  }
 }
 
 for (const [what, where] of [

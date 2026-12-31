@@ -178,7 +178,18 @@ function appLab(t) {
     assert.notEqual(end, null)
     return end
   }
-  return { ...h, lab, leave, write, run, boot, restore, project, rpcAnswers: answers, setupDeps: setup }
+  return {
+    ...h,
+    lab,
+    leave,
+    write,
+    run,
+    boot,
+    restore,
+    project,
+    rpcAnswers: answers,
+    setupDeps: setup,
+  }
 }
 
 const ENTRY = ['--service', 'web', '--port', '3000']
@@ -641,11 +652,14 @@ test('a boot under way that has the entry already does not say that it was not t
   assert.doesNotMatch((await run(...ENTRY)).data.message, /did not take/)
 })
 
-const OLDER = /files changed after this start had read them, so the lab runs the app as it was before\./
+const OLDER =
+  /files changed after this start had read them, so the lab runs the app as it was before\./
 
 test('a boot that ended while nobody waited answers the next call, unless the app changed since', async t => {
   const { run, boot, leave, write, lab } = appLab(t)
-  await (await leave())()
+  await (
+    await leave()
+  )()
   const kept = await boot()
   assert.deepEqual([kept.started, lab.ups], [false, 1], 'nothing changed')
   assert.doesNotMatch(kept.data.message, OLDER)
@@ -657,7 +671,9 @@ test('a boot that ended while nobody waited answers the next call, unless the ap
     () => write('.kovo/.env', 'API_KEY=another\n'),
   ]
   for (const change of changes) {
-    await (await leave(() => run('--force')))()
+    await (
+      await leave(() => run('--force'))
+    )()
     const before = lab.ups
     change()
     const anew = await boot()
@@ -692,7 +708,9 @@ test('a boot during which the app changed says so, whoever reads its answer, and
 test('a failed boot that nobody read is told once, also when the lab file was repaired since', async t => {
   const { run, boot, leave, write, lab } = appLab(t)
   write('.kovo/lab.json', '{ broken')
-  await (await leave())()
+  await (
+    await leave()
+  )()
   write('.kovo/lab.json', '{}')
   const failed = await run()
   assert.deepEqual([failed.status, failed.started], ['lab_boot_failed', false])
@@ -709,12 +727,17 @@ test('kovo wait, status and setup hold the answer of such a boot to the same rul
   }
   const setup = more => call(['setup', '--skip-model-key', '--app-current'], more)
   await call(['lab', 'boot', '--plan', ...ENTRY])
-  await (await leave(setup))()
+  await (
+    await leave(setup)
+  )()
   assert.doesNotMatch((await call(['status'])).data.message, OLDER)
   write('src/main.js', 'app 2')
   for (const command of ['wait', 'status']) {
     const { data } = await call([command])
-    assert.match(data.message, /^Starting the app in the lab is done\. The app's files changed after/)
+    assert.match(
+      data.message,
+      /^Starting the app in the lab is done\. The app's files changed after/,
+    )
     assert.equal(data.message.match(/files changed after/g).length, 1, data.message)
     assert.match(data.next.command, /^kovo lab boot /)
   }
