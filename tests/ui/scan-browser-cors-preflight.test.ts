@@ -237,22 +237,10 @@ describe('cross-origin requests the other app permits, or does not', () => {
     return arrivals
   }
 
-  test('the scan browser, when Chromium shows which requests carry credentials', async t => {
-    const arrivals = await inScanBrowser(t, 'script_readable_cookie')
-    assert.deepEqual(arrivals.map(a => a.name).sort(), EXPECTED.arrived)
-  })
-
-  // Chromium tells an interceptor of `credentials: 'include'` only by the cookies it attached, and the host keeps
-  // `HttpOnly` ones out of it. Such a request, permitted only without credentials, is sent without any: never the
-  // persona's, and the page still cannot read the answer.
-  test('the scan browser, when it cannot: the undecided requests arrive without cookies', async t => {
-    const arrivals = await inScanBrowser(t, 'no_cookie')
-    const undecided = arrivals.filter(a => !EXPECTED.arrived.includes(a.name))
-    assert.deepEqual(undecided, [
-      { name: 'include_wildcard', cookie: '' },
-      { name: 'include_not_allowed', cookie: '' },
-    ])
-    const decided = arrivals.filter(a => !undecided.includes(a)).map(a => a.name)
-    assert.deepEqual(decided.sort(), EXPECTED.arrived)
-  })
+  // Which requests carry credentials is Chromium's to say, whether or not the page holds a cookie it can read.
+  for (const pageCookie of ['script_readable_cookie', 'no_cookie'] as const)
+    test(`the scan browser, on a page with ${pageCookie}`, async t => {
+      const arrivals = await inScanBrowser(t, pageCookie)
+      assert.deepEqual(arrivals.map(a => a.name).sort(), EXPECTED.arrived)
+    })
 })

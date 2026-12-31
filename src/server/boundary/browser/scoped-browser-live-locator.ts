@@ -15,6 +15,7 @@ import type { BrowserInputFile, PlaywrightFilePayload } from './scoped-browser-t
 import type { NamedSecret } from '../../redact.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { tappedBodyOf } from './wire-tap-resource-types.ts'
+import { withoutMarkers } from './browser-credentials-mode.ts'
 import type {
   CapturedLiveRequestCustody,
   LiveContinueOverrides,
@@ -149,7 +150,7 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
   const view: ScopedLiveRequest = Object.freeze({
     url: () => g.scrub(request.url()),
     method: () => request.method(),
-    headers: () => scrubHeaders(g, request.headers()),
+    headers: () => scrubHeaders(g, withoutMarkers(request.headers())),
     postData: () => scrubNullable(g, request.postData()),
     postDataBuffer: () => {
       const bytes = request.postDataBuffer()
@@ -159,7 +160,7 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
   })
   if (g.requestCustody.kind === 'custodied') {
     const method = request.method().toUpperCase()
-    const rawHeaders = asRawCallerHeaders(request.headers())
+    const rawHeaders = asRawCallerHeaders(withoutMarkers(request.headers()))
     LIVE_REQUEST_CUSTODY.set(
       view,
       Object.freeze({

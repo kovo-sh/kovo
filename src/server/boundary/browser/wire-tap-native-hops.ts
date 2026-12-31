@@ -7,7 +7,8 @@
  *    host follows none for the page: between two hops Chromium applies its own CORS rules (each answer must permit the
  *    read, the redirect's included; `Origin` turns `null`; a preflight per app), which `cors-fulfill-parity.ts` feeds;
  *  - a request that declares a body Playwright shows no bytes of: it reports a bodiless request and an unreadable
- *    upload (a stream, a file on disk) alike, while `Fetch.requestPaused` tells them apart ({@link exposesNoBody}).
+ *    upload (a stream, a file on disk) alike, while `Fetch.requestPaused` tells them apart ({@link exposesNoBody});
+ *  - a request whose cookies Chromium must be asked for again (`CredentialMarkers.mustAskAgain`).
  *
  * One CDP `Fetch` session on the BROWSER target sits nearest to the network, behind Playwright's own routes: it sees only
  * what Playwright lets go, and Playwright keeps its own record of every hop (`redirectedFrom()`, `response.url()`).
@@ -35,6 +36,7 @@ import type {
 import { attestEmptyBody, tappedBodyOf } from './wire-tap-resource-types.ts'
 import type { WireTapRoute } from './wire-tap.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
+import { type CredentialMarkers, noteAttachedCookies } from './browser-credentials-mode.ts'
 
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 
@@ -48,6 +50,7 @@ interface PausedRequest {
   readonly request: {
     readonly url: string
     readonly method: string
+    readonly headers: Readonly<Record<string, string>>
     readonly hasPostData?: boolean
     readonly postDataEntries?: readonly { readonly bytes?: string }[]
   }
@@ -72,7 +75,7 @@ function hopKey(method: string, rawUrl: string): string {
 }
 
 /** Chromium says the request carries no body byte. An entry without `bytes` is a body it does not show: never empty. */
-export function exposesNoBody(request: PausedRequest['request']): boolean {
+export function exposesNoBody(request: Omit<PausedRequest['request'], 'headers'>): boolean {
   if (request.hasPostData !== true) return true
   const entries = request.postDataEntries ?? []
   return entries.length > 0 && entries.every(entry => entry.bytes === '')
@@ -163,6 +166,7 @@ class NativeHopGate {
     const hop = alike.length === 1 ? alike[0] : await this.#issuerOf(alike, paused.frameId)
     if (hop === undefined || !this.#expected.delete(hop)) return await this.#refuse(requestId)
     if (exposesNoBody(request)) attestEmptyBody(hop.request)
+    noteAttachedCookies(hop.request, request.headers)
     if (hop.request.redirectedFrom() !== null && hop.request.resourceType() === 'document') {
       const { origin } = new URL(request.url)
       await hop.context.grantPermissions([LOCAL_NETWORK_ACCESS], { origin })
@@ -244,6 +248,7 @@ export async function routeEveryHop(
   raw: unknown,
   url: string,
   handler: PageRouteHandler,
+  markers: CredentialMarkers,
 ): Promise<void> {
   const context = raw as PlaywrightBrowserContext
   const gate = await nativeHopGateOf(context)
@@ -265,7 +270,8 @@ export async function routeEveryHop(
   context.on('close', () => gate.forget(context))
   await context.route(url, async (route: PlaywrightLiveRoute) => {
     const request = route.request()
-    if (!bodyUndecided(request)) return await handler(route)
+    const askAgain = await markers.mustAskAgain(request)
+    if (!askAgain && !bodyUndecided(request)) return await handler(route)
     expect(request)
     await route.continue()
   })

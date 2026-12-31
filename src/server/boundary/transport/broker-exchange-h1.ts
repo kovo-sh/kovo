@@ -57,7 +57,7 @@ import {
   isDocumentNavigation,
 } from './broker-document-navigation.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
-import { tokenAloneHeaders } from './broker-token-alone.ts'
+import { carriedJarCookieCount, carriedLoginHeaders } from './broker-token-alone.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
 import { redeemedHeaderNamesOf } from './broker-redeemed-admission.ts'
@@ -124,6 +124,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
       discardResponseCookies: req.discardResponseCookies === true || req.hostTokenAlone === true,
+      crossSite: req.hostCrossSite ?? null,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
@@ -323,10 +324,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           s.extraSecrets,
           options.raceBurst,
         )
-        const login = s.effectivePersona.personaHeaders
-        const held = req.hostTokenAlone
-          ? tokenAloneHeaders(login, grant.personas?.get(s.personaHandle ?? ''))
-          : login
+        const held = carriedLoginHeaders(
+          req,
+          s.effectivePersona.personaHeaders,
+          grant.personas?.get(s.personaHandle ?? ''),
+          s.effectivePersona,
+        )
         s.personaHeaders = hopPersonaHeaders(req, held)
         s.url = new URL(prepared.url.href)
         if (!req.hostTokenAlone)
@@ -342,8 +345,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         s.activeMethod = req.method
         s.activeBody = prepared.preparedBody
         s.activeHeaders = { ...s.cleanHeaders }
-        s.includePersona = hopSpeaksForPersona(held, s.personaHeaders, s.jar?.cookies.size ?? 0)
-        if (req.hostTokenAlone && !s.includePersona) s.personaHandle = undefined
+        const jarred = carriedJarCookieCount(req, s.jar?.cookies.values(), s.url)
+        // A cross-site request may present the persona's jar though none of its vault cookies rides.
+        const signedIn = req.hostCrossSite ? s.effectivePersona.personaHeaders : held
+        s.includePersona = hopSpeaksForPersona(signedIn, s.personaHeaders, jarred)
+        const partial = req.hostTokenAlone ?? req.hostCrossSite
+        if (partial !== undefined && !s.includePersona) s.personaHandle = undefined
       },
       'hop-preflight': ctx => {
         s.redirect = ctx.hop.index

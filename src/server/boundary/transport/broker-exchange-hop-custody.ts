@@ -56,6 +56,7 @@ import {
   type HopJarLineageFacts,
 } from './broker-jar-incarnation.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
+import { carriedJarCookies } from './broker-token-alone.ts'
 import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
@@ -95,6 +96,8 @@ export interface ExchangeHopState {
   jar: SessionJar | undefined
   /** `BrokerHttpRequest.discardResponseCookies`: the jar absorbs nothing of the exchange's responses. */
   discardResponseCookies: boolean
+  /** `BrokerHttpRequest.hostCrossSite`: the jar absorbs only the cookies such an answer may set (`null`: every one). */
+  crossSite: NonNullable<BrokerHttpRequest['hostCrossSite']> | null
   includePersona: boolean
   addresses: PublicAddress[]
   outboundHeaders: StagedOutboundHeaders
@@ -363,7 +366,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     if (pin.kind === 'refused')
       return hop.deny(`Pinned jar snapshot refused: ${pin.why}; no request was sent.`)
     if (pin.kind === 'pinned') s.extraSecrets.push(...pinnedJarSecrets(pin.entries))
-    const held = hop.tokenAlone ? [] : [...(jar?.cookies.values() ?? [])]
+    const held = hop.tokenAlone ? [] : carriedJarCookies(req, [...(jar?.cookies.values() ?? [])])
     const jarCookies = pin.kind === 'pinned' ? pin.entries : held
     const persona = personaHandle ? grant.personas?.get(personaHandle) : undefined
     const { binding, vaultCookies, vaultCookieScopes, personaUpdatedAtMs } = mergeHopCookies({

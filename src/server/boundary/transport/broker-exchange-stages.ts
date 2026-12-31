@@ -30,6 +30,7 @@ import type { SessionExpirySignal } from '../auth/session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
 import { withheldPersonaHeaders } from './broker-document-navigation.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
+import { forkRideOf } from './broker-token-alone.ts'
 import type { EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf } from './live-egress-judge.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
@@ -244,6 +245,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
       ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}), // read back where the write goes
       ...(req.hostTokenAlone ? { hostTokenAlone: true } : {}), // and with the credential the write carries
+      ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
     }
     try {
       await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
@@ -516,9 +518,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         : {
             latches: this.forkLogins,
             s0Epoch: req.forkDial.s0Epoch,
-            // A mutated credential is no copy of the session, nor is its token alone: the answer is the hop's own.
-            rodeShared:
-              s.effectivePersona.isolatedKey === null && !req.authMutation && !req.hostTokenAlone,
+            rode: forkRideOf(req, s.effectivePersona.isolatedKey),
           }
     // An inconclusive answer recovers nothing. On a fork the sentinel still says whether it is evidence: a bare `403`
     // after a redirected write may be the answer to somebody signed out.
@@ -543,7 +543,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         (jar.kind !== 'tripped' || classified.expired) &&
         req.disableAutoReauth !== true &&
         !reauthAttempted &&
-        !req.authMutation,
+        !req.authMutation &&
+        !req.hostCrossSite, // it may have left the session cookie out
       livenessProbe: req.probeClass === PERSONA_LIVENESS_PROBE_CLASS,
       response: {
         // Session custody reads the captured text knowingly: a broker-cut prefix still names a login wall / 401 body.
@@ -718,7 +719,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     return {
       wireDeadline: new ExchangeWireDeadline(this.runtime),
       includePersona: false,
-      discardResponseCookies: false,
+      ...{ discardResponseCookies: false, crossSite: null },
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,

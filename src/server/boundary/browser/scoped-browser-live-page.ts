@@ -116,6 +116,7 @@ import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { LiveSubframeReads } from './live-subframe-reads.ts'
+import type { CredentialMarkers } from './browser-credentials-mode.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
 import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
@@ -214,14 +215,19 @@ function tapContextOf(
   entry: LiveEntryCustody,
   subresourceGate: SubresourceGatePolicy,
   subframeReads: LiveSubframeReads,
+  markers: CredentialMarkers,
 ): WireTapContext {
   return {
     route: async (url, handler) => {
       const gated = behindSubresourceGate(subresourceGate, handler)
-      await routeEveryHop(context, url, route =>
-        hopRequestStore.run(route.request(), () =>
-          subframeReads.track(route, () => entry.route(route, gated)),
-        ),
+      await routeEveryHop(
+        context,
+        url,
+        route =>
+          hopRequestStore.run(route.request(), () =>
+            subframeReads.track(route, () => entry.route(route, gated)),
+          ),
+        markers,
       )
     },
     addCookies: cookies => context.addCookies(cookies),
@@ -575,7 +581,9 @@ export async function openIsolatedLivePage(
             )
         },
       })
-    const tapContext = tapContextOf(leaseContext, entry, subresourceGate, subframeReads)
+    const { markers } = wsPermits
+    const tapContext = tapContextOf(leaseContext, entry, subresourceGate, subframeReads, markers)
+    await markers.mark(tapContext, grant)
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
       if (navigation !== null) return site(navigation)

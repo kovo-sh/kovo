@@ -175,18 +175,20 @@ export async function runForkSessionSentinel(
 ): Promise<ForkSentinelResult> {
   const { forkLogin: fork, exchange, signal } = x
   const key: ForkCarryKey | null =
-    fork?.rodeShared && !x.livenessProbe && vaultCarried(exchange)
+    fork && fork.rode !== 'own' && !x.livenessProbe && vaultCarried(exchange)
       ? {
           ...{ runId: exchange.runKey, s0Epoch: fork.s0Epoch },
           ...{ forkId: reads.forkId, personaHandle: exchange.handle },
         }
       : null
-  const carry = fork && key ? { latches: fork.latches, key, reads } : null
+  // Part of the session teaches nothing about it, but nobody is signed in on a fork that is known to have lost it.
+  const known = fork && key ? fork.latches.carryOf(key).kind : null
+  const carry = fork?.rode === 'shared' && key ? { latches: fork.latches, key, reads } : null
   if (carry) noteForkWrite(carry.latches, carry.key, x)
   const recovery = signal.inconclusive ? null : await recoverForkSession(x, carry)
   // A dead fork login nobody could replace denies nobody.
   const dead = recovery?.kind === 'failed'
-  const lost = carry !== null && carry.latches.carryOf(carry.key).kind === 'lost'
+  const lost = (carry === null ? known : carry.latches.carryOf(carry.key).kind) === 'lost'
   if (dead || lost) return { recovery, evidence: 'void' }
   const doubted =
     carry !== null && recovery?.kind !== 'recovered' && (await refusesNobody(x, carry))
@@ -462,7 +464,7 @@ function noteBounceOutcome(
   const healed = result.kind === 'recovered'
   const error = result.kind === 'failed' ? result.errorClass : null
   noteForkLogin({ healed, latched: false, status: exchange.status, error })
-  if (!healed || forkLogin === null || !forkLogin.rodeShared) return
+  if (!healed || forkLogin?.rode !== 'shared') return
   if (x.callerRevocation || !lostInClone(signal)) return
   const { latches, s0Epoch } = forkLogin
   latchForkLogin(x, latches, { runId: exchange.runKey, s0Epoch, personaHandle: exchange.handle })

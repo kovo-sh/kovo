@@ -10,6 +10,7 @@
  */
 import { DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import type { WsConnectPermit } from '../../core/ports/egress-judge.ts'
+import { CredentialMarkers } from './browser-credentials-mode.ts'
 
 /** The host and port a socket or tunnel dials (its scheme says nothing about a tunnel). */
 const authorityOf = (url: URL): string =>
@@ -21,6 +22,8 @@ interface HeldPermit {
 }
 
 export class WsConnectPermits {
+  /** The context's marker cookies: every socket it dials leaves without them, one that needs no permit included. */
+  readonly markers = new CredentialMarkers()
   readonly #held = new Map<string, HeldPermit>()
   readonly #turns = new Map<string, Promise<void>>()
   readonly #unspentMs: number

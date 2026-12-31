@@ -31,6 +31,12 @@ const NO_REFRESH_HANDLER: PersonaReauth = {
 /** Seam event of every request-context soft-200 RPC session-expiry detection (keeper decision attached). */
 export const SOFT200_RPC_REAUTH_CHECKED_EVENT = 'broker.soft200_rpc_reauth_checked'
 
+/**
+ * What a fork hop presented of the clone's copy of the shared session: all of it (`shared`), a part Chromium would send
+ * (`part`), or a credential of its own.
+ */
+export type ForkRide = 'shared' | 'part' | 'own'
+
 /** One persona-bound exchange's session sentinel inputs (the broker binds its keeper, custody and refresh paths). */
 export interface PersonaSessionSentinel {
   readonly keeper: PersonaSessionKeeper
@@ -62,11 +68,11 @@ export interface PersonaSessionSentinel {
   readonly callerSignal: AbortSignal | undefined
   /** The origin this exchange's persona headers were built for (a joiner of another origin's flight rebuilds its own). */
   readonly initialOrigin: string
-  /** The hop's fork (`null`: the live target); `rodeShared`: it presented the clone's copy of the shared session. */
+  /** The hop's fork (`null`: the live target), and what it presented of the clone's copy of the shared session. */
   readonly forkLogin: {
     readonly latches: ForkLoginLatches
     readonly s0Epoch: ForkLoginKey['s0Epoch']
-    readonly rodeShared: boolean
+    readonly rode: ForkRide
   } | null
   /** Drop this exchange's jar copies of `rebuilt`'s cookies: a joiner's stale ones, or a dead rotation of the vault's. */
   readonly clearJar: (rebuilt: Record<string, string> | null) => void

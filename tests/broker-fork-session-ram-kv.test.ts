@@ -378,6 +378,32 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     assert.deepEqual(live.seen, [])
   })
 
+  it('lost, static persona: an answer to its token alone is tagged once the loss is known, and says nothing about it', async t => {
+    const { send, carries } = await openRun(t, { login: 'static', verifyPath: '/home' })
+    const alone = { hostTokenAlone: true } as const
+    const fork = await startSoft(t, [])
+    assert.equal((await send('fork-1', fork, '/home', alone)).evidenceInvalid, undefined)
+    assert.deepEqual(carries(), [], 'the token alone is no copy of the session')
+    assert.equal((await send('fork-1', fork)).evidenceInvalid, 'stale_generation')
+    const settled = carries()
+    for (const part of [
+      alone,
+      { hostCrossSite: 'subresource' },
+      { hostCrossSite: 'navigation' },
+    ] as const)
+      assert.equal(
+        (await send('fork-1', fork, '/home', part)).evidenceInvalid,
+        'stale_generation',
+        JSON.stringify(part),
+      )
+    assert.deepEqual(carries(), settled)
+    // TP twin: on a fork that holds the session the same answer stays evidence.
+    const holds = await startSoft(t, [ALICE])
+    await send('fork-2', holds)
+    const read = await send('fork-2', holds, '/home', alone)
+    assert.deepEqual([read.evidenceInvalid, JSON.parse(read.body)], [undefined, PROFILE])
+  })
+
   it('lost, no sign-in page known: a refusal nobody else is spared voids a static persona', async t => {
     const { send, carries, alerts } = await openRun(t, { login: 'static' })
     const denied = await send('fork-1', await startSoft(t, []), '/api/items')

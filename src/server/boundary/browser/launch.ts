@@ -453,7 +453,8 @@ export async function installBrowserContextEgressGuards(
   options: BrowserContextEgressGuardOptions,
 ): Promise<void> {
   await context.addInitScript?.(WEBRTC_GUARD_SCRIPT)
-  if (options.wsRelay.dial.kind !== 'open') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
+  const { kind } = options.wsRelay.dial
+  if (kind !== 'open' && kind !== 'unjudged') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
   const gate = options.requestGate
   if (gate && typeof context.route === 'function') {
     await context.route('**/*', route => guardBrowserRequest(route, gate))

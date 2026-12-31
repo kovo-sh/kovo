@@ -64,10 +64,12 @@ export interface BrowserWsFrameTap {
  * How a context's proxy treats the tunnel of a `wss:` socket. `permitted`: it admits only a tunnel the relay holds a
  * permit for, so nothing else in the context may dial one. `refused`: no `wss:` socket is connected at all, because the
  * proxy cannot tell its tunnel from a page load's. Under both, the context's pages lose their Workers, whose sockets no
- * route sees. `open`: the proxy judges tunnels by itself, for the stated reason.
+ * route sees. `open`: the proxy judges tunnels by itself, for the stated reason. `unjudged`: a visit that judges no
+ * request; a socket takes no permit, but leaves without the host's marker cookies, as under `permitted`.
  */
 export type BrowserWsDialCustody =
   | { readonly kind: 'permitted'; readonly permits: WsConnectPermits }
+  | { readonly kind: 'unjudged'; readonly permits: WsConnectPermits }
   | { readonly kind: 'refused'; readonly reason: string }
   | { readonly kind: 'open'; readonly reason: string }
 
@@ -134,14 +136,23 @@ function socketDisplayUrl(raw: string): string {
 /** Take what the socket's dial needs: the result spends it, however the socket ends. Rejects when it may not dial. */
 async function dialCustodyOf(dial: BrowserWsDialCustody, upgradeUrl: URL): Promise<() => void> {
   // A plaintext socket needs no permit: the proxy reads its tunnel itself.
-  if (upgradeUrl.protocol !== 'https:') return () => undefined
+  const plaintext = upgradeUrl.protocol !== 'https:'
   switch (dial.kind) {
     case 'open':
       return () => undefined
     case 'refused':
+      if (plaintext) return () => undefined
       throw new Error(`wss: socket refused: ${dial.reason}`)
-    case 'permitted':
-      return dial.permits.take(upgradeUrl)
+    case 'unjudged':
+      return dial.permits.markers.putAway(upgradeUrl)
+    case 'permitted': {
+      const spend = plaintext ? () => undefined : await dial.permits.take(upgradeUrl)
+      const putBack = await dial.permits.markers.putAway(upgradeUrl)
+      return () => {
+        putBack()
+        spend()
+      }
+    }
     default:
       return assertNever(dial, 'BrowserWsDialCustody')
   }

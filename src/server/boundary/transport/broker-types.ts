@@ -224,6 +224,12 @@ export interface BrokerHttpRequest {
    * With no token to send it speaks for nobody.
    */
   readonly hostTokenAlone?: true
+  /**
+   * Host-only (the browser wire tap; never on the caller plane): Chromium sends the request from another site, as the
+   * `navigation` of a window or as a `subresource`. It carries, and its answer sets, only the cookies whose `SameSite`
+   * allows that (`broker-token-alone.ts`).
+   */
+  readonly hostCrossSite?: 'navigation' | 'subresource'
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string
