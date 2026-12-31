@@ -149,16 +149,17 @@ export function carrierSlot(
   matches: (value: string) => boolean,
   parts?: readonly RuntimeMultipartPart[],
 ): string | null {
-  // The real method reaches the shared document view: only a GET carries a tRPC / GraphQL document in its query.
-  const query = paramMapFromArmArgs({ path: target.pathAndQuery, method: target.method })
+  // The shared document view needs the real method (only a GET carries a tRPC / GraphQL document in its query) and the
+  // sent headers (a declared `Content-Type` frames the body, whatever spelling its form fields use).
+  const arm = {
+    path: target.pathAndQuery,
+    method: target.method,
+    headers: target.requestHeaders,
+  }
   const multipart = multipartSlotsOf(parts, target)
   const params = multipart
-    ? { ...query, ...multipart }
-    : paramMapFromArmArgs({
-        path: target.pathAndQuery,
-        method: target.method,
-        ...(target.requestBody ? { body: target.requestBody } : {}),
-      })
+    ? { ...paramMapFromArmArgs(arm), ...multipart }
+    : paramMapFromArmArgs(target.requestBody ? { ...arm, body: target.requestBody } : arm)
   const keys = Object.keys(params).filter(k => matches(params[k]!))
   return keys.length === 1 ? keys[0]! : null
 }
