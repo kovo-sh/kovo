@@ -98,6 +98,7 @@ import {
   recordOpenFiles,
   shareLines,
   startTestsOnlyShares,
+  type TestsOnlyNode,
   type TestsOnlyShares,
   type TestsOnlySide,
 } from './tests-only-gate.mts'
@@ -151,6 +152,8 @@ export interface ShardRun {
   /** The tests-only machines this gate may use, and how one of their runs starts; asked once the shards run. */
   readonly testsOnly: {
     open(): Promise<TestsOnlySide | null>
+    /** Those leased when the gate was planned: the run gives each back once nothing pays there. */
+    readonly planned: readonly TestsOnlyNode[]
     pollMs(): Promise<number>
     spawn(argv: readonly string[], logPath: string): ShardHandle
   }
@@ -459,6 +462,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     )
   const side: TestsOnlyShares = startTestsOnlyShares({
     open: run.testsOnly.open,
+    planned: run.testsOnly.planned,
     dispatch,
     logPath: req.logPath,
     live,
