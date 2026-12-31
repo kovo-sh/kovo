@@ -224,7 +224,7 @@ console.log('statuses', [control_arm?.status, variant_arm.status])
     file: 'a07-step-up-bypass.ts',
     owasp: 'A07',
     title: 'skipped step-up factor, with a wrong-value factor as the negative control',
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
     body: `${ONE_PRINCIPAL}const list = '/fixture-a/projects', item = list + '/1'
 // control = the wrong-factor delete (the host sends its anonymous unauthControl right after it), observe = the list

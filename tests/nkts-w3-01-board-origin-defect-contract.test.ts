@@ -58,31 +58,40 @@ test('a post gets no intake decision, whichever origin it names or leaves ambigu
 })
 
 describe('a protocol-state sub-oracle is its own contract', () => {
-  const NAMED = [
-    ...['jwt_oauth_bypass', 'csrf_bypass', 'serial_twin_race', 'mixed_op_race'],
-    ...['authority_twin_mass_assign', 'step_up_bypass', 'prerequisite_omission'],
-    ...['forced_session_invalidation', 'credential_redemption'],
-  ]
+  /** Each defect route and the contract its reviews share: its own name, else the class its taxonomy entry declares. */
+  const NAMED = {
+    csrf_bypass: 'csrf',
+    serial_twin_race: 'serial_twin_race',
+    mixed_op_race: 'mixed_op_race',
+    authority_twin_mass_assign: 'mass_assignment',
+    prerequisite_omission: 'prerequisite_omission',
+    forced_session_invalidation: 'forced_session_invalidation',
+    credential_redemption: 'credential_redemption',
+  }
   const meets = (a: string, b: string) => [
     refutesQuestion(reviewedQuestionOf(a), reviewedQuestionOf(b)),
     settlesReviewOf(a, b),
   ]
 
-  test('each names its sub, and the family name alone is unspecified', () => {
-    for (const sub of NAMED)
-      assert.deepEqual(reviewedQuestionOf(sub), {
-        kind: 'defect',
-        contract: { kind: 'protocol_state', sub },
-      })
-    assert.deepEqual(reviewedQuestionOf('protocol_state'), {
-      kind: 'defect',
-      contract: { kind: 'protocol_state', sub: 'unspecified' },
-    })
+  test('each defect route names its own contract, and the family name alone names none', () => {
+    for (const [route, id] of Object.entries(NAMED))
+      assert.deepEqual(reviewedQuestionOf(route), { kind: 'defect', id }, route)
+    assert.deepEqual(reviewedQuestionOf('protocol_state'), { kind: 'unspecified' })
   })
 
-  test('a sub-oracle meets itself alone; the unspecified family never meets a named one', () => {
-    const all = [...NAMED, 'protocol_state']
-    for (const a of all)
+  test('a forged token and a skipped factor ask who may run the operation', () => {
+    for (const route of ['jwt_oauth_bypass', 'step_up_bypass'])
+      assert.deepEqual(
+        reviewedQuestionOf(route),
+        { kind: 'access_control', actor: 'unscoped' },
+        route,
+      )
+  })
+
+  test('a defect route meets itself alone, and never an access-control route or the family name', () => {
+    const defects = Object.keys(NAMED)
+    const all = [...defects, 'step_up_bypass', 'jwt_oauth_bypass', 'protocol_state']
+    for (const a of defects)
       for (const b of all) assert.deepEqual(meets(a, b), Array(2).fill(a === b), `${a} -> ${b}`)
   })
 })

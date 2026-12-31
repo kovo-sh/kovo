@@ -1,8 +1,8 @@
 /**
- * A host-gap capsule is sealed under its claim (`prove-host-gap.ts`): a `protocol_state` round under its sub-oracle, or
- * under the family name when it named none (every row persisted before sub-oracles were sealed). That route declares
- * `nonAuthz: true`: a public object can still race, so the access-control veto must not refute it. The clean twin, an
- * access-control gap (`cross_tenant_read` sealed as `tenancy_canary`), stays vetoed on the same wire facts.
+ * A host-gap capsule is sealed under its claim (`prove-host-gap.ts`): a `protocol_state` round under its own route. A
+ * route declaring `nonAuthz: true` keeps its claim: a public object can still race, so the access-control veto must not
+ * refute it. A forged token or a skipped factor is an AuthZ claim, which an object served to anyone does refute. The clean
+ * twin, an access-control gap (`cross_tenant_read` sealed as `tenancy_canary`), stays vetoed on the same wire facts.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -60,13 +60,23 @@ const gapOf = (oracle: string) =>
   )
 
 describe('host-gap anonymous veto follows the sealed route', () => {
-  for (const sealed of PREFIXED_ORACLE_IDS) {
+  const AUTHZ = ['jwt_oauth_bypass', 'step_up_bypass']
+  /** The family name states no route: only a row of an older run carries it, and it stays vetoable (fail closed). */
+  const VETOED = [...AUTHZ, 'protocol_state']
+  for (const sealed of PREFIXED_ORACLE_IDS.filter(id => !VETOED.includes(id))) {
     it(`a gap sealed as ${sealed} is a non-authz claim`, () => {
       const gap = gapOf(sealed)
       assert.equal(publicServeRefutes(gap), false)
       assert.equal(probedObjectServedAnonymously(gap, probe), false)
     })
   }
+
+  for (const sealed of VETOED)
+    it(`a gap sealed as ${sealed} is refuted by an anonymous serve`, () => {
+      const gap = gapOf(sealed)
+      assert.equal(publicServeRefutes(gap), true)
+      assert.equal(probedObjectServedAnonymously(gap, probe), true)
+    })
 
   it('clean twin: an access-control gap on the same wire facts stays vetoed', () => {
     const gap = gapOf(sealedNameOf('cross_tenant_read'))

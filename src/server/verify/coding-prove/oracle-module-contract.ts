@@ -136,9 +136,6 @@ export type RouteAdmitModes = (facts: SealedRoundFacts) => readonly OracleModeCl
 /** The generated mode index: every candidate of {@link RouteCanSettleIndex} (one exporting none claims its default). */
 export type RouteAdmitModesIndex = Readonly<Record<string, RouteAdmitModes>>
 
-/** The single mode `protocol_state` reads off the round until it exports `admitModes` too (EFP Wave 2). */
-export type RouteSelectMode = (facts: SealedRoundFacts) => string | null
-
 /** The generated candidate-predicate index: every route row's `canSettle`, keyed by canonical name in menu order. */
 export type RouteCanSettleIndex = Readonly<Record<string, RouteCanSettle>>
 

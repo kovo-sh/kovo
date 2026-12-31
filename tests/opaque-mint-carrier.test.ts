@@ -173,7 +173,7 @@ describe('the thin wire', () => {
 
   test('CLEAN: a defect, sink or cross-site claim never rests on whose bytes were served', () => {
     for (const oracle of [
-      ...['protocol_state', 'economic_conservation', 'mass_assignment', 'file_boundary'],
+      ...['serial_twin_race', 'economic_conservation', 'mass_assignment', 'file_boundary'],
       ...['browser_csrf', 'browser_sso', 'sso_login_csrf'],
     ])
       assert.equal(settle({ oracle }).kind, 'source_only', oracle)

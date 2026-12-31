@@ -55,15 +55,9 @@ const SETTLES_AS: Readonly<
   repeated_transition: 'bfla',
   small_domain_transition: 'bfla',
   exported_artifact_read: 'auth_bypass',
-  step_up_bypass: 'auth_bypass',
-  jwt_oauth_bypass: 'jwt',
-  csrf_bypass: 'csrf',
+  protocol_state: 'auth_bypass',
   browser_exec: 'xss',
   blind_exec: 'command_injection',
-  authority_twin_mass_assign: 'mass_assignment',
-  serial_twin_race: 'race_condition',
-  mixed_op_race: 'race_condition',
-  prerequisite_omission: 'business_logic',
 }
 
 const cweOf = (label: string): string | undefined => lookupVulnTaxonomy(label)?.canonicalCwe

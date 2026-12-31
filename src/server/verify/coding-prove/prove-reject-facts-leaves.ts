@@ -86,9 +86,7 @@ export function rejectFactsWithLeaves(
         observedIds: facts.observedIds.map(leaf),
       }
     case 'protocol_custody_gap':
-      return facts.subOracle === null
-        ? { ...facts, subGap: { ...facts.subGap, named: leaf(facts.subGap.named) } }
-        : { ...facts, subGap: subGapLeaves(facts.subGap, leaf) }
+      return { ...facts, subGap: subGapLeaves(facts.subGap, leaf) }
     case 'readback_shape_diff':
       return {
         ...facts,

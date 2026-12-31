@@ -57,7 +57,7 @@ async function couponLab(t: TestContext, twin: Twin) {
 describe('a coupon race met mid-round replays on two fresh forks', () => {
   for (const [oracle, refusal] of [
     ['universal', 'burst_insufficient_successes'],
-    ['protocol_state', 'serial_twin_race_parallel_within_limit'],
+    ['serial_twin_race', 'serial_twin_race_parallel_within_limit'],
   ] as const)
     for (const twin of ['vulnerable', 'clean'] as const)
       it(`${oracle}: the ${twin} twin`, async t => {
@@ -109,7 +109,7 @@ describe('a race whose twins each have a fork of their own', () => {
       t.after(() => clearInterval(watch))
       const waits = 'await new Promise(done => setTimeout(done, 60))'
       const script = MET_RACE.replace('await create()\n', `await create()\n  ${waits}\n`)
-      const out = await rt.kernel.runProofScript({ oracle: 'protocol_state', script })
+      const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script })
       const dump = JSON.stringify(out)
       assert.equal(signedIn.size > 0, isMarked, dump)
       assert.equal(out.confirmed, !isMarked, dump)
@@ -181,7 +181,7 @@ describe('a round pinned to the live target of a forkable lab', () => {
     })
     const mint = `kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })`
     const out = await host.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       script: `${mint}\n${MET_RACE}`,
     })
     const dump = JSON.stringify(out)

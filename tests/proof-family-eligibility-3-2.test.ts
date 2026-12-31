@@ -83,7 +83,7 @@ function extraAfter(op: string, status: number, answer: Answer, persona = 'anon'
 describe('an answer that issued a credential', () => {
   it('TP twin: a sign-in callback owes both families until each is settled', () => {
     assert.deepEqual(proofFamiliesOf('browser_sso'), ['cross_site'])
-    assert.deepEqual(proofFamiliesOf('protocol_state'), ['protocol_state'])
+    assert.deepEqual(proofFamiliesOf('serial_twin_race'), ['protocol_state'])
     const s = surface()
     s.send(CALLBACK, 302, { location: '/', setCookie: SESSION })
     const both = [...EVERY, 'cross_site', 'protocol_state']
@@ -104,7 +104,7 @@ describe('an answer that issued a credential', () => {
     assert.deepEqual(s.issuanceCounts(), [0, 1])
     assert.ok(!s.footer().includes('unproved_cross_site'))
 
-    s.settle(CALLBACK, 'protocol_state')
+    s.settle(CALLBACK, 'serial_twin_race')
     assert.deepEqual(s.row(CALLBACK).outstandingProofFamilies, EVERY)
     assert.deepEqual(s.issuanceCounts(), [0, 0])
     assert.doesNotMatch(s.footer(), /cross_site|protocol_state/)
