@@ -98,6 +98,7 @@ import {
 } from './prove-browser-exec-reason-facts.ts'
 import { prewriteTwinsOf, sweepHostOf } from './prove-browser-exec-prewrite-capture.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
+import { manualProbeReopens, sealOnSettledVisit } from './prove-browser-exec-settled-visit.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
   CLEAN_TWIN_TAG,
@@ -597,7 +598,8 @@ export async function sweptNavigationsOf(
  * `browser_exec` sealing with the cross-principal render sweep: a recorded manual `probe` navigation (and any
  * manual slot ambiguity) stays authoritative and seals as {@link sealBrowserExecRound}, paired with the host's
  * pre-write twin when the script recorded no `control` visit, or only a silent one at parity drift
- * (`manualOrPrewriteTwin`). With no manual probe, an
+ * (`manualOrPrewriteTwin`). One whose silence was never observed settled is judged on the host's own settled visit of its
+ * URL instead (`sealOnSettledVisit`). With no manual probe, an
  * executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`; one sent to a nonce-carrying URL
  * passes the same inert-mint control as a manual reflected probe, and a silent page of that pair is judged on the host's
  * own settled visit of its URL, `observedLiveRecordOf`); else the host sweeps the
@@ -628,12 +630,20 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const rejectedGate = ({ code, hint }: InertControlReject) =>
     settledReject(inferPathTemplate(input, state), code, hint)
   if (probe !== null) {
-    const gate = await reflectedInertGate(state, input, probe, controlBrowser)
-    if (gate.kind === 'failed') return rejectedGate(gate.reject)
     const mint = state.browserExecNonces.find(m => m.nonce === probe.attestationNonce)
-    const prewriteTwin = prewriteTwinForProbe(state, probe, mint, prewrite)
-    const twin = manualOrPrewriteTwin(probe, twinSlot, prewriteTwin) ?? gate.inertTwin
-    return seal({ probe, twin })
+    const sealManual = async (judged: BrowserAttestationRecord) => {
+      // A silence never observed settled is rejected whatever a control shows: no inert visit is spent on it.
+      const gate = silenceUnobserved(judged)
+        ? null
+        : await reflectedInertGate(state, input, judged, controlBrowser)
+      if (gate?.kind === 'failed') return rejectedGate(gate.reject)
+      const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite)
+      const twin = manualOrPrewriteTwin(judged, twinSlot, prewriteTwin) ?? gate?.inertTwin ?? null
+      return seal({ probe: judged, twin })
+    }
+    return manualProbeReopens(state, input, probe)
+      ? sealOnSettledVisit(state, probe, PROBE_TAG, controlBrowser, sealManual)
+      : sealManual(probe)
   }
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   let selected = await liveWitnessNavigationsOf(state, {
@@ -707,12 +717,9 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const { probe: page } = live.silent
     const mint = state.browserExecNonces.find(m => m.nonce === page.attestationNonce)
     if (mint === undefined || carriesNonceOf(page, mint)) return sealLive(live.silent)
-    const judged = await observedLiveRecordOf(state, page, PROBE_TAG, controlBrowser)
-    const twin = prewriteTwinForProbe(state, judged, mint, prewrite)
-    const sealed = sealLive({ probe: judged, twin })
-    // A settled silence only refutes: with no round the kernel can judge it in, the script's own page names the reject.
-    const unjudged = judged.callbackCount === 0 && sealed.kind === 'settled'
-    return unjudged ? sealLive(live.silent) : sealed
+    return sealOnSettledVisit(state, page, PROBE_TAG, controlBrowser, judged =>
+      sealLive({ probe: judged, twin: prewriteTwinForProbe(state, judged, mint, prewrite) }),
+    )
   }
   if (sweep.kind === 'unavailable') return unswept()
   const swept = await sweptNavigationsOf(state, sweep)
