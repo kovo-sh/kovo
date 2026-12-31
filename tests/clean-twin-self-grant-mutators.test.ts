@@ -99,10 +99,7 @@ test('@kernel every seed is a confirming round, in a urlencoded and in a multipa
     const headers = write?.requestHeaders as Readonly<Record<string, string>>
     types.add(headers['content-type']!.split(';', 1)[0]!)
   }
-  assert.deepEqual(
-    [...types].sort(),
-    ['application/x-www-form-urlencoded', 'multipart/form-data'],
-  )
+  assert.deepEqual([...types].sort(), ['application/x-www-form-urlencoded', 'multipart/form-data'])
 })
 
 test('@kernel every variant applies to a confirming round and is rejected by the guard it breaks', () => {

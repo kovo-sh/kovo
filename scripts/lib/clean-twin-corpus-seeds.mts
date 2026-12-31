@@ -67,10 +67,7 @@ import {
 import { ENROLLMENT_PIN_KEY, enrollmentSeedsOf } from './clean-twin-corpus-enrollment-seeds.mts'
 import { WIRE_RBAC_PIN_KEY, wireRbacSeedsOf } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import { CRYPTO_SCOPE_KEY, cryptoScopeSeedsOf } from './clean-twin-corpus-crypto-scope-seeds.mts'
-import {
-  SELF_GRANT_REVERSAL_KEY,
-  selfGrantSeedsOf,
-} from './clean-twin-corpus-self-grant-seeds.mts'
+import { SELF_GRANT_REVERSAL_KEY, selfGrantSeedsOf } from './clean-twin-corpus-self-grant-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import type { CausalSealerPin } from './clean-twin-noise-lane.mts'
 import {

@@ -319,8 +319,7 @@ const overriddenByQuery = (r: Round, x: Rec): Rec => ({
 /** Another route than the write's: anything the twin staged there would carry over to its grant. */
 const twinRead = (r: Round): Rec => readAs(r.at('self0'), '/offers/o-1/accept')
 /** The write's own route: it may open the flow the write then closes. */
-const principalRead = (r: Round): Rec =>
-  readAs(r.at('alive0'), String(r.at('write').pathAndQuery))
+const principalRead = (r: Round): Rec => readAs(r.at('alive0'), String(r.at('write').pathAndQuery))
 const OVERRIDES: {
   readonly [V in Variant<'overrideReadBeforeControl'>]: (r: Round) => unknown
 } = {
