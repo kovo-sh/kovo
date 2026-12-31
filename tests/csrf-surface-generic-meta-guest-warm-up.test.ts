@@ -7,7 +7,9 @@
  * session check and prove that the write needs a sign-in. A warm-up that stops at the map key sends the control without
  * a pair, and its `419` proves nothing.
  *
- * TP twin: a member raises their own role. Clean twin: the same pages and requests, but only the owner may set a role.
+ * Open twin: a member raises their own role. No kernel rule judges a role write, so the round stays an open policy, and
+ * the refusal the guest control met shows whether the warm-up worked. Clean twin: the same pages and requests, but only
+ * the owner may set a role.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -120,21 +122,23 @@ async function prove(app: App) {
 }
 
 describe('guest CSRF warm-up past a write page that renders an unrelated map-key <meta>', () => {
-  test('TP twin: a member raising their own role confirms', async () => {
+  test('a member raising their own role stays an open policy, and the guest control reaches the session check', async () => {
     const { out, guestWrites, why } = await prove({
       twin: 'any_member_sets_roles',
       mapKeyMeta: true,
     })
-    assert.equal(out.confirmed, true, `guest writes ${JSON.stringify(guestWrites)} ${why}`)
+    assert.equal(out.confirmed, false, `guest writes ${JSON.stringify(guestWrites)} ${why}`)
+    assert.equal(out.reasonCode, 'effect_policy_open', why)
     assert.deepEqual(guestWrites, [{ status: 401, hasPair: true }])
   })
 
-  test('TP twin without the map key confirms: the <meta> tag is the only difference', async () => {
+  test('without the map key the round settles the same: the <meta> tag is the only difference', async () => {
     const { out, guestWrites, why } = await prove({
       twin: 'any_member_sets_roles',
       mapKeyMeta: false,
     })
-    assert.equal(out.confirmed, true, why)
+    assert.equal(out.confirmed, false, why)
+    assert.equal(out.reasonCode, 'effect_policy_open', why)
     assert.deepEqual(guestWrites, [{ status: 401, hasPair: true }])
   })
 
