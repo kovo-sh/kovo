@@ -37,8 +37,7 @@ const timesIn = (text: string, part: string): number => text.split(part).length 
 const SYSTEM = flat(defenseAttorneySystemPromptOf())
 const CHECK = flat(SPAN_CLAIM_SYSTEM_PROMPT)
 const TOOL = submitVerdictTool(offerOf(NON_AUTHZ_LABELS))
-const { means, convicts } =
-  ADJUDICATION_FACT_SPECS.restrictionBasis.values.self_privilege_elevation
+const { means, convicts } = ADJUDICATION_FACT_SPECS.restrictionBasis.values.self_privilege_elevation
 
 const RULE_D = between(SYSTEM, '(d) this handler', 'PRIMARY ENTITY.')
 const RUNTIME_GRANT = between(SYSTEM, '- An active runtime grant:', '- A tenant-scoped role')
@@ -89,7 +88,9 @@ describe('a token an unguarded read handed the actor', () => {
     assert.ok(RUNTIME_GRANT.includes(DISCLOSED))
     assert.ok(RUNTIME_GRANT.includes('a verified capability/share token for this request'))
     assert.ok(
-      CHECK_CONCESSION.includes('unless cited lines intentionally disclose it to that actor class.'),
+      CHECK_CONCESSION.includes(
+        'unless cited lines intentionally disclose it to that actor class.',
+      ),
     )
   })
 
@@ -114,7 +115,8 @@ describe('a token an unguarded read handed the actor', () => {
     assert.ok(projectDefenseCaseFile(doc).includes(`${SOURCES} (host-recorded): ${source}`))
     // The claim check reads no such list, only the exchange itself: its rule names the timeline.
     const probe = spanClaimProbeOf(doc)
-    assert.ok(probe?.timeline.some(step => step.exchangeId === source))
+    assert.ok(probe !== null)
+    assert.ok(probe.timeline.some(step => step.exchangeId === source))
     assert.ok(!('presentedValueSources' in probe))
   })
 })
