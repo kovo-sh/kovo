@@ -5,7 +5,7 @@
  * the run's own list and the kernel. Without a browser: `tests/lab-firestore-buttons-review.test.ts`. A sign-in meanwhile:
  * `lab-firestore-buttons-review-sign-in.test.ts`.
  *
- * A case with `todo` does not hold yet; the reason stands there. Defensive QA verification only: loopback-only benign lab.
+ * The case with `todo` does not hold; its ticket stands there. Defensive QA verification only: loopback-only benign lab.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -59,8 +59,9 @@ const onlyReads = (asked: string[]): BrowserRequestGuard => ({
   },
   ...{ admitTunnel: async () => undefined, admitClientMessage: async () => undefined },
 })
+/** As for every write of a page that the broker sends; the limit is older than this rule. */
 const LOST =
-  'the mark ends when the connection does, though the server still makes the change (`#endTurn` in `lab-vendor-route.ts`)'
+  'systemic-05bfd04083: when the gate or the server breaks the connection, the mark ends with it, though the server still makes the change'
 
 test('a page of a scan saves, whatever it does with itself meanwhile', async t => {
   const review = await startReview(t)
@@ -164,13 +165,17 @@ test('a page of a scan saves, whatever it does with itself meanwhile', async t =
     },
   )
 
-  for (const [what, breaks] of [
-    ['when its connection breaks', async ({ cut }: typeof review) => cut()],
-    ['when its round is stopped', async (_: typeof review, stop: AbortController) => stop.abort()],
+  for (const [what, breaks, more] of [
+    ['when its connection breaks', async ({ cut }: typeof review) => cut(), { todo: LOST }],
+    [
+      'when its round is stopped',
+      async (_: typeof review, stop: AbortController) => stop.abort(),
+      {},
+    ],
   ] as const)
     await t.test(
       `a change on the way ${what} is marked until it is made`,
-      { todo: LOST },
+      more,
       async t => {
         const path = `kc_signed/${what.split(' ').at(-1)}`
         const stop = new AbortController()
@@ -187,26 +192,21 @@ test('a page of a scan saves, whatever it does with itself meanwhile', async t =
         await session.locator('#go').click()
         await until(() => changes().length > count)
         await breaks(review, stop)
-        assert.ok((await until(isOver)) !== null)
-        const isMadeBefore = isMade(path)
+        await pause(100)
         emulator.slow.changeMs = 0
+        assert.ok(!isMade(path))
         // A proof that begins now, and in whose time the change is made.
         const verdict = await run.proves(() => until(() => isMade(path)))
         assert.ok(isMade(path))
-        t.diagnostic(
-          `made before its mark ended: ${isMadeBefore}; the proof in whose time it was made: ${verdict}`,
-        )
-        assert.notEqual(verdict, 'confirmed')
+        t.diagnostic(`the proof in whose time it was made: ${verdict}`)
+        assert.equal(verdict, 'foreign_mutations_in_window')
+        assert.ok((await until(isOver)) !== null)
+        assert.equal(await run.proves(async () => {}), 'confirmed', 'the next one stands')
       },
     )
 
   await t.test(
     'a page that leaves its channel with a change in it does not keep the data from a proof',
-    {
-      todo:
-        'nobody asks for the answer before the page closes, so the turn lasts as long as the page (`#endTurn` waits, only `endChanges` ' +
-        'calls `#hear`, in `lab-vendor-route.ts`): every proof of the run waits, and none stands',
-    },
     async t => {
       const { page, presses } = await at(
         'ada',

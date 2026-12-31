@@ -14,6 +14,7 @@ import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import type { LabVendorRoutes } from '../src/domain.ts'
 import type { FirebaseBrowser } from '../src/server/boundary/egress/lab-firebase-service.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   LabVendorSession,
   matchLabVendorHost,
@@ -161,7 +162,7 @@ describe('a request that is cancelled', () => {
       const { lab, routes, quiet } = await openLab(t, { onRequest: answers })
       const stop = new AbortController()
       const outcome = await ask(routes, SIGN_IN_URL, stop.signal, {
-        kind: 'sign_in',
+        ...{ kind: 'sign_in', turns: OUTSIDE_SCAN },
         typed: () => {
           if (lab.tunnels === 0) return { password: ADA.password, account: ADA.email }
           stop.abort()

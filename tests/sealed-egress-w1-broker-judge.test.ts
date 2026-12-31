@@ -359,7 +359,7 @@ describe('live egress judge', () => {
         ...{ assignmentId: undefined, requestGuard: UNGUARDED_REQUESTS, secrets: [] },
         ...{ quiesceOf: HOP_LEASE_ONLY, onLeaving: () => void left++ },
       })
-      const turn = await turns.begin({ writes: [], documents, told: '' }, signal())
+      const turn = await turns.begin({ writes: [], documents, told: '' }, signal(), () => undefined)
       if (turn.kind === 'begun') turn.over()
       return turn.kind === 'begun' ? turn.kind : turn.why
     }

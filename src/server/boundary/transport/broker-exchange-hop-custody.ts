@@ -13,8 +13,15 @@ import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merg
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
-import type { AdmittedHop, EgressForwardJudge, EgressPlane } from '../../core/ports/egress-judge.ts'
-import { brokerDialOf, egressRefusalReasonCode, type RunEgressSeal } from './live-egress-judge.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
+import type {
+  AdmittedHop,
+  EgressDialTarget,
+  EgressForwardJudge,
+  EgressPlane,
+} from '../../core/ports/egress-judge.ts'
+import { egressRefusalReasonCode, type RunEgressSeal } from './live-egress-judge.ts'
+import type { CustodyPreWireHop } from './persona-auth-custody-types.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
@@ -32,7 +39,9 @@ import {
   type PublicAddress,
   type PublicObservation,
   type RawHttpResponse,
+  routeCircuitKey,
   type RouteScope,
+  routeScopeForHop,
   type StagedOutboundHeaders,
   type WireCredentialProvenance,
 } from './broker-types.ts'
@@ -147,6 +156,12 @@ export interface ExchangeHopState {
 }
 
 export type { HopCookieBinding }
+
+/** A write as its address tells it. */
+export interface PlainWrite {
+  readonly method: BrokerHttpRequest['method']
+  readonly url: URL
+}
 
 export type VaultHeaderNames = ReturnType<
   typeof injectPersonaHeadersOntoOutbound
@@ -310,61 +325,144 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     return this.authCustody.liveEgress.latchOf(normalizeRunKey(runId), roundId)
   }
 
-  /** The dialer's ticket for the hop; denies it, with nothing sent, unless the run's live egress judge admits it. */
-  protected async judgeExchangeHop(
-    s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
-    hop: {
+  /**
+   * Everything that is asked before a request leaves: in one place, for one that this broker sends and for a page's write that leaves
+   * by another way (`admitPageWrite`). The first refusal is noted and thrown, and nothing was sent. The address of a call need not name
+   * what it changes: the `commit` of a page at the lab's Firestore names none of its documents. So `changes` are the plain writes that
+   * would make the same change, and each question goes by the call or by each of them:
+   *
+   *   the approval of the scan, and its judge       the call with its whole body, once: an approval may be good for one use. Both ways
+   *                                                 have it from `prepareHttpRequest` before they come here
+   *   the stop switch                               the call
+   *   the scan's addresses, and what it left out    each change; the call has it from its approval
+   *   whose account an address names, by one read   the call and each change
+   *   a round that ends sessions, the lane, a call
+   *   that ended a session before, the own account  the call and each change
+   *   an account that cannot sign in any more       the account, once and after the others: it may be let through as the one try
+   *   the live target, for the copy that is sent    the call and each change
+   */
+  protected async askBeforeWire(
+    leaving: {
+      readonly req: BrokerHttpRequest
+      readonly grant: Grant
       readonly runKey: string
       readonly plane: EgressPlane
-      readonly method: BrokerHttpRequest['method']
-      readonly address: PublicAddress
-      readonly signal: AbortSignal
+      /** The account that it goes as, and whether by a session of its own. */
+      readonly handle: string | null
+      readonly isolated: boolean
+      readonly call: PlainWrite
+      readonly headers: Parameters<typeof routeScopeForHop>[2]
+      readonly dial: EgressDialTarget
     },
+    changes: readonly PlainWrite[],
+    signal: AbortSignal,
   ): Promise<AdmittedHop> {
-    const { plane, method, address } = hop
-    const { url } = s
-    const forkDial = req.forkDial ?? null
-    const dial = brokerDialOf({ url, address, forkDial })
-    const verdict = await this.authCustody.liveEgress
-      .judgeOf(hop.runKey, req.egress.roundId)
-      .judge({ kind: 'http_request', plane, method, url, dial }, hop.signal)
-    if (verdict.kind !== 'admit')
-      this.denyExchangeHop(s, req, grant, method, verdict.message, egressRefusalReasonCode(verdict))
-    return verdict.ticket
+    const { req, grant, runKey, plane, handle, isolated, call, headers, dial } = leaving
+    this.getKillSwitch().assertAllowed(grant.tenantId ?? null)
+    const deny = ({ method, url }: PlainWrite, reason: string, code: BrokerLocalDenialCode) => {
+      const path = `${url.pathname}${url.search}`
+      const persona = handle === null ? {} : { persona: handle }
+      const detail = { reasonCode: 'broker_denied', reason, method, path, ...persona } as const
+      this.auditDenied(grant, url.origin, detail, req.secrets)
+      throw new BrokerDenied(reason, code)
+    }
+    for (const change of changes) {
+      const scope = this.admissionEngine.admitScopeHop(change.url, grant, { allowQuery: true })
+      if (!scope.allowed) deny(change, scope.reason, 'exchange_hop_refused')
+    }
+    const universe = egressUniverseOf(dial.kind === 'fork' ? dial : null)
+    const custodyHop = ({ method, url }: PlainWrite): CustodyPreWireHop => {
+      const route = routeScopeForHop(method, url.pathname, headers)
+      const template = routeCircuitKey(requireCanonicalOrigin(url.origin), route)
+      return {
+        ...{ runKey, handle, universe, lane: req.lane ?? null, isolated, method, template },
+        ...{ origin: url.origin, pathname: url.pathname },
+      }
+    }
+    // One lazy self read-back may scope an unscoped integer own id before the own-principal veto judges this write.
+    const vetoJudged = universe.kind === 'canonical' && !req.authMutation
+    if (handle !== null && vetoJudged && req.allowSessionDestructive !== true)
+      for (const write of [...changes, call])
+        await this.selfPrincipalReadBack(req, grant, runKey, handle, write, signal)
+    for (const change of changes) {
+      const veto = this.authCustody.addressDenial(custodyHop(change), req)
+      if (veto !== null) deny(change, veto.message, veto.code)
+    }
+    const veto = this.authCustody.preWireDenial(custodyHop(call), req, this.now())
+    if (veto !== null) deny(call, veto.message, veto.code)
+    const { judge } = this.authCustody.liveEgress.judgeOf(runKey, req.egress.roundId)
+    const judged = async (write: PlainWrite): Promise<AdmittedHop> => {
+      const verdict = await judge({ kind: 'http_request', plane, ...write, dial }, signal)
+      if (verdict.kind === 'admit') return verdict.ticket
+      return deny(write, verdict.message, egressRefusalReasonCode(verdict))
+    }
+    for (const change of changes) await judged(change)
+    return judged(call)
   }
 
   /**
-   * Asks for a page's write that leaves by another way than this broker (one at the lab's Firestore) what `executeHttp` asks before it
-   * sends `req`: the run's admission with its approval, and the live egress judge. The judge is asked of `req`, and of each of
-   * `changed`, the addresses of what the write changes where that of `req` names none. Nothing is sent or recorded; a refusal throws.
+   * The ONE lazy `GET <selfReadParent>/<id>` (`PersonaSelfPrincipalLedger.selfReadBackPath`) as the persona's shared
+   * session before its own-principal veto judges `write`: it rides the full broker pipeline, so a read-back
+   * attesting the identity record scopes the id (the custody observes every persona `GET`). A failed read is reported
+   * and the veto stands (fail closed).
+   */
+  private async selfPrincipalReadBack(
+    req: BrokerHttpRequest,
+    grant: Grant,
+    runKey: string,
+    handle: string,
+    { method, url }: PlainWrite,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(
+      runKey,
+      handle,
+      method,
+      url.pathname,
+    )
+    if (pathAndQuery === null) return
+    const readBack: BrokerHttpRequest = {
+      ...{ origin: url.origin, method: 'GET', pathAndQuery, personaHandle: handle },
+      ...{ followRedirects: false, hopCustody: req.hopCustody },
+      egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
+      ...(req.runId !== undefined ? { runId: req.runId } : {}),
+      ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
+      ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
+      ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}), // read back where the write goes
+      ...(req.hostTokenAlone ? { hostTokenAlone: true } : {}), // and with the credential the write carries
+    }
+    try {
+      await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
+    } catch (err) {
+      this.brokerCustodyHost(req, grant, handle, signal, signal).event(
+        'broker.persona_self_read_back_failed',
+        'Own-principal read-back failed; the own-principal veto stands.',
+        { persona: handle, errorClass: err instanceof Error ? err.name : typeof err },
+      )
+    }
+  }
+
+  /**
+   * Asks for a page's write that leaves by another way than this broker (one at the lab's Firestore) what is asked before each write
+   * leaves (`askBeforeWire`). `req` is the call that it is, and `changes` are the plain writes that would change the same. Nothing is
+   * sent or recorded; a refusal throws.
    */
   async admitPageWrite(
     req: BrokerHttpRequest,
-    changed: readonly URL[],
+    changes: readonly PlainWrite[],
     grant: Grant,
     signal: AbortSignal,
   ): Promise<void> {
-    const { method, egress } = req
-    this.getKillSwitch().assertAllowed(grant.tenantId ?? null)
-    const { url: at, initialOrigin: origin } = this.prepareHttpRequest(req, grant)
-    const port = Number(at.port || (at.protocol === 'https:' ? '443' : '80'))
-    const dial = { kind: 'logical_unpinned', origin, port } as const
-    const { judge } = this.authCustody.liveEgress.judgeOf(
-      this.resolveScopeRunKey(req, grant),
-      egress.roundId,
-    )
-    for (const url of [at, ...changed]) {
-      const hop = { kind: 'http_request', plane: egress.plane, method, url, dial } as const
-      const verdict = await judge(hop, signal)
-      if (verdict.kind === 'admit') continue
-      const { message: reason } = verdict
-      const meta = { reasonCode: 'broker_denied', reason, method, path: req.pathAndQuery } as const
-      const persona = req.persona === undefined ? {} : { persona: req.persona }
-      this.auditDenied(grant, origin, { ...meta, ...persona }, req.secrets)
-      throw new BrokerDenied(reason, egressRefusalReasonCode(verdict))
-    }
+    const { url, initialOrigin: origin, ...prepared } = this.prepareHttpRequest(req, grant)
+    const port = Number(url.port || (url.protocol === 'https:' ? '443' : '80'))
+    const leaving = {
+      ...{ req, grant, runKey: this.resolveScopeRunKey(req, grant), plane: req.egress.plane },
+      // The page has the one session that every page of the account has.
+      ...{ handle: prepared.personaHandle ?? null, isolated: false },
+      ...{ call: { method: req.method, url }, headers: prepared.cleanHeaders },
+      dial: { kind: 'logical_unpinned', origin, port },
+    } as const
+    await this.askBeforeWire(leaving, changes, signal)
   }
 
   /**
@@ -382,6 +480,36 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       ...{ mutating: true, signal, forkDial: null },
     })
     return release
+  }
+
+  /** What to end with each run: the page's writes that have left (`untilRunEnds`). */
+  private readonly endsWithRun = new Map<string, Set<() => void>>()
+
+  /** Calls `end` once, when the run of `write` ends, or now when it has ended already; the returned function forgets it. */
+  untilRunEnds(
+    write: Pick<BrokerHttpRequest, 'runId'>,
+    grant: Pick<Grant, 'scopePolicy'>,
+    end: () => void,
+  ): () => void {
+    const runKey = this.resolveScopeRunKey(write, grant)
+    if (this.authCustody.liveEgress.hasEnded(runKey)) {
+      end()
+      return () => undefined
+    }
+    const ends = this.endsWithRun.get(runKey) ?? new Set()
+    this.endsWithRun.set(runKey, ends.add(end))
+    return () => {
+      ends.delete(end)
+      if (ends.size === 0 && this.endsWithRun.get(runKey) === ends) this.endsWithRun.delete(runKey)
+    }
+  }
+
+  override disposeRun(runId: string): void {
+    super.disposeRun(runId)
+    const runKey = normalizeRunKey(runId)
+    const ends = this.endsWithRun.get(runKey) ?? []
+    this.endsWithRun.delete(runKey)
+    for (const end of ends) end()
   }
 
   /**

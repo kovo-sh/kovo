@@ -18,6 +18,7 @@ import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import { refuse, type JsonObject } from './lab-firebase-service.ts'
 import {
   SaidByNumber,
+  type Arrived,
   type AskedTarget,
   type PageMessage,
   type ServerMessage,
@@ -321,7 +322,11 @@ export class WriteChannel {
     readonly number: number
     readonly changes: boolean
     readonly asked: AskedTarget
+    /** Nobody can hear its answer any more. */
+    isLost: boolean
   }[] = []
+  /** The last number up to which the page said that it has the news. */
+  #confirmed = 0
   /** Requests in which somebody waits for news of it. */
   #waits = 0
 
@@ -336,7 +341,16 @@ export class WriteChannel {
   /** Whether a change is on its way in it. One behind a number that is missing is not: the server keeps it, and makes it no sooner. */
   changes(): boolean {
     const missing = this.#said.missing()
-    return this.#unanswered.some(({ number, changes }) => changes && number < missing)
+    return this.#under(({ number }) => number < missing)
+  }
+
+  /** Whether a change that still has to be answered is one of those that `which` says. */
+  #under(which: (change: { readonly number: number }) => boolean): boolean {
+    return this.#unanswered.some(one => one.changes && !one.isLost && which(one))
+  }
+
+  #isIn(messages: readonly PageMessage[]): (change: { readonly number: number }) => boolean {
+    return change => messages.some(({ number }) => number === change.number)
   }
 
   /**
@@ -344,10 +358,13 @@ export class WriteChannel {
    * another word about it.
    */
   hasAnswered(messages: readonly PageMessage[]): boolean {
-    return messages.every(
-      ({ number: asked }) =>
-        !this.#unanswered.some(({ number, changes }) => changes && number === asked),
-    )
+    return !this.#under(this.#isIn(messages))
+  }
+
+  /** Whether the server makes a change in `messages` and tells it, although the page says nothing more. */
+  willAnswer(messages: readonly PageMessage[]): boolean {
+    const [isIn, unsure] = [this.#isIn(messages), this.#said.unsure()]
+    return this.#under(change => isIn(change) && change.number < unsure)
   }
 
   /** Whether the page gives a number that it had used another text now. */
@@ -361,13 +378,14 @@ export class WriteChannel {
       if (number !== null)
         this.#unanswered.push({
           ...{ number, changes: said.writes !== undefined, asked: { target: number } },
+          isLost: false,
         })
     this.#unanswered.sort((a, b) => a.number - b.number)
   }
 
-  /** `isThere`: whether the request may have brought `messages` to the server, and the server took them. */
-  ended(messages: readonly PageMessage[], isThere: boolean): void {
-    const unsaid = this.#said.ended(messages, isThere)
+  /** `arrived`: whether the request brought `messages` to the server, and the server took them. */
+  ended(messages: readonly PageMessage[], arrived: Arrived): void {
+    const unsaid = this.#said.ended(messages, arrived)
     this.#unanswered = this.#unanswered.filter(({ number }) => !unsaid.has(number))
   }
 
@@ -392,6 +410,16 @@ export class WriteChannel {
     this.#unanswered = []
   }
 
+  /** Nobody can ask any more what became of the changes that are on their way. */
+  isUnheard(): void {
+    for (const one of this.#unanswered) one.isLost = true
+  }
+
+  /** The page has the news up to `number`. The server forgets them then. */
+  confirms(number: number): void {
+    if (number > this.#confirmed && number <= this.#heardUpTo) this.#confirmed = number
+  }
+
   waitBegins(): void {
     this.#waits++
   }
@@ -400,10 +428,19 @@ export class WriteChannel {
     this.#waits--
   }
 
-  /** The query of a request that waits for the answer to a change nobody listens for any more, without the channel's id; or null. */
+  /** Whether somebody else than one request waits for news of it. */
+  othersWait(): boolean {
+    return this.#waits > 1
+  }
+
+  /**
+   * The query of a request that waits for the answer to a change nobody listens for any more, without the channel's id; or null. A page
+   * that is there may only be between two such requests. So this one confirms nothing that the page has not, or the page would never be
+   * told; and its answer lasts (`CI=0`), because it begins with what Kovo has heard already.
+   */
   unheard(): URLSearchParams | null {
     if (!this.changes() || this.#waits > 0) return null
-    const heard = String(this.#heardUpTo)
-    return new URLSearchParams({ VER: '8', RID: 'rpc', CI: '1', TYPE: 'xmlhttp', AID: heard })
+    const has = String(this.#confirmed)
+    return new URLSearchParams({ VER: '8', RID: 'rpc', CI: '0', TYPE: 'xmlhttp', AID: has })
   }
 }

@@ -18,14 +18,19 @@ export interface AskedChange {
 /**
  * Why a change does not leave. `no_address`: the scan has no address for this data; `visit`: the visit allows no such change;
  * `not_allowed`: the scan has no approval for it, or its account none for the address; `shared_account`: it names an account that every
- * test of the scan uses; `no_turn`: a test held the data for too long; `over`: the page is gone.
+ * test of the scan uses; `own_account`: it names the account of its page; `ended_session`: a change like it ended a session of the scan before; `signed_out`: its account cannot sign in
+ * any more; `no_turn`: a test held the data for too long; `stopped`: the run or the round was stopped; `over`: the page is gone.
  */
 export type WhyNoTurn =
   | 'no_address'
   | 'visit'
   | 'not_allowed'
   | 'shared_account'
+  | 'own_account'
+  | 'ended_session'
+  | 'signed_out'
   | 'no_turn'
+  | 'stopped'
   | 'over'
 
 /** The same in words, as the end of a sentence. */
@@ -39,8 +44,16 @@ export function whyNoTurn(why: WhyNoTurn): string {
       return "the scan may not make it at the address of the lab's Firestore"
     case 'shared_account':
       return 'it is about an account that every test of the scan uses'
+    case 'own_account':
+      return "it is about the page's own account, and other tests of the scan sign in with that"
+    case 'ended_session':
+      return 'a change like it ended a session of the scan before'
+    case 'signed_out':
+      return 'its account cannot sign in any more'
     case 'no_turn':
       return 'a test of the scan held the data for too long'
+    case 'stopped':
+      return 'the scan, or the part of it that the page belongs to, was stopped'
     case 'over':
       return 'the page was closed before that'
     default:
@@ -54,11 +67,18 @@ export type ChangeTurn =
   | { readonly kind: 'begun'; readonly over: () => void }
 
 export interface ChangeTurns {
-  /** Resolves when `change` may leave, or may not. */
-  begin(change: AskedChange, signal: AbortSignal): Promise<ChangeTurn>
+  /**
+   * Resolves when `change` may leave, or may not; the end of `signal` ends the waiting. Once it has left it goes on until its answer is
+   * here. `cut` ends it before that: for whoever gives the turn to call, when nobody of theirs may ask anything any more.
+   */
+  begin(change: AskedChange, signal: AbortSignal, cut: () => void): Promise<ChangeTurn>
 }
 
-const BEGUN: ChangeTurn = Object.freeze({ kind: 'begun', over: () => undefined })
-
-/** Outside a scan nobody holds the data, and nobody asks who changed it. */
-export const OUTSIDE_SCAN: ChangeTurns = Object.freeze({ begin: async () => BEGUN })
+/** Outside a scan nobody holds the data, and nobody asks who changed it. So a change ends with its browser. */
+export const OUTSIDE_SCAN: ChangeTurns = Object.freeze({
+  begin: async (_change, signal, cut) => {
+    signal.addEventListener('abort', cut, { once: true })
+    if (signal.aborted) cut()
+    return { kind: 'begun', over: () => signal.removeEventListener('abort', cut) }
+  },
+} satisfies ChangeTurns)

@@ -94,11 +94,12 @@ type FirestoreAsk =
       readonly database: string
     } & PlainChange)
   | { readonly kind: 'opening'; readonly channel: ChannelKind }
-  /** `id`: the channel's. */
+  /** `id`: the channel's; `has`: up to where the page says that it has the news. */
   | {
       readonly kind: 'message' | 'wait' | 'goodbye'
       readonly channel: ChannelKind
       readonly id: string
+      readonly has: number
     }
 
 type Refusal = { readonly kind: 'refused'; readonly reason: string }
@@ -165,8 +166,9 @@ function channelAsk(
   if (second !== undefined) return UNKNOWN
   if (id === undefined) return method === 'POST' ? { kind: 'opening', channel } : UNKNOWN
   if (method !== 'GET' && method !== 'POST') return UNKNOWN
-  if (query.get('TYPE') === 'terminate') return { kind: 'goodbye', channel, id }
-  return { kind: method === 'GET' ? 'wait' : 'message', channel, id }
+  const has = Number(query.get('AID'))
+  if (query.get('TYPE') === 'terminate') return { kind: 'goodbye', channel, id, has }
+  return { kind: method === 'GET' ? 'wait' : 'message', channel, id, has }
 }
 
 /** What a request asks, or why it may not. A path is read as the lab's server reads it. */
@@ -394,6 +396,8 @@ export class LabFirestoreCustody implements FirestoreListening {
   readonly #changing = new Set<FirestoreCall>()
   /** The waits for news that left and have no answer yet. */
   readonly #waiting = new Set<FirestoreCall>()
+  /** The addresses with which Kovo itself listens. */
+  readonly #listensItself = new WeakSet<URL>()
   /** The refusals that the scan was told of in words of their own. */
   readonly #told = new WeakSet<Refusal>()
   /** One of the changes left, and nobody will ever hear what became of it. */
@@ -488,7 +492,8 @@ export class LabFirestoreCustody implements FirestoreListening {
       ask.channel === 'Write' ? changeInWrite(kind, ask, words.messages, user, hidden) : null
     if (change !== null && 'kind' in change)
       return change.kind === 'refused' ? change : this.#never(change)
-    if (ask.kind === 'wait') query.others.set('CI', '1')
+    // A page gets an answer when it is whole, so it has to be short.
+    if (ask.kind === 'wait' && !this.#listensItself.has(url)) query.others.set('CI', '1')
     const said = words.kind === 'said' ? { ...form, others: words.form } : form
     const [inQuery, inForm] = form.held.length > 0 ? [null, token.value] : [token.value, null]
     const search = withBlock(query, '$httpHeaders', inQuery)
@@ -610,6 +615,14 @@ export class LabFirestoreCustody implements FirestoreListening {
       : !this.#changing.has(call)
   }
 
+  /** Whether the server still makes a change in `call` and tells it, although the page is gone. */
+  willAnswer(call: FirestoreCall): boolean {
+    const { ask, says } = call
+    return ask.kind === 'message'
+      ? (this.#writes.get(ask.id)?.willAnswer(says) ?? false)
+      : this.#changing.has(call)
+  }
+
   /** From now on no new change leaves. */
   closeChanges(): void {
     if (this.#changesAre === 'open') this.#changesAre = 'closing'
@@ -625,14 +638,27 @@ export class LabFirestoreCustody implements FirestoreListening {
     return ask.kind === 'goodbye' && (this.#writes.get(ask.id)?.changes() ?? false)
   }
 
-  /** The requests that ask for the answers nobody listens for any more: the page went away, or is about to say goodbye. */
+  /** The requests that ask for the answers nobody listens for: the page went away, is about to say goodbye, or is slow to ask. */
   unheard(): URL[] {
     return [...this.#writes].flatMap(([id, channel]) => {
       const query = channel.unheard()
       if (query === null) return []
       query.set('SID', id)
-      return [new URL(`https://${FIRESTORE_HOST}${WRITE_CHANNEL}?${query}`)]
+      const url = new URL(`https://${FIRESTORE_HOST}${WRITE_CHANNEL}?${query}`)
+      this.#listensItself.add(url)
+      return [url]
     })
+  }
+
+  /** Whether a page listens now in the channel in which Kovo is about to, with `url`: the server tells only the last one that asks. */
+  isHeard(url: URL): boolean {
+    const id = this.#listensItself.has(url) ? url.searchParams.get('SID') : null
+    return id !== null && (this.#writes.get(id)?.othersWait() ?? false)
+  }
+
+  /** The answer to `call` has begun, and `soFar` is there of it. */
+  hears({ ask }: FirestoreCall, soFar: string): void {
+    if (ask.kind === 'wait') this.#channel(ask.id)?.hears(readServerWords(soFar))
   }
 
   /** An admitted request is on its way: its answer may be overtaken by the news it asks for. */
@@ -640,6 +666,7 @@ export class LabFirestoreCustody implements FirestoreListening {
     const { ask, says } = call
     switch (ask.kind) {
       case 'message':
+        this.#writes.get(ask.id)?.confirms(ask.has)
         return this.#channel(ask.id)?.says(says)
       case 'goodbye':
         return this.#channel(ask.id)?.ends()
@@ -647,6 +674,7 @@ export class LabFirestoreCustody implements FirestoreListening {
         return void this.#changing.add(call)
       case 'wait':
         this.#waiting.add(call)
+        this.#writes.get(ask.id)?.confirms(ask.has)
         return this.#writes.get(ask.id)?.waitBegins()
       case 'opening':
       case 'plain':
@@ -663,12 +691,13 @@ export class LabFirestoreCustody implements FirestoreListening {
     if (this.#changing.delete(call) && left) this.#lost = true
     if (ask.kind === 'wait') this.#writes.get(ask.id)?.waitEnds()
     // One that left may have arrived, and then the channel tells its answer.
-    if (ask.kind === 'message') this.#writes.get(ask.id)?.ended(says, left)
+    if (ask.kind === 'message') this.#writes.get(ask.id)?.ended(says, left ? 'maybe' : 'no')
   }
 
-  /** Nobody can ask any more what became of the changes in a channel. */
-  cannotHear(): void {
+  /** Kovo asked with `url`, and nobody can ask any more what became of the changes in that channel. */
+  cannotHear({ searchParams }: URL): void {
     this.#lost = true
+    this.#writes.get(searchParams.get('SID') ?? '')?.isUnheard()
   }
 
   /** The lab's Firestore answered `call`: from the opening on, the channel is this browser's. */
@@ -684,7 +713,7 @@ export class LabFirestoreCustody implements FirestoreListening {
           const channel = new WriteChannel(user)
           this.#writes.set(id, channel)
           channel.says(says)
-          channel.ended(says, true)
+          channel.ended(says, 'yes')
           return channel.hears(said)
         }
         const channel = new ListenChannel()
@@ -698,7 +727,7 @@ export class LabFirestoreCustody implements FirestoreListening {
         const channel = this.#listens.get(ask.id) ?? writes
         if (ask.kind === 'wait') writes?.waitEnds()
         // The server takes all messages of a request, or none.
-        else writes?.ended(says, status === 200)
+        else writes?.ended(says, status === 200 ? 'yes' : 'no')
         if (status === 200)
           return ask.kind === 'wait'
             ? channel?.hears(readServerWords(body.toString('utf8')))

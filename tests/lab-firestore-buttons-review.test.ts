@@ -3,7 +3,7 @@
  * messages of a page that no library writes, connections that break, and what the broker refuses of a page's ordinary write. Counted is
  * what arrived at the emulator, never what the page was told. With a browser: `tests/ui/lab-firestore-buttons-review.test.ts`.
  *
- * A case with `todo` does not hold yet; the reason stands there. Defensive QA verification only: loopback-only benign lab.
+ * The case with `todo` does not hold; its ticket stands there. Defensive QA verification only: loopback-only benign lab.
  */
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
@@ -110,8 +110,9 @@ async function startPage(t: TestContext) {
   }
   return { lab, cut, token, emulator, turns, page, openWrite, hears, isMade }
 }
+/** As for every write of a page that the broker sends; the limit is older than this rule. */
 const LOST =
-  'the turn ends as soon as the connection breaks, though the server still makes the change (`#endTurn` in `lab-vendor-route.ts`)'
+  'systemic-05bfd04083: when the gate or the server breaks the connection, the turn ends with it, though the server still makes the change'
 
 describe('each change is made while its turn lasts', () => {
   test('when a message comes twice, in two requests, beside others and before the one that it follows', async t => {
@@ -184,7 +185,7 @@ describe('each change is made while its turn lasts', () => {
     )
   })
 
-  test('when the page stops with the change on its way', { todo: LOST }, async t => {
+  test('when the page stops with the change on its way', async t => {
     const { page, turns, token, lab, isMade, emulator } = await startPage(t)
     emulator.slow.changeMs = 300
     void page.send(post(`${DOCUMENTS}:commit`, { writes: [says('kc_signed/lost')] }, bearer(token)))
@@ -271,7 +272,7 @@ async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
         quiesceOf: HOP_LEASE_ONLY,
         onLeaving: () => undefined,
       },
-    }).begin({ writes: [], documents, told: '' }, signal)
+    }).begin({ writes: [], documents, told: '' }, signal, () => undefined)
     if (turn.kind === 'refused') return turn.why
     turn.over()
     return turn.kind
@@ -287,7 +288,7 @@ async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
 
 describe("what the scan's guards refuse", () => {
   test('one document in a batch is enough, wherever it stands and however its name is written', async t => {
-    const { begins } = await startBroker(t, forkableAtS0)
+    const { begins, ordinary } = await startBroker(t, forkableAtS0)
     const note = ['kc_notes', '1']
     const shared = [
       ['users', IDS.bob],
@@ -302,41 +303,32 @@ describe("what the scan's guards refuse", () => {
         [...Array.from({ length: 40 }, () => note), one],
       ])
         assert.equal(await begins('eve', batch), 'shared_account', one.join('/'))
-    for (const one of [note, ['users', IDS.eve], ['users', `${IDS.bob}x`], ['kc_notes', 'a?b#c']])
+    for (const one of [note, ['users', `${IDS.bob}x`], ['kc_notes', 'a?b#c']])
       assert.equal(await begins('eve', [one]), 'begun', one.join('/'))
+    // Her own account is no more hers to change than by an ordinary write; for another page it is one document of many.
+    assert.equal(await ordinary('eve', `users/${IDS.eve}`), 'own_principal_mutation')
+    assert.equal(await begins('eve', [['users', IDS.eve]]), 'own_account')
+    assert.equal(await ordinary('bob', `users/${IDS.eve}`), 'sent')
+    assert.equal(await begins('bob', [['users', IDS.eve]]), 'begun')
   })
 
-  test(
-    "an account's page changes the account that every test uses no more than by an ordinary write",
-    {
-      todo:
-        'on a target that cannot fork the broker refuses this as `own_principal_mutation`; `admitPageWrite` never asks ' +
-        '`authCustody.preWireDenial` (`broker-exchange-hop-custody.ts`)',
-    },
-    async t => {
-      const { begins, ordinary, seen } = await startBroker(t, refusedAtS0('engine_unforkable'))
-      assert.equal(await ordinary('bob', `users/${IDS.bob}`), 'own_principal_mutation')
-      assert.deepEqual(seen, [])
-      assert.notEqual(await begins('bob', [['users', IDS.bob]]), 'begun')
-    },
-  )
+  test("an account's page changes the account that every test uses no more than by an ordinary write", async t => {
+    const { begins, ordinary, seen } = await startBroker(t, refusedAtS0('engine_unforkable'))
+    assert.equal(await ordinary('bob', `users/${IDS.bob}`), 'own_principal_mutation')
+    assert.deepEqual(seen, [])
+    assert.notEqual(await begins('bob', [['users', IDS.bob]]), 'begun')
+  })
 
-  test(
-    'nor does any page while a round that ends sessions is open',
-    {
-      todo: 'the broker refuses it as `session_ending_shared_principal`; `admitPageWrite` does not ask that either',
-    },
-    async t => {
-      const { broker, begins, ordinary, seen } = await startBroker(
-        t,
-        refusedAtS0('engine_unforkable'),
-      )
-      t.after(broker.openSessionEndingRound(RUN, new Set(['bob'])))
-      assert.equal(await ordinary('eve', `users/${IDS.bob}`), 'session_ending_shared_principal')
-      assert.deepEqual(seen, [])
-      assert.notEqual(await begins('eve', [['users', IDS.bob]]), 'begun')
-    },
-  )
+  test('nor does any page while a round that ends sessions is open', async t => {
+    const { broker, begins, ordinary, seen } = await startBroker(
+      t,
+      refusedAtS0('engine_unforkable'),
+    )
+    t.after(broker.openSessionEndingRound(RUN, new Set(['bob'])))
+    assert.equal(await ordinary('eve', `users/${IDS.bob}`), 'session_ending_shared_principal')
+    assert.deepEqual(seen, [])
+    assert.notEqual(await begins('eve', [['users', IDS.bob]]), 'begun')
+  })
 
   test('a name that the lab reads in another way changes nothing there', async t => {
     const { page, token, lab, emulator } = await startPage(t)
@@ -390,19 +382,13 @@ describe("what the scan's guards refuse", () => {
     assert.equal(emulator.fieldsOf('kc_signed/b'), null)
   })
 
-  test(
-    'whoever is told why a change did not leave is told the truth when the run was stopped',
-    {
-      todo: '`whyRefused` takes every error of the barrier for a test that held the data too long (`lab-data-turns.ts`)',
-    },
-    async t => {
-      const { broker, begins, origin } = await startBroker(t, forkableAtS0)
-      const scope = { runId: RUN, assignmentId: 'proof', origin }
-      await broker.acquireQuiesceLease(scope, AbortSignal.timeout(5_000))
-      const waiting = begins('eve', [['kc_notes', '1']])
-      await pause(50)
-      broker.disposeRun(RUN)
-      assert.notEqual(await waiting, 'no_turn')
-    },
-  )
+  test('whoever is told why a change did not leave is told the truth when the run was stopped', async t => {
+    const { broker, begins, origin } = await startBroker(t, forkableAtS0)
+    const scope = { runId: RUN, assignmentId: 'proof', origin }
+    await broker.acquireQuiesceLease(scope, AbortSignal.timeout(5_000))
+    const waiting = begins('eve', [['kc_notes', '1']])
+    await pause(50)
+    broker.disposeRun(RUN)
+    assert.notEqual(await waiting, 'no_turn')
+  })
 })

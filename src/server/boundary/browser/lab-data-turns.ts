@@ -4,8 +4,8 @@
  * change of a page is, for the scan, the plain call `POST <data address>/documents:commit`:
  *
  *   asked    a page of the scan, what every write of a page is asked: the guard of its visit, the approval of the scan, the judge of
- *            the live target. That one goes by paths, so it is asked of each changed document too: the address of a `commit` names none.
- *            A `guarded` visit only reads. Its guard is not asked, as for a message on a WebSocket: a veto of it would end the visit
+ *            the live target. Most of them go by paths, so they are asked of each changed document too: the address of a `commit` names none.
+ *            It is one list for every write that leaves (`askBeforeWire` in `transport/broker-exchange-hop-custody.ts`). A `guarded` visit only reads. Its guard is not asked, as for a message on a WebSocket: a veto of it would end the visit
  *   waits    until no proof of another worker holds the address, as a write that the broker sends does
  *   marked   as sent and without a record in the run's list of requests (`wire-tap-dispatch-span.ts`): a proof whose time it falls into
  *            reads it as a write of somebody else. It is no evidence, and nobody makes a record of a call that never left in this form.
@@ -22,14 +22,20 @@ import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { FIRESTORE_HOST } from '../egress/lab-firebase-service.ts'
 import {
   OUTSIDE_SCAN,
+  type AskedChange,
   type ChangeTurn,
   type ChangeTurns,
   type WhyNoTurn,
 } from '../egress/lab-firestore-turns.ts'
 import type { BrokerHttpRequest, Grant, RequestBroker } from '../transport/broker.ts'
 import { isBrokerDenied } from '../transport/broker-denial.ts'
+import type { PlainWrite } from '../transport/broker-exchange-hop-custody.ts'
 import { egressRefusalReasonCode } from '../transport/live-egress-judge.ts'
 import { OriginQuiesceError } from '../transport/origin-quiesce-barrier.ts'
+import {
+  isCustodyDenialCode,
+  type CustodyDenialCode,
+} from '../transport/persona-principal-vetoes.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { LiveUnansweredHop } from './scoped-browser-live-page-types.ts'
 import { brokerLeaseOf, openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
@@ -38,7 +44,7 @@ import type { BrowserQuiesceOf } from './wire-tap.ts'
 
 /** One visit of a scan, as the changes of its pages need it. `persona`: none for a visitor's. */
 export interface DataVisit {
-  readonly broker: Pick<RequestBroker, 'admitPageWrite' | 'enterPageWrite'>
+  readonly broker: Pick<RequestBroker, 'admitPageWrite' | 'enterPageWrite' | 'untilRunEnds'>
   readonly grant: Grant
   readonly persona: string | undefined
   readonly runId: string | undefined
@@ -66,21 +72,85 @@ const documentAt = (commit: URL, path: readonly string[]): URL => {
 
 const refused = (why: WhyNoTurn): ChangeTurn => ({ kind: 'refused', why })
 
+/** The plain writes that would change what `change` does, one for each document. A document that it writes and deletes has both. */
+function plainWrites({ writes, documents }: AskedChange, commit: URL): PlainWrite[] {
+  const deleted = writes.map(write => (write as { readonly delete?: unknown } | null)?.delete)
+  return documents.map(path => {
+    const url = documentAt(commit, path)
+    // A new document without an id has only the path of its collection.
+    if (path.length % 2 === 1) return { method: 'POST', url }
+    const at = deleted.findIndex(name => documentIn(name) === path.join('/'))
+    if (at !== -1) deleted[at] = null
+    return { method: at === -1 ? 'PATCH' : 'DELETE', url }
+  })
+}
+
+/** The path below `documents` in the full name of a document. */
+const documentIn = (name: unknown): string | null =>
+  typeof name === 'string' ? name.split('/').slice(5).join('/') : null
+
+/** Why the data was not to be had: a test held it for as long as a write waits, or whoever it was for is gone. */
+function whyNoData({ code }: OriginQuiesceError): WhyNoTurn {
+  switch (code) {
+    case 'wait_timeout':
+      return 'no_turn'
+    case 'aborted':
+    case 'barrier_disposed':
+    case 'unknown_lease':
+    case 'lease_revoked':
+    case 'lease_released':
+      return 'stopped'
+    case 'lease_origin_mismatch':
+    case 'lease_worker_mismatch':
+    case 'invalid_origin':
+      return 'not_allowed'
+    default:
+      return assertNever(code, 'OriginQuiesceError')
+  }
+}
+
 /** Why the broker does not let a change begin. Whatever else is wrong there, the change is not allowed. */
 function whyRefused(error: unknown, signal: AbortSignal): WhyNoTurn {
   if (signal.aborted) return 'over'
-  if (error instanceof OriginQuiesceError) return 'no_turn'
-  const isOfLiveTarget =
-    isBrokerDenied(error) &&
-    error.reasonCode === egressRefusalReasonCode({ code: 'live_principal_write' })
-  return isOfLiveTarget ? 'shared_account' : 'not_allowed'
+  if (error instanceof OriginQuiesceError) return whyNoData(error)
+  if (!isBrokerDenied(error)) return 'not_allowed'
+  const { reasonCode } = error
+  if (reasonCode === egressRefusalReasonCode({ code: 'live_principal_write' }))
+    return 'shared_account'
+  return isCustodyDenialCode(reasonCode) ? whyShielded(reasonCode) : 'not_allowed'
 }
 
-/** Marks a change at `commit` from the moment `enter` lets it begin until it is over. */
+/** What the change would have done to the accounts of the scan. */
+function whyShielded(code: CustodyDenialCode): WhyNoTurn {
+  switch (code) {
+    case 'own_principal_mutation':
+      return 'own_account'
+    case 'lane_isolation':
+    case 'session_ending_shared_principal':
+      return 'shared_account'
+    case 'self_brick_quarantined':
+    case 'shared_route_quarantined':
+      return 'ended_session'
+    case 'persona_degraded':
+      return 'signed_out'
+    default:
+      return assertNever(code, 'CustodyDenialCode')
+  }
+}
+
+/** The scan whose data changes, and until when a change of it may last. */
+interface Marking {
+  readonly broker: Pick<RequestBroker, 'untilRunEnds'>
+  readonly grant: Pick<Grant, 'scopePolicy'>
+  readonly runId: string | undefined
+}
+
+/** Marks a change at `commit` from the moment `enter` lets it begin until it is over. The end of the run cuts it. */
 async function markedTurn(
-  grant: Pick<Grant, 'scopePolicy'>,
+  { broker, grant, runId }: Marking,
   commit: URL,
   signal: AbortSignal,
+  cut: () => void,
   enter: () => Promise<() => void>,
 ): Promise<ChangeTurn> {
   const mark = openBrowserHopDispatch({
@@ -90,8 +160,10 @@ async function markedTurn(
   try {
     const leave = await enter()
     mark.onQuiesceAdmitted()
+    const run = runId === undefined ? {} : { runId }
+    const forget = broker.untilRunEnds(run, grant, cut)
     // The mark ends first: whoever waits for the address starts after it.
-    return { kind: 'begun', over: () => (mark.settle(), leave()) }
+    return { kind: 'begun', over: () => (mark.settle(), leave(), forget()) }
   } catch (error) {
     mark.settle()
     return refused(whyRefused(error, signal))
@@ -113,14 +185,14 @@ async function visitRefuses(guard: BrowserRequestGuard, commit: URL): Promise<bo
 
 /** The turns of what the pages of one visit change. */
 export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
-  begin: async (change, signal) => {
+  begin: async (change, signal, cut) => {
     const { broker, grant, persona, runId, assignmentId, secrets } = visit
     const commit = commitAt(grant.labGateway)
     if (commit === null) return refused('no_address')
     if (await visitRefuses(visit.requestGuard, commit)) return refused('visit')
     const headers = { 'content-type': 'application/json' }
     const body = JSON.stringify({ writes: change.writes })
-    return markedTurn(grant, commit, signal, async () => {
+    return markedTurn(visit, commit, signal, cut, async () => {
       const admitted = await visit.quiesceOf(commit.origin)
       const asked: BrokerHttpRequest = {
         ...{ origin: commit.origin, method: 'POST', pathAndQuery: commit.pathname, headers, body },
@@ -135,8 +207,7 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
           admitRepeatedWrite: async () => undefined,
         },
       }
-      const changed = change.documents.map(path => documentAt(commit, path))
-      await broker.admitPageWrite(asked, changed, grant, signal)
+      await broker.admitPageWrite(asked, plainWrites(change, commit), grant, signal)
       const leave = await broker.enterPageWrite(asked, grant, signal)
       visit.onLeaving({
         ...{ url: commit, headers: asRawCallerHeaders(headers) },
@@ -158,16 +229,16 @@ export function runSignInTurns({
   grant,
   runId,
 }: {
-  readonly broker: Pick<RequestBroker, 'enterPageWrite'>
+  readonly broker: Pick<RequestBroker, 'enterPageWrite' | 'untilRunEnds'>
   readonly grant: Pick<Grant, 'scopePolicy' | 'labGateway'>
   readonly runId: string
 }): RunSignInTurns {
   return asker => ({
-    begin: async (change, signal) => {
+    begin: async (change, signal, cut) => {
       const commit = commitAt(grant.labGateway)
       // Nobody asks for this data by an address, so no proof about it stands anywhere.
-      if (commit === null) return OUTSIDE_SCAN.begin(change, signal)
-      return markedTurn(grant, commit, signal, async () => {
+      if (commit === null) return OUTSIDE_SCAN.begin(change, signal, cut)
+      return markedTurn({ broker, grant, runId }, commit, signal, cut, async () => {
         switch (asker) {
           case 'clock':
             return broker.enterPageWrite({ origin: commit.origin, runId }, grant, signal)
