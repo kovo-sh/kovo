@@ -54,6 +54,7 @@ import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
 import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
 import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
+import { isPrivacySwitchOn } from '../domain/env-switch.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
@@ -145,7 +146,7 @@ export function createBroker(options: {
     originBudgetBreaker: {}, storage: options.storage, canaryBroker: options.canaryBroker, runtime: options.runtime,
   }
   if (!target) {
-    return process.env.KOVO_OFFLINE === '1'
+    return isPrivacySwitchOn(process.env.KOVO_OFFLINE)
       ? new RequestBroker({ resolve: async () => [], ...sharedOpts })
       : new RequestBroker(sharedOpts)
   }
