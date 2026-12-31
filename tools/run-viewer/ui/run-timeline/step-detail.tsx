@@ -426,6 +426,7 @@ const SKIP_REASONS: Record<Skipped['reason'], string> = {
 const STOP_REASONS: Record<StopReason, string> = {
   aborted: 'aborted',
   circuit_open: 'circuit breaker open',
+  throttled: 'deferred by a rate limit',
   broker_denied: 'denied by the request broker',
   request_ceiling: 'request limit reached',
 }

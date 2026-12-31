@@ -194,10 +194,10 @@ describe('request broker split parity', () => {
       broker.DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
       types.DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
     )
-    assert.ok(
-      new broker.BrokerThrottled('https://a.example', 1, 'throttled') instanceof
-        broker.BrokerCircuitOpen,
-    )
+    // A rate-limit deferral is a sibling of an open circuit, never an instance of it.
+    const throttled: unknown = new broker.BrokerThrottled('https://a.example', 1, 'throttled')
+    assert.ok(throttled instanceof broker.BrokerThrottled)
+    assert.equal(throttled instanceof broker.BrokerCircuitOpen, false)
   })
 
   it('keeps the retired DNS/TLS/public-root recon helpers and the transport barrel deleted', () => {
