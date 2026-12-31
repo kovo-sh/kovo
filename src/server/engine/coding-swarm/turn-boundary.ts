@@ -54,6 +54,8 @@ interface WireFeedbackState {
   cursor: number
   /** Board head at the latest look: a lead posted since may name a route answered earlier. */
   head: number
+  /** The leads' revision at that look: a claim since follows a lead anew, and posts no board event. */
+  leadRevision: number
   readonly pending: WireAnswers
   /** In the current conversation already. */
   readonly shown: WireAnswers
@@ -74,7 +76,7 @@ export const freshTurnBoundary = (): TurnBoundaryState => ({
   seenResets: 0,
   roleProgress: role.FRESH_ROLE_PROGRESS,
   pushedBatch: null,
-  wire: { cursor: 0, head: 0, pending: new Map(), shown: new Map() },
+  wire: { cursor: 0, head: 0, leadRevision: 0, pending: new Map(), shown: new Map() },
 })
 
 /** Ask the model, or end the session. */
@@ -160,9 +162,11 @@ function unseenWireAnswers(
     if (row.workerId !== workerId && !wire.shown.has(key) && !wire.pending.has(key))
       wire.pending.set(key, row)
   }
-  if (wire.pending.size === 0 || (wire.pending.size === known && wire.head === board.head))
-    return []
-  wire.head = board.head
+  const { head, leads } = board
+  const unmoved = wire.head === head && wire.leadRevision === leads.leadRevision
+  if (wire.pending.size === 0 || (wire.pending.size === known && unmoved)) return []
+  wire.head = head
+  wire.leadRevision = leads.leadRevision
   const followed = board.leads
     .rows()
     .filter(
