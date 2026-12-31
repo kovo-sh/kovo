@@ -4,9 +4,10 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { openTeamRequest } from '../../src/server/app/rpc/pro-license-team.ts'
+import { openTeamRequest, teamRequestActor } from '../../src/server/app/rpc/pro-license-team.ts'
 import type { TeamAuthOptions, TeamRequest } from '../../src/server/app/rpc/pro-license-team.ts'
 import type { Store } from '../../src/server/store.ts'
+import { assertNever } from '../../src/shared/run-status.ts'
 import { sendSameOriginHop } from './serve-bootstrap-hop.ts'
 import {
   isAllowedSecFetchSite,
@@ -34,11 +35,36 @@ type Admission =
   | { readonly kind: 'handled' }
   | { readonly kind: 'admitted'; readonly request: TeamRequest }
 
+const isSignInCall = (pathname: string): boolean =>
+  pathname === START_PATH || pathname === POLL_PATH
+
+/**
+ * Whether a browser without the local session may go on to `admitTeamRequest`. A signed-in member may. Anyone else gets
+ * only the sign-in page and its two calls, and only once the workspace has an admin: the first account to sign in to an
+ * empty workspace becomes its admin, so that sign-in still needs the owner's local session.
+ */
+export function teamAdmitsWithoutLocalSession(input: Omit<AdmitInput, 'res' | 'origin'>): boolean {
+  const { req, path, method, store, options } = input
+  const actor = teamRequestActor({ store, options, cookieHeader: req.headers.cookie })
+  switch (actor.kind) {
+    case 'member':
+      return true
+    case 'anonymous':
+      return isSignInCall(path.pathname)
+        ? method === 'POST'
+        : method === 'GET' && !shouldReturnJsonAuthError(path.pathname)
+    case 'local_owner':
+    case 'unclaimed':
+      return false
+    default:
+      return assertNever(actor, 'Unexpected request actor')
+  }
+}
+
 export async function admitTeamRequest(input: AdmitInput): Promise<Admission> {
   const { req, res, path, method, origin, store, options } = input
   // The sign-in page's own calls are the device flow, whatever their path.
-  const signInCall = path.pathname === START_PATH || path.pathname === POLL_PATH
-  if (signInCall) {
+  if (isSignInCall(path.pathname)) {
     await handleSignInCall(input)
     return { kind: 'handled' }
   }
@@ -57,8 +83,8 @@ export async function admitTeamRequest(input: AdmitInput): Promise<Admission> {
   // TanStack Start turns a plain-text error response into the message the page shows.
   if (path.pathname.startsWith('/_serverFn/')) reject(res, status, request.denial)
   else if (status === 401 && method === 'GET' && !shouldReturnJsonAuthError(path.pathname)) {
-    // On a link from another site the browser withholds the SameSite=Strict member cookie, so a signed-in member looks
-    // signed out. Reload from Kovo's own origin before asking anyone to sign in.
+    // Member cookies issued before they became SameSite=Lax are Strict and last 30 days. The browser withholds those on a
+    // link from another site, so reload from Kovo's own origin before asking anyone to sign in.
     if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)) sendSignInPage(res)
     else sendSameOriginHop(res, path, origin)
   } else

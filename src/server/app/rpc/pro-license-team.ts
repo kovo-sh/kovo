@@ -50,6 +50,8 @@ export interface TeamRequest {
   /** `Set-Cookie` values the handler produced; read them after it has finished. */
   readonly cookies: readonly string[]
   readonly signIn: Pick<VcsProvider, 'startDeviceFlow' | 'pollDeviceFlow'>
+  /** Sign out every other browser of every member. */
+  readonly endOtherSessions: () => void
 }
 
 type AuditEntry = Omit<AppendTenantAuditLogInput, 'tenantId' | 'actor'>
@@ -81,9 +83,13 @@ function cookieValue(header: string | undefined, name: string): string | null {
   return pair?.slice(name.length + 1) || null
 }
 
+/**
+ * `SameSite=Lax`, like the local session: a link in Slack or an email opens the page signed in, and the browser withholds
+ * the cookie from cross-site POSTs, fetches and frames. `isAllowedRequestSite` rejects those on the server as well.
+ */
 function sessionCookie(value: string, maxAgeSec: number, origin: string): string {
   const secure = origin.startsWith('https:') ? '; Secure' : ''
-  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure}`
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secure}`
 }
 
 function identify(
@@ -98,16 +104,28 @@ function identify(
   return store.teamAuth.hasMembers() ? { kind: 'anonymous' } : { kind: 'unclaimed' }
 }
 
-/** Identify who is asking and decide whether they may, before any handler runs. */
-export function openTeamRequest(input: TeamRequestInput): TeamRequest {
-  const { store, options, method, pathname, origin } = input
+function identifyRequest(input: Pick<TeamRequestInput, 'store' | 'options' | 'cookieHeader'>) {
+  const { store, options } = input
   const now = options.now ?? Date.now
   const token = cookieValue(input.cookieHeader, SESSION_COOKIE)
   const license: LicenseOptions = {
     ...(options.licensePublicKeys ? { publicKeys: options.licensePublicKeys } : {}),
     nowSec: Math.floor(now() / 1000),
   }
-  const actor = identify(store, readLicense(store, license), token, now())
+  return { now, token, license, actor: identify(store, readLicense(store, license), token, now()) }
+}
+
+/** Who is asking, without deciding or auditing anything. */
+export function teamRequestActor(
+  input: Pick<TeamRequestInput, 'store' | 'options' | 'cookieHeader'>,
+): RequestActor {
+  return identifyRequest(input).actor
+}
+
+/** Identify who is asking and decide whether they may, before any handler runs. */
+export function openTeamRequest(input: TeamRequestInput): TeamRequest {
+  const { store, options, method, pathname, origin } = input
+  const { now, token, license, actor } = identifyRequest(input)
   const operation = requestOperation(method, pathname)
   const denial = accessDenial(actor, operation.permission)
   auditRequest(store, actor, operation, denial, method)
@@ -134,7 +152,8 @@ export function openTeamRequest(input: TeamRequestInput): TeamRequest {
         vcs: signedOut ? { ...base.vcs, ...signIn } : base.vcs,
       }),
   }
-  return { actor, denial, scope, cookies, signIn }
+  const endOtherSessions = () => store.teamAuth.deleteOtherSessions(token)
+  return { actor, denial, scope, cookies, signIn, endOtherSessions }
 }
 
 function auditRequest(
