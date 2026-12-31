@@ -96,10 +96,9 @@ export async function coldRestartRound(
 }
 
 /** The arms of a restarted round its script tags by name. */
-export const UNREVOKED_ROLES = ['unrevokedBefore', 'unrevokedAfter'] as const
-export type UnrevokedRole = (typeof UNREVOKED_ROLES)[number]
+type UnrevokedRole = 'unrevokedBefore' | 'unrevokedAfter'
 
-export type TemporalRestartArms =
+type TemporalRestartArms =
   | { readonly kind: 'none' }
   | { readonly kind: 'bound'; readonly boundary: TemporalRestartBoundary<RecordedProveExchange> }
   | {

@@ -712,8 +712,8 @@ export function openRoundSandbox(
     // P5C: `kovo.fork` runs the callback's hops on a lab fork of the booted target (a proof round's own auto-fork).
     fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
     coldRestart: () => {
-      const { oracle, mode } = input
-      const settles = oracle !== undefined && settlesTemporalSameSurface({ oracle, mode })
+      const { oracle } = input
+      const settles = oracle !== undefined && settlesTemporalSameSurface({ ...input, oracle })
       return callGate(() => coldRestartRound(core, state, settles))
     },
     settle: roundSettleApi({

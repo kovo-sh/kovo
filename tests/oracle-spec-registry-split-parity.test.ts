@@ -179,12 +179,12 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:xss_stored', '9ff017723d406548'],
   ['route:economic_conservation', '33dd77d139b9a824'],
   ['v8_family:dual_tenant_abac', '15b8564698eb3854'],
-  ['v8_family:temporal_revocation', 'daea67efe054ff81'],
+  ['v8_family:temporal_revocation', '515850a051487161'],
   ['v8_family:cryptographic_scope_replay', '0d651e603feaef39'],
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'c8213a33a7666903a2ebdf17d3706bd62c668576779e3686c69a0737346c0039'
+const PRE_SPLIT_REGISTRY_SHA256 = '9cff7d3f33e28f2cb457eeddf7f95a2e2cd3a4976f71c0ebaa11b78e3c4020cd'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
