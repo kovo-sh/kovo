@@ -33,6 +33,10 @@ const auth0Schema = z.strictObject({
     .array(
       client.extend({
         clientSecret: z.string().min(1).nullable(),
+        /** Empty for a server that signs nobody in. */
+        redirectUris: z.array(z.url()),
+        /** Its rights at the tenant's Management API; absent when it has none, as in every older state. */
+        management: z.array(z.string().min(1)).min(1).optional(),
         /** Where a browser may go after signing out; absent when the lab file lists nothing, as in every older state. */
         logoutUris: z.array(z.url()).optional(),
         /** Whether its accounts sign in to an organization: if the request names one, always, or never. */
@@ -64,6 +68,8 @@ const auth0Schema = z.strictObject({
     .default([]),
   /** Whether tokens hold `org_name` beside `org_id`. */
   organizationNames: z.boolean().default(false),
+  /** Every role of the accounts with the id the Management API gives it; empty when no client has `management`. */
+  roles: z.array(z.strictObject({ id: z.string().min(1), name: z.string().min(1) })).default([]),
   /** One entry per account of the lab, by its email. `id`: the user id, null to make one up from the email. */
   accounts: z.array(
     z.strictObject({

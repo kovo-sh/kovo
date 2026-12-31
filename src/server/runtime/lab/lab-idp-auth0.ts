@@ -10,10 +10,11 @@
  *   - a refresh token comes only with `offline_access`, and a renewal answers without a new one;
  *   - an app may ask for the ID token alone, with a nonce and as a form (`ext-oidc-response.ts`);
  *   - it has two addresses for signing out, which lead only where the client's list allows ({@link auth0SignOut});
- *   - an account may sign in to an organization it is a member of (`lab-idp-auth0-organizations.ts`).
+ *   - an account may sign in to an organization it is a member of (`lab-idp-auth0-organizations.ts`);
+ *   - the app's server gets tokens for itself, and with them reads and changes users and roles (`lab-idp-auth0-management.ts`).
  * What no public source settles is refused.
  */
-import { createHash } from 'node:crypto'
+import { z } from 'zod'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import type { OidcClaims } from './ext-mock-oidc.ts'
 import { errorAtApp } from './ext-oidc-response.ts'
@@ -24,6 +25,9 @@ import {
   askedOrganization,
   organizationClaims,
 } from './lab-idp-auth0-organizations.ts'
+import { auth0ProfileOf, auth0UserId } from './lab-idp-auth0-directory.ts'
+import type { Auth0Directory } from './lab-idp-auth0-directory.ts'
+import { auth0ServerGrant } from './lab-idp-auth0-management.ts'
 import type { LabIdpAccount, LabIdpAuth0Config } from './lab-idp-config.ts'
 
 /** Every address the tenant has in the lab. */
@@ -50,70 +54,80 @@ export const auth0Issuer = ({ domain }: LabIdpAuth0Config): string => `https://$
 export const auth0Url = ({ domain }: LabIdpAuth0Config, path: string): string =>
   `https://${domain}${path}`
 
-const digest = (...parts: string[]): string =>
-  createHash('sha256').update(parts.join('\0')).digest('hex')
-
-const settingsOf = ({ accounts }: LabIdpAuth0Config, email: string) => {
-  const own = accounts.find(a => a.email === email)
-  if (own === undefined) throw new Error('lab Auth0: an account has no settings of its own')
-  return own
+/** The roles and groups that the tenant's own code puts in a claim. */
+function namedClaims(
+  { claimNames }: LabIdpAuth0Config,
+  { roles, groups }: { roles: readonly string[]; groups: readonly string[] },
+): Record<string, string[]> {
+  const custom = [
+    [claimNames.roles, roles],
+    [claimNames.groups, groups],
+  ] as const
+  return Object.fromEntries(
+    custom.flatMap(([claim, values]) =>
+      claim === null || values.length === 0 ? [] : [[claim, [...values]]],
+    ),
+  )
 }
-
-/** The user id: the one the lab file gives, else one that follows from the address. */
-const subjectOf = (provider: LabIdpAuth0Config, email: string): string =>
-  settingsOf(provider, email).id ?? `auth0|${digest('auth0', email).slice(0, 24)}`
 
 /** The account's user id and every claim it can have; {@link auth0Rules} picks what a token holds. */
 export function auth0Subject(
   provider: LabIdpAuth0Config,
   account: LabIdpAccount,
 ): { sub: string; claims: OidcClaims } {
-  const { email, name, roles, groups } = account
-  const { claimNames } = provider
-  const custom = [
-    [claimNames.roles, roles],
-    [claimNames.groups, groups],
-  ] as const
-  const [nickname = email] = email.split('@')
-  // Auth0 gives an account without a picture one of Gravatar's, which falls back to its first two letters.
-  // kovo-cap: render:the picture shows two letters
-  const letters = encodeURIComponent(`https://cdn.auth0.com/avatars/${nickname.slice(0, 2)}.png`)
-  const avatar = `https://s.gravatar.com/avatar/${digest(email).slice(0, 32)}`
+  const { email, name } = account
   return {
-    sub: subjectOf(provider, email),
+    sub: auth0UserId(provider, email),
     claims: {
       name,
-      nickname,
-      picture: `${avatar}?s=480&r=pg&d=${letters}`,
+      ...auth0ProfileOf(email),
       email,
-      email_verified: settingsOf(provider, email).emailVerified,
-      ...Object.fromEntries(
-        custom.flatMap(([claim, values]) =>
-          claim === null || values.length === 0 ? [] : [[claim, [...values]]],
-        ),
-      ),
+      email_verified: provider.accounts.find(a => a.email === email)?.emailVerified === true,
+      ...namedClaims(provider, account),
     },
   }
 }
 
 type Claims = Readonly<Record<string, unknown>>
 
+/** The same claims of a user of the directory, as it is now; null when there is none. */
+function directoryClaims(
+  provider: LabIdpAuth0Config,
+  directory: Auth0Directory,
+  sub: string,
+): Claims | null {
+  const user = directory.user(sub)
+  if (user === null) return null
+  const { name, nickname, picture, given_name, family_name, email, email_verified, groups } = user
+  const profile = { name, nickname, picture, given_name, family_name }
+  const roles = directory.rolesOf(user).map(role => role.name)
+  return {
+    ...Object.fromEntries(Object.entries(profile).filter(([, value]) => value !== null)),
+    ...{ email, email_verified },
+    ...namedClaims(provider, { roles, groups }),
+  }
+}
+
 /**
  * What the tenant's own code adds to the account's claims: Auth0's example puts the role claim in the ID token and in the
  * access token.
  */
-function customClaims(subject: Claims): Claims {
-  const { name: _n, nickname: _k, picture: _p, email: _e, email_verified: _v, ...custom } = subject
-  return custom
-}
+const customClaims = (subject: Claims): Claims =>
+  Object.fromEntries(
+    Object.entries(subject).filter(([claim]) => ![...PROFILE, ...EMAIL].includes(claim)),
+  )
+/** What the scopes `profile` and `email` ask for (https://auth0.com/docs/get-started/apis/scopes/openid-connect-scopes). */
+const PROFILE = ['name', 'nickname', 'picture', 'given_name', 'family_name']
+const EMAIL = ['email', 'email_verified']
 
 /** The account as the rights of `scope` show it. `iat`: Auth0 updates the profile at every sign-in. */
 function shownClaims(subject: Claims, scope: string, iat: number): Claims {
-  const { name, nickname, picture, email, email_verified } = subject
   const updated_at = new Date(iat * 1000).toISOString()
+  const only = (claims: string[]): Claims =>
+    Object.fromEntries(claims.filter(c => c in subject).map(claim => [claim, subject[claim]]))
   return {
-    ...(hasScope(scope, 'profile') ? { name, nickname, picture, updated_at } : {}),
-    ...(hasScope(scope, 'email') ? { email, email_verified } : {}),
+    ...(hasScope(scope, 'profile') ? { ...only(PROFILE), updated_at } : {}),
+    ...(hasScope(scope, 'email') ? only(EMAIL) : {}),
     ...customClaims(subject),
   }
 }
@@ -171,20 +185,30 @@ function checkAuth0Request(
   return { kind: 'asks', audience, organization, scope: asked.get('scope') ?? '' }
 }
 
-export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
+/** `directory`: the tenant's users, when an app may change them; null: they are the accounts of the settings. */
+export function auth0Rules(
+  provider: LabIdpAuth0Config,
+  directory: Auth0Directory | null,
+): OidcRules {
   const { apis, accounts } = provider
   const userinfo = auth0Url(provider, AUTH0_PATHS.userinfo)
   const permissionsOf = new Map(
-    accounts.map(({ email, permissions }) => [subjectOf(provider, email), permissions]),
+    accounts.map(({ email, permissions }) => [auth0UserId(provider, email), permissions]),
   )
   const memberOf = new Map(
-    accounts.map(({ email, organizations }) => [subjectOf(provider, email), organizations]),
+    accounts.map(({ email, organizations }) => [auth0UserId(provider, email), organizations]),
   )
   return {
     scopes: OPENID_SCOPES,
     takesForms: true,
     checkRequest: (asked, needsPkce) => checkAuth0Request(provider, asked, needsPkce),
-    admission: (sub, asked) => admitToOrganization(provider, memberOf.get(sub) ?? [], asked),
+    account: (sub, registered) =>
+      directory === null ? registered : directoryClaims(provider, directory, sub),
+    serverGrant: (clientId, form) => auth0ServerGrant(provider, clientId, form),
+    admission: (sub, asked) =>
+      directory?.user(sub)?.blocked === true
+        ? { kind: 'blocked' }
+        : admitToOrganization(provider, memberOf.get(sub) ?? [], asked),
     renewedScope: (given, form) => {
       const audience = form.get('audience')
       if (audience && audience !== given.audience) return null
@@ -317,7 +341,7 @@ export function auth0TokenRequest(req: ExtHttpRequest): ExtHttpRequest | null {
 }
 
 /**
- * The log line of a request the tenant did not do: its method, path and OAuth error code, never its query, headers or body.
+ * The log line of a request the tenant did not do: its method, path and error code, never its query, headers or body.
  * Null when it did.
  */
 export function auth0Refusal(
@@ -326,17 +350,16 @@ export function auth0Refusal(
 ): string | null {
   const { status, headers, body } = answer
   const at = `Auth0 stand-in: ${method} ${path}`
-  if (status === 404) return `${at} is not in the lab (404)`
+  const header = (name: string) => headers.find(([key]) => key === name)?.[1]
+  const isJsonReply = header('content-type') === 'application/json'
+  const said = z
+    .looseObject({ error: z.string(), errorCode: z.string().optional() })
+    .safeParse(status >= 400 && isJsonReply ? JSON.parse(body) : null).data
+  // The Management API says 404 with a code of its own of a user that is not there.
+  if (status === 404 && said?.errorCode === undefined) return `${at} is not in the lab (404)`
   // After signing out the browser goes to the app's own address, whose query is no answer of the tenant.
   const signsOut = path === AUTH0_PATHS.logout || path === AUTH0_PATHS.oidcLogout
-  const isJsonError =
-    status >= 400 &&
-    headers.some(([name, value]) => name === 'content-type' && value === 'application/json')
-  const error = isJsonError
-    ? String((JSON.parse(body) as { error?: unknown }).error)
-    : signsOut
-      ? null
-      : errorAtApp(answer)
+  const error = said?.errorCode ?? said?.error ?? (signsOut ? null : errorAtApp(answer))
   if (error === null && status < 400) return null
   return `${at} refused (${[status, error].filter(v => v !== null).join(' ')})`
 }

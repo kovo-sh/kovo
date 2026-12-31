@@ -496,8 +496,13 @@ const scriptEngine = (t: test.TestContext, seen: string[][]) => ({
 })
 
 test('every routed sign-in endpoint refuses forged tokens, codes, clients and redirect URIs', async t => {
-  const clients = [{ name: 'web', redirectUris: ['/auth/callback'] }]
-  const auth0 = { domain: 'app-a.eu.auth0.com', clients }
+  // The server comes first and signs nobody in, so the sign-in checks have to take the other one.
+  const clients = [
+    { name: 'server', management: ['read:users'] },
+    { name: 'web', redirectUris: ['/auth/callback'] },
+  ]
+  const apis = [{ audience: 'https://api.app-a.test', permissions: ['read:users'] }]
+  const auth0 = { domain: 'app-a.eu.auth0.com', clients, apis }
   const lab = await startIdpLab(t, { ...SIGN_IN, auth0 }, ['http://web:3000'])
   const seen: string[][] = []
   const where = { kovoId: KOVO_ID, config: lab.plan, caPem: lab.edge.caPem, timeoutMs: 5_000 }
@@ -520,6 +525,16 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
   assert.deepEqual(
     proof.checks.find((c: any) => c.tried === forged),
     { service: 'Microsoft sign-in', tried: forged, result: 'refused' },
+  )
+  // The good server token is no credential to refuse, so it is not in the list; the three others are.
+  const management = proof.checks.filter((c: any) => c.tried.endsWith('/api/v2/users'))
+  assert.deepEqual(
+    management.map((c: any) => c.tried.split(':')[0]),
+    [
+      'an altered server token',
+      'a server token for another API',
+      'a server token without the right',
+    ],
   )
   // Two of Auth0's are no error status: the page nobody but Kovo passes, and an error at the app.
   const led = ['a sign-in without an account', 'an API that is not listed']
@@ -546,10 +561,14 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     'a forged code',
     'a forged id_token',
     'a forged token',
+    'a good server token',
     'a made-up token that is no JWT',
+    'a server token for another API',
+    'a server token without the right',
     'a sign-in without an account',
     'a wrong client secret',
     'an API that is not listed',
+    'an altered server token',
     'an unknown client id',
     'an unregistered redirect URI',
   ])
@@ -598,6 +617,29 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     leadsAway.reason,
     /did not refuse a foreign address after signing out: GET .*auth0\.com\/oidc\/logout answered 302/,
   )
+  // Refusals alone do not do: the good server token has to work, and each bad one needs its own status.
+  const answering = (name: string, status: number) =>
+    labIdpCli.probeLabIdp(
+      {
+        docker: async (_args: string[], { input }: { input: Buffer }) => {
+          const answers = JSON.parse(String(input)).checks.map((c: any) => {
+            if (c.name === name) return status
+            if (c.leadsTo === undefined) return c.expects ?? 401
+            return [302, c.leadsTo === 'app_error' ? 'http://web:3000/?error=x' : '/kovo/sign-in']
+          })
+          return { code: 0, stdout: JSON.stringify(answers), stderr: '' }
+        },
+      },
+      { ...where, gateAddress },
+    )
+  assert.equal((await answering('none', 0)).kind, 'refuses_bogus')
+  const broken = await answering('a good server token', 401)
+  assert.match(
+    broken.reason,
+    /does not work, so its refusals would prove nothing: a good server token: GET .* answered 401/,
+  )
+  const rightless = await answering('a server token without the right', 401)
+  assert.match(rightless.reason, /did not refuse a server token without the right: .* answered 401/)
   const noPage = await probeWith(() => null)
   assert.match(
     noPage.reason,
