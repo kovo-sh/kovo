@@ -218,13 +218,8 @@ const shortName = pkg => pkg.split('/').at(-1)
 export const usualPackages = tool =>
   [...new Set(PACKAGE_MANAGERS.map(manager => shortName(manager.packages[tool])))].join(', ')
 
-/**
- * `commands` with an EXIT trap armed around them that prints a plain hint (no quotes in it) when `set -e` aborts, and still
- * records a package that was installed all the same ({@link packageStep} defines `kovo_record`).
- */
-function hinted(commands, hint) {
-  return [`trap 'rc=$?; [ "$rc" -eq 0 ] || echo "${hint}" >&2; kovo_record' EXIT`, ...commands.split('\n'), 'trap - EXIT']
-}
+/** `commands`, and what the end of the script (`oneEnd`, linux-root-script.mjs) says when it comes while they run. */
+const hinted = (commands, hint) => [`kovo_hint=${shQuote(hint)}`, ...commands.split('\n'), "kovo_hint=''"]
 
 /** @type {ToolNeed} */
 export const NO_NEED = Object.freeze({ reasons: [], steps: [], missing: [], waiting: [] })
@@ -272,7 +267,8 @@ async function packageManager(ctx) {
 /**
  * Install the package providing `tool`. The script itself records the package, and only when it was missing before and is there
  * after: only the script knows who added it. It goes on only when the program can be started, now or after a restart
- * (`kovo_restart`, which the end of the script reads).
+ * (`kovo_restart`, which the end of the script reads). A script that ends in the middle still records a package that was
+ * installed all the same: its end calls `kovo_record` too, and `kovo_had` keeps it from recording one twice.
  * @param {import('./linux.mjs').RuntimeCtx} ctx @param {PackageManager} manager @param {RootTool} tool @returns {Promise<RootStep>}
  */
 async function packageStep(ctx, manager, tool) {
@@ -286,8 +282,9 @@ async function packageStep(ctx, manager, tool) {
     change: change(/** @type {string} */ (shortName(pkg)), manager.name),
     undo: removeStep(root, manager, pkg),
     lines: [
-      `kovo_had=yes; ${manager.installed(pkg)} || kovo_had=no`,
-      `kovo_record() { if [ "$kovo_had" = no ] && ${manager.installed(pkg)}; then ${record} || :; fi; }`,
+      'kovo_had=yes',
+      `kovo_record() { if [ "$kovo_had" = no ] && ${manager.installed(pkg)}; then ${record} || :; kovo_had=yes; fi; }`,
+      `${manager.installed(pkg)} || kovo_had=no`,
       `echo ${shQuote(WAITS_FOR_UPDATES)}`,
       ...manager.install(pkg),
       'kovo_record',
