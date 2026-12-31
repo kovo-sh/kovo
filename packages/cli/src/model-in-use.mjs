@@ -4,7 +4,7 @@
 // going back needs no key.
 import { redactText } from './fix-prompt.mjs'
 import {
-  isOpenRouter, modelProfile, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace,
+  modelProfile, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace,
 } from './model-providers.mjs'
 import { rpcCall } from './rpc.mjs'
 import { completed, failed, localConnection, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
@@ -71,14 +71,15 @@ export async function switchToSaved(ctx, home, place, deps) {
 
 /**
  * After the key step has saved or found the model of `details`: when that was a change of provider, or the user asked for one, switch
- * every other model off and say so. A new key of OpenRouter alone changes nothing about the others.
+ * every other model off and say so. A new key for the provider in use changes nothing about the others: the user may have added them.
  * @param {any} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} before the state the step began with
  * @param {Record<string, unknown>} details @param {ModelPorts} deps @param {(text: string) => void} say
  */
 export async function useOnly(ctx, home, before, details, deps, say) {
   const now = recordedPlace(details)
   const last = placeInUse(before)
-  if (before.modelProvider === undefined && isOpenRouter(now) && (last === null || isOpenRouter(last))) return
+  // Without a wish, a first key is of OpenRouter.
+  if (before.modelProvider === undefined && samePlace(last ?? OPENROUTER_PLACE, now)) return
   const { name } = providerAt(now)
   if (last !== null && !samePlace(last, now)) say(`Kovo uses ${name}${now.region === 'us' ? ' in the United States' : ''} now.`)
   /** @type {string[]} */
