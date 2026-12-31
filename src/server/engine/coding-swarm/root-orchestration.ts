@@ -54,7 +54,7 @@ import {
   boardLeadRows,
   isDisposition,
   renderRootFooter,
-  renderUnprovedServedWrites,
+  renderUnprovedServedClaims,
   rootFooterSegments,
   splitTotal,
   unprovedServedWritesOf,
@@ -726,14 +726,14 @@ export class RootOrchestrator {
     const reason = `tool calls returned tool_results=${this.unreadToolResults} that no earlier turn has read yet`
     return answer(
       `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies` +
-        this.unprovedServedWrites(),
+        this.unprovedServedClaims(),
       { kind: 'held_back', reason },
     )
   }
 
-  /** The unproved served writes a held `finish_scan` names (a raw fact: it holds nothing itself). */
-  private unprovedServedWrites(): string {
-    return renderUnprovedServedWrites(this.o.host.surfaceTally().open)
+  /** The open claims on served operations a held `finish_scan` names (a raw fact: it holds nothing itself). */
+  private unprovedServedClaims(): string {
+    return renderUnprovedServedClaims(this.o.host.surfaceTally().open)
   }
 
   /** Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. */
@@ -756,7 +756,7 @@ export class RootOrchestrator {
       `[host facts] finish_scan not applied: ${why} (${counts}): ` +
         `${this.hostFacts()}\n` +
         '[host facts] each report is pushed to you as [worker events] before a later turn; a finish_scan applies once no sub-worker ' +
-        `result is outstanding${this.unprovedServedWrites()}`,
+        `result is outstanding${this.unprovedServedClaims()}`,
       { kind: 'held_back', reason: `${why} (${counts})` },
     )
   }
