@@ -481,12 +481,18 @@ const REPLY = {
   requirementBasis: 'executable_production_code' as const,
   addressedDenials: [],
   acquittalGrant: { kind: 'unstated' } as const,
+  primaryEntity: { kind: 'unstated' } as const,
   missingFact: null,
   label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
   citations: bothRoles(CITE),
 }
 /** The same reply as a `submit_verdict` call sends it: no refusal is offered to address, no grant is stated. */
-const { addressedDenials: _none, acquittalGrant: _unstated, ...REPLY_ARGS } = REPLY
+const {
+  addressedDenials: _none,
+  acquittalGrant: _unstated,
+  primaryEntity: _unnamed,
+  ...REPLY_ARGS
+} = REPLY
 const INTAKE = 'a'.repeat(40)
 
 interface Tier2Case {
@@ -509,7 +515,11 @@ function tier2Of(c: Tier2Case): string {
     spanSha256: 's',
     text: 't',
   }
-  const checks = reply.citations.map(() => ({ kind: 'verified' as const, span }))
+  const checks = reply.citations.map(() => ({
+    kind: 'verified' as const,
+    span,
+    executableText: span.text,
+  }))
   // Not a fresh literal at the call: the mint reads the span claim from `outcome`.
   const input = {
     operation: 'PATCH /api/members/:id',

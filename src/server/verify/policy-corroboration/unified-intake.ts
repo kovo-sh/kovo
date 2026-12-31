@@ -118,6 +118,9 @@ export type SourceReviewExclusion =
   /** An earlier close convicted the same case on the same evidence, and its row stands (`conviction-cache.ts`). */
   | 'already_judged'
 
+/** What the wire settled for a lead no live effect was witnessed for. */
+type UnwitnessedWire = Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>
+
 /** Why an entry was excluded; a polluted lead keeps what polluted each of its witnesses, in witness order. */
 type ExclusionCause =
   | {
@@ -126,7 +129,10 @@ type ExclusionCause =
       /** The most any witness of the lead settles with every pollution set aside: whether an effect was witnessed at all. */
       readonly wire: ThinWireSettlement
     }
-  | { readonly reason: Exclude<SourceReviewExclusion, 'state_pollution'> }
+  | { readonly reason: 'unwitnessed_source_only'; readonly wire: UnwitnessedWire }
+  | {
+      readonly reason: Exclude<SourceReviewExclusion, 'state_pollution' | 'unwitnessed_source_only'>
+    }
 
 /** Every reason a lead of the plan goes to no reviewer. The run viewer has a plain sentence for each. */
 export type LeadSkipReason = SourceReviewExclusion | ThinWireRefusalReason | 'snapshot_unresolved'
@@ -370,19 +376,15 @@ const excluded = (sourceLeadRef: string, cause: ExclusionCause): ExcludedIntake 
   ...cause,
 })
 
-const UNWITNESSED: ExclusionCause = { reason: 'unwitnessed_source_only' }
-
-/** What a polluted lead's wire leaves unproved with the pollution set aside; `null`: it witnessed a live effect. */
-function unwitnessedDetailOf(wire: ThinWireSettlement): string | null {
+/** What a lead's wire leaves unproved. */
+function unwitnessedDetailOf(wire: UnwitnessedWire): string {
   switch (wire.kind) {
-    case 'live_effect':
-      return null
     case 'source_only':
       return `unwitnessed_source_only: ${unprovedWireOf(wire.witness)}`
     case 'refused':
       return `${wire.reason}: ${wire.detail}`
     default:
-      return assertNever(wire, 'ThinWireSettlement')
+      return assertNever(wire, 'UnwitnessedWire')
   }
 }
 
@@ -390,11 +392,12 @@ function unwitnessedDetailOf(wire: ThinWireSettlement): string | null {
 export function exclusionDetailOf(entry: ExcludedIntake): string | null {
   switch (entry.reason) {
     case 'state_pollution': {
-      const unwitnessed = unwitnessedDetailOf(entry.wire)
+      const { wire } = entry
       const polluted = pollutionDetailOf(entry.pollution)
-      return unwitnessed === null ? polluted : `${polluted} | ${unwitnessed}`
+      return wire.kind === 'live_effect' ? polluted : `${polluted} | ${unwitnessedDetailOf(wire)}`
     }
     case 'unwitnessed_source_only':
+      return unwitnessedDetailOf(entry.wire)
     case 'highest_ranked_actor_only':
     case 'already_acquitted':
     case 'already_judged':
@@ -609,10 +612,10 @@ function chooseWitness(
   switch (thinWire.kind) {
     case 'refused':
       return unsettleable || reachedSinkUnserved(witness)
-        ? decided(excluded(lead.id, UNWITNESSED))
+        ? decided(excluded(lead.id, { reason: 'unwitnessed_source_only', wire: thinWire }))
         : refused(thinWire)
     case 'source_only':
-      return decided(excluded(lead.id, UNWITNESSED))
+      return decided(excluded(lead.id, { reason: 'unwitnessed_source_only', wire: thinWire }))
     case 'live_effect': {
       const { caseLead, snapshot } = witness
       const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })

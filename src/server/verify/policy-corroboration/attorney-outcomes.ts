@@ -31,6 +31,7 @@ const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unkno
   ...Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply?.[key] ?? null])),
   addressedDenials: reply?.addressedDenials ?? null,
   acquittalGrant: reply?.acquittalGrant ?? null,
+  primaryEntity: reply?.primaryEntity ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
   missingFact: reply?.missingFact ?? null,
   citations: reply?.citations ?? null,
@@ -134,6 +135,7 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'blank_argument':
     case 'fact_rejected':
     case 'no_restriction_span':
+    case 'entity_unnamed':
     case 'span_claim_mismatch':
     case 'span_claim_not_established':
     case 'span_claim_decode_failed':
