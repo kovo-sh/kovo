@@ -27,9 +27,10 @@ import type {
   KisFact,
   KisKernelResult,
   KisPersona,
-  KisWriteCaptureMeta,
+  KisReadbackCaptureMeta,
 } from './kernel-input-snapshot.ts'
 import { withJarTakeovers } from './kis-takeover-db-codecs.ts'
+import { withZeroMutationPosts } from './kis-zero-mutation-post-codec.ts'
 import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
   kisCapturedArmIdentityOf,
@@ -137,7 +138,7 @@ const rawOf = (f: KisFact, seq: number): RawFactExchangeInput => ({
 // ---- capture ----
 
 /** The capture metadata, plus the exchanges the capsule records. */
-export interface KisAuthzCaptureMeta extends KisWriteCaptureMeta {
+export interface KisAuthzCaptureMeta extends KisReadbackCaptureMeta {
   /** The raw exchanges the round's view was sealed over. */
   readonly exchanges: readonly RawFactExchangeInput[]
   /**
@@ -259,7 +260,7 @@ function captureCore(
   }
   if (!authzCoreParses({ ...snapshot }))
     throw refused('the ledger is not exactly the recorded exchanges')
-  return withJarTakeovers(snapshot, meta)
+  return withZeroMutationPosts(withJarTakeovers(snapshot, meta), meta)
 }
 
 /** The kernel's claim with its handles bare; the DB stage must judge the round's own view. */

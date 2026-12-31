@@ -133,6 +133,8 @@ export interface SpanClaimProbe {
   readonly credentialSignIn: DefenseCaseDoc['credentialSignIn']
   /** Where the bearer token the probe rode was minted, as the case file states it; the shown JSON names it only when there is one. */
   readonly mintedCredential: DefenseCaseDoc['mintedCredential']
+  /** The read that the credential issued by the probe opened, as the case file states it; present only when there is one. */
+  readonly mintedReach?: NonNullable<DefenseCaseDoc['mintedReach']>
   /** The access the probe gave, as the case file states it; the shown JSON names it only when there is one. */
   readonly authorityGain: DefenseCaseDoc['authorityGain']
   /** Which values the host planted. The check is shown the bytes around them, never this list. */
@@ -240,6 +242,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     delivery: doc.delivery,
     credentialSignIn: doc.credentialSignIn,
     mintedCredential: doc.mintedCredential,
+    ...(doc.mintedReach === undefined ? {} : { mintedReach: doc.mintedReach }),
     authorityGain: doc.authorityGain,
     hostMints: doc.hostMints,
   }

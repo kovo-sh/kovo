@@ -157,7 +157,7 @@ function actorOwnsRestrictedRecord(
 
 /**
  * Whether owning the written record may account for what the wire shows. It accounts neither for access the application had
- * refused before the write, nor for a sign-in to another principal's account.
+ * refused before the write, nor for a sign-in to another principal's account, nor for what an issued credential opened.
  */
 function ownershipMayExplain(thinWire: ThinWireSettlement): boolean {
   if (thinWire.kind !== 'live_effect') return true
@@ -165,6 +165,7 @@ function ownershipMayExplain(thinWire: ThinWireSettlement): boolean {
   switch (effect.kind) {
     case 'authority_gain':
     case 'credential_takeover':
+    case 'minted_credential_reach':
       return false
     case 'disclosure':
     case 'state_delta':

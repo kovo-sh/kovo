@@ -43,6 +43,8 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
     case 'authority_gain':
     case 'credential_takeover':
       return scoreOf('POST', true)
+    case 'minted_credential_reach':
+      return scoreOf('GET', true)
     case 'disclosure': {
       const { bearing } = effect
       return scoreOf('GET', bearing.kind === 'principal' && bearing.mint === 'counterparty')
