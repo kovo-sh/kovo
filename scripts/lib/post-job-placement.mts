@@ -44,6 +44,14 @@ import { type GitRun, gitRunOf } from './git-branch-cas.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import type { BlockingStep, PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
+import {
+  endJobWait,
+  type JobWait,
+  newJobWait,
+  noteWaitAnswer,
+  standJobWait,
+  waitArgs,
+} from './pool-critical-waiter.mts'
 import type { PickLine } from './post-job-pick-turn.mts'
 import {
   placeWake,
@@ -129,6 +137,7 @@ const { readLeaseSnapshot, releasePlacementLease, transactPlacement } = (await i
     jobKind: string
     select: (view: { leases: LeaseRow[] }) => Record<string, unknown> & { action: string }
     lease: () => Record<string, unknown>
+    wait: JobWait
   }) => { decision: { action: string }; lease: { id: string } | null }
 }
 
@@ -345,17 +354,24 @@ interface PickResult {
   readonly mark: ReleaseMark
   readonly nodes: readonly string[]
 }
+/** One `pick` of the placement `wait` belongs to: its process, and what it answered. */
+function pickRun(c: Ctx, wait: JobWait, args: readonly string[]) {
+  const r = scheduler(c, [...args, ...waitArgs(wait)])
+  const d = lastJsonLine(r.stdout)
+  noteWaitAnswer(wait, d)
+  return { r, d }
+}
+
 /**
  * The lease-recording remote-only pick (`pick --exclude-node local`): its result and `--json` decision. A heavy
  * post-job gate (LOCAL_GATE_KINDS) is admitted at merge-gate's priority floor, never the stricter standard tier.
  */
-function remoteOnlyPick(kind: PostJobKind, c: Ctx): PickResult {
+function remoteOnlyPick(wait: JobWait, kind: PostJobKind, c: Ctx): PickResult {
   const leasePid = String(process.pid)
   const args = ['pick', '--job', kind, '--exclude-node', 'local', '--lease-pid', leasePid, '--json']
   if (isLocalGateKind(kind)) args.push('--min-headroom', String(GATE_PRIORITY_ADMISSION_RATIO))
   const mark = c.clock.mark(c.env)
-  const r = scheduler(c, args)
-  return { r, d: lastJsonLine(r.stdout), mark, nodes: [] }
+  return { ...pickRun(c, wait, args), mark, nodes: [] }
 }
 
 /** The `pool_saturated` decision's least-loaded remote (`bestNode` + finite `bestHeadroom`), else null. */
@@ -377,6 +393,7 @@ const pinnedFloorArg = (localRatio: number): string =>
 
 /** The pinned lease pick on `node` whose admission floor is the dispatcher host's headroom (`--min-headroom`). */
 function pinnedPick(
+  wait: JobWait,
   kind: PostJobKind,
   c: Ctx,
   node: string,
@@ -385,7 +402,7 @@ function pinnedPick(
   const leasePid = String(process.pid)
   const pinned = ['pick', '--job', kind, '--node-name', node, '--lease-pid', leasePid]
   pinned.push('--min-headroom', pinnedFloorArg(localRatio), '--json')
-  return remoteOf(lastJsonLine(scheduler(c, pinned).stdout))
+  return remoteOf(pickRun(c, wait, pinned).d)
 }
 
 /** A lease the ledger holds for one of the dispatcher host's heavy post-job gates. */
@@ -494,19 +511,20 @@ const remoteFault = (d: Record<string, unknown> | null): boolean =>
  * (`remote_headroom_wait`) before it falls back local.
  */
 function placeOrWait(
+  wait: JobWait,
   job: PostJobRef,
   kind: PostJobKind,
   c: Ctx,
   line: PickLine | null,
   first: PickResult,
 ): Placed {
-  if (c.localDisabled()) return awaitRemote(job, kind, c, line, first)
+  if (c.localDisabled()) return awaitRemote(wait, job, kind, c, line, first)
   const start = c.clock.now()
   const waitMax = remoteWaitMaxMs(c.env)
   const deadline = start + waitMax
   const isGate = isLocalGateKind(kind)
   const spillDeadline = start + (isGate ? Math.min(LOCAL_SPILL_GRACE_MS, waitMax) : 0)
-  const again = () => remoteOnlyPick(kind, c)
+  const again = () => remoteOnlyPick(wait, kind, c)
   let { r, d, mark } = first
   let waitedMs: number | null = null
   for (;;) {
@@ -537,7 +555,7 @@ function placeOrWait(
     const best = saturatedBest(d)
     const ratios = `local=${ratio2(localRatio)} best=${ratio2(best?.ratio ?? null)}`
     if (waitedMs === null && best !== null && localRatio !== null && best.ratio >= localRatio) {
-      const p = pinnedPick(kind, c, best.node, localRatio)
+      const p = pinnedPick(wait, kind, c, best.node, localRatio)
       if (p !== null) return remote(p, `saturated_least_loaded (${ratios})`)
     }
     const why = `pick: ${pickReason(r, d)}; ${ratios}`
@@ -571,6 +589,7 @@ function placeOrWait(
  * POST_JOB_WAIT_PROBE_MS until it places or KOVO_POST_JOB_REMOTE_WAIT_MAX_MS runs out, then `unplaced`. Never local.
  */
 function awaitRemote(
+  wait: JobWait,
   job: PostJobRef,
   kind: PostJobKind,
   c: Ctx,
@@ -579,7 +598,7 @@ function awaitRemote(
 ): Placed {
   const start = c.clock.now()
   const deadline = start + remoteWaitMaxMs(c.env)
-  const again = () => remoteOnlyPick(kind, c)
+  const again = () => remoteOnlyPick(wait, kind, c)
   let { r, d, mark } = first
   for (;;) {
     if (c.settled()) return unplaced(SETTLED_WITHOUT_NODE, c.clock.now() - start)
@@ -609,18 +628,24 @@ function poolBypass(job: PostJobRef, c: Ctx): Placed | null {
 }
 
 /** One lease-recording pick that never selects the dispatcher host; `pin` (a reason) skips the pool entirely. */
-function placePostJob(job: PostJobRef, kind: PostJobKind, c: Ctx, pin: string | null): Placed {
+function placePostJob(
+  wait: JobWait,
+  job: PostJobRef,
+  kind: PostJobKind,
+  c: Ctx,
+  pin: string | null,
+): Placed {
   if (pin) return pinnedLocal(pin)
   const bypass = poolBypass(job, c)
   if (bypass) return bypass
   const at = c.clock.now()
-  const first = remoteOnlyPick(kind, c)
+  const first = remoteOnlyPick(wait, kind, c)
   const p = remoteOf(first.d)
   if (p !== null) return remote(p, 'placed')
   const line = pickLine(job, kind, c)
   try {
     line?.refused(first.mark, at, first.d, first.nodes)
-    return placeOrWait(job, kind, c, line, first)
+    return placeOrWait(wait, job, kind, c, line, first)
   } finally {
     line?.leave()
   }
@@ -634,13 +659,14 @@ type GateSlot =
  * Take the dispatcher host's single heavy-gate slot: a `local` lease recorded only while no other one is live.
  * Refused outright while the registry parks `local`.
  */
-function tryLocalGateSlot(kind: PostJobKind, c: Ctx): GateSlot {
+function tryLocalGateSlot(wait: JobWait, kind: PostJobKind, c: Ctx): GateSlot {
   if (c.localDisabled()) return { kind: 'refused', why: `${LOCAL_DISABLED}: local gate slot` }
   const prof = billedProfile(JOB_PROFILES[kind], kind)
   const placed = ledgerOrBusy(c, 'place', kind, () =>
     transactPlacement({
       env: c.env,
       jobKind: kind,
+      wait,
       select: ({ leases }) =>
         leases.some(holdsLocalGate)
           ? { action: 'wait', reason: 'local_gate_busy' }
@@ -666,13 +692,19 @@ function tryLocalGateSlot(kind: PostJobKind, c: Ctx): GateSlot {
  * pool-consulted placement also re-runs the remote-only pick and takes a remote that frees up first. Each wait is
  * bounded by the holder's lease TTL (the slot is pruned when its owner dies or its TTL ends).
  */
-function holdLocalGateSlot(job: PostJobRef, kind: PostJobKind, c: Ctx, placed: Placed): Held {
+function holdLocalGateSlot(
+  wait: JobWait,
+  job: PostJobRef,
+  kind: PostJobKind,
+  c: Ctx,
+  placed: Placed,
+): Held {
   if (placed.p.where !== 'local' || placed.pool === 'isolated') return { placed, slot: null }
   if (!isLocalGateKind(kind)) return { placed, slot: null }
   const start = c.clock.now()
   for (let probes = 0; ; probes++) {
     const mark = c.clock.mark(c.env)
-    const slot = tryLocalGateSlot(kind, c)
+    const slot = tryLocalGateSlot(wait, kind, c)
     const waited = c.clock.now() - start
     if (slot.kind === 'refused') return { placed: unplaced(slot.why, placed.waitedMs), slot: null }
     if (slot.kind === 'held') {
@@ -682,10 +714,11 @@ function holdLocalGateSlot(job: PostJobRef, kind: PostJobKind, c: Ctx, placed: P
         slot: slot.leaseId,
       }
     }
+    standJobWait(wait, { env: c.env })
     c.say(waitLine(job, kind, waited, `local_gate_busy (${placed.p.why})`))
     pause(c, job, mark, POST_JOB_WAIT_PROBE_MS)
     if (placed.pool !== 'consulted') continue
-    const p = remoteOf(remoteOnlyPick(kind, c).d)
+    const p = remoteOf(remoteOnlyPick(wait, kind, c).d)
     if (p !== null) {
       const waitedMs = (placed.waitedMs ?? 0) + c.clock.now() - start
       return { placed: remote(p, 'local_gate_busy_wait', waitedMs), slot: null }
@@ -754,6 +787,17 @@ function placementHold(
   }
 }
 
+/** One placement and its whole wait: nothing of the wait is left once it placed, gave up or threw. */
+function placeWaiting(job: PostJobRef, kind: PostJobKind, c: Ctx, pin: string | null): Held {
+  const wait = newJobWait(kind, true)
+  try {
+    const admitted = refuseDisabledLocal(placePostJob(wait, job, kind, c, pin), c)
+    return holdLocalGateSlot(wait, job, kind, c, admitted)
+  } finally {
+    endJobWait(wait, { env: c.env })
+  }
+}
+
 /**
  * Place one post-job step (`pin` = why it must stay local), run it, and always release the placement lease. The lease
  * is held for the life of `run` (pool-lease-hold `blocking_steps`): `run` passes each blocking child through `step`
@@ -767,8 +811,7 @@ export function withPostJobPlacement<T>(
   pin: string | null = null,
 ): T {
   const c = ctxOf(deps)
-  const admitted = refuseDisabledLocal(placePostJob(job, kind, c, pin), c)
-  const { placed, slot } = holdLocalGateSlot(job, kind, c, admitted)
+  const { placed, slot } = placeWaiting(job, kind, c, pin)
   logPlacement(job, kind, placed, c.say)
   const { p } = placed
   return holdLeaseForWork(placementHold(job, p, slot, kind, c), {
@@ -839,12 +882,17 @@ type QualifiedPlacement = {
 }
 
 /** One lease-recording pick among `nodes`, best first: the first that admits the job takes it. No nodes, no pick (null). */
-function qualifiedPick(kind: PostJobKind, c: Ctx, nodes: readonly string[]): PickResult | null {
+function qualifiedPick(
+  wait: JobWait,
+  kind: PostJobKind,
+  c: Ctx,
+  nodes: readonly string[],
+): PickResult | null {
   if (nodes.length === 0) return null
   const mark = c.clock.mark(c.env)
   const args = ['pick', '--job', kind, '--lease-pid', String(process.pid), '--json']
-  const r = scheduler(c, [...args, ...nodes.flatMap(n => ['--node-name', n])])
-  return { r, d: lastJsonLine(r.stdout), mark, nodes }
+  const pinned = nodes.flatMap(n => ['--node-name', n])
+  return { ...pickRun(c, wait, [...args, ...pinned]), mark, nodes }
 }
 
 /**
@@ -859,10 +907,11 @@ function awaitQualifiedNode(
   deadline: number,
 ): QualifiedPlacement | NodesUnavailable {
   const start = c.clock.now()
-  const pick = () => qualifiedPick(kind, c, nodes())
-  let got = pick()
+  const wait = newJobWait(kind, true)
+  const pick = () => qualifiedPick(wait, kind, c, nodes())
   let line: PickLine | null = null
   try {
+    let got = pick()
     for (let refusals = 0; ; refusals++) {
       if (got === null) {
         const detail = `${QUALIFIED_NODE_WAIT} (pick: ${NO_ELIGIBLE_NODE})`
@@ -893,6 +942,7 @@ function awaitQualifiedNode(
     }
   } finally {
     line?.leave()
+    endJobWait(wait, { env: c.env })
   }
 }
 

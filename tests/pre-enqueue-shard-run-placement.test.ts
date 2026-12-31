@@ -15,6 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import type { DeliverBatch } from '../scripts/lib/gate-batch-dispatch.mts'
 import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
+import { newJobWait } from '../scripts/lib/pool-critical-waiter.mts'
 import { memoryBoard } from '../scripts/lib/pool-scheduler-priority.mts'
 import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
 import {
@@ -92,7 +93,7 @@ test('floor picks never emit merge-gate demand and avoid merge-gate lease holder
     gateDemand: null,
     leases: [{ node: 'n1', jobKind: 'merge-gate' }],
   })
-  const placed = await placePreEnqueuePeers(lib, rows, [], 1, line, () => undefined)
+  const placed = await placePreEnqueuePeers(lib, rows, [], 1, line, () => undefined, newJobWait('pre-enqueue-check', false))
   assert.deepEqual(
     placed.picks.map(p => [p.node, p.leaseId]),
     [['n2', 'L1']],
@@ -108,7 +109,7 @@ test('floor picks never emit merge-gate demand and avoid merge-gate lease holder
 test('a fresh merge-gate demand makes the floor pick wait: no lease, every peer left to late join', async () => {
   const { lib, txs } = fakeLib({ gateDemand: { at: 1 }, leases: [] })
   const lines: string[] = []
-  const placed = await placePreEnqueuePeers(lib, rows, [], 2, line, l => lines.push(l))
+  const placed = await placePreEnqueuePeers(lib, rows, [], 2, line, l => lines.push(l), newJobWait('pre-enqueue-check', false))
   assert.deepEqual(placed.picks, [])
   assert.equal(placed.unplaced, 2)
   assert.equal(txs.length, 1)

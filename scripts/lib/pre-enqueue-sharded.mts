@@ -8,6 +8,7 @@ import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { type JobWait, newJobWait } from './pool-critical-waiter.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
@@ -434,8 +435,12 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const keptOffOf = (tests: readonly string[]) =>
       macs.length ? filesKeptOff({ repo, commit, env: process.env, say }, tests) : new Set<string>()
     const pollMs = lib.placementTunables().pollSec * 1000
-    const pickMac = async (open: Readonly<typeof nodes>) => {
-      const pick = (await placePreEnqueuePeers(lib, open, [], 1, line, say)).picks[0]
+    // The check's own wait (post-job-placement) stands on the board; these are of a machine for one step of it.
+    const [checksWait, planWait, shardWait] = Array.from({ length: 3 }, () =>
+      newJobWait('pre-enqueue-check', false),
+    )
+    const pickMac = async (open: Readonly<typeof nodes>, wait: JobWait) => {
+      const pick = (await placePreEnqueuePeers(lib, open, [], 1, line, say, wait)).picks[0]
       if (pick) pendingLeases.add(pick.leaseId)
       return pick ?? null
     }
@@ -456,7 +461,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
             nodes: macs,
             req,
             pick: async open => {
-              const pick = await pickMac(open)
+              const pick = await pickMac(open, checksWait)
               if (pick && queueOver) line.leave()
               return pick
             },
@@ -491,7 +496,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     if (from.kind === 'awaited')
       first = await planFirst({
         nodes: macs,
-        pick: pickMac,
+        pick: open => pickMac(open, planWait),
         release: releaseMac,
         run: pick => {
           const log = join(dir, `plan-${pick.node}.log`)
@@ -552,7 +557,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const peers = () => (first && !primary ? macs : withMacs ? pool() : ordinary())
     const spread = withMacs ? free : tests
     const taken = first ? [first.planner.node] : []
-    const placed = await placePreEnqueuePeers(lib, peers(), taken, spread.length - 1, line, say)
+    const limit = spread.length - 1
+    const placed = await placePreEnqueuePeers(lib, peers(), taken, limit, line, say, shardWait)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
     const earlyFailure = failedWith(selected, 1, clock)
     if (earlyFailure) return earlyFailure
@@ -597,7 +603,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
             // The checks step is the longest single piece of work: a machine it waits for is not for tests.
             const open = peers().filter(n => !early.waitsFor(n.name))
             if (!open.length) return null
-            const next = (await placePreEnqueuePeers(lib, open, held, 1, line, say)).picks[0]
+            const got = await placePreEnqueuePeers(lib, open, held, 1, line, say, shardWait)
+            const next = got.picks[0]
             if (!next) return null
             pendingLeases.add(next.leaseId)
             return { node: { node: next.node, host: next.host }, leaseId: next.leaseId }

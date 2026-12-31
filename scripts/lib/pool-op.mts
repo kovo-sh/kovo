@@ -161,8 +161,8 @@ function onPoolNode<O>(op: PoolOp<O>, ports: PoolOpPorts): PoolOpAnswer<O> {
     const jobKind = POOL_OP_JOB_KIND
     const wait = { label: op.label, jobKind, cwd: op.repo, env, timeoutMs, clock, say }
     const out = op.waitForCapacity
-      ? offloadWithCapacityWait(wait, () => runOnPoolNodeAtRef(run))
-      : runOnPoolNodeAtRef(run)
+      ? offloadWithCapacityWait(wait, held => runOnPoolNodeAtRef({ ...run, wait: held }))
+      : runOnPoolNodeAtRef({ ...run, wait: null })
     if (out.where === 'unplaced')
       return noVerdict(out.cause === 'capacity' ? 'capacity' : 'fault', out.reason)
     if (out.where === 'local') return noVerdict('fault', 'the pool command ran on this host')

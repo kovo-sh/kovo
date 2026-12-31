@@ -54,6 +54,8 @@
  *   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
  *   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
  *        [--lease-pid <pid>] [--node-name <name>]... [--exclude-node <name>] [--require-cap <cap>]
+ *        [--wait-id <id> [--wait-since <ms>]]   (the job's wait across its picks: pool-critical-waiter.mts `JobWait`; a
+ *                                   refusal answers `waitSince`, its first one, for the next pick)
  *        [--min-headroom <ratio>]   (admission floor override, 0..1; default: the job's admissionFloor tier)
  *   node scripts/pool-scheduler.mjs release --lease-id <id>
  *   node scripts/pool-scheduler.mjs renew --lease-id <id>   (exit 0 renewed, 3 lease gone)
@@ -73,13 +75,13 @@ import {
   createMemoryLeaseStore,
   leasesDisabled,
   isLedgerUnavailable,
+  journalWait,
   readLeaseSnapshot,
   releasePlacementLease,
   renewPlacementLease,
   transactPlacement,
   withContainerReservations,
 } from './lib/pool-leases.mjs'
-import { appendPoolEvent } from './lib/pool-events.mjs'
 import { formatPlaceScores } from './lib/pool-coordinator-reserve.mts'
 import { formatCpuPressureRank } from './lib/pool-cpu-pressure-rank.mts'
 import { formatGateRank } from './lib/pool-gate-rank.mts'
@@ -97,7 +99,7 @@ import { formatPlacementTelemetry, placementTelemetry } from './lib/pool-admissi
 import { recordGateHostOutcome } from './lib/gate-worker-health.mts'
 import { assertNodeCapability, nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'
 import { PRIORITY_YIELD_REASON, placementLane, yieldToCritical } from './lib/pool-scheduler-priority.mts'
-import { boardWaiters, postCriticalWait, priorityBoard } from './lib/pool-critical-waiter.mts'
+import { boardWaiters, postCriticalWait, postJobWait, priorityBoard, receivedJobWait } from './lib/pool-critical-waiter.mts'
 import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT } from './lib/merge-infra-verdict.mts'
 import { ATTACH_FLAG } from './lib/dispatch-attachments.mts'
 import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
@@ -151,7 +153,7 @@ export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs status [--json] [--ssh-timeout-ms <ms>]
   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
       [--lease-pid <pid>] [--node-name <name>]... [--exclude-node <name>] [--require-cap <cap>]
-      [--min-headroom <ratio>] [--priority critical|high|normal|low|p0..p3]
+      [--min-headroom <ratio>] [--priority critical|high|normal|low|p0..p3] [--wait-id <id> [--wait-since <ms>]]
   node scripts/pool-scheduler.mjs release --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs renew --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs gc [--node-name <name>] [--dry-run] [--json]
@@ -215,6 +217,8 @@ export function parseCliArgs(argv) {
     requiredCap: undefined,
     minHeadroom: undefined,
     priority: undefined,
+    waitId: undefined,
+    waitSince: undefined,
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -267,6 +271,8 @@ export function parseCliArgs(argv) {
       opts.minHeadroom = Number(v)
     }
     else if (flag === '--priority') opts.priority = pickLane(take())
+    else if (flag === '--wait-id') opts.waitId = take()
+    else if (flag === '--wait-since') opts.waitSince = Number(take())
     else if (flag === '--ssh-timeout-ms') {
       const v = take()
       if (!/^[1-9]\d{2,5}$/.test(v)) throw new PoolConfigError(`--ssh-timeout-ms must be 100..999999 (got "${v}")`)
@@ -281,6 +287,15 @@ export function parseCliArgs(argv) {
   }
   if (opts.minHeadroom !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--min-headroom applies to pick only')
   if (opts.priority !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--priority applies to pick only')
+  if ((opts.waitId ?? opts.waitSince) !== undefined) {
+    if (opts.cmd !== 'pick') throw new PoolConfigError('--wait-id / --wait-since apply to pick only')
+    try {
+      const { waitId: id, waitSince: since, job } = opts
+      opts.wait = receivedJobWait({ id, since, job, pid: opts.leasePid ?? process.ppid, stands: true })
+    } catch (err) {
+      throw new PoolConfigError(`--wait-id / --wait-since: ${err.message}`)
+    }
+  }
   if (opts.gateRole !== undefined && opts.cmd !== 'remote-gate') throw new PoolConfigError('--gate-role applies to remote-gate only')
   if (opts.testOnlyShard && opts.gateRole !== 'pre-enqueue') throw new PoolConfigError('--test-only-shard applies to remote-gate --gate-role pre-enqueue only')
   if (opts.cmd === 'pick') {
@@ -373,10 +388,10 @@ let memoryLeaseStore = null
  * post-job saturated fallback's dispatcher headroom). A disabled file ledger falls back to a
  * process-local memory store; a ledger I/O error (a coded fs / lock-busy error) is a `lease_ledger_unavailable` wait,
  * never a lease-less placement. Any other throw (a TypeError, an unknown job kind) is a bug: it propagates, so a
- * polling caller fails instead of waiting forever.
+ * polling caller fails instead of waiting forever. `wait`: the job's wait across its picks (null: this is the only one).
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
-  const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap } = opts
+  const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap, wait = null } = opts
   const pins = opts.nodeNames ?? (nodeName ? [nodeName] : [])
   const env = leaseOpts.env ?? process.env
   const priority = pickLane(opts.priority, env) // fleet lane: --priority, else KOVO_JOB_PRIORITY, else normal
@@ -437,7 +452,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const fileOff = !leaseOpts.store && (leaseOpts.path ? false : leasesDisabled(leaseOpts.env ?? process.env))
   const store = leaseOpts.store ?? (fileOff ? (memoryLeaseStore ??= createMemoryLeaseStore()) : undefined)
   try {
-    const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, trackGateDemand, ...leaseOpts,
+    const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, trackGateDemand, wait, ...leaseOpts,
       ...(store ? { store } : {}), now })
     const scoreLines = [...formatPlaceScores(res.decision, job), ...formatGateRank(res.decision, job)]
     // Live CPU-pressure rank term per candidate (lib/pool-cpu-pressure-rank.mts); null on an unpressured fleet.
@@ -456,14 +471,20 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a merge gate permanently, and
     // one without `--require-cap` (a suite that needs Podman) refuses every such pick.
     const { capable } = partitionByCapability(takers, requiredCap)
-    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: capable, now })
+    if (priority === 'critical' && !dryRun) {
+      postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: capable, since: wait?.since ?? now })
+    }
+    if (wait && !dryRun) postJobWait(wait, res.decision.action, { board, env, priority })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {
     if (!isLedgerUnavailable(err)) throw err
     process.stderr.write(`[pool-scheduler] POOL_LEASE_UNAVAILABLE job=${job} (${err.code}: ${err.message}); not placing\n`)
     const decision = { action: 'wait', reason: 'lease_ledger_unavailable', bestHeadroom: null, bestNode: null, rejected: [] }
-    if (!dryRun) appendPoolEvent({ type: 'wait', jobKind: job }, { env: leaseOpts.env ?? process.env })
+    if (!dryRun) {
+      journalWait({ jobKind: job, wait, env })
+      if (wait) postJobWait(wait, 'wait', { board, env, priority })
+    }
     return { decision, lease: null, activeLeases: 0 }
   }
 }
@@ -608,7 +629,9 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
     return 0
   }
   const { decision: d, lease } = pickWithLeases(state, opts)
-  if (opts.json) stdout.write(`${JSON.stringify({ job: opts.job, ...d, ...(lease ? { leaseId: lease.id } : {}) })}\n`)
+  // The first refusal of the job's wait: its next pick, a process of its own, carries it on.
+  const refused = opts.wait && opts.wait.since !== null ? { waitSince: opts.wait.since } : {}
+  if (opts.json) stdout.write(`${JSON.stringify({ job: opts.job, ...d, ...(lease ? { leaseId: lease.id } : {}), ...refused })}\n`)
   else {
     const best = d.bestNode ? ` best=${d.bestNode}:${pct(d.bestHeadroom)}` : ''
     stdout.write(d.action === 'place' ? `${d.node}\n` : `wait ${d.reason}${best}\n`)

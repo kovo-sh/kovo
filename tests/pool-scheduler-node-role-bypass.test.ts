@@ -17,6 +17,7 @@ import {
   placePreEnqueuePeers,
   preEnqueuePoolLibs,
 } from '../scripts/lib/pre-enqueue-shard-run.mts'
+import { newJobWait } from '../scripts/lib/pool-critical-waiter.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import { memoryBoard } from '../scripts/lib/pool-scheduler-priority.mts'
 import { joinShardLine } from '../scripts/lib/pre-enqueue-shard-line.mts'
@@ -122,7 +123,7 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
   it('floor picks lease kovo-worker-3 only while it runs no merge gate or train check, else keep it as a slot', async () => {
     const place = (leases: readonly Lease[]) => {
       const lib = hermetic([node(W(1)), node(W(2)), node(W(3))], 'none', leases)
-      return placePreEnqueuePeers(lib, [], [], 5, ownLine(), () => {})
+      return placePreEnqueuePeers(lib, [], [], 5, ownLine(), () => {}, newJobWait('pre-enqueue-check', false))
     }
     for (const leases of [[], [lease(W(3), CHECK)]]) {
       const idle = await place(leases)
@@ -140,7 +141,7 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
     const place = (scanLocks: number) => {
       const slow = { ...node(W(4)), gateDisabled: true, scanLocks } as Row
       const beside = { ...node(W(1)), scanLocks } as Row // a gate node takes checks beside its scan
-      return placePreEnqueuePeers(hermetic([slow, beside], 'none'), [], [], 5, ownLine(), () => {})
+      return placePreEnqueuePeers(hermetic([slow, beside], 'none'), [], [], 5, ownLine(), () => {}, newJobWait('pre-enqueue-check', false))
     }
     const busy = await place(1)
     assert.deepEqual(
@@ -153,13 +154,14 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
     assert.equal(idle.unplaced, 0)
   })
 
+  const wait = newJobWait('pre-enqueue-check', false)
   it('a retry whose only candidate is kovo-worker-3 is placed when idle and waits while a gate runs there', () => {
     const rows = [node(W(3))]
-    const idle = headroomRetryPick(hermetic(rows, 'real'), rows)
+    const idle = headroomRetryPick(hermetic(rows, 'real'), rows, wait)
     assert.ok(idle.action === 'place' && idle.node === W(3), JSON.stringify(idle))
     for (const kind of MERGE_KINDS)
       assert.deepEqual(
-        headroomRetryPick(hermetic(rows, 'real', [lease(W(3), kind)]), rows),
+        headroomRetryPick(hermetic(rows, 'real', [lease(W(3), kind)]), rows, wait),
         { action: 'wait', reason: HELD_BACK },
         kind,
       )
@@ -171,7 +173,7 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
       ...hermetic([node(W(3))], 'real'),
       pickWithLeases: () => refused,
     } as unknown as Lib
-    assert.deepEqual(headroomRetryPick(lib, [node(W(3))]), refused.decision)
+    assert.deepEqual(headroomRetryPick(lib, [node(W(3))], wait), refused.decision)
   })
 
   it('an unleased decision that is neither wait nor refuse fails closed (never run on an undefined node)', () => {
@@ -179,12 +181,12 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
       ...hermetic([node(W(2))], 'real'),
       pickWithLeases: () => ({ decision: { action: 'place', node: W(2) }, lease: null }),
     } as unknown as Lib
-    assert.throws(() => headroomRetryPick(lib, [node(W(2))]), /unleased decision "place"/)
+    assert.throws(() => headroomRetryPick(lib, [node(W(2))], wait), /unleased decision "place"/)
   })
 
   it('a retry on an admitted node is a leased place carrying node and host', () => {
     const lib = hermetic([node(W(2))], 'real')
-    const pick = headroomRetryPick(lib, [node(W(2))])
+    const pick = headroomRetryPick(lib, [node(W(2))], wait)
     assert.equal(pick.action, 'place')
     assert.ok(pick.action === 'place' && pick.node === W(2) && pick.host === W(2) && pick.leaseId)
   })

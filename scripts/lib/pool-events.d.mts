@@ -8,6 +8,8 @@ export interface PoolEvent {
   readonly node?: string
   readonly jobKind?: string
   readonly cores?: number
+  readonly queueWaitMs?: number
+  readonly waitId?: string
 }
 export declare function readPoolEvents(opts?: {
   env?: Env
