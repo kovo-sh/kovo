@@ -133,6 +133,7 @@ describe('Turn-0 brief: symbol outline + exact node --test command', () => {
       allowKernel: false,
       symbols: turn0Symbols({ repoDir, cacheDir }, () => []),
       maxBytes: 1 << 20,
+      kernelMaxBytes: 1 << 20,
     })
     assert.equal(neighborhood.kind, 'appended')
     assert.equal(neighborhood.kind === 'appended' && neighborhood.load.cache, 'hit')
