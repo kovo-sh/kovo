@@ -67,7 +67,7 @@ export type ProfileFormDefaults = Omit<
 export function defaultModelSetup(
   known: KnownProvider,
 ): Pick<ProfileFormDefaults, 'name' | 'endpoint' | 'model' | 'protocol' | AutoLimitField> {
-  const { name, endpoint, protocol } = known
+  const { name, endpoint, protocol, serving } = known
   const model = defaultModelAt(known)
   const { inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } =
     listedPrice({ endpoint, model }) ?? DEFAULT_PROVIDER
@@ -76,7 +76,7 @@ export function defaultModelSetup(
     endpoint,
     model,
     protocol,
-    contextWindow: DEFAULT_PROVIDER.contextWindow,
+    contextWindow: (serving.kind === 'own' ? serving.anywhere : DEFAULT_PROVIDER).contextWindow,
     inputCostPerMtok,
     cachedInputCostPerMtok,
     outputCostPerMtok,

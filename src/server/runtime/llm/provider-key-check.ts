@@ -53,6 +53,8 @@ function keyCheckFromStatus(endpoint: string, status: number): ProviderKeyCheck 
   if (status >= 200 && status < 300) return { kind: 'ok' }
   const known = knownProviderFailure(endpoint, status)
   if (known?.kind === 'auth' || known?.kind === 'quota') return keyCheckFromFailure(known)
+  // The provider documents another meaning, so the status says nothing about the key (a 403 is not always one).
+  if (known) return { kind: 'unchecked', reason: `GET /models returned HTTP ${status}` }
   const rule = resolveStatusFailureRule(status)
   const message = rule?.message ?? `The provider answered HTTP ${status}.`
   if (rule?.kind === 'auth') return { kind: 'rejected', error: `${message} (HTTP ${status})` }
