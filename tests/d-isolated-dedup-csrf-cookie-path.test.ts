@@ -321,7 +321,7 @@ const pathSession = (): MintedPersonaSession => {
 for (const plane of ['shared', 'isolated'] as const) {
   test(`A8-08: the ${plane} vault sends the longest path reaching the request, each name once`, async t => {
     const h = harness(t, plane === 'shared' ? pathSession() : cookieSession('sid=x'), async at => {
-      const session = mintedSessionToIsolatedResult(pathSession(), [at], at)
+      const session = mintedSessionToIsolatedResult(pathSession(), [at], at, { kind: 'none' })
       assert.ok(session)
       return mintedLogin(session)
     })

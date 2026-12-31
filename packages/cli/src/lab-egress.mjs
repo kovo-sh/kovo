@@ -367,7 +367,8 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   for (const { name, aliases } of onNetworks) {
     const own = out[name]
     if (own === undefined) continue
-    own.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...aliases] }]))
+    const named = own.networks ?? {}
+    own.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...aliases, ...(named[key]?.aliases ?? [])] }]))
     if (leaves.some(l => l.composeService === name)) mountTrust(own, name, leaves)
   }
   const addresses = labNetworks.map(key => nets[key].gate)

@@ -16,6 +16,7 @@
  *   routes. They are asset origins too, under the narrower rule of `sign-in-listed-hosts.ts`.
  */
 import type {
+  LabGateway,
   LabPublicHeader,
   LabSignInProvider,
   LabVendorRoutes,
@@ -28,7 +29,7 @@ import { isMailSignIn } from '../../../domain.ts'
 import { labMailboxPort, type LabMailbox } from '../../core/ports/lab-mail.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { normalizeHostname } from '../../public-suffix.ts'
-import { projectLabPublicHeaders } from './lab-gateway.ts'
+import { labPublicHeadersOf, projectLabGateway } from './lab-gateway.ts'
 import { projectLabVendorRoutes } from './lab-vendor-routes.ts'
 
 /** Clerk development publishable keys: `pk_test_` + base64 of `<frontend-api-host>$`. */
@@ -71,6 +72,8 @@ export interface PersonaSignIn {
   readonly vendorRoutes: LabVendorRoutes
   /** The public client headers of the lab's own API gateway (`domain/lab-gateway.ts`): no visitor's credential. */
   readonly publicHeaders: readonly LabPublicHeader[]
+  /** That gateway: it says which of the account's tokens go there. */
+  readonly gateway: LabGateway
 }
 
 const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
@@ -80,6 +83,7 @@ const NO_PERSONA_SIGN_IN: PersonaSignIn = Object.freeze({
   emailCode: Object.freeze({ kind: 'none' }),
   vendorRoutes: Object.freeze({ kind: 'none' }),
   publicHeaders: Object.freeze([]),
+  gateway: Object.freeze({ kind: 'none' }),
 })
 
 /**
@@ -253,6 +257,7 @@ export function personaSignIn(
   const providers = storage.boundaryRows
     .projectLabSignInProviders(projectId)
     .filter(p => wanted.has(p.origin))
+  const gateway = projectLabGateway(storage, projectId)
   const testCode = isClerkTestAddress(email) && providers.some(p => p.vendor === 'clerk')
   return {
     idpOrigins: providers.flatMap(providerSignInOrigins),
@@ -268,6 +273,7 @@ export function personaSignIn(
         ? { kind: 'vendor_test_code', code: CLERK_TEST_EMAIL_CODE }
         : { kind: 'none' },
     vendorRoutes: projectLabVendorRoutes(storage, projectId),
-    publicHeaders: projectLabPublicHeaders(storage, projectId),
+    publicHeaders: labPublicHeadersOf(gateway),
+    gateway,
   }
 }

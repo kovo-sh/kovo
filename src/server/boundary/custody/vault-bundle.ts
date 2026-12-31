@@ -114,6 +114,12 @@ export interface PersonaCredentialFrame {
   storage: PersonaStorageSnapshot | null
 }
 
+/** A user of a sign-in service, as the claims of its tokens name them (RFC 7519 §4.1.1 and §4.1.2). */
+export interface TokenHolder {
+  readonly issuer: string
+  readonly subject: string
+}
+
 export interface MintedPersonaSession {
   headerType: 'cookie' | 'bearer' | 'header'
   headerName?: string | undefined
@@ -134,6 +140,11 @@ export interface MintedPersonaSession {
   custodyManifest?: ObservedCustodyManifest
   /** The headers of `bundle` a browser sign-in qualified as credentials, and their retired values. Host file only. */
   headerCustody?: SignInHeaderCustody
+  /**
+   * Who the sign-in named, for a lab whose gateway takes the tokens of one user alone (`lab-gateway.ts`). Absent: nobody, or it
+   * cannot be told, and then no token goes there.
+   */
+  signedInAs?: TokenHolder | undefined
   updatedAt?: number
   /** Live pool generation last served to a cloned worker session (runtime-only, not persisted). */
   generation?: number

@@ -7,7 +7,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, ra
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
-import { isSignedBy, readJwt } from '../lab-sign-in/jwt.mjs'
+import { isSignedBy, readJwt, saidClaims } from '../lab-sign-in/jwt.mjs'
 import { seal, unseal } from '../lab-sign-in/sealed.mjs'
 import { keyId } from '../lab-sign-in/certificate.mjs'
 
@@ -31,7 +31,7 @@ import { keyId } from '../lab-sign-in/certificate.mjs'
  */
 
 /** What the issuer of every ID token of Firebase begins with, before the project's id. */
-const ISSUERS = 'https://securetoken.google.com/'
+export const ID_TOKEN_ISSUERS = 'https://securetoken.google.com/'
 
 /** What each scope opens, the one place that says it. @type {ReadonlyMap<string, readonly Opened[]>} */
 const OPENED_BY = new Map(
@@ -118,7 +118,7 @@ export function readKeys(dir, project) {
 /** @param {ReturnType<typeof newSecrets>} secrets @param {string} webKey @returns {LabKeys} */
 function labKeys(secrets, webKey) {
   const { project } = secrets
-  const issuer = ISSUERS + project
+  const issuer = ID_TOKEN_ISSUERS + project
   const idTokens = signingKey(secrets.idTokenKey)
   const account = signingKey(secrets.accountKey)
   const accountEmail = accountEmailOf(project)
@@ -136,8 +136,11 @@ function labKeys(secrets, webKey) {
     seal: (purpose, value) => seal(sealKey, purpose, value),
     unseal: (purpose, text) => unseal(sealKey, purpose, text),
     readIdToken(token) {
+      // The real service refuses each one with such an issuer alike, whatever is wrong with its signature, one left out included.
+      const said = saidClaims(token)?.iss
+      if (typeof said !== 'string' || !said.startsWith(ID_TOKEN_ISSUERS)) return { kind: 'other' }
       const jwt = readJwt(token)
-      if (jwt === null || typeof jwt.claims.iss !== 'string' || !jwt.claims.iss.startsWith(ISSUERS)) return { kind: 'other' }
+      if (jwt === null) return { kind: 'forged' }
       const { header, claims } = jwt
       const isOurs = header.kid === idTokens.id && isSignedBy(jwt, idTokens.publicKey) && claims.iss === issuer && claims.aud === project
       return isOurs ? { kind: 'genuine', claims } : { kind: 'forged' }

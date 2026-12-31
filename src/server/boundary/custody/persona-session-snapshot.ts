@@ -4,7 +4,7 @@
  * headless refresher; `allowlist_scoped` is what the persona's own origins may use, and the only scope probes see.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { CustodyHeaderMap, PersonaOriginAttachment } from './vault-bundle.ts'
+import type { CustodyHeaderMap, PersonaOriginAttachment, TokenHolder } from './vault-bundle.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import type {
   BrowserLivenessCalibration,
@@ -121,6 +121,8 @@ interface AllowlistScopedSnapshot extends SnapshotCore {
   readonly headers: CustodyHeaderMap
   readonly attachments: readonly PersonaOriginAttachment[]
   readonly headerCustody: SignInHeaderCustody | null
+  /** `MintedPersonaSession.signedInAs`; absent (never `null`) without one, as above. */
+  readonly signedInAs?: TokenHolder
 }
 
 export type SnapshotScope = 'capture_full' | 'allowlist_scoped'
