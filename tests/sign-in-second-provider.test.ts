@@ -6,6 +6,7 @@
  *     when this node has no Playwright Chromium).
  *   - The search alone over scripted pages, each judged by its own real write gate: no browser needed.
  */
+import { elementOf } from './helpers/auth-browser-driver-fake.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage } from 'node:http'
 import { resolve } from 'node:path'
@@ -364,6 +365,7 @@ function scriptedPages(controls: readonly Control[]) {
       const count = shows && selector.startsWith('button:enabled') ? controls.length : 0
       const self = {
         ...{ first: () => self, count: async () => count, waitFor: async () => undefined },
+        elementHandle: async () => elementOf(self),
         click: async () => void (await follow[controls[nth] ?? assert.fail(selector)]()),
       }
       return self as unknown as AuthBrowserLocator

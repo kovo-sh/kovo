@@ -2,6 +2,7 @@
  * How a browser sign-in finds its inputs and waits for its next step: structural selectors only, never visible text.
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** Between two looks at what no locator can wait for. */
 export const POLL_MS = 50
@@ -63,6 +64,12 @@ export const isShown = async (page: AuthBrowserPage, sought: Sought): Promise<bo
   typeof sought === 'string'
     ? (await page.locator(sought).filter({ visible: true }).count()) > 0
     : await sought.shown()
+
+/** What a page shows that shows either of the two. One that is just going elsewhere cannot be read, and shows nothing. */
+export function eitherShown(page: AuthBrowserPage, one: Sought, other: Sought): Sought {
+  const look = async () => (await isShown(page, one)) || (await isShown(page, other))
+  return { shown: async () => (await look().catch(reportCustodyFailure('page_settle'))) ?? false }
+}
 
 /** Present in the DOM and, when the driver can tell, visible (a hidden autofill decoy is not the next step). */
 export async function isRenderedInput(locator: AuthBrowserLocator): Promise<boolean> {

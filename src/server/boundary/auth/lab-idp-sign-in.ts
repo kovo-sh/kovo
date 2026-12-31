@@ -5,7 +5,7 @@
  * submits the persona's email and {@link labIdpProof}, computed here for that one page. The page and where its form leads are
  * looked at before each is typed; what the page does after that, the judge of its requests stops (`lab-idp-proof-custody.ts`).
  *
- * No page of a stand-in is one to type a password on ({@link assertTakesPassword}).
+ * No page of a stand-in is one to type anything else of an account on ({@link assertTakesAccount}).
  */
 import type { SignInBrowser } from './sign-in-browser.ts'
 import type {
@@ -26,10 +26,15 @@ import {
 import type { SignInResponder } from './sign-in-seen.ts'
 import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import { firstReached, type StepWait } from './sign-in-fields.ts'
+import { onPage, typeOnPage } from './sign-in-on-page.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 
 /** The provider's sign-in form, as a Playwright selector. */
 export const LAB_IDP_FORM = `form:has(input[name="${LAB_IDP_FIELDS.proof}"]):has(input[name="${LAB_IDP_FIELDS.account}"])`
+/** The whole page, once it is there and shows no such form. */
+const WITHOUT_FORM = `:root:not(:has(input[name="${LAB_IDP_FIELDS.proof}"]))`
 
 /** The service of Kovo's that `routed` belongs to; undefined for every other vendor. */
 const labIdpOf = (routed: LabVendorHost) => LAB_IDP_VENDORS.find(v => v.vendor === routed.vendor)
@@ -72,6 +77,28 @@ function labIdpPage(routes: LabVendorRoutes, raw: string): ShownPage | null {
 export const labIdpRequest = (routes: LabVendorRoutes, raw: string): string | null =>
   labIdpPage(routes, raw)?.request ?? null
 
+/** What the page of the provider looks like: `form` to answer it, `none` once it refused an answer or its link is no longer good. */
+export function labIdpShown(
+  open: () => Pick<SignInBrowser['page'], 'url' | 'locator'>,
+  routes: LabVendorRoutes,
+  what: 'form' | 'none',
+): StepWait {
+  const look = async (): Promise<boolean> => {
+    const page = open()
+    if (labIdpPage(routes, page.url()) === null) return false
+    if (what === 'form')
+      return (await page.locator(LAB_IDP_FORM).filter({ visible: true }).count()) > 0
+    return await page
+      .locator(WITHOUT_FORM)
+      .evaluateAll(roots =>
+        roots.some(({ ownerDocument }) => ownerDocument.readyState !== 'loading'),
+      )
+  }
+  // A page that is just going elsewhere cannot be read, and shows nothing.
+  const shown = async () => (await look().catch(reportCustodyFailure('page_settle'))) ?? false
+  return { selector: { shown }, state: 'visible' }
+}
+
 /**
  * The providers an account may be sent to: every one of its lab, or only the one it names (`signInVia`), so a control that
  * leads to another one does not count. None is left when the lab does not run the named one.
@@ -110,10 +137,11 @@ export function signInProviderOrigin(signIn: PersonaSignIn, raw: string): string
 }
 
 /**
- * Fails unless Kovo may type the password on the page at `raw`. The account's own app, a registered provider and the lab's
- * Firebase may be sent one (`responderOf`); a host that the lab leads to a stand-in never is, whatever its page asks for.
+ * Fails unless Kovo may type the address, the password or a code of the account on the page at `raw`. The account's own app, a
+ * registered provider and the lab's Firebase may be sent them (`responderOf`); a host that the lab leads to a stand-in never is,
+ * whatever its page asks for.
  */
-export function assertTakesPassword(
+export function assertTakesAccount(
   routes: LabVendorRoutes,
   raw: string,
   responderOf: (origin: string) => SignInResponder | null,
@@ -126,8 +154,9 @@ export function assertTakesPassword(
     'AUTH_FAILED',
     url !== null && matchLabVendorHost(routes, url).kind === 'vendor'
       ? `The sign-in page is on ${url.host}, which the lab leads to a stand-in for an outside service. No stand-in is sent ` +
-          'the password of an account, so Kovo typed none there.'
-      : 'The sign-in stands on a page that is not of the app or of its sign-in provider, so Kovo typed no password there.',
+          'the password of an account, its address or its code, so Kovo typed none there.'
+      : 'The sign-in stands on a page that is not of the app or of its sign-in provider, so Kovo typed no password there, and ' +
+          'no address or code of the account either.',
   )
 }
 
@@ -153,15 +182,20 @@ export async function answerLabIdp(
   timeoutMs: number,
 ): Promise<void> {
   const form = page.locator(LAB_IDP_FORM).first()
-  const field = (name: string) => page.locator(`${LAB_IDP_FORM} input[name="${name}"]`).first()
+  const inForm = (control: string) => page.locator(`${LAB_IDP_FORM} ${control}`).first()
+  const field = (name: string) => inForm(`input[name="${name}"]`)
   const asked = labIdpPage(routes, page.url())
+  /** Fails unless the page at `raw` is still the one that asked. */
+  const stillAsked = (raw: string): ShownPage => {
+    if (asked !== null && isSamePage(labIdpPage(routes, raw), asked)) return asked
+    throw new PersonaAuthError(
+      'AUTH_FAILED',
+      "The lab's sign-in page went away before Kovo had answered it, so no proof of the account was given.",
+    )
+  }
   /** Fails unless the browser still stands on the page and its form leads to the page's own service. */
   const assertUnchanged = async (): Promise<ShownPage> => {
-    if (asked === null || !isSamePage(labIdpPage(routes, page.url()), asked))
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        "The lab's sign-in page went away before Kovo had answered it, so no proof of the account was given.",
-      )
+    const asked = stillAsked(page.url())
     const [target = asked.origin] = await form.evaluateAll(formTargets)
     const to = URL.parse(target)?.origin
     if (to !== asked.origin)
@@ -172,14 +206,32 @@ export async function answerLabIdp(
       )
     return asked
   }
-  await form.waitFor({ state: 'visible', timeout: timeoutMs })
+  const none = labIdpShown(() => page, routes, 'none')
+  const first = await firstReached(
+    page,
+    [{ selector: LAB_IDP_FORM, state: 'visible' }, none],
+    timeoutMs,
+  )
+  if (first === none)
+    throw new PersonaAuthError(
+      'AUTH_FAILED',
+      `The lab's sign-in page refused the answer: the page on ${asked?.origin} has no form any more, because an answer to it was ` +
+        'wrong or its link is no longer good. Kovo typed nothing there.',
+    )
   await assertUnchanged()
-  await field(LAB_IDP_FIELDS.account).fill(persona.email, { timeout: timeoutMs })
+  await typeOnPage(page, field(LAB_IDP_FIELDS.account), persona.email, stillAsked, timeoutMs)
   const at = await assertUnchanged()
   const proof = labIdpProof(persona.password, at, persona.email)
   writes.proof.hold({ proof, origin: at.origin })
-  await field(LAB_IDP_FIELDS.proof).fill(proof, { timeout: timeoutMs })
-  await page.locator(`${LAB_IDP_FORM} button[type="submit"]`).first().click({ timeout: timeoutMs })
+  await typeOnPage(page, field(LAB_IDP_FIELDS.proof), proof, stillAsked, timeoutMs)
+  const press = inForm('button[type="submit"]')
+  await onPage(
+    page,
+    press,
+    stillAsked,
+    (button, leftMs) => button.click({ timeout: leftMs() }),
+    timeoutMs,
+  )
   await form.waitFor({ state: 'hidden', timeout: timeoutMs })
   if (isSamePage(labIdpPage(routes, page.url()), at))
     throw new PersonaAuthError(

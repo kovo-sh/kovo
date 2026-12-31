@@ -273,6 +273,7 @@ async function openForm<Tab extends SignInTab>(
     }
     const went = await followControl(tab, control, search, limits, () => shows)
     forgetRefusals = went.forgetRefusals
+    if (!went.clicked && went.provider !== null) return { kind: 'led_on' } as const
     const form = await shownForm(tab, search, before)
     showing = form?.key ?? null
     if (form !== null) return { kind: 'form', form } as const
@@ -307,6 +308,8 @@ async function openForm<Tab extends SignInTab>(
       const startedMs = Date.now()
       const outcome = await press(next)
       pressMs = Math.max(pressMs, Date.now() - startedMs)
+      // The page went on to the sign-in provider by itself, as it does for every visitor who is not signed in.
+      if (outcome.kind === 'led_on') return { tab, by: 'itself' }
       if (outcome.kind === 'covered') {
         cover = outcome.cover
         continue
@@ -322,6 +325,12 @@ async function openForm<Tab extends SignInTab>(
       }
     }
     if (forms.size > 0) break
+    if (group !== groups.at(-1) || search.handOff.kind === 'none') continue
+    // No control leads anywhere, but the page may go on to the sign-in provider by itself a little later.
+    if (!untouched) await openAgain()
+    await firstReached(tab.page, search.starts, left())
+    for (const { selector } of search.starts)
+      if (await isShown(tab.page, selector)) return { tab, by: 'itself' }
   }
   if (forms.size === 0 && before === 'password_forms') {
     if (!untouched) await openAgain()

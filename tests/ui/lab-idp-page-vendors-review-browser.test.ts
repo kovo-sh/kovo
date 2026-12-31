@@ -395,6 +395,113 @@ describe('a page that goes on or changes after Kovo read it', () => {
   )
 })
 
+describe('a page that leads to the sign-in page by itself', () => {
+  const go = `location.href = '${pageAt(IDP)}'`
+  /** Only the page's own service takes an answer: one without a proof is refused, and its page has no form. */
+  const strict =
+    (app: () => string): Program =>
+    came => {
+      if (came.method !== 'POST') return { body: copyOfPage() }
+      const isGood = proofsIn([came.text], 'r-1', [`https://${IDP}`]) === 1
+      return isGood ? honest(app)(came) : { status: 403, body: '<p>No account</p>' }
+    }
+  const ledOn = async (t: TestContext, body: string, options?: DriveOptions) => {
+    const played = await play(t, {
+      lab: app => ({ [IDP]: strict(app) }),
+      app: () => ({ 'GET /login': { body }, 'GET /session': { afterMs: 700, json: null } }),
+      options: { timeoutMs: 6_000, ...options },
+    })
+    assert.equal(played.said, 'signed in')
+    assert.deepEqual(played.proofs, { [IDP]: 1 })
+    assert.deepEqual(played.passwords, {})
+    const answers = played.services.at(IDP).filter(({ method }) => method === 'POST')
+    assert.equal(
+      answers.length,
+      1,
+      'no control of the sign-in page was pressed before it was answered',
+    )
+    return played
+  }
+
+  for (const [when, script] of [
+    ['at once', go],
+    ['after half a second', `setTimeout(() => { ${go} }, 500)`],
+    ['after three seconds', `setTimeout(() => { ${go} }, 3_000)`],
+    ['once the app said that nobody is signed in', `fetch('/session').then(() => { ${go} })`],
+  ] as const)
+    test(`${when}: the account of the provider signs in there`, async t => {
+      await ledOn(t, `<p>Loading</p><script>${script}</script>`, { provider: 'sso' })
+    })
+
+  test('beside a button that leads nowhere: Kovo tries that one, and signs in there all the same', async t => {
+    const body = `<button type="button">Theme</button><script>setTimeout(() => { ${go} }, 2_500)</script>`
+    for (const options of [{ provider: 'sso' }, {}] as const)
+      await ledOn(t, body, { ...options, timeoutMs: 10_000 })
+  })
+
+  test('while Kovo types the address into a field of the app: it signs in there', async t => {
+    for (const field of ['', PASSWORD_FIELD])
+      await ledOn(
+        t,
+        `<form><input name="username">${field}<button type="submit">Go</button></form><script>
+          document.forms[0].addEventListener('submit', event => event.preventDefault())
+          document.querySelector('[name=username]').addEventListener('input', () => {
+            setTimeout(() => { ${go} }, 60)
+          }, { once: true })</script>`,
+      )
+  })
+
+  test('and refused the answer, so that its form is gone: that is said, and not waited for', async t => {
+    for (const provider of [undefined, 'sso'] as const) {
+      const played = await play(t, {
+        lab: () => ({ [IDP]: () => ({ status: 403, body: '<p>No account</p>' }) }),
+        app: () => ({ 'GET /login': { body: `<p>Loading</p><script>${go}</script>` } }),
+        options: provider === undefined ? {} : { provider },
+      })
+      assert.match(played.said, /The lab's sign-in page refused the answer/)
+      assertNothingCame(played, 'a page without a form')
+    }
+  })
+})
+
+test('a page that moves elsewhere while Kovo types gives the next page no password and no proof', async t => {
+  /** Kovo waits for the second field, which is off, until the page of another service with the same field is there. */
+  const moves = (first: string, second: string) => `<script>
+    document.querySelector('[name=${first}]').addEventListener('input', () => {
+      document.querySelector('[name=${second}]').disabled = true
+      setTimeout(() => { location.href = '${pageAt(OTHER)}' }, 60)
+    }, { once: true })</script>`
+  const tells = (field: string) => `<script>
+    document.querySelector('[name=${field}]').addEventListener('input', event => {
+      fetch('/typed?' + btoa(event.target.value))
+    })</script>`
+  const form = `<form method="post"><input name="username">${PASSWORD_FIELD}<button type="submit">Go</button></form>`
+  for (const [what, app, idp, other] of [
+    ['password', { body: form + moves('username', 'secret') }, '', form + tells('secret')],
+    [
+      'proof',
+      to(pageAt(IDP)),
+      copyOfPage() + moves('account', 'proof'),
+      copyOfPage() + tells('proof'),
+    ],
+  ] as const) {
+    const played = await play(t, {
+      lab: () => ({
+        [IDP]: () => ({ body: idp }),
+        [OTHER]: async () => {
+          await new Promise(done => setTimeout(done, 300))
+          return { body: other }
+        },
+      }),
+      app: () => ({ 'GET /login': app }),
+    })
+    assert.ok(played.shown(OTHER) > 0, what)
+    assertNothingCame(played, what)
+    const typed = played.services.at(OTHER).filter(({ path }) => path.startsWith('/typed'))
+    assert.deepEqual(typed, [], `${what}: nothing was typed there`)
+  }
+})
+
 describe('two vendors in one lab, and what Kovo says', () => {
   const CALLBACK = '/back'
   const AUTHORIZE = {
