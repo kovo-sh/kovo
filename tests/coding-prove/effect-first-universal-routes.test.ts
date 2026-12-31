@@ -1,6 +1,6 @@
 /**
  * A script that names neither an oracle nor a witness, judged on what its round did:
- *   1. two independent flaws of one round are two findings, each persisted under its own receipt;
+ *   1. two independent flaws of one round are two findings, each persisted under its own receipt and retested on its own;
  *   2. every mode the sealed facts name is a claim of its own, and the two held families still need their label;
  *   3. a proof keeps what BOTH rounds confirmed, and withholds two confirmations that contradict each other;
  *   4. a signed-out header bypass settles through `auth_bypass`, and a self-grant settles after its siblings.
@@ -18,6 +18,13 @@ import {
 } from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { mayJudgeRound } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { settledProofRounds } from '../../src/server/verify/coding-prove/prove-host-settlement.ts'
+import {
+  type PersistedProveArtifact,
+  proveArtifactStorageRow,
+  validatePersistedProveArtifact,
+} from '../../src/server/verify/coding-prove/prove-artifact.ts'
+import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import { retestProveScript } from '../../src/server/verify/coding-prove/retest-prove-script.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from '../../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../../src/server/verify/coding-prove/prove-round-state.ts'
@@ -31,6 +38,7 @@ import {
 } from '../../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { createHostFactLog } from '../../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../../src/server/verify/finding-sink.ts'
+import { proveHostTestPorts } from '../helpers/prove-host-test-ports.ts'
 import {
   type FixtureReply,
   type FixtureRequest,
@@ -57,12 +65,13 @@ const MEMBERS: readonly LoopbackPersona[] = [
 
 interface SinkFlaws {
   /** The preview evaluates the arithmetic it is sent. */
-  readonly evaluates: boolean
+  evaluates: boolean
   /** The search splices its term into a condition. */
-  readonly splices: boolean
+  splices: boolean
 }
 
-function catalogueApp({ evaluates, splices }: SinkFlaws) {
+/** Reads `flaws` on every request, so a test patches the running app by clearing one. */
+function catalogueApp(flaws: Readonly<SinkFlaws>) {
   const rows = [
     { id: 1, name: 'first row of the catalogue' },
     { id: 2, name: 'second row of the catalogue' },
@@ -72,11 +81,14 @@ function catalogueApp({ evaluates, splices }: SinkFlaws) {
     if (url.pathname === '/api/preview') {
       const text = String(json['text'])
       const product = (_: string, a: string, b: string) => String(BigInt(a) * BigInt(b))
-      return [200, { html: evaluates ? text.replace(/\{\{(\d+)\*(\d+)\}\}/g, product) : text }]
+      return [
+        200,
+        { html: flaws.evaluates ? text.replace(/\{\{(\d+)\*(\d+)\}\}/g, product) : text },
+      ]
     }
     if (url.pathname !== '/api/search') return [404, { error: 'not_found' }]
     const pairs = [...(url.searchParams.get('q') ?? '').matchAll(/(\d+)=(\d+)/g)]
-    return [200, { rows: !splices || pairs.every(([, a, b]) => a === b) ? rows : [] }]
+    return [200, { rows: !flaws.splices || pairs.every(([, a, b]) => a === b) ? rows : [] }]
   }
 }
 
@@ -94,7 +106,12 @@ const TWO_SINKS = `
 `
 
 /** One proof through the run's real kernel port and receipt persistence, over an in-memory finding sink. */
-async function proveThroughSink(t: TestContext, flaws: SinkFlaws, refused: readonly string[] = []) {
+async function proveThroughSink(
+  t: TestContext,
+  flaws: Readonly<SinkFlaws>,
+  refused: readonly string[] = [],
+  rows: 'one_per_claim' | 'one_for_all' = 'one_per_claim',
+) {
   const origin = await startJsonFixture(t, MEMBERS, catalogueApp(flaws))
   const factLog = createHostFactLog()
   const confirms: ConfirmedOutcome[] = []
@@ -102,11 +119,14 @@ async function proveThroughSink(t: TestContext, flaws: SinkFlaws, refused: reado
     confirm: outcome => {
       if (refused.includes(outcome.vulnClass)) throw new Error('sink refused')
       confirms.push(outcome)
-      return { findingId: `finding-${confirms.length}`, created: true }
+      const row = rows === 'one_for_all' ? 1 : confirms.length
+      return { findingId: `finding-${row}`, created: row === confirms.length }
     },
     confirmedPersisted: 0,
   }
   const verdicts: Record<string, unknown>[] = []
+  /** Each finding's stored artifact, as the findings table keeps it: the last write wins. */
+  const stored = new Map<string, string>()
   const counters = new Map<string, number>()
   const kernel = createSeamKernelPort(
     {
@@ -134,7 +154,8 @@ async function proveThroughSink(t: TestContext, flaws: SinkFlaws, refused: reado
         swarmRuntime: {
           persistSwarmLead: () => {},
           factLog,
-          persistProveArtifact: () => {},
+          persistProveArtifact: (findingId, artifact) =>
+            void stored.set(findingId, proveArtifactStorageRow(artifact).artifactJson),
           persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog, secrets: [] }),
         },
       },
@@ -148,7 +169,24 @@ async function proveThroughSink(t: TestContext, flaws: SinkFlaws, refused: reado
   const out = await kernel.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: TWO_SINKS })
   const count = (name: string) => counters.get(name) ?? 0
   const classes = confirms.map(c => c.vulnClass)
-  return { out, classes, count, verdicts, dump: JSON.stringify(out) }
+  const artifactOf = (findingId: string): PersistedProveArtifact =>
+    validatePersistedProveArtifact(JSON.parse(stored.get(findingId) ?? 'null'))
+  return { out, classes, count, verdicts, artifactOf, dump: JSON.stringify(out) }
+}
+
+/** One finding's artifact retested against the app as it now answers: its verdict and reason. */
+async function retestOf(t: TestContext, artifact: PersistedProveArtifact) {
+  const factLog = createHostFactLog()
+  const send = loopbackBrokerSend(t, artifact.targetOrigin, MEMBERS, factLog)
+  const recording = bindRecordedEvidence(factLog, send)
+  const { verdict, reasonCode } = await retestProveScript(artifact, {
+    ...proveHostTestPorts(recording.evidence),
+    runId: 'retest-1',
+    send: recording.send,
+    personas: loopbackPersonaInfos(MEMBERS),
+    positiveControl: { kind: 'none', reason: 'test_no_unpatched_baseline' },
+  })
+  return [verdict, reasonCode] as const
 }
 
 const ADDITIONAL_PERSISTED = 'kernel.script_additional_receipt_persisted'
@@ -210,6 +248,51 @@ describe('1. two independent flaws of one round are two findings', () => {
         [kept],
       )
     }
+  })
+
+  // The kernel's code for an unsolved challenge is no refutation, so a fixed evaluator reads as it does under its own name.
+  for (const [fixed, repaired, open, oracle, verdict] of [
+    ['evaluates', 'finding-2', 'finding-1', 'compute_expr', 'inconclusive'],
+    ['splices', 'finding-1', 'finding-2', 'query_differential', 'fixed'],
+  ] as const) {
+    it(`a fixed ${oracle} finding is never reproduced by the sibling flaw left open`, async t => {
+      const flaws: SinkFlaws = { evaluates: true, splices: true }
+      const { artifactOf } = await proveThroughSink(t, flaws)
+      assert.equal((await retestOf(t, artifactOf(repaired)))[0], 'reproduced')
+      flaws[fixed] = false
+      const retested = await retestOf(t, artifactOf(repaired))
+      assert.equal(retested[0], verdict, retested[1])
+      assert.deepEqual(retested, await retestOf(t, { ...artifactOf(repaired), oracle }))
+      assert.equal((await retestOf(t, artifactOf(open)))[0], 'reproduced')
+    })
+  }
+
+  it('a finding that holds both claims is fixed only once neither reproduces', async t => {
+    const flaws: SinkFlaws = { evaluates: true, splices: true }
+    const { artifactOf, count } = await proveThroughSink(t, flaws, [], 'one_for_all')
+    assert.equal(count('kernel.script_additional_receipt_folded'), 1)
+    const artifact = artifactOf('finding-1')
+    assert.deepEqual(
+      artifact.settledClaims.map(c => c.oracle),
+      ['query_differential', 'compute_expr'],
+    )
+    flaws.evaluates = false
+    assert.equal((await retestOf(t, artifact))[0], 'reproduced')
+    Object.assign(flaws, { evaluates: true, splices: false })
+    assert.equal((await retestOf(t, artifact))[0], 'reproduced')
+    flaws.evaluates = false
+    // The pair rests on unlike evidence, so with no unpatched control its refutation is never `fixed`.
+    assert.notEqual((await retestOf(t, artifact))[0], 'reproduced')
+  })
+
+  it('a universal artifact that names no claim fails closed: no confirmation is known to be its own', async t => {
+    const { artifactOf } = await proveThroughSink(t, { evaluates: true, splices: true })
+    const { settledClaims, ...unmarked } = artifactOf('finding-2')
+    assert.equal(settledClaims.length, 1)
+    assert.deepEqual(await retestOf(t, validatePersistedProveArtifact(unmarked)), [
+      'inconclusive',
+      'retest_claim_unrecorded',
+    ])
   })
 })
 
@@ -332,6 +415,7 @@ describe('2. every mode the sealed facts name is a claim of its own', () => {
 /** One confirmation: its candidate, its kernel identity and the exchange its own receipt cites. */
 const by = (oracle: string, kernel: string, id: string): ConfirmedSibling => ({
   oracle,
+  settledAs: { kind: 'mode', mode: null },
   result: {
     confirmed: true,
     reasonCode: 'kernel_confirmed',
@@ -344,7 +428,8 @@ const round = (
 ): RoundExecutionResult => ({
   ...first.result,
   witness: {
-    ...{ kind: 'settled', oracle: first.oracle, alsoConfirmed, markedProbeId: null },
+    ...{ kind: 'settled', oracle: first.oracle, settledAs: first.settledAs },
+    ...{ alsoConfirmed, markedProbeId: null },
     ...{ candidates: [], unsettled: [] },
   },
 })
