@@ -12,42 +12,32 @@
  * - PHP's official image reaches that stand-in and a public host the lab lists, by the curl extension and by PHP's streams, and still
  *   reads the settings of the image.
  *
- * The browser is not Kovo's: these are plain requests. The app's cookies start with `__Secure-`, which a browser takes only from an
- * address it treats as secure, and a lab has none yet.
+ * The lab has no `secureAddress`, so no browser can sign in, and the boot warns of that. These are plain requests;
+ * `ui/lab-neon-real-browser.test.ts` has the lab with the setting, and Kovo's own browser.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It gets pinned packages from npm (Next.js
  * by the lockfile of `fixtures/lab-neon-client/`). A container stands in for Kovo's server.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import test, { type TestContext } from 'node:test'
-import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
-import { strangerOwned } from './helpers/owner-labels.ts'
+import { join } from 'node:path'
+import test from 'node:test'
+import {
+  ADA,
+  block,
+  BOB,
+  CLEO,
+  cli,
+  DB_PASSWORD,
+  did,
+  docker,
+  PROJECT_LABEL,
+  standIn,
+  startLab,
+} from './helpers/lab-neon-app.ts'
 
-const ROOT = resolve(import.meta.dirname, '..')
-const cli = (file: string) =>
-  import(pathToFileURL(join(ROOT, 'packages', 'cli', 'src', file)).href) as Promise<any>
-const { GATE_IMAGE } = await cli('node-image.mjs')
-const { labBoot, labDown, labProjectName, LAB_COMPOSE_FILE } = await cli('lab-boot.mjs')
-const { labRestore } = await cli('lab-restore.mjs')
-const { restLab } = await cli('lab-stop.mjs')
-
-const PROJECT_LABEL = 'com.docker.compose.project'
-const BASE_URL = 'https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth'
-const DB_PASSWORD = 'lab-db-password'
-const account = (name: string, tenant: string, privilege: string) => ({
-  ...{ email: `${name}@${tenant}.test`, password: `password-of-${name}` },
-  persona: { tenant, privilege },
-})
-const ADA = account('ada', 'org-a', 'admin')
-const CLEO = account('cleo', 'org-a', 'member')
-const BOB = account('bob', 'org-b', 'member')
+const { LAB_COMPOSE_FILE } = await cli('lab-boot.mjs')
 /** In the app's container: a query as the driver sends it, over the lab's own way to a vendor's host, and its WebSocket. */
 const AS_DRIVER = `const address = new URL(process.env.DATABASE_URL)
 const { pathname, username, password } = address
@@ -76,204 +66,6 @@ foreach (array_slice($argv, 1) as $address) {
   $said[] = $stream ? (int) explode(' ', stream_get_meta_data($stream)['wrapper_data'][0])[1] : error_get_last()['message'];
 }
 echo json_encode($said);`
-const block = (password: string) => ({
-  neon: {
-    database: `postgres://app:${password}@db:5432/app`,
-    auth: { organizations: true, accounts: [ADA, CLEO, BOB] },
-  },
-})
-
-/** The app as Neon's guide has it: the library's route, and pages that ask it who is there and Postgres for the rest. */
-const APP: Record<string, string> = {
-  'lib/auth.js': `import { createNeonAuth } from '@neon/auth/next/server'
-export const auth = createNeonAuth({
-  baseUrl: process.env.NEON_AUTH_BASE_URL,
-  cookies: { secret: process.env.NEON_AUTH_COOKIE_SECRET },
-})
-`,
-  'lib/member.js': `import pg from 'pg'
-import { auth } from './auth.js'
-export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-export async function member() {
-  const { data } = await auth.getSession()
-  if (!data?.user) return null
-  const { rows } = await pool.query('select "organizationId" as organization, role from neon_auth.member where "userId" = $1', [data.user.id])
-  return { email: data.user.email, ...rows[0] }
-}
-`,
-  'app/api/auth/[...path]/route.js': `import { auth } from '../../../../lib/auth.js'
-export const { GET, POST } = auth.handler()
-`,
-  'app/layout.js': `export default ({ children }) => <html lang="en"><body>{children}</body></html>
-`,
-  'app/page.js': `export default () => <p>welcome</p>
-`,
-  'app/notes/page.js': `import { member, pool } from '../../lib/member.js'
-export const dynamic = 'force-dynamic'
-export default async function Notes() {
-  const who = await member()
-  if (who === null) return <p>[signed out]</p>
-  const { rows } = await pool.query('select text from notes where organization = $1', [who.organization])
-  return <p>{'[' + who.email + ': ' + rows.map(row => row.text).join(', ') + ']'}</p>
-}
-`,
-  'app/admin/page.js': `import { member } from '../../lib/member.js'
-export const dynamic = 'force-dynamic'
-export default async function Admin() {
-  const who = await member()
-  return <p>{who?.role === 'admin' ? '[administrator]' : '[refused]'}</p>
-}
-`,
-  'seed.mjs': `import pg from 'pg'
-const client = new pg.Client(process.env.DATABASE_URL)
-await client.connect()
-await client.query('create table if not exists notes (organization uuid primary key references neon_auth.organization(id), text text)')
-for (const slug of ['org-a', 'org-b'])
-  await client.query("insert into notes select id, 'note of ' || slug from neon_auth.organization where slug = $1 on conflict do nothing", [slug])
-await client.end()
-`,
-}
-
-type Res = { code: number; stdout: string; stderr: string }
-const execFileAsync = promisify(execFile)
-/** One docker command run to its end, whatever its exit code. */
-async function docker(args: string[], { input }: { input?: Buffer } = {}): Promise<Res> {
-  const running = execFileAsync('docker', args, { maxBuffer: Infinity })
-  running.child.stdin?.on('error', () => {}).end(input)
-  return running.then(
-    ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
-    error => ({ code: Number(error.code) || 1, stdout: error.stdout, stderr: error.stderr }),
-  )
-}
-const did = async (...args: string[]) => {
-  const res = await docker(args)
-  assert.equal(res.code, 0, `docker ${args.slice(0, 3).join(' ')}: ${res.stderr}`)
-  return res.stdout.trim()
-}
-
-async function startLab(t: TestContext) {
-  const base = mkdtempSync(join(tmpdir(), 'kovo-neon-lab-'))
-  const repo = join(base, `app-${randomBytes(4).toString('hex')}`)
-  const home = join(base, 'home')
-  const project: string = labProjectName(repo)
-  const [server, app] = [`${project}-server`, `${project}-app`]
-  t.after(async () => {
-    const mine = async (...list: string[]) =>
-      (await docker([...list, '--filter', `label=${PROJECT_LABEL}=${project}`])).stdout
-        .split(/\s+/)
-        .filter(Boolean)
-    await docker(['rm', '-f', '-v', server, ...(await mine('ps', '-aq'))])
-    for (const kind of ['volume', 'network'])
-      for (const name of await mine(kind, 'ls', '-q')) await docker([kind, 'rm', name])
-    await docker(['volume', 'rm', server])
-    await docker(['rmi', '-f', server, app])
-    rmSync(base, { recursive: true, force: true })
-  })
-
-  // `pg` is found above the app's own packages.
-  const image = join(base, 'image')
-  mkdirSync(image)
-  cpSync(join(ROOT, 'packages/cli/assets/lab-neon-install'), join(image, 'above'), {
-    recursive: true,
-  })
-  cpSync(join(ROOT, 'tests/fixtures/lab-neon-client'), join(image, 'app'), { recursive: true })
-  for (const [path, text] of Object.entries(APP)) {
-    mkdirSync(join(image, 'app', path, '..'), { recursive: true })
-    writeFileSync(join(image, 'app', path), text)
-  }
-  const install = 'npm ci --ignore-scripts --no-audit --no-fund'
-  const dockerfile = [
-    `FROM ${GATE_IMAGE}`,
-    'ENV NEXT_TELEMETRY_DISABLED=1',
-    'RUN mkdir /srv/app && chown -R node:node /srv',
-    'USER node',
-    'COPY --chown=node:node above/package*.json /srv/',
-    'COPY --chown=node:node app/package*.json /srv/app/',
-    `RUN cd /srv && ${install} && cd app && ${install}`,
-    'WORKDIR /srv/app',
-    'COPY --chown=node:node app/ ./',
-    // The library wants a secret of 32 characters at the build too; this one is used for nothing.
-    `RUN NEON_AUTH_COOKIE_SECRET=${'b'.repeat(32)} node_modules/.bin/next build`,
-  ]
-  writeFileSync(join(image, 'Dockerfile'), dockerfile.join('\n'))
-  await did('build', '-q', '-t', app, image)
-  const ext = `for (const port of [8080, 8081, 2525]) process.getBuiltinModule("node:net").createServer(s => s.destroy()).listen(port)`
-  const stub = join(base, 'stub')
-  mkdirSync(stub)
-  const lines = [
-    `FROM ${GATE_IMAGE}`,
-    `RUN mkdir -p /app/scripts && echo '${ext}' > /app/scripts/lab-ext.ts`,
-  ]
-  writeFileSync(join(stub, 'Dockerfile'), lines.join('\n'))
-  await did('build', '-q', '-t', server, stub)
-  await did(
-    ...['run', '-d', ...strangerOwned, '--init', '--name', server],
-    ...['--label', `${PROJECT_LABEL}=${server}`, '--label', 'com.docker.compose.service=kovo'],
-    ...['-e', 'KOVO_ALLOW_LOCAL_LAB=1', '-v', `${server}:/data`, server, 'sleep', '1800'],
-  )
-
-  mkdirSync(join(repo, '.kovo'), { recursive: true })
-  const environment = { DATABASE_URL: `postgres://app:${DB_PASSWORD}@db:5432/app` }
-  const services = {
-    db: {
-      image: 'postgres:16-alpine',
-      environment: { POSTGRES_USER: 'app', POSTGRES_PASSWORD: DB_PASSWORD, POSTGRES_DB: 'app' },
-      volumes: ['data:/var/lib/postgresql/data'],
-      // By the socket, where Postgres answers while it still sets itself up, as many lab files have it.
-      healthcheck: { test: ['CMD', 'pg_isready', '-U', 'app'], interval: '1s' },
-    },
-    php: { image: PHP_IMAGE, init: true, command: ['sleep', 'infinity'] },
-    seed: { image: app, init: true, command: ['node', 'seed.mjs'], environment },
-    web: {
-      ...{ image: app, init: true, command: ['node_modules/.bin/next', 'start', '-p', '3000'] },
-      environment: {
-        ...environment,
-        NEON_AUTH_BASE_URL: BASE_URL,
-        NEON_AUTH_COOKIE_SECRET: '${KOVO_NEON_COOKIE_SECRET}',
-      },
-      ...{ expose: ['3000'], ports: ['127.0.0.1::3000'] },
-      depends_on: { seed: { condition: 'service_completed_successfully' } },
-    },
-  }
-  writeFileSync(join(repo, LAB_COMPOSE_FILE), JSON.stringify({ services, volumes: { data: {} } }))
-  const write = (manifest: object) =>
-    writeFileSync(join(repo, '.kovo/lab.json'), JSON.stringify(manifest))
-  write(block(DB_PASSWORD))
-
-  const sleep = (ms: number) => new Promise(done => setTimeout(done, ms))
-  const compose = (args: string[], options = {}) => docker(['compose', ...args], options)
-  const engine = {
-    ...{ kovoProject: server, docker, compose },
-    sandbox: { homedir: base, env: {}, sleep, now: Date.now },
-  }
-  const answers: Record<string, unknown> = {
-    createProject: { id: '00000000-0000-4000-8000-0000000000ef' },
-    workspaceData: { projects: [] },
-  }
-  const stages: string[] = []
-  const input = {
-    ...{ repo, home, engine, fetch, knownProjectId: null, learnBuildHosts: false, force: false },
-    ...{ sameApp: null, labSource: async () => ({ kind: 'host', path: repo }) },
-    rpc: async (name: string) => answers[name] ?? { hosts: [] },
-    onProgress: ({ label }: { label: string }) => stages.push(label),
-  }
-  const clock = { now: Date.now, sleep, platform: process.platform }
-  const runner = async () => ({ code: 1, stdout: '', stderr: 'no git here' })
-  const boot = () =>
-    labBoot(
-      { cwd: repo, ...clock, runner, env: {} },
-      { ...input, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000, env: {} },
-    )
-  const container = (service: string) => `${project}-${service}-1`
-  const sql = (query: string) =>
-    did('exec', container('db'), 'psql', '-U', 'app', '-d', 'app', '-tAc', query)
-  return {
-    ...{ repo, project, stages, write, boot, container, sql },
-    restore: () => labRestore({ ...clock, runner }, input),
-    stop: () => restLab(clock, engine, home, project, 'end'),
-    down: () => labDown(engine, home, project, 'remove'),
-  }
-}
 
 /** Somebody at a browser of their own that takes the app's cookies, at the address where Kovo opens the app. */
 function visitor(origin: string, port: () => Promise<number>) {
@@ -315,10 +107,16 @@ test(
         : 'needs a container engine: run with KOVO_REQUIRE_DOCKER_TESTS=1',
   },
   async t => {
-    const lab = await startLab(t)
+    const lab = await startLab(t, block(DB_PASSWORD), standIn)
     const ready = await lab.boot()
     assert.equal(ready.kind, 'ready', JSON.stringify(ready, null, 1))
     assert.equal(ready.credentialChecks.length, 10)
+    assert.deepEqual(
+      ready.warnings.map(({ code }: { code: string }) => code),
+      ['neon_needs_secure_address'],
+    )
+    const { note } = ready.vendors.find(({ vendor }: { vendor: string }) => vendor === 'neon')
+    assert.ok(note.startsWith(ready.warnings[0].message), note)
     assert.ok(
       ready.credentialChecks.every((c: any) => c.service === 'Neon' && c.result === 'refused'),
     )
@@ -398,6 +196,10 @@ test(
       neon: { database: block(DB_PASSWORD).neon.database },
       externalServices: [{ name: 'npm', host: PUBLIC_HOST, mode: 'test' }],
     })
+    const file = join(lab.repo, LAB_COMPOSE_FILE)
+    const composed = JSON.parse(readFileSync(file, 'utf8'))
+    composed.services.php = { image: PHP_IMAGE, init: true, command: ['sleep', 'infinity'] }
+    writeFileSync(file, JSON.stringify(composed))
     const driver = await lab.boot()
     assert.equal(driver.kind, 'ready', JSON.stringify(driver, null, 1))
     assert.equal(driver.credentialChecks.length, 2)

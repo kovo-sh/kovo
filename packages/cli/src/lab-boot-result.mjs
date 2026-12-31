@@ -20,6 +20,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
+ *       | import('./lab-sign-in-services.mjs').ServiceWarning
  *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
  *       | import('./lab-firestore.mjs').FirestoreEmptyWarning
  *       | import('./lab-firestore-save.mjs').NotSavedWarning
@@ -28,6 +29,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-clerk.mjs').ClerkWarning
  *       | import('./lab-installed-library.mjs').OldLibraryWarning
  *       | import('./lab-own-names.mjs').OwnNameWarning
+ *       | import('./lab-wrong-names.mjs').WrongNameWarning
  *       | import('./lab-register.mjs').ProjectChangedWarning
  *       | import('./lab-clerk-events.mjs').ForgottenUsersWarning
  *       | import('./nested-labs.mjs').StartWarning
@@ -81,7 +83,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
 /**
  * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null,
  *   registries: string[], credentialChecks: CredentialCheck[], buildHosts: BuildHostsReport,
- *   begun: boolean }} BootSink `begun`: containers of the lab have changed since. The rest is what a ready and
+ *   begun: boolean, wrongNames: () => Promise<string> }} BootSink `begun`: containers of the lab have changed since; `wrongNames`:
+ *   what this start's logs say of a secure name between containers (`lab-wrong-names.mjs`), '' for nothing. The rest is what a ready and
  *   a failed boot both report, filled as the boot goes: the build gate's report, the compose binding plus the `compose up`
  *   override (which defines the runtime gate service) once each gate ran, the base images' registries once pulled, the
  *   fakes' credential checks, and the build hosts once the builds ended

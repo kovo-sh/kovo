@@ -247,6 +247,12 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
       return known('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, ${retry}.`)
     const port = refused.services.includes(EGRESS_SERVICE) ? refused.port : null
     if (port !== null) {
+      if (Number(port.published) === engine.kovoPort) {
+        const hint = `The lab did not start${again}: ${port.service} publishes port ${port.published} in ${shown}, and Kovo itself has ` +
+          'that port on this computer, for its dashboard. Publish another one there, such as ' +
+          `${portBeside(engine.kovoPort)}, and leave the port inside the container as it is, ${retry}.`
+        return known('start', 'compose_file', down, hint)
+      }
       const hint = `${said} ${port.service} publishes port ${port.published} in ${shown}, and Docker could not open it on this ` +
         `computer: publish another port there, or stop what uses this one, ${retry}.`
       return known('start', 'compose_file', down, hint)
@@ -334,6 +340,9 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     `${retry}.`
   return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
 }
+
+/** Another port than Kovo's own, easy to tell from it. @param {number} port */
+const portBeside = port => (port + 10_000 < 65_536 ? port + 10_000 : port - 10_000)
 
 /**
  * What a failure calls the containers that every lab has. `kovo-ext` has a diagnosis of its own, as the Supabase stack does, and the

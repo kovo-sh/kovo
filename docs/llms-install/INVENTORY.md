@@ -49,6 +49,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-05 [ref:troubleshooting] A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
 - S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<commit>`» «`kovo up --pull --json`»
 - S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer it came from. «re-run the installer this Kovo came from»
+- S1-25 [ref:troubleshooting] An update that does not work is taken back with one command, after the user's yes. «`kovo upgrade --back --json`» «ask the user, and only after a yes run its `remediation[].command`»
 - S1-08 [start] A failed install changes nothing and never switches source. «Nothing was changed then» «never switches to another source by itself»
 - S1-09 [start] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»
 - S1-10 [start] If the installer fails, show the user its error. «If the installer fails, show the user its error»
@@ -218,7 +219,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-45 [ref:lab-file] With it, calls between containers take the plain service name. «**Between containers, use the plain service name.**» «`extra_hosts` does not help» «cannot use `secureAddress`»
 - S4-46 [ref:lab-file] Switching it gives the lab another project. «**Decide before the first boot.**» «`lab_project_changed` in `warnings`»
 - S4-47 [ref:test-accounts] After a switch, add the accounts again. «with `--login-url` at the new `data.origin`»
-- S4-48 [ref:troubleshooting] An app that needs HTTPS, a server that cannot reach another, and the commands of a report. «`crypto.subtle` is undefined» «Give that setting the plain service name» «publish the port that the report names»
+- S4-48 [ref:troubleshooting] An app that needs HTTPS, a server that cannot reach another, and the commands of a report. «`crypto.subtle` is undefined» «Give that setting the plain service name» «name the address to write when a log has such a name beside an error» «publish the port that the report names» «take another one in the lab file and in the command»
 - S4-42 [ref:lab-file] `--plan` in another repository than the chosen app gives no address, only the command for this folder. «`--plan` gave no address: run the command in `remediation`»
 - S4-41 [ref:troubleshooting] A service that is still starting when the start has waited long enough. «run `kovo lab boot --json` again, which goes on with them»
 - S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»
@@ -358,7 +359,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - NE-13 [ref:neon] Neon's own driver: how to tell it, the block and the address for the app. «**Neon's own driver**: `@neondatabase/serverless`, `drizzle-orm/neon-http`» «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app»
 - NE-14 [ref:neon] An app with both; which client the migration tools take. «**An app can have both.**» «`drizzle-kit` takes `pg` when it is installed»
 - NE-15 [ref:neon] What the driver's part refuses, and whose words those are. «An error that starts with `Kovo refused` comes from the lab» «`authToken` of the driver» «a second database or project at Neon»
-- NE-04 [ref:neon] Kovo's own browser cannot sign in to such an app yet, and what to tell the user. «**Kovo's own browser cannot sign in to such an app yet.**» «Whether one user can reach the data of another stays untested.»
+- NE-04 [ref:neon] `secureAddress` belongs to the block, and where the guide says what it changes. «**`secureAddress` is part of it.**» «"secureAddress": true,» «"When the app needs a secure address"»
 - NE-05 [ref:neon] The block, the address and the cookie secret for the app. «NEON_AUTH_BASE_URL: https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth» «NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}»
 - NE-06 [ref:neon] Organizations come from the tenants, roles from the privilege. «Each `tenant` is then one» «every other one is `member`»
 - NE-07 [ref:neon] The order of starting; a seed finds accounts and organizations. «**Kovo sets the order.**» «So a seed finds the accounts»

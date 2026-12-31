@@ -89,7 +89,13 @@ export type OffloadOutcome =
       readonly host: string
       readonly result: RunResult
     }
-  | { readonly where: 'unplaced'; readonly cause: UnplacedCause; readonly reason: string }
+  | {
+      readonly where: 'unplaced'
+      readonly cause: UnplacedCause
+      readonly reason: string
+      /** The node that took the command and became unreachable; null: no node ever took it. */
+      readonly lostNode: string | null
+    }
 
 export interface OffloadedPostJobCommand {
   /** Lock name + telemetry label (`[A-Za-z0-9._-]`). */
@@ -300,6 +306,7 @@ function remoteExec(
         where: 'unplaced',
         cause: 'routing',
         reason: `remote ${p.host} unreachable: ${String(res.reason ?? 'unknown')}`,
+        lostNode: p.node,
       }
     }
     const remote = (result: RunResult): PoolOutcome => ({
@@ -388,6 +395,7 @@ function underTest(o: PoolCommandAtRef, log: ReturnType<typeof offloadLog>): Poo
     where: 'unplaced',
     cause: 'routing',
     reason: 'test_context: the real pool scheduler never runs under node --test',
+    lostNode: null,
   }
 }
 
@@ -398,7 +406,7 @@ function runPlaced(
 ): PoolOutcome {
   if ('unplaced' in p) {
     log('none', `local_disabled_unplaced (${p.unplaced})`)
-    return { where: 'unplaced', cause: p.cause, reason: p.unplaced }
+    return { where: 'unplaced', cause: p.cause, reason: p.unplaced, lostNode: null }
   }
   log(p.node, 'local_disabled')
   return runRemote(o, p)

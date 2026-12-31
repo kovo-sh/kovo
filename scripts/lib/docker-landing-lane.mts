@@ -21,7 +21,7 @@ import { mergeLogFileName } from './merge-log-clock.mts'
 
 const MERGE_STREAM = join(dirname(fileURLToPath(import.meta.url)), '..', 'merge-stream.sh')
 
-/** Starts the pool runner's one line about a failed suite's second worker (`_SKIPPED`: there was none). */
+/** Starts the pool runner's one line about a suite's second worker (`_SKIPPED`: there was none). */
 export const DOCKER_SUITE_RETRY_TAG = '[docker-suite] DOCKER_SUITE_CROSS_HOST_RETRY'
 
 /** `DOCKER_FAILED_SUITE <file>`: a suite whose failure stands, in the pre-enqueue check's failure text. */

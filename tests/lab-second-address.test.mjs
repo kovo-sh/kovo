@@ -55,7 +55,7 @@ async function appLab(t, form = 'plain') {
   }
   const model = { name: project, services, networks: { default: { name: `${project}_default` } } }
   /** `resolves`: another address a name leads to inside Kovo; `silent`: services that do not answer; `kovo`: what runs. */
-  const lab = { resolves: {}, silent: new Set(), requests: [], kovo: 'up' }
+  const lab = { resolves: {}, silent: new Set(), requests: [], kovo: 'up', up: ok(), logs: {} }
   const noEngine = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' }
   const ip = name => `10.9.0.${Object.keys(services).indexOf(name) + 2}`
   const engine = withEgressFakes({
@@ -63,6 +63,8 @@ async function appLab(t, form = 'plain') {
     compose: async args => {
       if (lab.kovo === 'no_engine') return noEngine
       if (args.includes('config')) return ok(JSON.stringify(model))
+      if (args.includes('logs')) return ok(lab.logs[args.at(-1)])
+      if (args.includes('up')) return lab.up
       if (!args.includes('ps')) return ok()
       const row = Service => JSON.stringify({ Service, State: 'running', Health: '' })
       return ok(Object.keys(services).map(row).join('\n'))
@@ -276,6 +278,33 @@ test('with `secureAddress` boot and lab address add a second address under its s
   const off = await lab.cli(['lab', 'address', lab.api])
   assert.equal(off.status, 'error')
   assert.match(off.message, /does not have that name yet/)
+})
+
+test('a boot whose log has the secure name of another service beside an error says which name to write', async t => {
+  const lab = await appLab(t, 'secure')
+  const host = new URL(lab.api).hostname
+  const said = async (line, service = 'web') => {
+    lab.lab.logs = { [service]: `${service}-1  | ${line}\n` }
+    const { kind, warnings } = await lab.boot()
+    assert.equal(kind, 'ready')
+    return warnings.filter(w => w.code === 'secure_name_between_containers').map(w => w.message)
+  }
+  const failed = `curl: (7) Failed to connect to ${host} port 3001 after 0 ms: Could not connect to server`
+  // The wrong address may be a setting in the file whose values Kovo hides.
+  writeFileSync(join(lab.repo, '.kovo', '.env'), `API_URL=${lab.api}\n`)
+  assert.deepEqual(await said(failed), [
+    `Between containers, write \`${API}\` instead of \`${host}\` (beside an error in the log of web): \`curl\` and PHP take ` +
+      'every name that ends in `.localhost` for their own container.',
+  ])
+  assert.deepEqual(await said(failed, 'api'), [], 'its own name leads to its own container')
+  assert.deepEqual(await said(`GET ${lab.api}/orders 200, 0 errors`), [])
+  assert.deepEqual(await said(failed.replace(host, 'api')), [])
+
+  lab.lab.up = { code: 1, stdout: '', stderr: 'container exited (1)' }
+  lab.lab.logs = { web: failed }
+  const down = await lab.boot()
+  assert.equal(down.kind, 'failed')
+  assert.ok(down.hint.includes(`write \`${API}\` instead of \`${host}\``), down.hint)
 })
 
 test('persona add with the plain name of an address the project has says which one to use', async t => {
