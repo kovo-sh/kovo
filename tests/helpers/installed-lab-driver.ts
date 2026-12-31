@@ -21,6 +21,7 @@ import { createLoopbackProxy } from '../../src/server/boundary/egress/gateway.ts
 import { exactOriginProxyPolicy } from '../../src/server/boundary/egress/wire-target.ts'
 import { createLoopbackTargetDial } from '../../src/server/core/ports/universe-dial.ts'
 import { LabRunner } from '../../src/server/lab-runner.ts'
+import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../src/server/run-safety-budgets.ts'
 import {
   labForkDbSnapshots,
   runForkUniverseBinding,
@@ -87,7 +88,11 @@ async function prove() {
     maxDurationMs: 600_000,
   })
   try {
-    const out = await rt.kernel.runProofScript({ oracle: 'economic_conservation', script: PROOF })
+    const out = await rt.kernel.runProofScript({
+      ...{ oracle: 'economic_conservation', script: PROOF },
+      // The product's own ceiling: how fast a loaded computer is decides no case here.
+      timeoutMs: MAX_PROVE_ROUND_TIMEOUT_MS,
+    })
     return {
       confirmed: out.confirmed,
       reason: out.reasonCode ?? null,

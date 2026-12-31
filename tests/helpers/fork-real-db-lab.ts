@@ -136,7 +136,11 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
     resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
     networkIdentity: { kind: 'service_aliases' },
   }
-  const primaryId = (await docker(buildLabContainerRunArgs(runArgs), signal)).trim()
+  // Its own compose project, as an attached app has: only then is a container of another project, whose network's owner is
+  // gone for a moment, known to be none of this lab's. Other suites restart such containers on the same engine.
+  const project = ['--label', `com.docker.compose.project=${runId}`]
+  const [verb = '', ...launch] = buildLabContainerRunArgs(runArgs)
+  const primaryId = (await docker([verb, ...project, ...launch], signal)).trim()
   const deps = { docker, exec, supervisor, relayImage: { kind: 'lab_proxy_default' } } as const
   const ingress = new AttachRunIngress(
     {
