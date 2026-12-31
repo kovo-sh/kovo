@@ -145,7 +145,8 @@ export function capInvocation(
 /**
  * Defines the bash function `kovo_mem_capped <role> <command> [args...]`: `capInvocation` for a node that may not have
  * this file. It needs nothing from the checkout it runs in, and reads the node's own RAM and `KOVO_WORKER_MEM_*`.
- * Stdio and the exit code are the command's; a cap kill exits 137 and names the cap on stderr. The scope of the command
+ * Stdio and the exit code are the command's. A cap kill is named on stderr and turns a failure into exit 137; a command
+ * that lost only a child to the cap and still exited 0 keeps its 0, for its answer stands. The scope of the command
  * itself is not `--collect`ed (only the probe is): systemd would drop `Result=oom-kill` with the unit before it is read,
  * so the function resets the unit itself.
  */
@@ -202,7 +203,7 @@ kovo_mem_capped() (
   case "$result" in
     *Result=oom-kill*)
       echo "[child-mem-cap] $role oom:MemoryMax=$cap:result:oom-kill (exit was $rc)" >&2
-      exit ${OOM_EXIT_CODE} ;;
+      if [ "$rc" -ne 0 ]; then rc=${OOM_EXIT_CODE}; fi ;;
   esac
   exit "$rc"
 )`

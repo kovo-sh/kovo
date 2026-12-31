@@ -67,8 +67,9 @@ type AuthorRevision =
 export const AUTHOR_SESSION_PIN = Object.freeze({ expectedModel: DEFAULT_EXPECTED_MODEL })
 
 /**
- * A session on this host under this checkout's memory cap, whatever launcher it starts. A cap kill is exit 137 with the
- * cap named on stderr; an invalid cap setting fails the session.
+ * A session on this host under this checkout's memory cap, whatever launcher it starts. A cap kill is named on stderr
+ * and turns a failure into exit 137; a session that lost only a child to the cap and still exited 0 keeps its 0, so a
+ * rejection it printed stands. An invalid cap setting fails the session.
  */
 function runLocalCapped(
   argv: readonly string[],
@@ -86,7 +87,8 @@ function runLocalCapped(
   const r = spawnSync(capped.command, capped.args, { ...opts, env: capped.env })
   const memKill = capped.finish({ exitCode: r.status, signal: r.signal })
   if (memKill === null) return r
-  return { ...r, status: OOM_EXIT_CODE, stderr: `${r.stderr}\n[child-mem-cap] post-job ${memKill}` }
+  const status = r.status === 0 ? 0 : OOM_EXIT_CODE
+  return { ...r, status, stderr: `${r.stderr}\n[child-mem-cap] post-job ${memKill}` }
 }
 
 /** `run` one dispatch-worker session on the branch worktree; its prompt file lives as long as the call. */

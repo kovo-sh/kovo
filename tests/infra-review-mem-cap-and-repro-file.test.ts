@@ -374,3 +374,13 @@ test('a session its cap killed exits 137 and says why, remote or local', LINUX, 
     assert.match(String(r.stderr), /\[child-mem-cap\] post-job oom:MemoryMax=8G:result:oom-kill/)
   }
 })
+
+test('a session that lost only a child to its cap keeps its exit 0 and its answer', LINUX, t => {
+  const h = host(t, 'usable', 'oom-kill')
+  const wt = oldCheckout(h, "console.log('KERNEL_REVIEW_REJECT')")
+  for (const r of [remoteSession(wt, h.env), localSession(h, wt)]) {
+    assert.equal(r.status, 0, String(r.stderr))
+    assert.equal(r.stdout, 'KERNEL_REVIEW_REJECT\n')
+    assert.match(String(r.stderr), /\[child-mem-cap\] post-job oom:MemoryMax=8G:result:oom-kill/)
+  }
+})

@@ -31,7 +31,10 @@ const GIB = 1024 ** 3
 const OPUS = 'claude-opus-5-6'
 const KILLED = 'kill -KILL $$'
 
-/** A host with (or without) a user manager; `result` is what systemd says of every finished scope. */
+/**
+ * A host with (or without) a user manager; `result` is what systemd says of every finished scope, except the outer one
+ * around a review's launcher (`post-job`): a kill in the session's own scope inside it is not a kill of that one.
+ */
 function host(t: TestContext, { scopes = true, result = 'success' } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'codex-mem-cap-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -50,7 +53,8 @@ echo "$(printf '%s ' "$@" | head -c 700 | tr '\\n' ' ')" >> '${log}'
 while [ "$1" != -- ]; do case "$1" in --setenv=*) export "\${1#--setenv=}";; esac; shift; done
 shift; exec "$@"`,
   )
-  const show = `echo MemoryMax=infinity; echo Result=${result}; echo ActiveState=failed`
+  const show = `result=${result}; case "$*" in *-post-job-*) result=success;; esac
+echo MemoryMax=infinity; echo "Result=$result"; echo ActiveState=failed`
   script(join(bin, 'systemctl'), scopes ? show : 'exit 1')
   const env: Record<string, string> = {
     ...hermeticHostEnv(dir),
@@ -154,13 +158,15 @@ function review(
   const ran: string[] = []
   const lines: string[] = []
   const spawn = ((cmd: string, args: string[], opts: object) => {
-    if (args[0]?.endsWith('dispatch-agy.mts')) {
+    // The launcher runs inside a `systemd-run` scope of its own.
+    const launches = (script: string) => args.some(a => a.endsWith(script))
+    if (launches('dispatch-agy.mts')) {
       ran.push('neon')
       // Its lease is the caller's: this host's real load never delays the test.
       const env = { ...h.env, KOVO_POOL_NODE: 'local' }
       return spawnSync(cmd, args, { ...opts, env, cwd: ROOT })
     }
-    if (!args[0]?.endsWith('dispatch-worker.mjs')) return spawnSync(cmd, args, opts)
+    if (!launches('dispatch-worker.mjs')) return spawnSync(cmd, args, opts)
     const reply = opus[ran.filter(r => r === 'opus').length]
     assert.ok(reply, 'an unplanned Opus session started')
     ran.push('opus')
