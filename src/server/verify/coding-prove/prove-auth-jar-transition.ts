@@ -26,6 +26,9 @@
  * a vault value (a login replay); the fact says so (`ceremonyCarriedVaultSecret`). Any gap, a missing order stamp or an
  * unobserved cookie path included, fails closed (`kind: 'unattested'`).
  *
+ * `kovo.jar({ bearer, from })` starts from a token a recorded response of the round minted, as any user
+ * (`prove-auth-jar-mint-source.ts`): the jar is that token's account from its first hop, so no transition seals on it.
+ *
  * A `csrf: { from, to }` binding reads its token on the jar itself, as one more recorded hop just before its request. That
  * read is no ceremony hop, so a ceremony request that declares one leaves the transition unsealed.
  */
@@ -50,6 +53,7 @@ import {
   type HopJarBearer,
   type JarBearerGap,
 } from './prove-auth-jar-bearer.ts'
+import { adoptMintedBearer, JAR_OPTION_HANDLES } from './prove-auth-jar-mint-source.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
@@ -84,7 +88,8 @@ import {
 } from './unsat-callsite-table.ts'
 
 const JAR_USAGE =
-  "const jar = kovo.jar(); await jar.fetch(url, init?) // JSON token login: kovo.jar({ bearer: '/access_token' })"
+  "const jar = kovo.jar(); await jar.fetch(url, init?) // JSON token login: kovo.jar({ bearer: '/access_token' }); " +
+  "a token this round's POST minted: kovo.jar({ bearer: '/token', from: mint })"
 
 /** Every field rests on host fact-log wire custody (run-scoped broker HMACs, never script claims). */
 interface TransitionCore {
@@ -226,17 +231,32 @@ export interface RoundAuthJarsDeps {
   readonly cleanupWarnings: ProofCleanupWarning[]
 }
 
-/** The jar's bearer custody, from the one option `kovo.jar({ bearer })` takes. */
-function jarBearerOf(jarId: string, args: readonly unknown[]): JarBearer {
+/** `kovo.jar()` options. */
+interface KovoAuthJarOptions {
+  /** JSON Pointer to the response leaf that holds the token. */
+  readonly bearer?: unknown
+  /** The response of this round that minted it; absent: a login the jar itself sends. */
+  readonly from?: unknown
+}
+
+/** The host-owned copy of the options one `kovo.jar(...)` call passed. */
+function jarOptionsOf(args: readonly unknown[]): KovoAuthJarOptions {
   if (args.length > 1) throw jarMisuse('kovo.jar() takes one options object')
-  if (args[0] === undefined) return { kind: 'cookies_only' }
-  const opts = snapshotRealmInput(args[0], 'options', NO_REALM_HANDLES, jarMisuse)
+  if (args[0] === undefined) return {}
+  const opts = snapshotRealmInput(args[0], 'options', JAR_OPTION_HANDLES, jarMisuse)
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts))
     throw jarMisuse("kovo.jar() options must be an object such as { bearer: '/access_token' }")
-  const unknown = Object.keys(opts).find(key => key !== 'bearer')
+  const unknown = Object.keys(opts).find(key => key !== 'bearer' && key !== 'from')
   if (unknown !== undefined) throw jarMisuse(`unknown kovo.jar() option "${unknown}"`)
-  const bearer = 'bearer' in opts ? opts.bearer : undefined
-  if (bearer === undefined) return { kind: 'cookies_only' }
+  return opts
+}
+
+/** The jar's bearer custody. */
+function jarBearerOf(jarId: string, { bearer, from }: KovoAuthJarOptions): JarBearer {
+  if (bearer === undefined) {
+    if (from === undefined) return { kind: 'cookies_only' }
+    throw jarMisuse("from needs bearer: the JSON Pointer to the token in that response ('/token')")
+  }
   if (typeof bearer !== 'string')
     throw jarMisuse('bearer must be a JSON Pointer string to the response leaf holding the token')
   try {
@@ -312,7 +332,19 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
 
   return (...args: unknown[]): SandboxAuthJar => {
     const jarId = `jar-${ledger.nextId + 1}`
-    const bearer = jarBearerOf(jarId, args)
+    const options = jarOptionsOf(args)
+    const bearer = jarBearerOf(jarId, options)
+    const mint =
+      bearer.kind === 'declared' && options.from !== undefined
+        ? adoptMintedBearer(
+            core,
+            state,
+            bearer.custody,
+            options.from,
+            id => ledger.byExchangeId.get(id)?.vaultSecretExchangeIds.has(id) === true,
+            jarMisuse,
+          )
+        : null
     ledger.nextId += 1
     const sessionKey = `${state.session}:auth-jar:${jarId}`
     const record: JarRecord = {
@@ -329,6 +361,10 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
     }
     ledger.jars.set(jarId, record)
     core.onCounter?.('coding_prove.auth_jar.opened')
+    if (mint !== null && bearer.kind === 'declared') {
+      const { provenance } = bearer.custody
+      if (provenance.kind === 'minted_bearer') record.account.adopt(mint.origin, provenance)
+    }
 
     const fetch = (input: unknown, init?: unknown): Promise<unknown> => {
       const url = urlArgumentOf(input) // read at the call: the gate normalizes later

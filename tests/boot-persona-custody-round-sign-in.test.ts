@@ -107,7 +107,7 @@ function signIn(core: ProveHostCore, owner: RoundState, id: string, rides: HostP
       role: null,
       fingerprint: null,
       creationSeq: 0,
-      previous: null,
+      previous: null, mintedBearer: { kind: 'none' as const },
     },
     rides,
     jarKey: `jar-${id}`,

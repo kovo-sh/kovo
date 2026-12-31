@@ -13,6 +13,10 @@
  *
  * A held bearer rides later hops of its own jar, on its own origin and its own copy of the target only, as
  * `Authorization: Bearer <token>`. The recorded request carries the label.
+ *
+ * `kovo.jar({ bearer, from })` reads the same leaf off a response the round already recorded instead
+ * ({@link JarBearerCustody.adopt}), under the same rules. Such a jar is bound to that one mint: its later answers are
+ * masked and never replace the token.
  */
 import { createHash } from 'node:crypto'
 import {
@@ -21,10 +25,12 @@ import {
 } from '../../boundary/transport/broker-redeemed-tokens.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
+import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import { buildSecretEncodingVariants } from '../../core/redact/redact-variants.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
@@ -36,6 +42,7 @@ import type { HopDial } from './prove-fork-round-ledger.ts'
 import { maskHopResponse, type HopResponseCarriers } from './prove-hop-vault-secrets.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Why a token the jar's `bearer` leaf served is not held (closed; a subset of `AuthJarTransitionGapReason`). */
 export type JarBearerGap =
@@ -50,6 +57,36 @@ export type JarBearerGap =
 export type JarBearerOutcome =
   | { readonly kind: 'minted'; readonly valueHmac: WireBindingHmac }
   | { readonly kind: 'refused'; readonly reason: JarBearerGap }
+
+/**
+ * Where the bearer a jar rides was minted. `minted_bearer`: a `kovo.jar({ bearer, from })` token, by the recorded
+ * exchange that minted it. `none`: any other account (a login the jar itself sent is that jar's own sign-in).
+ */
+export type MintedBearerProvenance =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'minted_bearer'
+      readonly mintExchangeId: string
+      /** Who sent the minting request (`null`: an anonymous token exchange). */
+      readonly mintActorPersona: string | null
+      readonly tokenHmac: WireBindingHmac
+      /** The JWT payload without its {@link IDENTITY_CLAIMS}; `null` for an opaque token. Unverified, so context only. */
+      readonly sanitizedJwtClaims: Readonly<Record<string, unknown>> | null
+    }
+
+export const NO_MINTED_BEARER: MintedBearerProvenance = Object.freeze({ kind: 'none' })
+
+/** The registered claims that name the token's subject or the token itself (RFC 7519 §4.1, OpenID Connect Core §5.1). */
+const IDENTITY_CLAIMS: ReadonlySet<string> = new Set(['sub', 'email', 'name', 'jti'])
+
+function nonIdentityClaimsOf(token: string): Readonly<Record<string, unknown>> | null {
+  const claims = decodeJwtClaims(token)
+  return claims === null
+    ? null
+    : Object.freeze(
+        Object.fromEntries(Object.entries(claims).filter(([k]) => !IDENTITY_CLAIMS.has(k))),
+      )
+}
 
 /** The bearer a jar holds, and the one place it may ride. */
 interface HeldBearer {
@@ -72,10 +109,16 @@ interface HopPlace {
   readonly dial: HopDial
 }
 
+/** One copy of one origin: where a token was minted. */
+interface MintPlace {
+  readonly origin: string
+  readonly forkScope: RedeemedForkScope
+}
+
 const forkScopeOf = ({ resolvedUrl, dial }: HopPlace): RedeemedForkScope =>
   redeemedForkScopeOf(forkDialWireOf(dial).forkDial, requireCanonicalOrigin(resolvedUrl.origin))
 
-const sameCopy = (a: RedeemedForkScope, b: RedeemedForkScope): boolean =>
+export const sameCopy = (a: RedeemedForkScope, b: RedeemedForkScope): boolean =>
   a.kind === 'fork' ? b.kind === 'fork' && a.forkId === b.forkId : b.kind === 'canonical'
 
 const forms = (token: string): readonly string[] => [token, ...buildSecretEncodingVariants(token)]
@@ -110,6 +153,17 @@ function sendableTokenOf(leaf: string): string | null {
   return token === null || token.length < minLeafChars || token.length > maxLeafChars ? null : token
 }
 
+/** Live counters: a jar's token was held, or refused for `reason`. */
+export const countBearerOutcome = (
+  core: Pick<ProveHostCore, 'onCounter'>,
+  outcome: { readonly kind: 'minted' } | { readonly kind: 'refused'; readonly reason: string },
+): void =>
+  core.onCounter?.(
+    outcome.kind === 'minted'
+      ? 'coding_prove.auth_jar.bearer_minted'
+      : `coding_prove.auth_jar.bearer_refused.${outcome.reason}`,
+  )
+
 /** One jar's minted-bearer custody (module doc). It is dropped with its jar at round end. */
 export class JarBearerCustody {
   readonly credentialPath: readonly string[]
@@ -119,6 +173,7 @@ export class JarBearerCustody {
   readonly #masks: NamedSecret[] = []
   #held: HeldBearer | null = null
   #reading: LeafReading = NO_LEAF
+  #provenance: MintedBearerProvenance = NO_MINTED_BEARER
 
   constructor(jarId: string, credentialPath: readonly string[]) {
     this.credentialPath = credentialPath
@@ -156,10 +211,49 @@ export class JarBearerCustody {
     return new Map(held === null ? [] : [['authorization', `Bearer ${held.token}`]])
   }
 
+  /** The mint a `from` jar is bound to (`none`: no {@link adopt} held a token). */
+  get provenance(): MintedBearerProvenance {
+    return this.#provenance
+  }
+
   /** Read the leaf of one answered hop, and mask every token this jar was served out of its response. */
   readAnswer(status: number, res: HopResponseCarriers): HopResponseCarriers {
-    this.#reading = this.#readLeaf(status, res)
+    const reading = this.#readLeaf(status, res)
+    // A jar bound to one mint still masks what a later answer serves there, but never holds it.
+    this.#reading = this.#provenance.kind === 'none' ? reading : NO_LEAF
+    return this.masked(res)
+  }
+
+  /** `res` with every token this jar was served replaced by its label. */
+  masked(res: HopResponseCarriers): HopResponseCarriers {
     return this.#masks.length === 0 ? res : maskHopResponse(this.#masks, res)
+  }
+
+  /** Hold the token the recorded exchange `mint` served at this jar's leaf, from the copy of the target it ran on. */
+  adopt(
+    core: ProveHostCore,
+    session: string,
+    mint: RecordedProveExchange,
+    forkScope: RedeemedForkScope,
+  ): JarBearerOutcome {
+    const { exchangeId, origin, actorPersona } = mint
+    const reading = this.#readLeaf(mint.status, {
+      headers: mint.responseHeaders,
+      body: mint.responseBody,
+    })
+    if (reading.kind === 'none') return { kind: 'refused', reason: 'minted_bearer_unreadable' }
+    if (reading.kind === 'refused') return reading
+    const { token } = reading
+    const outcome = this.#hold(core, session, exchangeId, { origin, forkScope }, token)
+    if (outcome.kind === 'minted')
+      this.#provenance = Object.freeze({
+        kind: 'minted_bearer',
+        mintExchangeId: exchangeId,
+        mintActorPersona: isUnauthenticatedPersonaId(actorPersona) ? null : actorPersona,
+        tokenHmac: outcome.valueHmac,
+        sanitizedJwtClaims: nonIdentityClaimsOf(token),
+      })
+    return outcome
   }
 
   #readLeaf(status: number, res: HopResponseCarriers): LeafReading {
@@ -213,20 +307,22 @@ export class JarBearerCustody {
     const outcome: JarBearerOutcome =
       reading.kind === 'refused'
         ? { kind: 'refused', reason: reading.reason }
-        : this.#hold(core, session, exchangeId, place, reading.token)
+        : this.#hold(
+            core,
+            session,
+            exchangeId,
+            { origin: place.resolvedUrl.origin, forkScope: forkScopeOf(place) },
+            reading.token,
+          )
     this.#outcomes.set(exchangeId, outcome)
-    core.onCounter?.(
-      outcome.kind === 'minted'
-        ? 'coding_prove.auth_jar.bearer_minted'
-        : `coding_prove.auth_jar.bearer_refused.${outcome.reason}`,
-    )
+    countBearerOutcome(core, outcome)
   }
 
   #hold(
     core: ProveHostCore,
     session: string,
     exchangeId: string,
-    place: HopPlace,
+    { origin, forkScope }: MintPlace,
     token: string,
   ): JarBearerOutcome {
     const refused = (reason: JarBearerGap): JarBearerOutcome => ({ kind: 'refused', reason })
@@ -237,8 +333,6 @@ export class JarBearerCustody {
     if (carriesAny(requestTexts(mint), needles)) return refused('minted_bearer_request_echo')
     const port = core.wire.redeemedTokens
     if (port.kind === 'unavailable') return refused('minted_bearer_custody_refused')
-    const { origin } = place.resolvedUrl
-    const forkScope = forkScopeOf(place)
     const digest = createHash('sha256').update(token, 'utf8').digest('hex')
     port.register(session, origin, [digest], forkScope)
     // `null` whenever the registration was refused: a vault value, a clipped digest or saturated custody.

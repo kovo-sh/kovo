@@ -169,6 +169,18 @@ export const usersAndFetch = (): readonly string[] =>
       "console.log((await api.fetch('/api/user')).status)",
     ),
     '',
+    'A token a request of this round minted, as any user, goes into a jar of its own with `from`. The jar then acts as that',
+    'token alone, so a narrow token can be probed apart from the session that created it:',
+    '',
+    ...fence(
+      "const mint = await owner.fetch('/api/tokens', { method: 'POST', json: { permissions: ['read'] } })",
+      "const narrow = kovo.jar({ bearer: '/token', from: mint })",
+      "const title = kovo.mint('mutationCanary')",
+      "await kovo.probe(() => narrow.fetch('/api/items/42', { method: 'PATCH', json: { title } }), {",
+      "  observe: () => owner.fetch('/api/items/42'),",
+      '})',
+    ),
+    '',
     'A second factor is one more field on the same jar. `decoy: true` is a wrong code of the right shape:',
     '',
     ...fence(
