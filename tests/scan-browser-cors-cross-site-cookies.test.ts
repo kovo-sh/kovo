@@ -15,6 +15,7 @@ import {
   withoutMarkers,
 } from '../src/server/boundary/browser/browser-credentials-mode.ts'
 import { CookiesUnknown } from '../src/server/boundary/browser/cors-fulfill-parity.ts'
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -225,6 +226,129 @@ describe('an expired login on a request from another site', () => {
       ...{ status: 401, sessionDoubt: true, renewals: 0, arrivals: ['sid=expired1'] },
     })
   })
+})
+
+describe('a session cookie the app renews in its answer to a window from another site', () => {
+  /**
+   * What the app gets from `viewer`, and whose the host says it is, on the callback and the last own request, after
+   * `reach` was answered with a renewed `sid` (`undefined`: an ordinary own request). `/again` renews it once more.
+   */
+  async function visitedBy(
+    t: TestContext,
+    reach: 'navigation' | 'post_navigation' | undefined,
+    login: {
+      readonly sameSite: 'Strict' | 'Lax'
+      readonly token: boolean
+      /** Where the cookie belongs, and the headers that name the persona's tenant on every request. */
+      readonly path?: string
+      readonly routingHeaders?: Readonly<Record<string, string>>
+    },
+    after: readonly string[] = ['/items'],
+  ) {
+    const { sameSite, path = '/', routingHeaders = {} } = login
+    const arrivals: string[] = []
+    const { origin } = await listenDisposable(t, (req, res) => {
+      const { cookie = '', authorization = '' } = req.headers
+      arrivals.push([authorization, cookie].filter(part => part !== '').join(' + '))
+      const value = { '/callback': 'renewed2', '/again': 'renewed3' }[req.url ?? '']
+      const line = `sid=${value}; Path=${path}; HttpOnly; SameSite=${sameSite}`
+      res.writeHead(200, value === undefined ? {} : { 'set-cookie': [line] }).end('ok')
+    })
+    const sid = { name: 'sid', value: 'first1', sameSite, issuedSameSite: sameSite }
+    const viewer = {
+      ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
+      ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
+      ...{ authKind: 'login', headerName: null, secret: '' },
+      routingHeaders: custodyHeaderMap(routingHeaders),
+      session: {
+        ...{ headerType: 'cookie', adapterUsed: 'browser_session', value: 'sid=first1' },
+        bundle: {
+          cookies: [{ ...sid, domain: '127.0.0.1', path }],
+          headers: login.token ? { Authorization: TOKEN } : {},
+        },
+      },
+    } as unknown as ResolvedPersona
+    const personas = new Map([['viewer', viewer]])
+    const grant = makeLabGrant(origin, { tier: 3, personas }) as Grant
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
+    t.after(() => broker.closeTransport())
+    const send = (pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) =>
+      broker.executeHttp(
+        {
+          ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-renewed' },
+          ...{ hopCustody: 'host_choreography', session: 'jar-renewed' },
+          egress: { plane: 'script_http', roundId: null },
+          ...extra,
+        } as BrokerHttpRequest,
+        grant,
+        AbortSignal.timeout(4_000),
+      )
+    await send('/callback', reach === undefined ? {} : { hostCrossSite: reach })
+    const answered = arrivals.at(-1)
+    let last = await send(after[0]!)
+    for (const path of after.slice(1)) last = await send(path)
+    return { arrivals: [answered, arrivals.at(-1)], identity: last.armIdentity }
+  }
+
+  const renewedBy = async (...args: Parameters<typeof visitedBy>) =>
+    (await visitedBy(...args)).arrivals
+
+  /** Whose the host says the `sid` of the last request is. */
+  const holderOf = ({ identity }: Awaited<ReturnType<typeof visitedBy>>) => {
+    if (identity?.kind !== 'attested') return 'nobody'
+    const sid = identity.atoms.find(atom => atom.name === 'sid')
+    const { principal } = identity
+    const isNamed =
+      principal.kind === 'persona' && principal.vaultAtomHmacs.includes(sid!.valueHmac)
+    return isNamed || sid?.source.kind === 'persona_vault' ? 'viewer' : 'nobody'
+  }
+
+  for (const [reach, sameSite] of [
+    ['post_navigation', 'Lax'],
+    ['post_navigation', 'Strict'],
+    ['navigation', 'Strict'],
+    ['navigation', 'Lax'],
+  ] as const)
+    for (const token of [true, false])
+      test(`replaces the old one: ${reach}, ${sameSite}, ${token ? 'with' : 'without'} a token`, async t => {
+        const auth = token ? [TOKEN] : []
+        const rode = reach === 'navigation' && sameSite === 'Lax' ? ['sid=first1'] : []
+        assert.deepEqual(await renewedBy(t, reach, { sameSite, token }), [
+          [...auth, ...rode].join(' + '),
+          [...auth, 'sid=renewed2'].join(' + '),
+        ])
+      })
+
+  for (const after of [['/items'], ['/again', '/items'], ['/items', '/again', '/items']])
+    for (const token of [true, false]) {
+      const how = `${after.join(' ')}, ${token ? 'with' : 'without'} a token`
+      for (const [reach, sameSite] of [
+        ['post_navigation', 'Lax'],
+        ['post_navigation', 'Strict'],
+        ['navigation', 'Strict'],
+      ] as const)
+        test(`is nobody's when the request left the old one out: ${reach}, ${sameSite}, ${how}`, async t => {
+          assert.equal(holderOf(await visitedBy(t, reach, { sameSite, token }, after)), 'nobody')
+        })
+      for (const reach of ['navigation', undefined] as const)
+        test(`is the viewer's when the request carried the old one: ${reach ?? 'own page'}, ${how}`, async t => {
+          assert.equal(
+            holderOf(await visitedBy(t, reach, { sameSite: 'Lax', token }, after)),
+            'viewer',
+          )
+        })
+    }
+
+  for (const token of [true, false])
+    test(`${token ? "is the viewer's" : "is nobody's"} when only ${token ? 'a token' : 'the name of the tenant'} rode, outside the cookie's path`, async t => {
+      const login = { token, path: '/app', routingHeaders: { 'x-tenant': 'org-a' } }
+      const { arrivals, ...visit } = await visitedBy(t, undefined, { ...login, sameSite: 'Lax' }, [
+        '/app/items',
+      ])
+      const auth = token ? [TOKEN] : []
+      assert.deepEqual(arrivals, [auth.join(), [...auth, 'sid=renewed2'].join(' + ')])
+      assert.equal(holderOf({ arrivals, ...visit }), token ? 'viewer' : 'nobody')
+    })
 })
 
 describe('a form another site posts to a window', () => {
