@@ -234,7 +234,9 @@ function pc(t, { older = true } = {}) {
     if (command.at(-1).startsWith('cat /proc/mounts')) {
       const listed = [...OWN_MOUNTS, ...(world.sees ? DRIVES : [])].join('\n')
       const look = command.at(-1)
-      const ofConf = look.slice(look.indexOf('echo KOVO_CLOSED')).replace('/etc/wsl.conf', `'${conf}'`)
+      const ofConf = look
+        .slice(look.indexOf('echo KOVO_CLOSED'))
+        .replace('/etc/wsl.conf', `'${conf}'`)
       const closed = await defaultRunner('sh', ['-c', ofConf])
       return ok(`${listed}\nKOVO_INTEROP=${world.sees ? 'on' : ''}\n${closed.stdout}`)
     }
@@ -604,7 +606,10 @@ async function afterUpdate(t) {
   assert.ok(existsSync(marker(c)))
   const file = join(c.home, 'kovo-cli.json')
   const state = JSON.parse(readFileSync(file, 'utf8'))
-  writeFileSync(file, JSON.stringify({ ...state, formerServers: { from: null, byForm: { 7: OLDER } } }))
+  writeFileSync(
+    file,
+    JSON.stringify({ ...state, formerServers: { from: null, byForm: { 7: OLDER } } }),
+  )
   c.world.did.length = 0
   return c
 }
@@ -626,7 +631,10 @@ async function thisUp(c) {
   assert.match(readFileSync(c.conf, 'utf8'), /\[automount\]\nenabled = false/)
   assert.ok(existsSync(marker(c)))
   assert.match(c.world.stack.pin, new RegExp(`kovo:v${version}"`))
-  assert.equal(c.world.stack.pin, readFileSync(join(c.disk, c.home, 'compose.kovo-cli.yml'), 'utf8'))
+  assert.equal(
+    c.world.stack.pin,
+    readFileSync(join(c.disk, c.home, 'compose.kovo-cli.yml'), 'utf8'),
+  )
   return up
 }
 
@@ -704,7 +712,10 @@ test(
     c.world.stops = false
     const back = await c.cli('upgrade', '--back', '--yes', '--json')
     assert.equal(back.envelope.status, 'error')
-    assert.match(back.envelope.data.message, /database is as it was .* not ready for the version before: .*E_UNEXPECTED/)
+    assert.match(
+      back.envelope.data.message,
+      /database is as it was .* not ready for the version before: .*E_UNEXPECTED/,
+    )
     assert.match(back.envelope.remediation[0].command, /^kovo upgrade --back\b/)
     c.world.stops = true
     const row = foldersRow(await c.cli('doctor', '--json'))
@@ -722,7 +733,10 @@ test(
     c.world.containers.set('my-db', null)
     const back = await c.cli('upgrade', '--back', '--yes', '--json')
     assert.equal(back.envelope.status, 'error')
-    assert.match(back.envelope.data.message, /^Kovo changed nothing: .*not Kovo's runs in it: my-db/)
+    assert.match(
+      back.envelope.data.message,
+      /^Kovo changed nothing: .*not Kovo's runs in it: my-db/,
+    )
     assert.deepEqual([c.world.did, c.world.data.form], [[], 8])
   },
 )
