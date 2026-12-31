@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
+import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { bootedLabs } from './lab-record.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -143,8 +144,18 @@ function labFor(labs, origin) {
 }
 
 /**
+ * Whether an asset of a lab's project can be another container of that lab (its gateway, an API) or this computer. The lab
+ * record names the app's origin only, and the lab policy gives no container a public DNS name. @param {string} origin
+ */
+function canBeLabAsset(origin) {
+  const { hostname } = new URL(origin)
+  return isLoopbackHostname(hostname) || !isPublicDnsShape(hostname)
+}
+
+/**
  * Decide whether a scan may start. `origins` are the normalized `--origin` values and `projectAssets` the reused
- * project's first-party asset origins (the scan approves both); `projectId` is `--project` (or null).
+ * project's first-party asset origins (the scan approves both); `projectId` is `--project` (or null). A lab's project never
+ * makes a live origin a lab one: it only vouches for its registered assets that {@link canBeLabAsset}.
  * @param {string} home @param {{origins:string[], projectAssets:string[], projectId:string|null}} scan
  * @returns {ScanTargetGate}
  */
@@ -153,10 +164,9 @@ export function gateScanTarget(home, scan) {
   const matched = [...scan.origins, ...scan.projectAssets].map(origin => ({ origin, lab: labFor(labs, origin) }))
   const labOrigins = [...new Set(matched.slice(0, scan.origins.length).map(m => m.lab?.origin ?? m.origin))]
   const firstLab = matched.find(m => m.lab !== null)?.lab ?? null
-  if (scan.projectId !== null && labs.some(lab => lab.projectId === scan.projectId)) {
-    return { kind: 'local_lab', projectId: scan.projectId, origins: labOrigins }
-  }
-  const live = [...new Set(matched.filter(m => m.lab === null).map(m => m.origin))]
+  const isLabProject = scan.projectId !== null && labs.some(lab => lab.projectId === scan.projectId)
+  const labAssets = new Set(isLabProject ? scan.projectAssets.filter(canBeLabAsset) : [])
+  const live = [...new Set(matched.filter(m => m.lab === null && !labAssets.has(m.origin)).map(m => m.origin))]
   if (live.length === 0) return { kind: 'local_lab', projectId: scan.projectId ?? firstLab?.projectId ?? null, origins: labOrigins }
   if (live.length > 1) return { kind: 'too_many_live', origins: live }
   if (!serverAcceptsLiveOrigin(live[0])) return { kind: 'unscannable_live', origin: live[0] }
