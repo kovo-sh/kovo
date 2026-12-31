@@ -88,7 +88,11 @@ export interface RedeemedTokenRound {
   readonly fork: Pick<RoundForkLedger, 'scopes'>
 }
 
-function mintedOn({ fork }: RedeemedTokenRound, exchangeId: string): RedeemedForkScope {
+/** The copy of the target the recorded exchange `exchangeId` ran on. */
+export function mintedForkScopeOf(
+  fork: RedeemedTokenRound['fork'],
+  exchangeId: string,
+): RedeemedForkScope {
   const scope = fork.scopes.find(s => s.exchangeId === exchangeId)
   return scope === undefined ? { kind: 'canonical' } : { kind: 'fork', forkId: scope.forkId }
 }
@@ -191,7 +195,7 @@ export function registerRoundRedeemedTokens(
       round.session,
       ex.origin,
       [digest],
-      mintedOn(round, ex.exchangeId),
+      mintedForkScopeOf(round.fork, ex.exchangeId),
     )
     switch (outcome.kind) {
       case 'registered':

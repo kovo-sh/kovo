@@ -341,6 +341,8 @@ function createRealmMembrane(
         const misuse = (key: unknown) => new ProveSandboxApiMisuseError(...miss(String(key)))
         const guarded = tk.guardView(out as object, wrapFn(misuse))
         unguarded.set(guarded, out as object)
+        // A guarded view handed back as an argument (`kovo.jar({ from: res })`) is copied off this plain copy.
+        noteRealmCopy(out as object, v)
         out = guarded
       }
       noteRealmCopy(out as object, v)

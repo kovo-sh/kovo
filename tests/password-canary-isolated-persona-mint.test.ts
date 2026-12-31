@@ -62,7 +62,14 @@ function registered(
 ): HostPersonaSlot {
   return {
     kind: 'registered',
-    incarnation: { tenant: null, role: null, fingerprint: null, creationSeq: 0, previous: null },
+    incarnation: {
+      tenant: null,
+      role: null,
+      fingerprint: null,
+      creationSeq: 0,
+      previous: null,
+      mintedBearer: { kind: 'none' as const },
+    },
     rides: rideOf(rides),
     jarKey: `jar:${rides}`,
     headerOrigin: 'https://qa-host.invalid',
