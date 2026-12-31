@@ -147,8 +147,8 @@ export type ChecksStep =
 
 export interface MacChecks {
   readonly done: Promise<ChecksStep>
-  /** It waits for a free machine. */
-  waiting(): boolean
+  /** It waits for this machine, among others: one that gave its answer is free for tests. */
+  waitsFor(node: string): boolean
   /** It passed or runs on a machine: a worker that comes now does not start it. */
   held(): boolean
 }
@@ -156,7 +156,7 @@ export interface MacChecks {
 const ON_WORKER: ChecksStep = { kind: 'worker' }
 export const checksOnWorker: MacChecks = {
   done: Promise.resolve(ON_WORKER),
-  waiting: () => false,
+  waitsFor: () => false,
   held: () => false,
 }
 
@@ -182,6 +182,8 @@ export function checksOnMacs<P extends Placed, N extends Machine>(o: {
   readonly say: Say
 }): MacChecks {
   let state: 'waiting' | 'running' | 'passed' | 'over' = 'waiting'
+  /** The machines not asked yet. */
+  let left = o.nodes
   const arrived = new AbortController()
   void o.primary.then(() => arrived.abort())
   const step = async (): Promise<ChecksStep> => {
@@ -192,7 +194,6 @@ export function checksOnMacs<P extends Placed, N extends Machine>(o: {
       return ON_WORKER
     }
     const tracked = new Set(files)
-    let left = o.nodes
     let red: Red | null = null
     while (left.length && !arrived.signal.aborted) {
       const pick = await o.pick(left)
@@ -238,7 +239,7 @@ export function checksOnMacs<P extends Placed, N extends Machine>(o: {
     })
   return {
     done,
-    waiting: () => state === 'waiting',
+    waitsFor: node => state === 'waiting' && left.some(n => n.name === node),
     held: () => state === 'running' || state === 'passed',
   }
 }

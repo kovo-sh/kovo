@@ -44,13 +44,21 @@ export function rigFor(
   o: {
     readonly taken: boolean
     readonly macs?: 0
+    /** Machine -> its probe line (null: offline); the others are idle. */
+    readonly probes?: Readonly<Record<string, string | null>>
+    /** One more tests-only machine, which is offline. */
+    readonly offline?: string
     /** What the branch changes besides its tests. */
     readonly change?: Readonly<Record<string, string>>
   },
 ) {
   // The second worker is offline; without tests-only machines it is there, and taken for the whole check.
-  const probes: Record<string, null> = o.macs === 0 ? {} : { [LINUX]: null }
-  const rig = fanoutRig(t, { probes, files: TESTS, moreMacs: [MAC2] })
+  const probes = {
+    ...(o.macs === 0 ? {} : { [LINUX]: null }),
+    ...(o.offline ? { [o.offline]: null } : {}),
+    ...o.probes,
+  }
+  const rig = fanoutRig(t, { probes, files: TESTS, moreMacs: [MAC2, ...(o.offline ? [o.offline] : [])] })
   if (o.change) rig.change(o.change)
   const genesis = spawnSync('git', ['-C', REPO, 'cat-file', 'commit', POOL_REPO_GENESIS])
   const written = spawnSync(

@@ -594,9 +594,10 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
           slots,
           pollMs,
           probe: async held => {
-            // The checks step is the longest single piece of work: a machine that frees up is for it.
-            if (early.waiting()) return null
-            const next = (await placePreEnqueuePeers(lib, peers(), held, 1, line, say)).picks[0]
+            // The checks step is the longest single piece of work: a machine it waits for is not for tests.
+            const open = peers().filter(n => !early.waitsFor(n.name))
+            if (!open.length) return null
+            const next = (await placePreEnqueuePeers(lib, open, held, 1, line, say)).picks[0]
             if (!next) return null
             pendingLeases.add(next.leaseId)
             return { node: { node: next.node, host: next.host }, leaseId: next.leaseId }

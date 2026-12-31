@@ -27,6 +27,11 @@ const OPEN = 'tests/f1.test.ts'
 const atWorker = (runs: readonly RigRun[]) => runs.filter(r => r.node === PRIMARY)
 const checksOnMachines = (runs: readonly RigRun[], n: number) =>
   kinds(runs, 'checks').filter(node => MACS.includes(node)).length === n
+/** The most runs that `node` had at one time. */
+const mostAtOnce = (runs: readonly RigRun[], node: string) => {
+  let now = 0
+  return Math.max(0, ...runs.filter(r => r.node === node).map(r => (now += r.phase === 'start' ? 1 : -1)))
+}
 const ended = (runs: readonly RigRun[], kind: RigRun['kind']) =>
   runs.filter(r => r.kind === kind && r.phase === 'end').length
 
@@ -59,6 +64,53 @@ describe('the checks step while no worker is free', { concurrency: 3 }, () => {
         ['retry', 'end', OPEN],
       ],
     )
+    assert.equal(result.checksNodeOs, 'darwin')
+  })
+
+  test('one machine whose memory takes one lease: the step and a test shard never run at once', async t => {
+    const rig = rigFor(t, { taken: true, probes: { [MAC2]: null } })
+    const { result, stderr, runs } = await rig.check({ checksInTurn: ['pass'] })
+    assert.ok(result.ok && !result.skipped, stderr)
+    assert.equal(kinds(runs, 'checks').length, 1)
+    assert.equal(ranOn(runs, MAC).length, TESTS.length)
+    assert.equal(mostAtOnce(runs, MAC), 1)
+    assert.deepEqual(atWorker(runs), [])
+  })
+
+  test('a machine with memory for both runs the step beside its tests', async t => {
+    // 64 cores, 256 GiB. The step ends only once a shard started on the same machine.
+    const roomy = '0.00 0.00 64 268435456 268435456 0 0 0 0'
+    const rig = rigFor(t, { taken: true, probes: { [MAC]: roomy, [MAC2]: null } })
+    const script = { checksInTurn: ['pass'], [MAC]: { holdChecksFor: `${MAC}:stream` } } as const
+    const { result, stderr, runs } = await rig.check(script)
+    assert.ok(result.ok && !result.skipped, stderr)
+    assert.ok(mostAtOnce(runs, MAC) > 1, JSON.stringify(runs))
+    assert.deepEqual(atWorker(runs), [])
+  })
+
+  test('a machine that gave its answer runs tests while the step waits for one that is offline', async t => {
+    // The step ends once the other machine has a shard; that shard goes on only once this machine has one too.
+    const after = (other: string) => ({
+      holdChecksFor: `${other}:stream`,
+      holdFor: `${other}:stream`,
+    })
+    const script = { checksInTurn: ['lose'], [MAC]: after(MAC2), [MAC2]: after(MAC) } as const
+    const rig = rigFor(t, { taken: true, offline: 'rig-mac-3' })
+    const { result, stderr, before } = await rig.check(script, allRan)
+    assert.ok(result.ok && !result.skipped, stderr)
+    assert.deepEqual([...kinds(before, 'stream')].sort(), [...MACS].sort())
+    assert.equal(ended(before, 'stream'), 2, 'the first shard did not wait in vain')
+    assert.equal(result.checksNodeOs, 'linux')
+  })
+
+  test('gateDisabled is for merge gates: such a machine takes the step', async t => {
+    const rig = rigFor(t, { taken: true })
+    const pool = JSON.parse(rig.env.KOVO_COMPUTE_POOL ?? '') as { nodes: { testsOnly?: true }[] }
+    const nodes = pool.nodes.map(n => (n.testsOnly ? { ...n, gateDisabled: true } : n))
+    rig.env.KOVO_COMPUTE_POOL = JSON.stringify({ nodes })
+    const { result, stderr, runs } = await rig.check({ checksInTurn: ['pass'] })
+    assert.ok(result.ok && !result.skipped, stderr)
+    assert.deepEqual(atWorker(runs), [])
     assert.equal(result.checksNodeOs, 'darwin')
   })
 
