@@ -31,7 +31,8 @@ import { programFiles } from './lab-program-files.mjs'
 export const FIRESTORE_EMULATOR_VARIABLE = 'FIRESTORE_EMULATOR_HOST'
 /** What of Firestore the lab leaves out so far. */
 export const FIRESTORE_NOT_COVERED = Object.freeze([
-  "Firestore: Google's libraries for servers, such as firebase-admin (gRPC)", 'Firestore: missing indexes', "Firestore in Kovo's own browser",
+  "Firestore: Google's libraries for servers, such as firebase-admin (gRPC)", 'Firestore: missing indexes',
+  "Firestore in Kovo's own browser",
 ])
 
 const PROGRAM = [
