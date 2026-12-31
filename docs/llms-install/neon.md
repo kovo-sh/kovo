@@ -22,12 +22,10 @@ services:
       DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app?sslmode=require
 ```
 
-**Every client takes this address**, as at Neon: Neon's own driver (`@neondatabase/serverless`, `drizzle-orm/neon-http`,
-`drizzle-orm/neon-serverless`, `@prisma/adapter-neon`) and each ordinary one (`pg`, `postgres`, `psql`, `drizzle-kit`, `prisma migrate`,
-and those that are not JavaScript). Kovo answers there and passes everything on to the container. The app's code stays as it is.
+**Every client takes this address**, as at Neon: Neon's own driver and each ordinary one (`pg`, `psql`, `drizzle-kit`, `prisma migrate`).
+Kovo answers there and passes everything on to the container. The app's code stays as it is.
 
-- **Leave out `channel_binding=require`**, which Neon's addresses often carry: Kovo ends the TLS on the way to the container, so a client
-  that insists on it cannot log in.
+- **Leave out `channel_binding=require`**, which Neon's addresses often carry: with it an ordinary client cannot log in to the lab.
 - **The lab is less strict than Neon in one thing**: it also takes an ordinary client without TLS, which Neon refuses with "connection is
   insecure". Keep `sslmode=require` in the address, and tell the user when an ordinary client of the app connects without it.
 - The address of the container, `postgres://app:lab@db:5432/app` without `sslmode=require`, still works for ordinary clients. Use it for
