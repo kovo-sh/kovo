@@ -22,6 +22,10 @@
  * another one of the same persona starts with the renewals attested there ({@link RenewedCookieLedger.inheritCloned}); no
  * other jar shares them. A value ever seen on a
  * request of another persona, of no persona, or from outside host custody is never attested, whichever came first.
+ *
+ * The host's identity baseline (`broker-identity-baseline.ts`) also asks each persona the pages other personas are checked
+ * on, and its jar takes no cookie from a refusal. So a refusal there ends no lineage, except on the persona's own check
+ * page, and the cookies it handed out are neither held nor proven. A clear still ends the session on any page.
  * Values are run-scoped broker HMACs; nothing here reads a cookie value or a cookie name's meaning.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -59,10 +63,12 @@ export interface ScopedCookieMint {
 /**
  * What the host knows of the request one hop sent. `planted_write`: a state-changing request whose body carried a value
  * the host minted for the sending round, so it stored the round's own data. `opaque_write`: any other state-changing
- * request; it may have been a sign-out.
+ * request; it may have been a sign-out. `identity_baseline`: the host's own `GET` of a page some persona's sign-in is
+ * checked on; `isOwnPage`: this persona's.
  */
 export type PersonaRequest =
   | { readonly kind: 'read' }
+  | { readonly kind: 'identity_baseline'; readonly isOwnPage: boolean }
   | { readonly kind: 'planted_write' }
   | { readonly kind: 'opaque_write' }
 
@@ -178,6 +184,7 @@ const HTTP_CREATED = 201
 function mayHaveSignedOut({ request, status }: PersonaStoreResponse): boolean {
   switch (request.kind) {
     case 'read':
+    case 'identity_baseline':
     case 'planted_write':
       return false
     case 'opaque_write':
@@ -186,6 +193,17 @@ function mayHaveSignedOut({ request, status }: PersonaStoreResponse): boolean {
       return assertNever(request)
   }
 }
+
+/** Whether the jar took none of the response's cookies (`captureExchangeJar`). */
+const isUnkept = ({ request, status }: PersonaStoreResponse): boolean =>
+  request.kind === 'identity_baseline' && !isHttp2xxStatus(status)
+
+/**
+ * Whether a refused baseline read may speak for the session: only the persona's own check page does, and a `403` / `404`
+ * there leaves it open. A page that checks another persona may refuse this one while its session lives on.
+ */
+const endsOnRefusal = ({ request, status }: PersonaStoreResponse): boolean =>
+  request.kind === 'identity_baseline' && request.isOwnPage && status !== 403 && status !== 404
 
 /** A refusal of a safe read that leaves open whether the caller is still signed in. */
 const isOpenRefusal = ({ request, status, inRedirectChain }: PersonaStoreResponse): boolean =>
@@ -212,6 +230,7 @@ function sessionEffectOf(response: PersonaStoreResponse, held: HeldCookieEffect)
   const { status } = response
   if (response.setCookieUnparseable || held.clearsHeld || mayHaveSignedOut(response))
     return 'signed_out'
+  if (isUnkept(response) && !endsOnRefusal(response)) return 'unchanged'
   if (status === 401 || status === 407) return 'refused'
   if (isHttp2xxStatus(status) && !response.inRedirectChain) return 'renews'
   if (isOpenRefusal(response) && held.inSlot) return 'unproven'
@@ -424,13 +443,14 @@ export class RenewedCookieLedger {
   #clearsHeld(
     hop: PersonaStoreHop,
     atoms: readonly CookieAtom[],
-    { clearedNames, mints }: PersonaStoreResponse,
+    response: PersonaStoreResponse,
   ): boolean {
+    const { clearedNames, mints } = response
     const store = storeKey(hop)
     const ever = this.#everHeld.get(store) ?? new Set<string>()
     this.#everHeld.set(store, ever)
     for (const atom of atoms) if (atom.carrier === 'cookie') ever.add(atom.name)
-    for (const { name } of mints) ever.add(name)
+    if (!isUnkept(response)) for (const { name } of mints) ever.add(name)
     return clearedNames.some(
       name => ever.has(name) || hop.heldCookieNames.has(name) || hop.vaultCookies.has(name),
     )
