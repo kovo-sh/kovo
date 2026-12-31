@@ -23,6 +23,7 @@ import {
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
+import { personaVerifyPathOn } from '../custody/persona-verify-path.ts'
 import { personaRequestOf } from './renewed-cookie-lineage.ts'
 import { projectWireFraming } from './broker-wire-framing.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
@@ -138,7 +139,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     return {
       ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
       // A followed hop that still writes re-sends the exchange's own body; one that dropped it is a `GET`.
-      request: personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
+      request: s.identityBaseline
+        ? { kind: 'identity_baseline', isOwnPage: asksOwnVerifyPage(s, req, grant) }
+        : personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
       nowMs: this.now(),
       tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
       headerProfile: this.transportConfig.headerProfile,
@@ -410,6 +413,12 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     if (prov.callerAuthHeaderNames.length > 0) return gap('caller_credential')
     return s.lineage.mint(this.lineageRegistry, runKey, s.personaHandle, s.jar)
   }
+}
+
+/** Whether an identity baseline read asks the page its own persona's sign-in is checked on. */
+function asksOwnVerifyPage(s: ExchangeHopState, req: BrokerHttpRequest, grant: Grant): boolean {
+  const persona = s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined
+  return personaVerifyPathOn(persona, s.initialOrigin) === req.pathAndQuery
 }
 
 /**
