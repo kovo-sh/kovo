@@ -116,7 +116,9 @@ function computer(t, files) {
         // The check of Kovo's WorkOS service, which `lab-workos-check.test.mjs` has.
         if (cmd.startsWith('ps') && cmd.includes('service=kovo-workos')) return ok('workos\n')
         if (args[0] === 'exec' && args[2] === 'workos')
-          return ok('{"kind":"asked","checks":[{"tried":"a made-up key","result":"refused","answered":true}]}')
+          return ok(
+            '{"kind":"asked","checks":[{"tried":"a made-up key","result":"refused","answered":true}]}',
+          )
         if (cmd.startsWith('ps -q --filter'))
           return ok(cmd.includes('kovo-lab-') ? '' : `${KOVO_ID}\n`)
         if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
@@ -300,9 +302,7 @@ test('WorkOS leads back to the address the app is opened at, with `secureAddress
     isReady(result)
     assert.equal(result.origin, app)
     const up = calls.find(({ args }) => args.includes('up') && args.includes('--wait'))
-    const { configs } = yaml.load(
-      up.input.toString('utf8').replaceAll(/!(?:reset|override)/g, ''),
-    )
+    const { configs } = yaml.load(up.input.toString('utf8').replaceAll(/!(?:reset|override)/g, ''))
     const { redirectUris, signOutUris } = JSON.parse(
       configs['kovo-workos-workos-settings.json'].content.replaceAll('$$', '$'),
     )
