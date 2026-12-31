@@ -36,11 +36,12 @@ import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser/scope
 import type { BrowserWriterPrivilege } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { ProveBrowserCustody, ProveBrowserNavigation } from './prove-browser.ts'
 import { projectBrowserTrace } from './prove-browser-composite-bridge.ts'
-import { mintHandle } from './prove-host-mints-nonauthz.ts'
+import { activeDialOf } from './prove-fork-round-ledger.ts'
+import { assertPasswordCanaryOnFork, mintHandle } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
 import { BINDING_NOT_INVOKED } from '../leads/reject-lattice.ts'
-import { replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
+import { extractHandles, replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
 import {
   inferPathTemplate,
   type BrowserAttestationRecord,
@@ -179,6 +180,14 @@ export function roundBrowserCustody(
   traces: BrowserTraceCustody,
   openWriteSeal: ProveBrowserCustody['openWriteSeal'],
 ): ProveBrowserCustody {
+  // A page may send what it holds in any encoding, so a password only a fork may take is judged before the page has it.
+  // A page never changes universe, and a round that has not dialed its fork yet may still end up on the live target.
+  const admitRelease = (text: string): void =>
+    assertPasswordCanaryOnFork(
+      state,
+      new Set(extractHandles(text, state.mints)),
+      activeDialOf(state.fork),
+    )
   const released = (
     resolved: string,
     recipient: NonceRecipient,
@@ -191,13 +200,16 @@ export function roundBrowserCustody(
   return Object.freeze({
     openWriteSeal,
     resolveUrl: (href: string, recipient: NonceRecipient) => {
+      admitRelease(href)
       const url = new URL(substituteUrlHandles(href, targetOrigin, state.mints))
       // The fragment feeds client-side DOM sinks; the URL setter percent-encodes any unsafe plaintext byte.
       url.hash = replaceHandlesRaw(url.hash, state.mints)
       return released(url.href, recipient, 'page_url')
     },
-    resolveText: (text: string, recipient: NonceRecipient) =>
-      released(replaceHandlesRaw(text, state.mints), recipient, 'page_value'),
+    resolveText: (text: string, recipient: NonceRecipient) => {
+      admitRelease(text)
+      return released(replaceHandlesRaw(text, state.mints), recipient, 'page_value')
+    },
     resolveMatcher: (text: string) => ({ hostMatcher: replaceHandlesRaw(text, state.mints) }),
     releaseReplay: (planes: readonly string[], recipient: NonceRecipient) =>
       void recordNonceRelease(state, planes, recipient, 'page_replay', traces.emitCounter),
