@@ -29,7 +29,7 @@ import {
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
-import { admitTeamRequest } from './lib/serve-team-auth.ts'
+import { admitTeamRequest, teamAdmitsWithoutLocalSession } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
 import { openWithoutToken, refuseSpentLink, sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
 import { parseDockerEngineEndpoint, sendServeHealth } from './lib/serve-docker-health.ts'
@@ -102,8 +102,8 @@ export interface KovoLocalServer {
 /**
  * Build the production local server. Session issuance requires either an existing owner session
  * cookie or a single-use bootstrap secret that is only available to the owner (terminal URL or a
- * mode-0600 file). The application handler is never invoked for an unauthenticated document, except the page an
- * OpenRouter sign-in returns to.
+ * mode-0600 file); in a Kovo Pro team workspace, a member's GitHub sign-in also opens one. The application handler is
+ * never invoked for an unauthenticated document, except the page an OpenRouter sign-in returns to.
  */
 export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalServer {
   const { app, directory, port } = options
@@ -324,7 +324,10 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     // OpenRouter sends the browser back from its own site, and maybe to `localhost` when the session is on `127.0.0.1`.
     // The one-time id in the path and its `state` admit the request, and the answer shows nothing of the dashboard.
     const signInReturn = method === 'GET' && openRouterReturnPathRegex.test(path.pathname)
+    const teamInput = storeHandle ? { method, origin, store: storeHandle, options: options.teamAuth ?? {} } : null
+    // Kovo Pro: a member's GitHub session replaces the local one, and a signed-out browser may reach the sign-in page.
     const session = signInReturn || isSessionAuthorized(req.headers.cookie, token)
+      || (teamInput !== null && teamAdmitsWithoutLocalSession({ ...teamInput, req, path }))
     if (!signInReturn && !isAllowedRequestSite(req, readOnly, path.pathname)) {
       return reject(res, 403, 'Open Kovo directly.')
     }
@@ -354,7 +357,6 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     // Kovo Pro: identify the team member and check their role before any route runs. Open-source mode allows everything.
     // OpenRouter's return carries no team cookie either: the admin who started that sign-in was checked then. It still
     // needs the request's scope, without which no handler runs in a team workspace.
-    const teamInput = storeHandle ? { method, origin, store: storeHandle, options: options.teamAuth ?? {} } : null
     const team = !teamInput ? null : signInReturn
       ? { kind: 'admitted' as const, request: openTeamRequest({ ...teamInput, pathname: path.pathname, cookieHeader: req.headers.cookie }) }
       : await admitTeamRequest({ ...teamInput, req, res, path })
@@ -374,7 +376,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     }
 
     // Authenticated local-server session management endpoints (never exposed without an active
-    // kovo_local session cookie; mutating endpoints also require exact matching Origin header).
+    // local or team session; mutating endpoints also require exact matching Origin header).
     if (path.pathname === authStatusPath) {
       if (method !== 'GET' && method !== 'HEAD') return reject(res, 405, 'Method not allowed.')
       prunePairingTokens(now())
@@ -414,6 +416,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       if (req.headers.origin !== origin) return reject(res, 403, 'Unexpected origin.')
       req.resume()
       token = rotateSessionToken(directory)
+      team?.request.endOtherSessions()
       pairingTokens.clear()
       bootstrapConsumed = true
       consumeServeBootstrap(servePaths)

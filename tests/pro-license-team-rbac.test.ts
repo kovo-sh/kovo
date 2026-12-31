@@ -372,14 +372,15 @@ describe('team workspace through the local server', () => {
       local.server.close()
     })
 
-    /** One browser: it holds the local session, plus whatever team session it signs in to. */
-    function browser() {
+    /** One browser: it holds the local session (unless `fresh`), plus whatever team session it signs in to. */
+    function browser(kind: 'paired' | 'fresh' = 'paired') {
+      const localCookie = kind === 'paired' ? `kovo_local=${local.token}` : ''
       let session = ''
       const send = async (method: string, path: string, body?: unknown): Promise<Reply> => {
         const res = await fetch(`${origin}${path}`, {
           method,
           headers: {
-            cookie: `kovo_local=${local.token}${session ? `; ${session}` : ''}`,
+            cookie: [localCookie, session].filter(Boolean).join('; '),
             ...(method === 'POST' ? { origin, 'content-type': 'application/json' } : {}),
           },
           ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}),
@@ -409,7 +410,16 @@ describe('team workspace through the local server', () => {
         github.account = null
         return result
       }
-      return { send, call, signIn }
+      /** The sign-in page's own calls. */
+      const pageSignIn = async (id: number, login: string) => {
+        const flow = await send('POST', '/_kovo/auth/team/start')
+        assert.equal(flow.status, 200, flow.text)
+        github.account = { id, login }
+        const result = await send('POST', '/_kovo/auth/team/poll', { flowId: flow.json.flowId })
+        github.account = null
+        return result
+      }
+      return { send, call, signIn, pageSignIn }
     }
     const audit = () =>
       store.listTenantAuditLog('default').map(e => `${e.actor} ${e.action} ${e.outcome}`)
@@ -458,7 +468,7 @@ describe('team workspace through the local server', () => {
     assert.equal((await owner.call('updatePersona')).json, 'ran')
   })
 
-  test('the first GitHub sign-in becomes admin, with a strict cookie and no stored GitHub token', async t => {
+  test('the first GitHub sign-in becomes admin, with a Lax cookie and no stored GitHub token', async t => {
     const { store, browser } = await workspace(t)
     const owner = browser()
     await owner.call('activateLicenseAction', { key: mint() })
@@ -476,7 +486,7 @@ describe('team workspace through the local server', () => {
     assert.equal(signedIn.setCookie.length, 1)
     assert.match(
       signedIn.setCookie[0]!,
-      /^kovo_user=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+$/,
+      /^kovo_user=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/,
     )
     const access = (await owner.call('getWorkspaceAccessAction')).json
     assert.equal(access.actor.member.role, 'admin')
@@ -532,6 +542,101 @@ describe('team workspace through the local server', () => {
     await admin.call('removeMemberAction', { userId: outsider.userId })
     assert.equal((await visitor.send('GET', '/')).status, 401)
     assert.equal((await visitor.signIn(9, 'outsider')).json.status, 'denied')
+  })
+
+  test('an invited teammate signs in from a browser with no cookies, without a pairing link', async t => {
+    const { browser, admin } = await team(t)
+    await admin.call('inviteMemberAction', { githubLogin: 'acme-new', role: 'viewer' })
+    const teammate = browser('fresh')
+    for (const path of ['/', `/runs/${randomUUID()}`]) {
+      const page = await teammate.send('GET', path)
+      assert.equal(page.status, 401)
+      assert.match(page.text, /Sign in with GitHub/)
+      assert.doesNotMatch(page.text, /name="bootstrap"/)
+    }
+    const signedIn = await teammate.pageSignIn(4, 'acme-new')
+    assert.deepEqual(signedIn.json, { status: 'authorized' })
+    assert.equal(signedIn.setCookie.length, 1)
+    assert.match(
+      signedIn.setCookie[0]!,
+      /^kovo_user=[0-9a-f]{64}; Path=\/; HttpOnly; SameSite=Lax; /,
+    )
+
+    // The team session alone opens the app, with the invited role and nothing more.
+    assert.equal((await teammate.send('GET', '/')).text, 'page')
+    assert.equal((await teammate.call('listTeamAction')).status, 200)
+    assert.equal((await teammate.send('GET', '/_kovo/auth/status')).json.authenticated, true)
+    assert.equal((await teammate.call('updatePersona')).status, 403)
+    assert.equal((await teammate.send('POST', '/_kovo/auth/pairing-link')).status, 403)
+    await teammate.call('signOutAction')
+    assert.equal((await teammate.send('GET', '/')).status, 401)
+  })
+
+  test('a browser with no cookies and no invite gets no session and no data', async t => {
+    const { browser, audit } = await team(t)
+    const outsider = browser('fresh')
+    const refused = await outsider.pageSignIn(9, 'outsider')
+    assert.equal(refused.json.status, 'denied')
+    assert.match(refused.json.error, /Not invited to this workspace/)
+    assert.deepEqual(refused.setCookie, [])
+
+    const before = audit()
+    const replies = [
+      await outsider.send('GET', '/'),
+      await outsider.call('listTeamAction'),
+      await outsider.call('updatePersona'),
+      await outsider.call('startGithubDeviceFlowAction'),
+      await outsider.send('GET', '/_kovo/auth/status'),
+      await outsider.send('GET', '/_kovo/auth/team/start'),
+      await outsider.send('POST', '/_kovo/auth/pairing-link'),
+      await outsider.send('POST', '/_kovo/auth/rotate-session'),
+      await outsider.send('GET', '/api/ops/kill-switch'),
+      await outsider.send('POST', '/api/ops/kill-switch', { action: 'trip' }),
+      await outsider.send('GET', '/api/runs/run_1/events'),
+      await outsider.send('POST', '/'),
+    ]
+    assert.deepEqual(
+      replies.map(r => r.status),
+      replies.map(() => 401),
+    )
+    // Strangers cannot grow the audit log with refused requests.
+    assert.deepEqual(audit(), before)
+  })
+
+  test('a workspace without an admin can only be claimed with the local session', async t => {
+    const { store, browser } = await workspace(t)
+    await browser().call('activateLicenseAction', { key: mint() })
+    const stranger = browser('fresh')
+    const page = await stranger.send('GET', '/')
+    assert.equal(page.status, 401)
+    assert.match(page.text, /name="bootstrap"/)
+    for (const path of ['/_kovo/auth/team/start', '/_kovo/auth/team/poll'])
+      assert.equal((await stranger.send('POST', path)).status, 401)
+    assert.equal(store.teamAuth.hasMembers(), false)
+  })
+
+  test('without a license, a team session or no cookie at all still needs the local session', async t => {
+    const { store, browser, origin } = await workspace(t)
+    const now = NOW * 1000
+    store.teamAuth.signIn({ githubUserId: 1, githubLogin: 'acme-owner' }, now)
+    const { userId } = store.teamAuth.listMembers()[0]!
+    const session = store.teamAuth.createSession(userId, now, now + DAY * 1000)
+    for (const cookie of ['', `kovo_user=${session}`]) {
+      const page = await fetch(`${origin}/`, { headers: { cookie } })
+      assert.equal(page.status, 401)
+      assert.match(await page.text(), /name="bootstrap"/)
+    }
+    const start = await browser('fresh').send('POST', '/_kovo/auth/team/start')
+    assert.deepEqual([start.status, start.json.code], [401, 'SESSION_EXPIRED'])
+  })
+
+  test('signing out other devices also ends every other team session', async t => {
+    const { browser, admin, viewer } = await team(t)
+    const phone = browser('fresh')
+    assert.equal((await phone.pageSignIn(1, 'acme-owner')).json.status, 'authorized')
+    assert.equal((await phone.send('POST', '/_kovo/auth/rotate-session')).status, 200)
+    assert.equal((await admin.send('GET', '/')).status, 401)
+    assert.equal((await viewer.send('GET', '/')).status, 401)
   })
 
   test('membership follows the GitHub account id, not the login', async t => {
@@ -688,6 +793,9 @@ describe('team workspace through the local server', () => {
     assert.equal((await viewer.signIn(3, 'acme-audit')).json.status, 'authorized')
     assert.equal((await viewer.call('updatePersona')).status, 403)
     assert.equal((await browser().send('GET', '/')).status, 401)
+    const fresh = browser('fresh')
+    assert.equal((await fresh.pageSignIn(1, 'acme-owner')).json.status, 'authorized')
+    assert.equal((await fresh.call('updatePersona')).status, 200)
 
     const renewed = mint({ exp: NOW + 90 * DAY })
     assert.equal((await admin.call('activateLicenseAction', { key: renewed })).json.kind, 'active')
