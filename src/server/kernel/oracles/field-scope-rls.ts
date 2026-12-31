@@ -731,7 +731,8 @@ const bindMask = (v: EvidenceView | null, priv: FactExchange, low: FactExchange,
     { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
   ])
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
-const UNATTESTED_REASON = 'a cited or mask exchange ran on a session the host could not attest'
+const UNATTESTED_REASON =
+  'a cited read, or every bound mask on one side of the bypass, ran on an unattested session'
 const reject = (
   stage: FieldScopeRlsRejectCode,
   reason: string,
@@ -1114,9 +1115,11 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       { ...ctx, masks: after },
     )
   // kernel-94b5023415: a hop the broker tagged as session loss shows neither what its persona may read nor a policy mask,
-  // however well its credential binds. Missing evidence, so it is judged last: it never confirms and never hides another
-  // rejection. Public observers are never asked.
-  if ([priv, low, ...vetoMasks].some(isSessionUnattested))
+  // however well its credential binds. It earns no credit and vetoes nothing: the cited reads must be attested, and each
+  // side of the bypass needs one mask that is both bound and attested. Missing evidence, so it is judged last.
+  const attestedMask = (m: FactExchange) =>
+    !isSessionUnattested(m) && bindMask(view, priv, low, m).bound
+  if ([priv, low].some(isSessionUnattested) || !sides.every(side => side.some(attestedMask)))
     return reject('witness_session_unobserved', UNATTESTED_REASON, { ...ctx, masks: after })
   return verdict(
     true,

@@ -2,8 +2,9 @@
 /**
  * kernel-94b5023415: a signed-out reader's 401 posed as the field mask of a public board, and the round confirmed. A hop
  * the broker tagged as session loss (`evidenceInvalid`, `sessionDoubt`) proves nothing about its persona, even when its
- * recorded credential binds on replay, so a tagged p_priv read, bypass or mask never confirms. A tag on an anonymous
- * exchange disqualifies nothing, and the public-data veto still reads that exchange.
+ * recorded credential binds on replay, so a tagged p_priv read or bypass never confirms and a tagged mask earns no
+ * bracket credit. It vetoes nothing either: a real leak still confirms when a bound, attested mask lies on each side of the
+ * bypass. A tag on an anonymous exchange disqualifies nothing, and the public-data veto still reads that exchange.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -161,11 +162,94 @@ for (const [hop, what] of [
         )
   })
 
-test('clean twin: an unattested mask rejects even beside attested masks on both sides', () => {
+/** `x` sent under a recorded bearer token in place of sealed custody. */
+const bearer = (x: Ex, token = `${x.actorPersona}-live`): Ex => ({
+  ...x,
+  wireAuthCustody: null,
+  requestHeaders: { ...x.requestHeaders, authorization: `Bearer ${token}` },
+})
+const bearerRound = (kind: Bypass): readonly Ex[] => round(kind).map(x => bearer(x))
+/** `extra` inserted at every position after the mint, so on either side of the bypass and next to each mask. */
+const insertions = (base: readonly Ex[], extra: Ex): readonly (readonly Ex[])[] =>
+  base.slice(1).map((_, i) => [...base.slice(0, i + 2), extra, ...base.slice(i + 2)])
+const refusal = (over: Partial<Ex> = {}): Ex => ({
+  ...round('cross_tenant_401').at(-1)!,
+  exchangeId: 'extra',
+  ...over,
+})
+
+test('TP: a tagged replay never vetoes attested masks on both sides of the bypass', () => {
+  for (const kind of KINDS) {
+    const base = bearerRound(kind)
+    const tenant = base.at(-1)!.tenant
+    for (const tags of [STALE, DOUBT, { ...STALE, ...DOUBT }]) {
+      const extras = {
+        'superseded credential': bearer(refusal({ tenant, ...tags }), 'bo-superseded'),
+        'reshaped request': bearer(
+          refusal({ tenant, requestHeaders: { 'x-reshaped': 'stale' }, ...tags }),
+        ),
+        'same credential, same mask': { ...base.at(-1)!, exchangeId: 'extra', ...tags },
+      }
+      for (const [label, extra] of Object.entries(extras))
+        for (const exchanges of insertions(base, extra))
+          assertConfirmed(exchanges, `${kind} ${label} ${JSON.stringify(tags)}`)
+    }
+  }
+})
+
+test('TP: a refused fork that sent only part of its cookies never vetoes full-cookie masks', () => {
+  const cookie = (x: Ex, value: string): Ex => ({
+    ...x,
+    wireAuthCustody: null,
+    requestHeaders: { cookie: value },
+  })
+  for (const kind of KINDS) {
+    const base = round(kind).map(x =>
+      cookie(x, `sid=${x.actorPersona}-live; theme=${x.actorPersona}`),
+    )
+    const fork = cookie(refusal({ tenant: base.at(-1)!.tenant, ...DOUBT }), 'theme=bo')
+    for (const exchanges of insertions(base, fork)) assertConfirmed(exchanges, kind)
+  }
+})
+
+test('TP: a tagged replay in flight while the mint ran costs nothing', () => {
   for (const kind of KINDS) {
     const base = round(kind)
-    const extra = { ...base.at(-1)!, exchangeId: 'extra', ...STALE }
-    assertRejected([...base, extra], UNATTESTED, kind)
+    const early = { ...base.at(-1)!, exchangeId: 'early', ...STALE, sentOrder: 1, doneOrder: 3 }
+    const stamped = base.map((x, i) => ({
+      ...x,
+      sentOrder: i === 0 ? 2 : 2 * i + 3,
+      doneOrder: 2 * i + 4,
+    }))
+    assertConfirmed([early, ...stamped], kind)
+  }
+})
+
+test('clean twin: a side whose only attested replay does not bind has no mask', () => {
+  for (const kind of KINDS)
+    for (const hop of ['beforeRead', 'afterRead']) {
+      const lost = patch(bearerRound(kind), hop, STALE)
+      const tenant = lost.at(-1)!.tenant
+      for (const extra of [
+        bearer(refusal({ tenant }), 'bo-superseded'),
+        bearer(refusal({ tenant, requestHeaders: { 'x-reshaped': 'stale' } })),
+      ])
+        for (const exchanges of insertions(lost, extra))
+          assertRejected(exchanges, UNATTESTED, `${kind} ${hop}`)
+    }
+})
+
+test('clean twin: attested masks on one side never stand in for a lost other side', () => {
+  for (const kind of KINDS) {
+    const base = round(kind)
+    const mask = { ...base.at(-1)!, exchangeId: 'extra' }
+    const lostAfter = patch(base, 'afterRead', DOUBT)
+    assertRejected([...lostAfter.slice(0, 3), mask, ...lostAfter.slice(3)], UNATTESTED, kind)
+    assertRejected([...patch(base, 'beforeRead', DOUBT), mask], UNATTESTED, kind)
+    // An attested replay in flight beside the bypass is on neither side.
+    const stamped = lostAfter.map((x, i) => ({ ...x, sentOrder: 4 * i + 1, doneOrder: 4 * i + 3 }))
+    const straddling = { ...mask, sentOrder: 14, doneOrder: 18 }
+    assertRejected([...stamped.slice(0, 4), straddling, stamped[4]!], UNATTESTED, kind)
   }
 })
 
@@ -241,7 +325,7 @@ const { fieldScopePins } = JSON.parse(readFileSync(new URL(CORPUS, import.meta.u
 const judgePin = ({ exchanges, mintedCanaries, claim }: Pin['input']) =>
   evaluateFieldScopeRls({ graph: buildEvidenceFactGraph({ exchanges, mintedCanaries }), claim })
 
-test('corpus pins: every tagged round rejects and its attested twin confirms', () => {
+test('corpus pins: a lost bracket side or cited read rejects, an attested bracket confirms', () => {
   assert.deepEqual([...new Set(fieldScopePins.map(p => p.side))].sort(), ['fp', 'tp'])
   for (const p of fieldScopePins) {
     const v = judgePin(p.input)
@@ -251,7 +335,7 @@ test('corpus pins: every tagged round rejects and its attested twin confirms', (
 })
 
 test('clean twin: every session-loss mutant of the attested corpus round rejects', () => {
-  const seed = fieldScopePins.find(p => p.side === 'tp')
+  const seed = fieldScopePins.find(p => p.id === 'p0-fs-session-attested-stale-anon-tp')
   assert.ok(seed)
   for (const variant of R305_DY_VARIANTS.loseFieldScopeSession) {
     const r = MUTATOR_FAMILY_MODULE.factories.loseFieldScopeSession(variant)({
