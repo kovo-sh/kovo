@@ -72,8 +72,10 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   // The target did not serve the lower-role probe: no allow was observed, and no role premise was judged.
   rbac_probe_not_served: true,
   custody_oracle_rejected: true,
-  // Universal `kovo-run --prove` set settlement (no declared oracle): >= 2 oracle ids confirmed / no candidate oracle.
-  ambiguous_multi_oracle: true,
+  // Universal `kovo-run --prove` set settlement (no declared oracle): two confirmations contradict each other, the two
+  // rounds confirmed no claim in common, or no candidate oracle.
+  premise_conflict: true,
+  round2_divergence: true,
   universal_no_candidate: true,
   // Pre-kernel host glue (`verify/leads/reject-codes/host.ts`): the owner setup / canary plumbing, the settlement
   // transport, the quiet window or a throttle broke the round before a kernel could judge its claim.

@@ -210,7 +210,8 @@ export const REASON_CLASS = Object.freeze({
   intra_tenant_rbac_rejected: 'open',
   rbac_probe_not_served: 'open',
   custody_oracle_rejected: 'open',
-  ambiguous_multi_oracle: 'open',
+  premise_conflict: 'open',
+  round2_divergence: 'open',
   universal_no_candidate: 'host_unarmed',
 
   // Pre-kernel host glue (`verify/leads/reject-codes/host.ts`): no kernel judged the round's claim.
@@ -550,7 +551,8 @@ function codeCauseOf(raw: string | undefined): AttemptCause | null {
     case 'off_scope_origin':
       return 'runtime_misuse'
     case 'selector_undecodable':
-    case 'ambiguous_multi_oracle':
+    case 'premise_conflict':
+    case 'round2_divergence':
     case 'ambiguous_probe_tag':
     case 'ambiguous_probe_exchange':
     case 'ambiguous_witness_role':

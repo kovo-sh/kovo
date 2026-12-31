@@ -2,10 +2,10 @@
  * PULSE13-P0 S2: the universal (`kovo-run --prove` without `<oracle>`) set settlement dedupes confirmations by their
  * underlying kernel identity, never by wrapper candidate name.
  *   1. `cross_tenant_read` + `intra_tenant_rbac` both confirming through the ONE `tenancy_canary`
- *      read kernel settle CONFIRMED `cross_tenant_read` (never `ambiguous_multi_oracle`); a round 2 whose wrapper differs but whose kernel is the
+ *      read kernel settle CONFIRMED `cross_tenant_read` alone; a round 2 whose wrapper differs but whose kernel is the
  *      same stays that one confirmation.
- *   2. Two genuinely distinct kernels (`browser_exec` + `query_differential`) still fail closed `ambiguous_multi_oracle`,
- *      as does a receipt naming no kernel oracle (it never collapses into another candidate).
+ *   2. Two genuinely distinct kernels (`browser_exec` + `query_differential`) both stand, as does a receipt naming no
+ *      kernel oracle (it never collapses into another candidate); two that contradict each other withhold the round.
  *   3. `kovo.user(reserved)` names the exact non-reserved explore personas of the run and still refuses the reserved one.
  * Hermetic, `$0`, < 1s.
  */
@@ -18,14 +18,16 @@ import {
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type { SealedRoundFacts } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
-  confirmedKernelIdentityOf,
   settleUniversalSet,
   type UniversalCandidate,
   universalRoundTwo,
 } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 
 /** The sealed facts fields `settleUniversalSet` reads (one `kovo.prove` call marked the probe). */
-const FACTS = { proveCalls: 1 } as unknown as SealedRoundFacts
+const FACTS = {
+  proveCalls: 1,
+  arms: { kind: 'none' },
+} as unknown as SealedRoundFacts
 
 const confirmed = (receipt: Record<string, unknown>): RoundExecutionResult => ({
   confirmed: true,
@@ -45,6 +47,7 @@ const tenancyRead = (exchangeIds: readonly string[]) =>
 
 const candidate = (oracle: string, settle: UniversalCandidate['settle']): UniversalCandidate => ({
   oracle,
+  mode: null,
   settle,
 })
 
@@ -61,10 +64,11 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       n => void counters.push(n),
     )
     assert.equal(out.confirmed, true)
-    assert.notEqual(out.reasonCode, 'ambiguous_multi_oracle')
     assert.deepEqual(out.witness, {
       kind: 'settled',
       oracle: 'cross_tenant_read',
+      alsoConfirmed: [],
+      markedProbeId: null,
       candidates: ['cross_tenant_read', 'intra_tenant_rbac'],
       unsettled: [],
     })
@@ -75,38 +79,79 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
     )
     assert.ok(counters.includes('coding_prove.universal.same_kernel_deduped'))
     assert.ok(counters.includes('coding_prove.universal.settled.cross_tenant_read'))
-    assert.ok(!counters.includes('coding_prove.universal.ambiguous_multi_oracle'))
+    assert.ok(!counters.includes('coding_prove.universal.multi_oracle_resolved'))
   })
 
-  it('round 2 confirming the same kernel under another wrapper is not ambiguous', () => {
+  it('round 2 confirming the same kernel under another wrapper reproduces it', () => {
     const r1 = {
       ...tenancyRead(['e1']),
-      witness: { kind: 'settled', oracle: 'cross_tenant_read', candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'cross_tenant_read',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
     const r2 = {
       ...tenancyRead(['cell9']),
-      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'intra_tenant_rbac',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
-    const out = universalRoundTwo(r1, r2)
+    const { r2: out } = universalRoundTwo({ r1, r2 }, () => undefined)
     assert.equal(out.confirmed, true)
     assert.equal(out.witness?.kind === 'settled' ? out.witness.oracle : null, 'cross_tenant_read')
   })
 
-  it('round 2 confirming a distinct kernel still rejects ambiguous_multi_oracle', () => {
+  it('round 2 confirming only a distinct kernel rejects round2_divergence', () => {
     const r1 = {
       ...tenancyRead(['e1']),
-      witness: { kind: 'settled', oracle: 'cross_tenant_read', candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'cross_tenant_read',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
     const r2 = {
       ...confirmed({ oracle: 'intra_tenant_rbac', causalFamily: 'k6', exchangeIds: ['e9'] }),
-      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'intra_tenant_rbac',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
-    assert.equal(universalRoundTwo(r1, r2).reasonCode, 'ambiguous_multi_oracle')
+    const { r2: out } = universalRoundTwo({ r1, r2 }, () => undefined)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'round2_divergence')
   })
 })
 
-describe('2. genuinely distinct kernels still fail closed', () => {
-  it('browser_exec + query_differential reject ambiguous_multi_oracle with both citations', async () => {
+describe('2. genuinely distinct kernels each keep their own confirmation', () => {
+  /** Each confirmation that stands, with the exchanges its own receipt cites. */
+  const standing = ({ confirmed: ok, receipt, witness }: RoundExecutionResult) => {
+    assert.equal(ok, true)
+    assert.ok(witness?.kind === 'settled')
+    return [
+      [witness.oracle, receipt?.['exchangeIds']],
+      ...witness.alsoConfirmed.map(c => [c.oracle, c.result.receipt?.['exchangeIds']]),
+    ]
+  }
+
+  it('TP twin: browser_exec + query_differential both stand, each under its own citations', async () => {
+    const counters: string[] = []
     const out = await settleUniversalSet(
       FACTS,
       [
@@ -117,17 +162,16 @@ describe('2. genuinely distinct kernels still fail closed', () => {
           confirmed({ oracle: 'query_differential', exchangeIds: ['q1'] }),
         ),
       ],
-      () => undefined,
+      n => void counters.push(n),
     )
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
-    assert.deepEqual(out.witness?.kind === 'ambiguous' ? out.witness.confirming : null, [
-      { oracle: 'browser_exec', citedExchangeIds: ['b1'] },
-      { oracle: 'query_differential', citedExchangeIds: ['q1'] },
+    assert.deepEqual(standing(out), [
+      ['browser_exec', ['b1']],
+      ['query_differential', ['q1']],
     ])
+    assert.ok(counters.includes('coding_prove.universal.multi_oracle_resolved'))
   })
 
-  it('the same kernel in two claim modes is two identities (ambiguous)', async () => {
+  it('the same kernel in two claim modes is two identities', async () => {
     const out = await settleUniversalSet(
       FACTS,
       [
@@ -138,14 +182,13 @@ describe('2. genuinely distinct kernels still fail closed', () => {
       ],
       () => undefined,
     )
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
+    assert.deepEqual(
+      standing(out).map(([oracle]) => oracle),
+      ['cross_tenant_read', 'cross_tenant_write'],
+    )
   })
 
   it('a receipt naming no kernel oracle keys on its wrapper and never collapses', async () => {
-    assert.equal(
-      confirmedKernelIdentityOf('field_scope_rls', confirmed({ exchangeIds: ['x'] })),
-      'candidate:field_scope_rls',
-    )
     const out = await settleUniversalSet(
       FACTS,
       [
@@ -154,7 +197,29 @@ describe('2. genuinely distinct kernels still fail closed', () => {
       ],
       () => undefined,
     )
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
+    assert.deepEqual(
+      standing(out).map(([oracle]) => oracle),
+      ['field_scope_rls', 'header_contract'],
+    )
+  })
+
+  it('clean twin: two kernels that contradict each other on one probe withhold both (0 FP)', async () => {
+    const out = await settleUniversalSet(
+      FACTS,
+      [
+        candidate('cross_tenant_read', async () => tenancyRead(['e1'])),
+        candidate('intra_tenant_rbac', async () =>
+          confirmed({ oracle: 'intra_tenant_rbac', exchangeIds: ['e2'] }),
+        ),
+      ],
+      () => undefined,
+    )
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'premise_conflict')
+    assert.deepEqual(out.witness?.kind === 'conflict' ? out.witness.claims : null, [
+      { oracle: 'cross_tenant_read', citedExchangeIds: ['e1'] },
+      { oracle: 'intra_tenant_rbac', citedExchangeIds: ['e2'] },
+    ])
   })
 })
 

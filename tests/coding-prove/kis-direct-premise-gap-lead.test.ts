@@ -154,7 +154,8 @@ describe('a codec-less kernel rejection and its review lead', () => {
           reasonCode,
           reason: reasonCode,
           missingFact: null,
-          openClaim: null,
+          openClaims: [],
+          scopedVetoes: [],
           deliveries: [],
           custody: capsuleCustodyOf(undefined, '', undefined),
           facts: [

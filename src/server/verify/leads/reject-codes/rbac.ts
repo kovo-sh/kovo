@@ -5,7 +5,12 @@ import type {
   RefusedThenDoneRoleRejectCode,
 } from '../../../kernel/oracles/same-tenant-refused-then-done.ts'
 import type { SharedRejectCode } from './shared.ts'
-import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+import type {
+  NonRefutedRejectClass,
+  OracleRejectCodes,
+  RefutedReading,
+  SiblingVetoKind,
+} from './types.ts'
 
 const REFUTED = {
   // C68-W1-K1: only positive evidence (same role, a dominated required-role holder, calibrated ranks) refutes.
@@ -63,6 +68,12 @@ const REFUTED = {
   sibling_witness_target_mismatch: 'attempt_defect',
   target_tenant_mismatch: 'attempt_defect',
 } as const satisfies Record<string, RefutedReading>
+
+/** The refutations that show the probed operation open to anyone (`sibling-vetoes.ts`). */
+export const RBAC_SIBLING_VETOES = {
+  public_operation_veto: 'public_access',
+  visibility_public_operation_veto: 'public_access',
+} as const satisfies Partial<Record<keyof typeof REFUTED, SiblingVetoKind>>
 
 const KERNEL = {
   missing_role_restriction_premise: 'premise_gap',

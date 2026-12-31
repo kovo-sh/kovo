@@ -1,7 +1,7 @@
 /** The `app_stated_limits` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { minted, sameTarget, soleArm, unwitnessed, wasServed } from '../prove-sealed-round-facts.ts'
+import { minted, sameTarget, soleArm, wasServed } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
@@ -40,7 +40,6 @@ export const canSettle: RouteCanSettle = f => {
   const recheck = soleArm(f, 'recheck', 'recheckDenied')
   if (baseline === null || varied === null || recheck === null) return false
   return (
-    unwitnessed(f) &&
     minted(f, 'mutationCanary') &&
     baseline.seq < varied.seq &&
     varied.seq < recheck.seq &&

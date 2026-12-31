@@ -441,6 +441,7 @@ const FACTS = {
   proveCalls: 1,
   witnesses: new Set(),
   mintKinds: new Set(),
+  arms: { kind: 'none' },
 } as unknown as SealedRoundFacts
 
 describe('(2) a universal round discharges several distinct tactics', () => {
@@ -482,7 +483,7 @@ describe('(2) a universal round discharges several distinct tactics', () => {
         settled.push({ candidateKey: 'cross_tenant_read', result, plan: PLAN, tactics })
         return result
       }
-      const candidates = [{ oracle: 'cross_tenant_read', settle: settleOne }]
+      const candidates = [{ oracle: 'cross_tenant_read', mode: null, settle: settleOne }]
       return universalPassOf(await settleUniversalSet(FACTS, candidates, () => {}), settled)
     }
     const { settled } = await runOpenGoalTactics({
@@ -538,7 +539,7 @@ describe('(2) a universal round discharges several distinct tactics', () => {
     const out = {
       confirmed: false,
       reasonCode: 'x',
-      witness: { kind: 'unconfirmed', candidates: [], rejects: [] },
+      witness: { kind: 'unconfirmed', candidates: [], rejects: [], scopedVetoes: [] },
     } as unknown as RoundExecutionResult
     let passes = 0
     const loop = await runOpenGoalTactics({
