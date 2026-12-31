@@ -257,9 +257,9 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    and judged them, but did not prove them, so never call them proven. If there are findings, offer to fix them together:
    add Kovo's MCP server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.
 6. End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer. It signs the user in and opens this
-   scan. Say that it works once, and until when (`data.dashboardLink.expiresAt`, in the user's own time). Then write it as a link
-   of its own on the last line of your reply: "Open the full results: …". Never give a second dashboard link beside it. In a remote
-   session it is not this link: see "The dashboard" below.
+   scan. Say that it works once, for 24 hours, and until when (`data.dashboardLink.expiresAt`, in the user's own time). Then write
+   it as a link of its own on the last line of your reply: "Open the full results: …". Never give a second dashboard link beside
+   it. In a remote session it is not this link: see "The dashboard" below.
 
 **When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused`, `paused`, or `awaiting_approval` on a
 live app), relay `data.message` to the user word for word and wait for their own answer; never approve a step or raise a
@@ -268,9 +268,10 @@ budget on your own. Then run the matching `remediation[].command`, and `kovo wai
 **The dashboard.** Setup never opens the dashboard, and you give no link to it before a scan unless the user asks: then
 run `kovo login --json` and give them the link in its `data.message`. After a scan, when the link was used, is too old or
 could not be made (`data.dashboardLink` is `null`), run `kovo login --run <run-id> --json` and give them its new
-`data.dashboardLink.url`. Never say the dashboard is open, and never give the bare dashboard URL: it opens nothing in a
-browser that is not signed in. In a remote session (`data.remote` of setup is `true`), first relay the port-forward steps in
-"The dashboard in a remote (SSH) session" in `kovo guide troubleshooting`, also at the end of a scan, and only then a fresh link.
+`data.dashboardLink.url`, which works once, for 24 hours. Never say the dashboard is open, and never give the bare dashboard
+URL: it opens nothing in a browser that is not signed in. In a remote session (`data.remote` of setup is `true`), first relay
+the port-forward steps in "The dashboard in a remote (SSH) session" in `kovo guide troubleshooting`, also at the end of a scan,
+and only then a fresh link.
 
 ## Uninstall
 

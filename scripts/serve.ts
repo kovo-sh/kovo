@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { createReadStream, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -17,20 +16,21 @@ import { openTeamRequest, type TeamAuthOptions } from '../src/server/app/rpc/pro
 import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
 import {
-  bootstrapParam, constantTimeEquals, formatBootstrapBanner, isBootstrapAuthorized, isSessionAuthorized,
+  bootstrapParam, formatBootstrapBanner, isBootstrapAuthorized, isSessionAuthorized,
   readOrCreateBootstrapSecret, readOrCreateSessionToken, readPinnedOrigin, rotateSessionToken, serverStarter, sessionCookie,
   writePinnedOrigin,
 } from './lib/serve-local-session.ts'
 import {
   allowedOrigins, BodyTooLargeError, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin, isTopLevelDocumentNavigation,
-  mime, openRouterReturnPathRegex, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession,
-  resolveListenHost, runOfPath, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
+  mime, openRouterReturnPathRegex, parseHttpsForwardedHost, parseOptionalPort, readBoundedJsonBody, receiptExportPathRegex, reject,
+  rejectSession, resolveListenHost, runOfPath, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { admitTeamRequest } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
 import { openWithoutToken, refuseSpentLink, sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
+import { signInLinkLifetimeMs, signInLinkPurpose, SignInLinks, type SignInLinkPurpose } from './lib/serve-sign-in-links.ts'
 import { parseDockerEngineEndpoint, sendServeHealth } from './lib/serve-docker-health.ts'
 import {
   consumeServeBootstrap, formatServePaths, prepareServeState, resolveServeStatePaths, writeServeBootstrapUrl,
@@ -44,8 +44,6 @@ export { isAllowedSecFetchSite } from './lib/serve-http-guards.ts'
 export { assertObjectPrototypeIntegrity, hardenHostProcess, type HostHardeningStatus } from './lib/serve-host-hardening.ts'
 
 const maxBody = 8 * 1024 * 1024
-const defaultPairingTtlMs = 5 * 60 * 1000
-const maxActivePairingTokens = 10
 const pairingLinkPath = '/_kovo/auth/pairing-link'
 const rotateSessionPath = '/_kovo/auth/rotate-session'
 const authStatusPath = '/_kovo/auth/status'
@@ -70,8 +68,6 @@ export interface LocalSessionOptions {
   hostPort?: number
   /** Additional HTTPS origin presented by a deliberately configured local reverse proxy. */
   publicOrigin?: string
-  /** TTL for ephemeral device-pairing links in milliseconds (default: 5 minutes). */
-  pairingTtlMs?: number
   /** Optional clock override for deterministic expiration tests. */
   now?: () => number
   /** Option 2 M2: optional shared AppRuntime composition root. */
@@ -118,7 +114,6 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       origins.set(parsedPinned.host.toLowerCase(), parsedPinned.origin)
     }
   }
-  const pairingTtlMs = options.pairingTtlMs ?? defaultPairingTtlMs
   const now = options.now ?? Date.now
   const runtime = options.runtime
   const killSwitch = options.killSwitch ?? runtime?.killSwitch ?? getAppRuntime({ dataDir: directory }).killSwitch
@@ -130,7 +125,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
   let bootstrapConsumed = false
   let lastBootstrapReminderMs = -Infinity
   const failedBootstrapAttempts: number[] = []
-  const pairingTokens = new Map<string, number>()
+  const signInLinks = new SignInLinks(directory)
   const clientRoot = resolve('build/client')
   const publicRoot = resolve('public')
 
@@ -159,38 +154,15 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     options.onBootstrapRemind(targetOrigin)
   }
 
-  function prunePairingTokens(currentMs: number): void {
-    for (const [candidate, expiresAtMs] of pairingTokens) {
-      if (expiresAtMs <= currentMs) pairingTokens.delete(candidate)
+  function knowsRun(runId: string): boolean {
+    if (storeHandle === undefined) return false
+    try {
+      storeHandle.getRunTenant(runId)
+      return true
+    } catch (error) {
+      if (error instanceof Error && error.message === `Unknown run ${runId}`) return false
+      throw error
     }
-  }
-
-  function mintPairingToken(): { token: string; expiresAtMs: number } {
-    const currentMs = now()
-    prunePairingTokens(currentMs)
-    while (pairingTokens.size >= maxActivePairingTokens) {
-      const oldest = pairingTokens.keys().next().value
-      if (oldest === undefined) break
-      pairingTokens.delete(oldest)
-    }
-    const pairingToken = randomBytes(32).toString('hex')
-    const expiresAtMs = currentMs + pairingTtlMs
-    pairingTokens.set(pairingToken, expiresAtMs)
-    return { token: pairingToken, expiresAtMs }
-  }
-
-  function consumePairingToken(candidate: string, currentMs: number): boolean {
-    prunePairingTokens(currentMs)
-    if (!/^[a-f0-9]{64}$/.test(candidate)) return false
-    let matchedKey: string | undefined
-    for (const [stored, expiresAtMs] of pairingTokens) {
-      if (expiresAtMs > currentMs && constantTimeEquals(candidate, stored)) {
-        matchedKey = stored
-      }
-    }
-    if (!matchedKey) return false
-    pairingTokens.delete(matchedKey)
-    return true
   }
 
   async function serve(req: IncomingMessage, res: ServerResponse) {
@@ -294,7 +266,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     }
 
     // Explicit, owner-only bootstrap handshake. Accepts either the per-start secret or an active
-    // ephemeral pairing token; both are consumed on first successful handshake (strictly single-use).
+    // sign-in link's token; both are consumed on first successful handshake (strictly single-use).
     const bootstrapCandidate = path.searchParams.get(bootstrapParam)
     if (method === 'GET' && bootstrapCandidate !== null) {
       const currentMs = now()
@@ -307,7 +279,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         bootstrapConsumed = true
         consumeServeBootstrap(servePaths)
         authorized = true
-      } else if (consumePairingToken(bootstrapCandidate, currentMs)) {
+      } else if (signInLinks.use(bootstrapCandidate, currentMs)) {
         authorized = true
       }
       if (!authorized) {
@@ -376,14 +348,13 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     // kovo_local session cookie; mutating endpoints also require exact matching Origin header).
     if (path.pathname === authStatusPath) {
       if (method !== 'GET' && method !== 'HEAD') return reject(res, 405, 'Method not allowed.')
-      prunePairingTokens(now())
       const payload = {
         authenticated: true,
         origin,
         loopbackOnly: isLoopbackOrigin(origin),
         publicOriginConfigured: Boolean(options.publicOrigin),
-        activePairingLinks: pairingTokens.size,
-        pairingTtlSeconds: Math.round(pairingTtlMs / 1000),
+        activePairingLinks: signInLinks.count(now()),
+        pairingTtlSeconds: signInLinkLifetimeMs.device / 1000,
       }
       if (method === 'HEAD') {
         res.writeHead(200, {
@@ -399,12 +370,23 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     if (path.pathname === pairingLinkPath) {
       if (method !== 'POST') return reject(res, 405, 'Method not allowed.')
       if (req.headers.origin !== origin) return reject(res, 403, 'Unexpected origin.')
-      req.resume()
-      const minted = mintPairingToken()
+      let purpose: SignInLinkPurpose
+      try {
+        purpose = signInLinkPurpose(await readBoundedJsonBody(req))
+      } catch (error) {
+        if (isBodyTooLargeError(error)) return reject(res, 413, 'Request body is too large.')
+        return sendJson(res, 400, { error: 'Say what the link is for: {"for":"device"} or {"for":"run","runId":"<run-id>"}.' })
+      }
+      // The devices can have been signed out while the body came in: a request from before that gets no link.
+      if (!isSessionAuthorized(req.headers.cookie, token)) {
+        return sendJson(res, 401, { error: 'Local session required.', code: 'SESSION_EXPIRED' }, { 'x-kovo-auth': 'expired' })
+      }
+      if (purpose.for === 'run' && !knowsRun(purpose.runId)) return sendJson(res, 404, { error: 'Kovo has no such run.' })
+      const link = signInLinks.open(purpose, now())
       return sendJson(res, 200, {
-        url: `${origin}/?${bootstrapParam}=${minted.token}`,
-        expiresAt: new Date(minted.expiresAtMs).toISOString(),
-        ttlSeconds: Math.round(pairingTtlMs / 1000),
+        url: `${origin}/?${bootstrapParam}=${link.token}`,
+        expiresAt: new Date(link.expiresAtMs).toISOString(),
+        ttlSeconds: signInLinkLifetimeMs[purpose.for] / 1000,
       })
     }
 
@@ -412,8 +394,8 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       if (method !== 'POST') return reject(res, 405, 'Method not allowed.')
       if (req.headers.origin !== origin) return reject(res, 403, 'Unexpected origin.')
       req.resume()
+      signInLinks.endAll()
       token = rotateSessionToken(directory)
-      pairingTokens.clear()
       bootstrapConsumed = true
       consumeServeBootstrap(servePaths)
       res.setHeader('set-cookie', sessionCookie(token, origin))

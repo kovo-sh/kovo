@@ -4,7 +4,7 @@
 // Hermetic: the real CLI and Windows runtime over a temp home; WSL, PowerShell and the downloads are fakes.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -18,8 +18,10 @@ import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { renderPinFile } from '../packages/cli/src/stack-files.mjs'
 import { encodePayload, serverFnId } from '../packages/cli/src/wire.mjs'
 import { createKovoLocalServer } from '../scripts/serve.ts'
+import { newRun } from '../src/domain.ts'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
 
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const fail = (stderr = '') => ({ code: 1, stdout: '', stderr })
@@ -427,7 +429,16 @@ test('`kovo login --run` against a real server: the link opens the run once, and
       : (process.env.KOVO_STARTED_BY = before),
   )
   process.env.KOVO_STARTED_BY = 'kovo-cli'
-  const [run, old, unknown] = ['1', '2', '3'].map(n => `${n.repeat(8)}-1111-4111-8111-111111111111`)
+  const directory = mkdtempSync(join(tmpdir(), 'kovo-run-link-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const store = openPrimedStore(directory)
+  t.after(() => store.close())
+  const seeds = ['https://app-a.example.com']
+  const scope = { environment: 'public', includeSubdomains: false }
+  const { id: projectId } = store.createProject({ requestId: randomUUID(), name: 'app-a', seeds, ...scope })
+  const newRunId = () =>
+    store.createRun(newRun.parse({ requestId: randomUUID(), projectId, goal: 'QA', capabilityTier: 1 })).id
+  const [run, old, unknown] = [newRunId(), newRunId(), randomUUID()]
   const recent = { id: run, status: 'complete', projectName: 'app-a' }
   const answers = new Map([
     [serverFnId('workspaceData'), { recentRuns: [recent] }],
@@ -441,10 +452,8 @@ test('`kovo login --run` against a real server: the link opens the run once, and
       return Response.json(encodePayload({ result }).t)
     },
   }
-  const directory = mkdtempSync(join(tmpdir(), 'kovo-run-link-'))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
   const { local, origin } = await listenOnFreePort(port =>
-    createKovoLocalServer({ app, directory, port }),
+    createKovoLocalServer({ app, directory, port, store }),
   )
   t.after(() => {
     local.server.closeAllConnections()
@@ -457,8 +466,10 @@ test('`kovo login --run` against a real server: the link opens the run once, and
   const told = await login(run)
   assert.equal(told.code, 0, told.stdout)
   const { url, expiresAt } = told.data.dashboardLink
-  assert.ok(Date.parse(expiresAt) > Date.now())
+  assert.ok(Date.parse(expiresAt) > Date.now() + 23 * 60 * 60 * 1000)
   assert.ok(told.data.message.includes(url))
+  assert.match(told.data.message, /it works once, for 24 hours, until /)
+  assert.deepEqual((await login(run)).data.dashboardLink, { url, expiresAt }, 'unused: the same link')
   assert.deepEqual(
     [...new Set(told.stdout.match(new RegExp(`${origin}[^\\s"]*`, 'g')))],
     [url],
@@ -489,7 +500,9 @@ test('`kovo login --run` against a real server: the link opens the run once, and
   for (const address of [url, origin + page]) {
     const signedOut = await open(address)
     assert.equal(signedOut.status, 401)
-    assert.ok((await signedOut.text()).includes(`<pre>kovo login --run ${run}</pre>`))
+    const html = await signedOut.text()
+    assert.ok(html.includes(`<pre>kovo login --run ${run}</pre>`))
+    assert.match(html, /works once, for 24 hours/)
   }
 
   // Opened from a chat in the browser, which sends no cookie along: Kovo's own page asks again, for a run or the start page only.
