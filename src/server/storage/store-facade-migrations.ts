@@ -17,6 +17,7 @@ import {
   VERIFICATION_LEADS_DDL,
 } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
+import { EXCHANGE_RESPONSE_EXTENT_MIGRATION } from './store-facade-migrations-exchange-extent.ts'
 import { FINDING_FINGERPRINT_WORDS_MIGRATION } from './store-facade-migrations-fingerprints.ts'
 import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
 import { installTeamAuthTables } from './store-facade-migrations-team.ts'
@@ -343,22 +344,6 @@ const DROP_DEAD_ARTIFACT_TABLES_MIGRATION: MigrationStep = {
       DROP TABLE IF EXISTS graph_digests;
       DROP TABLE IF EXISTS lab_telemetry;
     `)
-  },
-}
-
-/**
- * Migration v17: a stored exchange says whether the host kept the whole response. SQLite fills existing rows from the
- * column's `DEFAULT`, which is why the DDL has one; `schema.ts` declares none, so every product insert names the value.
- */
-const EXCHANGE_RESPONSE_EXTENT_MIGRATION: MigrationStep = {
-  version: 17,
-  name: 'v17_exchange_response_extent',
-  up(ctx) {
-    ctx.ensureColumn(
-      'broker_exchanges',
-      'extent',
-      "TEXT NOT NULL DEFAULT 'unrecorded' CHECK (extent IN ('whole', 'cut', 'unrecorded'))",
-    )
   },
 }
 

@@ -13,7 +13,10 @@
  * against (`forkId`: a lab fork, or the live target) pass it through `attribution`; a broker exchange's
  * `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
  */
-import { projectResponseBodyCustody } from '../boundary/transport/broker-response-custody.ts'
+import {
+  projectResponseBodyCustody,
+  readCompleteBrokerBody,
+} from '../boundary/transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { assertNever } from '../../shared/run-status.ts'
@@ -66,8 +69,7 @@ interface KeptResponse {
  * it cannot mask (an archive) are archived as the redacted text instead, a lossy decoding that is `cut` as the broker's own is.
  */
 function keptResponseOf(ex: WireExchange, secrets: readonly NamedSecret[]): KeptResponse {
-  // Only an explicit `false` says whole: an untyped caller that leaves the flag out is never taken for one.
-  const extent = ex.bodyTruncated === false ? 'whole' : 'cut'
+  const extent = readCompleteBrokerBody(ex).kind === 'complete' ? 'whole' : 'cut'
   if (ex.rawResponseBodyBase64 === undefined) return { binaryBody: null, extent }
   const bytes = Buffer.from(ex.rawResponseBodyBase64, 'base64')
   const rawBody = bytes.toString('utf8')

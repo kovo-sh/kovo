@@ -195,8 +195,8 @@ function seedRun(dataDir: string, runId: string): void {
 
     const insX = db.prepare(
       `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins, method, path_and_query,
-         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at)
-       VALUES (?, ?, 'w-1', 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?)`,
+         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at, extent)
+       VALUES (?, ?, 'w-1', 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?, 'whole')`,
     )
     // The uncited landing-page exchange the inspector used to fall back to.
     insX.run(

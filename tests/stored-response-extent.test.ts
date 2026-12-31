@@ -27,7 +27,10 @@ import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../src/server/run-safety-bu
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import { createExchangeRecorder } from '../src/server/verify/inline/exec-verify-exchange.ts'
-import { hydrateWireFact, streamRunWireSummaries } from '../src/server/verify/leads/run-wire-rows.ts'
+import {
+  hydrateWireFact,
+  streamRunWireSummaries,
+} from '../src/server/verify/leads/run-wire-rows.ts'
 import { workbookOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -204,12 +207,27 @@ describe('a response reloads as it was kept', () => {
 test('a database from before v17 opens, and its rows load as unrecorded', async t => {
   const app = await recordedRun(t)
   const id = await app.viaRecorder('/short')
-  const store = app.reopen(db =>
-    db.exec('ALTER TABLE broker_exchanges DROP COLUMN extent; PRAGMA user_version = 16;'),
-  )
+  const last = await app.viaRecorder('/long')
+  const rowsOf = (db: DatabaseSync) =>
+    db
+      .prepare('SELECT rowid AS position, * FROM broker_exchanges ORDER BY rowid')
+      .all()
+      .map(row => ({ ...row }))
+  let before: ReturnType<typeof rowsOf> = []
+  const store = app.reopen(db => {
+    // A gap in the row ids, as retention leaves one: the rebuild may not renumber them.
+    db.exec('UPDATE broker_exchanges SET rowid = rowid + 40')
+    db.exec('ALTER TABLE broker_exchanges DROP COLUMN extent; PRAGMA user_version = 16;')
+    before = rowsOf(db)
+  })
   assert.deepEqual(
     store.migrationReport.applied.map(step => step.version),
     [17],
+  )
+  assert.deepEqual(before.map(r => r.id), [id, last])
+  assert.deepEqual(
+    rowsOf(store.client),
+    before.map(r => ({ ...r, extent: 'unrecorded' })),
   )
   const row = store.getExchange(app.run.id, id)
   assert.equal(row.extent, 'unrecorded')

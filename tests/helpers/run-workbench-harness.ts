@@ -241,8 +241,8 @@ function seedStressRun(dataDir: string, runId: string): Seeded {
 
     const insX = db.prepare(
       `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins, method, path_and_query,
-         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at)
-       VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?)`,
+         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at, extent)
+       VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, ?, ?, 'application/json', ?, ?, ?, NULL, ?, '[]', ?, ?, 'whole')`,
     )
     const methods = ['GET', 'POST', 'OPTIONS', 'PATCH', 'DELETE']
     const respHeaders = {
