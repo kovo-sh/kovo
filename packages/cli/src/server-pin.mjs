@@ -224,6 +224,18 @@ export function serverOutdated(ctx, home) {
   return checkServer(serverPin((ctx.installSource ?? installSource)()), server.running).kind === 'mismatch'
 }
 
+/**
+ * Refuse to call a Kovo up to date whose server is not the image this CLI pins, in the words of a start that finds one. Reads what
+ * {@link serverOutdated} reads.
+ * @param {object} ctx @param {{ home: string, pin: ServerPin }} config @param {{ dir?: string, tag?: string }} flags
+ */
+export function assertServerNotOutdated(ctx, config, flags) {
+  if (!serverOutdated(ctx, config.home)) return
+  const running = readState(config.home).server?.running ?? { kind: 'unreadable', reason: 'its last start did not end well' }
+  const check = { kind: /** @type {const} */ ('mismatch'), pin: config.pin, running }
+  throw new ServerMismatchError(check, { kind: 'container' }, overrides(ctx, config, flags), serverFixCommand(flags.dir))
+}
+
 /** The `kovo.agent/v1` error envelope for a refused server, naming the pinned and running versions. */
 export function serverMismatchEnvelope(command, error, durationMs) {
   return {

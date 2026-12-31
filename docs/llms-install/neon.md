@@ -32,13 +32,28 @@ services:
       DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app
 ```
 
+- **An app that calls `neon(process.env.DATABASE_URL)` at the top of a file needs the variable in the image build too**, since
+  `next build` runs that file. Without it `@neondatabase/serverless` before 1.2.0 throws "No database connection string was provided", and
+  Next.js stops with "Failed to collect page data". Pass the same address as `build.args`, and read it with `ARG DATABASE_URL` in the stage
+  of the Dockerfile that builds. From 1.2.0 on only a query fails without it. The build reaches no database either way.
+
+  ```yaml
+  services:
+    web:
+      build:
+        context: ..
+        args:
+          DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app
+  ```
+
 - **An app can have both.** Then each one needs its own address, so look at which variable each reads. `drizzle-kit` takes `pg` when it is
   installed, then `postgres`, and Neon's driver only without them; it prints which. `prisma migrate` and `prisma db push` are ordinary
   clients.
 - Leave off a switch the app has for local development that sets `neonConfig.fetchEndpoint` or `neonConfig.wsProxy`: the lab needs none.
 - An error that starts with `Kovo refused` comes from the lab and says what to correct. Every other database error is Postgres' own.
-- Each query over HTTPS takes a connection of Postgres for itself. When `kovo lab logs kovo-neon --json` says that a query waits for a free
-  one, start Postgres with more: `command: postgres -c max_connections=300`.
+- Each query over HTTPS takes a connection of Postgres for itself, and so does each WebSocket. When `kovo lab logs kovo-neon --json` says
+  that the database has no connection free, start Postgres with more: `command: postgres -c max_connections=300`. That log has no line
+  for a query that worked.
 
 Kovo refuses to boot a `neon` lab whose Postgres has `POSTGRES_HOST_AUTH_METHOD: trust`, since that takes every password and Neon does
 not. Never use Neon Local instead: it needs the user's API key.
@@ -87,9 +102,12 @@ services:
 - `database` is the lab's Postgres: the name of its service as the host, with the user, password and database of the lab file. With this
   block, Neon's own driver works too (above).
 - Kovo makes `KOVO_NEON_COOKIE_SECRET` once, in `.kovo/.env`. `next build` wants a `NEON_AUTH_COOKIE_SECRET` too: give the image build any
-  made-up text of 32 characters.
+  made-up text of 32 characters. It needs no `NEON_AUTH_BASE_URL`: neither `@neon/auth` nor `@neondatabase/auth` looks at it before the first
+  request. When a check of the app's own stops the build without it, pass the address above in `build.args`.
 - `organizations`: set `true` when the app uses Neon's organizations. Each `tenant` is then one, with the tenant as its name and, in small
   letters with `-`, as its `slug`. The `privilege` `owner` or `admin` is also the role in it; every other one is `member`.
+- **After a sign-in no organization is active**, as at Neon, until the app or `POST /api/auth/organization/set-active` with
+  `{"organizationId": "<id>"}` chooses one. A scan has to do that first, or it sees only "choose an organization".
 - `"role": "admin"` beside the email makes an account Neon's administrator of the whole app. `id` (a UUID) is for an app whose seed has
   rows with it. `name` and `emailVerified` (without `confirmAddress` `false` when left out, as at Neon) may be given too.
 - `trustedOrigins`: more addresses from which the app signs in, as listed at Neon. The app's address in the lab is in already.
@@ -137,7 +155,7 @@ on in the user's project, tell the user that the lab does not have it.
 ## Whose answer it is
 
 **Answers with `x-neon-ret-request-id: kovo-lab-...` come from Better Auth and not from the app**, also when they come through the app's
-`/api/auth`. `kovo lab logs kovo-neon --json` shows each by that number, without passwords, cookies, codes or links.
+`/api/auth`. `kovo lab logs kovo-neon --json` shows each answer of Neon Auth by that number, without passwords, cookies, codes or links.
 
 A session cookie that was copied works at the app for up to 5 minutes after the sign-out. That is by design: the app's library keeps the
 session for that long (`sessionDataTtl`). Do not call it a mistake of the app.

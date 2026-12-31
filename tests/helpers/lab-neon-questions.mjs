@@ -658,7 +658,8 @@ if (what === 'confirm') settings.confirmAddress = true
 try {
   const mail = await startMailServer(run)
   const server = await startServer(mail.settings)
-  result.health = await (await fetch(`${settings.origin}/health`)).json()
+  // No answer of Neon Auth, so it has no line in the log.
+  result.health = await (await plainFetch(`${settings.origin}/health`)).json()
   if (what !== 'start') {
     const asked = what === 'ask' ? ask : askConfirm
     result.answers = {}

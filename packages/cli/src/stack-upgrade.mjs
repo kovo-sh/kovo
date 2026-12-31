@@ -6,7 +6,7 @@ import { redactText } from './fix-prompt.mjs'
 import {
   DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, resolveHome,
 } from './rpc.mjs'
-import { ServerMismatchError, assertImagePin, describePin, serverMismatchEnvelope } from './server-pin.mjs'
+import { ServerMismatchError, assertImagePin, assertServerNotOutdated, describePin, serverMismatchEnvelope } from './server-pin.mjs'
 import { pinnedNote, updateWay } from './install-behind.mjs'
 import { installUpdate } from './install-update.mjs'
 import { labEngine } from './lab-engine.mjs'
@@ -71,7 +71,8 @@ const sameVersion = ({ healthy, tag }) =>
  * never upgraded in place: its CLI and server move together, so upgrading means re-running the installer it came from. With a
  * newer commit that is no failure, but not done either: `env_missing` (run `remediation[].command`) with `complete: false`,
  * and its exit code with or without `--json`. An install that is the newest commit of its ref, or names one commit, is `ok`.
- * When Kovo could not check for a newer one it is an error; the installer line is given then too.
+ * When Kovo could not check for a newer one it is an error; the installer line is given then too. While the server is still the one of
+ * the CLI before, that comes first: an error with `kovo up --pull --json`, as in `kovo doctor`.
  * A release install whose server already had the version of this CLI is `ok` with `kind: 'unchanged'`, never "upgraded", and
  * `remediation` has the command that gets a newer Kovo.
  * `--back` takes an update back instead (`stack-back.mjs`), whatever way this Kovo was installed.
@@ -148,6 +149,8 @@ async function upgradeStack(ctx, flags) {
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
   const log = flags.json ? () => {} : ctx.err
   if (config.pin.kind !== 'release') {
+    // The installer replaces the CLI alone, and this command moves the server of a release only.
+    assertServerNotOutdated(ctx, config, flags)
     const update = await installUpdate(ctx, { kind: 'patient', say: log })
     if (update.kind === 'current' || update.kind === 'pinned') {
       const why = update.kind === 'pinned' ? pinnedNote(update.what) : `this Kovo is already the newest (${update.what})`
