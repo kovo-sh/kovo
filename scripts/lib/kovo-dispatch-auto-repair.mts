@@ -22,6 +22,7 @@ import {
   type NamedDeletionRepair,
 } from './kovo-dispatch-gate-repair.mts'
 import { REPAIR_DEFERRED_RED_MAIN } from './kovo-dispatch-dag-red-main.mts'
+import { planAttemptSalvage } from './kovo-dispatch-auto-salvage.mts'
 import { classifyMergeResult, extractMergeErrorSummary } from './kovo-dispatch-merge-failure.mts'
 import { deferAutoRepairOnRedMain, type RedMainHold } from './kovo-dispatch-red-main.mts'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
@@ -127,6 +128,8 @@ interface AutoRepairDeps {
   readonly kernelScope: KernelScope | undefined
   readonly branchFiles: () => BranchFiles
   readonly deriveLease: () => BranchLeaseDerivation
+  /** Other live streams' holds, read anew for the salvage of every attempt. */
+  readonly leaseHolders: escalate.LeaseHolders
   readonly mainRedLocked: (row: RepairRow) => Promise<RedMainHold | boolean> | RedMainHold | boolean
   readonly kernelFlakeRetry?: (row: RepairRow) => kernelFlake.KernelFlakeRetry
   readonly revertNamedDeletions?: () => NamedDeletionRepair
@@ -203,6 +206,8 @@ export function rebaseStreamOntoMain({
  * row is returned still merge-failed. A main-alone probe `fault` is transient, never a verdict: it is re-probed at once
  * (main-health-verdict.mts never caches a fault); only a fault the re-probe repeats defers (`trigger=fault`, unknown =
  * red), and the deferred row's red-main wait keeps re-probing every poll. `mainRedLocked` may return a Promise.
+ * Each attempt's salvage (`planAttemptSalvage`: failing test files it may edit besides the branch's own) is planned from
+ * `current`, the failure that attempt repairs. A later brief gets an earlier attempt's files only as `earlierFiles`.
  * `isStopped()` ends the loop before its next step (AUTO_REPAIR_STOP reason=aborted); the row stays merge-failed.
  */
 export async function runAutoRepair(
@@ -216,6 +221,7 @@ export async function runAutoRepair(
     kernelScope,
     branchFiles,
     deriveLease,
+    leaseHolders,
     mainRedLocked,
     kernelFlakeRetry = kernelFlake.KERNEL_FLAKE_RETRY_UNWIRED,
     revertNamedDeletions = NAMED_DELETION_REPAIR_UNWIRED,
@@ -232,6 +238,7 @@ export async function runAutoRepair(
   let revertOfTried = false // one $0 named-deletion Revert-of commit per row
   let opusRepairs = 0
   let boundedRounds = 0 // kovo-dispatch-gate-repair.mts rounds spent on unclassified (`unknown`) bounces
+  const salvagedFiles = new Set<string>() // test files a brief of this row already allowed
   // Repeated identical bounce -> next attempt one tier up (kovo-dispatch-repair-escalation.mts).
   let tier: RepairTier = { model: row.model ?? null, effort: row.effort ?? null }
   let escalation: escalate.RepairEscalation | null = null
@@ -263,6 +270,15 @@ export async function runAutoRepair(
     }
     if (deferAutoRepairOnRedMain(row.stream, k, () => hold, say))
       return { ...current, detail: REPAIR_DEFERRED_RED_MAIN, repaired }
+    const salvage = await planAttemptSalvage(row.stream, current.merge, {
+      holders: leaseHolders,
+      say,
+    })
+    if (stopped()) break
+    if (salvage && salvage.merge !== current.merge) {
+      current = { ...current, merge: salvage.merge } // an `unknown` bounce with its failing tests restored
+      fingerprint = escalate.repairFailureFingerprint(current)
+    }
     const text = current.merge?.summary || current.merge?.line || ''
     const verdict = classifyMergeResult(current.merge, kernelScope, branchFiles)
     if (verdict.reason === UNRELATED_GATE_FLAKE) {
@@ -278,6 +294,7 @@ export async function runAutoRepair(
       k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerges bounds it
       continue
     }
+    if (salvage) say(escalate.autoSalvageLogLine(row.stream, salvage.plan))
     if (current.merge?.preEnqueueReason === STALE_REVERT_REASON && !revertOfTried) {
       revertOfTried = true
       const fix = revertNamedDeletions()
@@ -374,13 +391,15 @@ export async function runAutoRepair(
     if (stopped()) break
     const summary = extractMergeErrorSummary(text)
     const phaseTails = formatGatePhaseTails(text)
+    const lent = salvage?.plan.kind === 'salvage' ? salvage.plan.lease : null
     const prompt = bounded
       ? bounded.brief
       : opus
         ? buildOpusReviewRepairPrompt(row.branch, p0, { stream: row.stream, rebaseNote: rb.note })
         : buildRepairPrompt({
-            ...row,
-            ...verdict,
+            stream: row.stream,
+            branch: row.branch,
+            reason: verdict.reason,
             summary,
             slowTests: current.merge?.preEnqueueSlowTests,
             failedTests:
@@ -392,7 +411,12 @@ export async function runAutoRepair(
             attempt: k,
             attempts,
             touchesKernel: kernelScope?.touchesKernel !== false, // unknown scope: Parity-case rule stays armed
+            autoSalvage: lent && {
+              ...lent,
+              earlierFiles: [...salvagedFiles].filter(f => !lent.files.includes(f)),
+            },
           })
+    for (const f of lent?.files ?? []) salvagedFiles.add(f)
     const brief = escalation ? `${prompt}\n\n${escalate.buildEscalationBrief(escalation)}` : prompt
     const next =
       fmt?.fixed || (REBASE_ONLY.has(verdict.reason) && rb.ok)
