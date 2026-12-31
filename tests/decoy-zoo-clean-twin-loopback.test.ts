@@ -342,7 +342,6 @@ describe('decoy zoo clean twin: real prove host -> lead admission -> Tier 2 Judg
         assert.deepEqual(recorded, [])
         // Every lead resolved its sealed capsule and the thin wire settled it (never a missing input).
         assert.equal(summary.leads, leads.length, outcomes)
-        assert.equal(summary.sourceEvidenced, 0, outcomes)
         assert.equal(summary.argued, 0, outcomes)
         const unwitnessed = summary.outcomes['source_excluded.unwitnessed_source_only'] ?? 0
         assert.equal(summary.abstentions.length + unwitnessed, leads.length, outcomes)

@@ -163,7 +163,7 @@ type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
 
 /** The summary's counts, for the pass end event (each abstain has its own event). */
 function countsOf(summary: PassSummary): Record<string, unknown> {
-  const { abstentions: _sealed, sourceAbstentions: _source, sourceOnly, ...counts } = summary
+  const { abstentions: _sealed, sourceOnly, ...counts } = summary
   return { ...counts, sourceOnly: sourceOnly.length }
 }
 
@@ -245,7 +245,6 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.insufficient.retried', summary.insufficientRetried)
   trace.count('policy.review.sibling_spans.reopened', summary.siblingReopened)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
-  trace.count('policy.tier3_source_evidenced.persisted', summary.sourceEvidenced)
 }
 
 /**

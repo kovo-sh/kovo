@@ -23,7 +23,7 @@ import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/se
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -151,19 +151,10 @@ async function scanned(t) {
     return row
   }
   const argue = () =>
-    store.recordSourceEvidencedFinding(
-      run.id,
-      {
-        ...{ sourceLeadRef: 'board-1', origin: APP, method: 'POST', pathTemplate: '/hooks' },
-        operationKey: 'POST /hooks',
-      },
-      {
-        ...mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, 'No check.'),
-        vulnClass: 'bola',
-      },
-      'test-model',
-      () => false,
-    )
+    insertSourceEvidencedRow(store, run.id, {
+      ...{ sourceLeadRef: 'board-1', origin: APP, method: 'POST', pathTemplate: '/hooks' },
+      ...{ vulnClass: 'bola', vulnerabilityCase: 'No check.' },
+    })
   const context = createActionContext({
     store: () => store,
     execution: () => ({ isRunTrackedActive: () => false, labRunner: { getTarget: () => null } }),

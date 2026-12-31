@@ -2,8 +2,7 @@
  * Rung-1 (<5s, no network, no LLM): one relation decides which review settles which, and the reviewer's facts carry no
  * prior judgment.
  *   QUESTION   a review settles the same contract about the same actors only: a same-tenant role review never silences a
- *              cross-tenant claim on the operation (nor the reverse), and a second class asking the same question never
- *              earns a second row;
+ *              cross-tenant claim on the operation (nor the reverse);
  *   BLINDNESS  `ReviewerFacts` is a positive projection: a capsule's verdict, reject code, failed stage and raw claims
  *              have no field in it, at compile time and at run time.
  * The last test drives the real run session (board post -> store -> `startPostLoopReview`): posts alone open no review.
@@ -33,14 +32,11 @@ import {
   type ReviewerFacts,
 } from '../src/server/verify/policy-corroboration/blindness.ts'
 import {
-  reviewTermsOf,
-  settledQuestionOf,
   settlesReviewOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
@@ -70,68 +66,6 @@ async function openStore(t: TestContext) {
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
   return { storage, runId }
 }
-
-/** One contract about the same actors: the predicate the rows of one operation are kept apart by. */
-const sameQuestion = (a: string, b: string): boolean => {
-  const [left, right] = [a, b].map(c => reviewTermsOf(settledQuestionOf(c)))
-  return left!.contract === right!.contract && left!.actor === right!.actor
-}
-
-const recorderOf =
-  ({ storage, runId }: Awaited<ReturnType<typeof openStore>>) =>
-  (vulnClass: string, operationKey = OPERATION) =>
-    storage.recordSourceEvidencedFinding(
-      runId,
-      {
-        sourceLeadRef: `post-${vulnClass}`,
-        origin: ORIGIN,
-        method: 'GET',
-        pathTemplate: '/api/orders/:id',
-        operationKey,
-      },
-      {
-        ...mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, vulnClass),
-        vulnClass,
-      },
-      'scripted',
-      existing => sameQuestion(existing, vulnClass),
-    )
-
-test('the store keeps one row per question of an operation, and one per actor scope', async t => {
-  const { storage, runId } = await openStore(t)
-  const record = recorderOf({ storage, runId })
-  const role = record('intra_tenant_rbac')
-  assert.deepEqual(record('access_control'), role, 'the first reviewed row is returned unchanged')
-  const tenant = record('bola')
-  assert.notEqual(tenant.id, role.id, 'a cross-tenant defect keeps its own row')
-  assert.equal(record('bola').id, tenant.id, 'a replayed close is idempotent')
-  assert.notEqual(record('query_differential').id, role.id)
-  assert.notEqual(record('access_control', 'GET /api/teams/:id').id, role.id)
-  assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 4)
-})
-
-test('an unscoped verdict and both scoped ones each keep their row, whatever the completion order', async t => {
-  const [unscoped, tenant, role] = ['unspecified', 'bola', 'intra_tenant_rbac'] as const
-  for (const order of [
-    [unscoped, tenant, role],
-    [unscoped, role, tenant],
-    [tenant, unscoped, role],
-    [role, unscoped, tenant],
-    [tenant, role, unscoped],
-    [role, tenant, unscoped],
-  ]) {
-    const opened = await openStore(t)
-    const record = recorderOf(opened)
-    const ids = order.map(vulnClass => record(vulnClass).id)
-    assert.equal(new Set(ids).size, 3, order.join())
-    // Dedup guard: the same questions under other names, or replayed, add no row.
-    assert.equal(record('cross_tenant_read').id, ids[order.indexOf(tenant)], order.join())
-    assert.equal(record('access_control').id, ids[order.indexOf(role)], order.join())
-    assert.equal(record(unscoped).id, ids[order.indexOf(unscoped)], order.join())
-    const { storage, runId } = opened
-    assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 3, order.join())
-  }
-})
 
 const SENTINEL = 'SENTINEL-prior-judgment'
 

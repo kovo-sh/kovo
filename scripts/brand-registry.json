@@ -106,11 +106,6 @@
       "tier": "judged",
       "ciExitPolicy": 0
     },
-    "SourceEvidencedVerdict": {
-      "ownerFile": "src/server/storage/repos/source-evidenced-findings.ts",
-      "tier": "source_evidenced",
-      "ciExitPolicy": 0
-    },
     "HostVerifiedPremise": {
       "ownerFile": "src/server/core/host-verified-premise.ts"
     },

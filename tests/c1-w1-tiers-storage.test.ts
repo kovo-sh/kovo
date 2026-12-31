@@ -39,7 +39,7 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { LIVE_EFFECT } from './helpers/review-offer.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
@@ -154,19 +154,13 @@ async function harness(t: TestContext) {
   const reviewed = lead('/api/notes/{id}', true)
   const verdict = judgedVerdict(reviewed.operationKey)
   const assessment = storage.recordPolicyCorroboratedAssessment(run.id, reviewed, verdict, GRADE)
-  storage.recordSourceEvidencedFinding(
-    run.id,
-    {
-      sourceLeadRef: 'board-1',
-      origin: ORIGIN,
-      method: 'POST',
-      pathTemplate: '/api/hooks',
-      operationKey: 'POST /api/hooks',
-    },
-    mintSourceEvidence({ intakeSource: 'board_lead', wireWitness: null }, 'No signature check.'),
-    'test-model',
-    () => false,
-  )
+  insertSourceEvidencedRow(storage, run.id, {
+    sourceLeadRef: 'board-1',
+    origin: ORIGIN,
+    method: 'POST',
+    pathTemplate: '/api/hooks',
+    vulnerabilityCase: 'No signature check.',
+  })
   /** Run raw SQL on the closed store file. */
   const alter = (sql: string) => {
     for (const store of opened.splice(0)) store.close()
