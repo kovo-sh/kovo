@@ -23,6 +23,7 @@ import { describe, it } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { withSessionBus } from '../scripts/lib/session-bus-env.mts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import {
   registerCanaryRelayBinding,
@@ -155,7 +156,7 @@ const relaysOf = (gateway: string): string[] =>
 
 async function clonesOfAppA(t: TestContext): Promise<void> {
   await provisionedCloningHost(t.signal)
-  const podman = async (...args: string[]) => (await exec('podman', args)).stdout.trim()
+  const podman = async (...args: string[]) => (await exec('podman', args, { env: withSessionBus(process.env) })).stdout.trim()
   const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
   const captured = published(t, 'lab.fork.vm_template_captured')
   const leftOut = published(t, 'lab.fork.snapshot_entries_left_out')
@@ -178,6 +179,7 @@ async function clonesOfAppA(t: TestContext): Promise<void> {
   })
   const socket = join(sockets, 'podman.sock')
   spawnOnHost(teardown, 'podman', ['system', 'service', '--time', '0', `unix://${socket}`], {
+    env: withSessionBus(process.env),
     stdio: 'ignore',
   })
   // What a fork reads of the operator's environment is this process's own.

@@ -47,11 +47,12 @@ import {
   SECURITY_ADJACENT_REASON,
 } from './dispatch-worker-options.mts'
 import { NODE_RUNTIME_MISMATCH, resolveWorkerNodeBin, workerPath } from './node-runtime-pin.mts'
+import { withoutBusOverrides } from './session-bus-env.mts'
 import { claudeInboxHookArgs } from './worker-inbox-hook.mts'
 import { buildScopeArgs, type MemCap } from './worker-memcap.mjs'
 import { HANDOFF_EXIT_CODE } from './worker-registry.mjs'
 
-type WorkerEnv = { KOVO_FAST_TEST_JOBS: string; PATH: string }
+type WorkerEnv = { KOVO_FAST_TEST_JOBS: string; PATH: string } & Record<string, string>
 type GateEnv = ReturnType<typeof resolveGateBaseEnv>
 
 /** What starts one worker child. */
@@ -87,6 +88,7 @@ export const CLAUDE_KILL_SWITCH_ENV: Readonly<Record<string, string>> = Object.f
  * `node --test` runs the gate's runtime; a host without it throws NODE_RUNTIME_MISMATCH (runDispatchOnce
  * refuses the worker before any build), never a silent system-node fallback. The CLI itself starts through
  * `resolveWorkerLauncher`: a mise wrapper or shim would rebuild this PATH before it execs the real binary.
+ * No session bus: a browser the worker starts stays in the worker's scope (session-bus-env.mts).
  */
 export function resolveWorkerEnv(
   baseEnv: Env = process.env,
@@ -100,7 +102,11 @@ export function resolveWorkerEnv(
   const node = resolveWorkerNodeBin(baseEnv, runtime)
   if (node.kind === 'missing')
     throw Object.assign(new Error(node.line), { code: NODE_RUNTIME_MISMATCH })
-  return { KOVO_FAST_TEST_JOBS: jobs, PATH: workerPath(node.binDir, baseEnv ?? {}) }
+  return {
+    KOVO_FAST_TEST_JOBS: jobs,
+    PATH: workerPath(node.binDir, baseEnv ?? {}),
+    ...withoutBusOverrides(baseEnv ?? {}),
+  }
 }
 
 /** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */

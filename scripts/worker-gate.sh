@@ -535,6 +535,14 @@ if (( PRINT_PARALLELISM == 1 )); then
     "${GATE_TSC_HEAP_MB:-null}" "$GATE_TSC_HEAP_SOURCE"
   exit 0
 fi
+# systemd-run needs the session bus; the gate itself runs without it, so a browser of its suites stays in the gate's scope.
+SESSION_BUS_LIB="${GATE_SELF%/*}/lib/session-bus-env.sh"
+if [[ -f "$SESSION_BUS_LIB" ]]; then
+  # shellcheck source=lib/session-bus-env.sh
+  source "$SESSION_BUS_LIB"
+else session_bus_on() { :; }; session_bus_off() { :; }
+fi
+session_bus_on
 # Re-exec once in kovo-gates.slice (scope mode exec()s, so the gate's exit code propagates unchanged). The scope carries
 # the lane's CPUWeight / IOWeight (gate-priority-lane.sh, proven by an attesting probe scope); a failed probe (e.g. no
 # cpu controller) keeps today's unweighted scope and no usable slice runs unsliced, each after one named stderr line.
@@ -551,6 +559,7 @@ if (( PRINT_PLAN == 0 && PREFLIGHT == 0 && PRINT_STATIC_CHECKS == 0 )) && [[ "${
   echo "worker-gate: GATE_PRIORITY_CGROUP_UNAVAILABLE lane=${GATE_PRIORITY_LANE:-inherited}" \
     "reason=gate-slice:${GATE_SLICE_OUT:-probe-failed}; running unsliced" >&2
 fi
+session_bus_off
 [[ "$GATE_FAST_JOBS_SOURCE" =~ ^(low-cpu-guard|headless-pool-node|interactive-local-cap)$ ]] \
   && export KOVO_FAST_TEST_JOBS="$GATE_FAST_JOBS" KOVO_FAST_TEST_JOBS_AUTO=1
 # One host-gate identity for every fast-test run of this gate (run-fast-tests.sh divides auto jobs by live gates).

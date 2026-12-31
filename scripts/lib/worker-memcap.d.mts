@@ -1,4 +1,5 @@
 /** Type surface for `worker-memcap.mjs` consumed by `.mts` modules (extend when a typed caller needs more). */
+import type { SpawnSyncReturns } from 'node:child_process'
 type Env = Readonly<Record<string, string | undefined>>
 export declare const WORKERS_SLICE: string
 export declare const HIGH_RAM_HOST_BYTES: number
@@ -35,3 +36,17 @@ export declare function buildScopeArgs(o: {
   readonly command: string
   readonly args?: readonly string[]
 }): string[]
+/** One system call, `spawnSync` shape. */
+export declare function makeSystemRunner(
+  env?: Env,
+): (cmd: string, args: readonly string[]) => SpawnSyncReturns<string>
+export declare function wrapInvocation<
+  I extends { readonly command: string; readonly args: readonly string[]; readonly env: Env },
+>(
+  inv: I,
+  o: { readonly unit: string; readonly config: Pick<MemCapConfig, 'slice' | 'memMaxBytes'> },
+): Omit<I, 'command' | 'args' | 'env'> & {
+  readonly command: string
+  readonly args: string[]
+  readonly env: Record<string, string | undefined>
+}

@@ -56,6 +56,7 @@ import {
 import type { TicketPriority } from './merge-train-priority.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
+import { SESSION_BUS_SH } from './session-bus-env.mts'
 
 /** Who asks for the suite, and the fleet lane of its pool pick. */
 const LANE_PRIORITY = {
@@ -78,6 +79,9 @@ const WHY_MARK = 'suite failed because: '
 
 /** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
 export const RUN_SUITE = [
+  // Podman needs the bus this job runs without; the suite itself, which may start a browser, does not get it.
+  SESSION_BUS_SH,
+  'session_bus_on',
   'worker_image() {',
   '  local want tag',
   `  want="$(bash scripts/worker-source-hash.sh --print-hash)" || return ${INFRA_FAULT_EXIT}`,
@@ -152,10 +156,11 @@ export const RUN_SUITE = [
   '    sleep 0.05',
   '  done',
   '}',
+  'session_bus_off',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
   `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
   '  node --test "$suite" >"$log" 2>&1 8>&- &',
-  'pid=$!; began=$SECONDS',
+  'pid=$!; began=$SECONDS; session_bus_on',
   // Ends by itself once the suite has, after a last read of the file.
   'tail --pid="$pid" -s 0.1 -n +1 -f "$log" >&2 8>&- &',
   'shown=$!',

@@ -33,6 +33,7 @@ import {
   loadPoolConfig,
   validateRemoteRepoDir,
 } from './pool-registry.mts'
+import { jobRunsWithoutBus, SESSION_BUS_SH } from './session-bus-env.mts'
 import type { LayoutKey, PoolLayout, PoolNodeConfig } from './pool-registry.mts'
 
 export {
@@ -152,8 +153,8 @@ const JOB_KIND_RE = /^[a-z][a-z0-9-]{0,62}$/
 /**
  * Remote script prelude (POSIX sh lines; safe under `set -eu`): PATH (+ a fail-closed node check), the pool
  * identity line `export KOVO_POOL_NODE=<name> KOVO_POOL_REMOTE=1 [KOVO_POOL_JOB_KIND=<kind>]`, the pinned layout
- * dirs, and the scratch dir. `nodeName` null = an unplaced script: it fails closed at run time unless the
- * environment already carries KOVO_POOL_NODE. `layout` = the keys this run pins (the registry layout plus the
+ * dirs, the scratch dir, and no session bus for a job without containers (session-bus-env.mts). `nodeName` null =
+ * an unplaced script: it fails closed at run time unless the environment already carries KOVO_POOL_NODE. `layout` = the keys this run pins (the registry layout plus the
  * repo the script actually cd's into), each exported literally with its reader alias; unpinned keys stay with the
  * node's own env and its readers' defaults, except tmp (`${KOVO_TMPDIR:-$HOME/.cache/kovo/tmp}` + TMPDIR).
  */
@@ -195,6 +196,7 @@ export function remotePrelude({
     )
   }
   lines.push('mkdir -p "$KOVO_TMPDIR"')
+  if (jobRunsWithoutBus(jobKind)) lines.push(SESSION_BUS_SH, 'session_bus_off')
   const cassettes = `\${${PROOF_GT_CASSETTES_ENV}:-$HOME/${PROOF_GT_CASSETTES_REL}}`
   lines.push(`${PROOF_GT_CASSETTES_ENV}="${cassettes}"; export ${PROOF_GT_CASSETTES_ENV}`)
   return lines

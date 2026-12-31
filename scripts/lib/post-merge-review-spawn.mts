@@ -28,6 +28,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertNever } from './merge-infra-verdict.mts'
 import { describeSpawnFailure } from './reviewer-spawn.mts'
+import { withSessionBus } from './session-bus-env.mts'
 
 export type SystemRun = (
   cmd: string,
@@ -207,7 +208,7 @@ export function spawnScopedChild(
       ? [process.execPath, '--import', START_MARKER_MODULE, ...nodeArgs]
       : [process.execPath, ...nodeArgs]
     const argv = scope.kind === 'scoped' ? [...scope.argv, ...nodeArgv] : nodeArgv
-    const env = marker ? { ...deps.env, [START_MARKER_ENV]: marker } : deps.env
+    const env = withSessionBus(marker ? { ...deps.env, [START_MARKER_ENV]: marker } : deps.env)
     cmd = argv[0]!
     const { stdio, close } = openOutput(deps.output)
     let child: ChildProcess
