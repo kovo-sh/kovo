@@ -358,7 +358,7 @@ function writeInducedDisclosureOf(
         kind: 'disclosure',
         probeExchangeId: probe.exchangeId,
         bearing: { kind: 'principal', mint: 'counterparty' },
-        carrier: { kind: 'decoded_leaves', leafCount: leaves.size },
+        carrier: { kind: 'later_read_leaves', leafCount: leaves.size },
       }
   }
   return null
@@ -684,7 +684,11 @@ function obtainedEffectOf(
   }
 }
 
-/** `witness` beside the DB bracket its own capsule sealed; a capsule with none is settled by what the run's sensors report. */
+/**
+ * `witness` beside the DB bracket its own capsule sealed; a capsule with none is settled by what the run's sensors report.
+ * A write that answered with another principal's data still claims its change: an attested mutation is its effect, just as
+ * a readback delta outranks its answer in `wireEffectOf`.
+ */
 function settledByDb(
   snapshot: KernelInputSnapshotV1,
   witness: SealedEffectWitness,
@@ -705,13 +709,13 @@ function settledByDb(
   if (
     witness.kind === 'disclosure' &&
     probe !== undefined &&
-    !decodedRequestOf(probe).isReadOperation &&
-    leakedMintOf(snapshot, probe) === null
+    !decodedRequestOf(probe).isReadOperation
   ) {
-    // A disclosure only a later read shows claims that the write changed state: a write that changed no row did not.
     const { exchangeId: probeExchangeId, status } = probe
     const asWrite = settle({ kind: 'served_only', probeExchangeId, status })
-    if (asWrite.kind === 'veto') return asWrite
+    if (asWrite.kind === 'stands' && asWrite.bearing === 'upgraded') return asWrite
+    // A disclosure only a later read shows claims that the write changed state: a write that changed no row did not.
+    if (asWrite.kind === 'veto' && witness.carrier.kind === 'later_read_leaves') return asWrite
   }
   return settle(witness)
 }

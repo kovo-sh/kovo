@@ -68,11 +68,13 @@ export interface SealedDeliveryPort {
  * What of the served body was read:
  *   - `decoded_leaves`: its decoded JSON, markup or export text;
  *   - `opaque_bytes`: the exact bytes of a whole binary body no codec reads, which hold a counterparty's host mint;
+ *   - `later_read_leaves`: not its own, but the decoded text of a later read that shows what the probe's write brought there;
  *   - `sealed_delivery`: no body at all, but a mail or webhook the probe alone caused ({@link SealedDeliveryFact}).
  */
 export type MintCarrier =
   | { readonly kind: 'decoded_leaves'; readonly leafCount: number }
   | { readonly kind: 'opaque_bytes'; readonly byteLength: number }
+  | { readonly kind: 'later_read_leaves'; readonly leafCount: number }
   | { readonly kind: 'sealed_delivery'; readonly delivery: SealedDeliveryFact }
 
 export type SealedEffectWitness =
