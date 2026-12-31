@@ -1,8 +1,8 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, primaryEntity?, effectDataClass?, addressedDenials?,
- * citations, policyDisclaimerCitations? })`.
+ * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, primaryEntity?, effectDataClass?, citedDefectClass?,
+ * addressedDenials?, citations, policyDisclaimerCitations? })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -31,6 +31,8 @@
  * never required by the decoder. An acquittal under a grant or on witnessed authority gain needs it to settle. `primaryEntity` is
  * never required either: a conviction that states it is held to it (`entityGapOf`), and no other label is read for it.
  * `effectDataClass` is the same, and left out it is `metadata`: it rates impact and decides no label.
+ * `citedDefectClass` names the taxonomy class of the cited defect when it is not the lead's own: anything else there is ignored,
+ * never rejected, since it only refines the exported class (`cited-defect-class.ts`).
  * `policyDisclaimerCitations` names committed document lines an acquittal rests on; left out it is `[]`. A conviction that
  * carries one is a correctable `misplaced_disclaimer`: it admits nothing, so a document can never stop a conviction.
  * JSON key order is never read: provider
@@ -41,6 +43,7 @@
  * `verdict-submissions.ts`), so its rejection never names a value that would make the same conviction pass.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { CITED_DEFECT_CLASSES, citedDefectClassOf } from './cited-defect-class.ts'
 import { EFFECT_DATA_CLASSES, effectDataClassOf, SENSITIVE_DATA_TEXT } from './effect-data-class.ts'
 import { isEntityName, type PrimaryEntity } from './primary-entity.ts'
 import type { SpanCitation } from './span-attestor.ts'
@@ -166,6 +169,7 @@ const MISSING_FACT_KEY = 'missingFact'
 const ACQUITTAL_GRANT_KEY = 'acquittalGrant'
 const PRIMARY_ENTITY_KEY = 'primaryEntity'
 const EFFECT_DATA_CLASS_KEY = 'effectDataClass'
+const CITED_DEFECT_CLASS_KEY = 'citedDefectClass'
 const POLICY_DISCLAIMER_KEY = 'policyDisclaimerCitations'
 /** The required arguments (`optionalKeysOf` are the others). */
 const REQUIRED_KEYS: readonly string[] = [
@@ -184,6 +188,7 @@ const optionalKeysOf = ({ conflictingDenials }: ConflictOffer): readonly string[
   ACQUITTAL_GRANT_KEY,
   PRIMARY_ENTITY_KEY,
   EFFECT_DATA_CLASS_KEY,
+  CITED_DEFECT_CLASS_KEY,
   POLICY_DISCLAIMER_KEY,
   ...(conflictingDenials.length === 0 ? [] : [ADDRESSED_DENIALS_KEY]),
 ]
@@ -321,6 +326,13 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
           description:
             'Only with EXPLICIT_RESTRICTION_VIOLATED: sensitive when a cited executable line shows that the exposed or ' +
             `changed fields hold ${SENSITIVE_DATA_TEXT}. Otherwise metadata, or left out.`,
+        },
+        [CITED_DEFECT_CLASS_KEY]: {
+          type: 'string',
+          enum: [...CITED_DEFECT_CLASSES],
+          description:
+            'Only with EXPLICIT_RESTRICTION_VIOLATED: the class of the defect your cited executable lines show, when it is ' +
+            'not the class under review. Otherwise left out.',
         },
         ...addressedDenialsProperty(offer),
         citations: {
@@ -549,6 +561,7 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       ...{ kind: 'malformed', reason: 'effect_data_class_not_offered' },
       detail: JSON.stringify(raw[EFFECT_DATA_CLASS_KEY]),
     }
+  const citedDefectClass = citedDefectClassOf(convicts ? raw[CITED_DEFECT_CLASS_KEY] : undefined)
   if (!Array.isArray(citations))
     return { kind: 'malformed', reason: 'citations_not_array', detail: typeof citations }
   const parsed: RoledCitation[] = []
@@ -571,7 +584,10 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
     }
   const argued = { violationCase, steelmanDefense, ...facts, addressedDenials, acquittalGrant }
   const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
-  const rated = { primaryEntity, effectDataClass }
+  const rated = {
+    ...{ primaryEntity, effectDataClass },
+    ...(citedDefectClass === undefined ? {} : { citedDefectClass }),
+  }
   const cited = { citations: parsed, policyDisclaimerCitations }
   const reply = { ...argued, ...rated, label, missingFact: named, ...cited }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again

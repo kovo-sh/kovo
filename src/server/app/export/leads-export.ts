@@ -92,7 +92,7 @@ export interface JudgedLeadExportRecord extends JudgedGradeFields {
   readonly leadId: string
   /** The backing lead's stored class, as `verification_leads` holds it. */
   readonly vulnClass: string
-  /** Canonical `CWE-<number>` of `vulnClass` (`verify/judged-lead-class.ts`), never empty. */
+  /** Canonical `CWE-<number>` of the defect class verified in the cited source, else of `vulnClass`; never empty. */
   readonly cwe: string
   readonly origin: string
   readonly method: string
@@ -186,7 +186,7 @@ export function buildJudgedLeadExportRecord(
     assessmentId: assessment.id,
     leadId: assessment.leadId,
     vulnClass: assessment.standing.vulnClass,
-    cwe: cweOfJudgedClass(assessment.standing.vulnClass),
+    cwe: cweOfJudgedClass(assessment.verifiedCitedDefectClass ?? assessment.standing.vulnClass),
     ...judgedGradeFieldsOf(assessment),
     origin: assessment.origin,
     method: assessment.method,
