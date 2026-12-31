@@ -354,10 +354,10 @@ const SHARD_FILE = /^dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.t
 
 /**
  * Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). The
- * largest file takes ~13 CPU s on a free core (~18 s with 24 files, ~22 s with 18). When corpus growth or a new variant
- * takes a file past 15 s, use the next divisor of `CELL_COUNT`; each further file costs ~3 CPU s of process start.
+ * largest file takes ~18 CPU s on a free core (~22 s with 18 files, ~13 s with 36). When corpus growth or a new variant
+ * takes a file past 22 s, use the next divisor of `CELL_COUNT`; each further file costs ~3 CPU s of process start.
  */
-export const SHARD_COUNT = 36
+export const SHARD_COUNT = 24
 
 /**
  * Suites the FP corpus splits into, each non-vacuous on its own; a multiple of `SHARD_COUNT` (partition pin). The suite
