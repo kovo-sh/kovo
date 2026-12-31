@@ -37,6 +37,7 @@ import {
   type ProveQuiesceWindow,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { retestFactLogOf } from '../src/server/verify/replay/replay-prove-retest.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -194,6 +195,25 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
     asset.settle()
     assert.deepEqual(originDispatchLedgerOf(run.log).unrecorded(), [])
     assert.deepEqual(run.counters, [])
+  })
+})
+
+describe('a finding tried again while the run goes on', () => {
+  /** A retest goes through the grant of `execution.ts`, and `verify/replay/replay-prove-retest.ts` makes a fresh list of requests for it. */
+  const RETEST =
+    'a retest has a list of requests of its own (`retestFactLogOf` in src/server/verify), so it hears of no write of the running scan: ' +
+    'neither a change of a page at Firestore nor an ordinary one'
+
+  it('hears of the write that a page of the run makes meanwhile', { todo: RETEST }, () => {
+    const run = browserRun()
+    const again = retestFactLogOf({ personas: new Map() })
+    probeHop(again, 'a1', 'POST', '/api/items')
+    const hop = run.openHop()
+    hop.onQuiesceAdmitted()
+    probeHop(again, 'a2', 'GET', '/api/items/it-1')
+    hop.settle()
+    assert.equal(originDispatchLedgerOf(run.log).unrecorded().length, 1, 'the run knows of it')
+    assert.equal(originQuiesceReject(windowOf(again), 'write'), 'foreign_mutations_in_window')
   })
 })
 

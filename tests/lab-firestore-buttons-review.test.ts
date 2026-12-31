@@ -10,7 +10,19 @@ import { describe, test, type TestContext } from 'node:test'
 import { scanChangeTurns } from '../src/server/boundary/browser/lab-data-turns.ts'
 import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { AskedChange, ChangeTurn } from '../src/server/boundary/egress/lab-firestore-turns.ts'
+import {
+  whyNoTurn,
+  type AskedChange,
+  type ChangeTurn,
+} from '../src/server/boundary/egress/lab-firestore-turns.ts'
+import { personaSessionKeeperKey } from '../src/server/boundary/auth/broker-session-keys.ts'
+import { routeCircuitKey, routeScopeForHop } from '../src/server/boundary/transport/broker-types.ts'
+import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
+import type { PersonaAuthLifecycle } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
+import type { PersonaDeathAttribution } from '../src/server/boundary/transport/persona-death-attribution.ts'
+import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isBrokerDenied } from '../src/server/boundary/transport/broker-denial.ts'
 import {
   type BrokerHttpRequest,
@@ -181,6 +193,19 @@ describe('each change is made while its turn lasts', () => {
       assert.deepEqual(turns[1], { documents: 'kc_signed/anew', made: ['kc_signed/anew'] })
     })
 
+  test('when the page is between two of its requests for news, and it still gets that news', async t => {
+    const { page, turns, openWrite } = await startPage(t)
+    const id = await openWrite()
+    const said = { streamToken: 'MA==', writes: [says('kc_signed/between')] }
+    assert.equal((await page.send(saying(id, 1, [said]))).status, 200)
+    // Kovo asks for the answer itself, and so the turn is over before the page asks.
+    assert.ok((await until(() => turns[0]?.made !== null, 1_000)) !== null)
+    assert.deepEqual(turns[0]?.made, ['kc_signed/between'])
+    const { status, text } = await page.send(inWrite(waits(id, 0)))
+    assert.equal(status, 200)
+    assert.match(text, /writeResults/)
+  })
+
   test('when a transaction is tried again, each try has a turn', async t => {
     const { page, turns, token, lab } = await startPage(t)
     const commit = { writes: [{ ...says('kc_signed/tried'), currentDocument: { exists: false } }] }
@@ -235,7 +260,11 @@ const RUN = 'run-buttons-review'
 const IDS = { admin: 'u-admin-1', bob: 'u-bob-2', eve: 'u-eve-3' }
 
 /** A run whose accounts have read who they are, as the broker learns it, and a visit of each at the data address. */
-async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
+async function startBroker(
+  t: TestContext,
+  forkability: ForkabilityResolver,
+  more: BrokerOptions = {},
+) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const seen: string[] = []
@@ -243,9 +272,12 @@ async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
     req.resume()
     if (req.method !== 'GET') seen.push(`${req.method} ${req.url}`)
     const who = String(req.headers.authorization).slice('Bearer tok-'.length) as keyof typeof IDS
-    res.writeHead(200, { 'content-type': 'application/json' })
+    res.writeHead(req.url?.includes('/kc_broken/') ? 503 : 200, {
+      'content-type': 'application/json',
+    })
     res.end(JSON.stringify({ id: IDS[who], name: who }))
   })
+  const rate = { rps: 1_000 }
   const personas = new Map(
     Object.keys(IDS).map(handle => [
       handle,
@@ -257,7 +289,7 @@ async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
     ]),
   )
   const grant: Grant = {
-    ...{ tier: 3, allowLocalLab: true, maxRpsPerOrigin: 1_000, personas },
+    ...{ tier: 3, allowLocalLab: true, getMaxRpsPerOrigin: () => rate.rps, personas },
     canRead: asked => asked === origin,
     isStateChangeApproved: () => ({ kind: 'approved' }),
     audit: () => undefined,
@@ -266,7 +298,7 @@ async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
       calledAs: { kind: 'other', origin: HOST, dataPath: `/v1/${DATABASE}/documents` },
     },
   }
-  const broker = new RequestBroker({})
+  const broker = new RequestBroker(more)
   t.after(() => broker.closeTransport())
   broker.bindRunEgressSeal(RUN, {
     ...{ authority: 'run_session', approvedOrigins: [origin], forkability },
@@ -288,20 +320,24 @@ async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
       AbortSignal.timeout(5_000),
     )
   for (const persona of Object.keys(IDS)) await http('GET', '/api/me', persona)
-  /** Why the page of `persona` may not change `documents`; or `begun`. */
-  const begins = async (
+  /** The turn of a change by the page of `persona`. */
+  const turnOf = (
     persona: string,
     documents: readonly (readonly string[])[],
     signal = AbortSignal.timeout(5_000),
-  ): Promise<string> => {
-    const turn: ChangeTurn = await scanChangeTurns({
+    cut: () => void = () => undefined,
+  ): Promise<ChangeTurn> =>
+    scanChangeTurns({
       ...{ broker, grant, persona, runId: RUN, assignmentId: undefined, secrets: [] },
       ...{
         requestGuard: UNGUARDED_REQUESTS,
         quiesceOf: HOP_LEASE_ONLY,
         onLeaving: () => undefined,
       },
-    }).begin({ writes: [], documents, told: '' }, signal, () => undefined)
+    }).begin({ writes: [], documents, told: '' }, signal, cut)
+  /** Why it may not make it; or `begun`. */
+  const begins = async (...change: Parameters<typeof turnOf>): Promise<string> => {
+    const turn = await turnOf(...change)
     if (turn.kind === 'refused') return turn.why
     turn.over()
     return turn.kind
@@ -310,10 +346,27 @@ async function startBroker(t: TestContext, forkability: ForkabilityResolver) {
   const ordinary = (persona: string, path: string) =>
     http('PATCH', `/v1/${DATABASE}/documents/${path}`, persona).then(
       () => 'sent',
-      error => (isBrokerDenied(error) ? error.reasonCode : String(error)),
+      error => (isBrokerDenied(error) ? String(error.reasonCode) : String(error)),
     )
-  return { broker, seen, begins, ordinary, origin }
+  return { broker, seen, turnOf, begins, ordinary, origin, rate }
 }
+type BrokerOptions = NonNullable<ConstructorParameters<typeof RequestBroker>[0]>
+const NOTE = ['kc_notes', '1']
+const OTHER = ['kc_other', '1']
+/** What the broker keeps of the accounts of its runs, which only its own layers may touch. */
+const custodyOf = (broker: RequestBroker) =>
+  (
+    broker as unknown as {
+      readonly authCustody: {
+        readonly attribution: PersonaDeathAttribution
+        readonly lifecycle: PersonaAuthLifecycle
+      }
+    }
+  ).authCustody
+const UNTOLD = {
+  event: () => undefined,
+  now: () => Date.now(),
+} as unknown as CustodyHost
 
 describe("what the scan's guards refuse", () => {
   test('one document in a batch is enough, wherever it stands and however its name is written', async t => {
@@ -419,5 +472,111 @@ describe("what the scan's guards refuse", () => {
     await pause(50)
     broker.disposeRun(RUN)
     assert.notEqual(await waiting, 'no_turn')
+  })
+
+  test('a place that the scan leaves out, for one document of many as for an ordinary write', async t => {
+    const closed = { explicitDenylist: { pathPrefixes: [`/v1/${DATABASE}/documents/kc_notes`] } }
+    const { begins, ordinary, seen } = await startBroker(t, forkableAtS0, {
+      admissionEngine: new RequestAdmissionEngine(closed),
+    })
+    assert.notEqual(await ordinary('eve', NOTE.join('/')), 'sent')
+    assert.deepEqual(seen, [])
+    assert.equal(await begins('eve', [OTHER, NOTE]), 'not_allowed')
+    assert.equal(await ordinary('eve', OTHER.join('/')), 'sent')
+    assert.equal(await begins('eve', [OTHER, ['kc_notes2', '1']]), 'begun')
+  })
+
+  test('a change like the one that ended a session of the scan before', async t => {
+    const { broker, begins, ordinary, origin } = await startBroker(t, forkableAtS0)
+    const { pathname } = new URL(`${origin}/v1/${DATABASE}/documents/${NOTE.join('/')}`)
+    const route = routeScopeForHop('PATCH', pathname, { 'content-type': 'application/json' })
+    const template = routeCircuitKey(requireCanonicalOrigin(origin), route)
+    custodyOf(broker).attribution.quarantineSharedRoute(
+      RUN,
+      'bob',
+      {
+        ...{ personaKey: 'bob', handle: 'bob', method: 'PATCH', template, at: Date.now() },
+        ...{ effect: 'cleared', pathAndQuery: pathname },
+      },
+      UNTOLD,
+    )
+    assert.equal(await ordinary('eve', NOTE.join('/')), 'shared_route_quarantined')
+    assert.equal(await begins('eve', [OTHER, NOTE]), 'ended_session')
+    assert.equal(await ordinary('eve', OTHER.join('/')), 'sent')
+    assert.equal(await begins('eve', [OTHER]), 'begun')
+  })
+
+  test('an account that cannot sign in any more, but for the one try that every write of it has', async t => {
+    const { broker, begins, ordinary } = await startBroker(t, forkableAtS0)
+    const { lifecycle } = custodyOf(broker)
+    const personaKey = personaSessionKeeperKey(RUN, 'eve', null)
+    const why = { source: 'shared_session', reason: 'relogin_failed' } as const
+    lifecycle.degrade({ runKey: RUN, personaKey, handle: 'eve' }, why, null, {}, UNTOLD)
+    assert.equal(await ordinary('eve', NOTE.join('/')), 'persona_degraded')
+    assert.equal(await begins('eve', [NOTE]), 'signed_out')
+    assert.equal(await begins('bob', [NOTE]), 'begun')
+    // One change of many documents is one try, and not one for each of them.
+    lifecycle.fence(personaKey, { kind: 'rearm_fence', at: Date.now() - 60_000 })
+    assert.equal(await begins('eve', [NOTE, OTHER, NOTE]), 'begun')
+    assert.equal(await begins('eve', [NOTE]), 'signed_out')
+  })
+
+  test('everything, once somebody has stopped Kovo', async t => {
+    const killSwitch = new GlobalKillSwitch()
+    const { begins } = await startBroker(t, forkableAtS0, { killSwitch })
+    assert.equal(await begins('eve', [NOTE]), 'begun')
+    killSwitch.trip({ reason: 'operator stop' })
+    assert.equal(await begins('eve', [NOTE]), 'stopped')
+  })
+
+  test('what goes beyond the rate of the scan waits, and a change without an answer keeps nobody out', async t => {
+    const { begins, turnOf, ordinary, rate } = await startBroker(t, forkableAtS0)
+    /** How long fifteen of them take, when the scan sends at most `rps` in a second. */
+    const all = async (rps: number, one: () => Promise<string>, is: string): Promise<number> => {
+      rate.rps = rps
+      const from = performance.now()
+      for (let i = 0; i < 15; i++) assert.equal(await one(), is)
+      return performance.now() - from
+    }
+    const [begin, send] = [
+      () => begins('eve', [NOTE]),
+      () => ordinary('eve', NOTE.join('/')),
+    ] as const
+    assert.ok((await all(1_000, begin, 'begun')) < 400)
+    // Ten are free at first; each one more waits for a tenth of a second.
+    const [changes, writes] = [await all(10, begin, 'begun'), await all(10, send, 'sent')]
+    t.diagnostic(
+      `fifteen changes ${Math.round(changes)} ms, as many writes after them ${Math.round(writes)} ms`,
+    )
+    assert.ok(changes > 400 && writes > 1_000)
+    rate.rps = 1_000
+    const open = await Promise.all(Array.from({ length: 200 }, () => turnOf('eve', [NOTE])))
+    assert.ok(open.every(({ kind }) => kind === 'begun'))
+    assert.equal(await send(), 'sent')
+  })
+
+  test('whoever is told why is told of the errors when the scan sends nothing more to the address', async t => {
+    const { begins, ordinary } = await startBroker(t, forkableAtS0, { circuit5xxThreshold: 2 })
+    assert.equal(await begins('eve', [NOTE]), 'begun')
+    for (let i = 0; i < 12; i++) await ordinary('eve', `kc_broken/${i}`)
+    assert.match(await ordinary('eve', NOTE.join('/')), /BrokerCircuitOpen/)
+    assert.equal(await begins('eve', [NOTE]), 'no_room')
+    assert.match(whyNoTurn('no_room'), /too many errors/)
+  })
+
+  test('the end of the run ends a change that never gets an answer, and only of that run', async t => {
+    const { broker, turnOf } = await startBroker(t, forkableAtS0)
+    const cut: string[] = []
+    const begun = async (name: string) => {
+      const turn = await turnOf('eve', [NOTE], undefined, () => void cut.push(name))
+      return turn.kind === 'begun' ? turn.over : assert.fail(turn.why)
+    }
+    const overBefore = await begun('has its answer')
+    await begun('has none')
+    overBefore()
+    broker.disposeRun('another-run')
+    assert.deepEqual(cut, [])
+    broker.disposeRun(RUN)
+    assert.deepEqual(cut, ['has none'])
   })
 })
