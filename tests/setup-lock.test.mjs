@@ -19,8 +19,8 @@ import {
   activeSetupRun,
   lockHolder,
   lockRecord,
-  setupRunsText,
 } from '../packages/cli/src/setup-lock.mjs'
+import { setupRunsText } from '../packages/cli/src/setup-job-report.mjs'
 
 const MINUTE = 60_000
 /** When the lock was taken: a whole second, as `ps` prints it. */

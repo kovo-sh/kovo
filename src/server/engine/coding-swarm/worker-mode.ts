@@ -13,11 +13,7 @@ export const AREA_WORKER_LINE =
   'change, and register every route you read with `kovo-board route`. ' +
   'Register all mutating sibling handlers of a path you read in source too, in one call: ' +
   '`kovo-board route GET,POST,DELETE /path --at <file:line>`. ' +
-  'When a handler reads request fields, register that method on its own row and name them: ' +
-  '`kovo-board route POST /path --at <file:line> --params body:<name>,<parent.name>,query:<name> ' +
-  '--params-at <file:line>`. A plane (query or body) holds until the next one; --params-at, only when another file ' +
-  '(a schema or DTO) spells the names, may repeat. `kovo-board open` then shows the names no request has sent as ' +
-  '`unsentParams=`. Post each concrete suspected flaw the ' +
+  'Post each concrete suspected flaw the ' +
   "moment you see it, one lead per flaw: `kovo-board lead <area> --at <file:line> --route 'METHOD /path' " +
   '--oracle <id> <text>`. `kovo-run --help` lists the valid --oracle ids. ' +
   '--route names the request that carries the input or causes the change; for a stored defect, name the write. ' +
@@ -52,9 +48,9 @@ export const AREA_WORKER_LINE =
   'policy review. ' +
   'With the lead settled, read on until your area is covered. ' +
   'Area covered and budget left: stay in this session and pull the next row yourself. `kovo-board open` lists the ' +
-  'operations, declared root fields with no known path (GQL rows; graphqlSeenAt: the paths to try the field on) ' +
-  "and source directories nobody else holds; `kovo-board claim 'METHOD /path'`, " +
-  "`kovo-board claim '<opType> <field>'` or " +
-  '`kovo-board claim <dir>/` takes one (a refusal names its holder: take another). ' +
+  'operations and declared root fields with no known path (GQL rows; graphqlSeenAt: the paths to try the field on) ' +
+  "nobody else holds; `kovo-board claim 'METHOD /path'` or " +
+  "`kovo-board claim '<opType> <field>'` " +
+  'takes one (a refusal names its holder: take another). ' +
   'Close with what you read, what is still unread, and each lead: confirmed, ruled out by an observed differential, or ' +
   'open and what blocked it (with the guard file:line you read).'

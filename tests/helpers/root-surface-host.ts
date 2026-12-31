@@ -8,19 +8,7 @@ import type {
 import { toCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 
 export const EMPTY_TALLY: RouteLedgerTally = {
-  unproved: {
-    sourceRoutes: 0,
-    deleteBesideCollection403: 0,
-    rows: {
-      sourceRoutes: [],
-      crossPersona2xx: [],
-      singlePersona2xx: [],
-      redirectOnly: [],
-      deleteBesideCollection403: [],
-      partlyJudged: [],
-      open: [],
-    },
-  },
+  open: [],
   discovered: 0,
   wireSent: 0,
   unsent: 0,
@@ -31,7 +19,6 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   siblings: { unsentMutating: [], getOnlyPaths: [], unsentAllowed: [], unsentForms: [] },
   declaredSpecOps: 0,
   unanchoredSiblingFiles: 0,
-  codeGraph: null,
   unplacedGraphql: [],
   tracedSinks: [],
   openWork: {
@@ -45,26 +32,12 @@ export const EMPTY_TALLY: RouteLedgerTally = {
     untriedInputExecutionWritesCount: 0,
     untriedHeaderContractWritesCount: 0,
     unplacedGraphqlCount: 0,
-    unreadSiblingsTotal: 0,
-    unreadSiblingDirCount: 0,
-    unreadDirsCount: 0,
-    partlyReadDirsCount: 0,
-    unreadHandlersCount: 0,
   },
-  unreadSiblingDirs: [],
-  partlyReadDirs: [],
-  unreadHandlers: [],
 }
 
 export const EMPTY_COVERAGE: RouteCoverageFacts = {
   operations: [],
   mounts: [],
-  unproved_source_routes: [],
-  unproved_cross_persona_2xx: [],
-  unproved_single_persona_2xx: [],
-  unproved_redirect_only: [],
-  unproved_delete_beside_collection_403: [],
-  partly_judged: [],
   open_operations: [],
   unsent_mutating_ops: [],
   get_only_paths: [],
@@ -72,10 +45,6 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   declared_spec_ops: 0,
   unplaced_graphql_operations: [],
   unanchored_sibling_files: [],
-  unvisited_graph_dirs: null,
-  unvisited_graph_files: null,
-  source_dirs: null,
-  unread_handlers: null,
   anchoredDirs: [],
   unvisitedDirs: [],
 }

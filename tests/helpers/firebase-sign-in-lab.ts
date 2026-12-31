@@ -105,6 +105,11 @@ export async function startFirebaseLab(t: TestContext) {
 }
 export type FirebaseLab = Awaited<ReturnType<typeof startFirebaseLab>>
 
+interface AppAnswer {
+  readonly status?: number
+  readonly headers?: Record<string, string>
+  readonly body?: string
+}
 /** What the app of a test answers, by `METHOD /path`; every other path gets an empty page. */
 export type AppRoutes = Readonly<
   Record<
@@ -113,11 +118,7 @@ export type AppRoutes = Readonly<
       readonly url: URL
       readonly headers: IncomingHttpHeaders
       readonly body: string
-    }) => {
-      readonly status?: number
-      readonly headers?: Record<string, string>
-      readonly body?: string
-    }
+    }) => AppAnswer | Promise<AppAnswer>
   >
 >
 
@@ -131,7 +132,11 @@ export async function startApp(t: TestContext, routes: AppRoutes) {
     const url = new URL(String(req.url), 'http://app')
     if (req.method !== 'GET') writes.push(`${req.method} ${req.url} ${body}`)
     if (url.pathname === '/seen') seen.push(decodeURIComponent(url.search.slice(1)))
-    const answer = routes[`${req.method} ${url.pathname}`]?.({ url, headers: req.headers, body })
+    const answer = await routes[`${req.method} ${url.pathname}`]?.({
+      url,
+      headers: req.headers,
+      body,
+    })
     const { status = 200, headers = {}, body: text = '<!doctype html><p>ok</p>' } = answer ?? {}
     res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers }).end(text)
   })

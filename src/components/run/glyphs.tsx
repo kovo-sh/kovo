@@ -205,7 +205,7 @@ export function CovGlyph({ status }: { status: CoverageStatus | string }) {
   }
 }
 
-/** Coverage swatch: tinted tile + status shape (surface map, legends). */
+/** Coverage swatch: tinted tile + status shape (coverage notes). */
 export function CovSwatch({ status, size, className }: { status: CoverageStatus | string; size?: [number, number]; className?: string }) {
   return <span
     className={cn(
@@ -218,25 +218,6 @@ export function CovSwatch({ status, size, className }: { status: CoverageStatus 
   >
     <CovGlyph status={status} />
   </span>
-}
-
-/** Surface map severity pin: shape = severity, solid = confirmed, outline = unverified, slash = dismissed. */
-export function PinGlyph({ sev, status, size = 10 }: { sev: string; status: string; size?: number }) {
-  const col = SEV_COL[sev] || 'var(--fg-4)'
-  const solid = status === 'confirmed'
-  const dis = status === 'dismissed'
-  const s = size, h = s / 2
-  let shape: ReactNode
-  if (sev === 'critical') shape = <path d={`M${h} .7 ${s - .7} ${h} ${h} ${s - .7} .7 ${h}Z`} />
-  else if (sev === 'high') shape = <path d={`M${h} .8 ${s - .6} ${s - .9} .6 ${s - .9}Z`} />
-  else if (sev === 'medium') shape = <rect x="1" y="1" width={s - 2} height={s - 2} rx="1" />
-  else if (sev === 'low') shape = <circle cx={h} cy={h} r={h - 1} />
-  else shape = <circle cx={h} cy={h} r={h - 2.2} />
-  const c2 = sev === 'informational' ? 'var(--fg-3)' : sev === 'low' ? 'var(--fg-2)' : col
-  return <svg className="block flex-none" viewBox={`0 0 ${s} ${s}`} width={s} height={s} style={{ overflow: 'visible' }} aria-hidden="true">
-    <g fill={dis ? 'none' : solid ? c2 : 'none'} stroke={dis ? 'var(--fg-4)' : c2} strokeWidth={solid && !dis ? 0 : 1.3}>{shape}</g>
-    {dis && <path d={`M0 ${s} ${s} 0`} stroke="var(--fg-4)" strokeWidth="1.2" />}
-  </svg>
 }
 
 /** Threat-model risk as 4 rising bars. */

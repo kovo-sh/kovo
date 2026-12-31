@@ -55,7 +55,7 @@ test('setup polling a lab reboot after `kovo lab down` copies the repo into the 
     assert.deepEqual(out.data.next, {
       kind: 'running',
       step: 'lab_boot',
-      command: 'kovo setup --json',
+      command: 'kovo wait --json',
     })
     assert.deepEqual(out.data.job.progress, progress)
   }

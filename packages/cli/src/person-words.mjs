@@ -25,6 +25,12 @@ export const PERSON_WORDS = Object.freeze([
   ['Tell the agent when it is done. Fallback: ', 'Then run `kovo setup` again. Fallback: '],
   [', restart the agent from a new shell, and run setup again.', ', open a new terminal, and run setup again.'],
 
+  // What `kovo wait` waits for
+  ["the user's OpenRouter key", 'your OpenRouter key'],
+  ['the admin script that the user runs', 'the admin script that you run'],
+  ['key that the user types in their own terminal', 'key that you type in a terminal'],
+  ['waits for the user.', 'waits for you.'],
+
   // The computer and its Docker
   ['ask the user to restart the computer', 'restart the computer'],
   ["ask the user to check this machine's network", "check this machine's network"],

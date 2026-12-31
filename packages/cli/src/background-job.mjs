@@ -354,6 +354,13 @@ function jobNames(home) {
 /** The jobs at work now. @param {string} home @param {number} now @returns {string[]} */
 export const runningJobs = (home, now) => jobNames(home).filter(name => viewJob(home, name).kind === 'running')
 
+/** The jobs that have ended without anybody having read how. @param {string} home @param {number} now @returns {string[]} */
+export const unreadJobs = (home, now) =>
+  jobNames(home).filter(name => {
+    const view = viewJob(home, name)
+    return (view.kind === 'finished' || view.kind === 'crashed') && view.record.read !== true
+  })
+
 /** How often {@link endJob} re-checks that the job process is gone. */
 const END_POLL_MS = 200
 

@@ -25,6 +25,8 @@ const keySchema = z
       .array(
         z.object({
           ...{ caseId: text, title: text, description: z.string(), severity: text },
+          /** The flaw's ID in the run's report, where that is another one than `caseId`. */
+          scoreId: text.nullish(),
           ...{ vulnClass: text, expectedCheck: z.string().nullable(), ...endpoint },
           matchEndpoints: z.array(z.object(endpoint)).default([]),
           solutionRef: z.string().nullish(),

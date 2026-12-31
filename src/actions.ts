@@ -6,7 +6,6 @@
  */
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
-import { importAccessPolicy } from './access-policy.ts'
 import {
   createPersona,
   deletePersona,
@@ -190,9 +189,6 @@ export const bulkRemoveProjectAssetsAction = createServerFn({ method: 'POST' })
 
 export const importProjectDns = createServerFn({ method: 'POST' }).validator(importDnsInventory)
   .handler(({ data }) => projectsRpc.importProjectDns(actionContext(), data))
-
-export const importProjectAccessPolicy = createServerFn({ method: 'POST' }).validator(importAccessPolicy)
-  .handler(({ data }) => projectsRpc.importProjectAccessPolicy(actionContext(), data))
 
 export const importSpec = createServerFn({ method: 'POST' }).validator(importProjectSpec)
   .handler(({ data }) => projectsRpc.importSpec(actionContext(), data))

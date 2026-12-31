@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { accessOpenOps } from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 
@@ -61,9 +62,9 @@ function openRows(sent: readonly Sent[], judged = true) {
   }
   const c = adapter.coverage()
   return {
-    source: c.unproved_source_routes.map(r => r.op),
+    // Only the source route and its mounted twin are ever a `DELETE` here.
+    source: accessOpenOps(c.open_operations).filter(op => op.startsWith('DELETE ')),
     unsent: c.unsent_mutating_ops.map(r => [r.op, r.sibling2xxPersonas]),
-    deletes: c.unproved_delete_beside_collection_403.map(r => r.op),
   }
 }
 
@@ -74,11 +75,10 @@ const MOUNTED: readonly Sent[] = [
 const ROOT = 'DELETE /items/:id'
 
 describe('a source write whose path the app serves both at its root and under a mount', () => {
-  it('stays in all three lists after its mounted twin was sent and judged', () => {
+  it('stays in both lists after its mounted twin was sent and judged', () => {
     assert.deepEqual(openRows([...MOUNTED, ['GET', '/items/7', 200], ['GET', '/items', 403]]), {
       source: [ROOT],
       unsent: [[ROOT, ['mia']]],
-      deletes: [ROOT],
     })
   })
 
@@ -96,17 +96,17 @@ describe('a source write whose path the app serves both at its root and under a 
 
   it('stays when only its collection shows the root is live: the 404 may be a missing record', () => {
     const rows = openRows([...MOUNTED, ['GET', '/items/7', 404], ['GET', '/items', 403]])
-    assert.deepEqual(rows, { source: [ROOT], unsent: [[ROOT, []]], deletes: [ROOT] })
+    assert.deepEqual(rows, { source: [ROOT], unsent: [[ROOT, []]] })
   })
 
   it('stays while nobody asked the app at the path as spelled', () => {
-    assert.deepEqual(openRows(MOUNTED), { source: [ROOT], unsent: [[ROOT, []]], deletes: [] })
+    assert.deepEqual(openRows(MOUNTED), { source: [ROOT], unsent: [[ROOT, []]] })
   })
 })
 
 describe('a source write whose path the app serves under the mount only', () => {
   it('closes with the mounted operation, on a 404 or a redirect to that mount', () => {
-    const closed = { source: [], unsent: [], deletes: [] }
+    const closed = { source: [], unsent: [] }
     assert.deepEqual(
       openRows([...MOUNTED, ['GET', '/items/7', 404], ['GET', '/items', 404]]),
       closed,

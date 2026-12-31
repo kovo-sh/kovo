@@ -523,7 +523,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       await page.waitForFunction(
         () => {
           const el = document.querySelector('[data-testid="workflow-active-section"]')
-          return Boolean(el && el.textContent && el.textContent.includes('2/5 Crawl'))
+          return Boolean(el && el.textContent && el.textContent.includes('2/3 Hosts'))
         },
         undefined,
         { timeout: 10_000 * CI_TIMEOUT_MULT },
@@ -531,7 +531,7 @@ describe('Workflow UX upgrades & terminal assignment settlement', () => {
       const activeText = await activeSection.innerText()
       assert.match(activeText, /Active now \(3\)/)
       assert.match(activeText, /Round-0 Threat Model & Surface Ranking/)
-      assert.match(activeText, /2\/5 Crawl/)
+      assert.match(activeText, /2\/3 Hosts/)
       assert.match(activeText, /Cross-tenant invoice IDOR differential check/)
       assert.match(activeText, /Running/)
       assert.match(activeText, /Replay confirmation · Admin role escalation/)

@@ -75,27 +75,26 @@ export const runStatusLabel = (s: string) => runLifecycleLabel(s)
 export const CATS: [string, string, string, string][] = (Object.entries(OWASP_CATEGORY_META) as [string, OwaspCategoryMeta][])
   .map(([id, meta]): [string, string, string, string] => [id, meta.label, meta.letter, meta.short])
   .sort((a, b) => a[2].localeCompare(b[2]))
-export const CAT_IDX: Record<string, number> = Object.fromEntries(CATS.map((c, i) => [c[0], i]))
 /** Finding category (free text, class, or baseline label) → coverage category: the server's own projection. */
 export const covCat = categoryToOwaspCoverageCategory
 const CATL: Record<string, string> = Object.fromEntries(CATS.map(c => [c[0], c[1]]))
 export const prettyCat = (c: string | null | undefined) => (c && CATL[c]) || c || '—'
 
 export type CoverageStatus = 'reported' | 'needs_follow_up' | 'no_issue_found' | 'ruled_out' | 'not_applicable' | 'untested'
-export const COV_ST: [CoverageStatus, string][] = [
+const COV_ST: [CoverageStatus, string][] = [
   ['reported', 'Reported'], ['needs_follow_up', 'Needs follow-up'], ['no_issue_found', 'No issue found'],
   ['ruled_out', 'Ruled out'], ['not_applicable', 'Not applicable'], ['untested', 'Not yet charted'],
 ]
 export const COV_L: Record<string, string> = Object.fromEntries(COV_ST)
 
-export const RISK = ['critical', 'high', 'medium', 'low', 'unranked'] as const
+const RISK = ['critical', 'high', 'medium', 'low', 'unranked'] as const
 export type RiskTier = typeof RISK[number]
 export const RISKL: Record<RiskTier, string> = { critical: 'Critical surface', high: 'High-risk surface', medium: 'Medium-risk surface', low: 'Low-risk surface', unranked: 'Unranked' }
 
 /** Display names for run and worker phases. */
 export const PHASE_LABEL: Record<string, string> = {
-  consent: 'Consent', review: 'Scope review', discovery: 'Discovery', threat_model: 'Threat model',
-  investigation: 'Investigation', verification: 'Verification', retest: 'Fix verification', complete: 'Complete', report: 'Report',
+  consent: 'Consent', review: 'Scope review', discovery: 'Discovery', threat_model: 'Mapping',
+  investigation: 'Testing', verification: 'Review', retest: 'Fix verification', complete: 'Complete', report: 'Report',
 }
 /** Worker phase order (columns in the workflow graph). */
 export const PHASE_ORDER: Record<string, number> = { discovery: 0, threat_model: 1, investigation: 2, verification: 3, retest: 4 }

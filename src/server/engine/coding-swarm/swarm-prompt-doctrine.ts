@@ -216,7 +216,7 @@ export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
   'and live surface (routes, auth boundaries and non-AuthZ sinks). Do not stop after your first finding. Finishing with ' +
   'idle worker slots while open_work and runway remain leaves that surface untested (the [worker events] name it: ' +
-  'untriedServedWrites, unsentMutatingOps, unreadSiblingDirs). ' +
+  'untriedServedWrites, unsentMutatingOps). ' +
   'The host enforces the hard wall deadline.'
 
 /** Both static heads: who proves a lead, and that telling two leads apart is the model's judgment, never the host's. */
@@ -230,8 +230,8 @@ const LEAD_OWNER_LINE =
 const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, ' +
   'hand them out in parallel with spawn_worker, one area each, before you deep-dive an area alone with bash or run a ' +
-  'kovo.probe script yourself; then investigate beside your workers. kovo-board open names what is left: its DIR rows ' +
-  '(source directories, file counts), OP rows (operations with proofs left) and GQL rows ' +
+  'kovo.probe script yourself; then investigate beside your workers. kovo-board open names what is left: its ' +
+  'OP rows (operations with proofs left) and GQL rows ' +
   '(GraphQL fields with no known path). Hand out areas, not ' +
   'single leads or rows: a worker proves what it finds, then pulls its next row itself with kovo-board claim. ' +
   'Each spawn_worker call covers one cohesive module or directory, not a bundle of several. ' +
@@ -291,8 +291,8 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
   root:
     'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
     'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
-    '(one disjoint area each: one cohesive module or directory, or one controller family, from the DIR and OP rows of ' +
-    'kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
+    '(one disjoint area each: one cohesive module or directory, or one controller family, from the source tree and the OP ' +
+    'rows of kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
     'Each worker proves its own leads and pulls its next row itself.',
   child_verify:
     'Act on your brief now: read your area depth first, post each lead, then prove it live yourself.',

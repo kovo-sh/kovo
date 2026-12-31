@@ -14,7 +14,7 @@ import { Button, buttonVariants } from '../ui/button.tsx'
 import { Card, CardBody, CardFooter, CardHeader } from '../ui/card.tsx'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
 import { EmptyState } from '../ui/empty-state.tsx'
-import { Input, NativeSelect, Textarea } from '../ui/input.tsx'
+import { Input, Textarea } from '../ui/input.tsx'
 import { LinkedReposCard, UnlinkRepoDialog } from './LinkedReposSection.tsx'
 import { RepoDiscoverySheet } from './RepoDiscoverySheet.tsx'
 import { SpecEditDialog, useSpecEditor } from './SpecEditDialog.tsx'
@@ -207,7 +207,7 @@ export function ProjectSourcesTab({ data }: Props) {
             className="mt-0.5 text-[12px] text-fg-subtle"
             title="Credentials are stored privately on this machine and never shown again"
           >
-            Optional read-only GitHub sync for source code, API schemas, and dependency checks. GitHub credentials are managed centrally in Settings.
+            Optional read-only GitHub sync for source code and API schemas. GitHub credentials are managed centrally in Settings.
           </p>
         </div>
         {liveGithubStatus.configured && (
@@ -471,7 +471,7 @@ export function ProjectSourcesTab({ data }: Props) {
           <EmptyState
             icon={<SourcesEmptyIllustration />}
             title="No repositories or specs synced yet"
-            description="Connect GitHub to pull read-only code and dependency context, or upload an OpenAPI or GraphQL schema manually."
+            description="Connect GitHub to pull read-only source code, or upload an OpenAPI document manually."
             className="max-w-[440px] py-9 [&_[data-slot=empty-state-icon]]:size-auto [&_[data-slot=empty-state-icon]>svg]:h-[88px] [&_[data-slot=empty-state-icon]>svg]:w-[180px]"
             action={
               emptyOwnsPrimary ? (
@@ -485,12 +485,12 @@ export function ProjectSourcesTab({ data }: Props) {
                     Discover repositories
                   </Button>
                   <Button type="button" variant="ghost" onClick={openManualUpload}>
-                    Upload schema manually
+                    Upload OpenAPI document
                   </Button>
                 </>
               ) : (
                 <Button type="button" variant="outline" onClick={openManualUpload}>
-                  Upload schema manually
+                  Upload OpenAPI document
                 </Button>
               )
             }
@@ -498,7 +498,7 @@ export function ProjectSourcesTab({ data }: Props) {
         </div>
       ) : (
         <p className="m-0 rounded-card border border-line bg-sunk px-4 py-3 text-[12.5px] text-fg-subtle">
-          No snapshots or specs recorded yet. Re-sync a linked repository or upload a schema manually below.
+          No snapshots or specs recorded yet. Re-sync a linked repository or upload an OpenAPI document below.
         </p>
       )}
 
@@ -513,7 +513,7 @@ export function ProjectSourcesTab({ data }: Props) {
           </DisclosureTrigger>
           <DisclosureContent className="grid gap-2.5 pt-2.5">
             <p className="m-0 text-[12px] text-fg-subtle">
-              Kovo automatically discovers runtime schemas and extracts OpenAPI, GraphQL, and lockfile specs from synced repositories. Use manual upload only when you need to supply an extra schema or lockfile directly.
+              Kovo reads OpenAPI and GraphQL files from linked repositories. Upload an OpenAPI document here only when it is not in a linked repository.
             </p>
             <Card className="overflow-hidden border-line">
               <form
@@ -521,14 +521,11 @@ export function ProjectSourcesTab({ data }: Props) {
                   event.preventDefault()
                   const form = new FormData(event.currentTarget)
                   const originVal = String(form.get('origin') ?? '').trim()
-                  const kindRaw = String(form.get('kind') ?? 'openapi')
-                  const kind = (['openapi', 'graphql', 'routes', 'notes'] as const).includes(kindRaw as 'openapi')
-                    ? kindRaw as 'openapi' | 'graphql' | 'routes' | 'notes' : 'notes'
                   void specAction.submit(() => importSpec({ data: {
                     requestId: crypto.randomUUID(),
                     projectId: project.id,
                     name: specName.trim() || String(form.get('name') ?? '').trim(),
-                    kind,
+                    kind: 'openapi',
                     ...(originVal ? { origin: originVal } : {}),
                     content: specContent,
                   } }), saved => {
@@ -539,32 +536,21 @@ export function ProjectSourcesTab({ data }: Props) {
                 }}
               >
                 <CardHeader className="items-center py-2.5">
-                  <span className="text-[13px] font-semibold text-fg">Upload OpenAPI, GraphQL, or lockfile</span>
+                  <span className="text-[13px] font-semibold text-fg">Upload OpenAPI document</span>
                 </CardHeader>
                 <CardBody className="grid gap-3 py-3.5">
-                  <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-2">
-                    <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                      Name
-                      <Input
-                        className="w-full"
-                        name="name"
-                        required
-                        maxLength={160}
-                        value={specName}
-                        onChange={e => setSpecName(e.target.value)}
-                        placeholder="openapi.yaml or package-lock.json"
-                      />
-                    </label>
-                    <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
-                      Kind
-                      <NativeSelect className="w-full" name="kind" defaultValue="openapi">
-                        <option value="openapi">OpenAPI / Swagger</option>
-                        <option value="graphql">GraphQL schema</option>
-                        <option value="routes">Route map / Server handlers</option>
-                        <option value="notes">Lockfile / Dependencies / Notes</option>
-                      </NativeSelect>
-                    </label>
-                  </div>
+                  <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
+                    Name
+                    <Input
+                      className="w-full"
+                      name="name"
+                      required
+                      maxLength={160}
+                      value={specName}
+                      onChange={e => setSpecName(e.target.value)}
+                      placeholder="openapi.yaml"
+                    />
+                  </label>
                   <div className="grid grid-cols-1 items-start gap-2.5 sm:grid-cols-2">
                     <label className="grid gap-1 text-[12px] font-medium text-fg-muted">
                       Target origin (optional)
@@ -579,7 +565,7 @@ export function ProjectSourcesTab({ data }: Props) {
                       <Input
                         className="w-full pt-[3px]!"
                         type="file"
-                        accept=".json,.yaml,.yml,.graphql,.gql,.txt,.md,.lock"
+                        accept=".json,.yaml,.yml"
                         onChange={e => {
                           void onSpecFileSelected(e.target.files?.[0])
                         }}
@@ -595,7 +581,7 @@ export function ProjectSourcesTab({ data }: Props) {
                       required
                       value={specContent}
                       onChange={e => setSpecContent(e.target.value)}
-                      placeholder="Paste OpenAPI, GraphQL SDL, lockfile JSON, or route notes…"
+                      placeholder="Paste an OpenAPI or Swagger document (JSON or YAML)…"
                     />
                   </label>
                   <FormError error={specAction.error} />

@@ -9,7 +9,6 @@ import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger
 import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { wireStateOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import {
   buildProveJsonV2,
   type ProveTextView,
@@ -20,7 +19,6 @@ import {
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { rejectedProveOf } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
-import { wireWorkCountsOf } from '../src/server/engine/coding-swarm/surface-readings.ts'
 import { renderOpenWorkCounts } from '../src/server/engine/coding-swarm/surface-rows.ts'
 import { sentParamsOf } from '../src/server/protocol/sent-params.ts'
 import { proofFamiliesOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
@@ -65,11 +63,19 @@ function surface() {
       assert.ok(found !== undefined, op)
       return found
     },
-    states: () =>
+    coverage: () =>
       adapter
         .frontier()
         .flatMap(i =>
-          i.kind === 'operation' ? [[`${i.row.method} ${i.row.pathTemplate}`, wireStateOf(i)]] : [],
+          i.kind === 'operation'
+            ? [
+                [
+                  `${i.row.method} ${i.row.pathTemplate}`,
+                  i.row.personaCoverage,
+                  i.sibling2xxPersonas,
+                ],
+              ]
+            : [],
         ),
   }
 }
@@ -174,13 +180,15 @@ describe('a write refused for its input', () => {
       s.hop('GET /notes/7', 'bob', 200)
       s.hop(OP, 'bob', status)
       s.hop('POST /drafts', 'bob', status)
-      assert.deepEqual(s.states(), [
-        ['PUT /notes/:id', 'refused_write_400_422'],
-        ['DELETE /notes/:id', 'unsent_write_beside_2xx'],
-        ['POST /drafts', 'refused_write_400_422'],
-        ['POST /unsent', 'unsent_write'],
-        ['GET /notes/:id', 'single_persona_read_unproved'],
+      assert.deepEqual(s.coverage(), [
+        ['PUT /notes/:id', 'unserved', ['bob']],
+        ['DELETE /notes/:id', 'unserved', ['bob']],
+        ['POST /drafts', 'unserved', []],
+        ['POST /unsent', 'unserved', []],
+        ['GET /notes/:id', 'single_persona_2xx', []],
       ])
+      const unsent = s.adapter.coverage().unsent_mutating_ops.map(r => r.op)
+      assert.deepEqual(unsent, ['DELETE /notes/:id', 'POST /unsent'])
       assert.deepEqual(s.row('PUT /notes/:id').row.answeringPersonas, { bob: [status] })
     })
 
@@ -188,15 +196,16 @@ describe('a write refused for its input', () => {
     const s = surface()
     s.hop(OP, 'bob', 422)
     s.hop(OP, 'cy', 200)
-    assert.equal(wireStateOf(s.row('PUT /notes/:id')), 'single_persona_write_unproved')
+    assert.equal(s.row('PUT /notes/:id').row.personaCoverage, 'single_persona_2xx')
   })
 
-  it('leaves an access refusal the state it had', () => {
+  it('an access refusal serves nobody, and its sibling still names who was served', () => {
     const s = surface()
     s.source('PUT /notes/:id')
     s.hop('GET /notes/7', 'cy', 200)
     s.hop(OP, 'bob', 403)
-    assert.equal(wireStateOf(s.row('PUT /notes/:id')), 'unsent_write_beside_2xx')
+    const { row, sibling2xxPersonas } = s.row('PUT /notes/:id')
+    assert.deepEqual([row.personaCoverage, sibling2xxPersonas], ['unserved', ['cy']])
   })
 })
 
@@ -226,10 +235,7 @@ describe('a verdict answers its own family and scope', () => {
         }).kind,
         'recorded',
       )
-    const counts = () => {
-      const { open } = s.adapter.tally().unproved.rows
-      return wireWorkCountsOf({ open, unsentMutating: [], unplacedGraphql: [] })
-    }
+    const counts = () => s.adapter.tally().openWork
     return { ...s, settle, counts }
   }
 
@@ -258,9 +264,6 @@ describe('a verdict answers its own family and scope', () => {
     assert.deepEqual(row.untriedProofFamilies, ['authz', 'header_contract'], 'tried, still owed')
     assert.equal(two.counts().unprovedInputExecutionCount, 1)
     assert.equal(two.counts().untriedInputExecutionWritesCount, 0)
-    const [judged] = two.adapter.coverage().partly_judged
-    assert.deepEqual(judged?.judged, ['input_execution'])
-    assert.deepEqual(judged?.unproved, ['authz', 'input_execution', 'header_contract'])
     const one = served(['title'])
     one.settle('xss_stored', REFUTED, 'public_operation_veto')
     const owed = ['authz', 'input_execution', 'header_contract']

@@ -42,6 +42,8 @@ export interface RefusedWrite extends ProxyDenial {
   readonly method: string
   /** It may have been the sign-in itself; anything else the page sent in the background took nothing away. */
   readonly lostSignIn: boolean
+  /** As in {@link HeldBackRequest}. */
+  readonly makesNothing: boolean
 }
 
 /** What the CDP gate refused, by the rule that refused it: each kind holds only what its own rule can tell. */
@@ -69,6 +71,8 @@ interface Refusal extends ProxyDenial {
   /** The router knows it; for every other refusal the page tells it, and null until then. */
   readonly resourceType: string | null
   readonly cost: RefusalCost
+  /** As in {@link HeldBackRequest}. */
+  readonly makesNothing: boolean
   /** Asked once the sign-in is over: `cost` was nothing after all. */
   readonly gotPast: () => boolean
   readonly unresolvedNavigation: boolean
@@ -78,14 +82,16 @@ const at = ({ href, origin }: URL) => ({ url: href, origin, code: 'scope_denied'
 const PLAIN = {
   ...{ method: null, resourceType: null, overHttps: false, unresolvedNavigation: false },
   gotPast: () => false,
+  makesNothing: false,
 } as const
 
 function gateRefusal(refusal: SignInGateRefusal): Refusal {
   switch (refusal.kind) {
     case 'write': {
-      const { method, url, origin, code, reason, lostSignIn } = refusal
+      const { method, url, origin, code, reason, lostSignIn, makesNothing } = refusal
       const cost = lostSignIn ? 'maybe' : 'nothing'
-      return { ...PLAIN, method, url, origin, code, reason, cost, refusedBy: 'write_gate' }
+      const by = { cost, makesNothing, refusedBy: 'write_gate' } as const
+      return { ...PLAIN, method, url, origin, code, reason, ...by }
     }
     case 'at_service': {
       const { gotPast } = refusal
@@ -229,9 +235,12 @@ function coveredRequests(
   )
 }
 
-/** By rule, code, method, origin and path: a refused poll is sent again and again, each time with another query. */
-const keyOf = ({ refusedBy, code, method, origin, url }: Refusal): string =>
-  [refusedBy, code, method, origin + new URL(url).pathname].join(' ')
+/**
+ * By rule, code, method, origin and path: a refused poll is sent again and again, each time with another query. One that makes
+ * nothing never stands for another write to the same address.
+ */
+const keyOf = ({ refusedBy, code, method, origin, url, makesNothing }: Refusal): string =>
+  [refusedBy, code, method, makesNothing, origin + new URL(url).pathname].join(' ')
 
 const costOf = (cost: RefusalCost): number => COSTS.indexOf(cost)
 
@@ -394,11 +403,11 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       return said.sort((a, b) => first(b) - first(a)).map(({ cost: _, ...blocked }) => blocked)
     },
     heldBack: (hidden, counts) =>
-      refusals().flatMap(({ method, url, origin, reason, ledNowhere, gotPast }) => {
+      refusals().flatMap(({ method, url, origin, reason, ledNowhere, gotPast, makesNothing }) => {
         const shown = shownAddress(url, hidden)
         if (method === null || shown === null || ledNowhere || gotPast() || !counts(origin))
           return []
-        return [{ method, url: shown, reason: hideValues(reason, hidden, []) }]
+        return [{ method, url: shown, reason: hideValues(reason, hidden, []), makesNothing }]
       }),
   }
 }

@@ -1,6 +1,6 @@
 /**
- * Source the code graph only lists still reaches the open-work frontier (`$0`, unmocked, < 5s): template files, oversize
- * files and directories below the depth budget are `DIR` rows, while markup in a credentials directory stays withheld.
+ * Template and oversize files are counted gaps of the code graph, while markup in a credentials directory stays withheld
+ * (`$0`, unmocked, < 5s).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,16 +12,11 @@ import {
   isSourceCodeExtension,
   sourceFileKindOf,
 } from '../src/server/core/fs/source-code-extensions.ts'
-import { CodeGraphFrontier } from '../src/server/engine/coding-swarm/code-graph-frontier.ts'
-import {
-  readCodeGraphIndex,
-  stageCodeGraph,
-} from '../src/server/engine/coding-swarm/code-graph-plane.ts'
+import { stageCodeGraph } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { resolveDataAccessObligationScanBudgets } from '../src/server/run-safety-budgets.ts'
 
 const BUDGETS = resolveDataAccessObligationScanBudgets()
-const NONE: ReadonlySet<string> = new Set()
 
 function tmp(t: TestContext): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-template-frontier-'))
@@ -29,8 +24,8 @@ function tmp(t: TestContext): string {
   return dir
 }
 
-/** The real graph of `files`, published on a plane and read back through the production reader. */
-async function frontierOver(t: TestContext, files: Readonly<Record<string, string>>) {
+/** The counters of the real graph build over `files`. */
+async function countsOver(t: TestContext, files: Readonly<Record<string, string>>) {
   const repo = tmp(t)
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(dirname(join(repo, rel)), { recursive: true })
@@ -42,17 +37,8 @@ async function frontierOver(t: TestContext, files: Readonly<Record<string, strin
     counts[name] = (counts[name] ?? 0) + delta
   }
   await stageCodeGraph(repo, plane, bump, new AbortController().signal, UNRECORDED_TURN0)
-  const frontier = new CodeGraphFrontier(() => {})
-  frontier.bind(() => readCodeGraphIndex(plane, name => assert.fail(name)))
-  return { counts, frontier }
+  return counts
 }
-
-const unreadRow = (dir: string, indexedFiles: number) => ({
-  dir,
-  readFiles: 0,
-  indexedFiles,
-  anchoredFiles: 0,
-})
 
 describe('source file kinds', () => {
   it('templates are a kind of their own, never code', () => {
@@ -77,50 +63,18 @@ describe('source file kinds', () => {
   })
 })
 
-describe('CodeGraphFrontier over listed-only source', () => {
-  it('template and oversize directories are DIR rows; a credentials dump is not', async t => {
-    const { counts, frontier } = await frontierOver(t, {
+describe('the code graph over source without a grammar', () => {
+  it('counts a template and an oversize file as gaps, and a credentials dump as withheld', async t => {
+    const counts = await countsOver(t, {
       'app/main.ts': 'export {}\n',
       'app/view/issue.html': '<p>{{ issue.title }}</p>\n',
       'app/handlers/huge.ts': `export {}\n${' '.repeat(BUDGETS.maxFileBytes)}`,
       'app/style/site.css': 'a {}\n',
       'credentials/dump.html': '<p>token</p>\n',
     })
-    assert.deepEqual(frontier.dirRows(NONE), [
-      unreadRow('app/', 1),
-      unreadRow('app/handlers/', 1),
-      unreadRow('app/view/', 1),
-    ])
-    assert.deepEqual(frontier.unvisited(NONE)?.files, [
-      'app/handlers/huge.ts',
-      'app/main.ts',
-      'app/view/issue.html',
-    ])
+    assert.equal(counts['surface.code_graph.files'], 1)
     assert.equal(counts['surface.code_graph.skipped.no_grammar'], 1)
     assert.equal(counts['surface.code_graph.skipped.oversize'], 1)
     assert.equal(counts['surface.code_graph.withheld.secret_data_in_credentials_dir'], 1)
-
-    frontier.noteNamed(['app/view/issue.html'])
-    const view = frontier.dirRows(new Set(['app/handlers/huge.ts']))
-    assert.deepEqual(view?.slice(1), [
-      { ...unreadRow('app/handlers/', 1), anchoredFiles: 1 },
-      { ...unreadRow('app/view/', 1), readFiles: 1 },
-    ])
-  })
-
-  it('a directory below the depth budget is its own DIR row, settled by any path under it', async t => {
-    const unwalked = Array.from({ length: BUDGETS.maxDepth + 1 }, (_, i) => `d${i}`).join('/')
-    const deep = `${unwalked}/api/orders.ts`
-    const { frontier } = await frontierOver(t, { 'a.ts': 'export {}\n', [deep]: 'export {}\n' })
-    assert.deepEqual(frontier.dirRows(NONE), [unreadRow('./', 1), unreadRow(`${unwalked}/`, 0)])
-    assert.deepEqual(frontier.unvisited(NONE)?.files, ['a.ts'], 'a directory is never a file')
-    assert.equal(frontier.unread(new Map(), [])?.dirCount, 2)
-
-    const anchored = new Set([deep])
-    assert.deepEqual(frontier.unvisited(anchored)?.dirs, ['./'])
-    assert.equal(frontier.dirRows(anchored)?.[1]?.anchoredFiles, 1)
-    frontier.noteNamed([deep])
-    assert.equal(frontier.dirRows(NONE)?.[1]?.readFiles, 1)
-    assert.equal(frontier.unread(new Map(), [])?.dirCount, 1)
   })
 })

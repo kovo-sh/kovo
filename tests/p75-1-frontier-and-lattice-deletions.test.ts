@@ -1,7 +1,7 @@
 /**
  * What a failed attempt may not close (Rung 1, `$0`, no internal mocks):
- *   - an operation with a proof family still open keeps its place by wire state, however often it was proved;
- *   - a write answered only by a redirect stands among the served writes and prints where the redirect pointed;
+ *   - an operation with a proof family still open keeps its place, however often it was proved;
+ *   - an operation answered only by a redirect prints where the redirect pointed;
  *   - an absent canary shows the target safe only when its owner was served it by the very same request. Any other probe is
  *     a defect of its own attempt: it vetoes no sibling and leaves `authz` open.
  */
@@ -87,7 +87,7 @@ function surface() {
 }
 
 describe('the frontier', () => {
-  it('keeps an operation in its wire state after a failed attempt', () => {
+  it('keeps an operation in its place after a failed attempt', () => {
     const s = surface()
     for (const persona of ['ada', 'bob']) s.answer('GET /shared/7', persona, 200)
     s.answer('POST /drafts', 'ada', 201)
@@ -111,7 +111,7 @@ describe('the frontier', () => {
     }
   })
 
-  it('lists a redirected write with the served writes and prints the raw target, whatever it is', () => {
+  it('prints the raw target of a redirect, whatever it is', () => {
     const s = surface()
     s.answer('GET /mine', 'ada', 200)
     s.answer('GET /old', 'ada', 302, '/new')
@@ -122,12 +122,12 @@ describe('the frontier', () => {
     const rows = s.rows()
     assert.deepEqual(
       rows.map(r => r.op),
-      ['POST /orders', 'POST /unsent', 'POST /gate', 'POST /bare', 'GET /mine', 'GET /old'],
+      ['GET /mine', 'GET /old', 'POST /unsent', 'POST /orders', 'POST /gate', 'POST /bare'],
     )
     const targets = rows.map(r => r.facts.filter(f => f.startsWith('redirectsTo=')))
     assert.deepEqual(targets, [
-      ...[['redirectsTo=/orders/:id'], [], ['redirectsTo=/login']],
-      ...[[], [], ['redirectsTo=/new']],
+      ...[[], ['redirectsTo=/new'], []],
+      ...[['redirectsTo=/orders/:id'], ['redirectsTo=/login'], []],
     ])
   })
 })

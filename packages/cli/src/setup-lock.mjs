@@ -30,7 +30,6 @@ import { dirname, join } from 'node:path'
 import { runDir } from './openrouter-signin.mjs'
 import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { HOST_PROCESSES, isSameProcess, processMark } from './process-identity.mjs'
-import { clock } from './runtime/stop-wait.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 
 const TURN_POLL_MS = 1_000
@@ -293,19 +292,4 @@ export function acquireSetupLock(home, nowMs, pid = process.pid, port = HOST_PRO
     },
     release,
   }
-}
-
-/**
- * What a command says that finds another `kovo setup` at work: which one, and the way out when that one hangs.
- * @param {LockRecord} owner @param {string} step @param {{ platform: NodeJS.Platform, now: number }} at
- */
-export function setupRunsText(owner, step, { platform, now }) {
-  const wait = 'Wait a few seconds, then check progress.'
-  // An unreadable lock names no process: that one is just starting, or the next command finds the lock to be damage.
-  if (owner.pid === 0) return `Kovo setup is already running (it is just starting). ${wait}`
-  const began = Date.parse(owner.startedAt)
-  const since = Number.isNaN(began) ? '' : ` since ${clock(began, now)}`
-  const end = platform === 'win32' ? `taskkill /PID ${owner.pid} /F` : `kill ${owner.pid}`
-  return `Kovo setup is already running (step: ${step}) in process ${owner.pid}${since}. ${wait} If nothing moves, close the window ` +
-    `it runs in, or end that process with \`${end}\`, and run \`kovo setup\` again.`
 }

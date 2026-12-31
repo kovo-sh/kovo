@@ -32,7 +32,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
-- GR-08 [core] Which setup calls return within seconds and which wait; only `kovo wait` waits for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Only `kovo wait` waits for the user»
+- GR-08 [core] Which setup calls return within seconds; no other command than `kovo wait` waits for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «No other setup command waits for the user»
 - GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
@@ -91,8 +91,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-46 [core] Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
-- S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; wait 30 seconds and re-run. «`data.job.kind` = `running`» «do not ask the user anything» «Wait about 30 seconds and run the same command again»
-- S2-14 [cli:setup-lab-commands.mjs] The running message carries the progress and when to check back. «Check again in about 30 seconds.»
+- S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; run `kovo wait`. «`data.job.kind` = `running`» «do not ask the user anything» «Run its `next.command`, `kovo wait --json`.»
+- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «it ends as soon as there is something for you to do.»
 - S2-15 [dropped:same rule as GR-08] No call blocks for longer than about 30 seconds.
 - S2-16 [ref:lab-file] One boot of a lab at a time, shared by setup and lab boot. «Only one boot of a lab runs at a time»
 - S2-17 [core] Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
@@ -102,9 +102,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-21 [core] Explain the OpenRouter sign-in first, then the link; the user opens it. «Explain first, then the link: relay `data.message` word for word» «never open the link for the user unless they ask»
 - S2-22 [cli:cli.mjs] The sign-in link stays valid for 15 minutes. «it continues in the background (15 minutes)»
 - S2-23 [core] Relay a fresh link in full. «write that new link out in full again»
-- S2-56 [core] First the link in the reply, then `kovo wait --json`: in the background if the tool tells when it ends, else in the foreground, again when cut off. «only then run `kovo wait --json`» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off»
+- S2-56 [core] First the link in the reply, then `kovo wait --json`. «only then run `kovo wait --json`»
+- S2-57 [dropped:the guide ships with the installed Kovo, which knows the command] A Kovo without `kovo wait`: check back every 20 seconds.
+- S2-61 [core] `kovo wait --json` waits for whatever goes on: in the background if the tool tells when it ends, else in the foreground, again when cut off. «it waits for whatever goes on now» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off» «`data.stillGoingOn` lists what is not over yet»
+- S2-62 [core] The admin script or a vendor's key in the user's own terminal: wait for it. «it ends when the script has ended» «it ends when the key is there»
 - S2-60 [core] Copy Kovo's overview of setup into the chat when a step has ended, the user has to act, or setup is complete; not on every check. «When `data.overviewChanged` is `true`» «copy `data.overview` as it is into your reply, in a code block» «never show it on every check, and never draw a version of your own»
-- S2-57 [core] A Kovo without `kovo wait`: check back every 20 seconds. «wait about 20 seconds and run `kovo setup --json` again, until the key is there»
 - S2-58 [cli:setup-envelope.mjs] The answer with the link, or the line for the key, tells the agent to show it first and then to wait. «Agent: first write all of the text above, with its link or command in full, in your own reply to the user»
 - S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it goes on by itself. «Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.»
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
@@ -149,7 +151,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
 - S3-11 [ref:troubleshooting] After an update from the first candidate each lab asks once whose folder it is; only the user answers. «each lab asks this once» «never answer for them» «Only if they say yes, run the `kovo lab boot … --same-app --json` command it gives.»
 - S3-13 [ref:troubleshooting] Kovo's Docker was killed: Kovo comes back by itself, the lab with setup; when a container from before stands in the way, relay what helps. «Kovo comes back without a command. The lab needs one: `kovo setup --json`.» «setup alone does not help» «there a restart of the computer helps»
-- S3-07 [core] Setup still running: wait and check again. «if `next.kind` is `running`, wait a few seconds and check again»
+- S3-07 [core] Setup still running: wait for it. «if `next.kind` is `running`, it is `kovo wait --json`»
 - S3-09 [core] The message that brings the user back after a Windows restart. «"continue the Kovo setup" means this step»
 - S3-08 [dropped:expectation prose with no agent action] After a restart the user sees nothing.
 
@@ -194,6 +196,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
 - S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read `kovo guide test-accounts`»
 - S4-23 [ref:lab-file] The app's own public URL: ask for the lab origin before the first boot and set it in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to its `data.origin`»
+- S4-42 [ref:lab-file] `--plan` in another repository than the chosen app gives no address, only the command for this folder. «`--plan` gave no address: run the command in `remediation`»
 - S4-41 [ref:troubleshooting] A service that is still starting when the start has waited long enough. «run `kovo lab boot --json` again, which goes on with them»
 - S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»
 
@@ -308,13 +311,14 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**The Realtime Database, Storage and Functions are not part of it**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
 - FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`»
-- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
+- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the hand-off after the sign-in, which may leave again to the same address. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may hand its token over to the app» «only to the same address with the same method» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
 - FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
 - FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
 - FB-18 [ref:firebase] Firestore in the lab: for which apps to turn it on, and what does not work with it yet. «**Turn it on only when the app asks Firestore from its server in plain calls**» «or tell the user what stays untested»
 - FB-19 [ref:firebase] Its rules file is the app's own; where the text is when the repo has none; never the emulator's variable. «**Never write rules yourself**» «Firebase console, Firestore, Rules» «**Never set `FIRESTORE_EMULATOR_HOST`**»
 - FB-20 [ref:external-services] The vendor page leads there for plain calls, and to Google's emulator for the rest. «Kovo runs it, see "Firestore" in `kovo guide firebase`»
 - FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
+- FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
@@ -386,7 +390,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`supabase.accounts` or `firebase.accounts`»
 - PA-40 [ref:test-accounts] Admins an app names by Clerk user id: add, set, boot again. «add the account, put its id (`data.clerkUserId` in the answer) in that setting»
 - PA-46 [ref:test-accounts] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
-- PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this»
+- PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this» «does not warn of that POST»
 - PA-48 [cli:persona-sign-in-check.mjs] A session the app refused, of an account in no Clerk organization while Clerk has them on: the likely cause, and how it joins one. «a new Clerk app treats such a user as signed out» «while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`»
 - PA-51 [ref:test-accounts] When the app's code compares the Clerk role with a word of its own: `--clerk-role`, and what it does in whose Clerk app; permissions are not guessed. «When one is neither `org:admin` nor `org:member`» «--clerk-role org:manager» «Kovo adds no role and leaves members the role they have» «a role that Kovo made has none»
 - PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the answers of boot and setup name the command that tells it again, until the app took the event. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `data.warnings`» «until the app took `user.created` for it» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»

@@ -826,15 +826,15 @@ test('with --json a lab boot reports the job as before, and never waits for it',
         source: { kind: 'not_copied' },
         labRepo: { source: 'cwd', path: lab.h.repo },
         message:
-          'Lab boot in progress: building web (step 2 of 6). Check again in about 30 seconds. ' +
-          `Lab folder: ${lab.h.repo}.`,
+          'Lab boot in progress: building web (step 2 of 6). Run `kovo wait --json`: it ends as soon as there is ' +
+          `something for you to do. Lab folder: ${lab.h.repo}.`,
       },
       warnings: [],
       remediation: [
         {
           code: 'next_step',
-          message: 'Check the lab boot again',
-          command: `kovo lab boot --repo ${lab.h.repo} --json`,
+          message: 'Wait until it is over or needs you',
+          command: 'kovo wait --json',
         },
       ],
       telemetry: null,

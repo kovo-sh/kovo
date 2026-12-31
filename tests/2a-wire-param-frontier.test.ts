@@ -235,6 +235,8 @@ function run() {
 }
 
 const ALPHA = 'GET /api/items?alpha=:id'
+const isAccessOpen = (r: { readonly outstandingProofFamilies: readonly string[] }): boolean =>
+  r.outstandingProofFamilies.includes('authz')
 const BETA = 'GET /api/items?beta=:id'
 const BOTH = 'GET /api/items?alpha=:id&beta=:id'
 
@@ -247,13 +249,11 @@ describe('the open work of one route', () => {
     assert.deepEqual(s.open(), [ALPHA, BETA])
     await s.prove(`/api/items?alpha=${FIRST}`)
     assert.deepEqual(s.open(), [BETA], 'proving alpha closes alpha alone')
-    const { open_operations, unproved_single_persona_2xx } = s.adapter.coverage()
-    for (const rows of [open_operations, unproved_single_persona_2xx]) {
-      const params = rows
-        .filter(r => ('op' in r ? r.op : r.pathTemplate).endsWith('/api/items'))
-        .map(r => r.wireObservedServedIdParams)
-      assert.deepEqual(params, [['beta']])
-    }
+    const params = s.adapter
+      .coverage()
+      .open_operations.filter(r => r.pathTemplate === '/api/items' && isAccessOpen(r))
+      .map(r => r.wireObservedServedIdParams)
+    assert.deepEqual(params, [['beta']])
     await s.prove(`/api/items?beta=${SLUG}`)
     assert.deepEqual(s.open(), [], 'another served object in the same parameter is the same row')
   })

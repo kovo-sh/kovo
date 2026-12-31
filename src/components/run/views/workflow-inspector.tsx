@@ -11,7 +11,6 @@ import { LiveGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
 import { PHASE_LABEL, prettyCat, stepLabel, stLabel } from '../meta.ts'
 import type { Assignment, ChainStep, Fact } from '../model.ts'
-import { Meter } from '../motion.tsx'
 import { useNav, useViewState } from '../nav.tsx'
 import { PaneBody, PaneHeader } from '../pane.tsx'
 import type { InspectorProps } from '../pane.tsx'
@@ -77,7 +76,7 @@ function Round0PipelineSummary({
   return <>
     <Section
       title="Recon pipeline"
-      right={<span className="tabular-nums">{state.doneSteps}/5 complete</span>}
+      right={<span className="tabular-nums">{state.doneSteps}/{state.steps.length} complete</span>}
     >
       <ol
         className="m-0 mb-2 flex list-none flex-col gap-1 p-0"
@@ -279,8 +278,6 @@ export function WorkerInspector({ sel }: InspectorProps) {
       <PaneBody><EmptyState icon="workers" title="Worker not found">It is not part of this run’s current data.</EmptyState></PaneBody></>
   }
   const { detail, model, a, session, round0, step, msgs, exs, facts, fs, nTurns, nArts, reqCount } = w
-  const turns = fmtTurns(a.turnsUsed, a.maxTurns)
-  const pct = turns.pct / 100
   const rid = L.byId.has(a.id) ? a.id : L.stacks.of.get(a.id) ?? a.id
   const ups = (L.inc.get(rid) ?? []).filter(x => x !== 'report')
   const downs = (L.out.get(rid) ?? []).filter(x => x !== 'report')
@@ -315,7 +312,7 @@ export function WorkerInspector({ sel }: InspectorProps) {
               <Tag tone={isLive(a) ? 'accent' : 'solid'} className="tabular-nums">{round0.stageBadge}</Tag>
               {round0.counts.totalHosts > 0 && <span className="text-[11.5px] text-fg-subtle tabular-nums">{round0.counts.mappedHosts}/{round0.counts.totalHosts} hosts</span>}
             </span>]
-          : ['Turns', <><Meter id={'wf.turns.' + a.id} value={pct} warn={turns.over || (isLive(a) && pct > 0.8)} title={turns.text} /><span className={cn('tabular-nums', turns.over && 'font-medium text-warn')} data-wf-turns="" data-over={turns.over ? '' : undefined}>{turns.text}</span></>],
+          : ['Turns', <span className="tabular-nums" data-wf-turns="">{fmtTurns(a.turnsUsed)}</span>],
         ['Requests', <>{fmtN(reqCount)}{exs.length > 0 && <span className="text-fg-subtle">· {exs.length} in the loaded window</span>}</>],
         ...(a.sourceOrigins.length ? [[
           'Origins',

@@ -36,7 +36,14 @@ import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
-import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldOutcome,
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+  returnToRedirectResidue,
+} from '../../protocol/wire-outcome.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -170,7 +177,60 @@ function readRoundOf(
   return { snapshot, probe, facts, routes, isBefore, inRound }
 }
 
-/** The actor's same requests as the probe that were not served. */
+/**
+ * What an answer says of whether its sender was let in. `turned_away`: refused, or the wire does not rule it out (fail closed).
+ * `let_in`: served, or a write that answered with a redirect to a page of the app (Post-Redirect-Get), never to a sign-in.
+ * `bad_request`: the request itself was at fault. `throttled`: too many were sent.
+ */
+type Admission = 'let_in' | 'bad_request' | 'throttled' | 'turned_away'
+
+const admissionOf = perFact((f): Admission => {
+  if (outcomeIsOk(foldStatus(f.status))) return 'let_in'
+  const sealed = sealedFactOf(f)
+  if (sealed === undefined) return 'turned_away'
+  const outcome = foldOutcome(sealed)
+  switch (outcome.kind) {
+    case 'ok':
+      return 'let_in'
+    case 'redirect': {
+      const isAccepted =
+        !isSafeMethod(f.method) &&
+        exchangeIsPostRedirectGet(sealed) &&
+        returnToRedirectResidue(sealed) === null
+      return isAccepted ? 'let_in' : 'turned_away'
+    }
+    case 'refused':
+      return outcome.refusal === 'validation' ? 'bad_request' : 'turned_away'
+    case 'throttled':
+      return 'throttled'
+    case 'unauthenticated':
+    case 'forbidden':
+    case 'not_found':
+    case 'error':
+    case 'ambiguous':
+      return 'turned_away'
+    default:
+      return assertNever(outcome, 'TypedOutcome')
+  }
+})
+
+/** `f` was not served, and a grant may be why the probe was. A bad request explains itself, unless the probe sent the same. */
+const mayAwaitGrant = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean => {
+  const admission = admissionOf(f)
+  switch (admission) {
+    case 'let_in':
+    case 'throttled':
+      return false
+    case 'bad_request':
+      return isSameRequest(snapshot, f, probe)
+    case 'turned_away':
+      return true
+    default:
+      return assertNever(admission, 'Admission')
+  }
+}
+
+/** The actor's tries of the probed route that were not served for want of authority, as far as the wire tells. */
 const unservedTriesOf = ({ snapshot, probe, facts }: ReadRound): readonly KisFact[] =>
   facts.filter(
     f =>
@@ -179,10 +239,10 @@ const unservedTriesOf = ({ snapshot, probe, facts }: ReadRound): readonly KisFac
       f.origin === probe.origin &&
       f.method.toUpperCase() === probe.method.toUpperCase() &&
       f.path === probe.path &&
-      !outcomeIsOk(foldStatus(f.status)),
+      mayAwaitGrant(snapshot, f, probe),
   )
 
-/** The actor's same request as the probe was not served, and not provably after `read`: its authority may have moved. */
+/** The actor was not let in to the probed route (`mayAwaitGrant`), and not provably after `read`: its authority may have moved. */
 const mayHaveUnlocked = (read: KisFact, round: ReadRound): boolean =>
   unservedTriesOf(round).some(f => !round.isBefore(read, f))
 
