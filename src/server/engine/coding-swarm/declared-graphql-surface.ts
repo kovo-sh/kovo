@@ -8,7 +8,7 @@
  * tells them apart. Advisory facts: nothing is ranked or gated, and nothing here confirms a finding.
  *
  * "Answered" means executed: a server that does not declare a field refuses the request, often with a `200` too, so the
- * response has to carry the field (`GraphqlResponseEnvelopeFact`).
+ * response has to carry the field, or an error raised while running it (`GraphqlResponseEnvelopeFact`).
  *
  * A schema the target itself answers with (introspection) is served by the path that answered it (`introspectedPathOf`);
  * the repo's own copy of it is then bound there too (`observeIntrospection`).
@@ -194,7 +194,7 @@ function executedFieldKeysOf(opId: string, basis: GraphqlAnswerBasis): readonly 
   if (basis.kind === 'status_only') return selected.map(s => s.key)
   const { envelope } = basis
   if (envelope.kind !== 'graphql_envelope') return []
-  const executed = new Set([...envelope.dataKeys, ...envelope.forbiddenPaths])
+  const executed = new Set([...envelope.dataKeys, ...envelope.failedFields])
   return selected.filter(s => executed.has(s.field)).map(s => s.key)
 }
 
