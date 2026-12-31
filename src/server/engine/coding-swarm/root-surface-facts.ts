@@ -103,7 +103,7 @@ export interface RootSurfaceHost {
   liveSourceDirs(): LiveSourceDirs
   /** Raw operation, send, spec and route-file counts of the run's surface ledger. */
   surfaceTally(): RouteLedgerTally
-  /** The `open` leads that name a verified source line and an operation answered `2xx` (`servedLeadRowsOf`). */
+  /** The `open` leads that name a verified source line and an operation that served or carried out a request (`servedLeadRowsOf`). */
   servedLeads(open: readonly BoardLeadRow[]): readonly ServedLeadRow[]
   /** Every raw operation row, mount sighting, anchored directory and spec / sibling-file fact (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts

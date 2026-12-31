@@ -35,7 +35,7 @@ export type SightingUniverse = EgressUniverse | { readonly kind: 'unattested' }
 /** What the host read off the full `Location` of a redirect to a route, which its template alone no longer tells. */
 export type RedirectReading = Pick<
   Extract<RedirectTargetFact, { readonly kind: 'route' }>,
-  'relation' | 'bounce'
+  'relation' | 'effect'
 >
 
 /**
