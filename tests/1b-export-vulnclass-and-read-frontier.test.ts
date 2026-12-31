@@ -65,7 +65,7 @@ describe('a judged lead export', () => {
         ...{ vulnClass, oracle: 'cross_tenant_read', rejectCode: 'missing_victim_canary' },
         ...{ admitClass: 'premise_gap', kisSnapshotId: `kis-${path}` },
       })
-      storage.recordPolicyCorroboratedAssessment(runId, lead, JUDGED)
+      storage.recordPolicyCorroboratedAssessment(runId, lead, JUDGED, null)
     }
     storage.supersedeVerificationLeadByOperation(runId, A, 'GET /settled', 'finding-1', () => true)
     const reviewed = loadRunReviewedLeads(storage, runId, () => true)

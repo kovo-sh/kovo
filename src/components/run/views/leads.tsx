@@ -21,6 +21,7 @@ import type { SourceEvidencedWire } from './reviewed-lead-cards.tsx'
 
 const TIER2_BASIS =
   'Kovo saw the effect of each Tier 2 lead live, and a model judged that it breaks a rule in the source.'
+const TIER2_IMPACT = 'The Tier 2 calibrated impact is a CVSS estimate and does not block CI.'
 
 export function LeadsView({
   filter = '',
@@ -88,8 +89,8 @@ export function LeadsView({
         <p data-slot="leads-summary" className="m-0 text-[12.5px] leading-[19px] text-fg-muted">
           {plural(open.length + judged.length, 'reviewed lead')}
           {dismissed.length > 0 ? ` · ${dismissed.length} dismissed` : ''}
-          {judged.length > 0 ? `. ${TIER2_BASIS}` : '.'} Leads are advisory: they are never counted
-          as findings and carry no severity.
+          {judged.length > 0 ? `. ${TIER2_BASIS} ${TIER2_IMPACT}` : '.'} Leads are advisory: they
+          are never counted as findings.
         </p>
       )}
       <ReviewedTierSections
@@ -129,8 +130,8 @@ export function ReportLeadsSection(props: { headingClassName: string; bodyClassN
       <div>
         <h2 className={props.headingClassName}>Reviewed leads</h2>
         <p className={props.bodyClassName}>
-          {judged.length > 0 ? `${TIER2_BASIS} ` : ''}Leads are advisory: they carry no severity and
-          are not counted as findings.
+          {judged.length > 0 ? `${TIER2_BASIS} ${TIER2_IMPACT} ` : ''}Leads are advisory: they are
+          not counted as findings.
         </p>
       </div>
       {failed && <LeadsReadError what="the reviewed leads" />}

@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-import type { SealedFamily } from '../src/server/app/export/judged-lead-cwe.ts'
+import type { SealedFamily } from '../src/server/verify/judged-lead-class.ts'
 import {
   buildJudgedLeadExportRecord,
   buildReviewedLeadsDocument,
@@ -82,7 +82,7 @@ async function exportedCwes(t: TestContext, classes: readonly string[]) {
       ...{ vulnClass, oracle: vulnClass, rejectCode: 'missing_victim_canary' },
       ...{ admitClass: 'premise_gap', kisSnapshotId: `kis-${i}` },
     })
-    storage.recordPolicyCorroboratedAssessment(runId, lead, JUDGED)
+    storage.recordPolicyCorroboratedAssessment(runId, lead, JUDGED, null)
   })
   const reviewed = loadRunReviewedLeads(storage, runId, () => true)
   const records = reviewed.judged.map(buildJudgedLeadExportRecord)

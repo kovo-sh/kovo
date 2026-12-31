@@ -522,6 +522,13 @@ describe('4. Judged persists only advisory corroboration', () => {
     const [stored] = storage.listPolicyCorroboratedAssessmentsForRun(runId)
     assert.equal(stored!.ciExitPolicy, 0)
     assert.equal(stored!.label, 'EXPLICIT_RESTRICTION_VIOLATED')
+    // Graded from the sealed attempt: a signed-in member's write inside its own tenant.
+    assert.deepEqual(stored!.grade, {
+      effectDataClass: 'metadata',
+      cvssScore: 4.3,
+      cvssVector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N',
+      calibratedSeverity: 'medium',
+    })
     // One line cited for both roles: each citation is resolved and stored.
     const span = ['src/keys.js', 3, (await pinned(repo)).intakeHeadSha]
     assert.deepEqual(

@@ -118,17 +118,22 @@ async function scanned(t) {
     const lead = leadOn(method, path, sent, vulnClass)
     const digest = 'd'.repeat(64)
     // SYNTHETIC: the shape the Tier 2 gate mints.
-    const row = store.recordPolicyCorroboratedAssessment(run.id, lead, {
-      ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-      steelmanDefense: `Notes may be shared by design (cookie: sid=${SESSIONS.other}).`,
-      citedSpans: [
-        {
-          ...{ spanId: 's1', path: 'src/notes.js', startLine: 12, endLine: 14 },
-          ...{ commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
-        },
-      ],
-      packetSha256: digest,
-    })
+    const row = store.recordPolicyCorroboratedAssessment(
+      run.id,
+      lead,
+      {
+        ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
+        steelmanDefense: `Notes may be shared by design (cookie: sid=${SESSIONS.other}).`,
+        citedSpans: [
+          {
+            ...{ spanId: 's1', path: 'src/notes.js', startLine: 12, endLine: 14 },
+            ...{ commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
+          },
+        ],
+        packetSha256: digest,
+      },
+      null,
+    )
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
       ...{ leadId: lead.id, packetSha256: digest },
       violationCase: 'The list shows a user only their own notes, but this route reads any note.',

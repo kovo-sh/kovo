@@ -20,7 +20,7 @@ import type { InspectorMap, InspectorProps } from '../pane.tsx'
 import { readRoutes, wasRequested } from '../route-reading.ts'
 import { cn, covTileClass, runBtn, RW } from '../tw.ts'
 import { RequestedRoutes } from './requested-routes.tsx'
-import { LeadsReadError, useLeadsRead } from './reviewed-lead-cards.tsx'
+import { judgedImpactOf, LeadsReadError, useLeadsRead } from './reviewed-lead-cards.tsx'
 import { EndpointInspector, EndpointsList } from './surface-endpoints.tsx'
 
 type Mode = 'summary' | 'endpoints'
@@ -135,7 +135,11 @@ function SurfaceSummary({ modeSeg }: { modeSeg: ReactNode }) {
             {failed && <LeadsReadError what="the reviewed leads" />}
             {data && !leads.length && <p className={NONE}>No Tier 2 lead passed review.</p>}
             {leads.map(j => <LinkRow key={j.assessmentId} glyph={<StatusGlyph status="needs_review" />}
-              right={<span className="font-mono">{host(j.origin)}</span>}
+              right={<>
+                {judgedImpactOf(j) && <span data-slot="surface-lead-impact">Tier 2 impact {judgedImpactOf(j)} · </span>}
+                <span className="font-mono">{host(j.origin)}</span>
+              </>}
+              title="Tier 2 calibrated impact is advisory and does not block CI"
               onClick={openLeads}>{j.writeUp?.title ?? j.operationKey}</LinkRow>)}
           </SummaryBlock>
           <SummaryBlock slot="surface-routes" title="Requested routes">

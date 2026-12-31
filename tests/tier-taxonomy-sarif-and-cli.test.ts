@@ -45,6 +45,7 @@ import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
 const ORIGIN = 'http://127.0.0.1:4311'
 
 function kernelRejectLead(path: string, kis: string): VerificationLead {
@@ -229,6 +230,10 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
     h.runId,
     judgedRow,
     judgedVerdict(judgedLead.operationKey),
+    {
+      ...{ score: 4.3, severity: 'medium', effectDataClass: 'metadata' },
+      vector: VECTOR,
+    },
   )
   const sourceRow = upsert(kernelRejectLead('/api/admin/purge', 'kis-source'))
   const wireWitness = {
@@ -282,6 +287,8 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
     ['review', 'none', 'judged', 'tier_2_live_verified', false, 0],
   )
 
+  assert.deepEqual([k2.cvssScore, k2.cvssVector, k2.calibratedSeverity], [4.3, VECTOR, 'medium'])
+
   const t3 = rowIn('source_evidenced')
   assert.equal(t3.ruleId, 'KOVO-SOURCE-EVIDENCED')
   assert.equal(log.runs[0]!.tool.driver.rules[t3.ruleIndex]!.id, t3.ruleId)
@@ -292,6 +299,7 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
     ['review', 'none', 'tier_3_source_evidenced', false, false, 0],
   )
   assert.equal(k3.sourceFindingId, source.id)
+  assert.doesNotMatch(JSON.stringify(t3), /cvss|severity/i, 'Tier 3 is unrated')
   assert.deepEqual(k3.wireWitness, wireWitness)
   assert.deepEqual(t3.locations, [
     {
