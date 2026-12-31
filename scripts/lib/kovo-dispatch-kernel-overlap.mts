@@ -27,16 +27,17 @@
  *   - any other head movement discards both results and re-runs them serially (review, then pre-enqueue) under
  *     the same binding: the serial check must run on exactly the head the serial review passed on (unchanged,
  *     or the reviewer's own descendant commit); a head that moves again fails the job closed.
- * KERNEL-REFACTOR-SPEED-AB b: BEFORE the review starts, the kernel fast guard (`runKernelFastGuard`, ~6s: the
- * reviewer-checklist ratchets + guard suites) runs on the job's worktree at the observed head. A red guard waits for
- * the concurrent check: when that check failed too (or crashed), the review is never started and its failure is the
- * job's merge-failed row (an auto-repairable bounce instead of a 6-11m review then a merge-train bounce); a guard the
- * merged-tree check contradicts (a flake) only logs and the review runs. The agreed failure gets the job-done flake
- * recheck (`recheckFlake`) FIRST: a recovered recheck reviews exactly like a first-try pass (`PreReviewOutcome`).
+ * The review starts at once (kovo-dispatch-kernel-steps.mts `startKernelReview`, with the fuzzers beside it), and so does
+ * the kernel fast guard (`runKernelFastGuard`: the reviewer-checklist ratchets + guard suites), on a scratch checkout of
+ * the observed head: a session may be editing the job's worktree. A red guard waits for the concurrent check: when that
+ * check failed too (or crashed), the review is cancelled and the failure is the job's merge-failed row (an
+ * auto-repairable bounce); a guard the merged-tree check contradicts (a flake) only logs and the review goes on. The
+ * agreed failure gets the job-done flake recheck (`recheckFlake`) FIRST: a recovered recheck cancels nothing
+ * (`PreReviewOutcome`). A review that ends first waits for the guard: no result leaves here before every check has one.
  * Logs `KERNEL_REVIEW_OVERLAP job=<s> review_ms=<n> pre_enqueue_ms=<n> saved_ms=<n>`.
  */
 
-import { type ChildProcess, spawn, spawnSync as nodeSpawnSync } from 'node:child_process'
+import { type ChildProcess, spawnSync as nodeSpawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -57,6 +58,7 @@ import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import { kernelLaneOf } from './kernel-lane.mts'
 import { type KernelFastGuardVerdict, runKernelFastGuard } from './pre-enqueue-static-ratchets.mts'
 import { runKernelCheck } from './kernel-check-offload.mts'
+import { type ReviewRun, runJsonChild, sayKernelStep } from './kovo-dispatch-kernel-steps.mts'
 import { preR305StaticGate } from './kovo-dispatch-pre-r305-static-gate.mts'
 import { wallClock } from './post-job-placement.mts'
 import {
@@ -73,6 +75,7 @@ import {
   spawnPoolScheduler,
   withLocalPostJobLock,
 } from './post-job-remote-offload.mts'
+import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 type Env = Record<string, string | undefined>
 type GitResult = { code: number; stdout: string; stderr: string }
@@ -115,20 +118,24 @@ export type KernelReviewOverlapResult = {
   preReview: PreReviewOutcome
 }
 type OverlapDeps = {
-  runReview: () => OverlapReview | Promise<OverlapReview>
+  /** Starts one review of the branch head; `cancel` resolves once nothing of it runs any more. */
+  startReview: () => ReviewRun
   /** Starts one check logging through `say` (the concurrent run's lines are held until the review passes). */
   startPreEnqueue: (say: Say) => Promise<PreEnqueueRun>
   /** The pin-only fast check on the reviewed head (default: host-local `preEnqueueWithHeads`, pinned tests). */
   startPinOnlyCheck?: (say: Say, tests: readonly string[]) => Promise<PreEnqueueRun>
   /** PRE_R305_STATIC_FAIL_FAST's failure, else null (default: `preR305StaticGate` on the job's worktree). */
   preR305StaticGate?: (head: string | null) => Promise<PreEnqueueFailed | null>
-  /** The pre-review kernel fast guard's failure, else null (default: `preReviewKernelGuard` on the job). */
-  preReviewGuard?: (head: string | null) => PreEnqueueFailed | null
+  /** The kernel fast guard's failure on `head`, else null (default: `preReviewKernelGuard` in a child process). */
+  preReviewGuard?: (
+    head: string | null,
+  ) => PreEnqueueFailed | null | Promise<PreEnqueueFailed | null>
   /** The job-done flake recheck (kovo-dispatch-auto-merge `recheckPreEnqueueFlake`) of an agreed failure. */
   recheckFlake: (failure: PreEnqueueFailed) => FlakeRecheckVerdict
   reviewFailureDetail: string
   git: Git
   repoRoot: string
+  env: Env
   say: Say
 }
 
@@ -141,9 +148,10 @@ const PRE_ENQUEUE_CHILD_FLAG = '--pre-enqueue-child'
 const FAST_GUARD_CHILD_FLAG = '--kernel-fast-guard-child'
 const OVERLAP_SCRIPT = fileURLToPath(import.meta.url)
 const OVERLAP_REL = 'scripts/lib/kovo-dispatch-kernel-overlap.mts'
-const STDERR_TAIL_CHARS = 2000
+/** `--pre-review-guard-child <job JSON>`: `preReviewKernelGuard` of one head, its failure (or null) as JSON. */
+const PRE_REVIEW_GUARD_CHILD_FLAG = '--pre-review-guard-child'
 /**
- * The review result of a job whose pre-review guard failed and the merged-tree check agreed: the review never ran
+ * The review result of a job whose fast guard failed and the merged-tree check agreed: the review was cancelled
  * and the job is the pre-enqueue `merge-failed` row (kovo-dispatch-results.mjs MERGE_FAILED, auto-repairable).
  */
 const PRE_REVIEW_GUARD_FAILED = 'merge-failed'
@@ -214,8 +222,8 @@ export function reviewDelta(
 }
 
 /**
- * The pre-review kernel fast guard on `job.localWorktree` when it is checked out clean at `head` and the branch
- * touches the kernel lane: its failure as a pre-enqueue result, else null (green / not applicable / fault, logged).
+ * The kernel fast guard on a scratch checkout of `head` when the branch touches the kernel lane: its failure as a
+ * pre-enqueue result, else null (green / not applicable / fault, logged).
  */
 export function preReviewKernelGuard(
   job: OverlapJob,
@@ -223,14 +231,18 @@ export function preReviewKernelGuard(
   head: string | null,
 ): PreEnqueueFailed | null {
   const { git, repoRoot, say, env, scheduler } = deps
-  const wt = job.localWorktree
-  if (!wt || !head || !existsSync(wt) || git(wt, ['rev-parse', 'HEAD']).stdout !== head) return null
-  const dirty = git(wt, ['status', '--porcelain', '--untracked-files=no'])
+  if (!head) return null
   const changed = git(repoRoot, ['diff', '--name-only', `${KERNEL_GUARD_BASE}...${head}`])
-  if (dirty.code !== 0 || dirty.stdout || changed.code !== 0) return null
-  if (kernelLaneOf(wt, changed.stdout.split('\n').filter(Boolean)).length === 0) return null
+  if (changed.code !== 0) return null
   const startedAt = Date.now()
-  const v = kernelFastGuardPlaced(wt, env, scheduler)
+  const at = { repoRoot, sha: head, env, git, prefix: 'kovo-kernel-guard-' }
+  const ran = withScratchWorktree(at, (wt, wtEnv): KernelFastGuardVerdict =>
+    kernelLaneOf(wt, changed.stdout.split('\n').filter(Boolean)).length === 0
+      ? { kind: 'not-applicable' }
+      : kernelFastGuardPlaced(wt, wtEnv, scheduler),
+  )
+  const v: KernelFastGuardVerdict =
+    'kind' in ran ? ran : { kind: 'fault', detail: formatWorktreeAddFailure(ran) }
   const tag = `[kovo-dispatch] KERNEL_REVIEW_PRE_GUARD job=${job.stream} head=${short(head)}`
   const ms = () => Date.now() - startedAt
   if (v.kind === 'fault') say(`${tag} inconclusive elapsed_ms=${ms()} ${v.detail}`)
@@ -240,6 +252,23 @@ export function preReviewKernelGuard(
   say(`${tag} ok=0 reason=${failure.reason} failed=${failure.failedFiles.join(',') || '-'}`)
   const stats = { elapsedMs: ms(), selected: failure.failedFiles.length, deferredBuild: 0 }
   return { ok: false, ...failure, ...stats, selection: 'kernel-fast-guard: pre-review' }
+}
+
+/** `preReviewKernelGuard` as a child, so it overlaps everything else. A crashed child names no verdict: logged, null. */
+async function startPreReviewGuard(
+  job: OverlapJob,
+  { repoRoot, env, say }: Pick<OverlapDeps, 'repoRoot' | 'env' | 'say'>,
+  head: string | null,
+): Promise<PreEnqueueFailed | null> {
+  const argv = [OVERLAP_SCRIPT, PRE_REVIEW_GUARD_CHILD_FLAG, JSON.stringify({ job, repoRoot, head })]
+  try {
+    const at = { cwd: repoRoot, env: env as NodeJS.ProcessEnv, say }
+    return await runJsonChild<PreEnqueueFailed | null>(`kernel guard of ${job.stream}`, argv, at)
+  } catch (err) {
+    const why = (err as Error).message
+    say(`[kovo-dispatch] KERNEL_REVIEW_PRE_GUARD job=${job.stream} inconclusive ${why}`)
+    return null
+  }
 }
 
 /**
@@ -350,40 +379,9 @@ export function startPreEnqueueChild(
   deps: PreEnqueueDeps & { readonly onChild?: (c: ChildProcess) => void },
 ): Promise<PreEnqueueRun> {
   const { repoRoot, env, say, onChild } = deps
-  return new Promise((resolve, reject) => {
-    const input = JSON.stringify({ job, repoRoot })
-    const child = spawn(process.execPath, [OVERLAP_SCRIPT, PRE_ENQUEUE_CHILD_FLAG, input], {
-      cwd: repoRoot,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: onChild !== undefined,
-    })
-    onChild?.(child)
-    let out = ''
-    let err = ''
-    let pending = ''
-    child.stdout.setEncoding('utf8').on('data', (c: string) => (out += c))
-    child.stderr.setEncoding('utf8').on('data', (c: string) => {
-      err = `${err}${c}`.slice(-STDERR_TAIL_CHARS)
-      const lines = `${pending}${c}`.split('\n')
-      pending = lines.pop() ?? ''
-      for (const l of lines) if (l.trim()) say(l)
-    })
-    child.once('error', reject)
-    child.once('close', (code, signal) => {
-      if (pending.trim()) say(pending)
-      if (code !== 0) {
-        const why = `exit=${code ?? signal}: ${err.trim().split('\n').slice(-6).join(' | ')}`
-        reject(new Error(`pre-enqueue check for ${job.stream} failed (${why})`))
-        return
-      }
-      try {
-        resolve(JSON.parse(out) as PreEnqueueRun)
-      } catch (e) {
-        reject(new Error(`pre-enqueue check for ${job.stream}: unparseable child result (${e})`))
-      }
-    })
-  })
+  const argv = [OVERLAP_SCRIPT, PRE_ENQUEUE_CHILD_FLAG, JSON.stringify({ job, repoRoot })]
+  const at = { cwd: repoRoot, env: env as NodeJS.ProcessEnv, say, onChild }
+  return runJsonChild<PreEnqueueRun>(`pre-enqueue check for ${job.stream}`, argv, at)
 }
 
 function runPreEnqueueChildMain(input: string): void {
@@ -434,12 +432,18 @@ export async function runKernelReviewOverlap(
       value => ({ value }),
       (error: unknown) => ({ error }),
     )
-  const guard =
-    deps.preReviewGuard ??
-    (h =>
-      preReviewKernelGuard(job, { ...deps, env: process.env, scheduler: spawnPoolScheduler }, h))
-  const contradicted = `${tag}_PRE_REVIEW_GUARD_CONTRADICTED job=${job.stream} (merged-tree check passed; reviewing)`
-  const preReview = await preReviewOutcome(guard(head0), settled, deps.recheckFlake, () =>
+  const run = deps.startReview()
+  run.done.catch(() => undefined) // read below, once the guard has settled
+  const guardAt = Date.now()
+  const guard = async () => {
+    const start = deps.preReviewGuard ?? (h => startPreReviewGuard(job, deps, h))
+    const failure = await start(head0)
+    const at = `head=${short(head0)} outcome=${failure ? 'failed' : 'no-failure'}`
+    sayKernelStep(say, job.stream, 'guard', guardAt, at)
+    return failure
+  }
+  const contradicted = `${tag}_PRE_REVIEW_GUARD_CONTRADICTED job=${job.stream} (merged-tree check passed; review goes on)`
+  const preReview = await preReviewOutcome(await guard(), settled, deps.recheckFlake, () =>
     say(contradicted),
   )
   switch (preReview.kind) {
@@ -457,16 +461,17 @@ export async function runKernelReviewOverlap(
       break
     case 'failed': {
       const { failure } = preReview
+      await run.cancel('guard')
       for (const line of held) say(line)
       say(
-        `${tag}_PRE_REVIEW_ABORT job=${job.stream} reason=${failure.reason} (R3-05 review not started)`,
+        `${tag}_PRE_REVIEW_ABORT job=${job.stream} reason=${failure.reason} (R3-05 review cancelled)`,
       )
       return { review: { ok: false, detail: PRE_REVIEW_GUARD_FAILED }, pre: failure, preReview }
     }
     default:
       return assertNever(preReview)
   }
-  const reviewed = await reviewBoundToHead(job, deps, { started, head0, held, settled })
+  const reviewed = await reviewBoundToHead(job, deps, { started, head0, held, settled, run })
   return { ...reviewed, preReview }
 }
 
@@ -517,10 +522,11 @@ async function reviewBoundToHead(
     head0: string | null
     held: string[]
     settled: Promise<Settled<PreEnqueueRun>>
+    run: ReviewRun
   },
 ): Promise<{ review: OverlapReview; pre: PreEnqueueResult | null }> {
-  const { runReview, startPreEnqueue, reviewFailureDetail, git, repoRoot, say } = deps
-  const { started, head0, held, settled } = s
+  const { startReview, startPreEnqueue, reviewFailureDetail, git, repoRoot, say } = deps
+  const { started, head0, held, settled, run } = s
   const startPinOnly =
     deps.startPinOnlyCheck ??
     (async (lineSay: Say, pinnedTests: readonly string[]) =>
@@ -532,7 +538,7 @@ async function reviewBoundToHead(
   const tag = `[kovo-dispatch] KERNEL_REVIEW_OVERLAP`
   let review: OverlapReview
   try {
-    review = await runReview()
+    review = await run.done
   } catch (err) {
     await settled
     throw err
@@ -612,7 +618,7 @@ async function reviewBoundToHead(
   say(`${tag}_RERUN job=${job.stream} mode=serial ${heads} final=${short(head())}`)
   // Serial fallback, held to the same binding: the check must run on exactly the head the review passed on.
   const serialFrom = head()
-  const serial = await runReview()
+  const serial = await startReview().done
   if (!serial.ok) return { review: serial, pre: null }
   const reviewed = head()
   if (!vouches(serial, serialFrom, reviewed))
@@ -694,6 +700,16 @@ if (isMain && process.argv[2] === FAST_GUARD_CHILD_FLAG) {
     const v = runKernelFastGuard(process.cwd(), base, process.env, nodeSpawnSync)
     process.stdout.write(`${JSON.stringify(v)}\n`)
   }
+}
+if (isMain && process.argv[2] === PRE_REVIEW_GUARD_CHILD_FLAG) {
+  const { job, repoRoot, head } = JSON.parse(process.argv[3] ?? '') as {
+    job: OverlapJob
+    repoRoot: string
+    head: string | null
+  }
+  const say = (line: string) => void process.stderr.write(`${line}\n`)
+  const deps = { git: defaultGit, repoRoot, say, env: process.env, scheduler: spawnPoolScheduler }
+  process.stdout.write(JSON.stringify(preReviewKernelGuard(job, deps, head)))
 }
 if (isMain && process.argv[2] === PRE_ENQUEUE_CHILD_FLAG) {
   try {

@@ -51,7 +51,12 @@ import {
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
-import { killGroup, launch } from './pre-enqueue-static-launch.mts'
+import {
+  killGroup,
+  launch,
+  type TogetherEnd,
+  togetherArgv,
+} from './pre-enqueue-static-launch.mts'
 import * as strictScope from './pre-enqueue-strict-scope.mts'
 import {
   GATE_SPECS_TIMEOUT_MS,
@@ -461,7 +466,7 @@ function staticFailure(failed: readonly CheckFailure[]) {
   } satisfies StaticRatchetFailure
 }
 
-/** Wall clock of one guard suite process (`node --test <suite>`; each measured < 3s alone). */
+/** Wall clock of one guard suite process (`node --test <suite>`). */
 const KERNEL_GUARD_SUITE_TIMEOUT_MS = 120_000
 type SpawnText = (
   cmd: string,
@@ -485,9 +490,37 @@ function guardSuiteTestCount(output: string, file: string): number {
   return [...output.matchAll(/^# Subtest: (.+)$/gm)].filter(m => !m[1]!.endsWith(file)).length
 }
 
+/** `steps` side by side through one `run` child, their ends in order (each as `spawnSync` would report it). */
+function runTogether(
+  steps: ReadonlyArray<{ readonly argv: string[]; readonly timeout: number }>,
+  run: Run,
+): InfraVerdict<Array<TogetherEnd & { error?: Error }>> {
+  const label = 'kernel fast guard'
+  const argv = togetherArgv(steps.map(s => ({ argv: s.argv, timeoutMs: s.timeout })))
+  const r = run(process.execPath, argv, {}) // each step has its own wall clock
+  const printed = syncGateVerdict(
+    r,
+    label,
+    verdictExitsReading([0], () => String(r.stdout ?? '')),
+  )
+  if (printed.kind === 'inconclusive') return printed
+  try {
+    const ends = JSON.parse(printed.value) as TogetherEnd[]
+    if (ends.length !== steps.length) throw new Error(`${ends.length} of ${steps.length} steps`)
+    return conclusive(
+      ends.map(e =>
+        e.fault ? { ...e, error: Object.assign(new Error(e.fault), { code: e.fault }) } : e,
+      ),
+    )
+  } catch (err) {
+    return inconclusive('no_verdict', `${label}: ${(err as Error).message}`)
+  }
+}
+
 /**
- * The kernel fast guard on the checkout `wt` (~6s): the KERNEL_GUARD_CHECK_IDS of the gate registry (args exactly as
- * the gate runs them, `base` = its `KOVO_GATE_BASE_REF`) + one `node --test` process per KERNEL_GUARD_SUITES file.
+ * The kernel fast guard on the checkout `wt`: the KERNEL_GUARD_CHECK_IDS of the gate registry (args exactly as
+ * the gate runs them, `base` = its `KOVO_GATE_BASE_REF`) + one `node --test` process per KERNEL_GUARD_SUITES file, all
+ * side by side: it takes as long as its longest one (`kernel-parity-pin`, which grows with the corpus).
  * Shared by the R3-05 pre-review guard (kovo-dispatch-kernel-overlap) and the post-review reviewer check.
  */
 export function runKernelFastGuard(
@@ -525,13 +558,15 @@ export function runKernelFastGuard(
       timeout: KERNEL_GUARD_SUITE_TIMEOUT_MS,
     })),
   ]
-  for (const step of steps) {
-    const r = run(process.execPath, step.argv, {}, step.timeout)
+  const ends = runTogether(steps, run)
+  if (ends.kind === 'inconclusive') return { kind: 'fault', detail: ends.detail }
+  for (const [i, step] of steps.entries()) {
+    const r = ends.value[i]!
     const label = `kernel fast guard: ${step.label}`
     // Static checks and `node --test` suites alike: 0 pass, 1 fail; any other exit names no verdict.
     const verdict = syncGateVerdict(r, label, STATIC_CHECK_EXITS)
     if (verdict.kind === 'inconclusive') return { kind: 'fault', detail: verdict.detail }
-    const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`
+    const output = `${r.stdout}\n${r.stderr}`
     const suite = step.argv[0] === '--test' ? step.label : undefined
     // A suite exiting 0 after running no test is no evidence (e.g. an inherited test-runner context).
     if (verdict.value === 'pass' && suite && guardSuiteTestCount(output, suite) === 0)
