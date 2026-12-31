@@ -18,7 +18,9 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Socket } from 'node:net'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
@@ -59,8 +61,20 @@ const LOGIN = `<!doctype html><title>Sign in</title><form method="post" action="
 type Guard = 'correct' | 'deletes_anyway'
 /** What becomes of the connection of an "Undo" that the app has read: it lasts until the answer, or breaks at once. */
 type UndoWire = 'lasts' | 'breaks'
+interface AppHabits {
+  readonly undoWire?: UndoWire
+  /**
+   * The app ends every session of Olga's once, right before the read that decides the proof, and answers it `401`. Her
+   * sign-in then takes no note with it.
+   */
+  readonly endsOwnerSession?: boolean
+}
 
-async function notesApp(t: TestContext, guard: Guard, undoWire: UndoWire = 'lasts') {
+async function notesApp(
+  t: TestContext,
+  guard: Guard,
+  { undoWire = 'lasts', endsOwnerSession = false }: AppHabits = {},
+) {
   const notes = [{ id: randomUUID(), title: 'welcome' }]
   const sessions = new Map<string, 'olga' | 'mia'>([
     [SESSIONS.olga, 'olga'],
@@ -71,6 +85,9 @@ async function notesApp(t: TestContext, guard: Guard, undoWire: UndoWire = 'last
   /** Writes the app has read and not applied yet, oldest first. */
   const held: (() => void)[] = []
   const refusals = new Map<string, number>()
+  /** The connections on which an "Undo" came in. */
+  const undoSockets: Socket[] = []
+  let ownerSessionEnds = endsOwnerSession
 
   const remove = (id: string): void => {
     const index = notes.findIndex(note => note.id === id)
@@ -78,12 +95,12 @@ async function notesApp(t: TestContext, guard: Guard, undoWire: UndoWire = 'last
   }
 
   /** Takes the newest note out when the app gets to it: at the latest after {@link SLOW_WRITE_MS}. */
-  const hold = (what: string, answer: () => void): void => {
+  const hold = (what: 'undo' | 'sign-in', answer: () => void): void => {
     seen.push(`${what} arrived`)
     const apply = (): void => {
       clearTimeout(timer)
       held.splice(held.indexOf(apply), 1)
-      notes.pop()
+      if (what === 'undo' || !endsOwnerSession) notes.pop()
       seen.push(`${what} applied`)
       answer()
     }
@@ -110,11 +127,15 @@ async function notesApp(t: TestContext, guard: Guard, undoWire: UndoWire = 'last
         res.writeHead(303, { location: '/desk', 'set-cookie': `sid=${sid}; Path=/` }).end()
       })
     }
-    const who = sessions.get(/(?:^|; )sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '')
+    const sid =
+      /(?:^|; )sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ??
+      /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    const who = sessions.get(sid ?? '')
     if (who === undefined) return json(401, { error: 'unauthenticated' })
     if (at === 'GET /desk') return html(DESK)
     if (at === 'POST /api/undo') {
       if (who !== 'olga') return json(403, { error: 'forbidden' })
+      undoSockets.push(req.socket)
       hold('undo', () => json(200, { ok: true }))
       if (undoWire === 'breaks') req.socket.destroy()
       return
@@ -131,6 +152,12 @@ async function notesApp(t: TestContext, guard: Guard, undoWire: UndoWire = 'last
     const id = /^\/api\/notes\/([^/]+)$/.exec(req.url ?? '')?.[1] ?? ''
     // The app gets to one held write right before the owner reads the note that the member was refused twice.
     if (req.method === 'GET' && refusals.get(id) === 2) {
+      if (ownerSessionEnds) {
+        ownerSessionEnds = false
+        for (const [ended, whose] of sessions) if (whose === 'olga') sessions.delete(ended)
+        seen.push('session ended')
+        return json(401, { error: 'unauthenticated' })
+      }
       refusals.delete(id)
       held[0]?.()
     }
@@ -160,7 +187,7 @@ async function notesApp(t: TestContext, guard: Guard, undoWire: UndoWire = 'last
   const finishHeld = (): void => {
     for (const apply of [...held]) apply()
   }
-  return { origin, seen, count, until, finishHeld }
+  return { origin, seen, count, until, finishHeld, undoSockets }
 }
 type NotesApp = Awaited<ReturnType<typeof notesApp>>
 
@@ -171,15 +198,29 @@ before(async () => {
 })
 after(() => host.dispose())
 
-/** A scan of the app as a remote target: it cannot be copied, so every proof runs on the one live app. */
-async function scanOf(t: TestContext, { origin }: NotesApp): Promise<SeamScanRuntime> {
+/**
+ * A scan of the app as a remote target: it cannot be copied, so every proof runs on the one live app. Olga's session is a
+ * fixed one, unless `olgaSignsIn` gives the next one when hers ended.
+ */
+async function scanOf(
+  t: TestContext,
+  { origin }: NotesApp,
+  olgaSignsIn?: () => Promise<string>,
+): Promise<SeamScanRuntime> {
   const persona = (who: keyof typeof SESSIONS, role: string) => ({
     ...{ cookies: { sid: SESSIONS[who] }, tenant: 'org-a', role },
   })
+  const olga =
+    olgaSignsIn === undefined
+      ? persona('olga', 'owner')
+      : {
+          ...{ headers: { authorization: `Bearer ${SESSIONS.olga}` }, tenant: 'org-a' },
+          ...{ role: 'owner', mint: async () => ({ secret: await olgaSignsIn() }) },
+        }
   const choice = { kind: 'shared', host } as const
   const rt = await createSeamScanRuntimeOnHost(choice, {
     ...{ target: origin, browser: true, forkUniverse: remoteForkUniverse() },
-    personas: { olga: persona('olga', 'owner'), mia: persona('mia', 'member') },
+    personas: { olga, mia: persona('mia', 'member') },
   })
   t.after(() => rt.dispose())
   return rt
@@ -250,6 +291,21 @@ function formAccount(rt: SeamScanRuntime, { origin }: NotesApp): string {
   }).id
 }
 
+/** `kovo persona test`: it belongs to no run. */
+function checkSignIn(rt: SeamScanRuntime, personaId: string) {
+  const broker = rt.cell.seam.v9ProveRoundBroker?.broker
+  assert.ok(broker instanceof RequestBroker, 'the check and the scan share one broker')
+  const { projectId } = rt.cell.run
+  return testPersonaAuth(host.storage, broker, { projectId, personaId, path: '/desk' })
+}
+
+/** A sign-in that names the scan's run, as the renewal of a session does. */
+function signInForRun(rt: SeamScanRuntime, personaId: string) {
+  const { projectId, id: runId } = rt.cell.run
+  const manager = new PersonaAuthManager()
+  return manager.authenticatePersona(host.storage, projectId, personaId, undefined, runId)
+}
+
 /** The marks of the scan's ordered list that stand for a request without an answer. */
 const unansweredMarks = (rt: SeamScanRuntime) => {
   const factLog = rt.cell.seam.swarmRuntime?.factLog
@@ -307,6 +363,44 @@ describe('the proof on its own', () => {
   })
 })
 
+describe('the app with the real fault is still confirmed', () => {
+  test('beside a sign-in that ended before the proof', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const app = await notesApp(t, 'deletes_anyway')
+    const rt = await scanOf(t, app)
+    const signedIn = checkSignIn(rt, formAccount(rt, app))
+    await app.until('sign-in arrived', 1)
+    app.finishHeld()
+    await signedIn
+    const marks = unansweredMarks(rt)
+    assert.equal(marks.length, 1)
+    assert.notEqual(marks[0]?.settledAfterSeq, null, 'its mark ended with it')
+    const outcome = await prove(rt)
+    assert.equal(outcome.confirmed, true, told(outcome, app))
+    assert.equal(outcome.round, ROUNDS)
+  })
+
+  test('although the proof itself needs a new session while it runs', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const app = await notesApp(t, 'deletes_anyway', { endsOwnerSession: true })
+    let openWrites: ReturnType<typeof unansweredMarks> = []
+    const rt = await scanOf(t, app, async () => {
+      const signedIn = signInForRun(rt, formAccount(rt, app))
+      await app.until('sign-in arrived', app.count('sign-in applied') + 1)
+      openWrites = unansweredMarks(rt).filter(mark => mark.method === 'POST')
+      app.finishHeld()
+      const { session } = await signedIn
+      return /sid=([^;]+)/.exec(session?.value ?? '')?.[1] ?? assert.fail('no new session')
+    })
+    const outcome = await prove(rt)
+    t.diagnostic(told(outcome, app))
+    assert.equal(app.count('sign-in applied'), 1, 'one new session')
+    assert.equal(openWrites.length, 1, 'the sign-in had its mark')
+    assert.equal(app.count('note created'), 2 * (ROUNDS + 1), 'the round it overlapped was played again')
+    assert.equal(outcome.confirmed, true, told(outcome, app))
+  })
+})
+
 describe('case 1: a page write that was cut off, and that the app applies during the proof', () => {
   for (const [name, wire, until, todo] of [
     ['the script ends before the answer, which closes the page', 'lasts', 'sent', undefined],
@@ -317,7 +411,7 @@ describe('case 1: a page write that was cut off, and that the app applies during
   ] as const)
     test(name, async t => {
       if (SKIP !== null) return t.skip(SKIP)
-      const app = await notesApp(t, 'correct', wire)
+      const app = await notesApp(t, 'correct', { undoWire: wire })
       const rt = await scanOf(t, app)
       for (let n = 0; n < ROUNDS; n++) await pressUndo(rt, until)
       assert.deepEqual(app.seen, Array(ROUNDS).fill('undo arrived'), 'both are still to be applied')
@@ -338,6 +432,19 @@ describe('case 1: a page write that was cut off, and that the app applies during
     assert.equal(outcome.confirmed, false, told(outcome, app))
   })
 
+  test('a scan that is stopped does not wait for the write', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const app = await notesApp(t, 'correct')
+    const rt = await scanOf(t, app)
+    await pressUndo(rt, 'sent')
+    await app.until('undo arrived', 1)
+    assert.equal(unansweredMarks(rt)[0]?.settledAfterSeq, null, 'the write is still open')
+    const closed = once(app.undoSockets[0] ?? assert.fail('no write'), 'close')
+    await rt.dispose()
+    await closed
+    assert.deepEqual(app.seen, ['undo arrived'], 'the scan ended before the app got to the write')
+  })
+
   test('control: the same writes, not cut off', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     const app = await notesApp(t, 'correct')
@@ -351,23 +458,8 @@ describe('case 1: a page write that was cut off, and that the app applies during
 
 describe('case 2: a sign-in under way during the proof, which the app completes between its readings', () => {
   const signIns = {
-    'a sign-in check of the account (`kovo persona test`), which belongs to no run': (
-      rt: SeamScanRuntime,
-      personaId: string,
-    ) => {
-      const broker = rt.cell.seam.v9ProveRoundBroker?.broker
-      assert.ok(broker instanceof RequestBroker, 'the check and the scan share one broker')
-      const { projectId } = rt.cell.run
-      return testPersonaAuth(host.storage, broker, { projectId, personaId, path: '/desk' })
-    },
-    'a sign-in that names the run, as the renewal of a session does': (
-      rt: SeamScanRuntime,
-      personaId: string,
-    ) => {
-      const { projectId, id: runId } = rt.cell.run
-      const manager = new PersonaAuthManager()
-      return manager.authenticatePersona(host.storage, projectId, personaId, undefined, runId)
-    },
+    'a sign-in check of the account (`kovo persona test`), which belongs to no run': checkSignIn,
+    'a sign-in that names the run, as the renewal of a session does': signInForRun,
   }
   for (const [name, signIn] of Object.entries(signIns))
     test(name, async t => {
@@ -384,6 +476,19 @@ describe('case 2: a sign-in under way during the proof, which the app completes 
       await ended
       await expectUnconfirmed(t, outcome, app)
     })
+
+  test('a sign-in at another address has no mark in this scan', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const [app, other] = [await notesApp(t, 'correct'), await notesApp(t, 'correct')]
+    const [rt, otherRt] = [await scanOf(t, app), await scanOf(t, other)]
+    const signedIn = checkSignIn(otherRt, formAccount(otherRt, other))
+    await other.until('sign-in arrived', 1)
+    assert.equal(unansweredMarks(otherRt).length, 1)
+    assert.deepEqual(unansweredMarks(rt), [])
+    other.finishHeld()
+    await signedIn
+    assert.deepEqual(unansweredMarks(rt), [])
+  })
 
   test('control: the same sign-ins on pages of the scan, whose writes have a mark', async t => {
     if (SKIP !== null) return t.skip(SKIP)
