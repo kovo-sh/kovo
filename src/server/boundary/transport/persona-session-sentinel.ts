@@ -91,7 +91,8 @@ export interface PersonaSessionSentinel {
  * or not. On an expiry of the shared session the account's check page is asked first, inside the flight that whoever needs
  * the answer waits for: while it serves the account, nothing is renewed. Then an isolated session re-mints and a shared one
  * without a run-bound `PersonaReauth` runs the broker-wide re-auth, single-flighted per SESSION;
- * otherwise (static / arena, run-bound ADT, failed refresh) the custody confirms death on the persona's known-good liveness endpoint, then adopts an escrowed credential, re-mints,
+ * otherwise (static / arena, run-bound ADT, failed refresh) the custody confirms death on the persona's
+ * known-good liveness endpoint, then adopts an escrowed credential, re-mints,
  * or publishes ONE `[auth_degraded]`. `null` when no refresh applies.
  */
 export async function runPersonaSessionSentinel(

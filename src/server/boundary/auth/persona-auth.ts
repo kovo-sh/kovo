@@ -480,7 +480,8 @@ export class PersonaAuthManager {
    * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`: `unisolatable` for a static
    * or imported credential, `fault` when the store or config names no login to run. The sign-ins of one account take turns,
    * and one the app throttled is tried again after the wait it named, as long as somebody is `waiting`.
-   * THROWS when the login itself aborts or yields no session. A `fork` universe signs in to that lab fork only (`loginHostIn`): not one byte reaches the live target.
+   * THROWS when the login itself aborts or yields no session. A `fork` universe signs in
+   * to that lab fork only (`loginHostIn`): not one byte reaches the live target.
    */
   async mintIsolatedPersonaSession(
     personaHandle: string,
