@@ -1,11 +1,12 @@
 /**
- * Three things a real app does with the lab's fakes (in-process, no listener):
+ * What a real app does with the lab's fakes (in-process, no listener):
+ *   - each start of a sign-in gives it one code;
  *   - its API takes an access token made for it and refuses an ID token, at every provider;
  *   - Google's userinfo takes the access token as `?access_token=` too, through the same check as the bearer header;
  *   - the links of a captured email are the ones its reader could open, not every URI in its markup.
  */
 import assert from 'node:assert/strict'
-import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
+import { createHmac, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { test } from 'node:test'
 import {
   LAB_IDP_FIELDS,
@@ -61,7 +62,7 @@ const AT: Record<Provider, Record<'authorize' | 'token' | 'keys' | 'userinfo', s
   },
 }
 
-function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
+function signInLab(api: { audience?: string[]; scopes?: string[] } = {}, budget = BUDGET) {
   let now = 1_800_000_000_000
   const nowMs = () => now
   const log = () => undefined
@@ -76,10 +77,10 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
     claimNames: { roles: 'roles', groups: 'groups' },
   })
   let primary = MockOidcProvider.create(
-    { issuer: ISSUER, tokenLifetimeSec: 3600, grantBudgetBytes: BUDGET },
+    { issuer: ISSUER, tokenLifetimeSec: 3600, grantBudgetBytes: budget },
     nowMs,
   )
-  let idp = LabIdp.configure(config, null, { primary, grantBudgetBytes: BUDGET, nowMs, log })
+  let idp = LabIdp.configure(config, null, { primary, grantBudgetBytes: budget, nowMs, log })
   const ask = (
     href: string,
     headers: Array<[string, string]> = [],
@@ -105,7 +106,8 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
     assert.equal(answer.status, 200, answer.body)
     return JSON.parse(answer.body)
   }
-  const signIn = (provider: Provider, scope = 'openid email'): Tokens => {
+  /** The sign-in page an app's start leads to. */
+  const start = (provider: Provider, scope = 'openid email'): URL => {
     const { authorize } = AT[provider]
     const query = new URLSearchParams({
       client_id: client.clientId,
@@ -115,21 +117,33 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
     })
     const page = locationOf(ask(`${authorize}?${query}`), authorize)
     assert.equal(page.pathname, LAB_IDP_SIGN_IN_PATH)
+    return page
+  }
+  /** The account's answer to that page. */
+  const answer = (page: URL): ExtHttpReply => {
     const request = page.searchParams.get('request') ?? ''
-    const back = ask(page.href, [], {
+    return ask(page.href, [], {
       [LAB_IDP_FIELDS.account]: ADA.email,
-      [LAB_IDP_FIELDS.proof]: labIdpProof(ADA.password, request, ADA.email),
+      [LAB_IDP_FIELDS.proof]: labIdpProof(
+        ADA.password,
+        { origin: page.origin, request },
+        ADA.email,
+      ),
     })
+  }
+  const signIn = (provider: Provider, scope?: string): Tokens => {
+    const back = answer(start(provider, scope))
     return redeem(provider, {
       grant_type: 'authorization_code',
-      code: locationOf(back, authorize).searchParams.get('code') ?? '',
+      code: locationOf(back, CALLBACK).searchParams.get('code') ?? '',
       redirect_uri: CALLBACK,
     })
   }
   return {
     ask,
     advance: (ms: number) => (now += ms),
-    signIn,
+    ...{ start, answer, signIn },
+    saved: () => idp.snapshot(),
     renew: (provider: Provider, refresh_token: string) =>
       redeem(provider, { grant_type: 'refresh_token', refresh_token }),
     google: () => signIn('google').access_token,
@@ -138,7 +152,7 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
     restart: (edit: (saved: string) => string) => {
       const saved = JSON.parse(edit(JSON.stringify([primary.snapshot(), idp.snapshot()])))
       primary = MockOidcProvider.restore(saved[0], nowMs)
-      idp = LabIdp.restore(saved[1], { primary, grantBudgetBytes: BUDGET, nowMs, log })
+      idp = LabIdp.restore(saved[1], { primary, grantBudgetBytes: budget, nowMs, log })
     },
     signingKey: () => createPrivateKey({ key: primary.snapshot().signingJwk, format: 'jwk' }),
   }
@@ -267,6 +281,48 @@ test('what was issued before an update goes on, and a renewal follows the new ru
   const signature = sign('sha256', Buffer.from(`${head}.${body}`), lab.signingKey())
   const old = `${head}.${body}.${signature.toString('base64url')}`
   assert.equal(lab.ask(OWN_USERINFO, bearer(old)).status, 200)
+})
+
+test('a sign-in request is good for one code, also after a restart', () => {
+  const lab = signInLab()
+  const [status, NOT_VALID] = [(page: URL) => lab.answer(page).status, 400]
+  for (const provider of ['google', 'microsoft', 'oidc'] as const) {
+    const [used, open] = [lab.start(provider), lab.start(provider)]
+    assert.notEqual(used.href, open.href, 'two starts are two requests')
+    assert.equal(status(used), 302, provider)
+    assert.equal(status(used), NOT_VALID, provider)
+    lab.restart(saved => saved)
+    assert.equal(status(used), NOT_VALID, `${provider}: restarted`)
+    assert.equal(lab.ask(used.href).status, NOT_VALID, 'its page is gone too')
+    assert.equal(status(open), 302, `${provider}: one that was open before the restart`)
+  }
+  // A lab that runs an older version shares the file, and refuses a key it does not know.
+  assert.deepEqual(Object.keys(lab.saved()).sort(), ['config', 'sealKey', 'vendors'])
+})
+
+test('a request sealed before an update starts again from the app', () => {
+  const lab = signInLab()
+  const page = lab.start('google')
+  const [payload = ''] = (page.searchParams.get('request') ?? '').split('.')
+  const { provider, query } = JSON.parse(Buffer.from(payload, 'base64url').toString())
+  const before = Buffer.from(JSON.stringify({ provider, query })).toString('base64url')
+  const key = Buffer.from(lab.saved().sealKey, 'base64url')
+  const mac = createHmac('sha256', key).update(before).digest('base64url')
+  page.searchParams.set('request', `${before}.${mac}`)
+  assert.equal(lab.ask(page.href).status, 400)
+  assert.equal(lab.answer(page).status, 400)
+})
+
+test('a request whose code may have left the ledger is not taken again', () => {
+  const lab = signInLab({}, 8 * 1024)
+  const used = lab.start('oidc')
+  assert.equal(lab.answer(used).status, 302)
+  // Each sign-in is recorded in the ledger, whose oldest records make room.
+  for (let i = 0; i < 8; i++) {
+    lab.signIn('google')
+    assert.equal(lab.answer(used).status, 400, `after ${i + 1} more sign-ins`)
+  }
+  assert.equal(lab.answer(lab.start('oidc')).status, 302)
 })
 
 test("Google's userinfo gives a query token the same answer as a bearer header", () => {

@@ -330,6 +330,26 @@ export class MockOidcProvider {
     return structuredClone(this.#ledgerOwner.#state.issuanceLedger)
   }
 
+  /** Host-only: the place in the lab's ledger that its next issuance gets. */
+  get nextIssuance(): number {
+    return this.#ledgerOwner.#state.issuanceLedger.nextSeq
+  }
+
+  /**
+   * Host-only: whether `code` may have been given out since the ledger stood at `since`. Also true when records from then on
+   * are evicted: nobody can tell any more.
+   */
+  mayHaveIssued(code: string, since: number): boolean {
+    const { evicted, records } = this.#ledgerOwner.#state.issuanceLedger
+    const digest = sha256Hex(code)
+    return evicted > since || records.slice(since - evicted).some(r => r.artifactSha256 === digest)
+  }
+
+  /** Host-only: `/authorize` as {@link handle} answers it, with `code` as the one it gives. */
+  authorizeWithCode(params: URLSearchParams, code: string): ExtHttpReply {
+    return this.#authorize(params, code)
+  }
+
   upsertClient(client: OidcClient): void {
     const parsed = clientSchema.parse(client)
     this.#state.clients = [
@@ -372,7 +392,7 @@ export class MockOidcProvider {
       case '/jwks.json':
         return json(200, { keys: [this.#publicJwk] })
       case '/authorize':
-        return this.#authorize(form)
+        return this.#authorize(form, b64url(randomBytes(32)))
       case '/token':
         return req.method === 'POST'
           ? this.#token(req, form)
@@ -421,7 +441,7 @@ export class MockOidcProvider {
     return hit === undefined ? null : hit[1]
   }
 
-  #authorize(params: URLSearchParams): ExtHttpReply {
+  #authorize(params: URLSearchParams, code: string): ExtHttpReply {
     const client = this.#state.clients.find(c => c.clientId === params.get('client_id'))
     const redirectUri = params.get('redirect_uri')
     if (client === undefined) return oauthError(400, 'invalid_client', 'unknown client_id')
@@ -460,7 +480,6 @@ export class MockOidcProvider {
         t => t.ticketSha256 !== ticketSha256,
       )
     const nowMs = this.#nowMs()
-    const code = b64url(randomBytes(32))
     this.#admitGrant({
       kind: 'code',
       token: code,
