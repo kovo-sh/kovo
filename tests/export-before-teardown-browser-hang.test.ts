@@ -1,201 +1,82 @@
 /**
- * A finished scan whose Chromium hangs in `browser.close()` keeps its findings: `finishCliScan` (the end of `kovo scan`)
- * writes all four files before it tears anything down, the hung close ends at its registered deadline with Chromium
- * killed, and the run's timeline names the step. Real SQLite, `Execution` and Chromium: the hang is a `SIGSTOP`ped
- * browser process, the deadline's clock is the only fake.
+ * A finished scan whose browser hangs in `browser.close()` keeps its findings: `finishCliScan` (the end of `kovo scan`)
+ * writes all four files before it tears anything down, the hung close ends at its registered deadline with the browser
+ * killed, and the run's timeline names the step. Real SQLite, `Execution` and Playwright; the browser is a stub
+ * executable that never closes. `tests/ui/export-before-teardown-real-browser.test.ts` hangs a real Chromium.
+ *
+ * @isolated: Playwright reads PLAYWRIGHT_BROWSERS_PATH once, when it loads
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
-import { setImmediate as turn } from 'node:timers/promises'
-import { eq } from 'drizzle-orm'
-import { finishCliScan, type CliScanFinish } from '../scripts/lib/cli-scan-finish.ts'
-import { Execution } from '../src/server/execution.ts'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { finishCliScan } from '../scripts/lib/cli-scan-finish.ts'
 import { RESULTS_EVENT } from '../src/server/observability/post-loop-results.ts'
 import { TEARDOWN_STEP_EVENT } from '../src/server/orchestration/teardown-steps.ts'
-import { BROWSER_TEARDOWN_STEP_DEADLINE_MS } from '../src/server/run-safety-budgets.ts'
-import { findings } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
-import {
-  advisoryRun,
-  ORIGIN,
-  OUTSIDER,
-  READ_NOTE,
-  SEARCH,
-  type AdvisoryFixture,
-} from './helpers/advisory-run.ts'
+import { advisoryRun, READ_NOTE, SEARCH } from './helpers/advisory-run.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
+import {
+  assertHungCloseCostsNoFile,
+  filesIn,
+  jsonOf,
+  scanOf,
+  settle,
+  teardownSteps,
+  visit,
+} from './helpers/hung-browser-scan.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 
-/** The run is over: each finding cites the exchange that showed it, the report is saved, and the row is terminal. */
-function settle({ store, runId, ids }: AdvisoryFixture, status: 'complete' | 'stopped') {
-  const run = store.run(runId)
-  const worker = store.makeWorker(run, 'investigation', run.candidates[0]!, 'probe', 'test')
-  const exchange = store.recordExchange({
-    ...{ runId, assignmentId: worker.id, scopeRevision: run.scopeRevision, origin: ORIGIN },
-    ...{ finalOrigin: ORIGIN, redirectOrigins: [], method: 'GET', pathAndQuery: '/api/search' },
-    ...{ personaHandle: OUTSIDER.handle, reqHeaders: {}, status: 200, durationMs: 1 },
-    ...{ mediaType: 'application/json', respHeaders: {}, body: '[]', extent: 'whole' },
+/** Answers Playwright's connect over the DevTools pipe, refuses every page, and never answers `Browser.close`. */
+const STUB_BROWSER = `#!${process.execPath}
+const { createReadStream, writeSync } = require('node:fs')
+const results = {
+  'Browser.getVersion': { product: 'HeadlessChrome/1.0', revision: '1', userAgent: 'HeadlessChrome' },
+  'Target.setAutoAttach': {},
+}
+let pending = ''
+createReadStream(null, { fd: 3, encoding: 'utf8' })
+  .on('data', chunk => {
+    const messages = (pending + chunk).split('\\0')
+    pending = messages.pop()
+    for (const { id, method } of messages.map(text => JSON.parse(text))) {
+      if (method === 'Browser.close') continue
+      const result = results[method]
+      const reply = result ? { id, result } : { id, error: { code: -32601, message: 'stub browser' } }
+      writeSync(4, JSON.stringify(reply) + '\\0')
+    }
   })
-  for (const id of ids) {
-    const [row] = store.db.select().from(findings).where(eq(findings.id, id)).all()
-    const finding = { ...row!.finding, exchangeIds: [exchange.id] }
-    store.db.update(findings).set({ finding }).where(eq(findings.id, id)).run()
-  }
-  store.writeReport(store.run(runId), false)
-  store.updateRun(runId, { phase: 'complete', status })
-  return store.run(runId)
-}
-
-function scanOf(
-  { store, runId, outDir }: AdvisoryFixture,
-  finalRun: CliScanFinish['finalRun'],
-): Omit<CliScanFinish, 'stopEngine'> {
-  mkdirSync(outDir, { recursive: true })
-  return {
-    ...{ storage: store, finalRun, diffScopes: [], modelProfiles: null },
-    opts: { outputDir: outDir, sarifPath: undefined, failOn: 'high' },
-    emit: (kind, message, detail) => void store.event(runId, kind, message, detail),
-    certifyAdvisories: async () => null,
-    labSeed: { kind: 'none' },
-  }
-}
-
-const jsonOf = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-
-/** The four files, by what a reader looks for in each. */
-function filesIn(dir: string) {
-  const names = readdirSync(dir)
-  const nameOf = (extension: string) => {
-    const name = names.find(candidate => candidate.endsWith(extension))
-    assert.ok(name, `no ${extension} in ${names.join(', ')}`)
-    return join(dir, name)
-  }
-  return {
-    markdown: readFileSync(nameOf('.md'), 'utf8'),
-    sarif: readFileSync(nameOf('.sarif.json'), 'utf8'),
-    leads: jsonOf(join(dir, 'leads.json')),
-    summary: jsonOf(join(dir, 'summary.json')),
-  }
-}
-
-const teardownSteps = (store: Store, runId: string) =>
-  store
-    .eventsOfKinds(runId, [TEARDOWN_STEP_EVENT])
-    .map(({ detail }) => detail as Record<string, unknown>)
-
-/** The processes this one started that lead their own group, as Playwright's browsers do. */
-function browserPids(): number[] {
-  return execFileSync('ps', ['-eo', 'pid=,ppid=,pgid='], { encoding: 'utf8' })
-    .trim()
-    .split('\n')
-    .map(line => line.trim().split(/\s+/).map(Number))
-    .filter(([pid, ppid, pgid]) => ppid === process.pid && pid === pgid)
-    .map(([pid]) => pid!)
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function blankPage(t: TestContext): Promise<string> {
-  const server = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/html' }).end('<p>ok</p>')
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-}
+  .on('close', () => process.exit(0))
+`
 
 test('a hung browser.close() costs no file: exported first, killed at the deadline, named', async t => {
-  const fixture = await advisoryRun(t, [SEARCH])
-  const { store, runId, outDir } = fixture
-  const origin = await blankPage(t)
-  const engine = new Execution(store)
-  t.after(async () => {
-    for (const pid of browserPids()) process.kill(-pid, 'SIGKILL') // a stopped one would hang the stop
-    await engine.stop()
+  const browsers = mkdtempSync(join(tmpdir(), 'kovo-stub-browser-'))
+  t.after(() => rmSync(browsers, { recursive: true, force: true }))
+  const env = withEnv({
+    PLAYWRIGHT_BROWSERS_PATH: browsers,
+    PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS: '1',
   })
-  assert.equal(engine.ownsBrowser, true)
-  await engine.spawnRunTask(runId, 'browse', signal =>
-    engine.browser.visitPage(
-      {
-        ...{ requestGuard: UNGUARDED_REQUESTS, origin, pathAndQuery: '/' },
-        canaryToken: 'kovo-canary-teardown',
-      },
-      {
-        ...{ origin, tier: 2, maxRpsPerOrigin: 30, allowLocalLab: true, audit: () => {} },
-        canRead: candidate => candidate === origin,
-      },
-      signal,
-    ),
-  ).promise
-  const [chromium, ...others] = browserPids()
-  assert.ok(chromium !== undefined && others.length === 0, 'the pool keeps one warm Chromium')
-  const finalRun = settle(fixture, 'complete')
-
-  process.kill(-chromium, 'SIGSTOP')
-  t.mock.method(console, 'log', () => {})
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  let exitCode: number | null = null
-  const finished = finishCliScan({
-    ...scanOf(fixture, finalRun),
-    stopEngine: () => engine.stop(),
-  }).then(code => {
-    exitCode = code
-  })
-  while (!teardownSteps(store, runId).some(({ step }) => step === 'browser_close')) await turn()
-
-  // The close hangs: every file is there, and the timeline ends in the step that hangs.
-  const { markdown, sarif, leads, summary } = filesIn(outDir)
-  assert.ok(markdown.includes(SEARCH.title))
-  assert.ok(sarif.includes(fixture.ids[0]!))
-  assert.equal(leads['runId'], runId)
-  assert.deepEqual([summary['confirmedCount'], summary['exitCode']], [1, 2])
-  assert.deepEqual(
-    teardownSteps(store, runId).map(({ step, state }) => [step, state]),
-    [
-      ['engine_stop', 'started'],
-      ['browser_close', 'started'],
-    ],
+  t.after(() => env[Symbol.dispose]())
+  await assertHungCloseCostsNoFile(
+    t,
+    async (engine, signal) => {
+      const origin = 'http://127.0.0.1:9'
+      const failure = () =>
+        visit(engine, origin, signal).then(() => 'none', String)
+      // Playwright names the executable it looks for.
+      const missing = await failure()
+      const executable = /Executable doesn't exist at (.+?)$/m.exec(missing)?.[1] ?? ''
+      assert.ok(executable.startsWith(browsers), missing)
+      mkdirSync(dirname(executable), { recursive: true })
+      writeFileSync(executable, STUB_BROWSER, { mode: 0o755 })
+      assert.match(await failure(), /stub browser/)
+    },
+    () => {}, // it hangs by itself
   )
-  t.mock.timers.tick(BROWSER_TEARDOWN_STEP_DEADLINE_MS - 1)
-  for (let i = 0; i < 20; i += 1) await turn()
-  assert.deepEqual([exitCode, isRunning(chromium)], [null, true], 'not before the deadline')
-
-  t.mock.timers.tick(1)
-  await finished
-  assert.equal(exitCode, 2)
-  assert.equal(isRunning(chromium), false)
-  const ends = teardownSteps(store, runId).slice(2)
-  assert.deepEqual(
-    ends.map(({ step, state }) => [step, state]),
-    [
-      ['browser_close', 'force_killed'],
-      ['engine_stop', 'done'],
-    ],
-  )
-  assert.deepEqual(ends[0]!['killedPids'], [chromium])
-  assert.equal(ends[0]!['close'], 'timed_out')
-  assert.equal(ends[0]!['deadlineMs'], BROWSER_TEARDOWN_STEP_DEADLINE_MS)
-  // Nothing changed meanwhile, so nothing was written twice.
-  assert.equal(store.eventsOfKinds(runId, [RESULTS_EVENT]).length, 4)
 })
 
 test('what the teardown still changes reaches the files: a late ending, and the seed restore', async t => {
