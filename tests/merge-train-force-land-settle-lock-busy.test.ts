@@ -12,7 +12,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { scanLedger } from '../scripts/check-post-merge-review.mts'
 import type { PostMergeReview } from '../scripts/lib/merge-batch-finish.mts'
@@ -128,6 +128,7 @@ test('a review that fails to start is a review error of the landed range, and th
     assert.equal(code, 0, err)
     assert.match(err, /POST_MERGE_REVIEW_NOT_STARTED .*index file corrupt/)
     assert.match(err, /FORCE_LANDED .* review=error/)
+    writeFileSync(join(s.stateDir, 'coord-backlog.jsonl'), '')
     const scan = scanLedger(ledgerPath(s.stateDir))
     assert.deepEqual([scan.ok, scan.pending], [false, []], when)
     const [e, ...more] = scan.reviewErrors

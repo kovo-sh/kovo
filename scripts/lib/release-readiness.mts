@@ -13,9 +13,9 @@
  * last one, with the time it was first seen releasable.
  *
  * The record `<gate state>/release-readiness.json` is written by the standing consumer's one watcher
- * (`startReleaseReadinessWatch`). Every change of the answer writes the ledger: a landing ledgers its range review or
- * skip, a review its verdict, a P0 its close. So the watch on that one file sees them all, with no timer, and its child
- * process costs a landing nothing. `merge-queue-daemon.mjs --status` prints the record.
+ * (`startReleaseReadinessWatch`). Every change of the answer writes the ledger (a landing ledgers its range review or
+ * skip, a review its verdict, a P0 its close) or the coordinator's backlog beside it (a P0 filed or done there). So the
+ * watch on these two files sees them all, with no timer, and its child process costs a landing nothing. `merge-queue-daemon.mjs --status` prints the record.
  *
  *   node scripts/lib/release-readiness.mts [--json] [--root <repo>] [--state-dir <dir>]   evaluate now, write nothing
  *   ... --record                                                                          evaluate now and write
@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { scanLedger } from '../check-post-merge-review.mts'
 import { writeFileAtomic } from './atomic-write.mts'
+import { BACKLOG_FILENAME } from './coord-backlog.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { gateGitProbe, gateGitRead } from './gate-git.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
@@ -47,6 +48,8 @@ const STALE_MS = 24 * 60 * 60_000
 /** One reason the tip cannot be released now. */
 export type ReleaseBlocker =
   | { readonly kind: 'post_merge_p0'; readonly id: string }
+  /** A P0 only the coordinator's backlog names. */
+  | { readonly kind: 'backlog_p0'; readonly id: string }
   | { readonly kind: 'review_error'; readonly id: string }
   | { readonly kind: 'review_pending'; readonly id: string }
   | { readonly kind: 'ledger_malformed'; readonly lines: number }
@@ -71,7 +74,7 @@ export function releaseBlockers(o: {
   readonly main: string
   readonly ledger: Pick<
     ReturnType<typeof scanLedger>,
-    'openP0' | 'reviewErrors' | 'pending' | 'malformed'
+    'openP0' | 'backlogP0' | 'reviewErrors' | 'pending' | 'malformed'
   >
   readonly records: readonly LedgerRecord[]
 }): ReleaseBlocker[] {
@@ -80,6 +83,7 @@ export function releaseBlockers(o: {
   )
   return [
     ...o.ledger.openP0.map(f => ({ kind: 'post_merge_p0', id: f.id }) as const),
+    ...o.ledger.backlogP0.map(p => ({ kind: 'backlog_p0', id: p.id }) as const),
     ...o.ledger.reviewErrors.map(r => ({ kind: 'review_error', id: r.reviewId }) as const),
     ...o.ledger.pending.map(r => ({ kind: 'review_pending', id: r.reviewId }) as const),
     ...(o.ledger.malformed > 0
@@ -141,6 +145,7 @@ function blockerText(blockers: readonly ReleaseBlocker[]): string {
     const names = of.map(b => {
       switch (b.kind) {
         case 'post_merge_p0':
+        case 'backlog_p0':
         case 'review_error':
         case 'review_pending':
           return b.id
@@ -187,7 +192,7 @@ export interface ReleaseReadinessWatch {
 }
 
 /**
- * The standing consumer's watcher: one `--record` child at start and after every ledger write, never two at once (a
+ * The standing consumer's watcher: one `--record` child at start and after every write of the ledger or the backlog, never two at once (a
  * write during a run starts one more after it). A watch or child fault is logged; the record then shows its age.
  */
 export function startReleaseReadinessWatch(o: {
@@ -198,7 +203,7 @@ export function startReleaseReadinessWatch(o: {
 }): ReleaseReadinessWatch {
   const fault = (what: string, err: unknown) =>
     o.log(`RELEASE_READINESS_FAULT ${what}: ${err instanceof Error ? err.message : String(err)}`)
-  const ledger = basename(ledgerPath(o.stateDir))
+  const read = [basename(ledgerPath(o.stateDir)), BACKLOG_FILENAME]
   let running: ChildProcess | null = null
   let again = false
   let stopped = false
@@ -240,7 +245,7 @@ export function startReleaseReadinessWatch(o: {
   let watcher: ReturnType<typeof watch> | null = null
   try {
     watcher = watch(o.stateDir, (_event, name) => {
-      if (name === ledger) run()
+      if (name !== null && read.includes(name)) run()
     })
     watcher.on('error', e => fault('watch', e))
     watcher.unref()
