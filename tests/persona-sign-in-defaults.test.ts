@@ -77,6 +77,7 @@ test('without a configured login URL the browser login opens the app root', asyn
           peerCredentials: () => new Set(),
         },
         { kind: 'no_run' },
+        () => {},
       ),
       /stop after the login URL is chosen/,
     )

@@ -59,6 +59,7 @@ import {
 } from './persona-auth.ts'
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { stillGoodAt } from './persona-role-refusal.ts'
+import { SignInTurnTimeoutError } from './sign-in-turns.ts'
 import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, ownWords, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
@@ -226,14 +227,17 @@ export async function testPersonaAuth(
     // Kovo stopping itself says nothing about the account; any other error is a sign-in that did not work.
     if (!stoppedByKovo(err)) record('failed', check.request.path, null, null)
     // The code tells the CLI that the account's sign-in address and password are not in question.
-    if (isJarBudgetExhausted(err)) throw new Error(`SESSION_LIMIT: ${err.message}`, { cause: err })
+    if (isJarBudgetExhausted(err) || err instanceof SignInTurnTimeoutError)
+      throw new Error(`SESSION_LIMIT: ${err.message}`, { cause: err })
     throw err
   }
 }
 
-/** A tripped kill switch, or Kovo's own limit on sessions: the check ends there, with no verdict. */
+/** A tripped kill switch, Kovo's own limit on sessions, or a turn to sign in that never came: no verdict. */
 const stoppedByKovo = (err: unknown): boolean =>
-  err instanceof KillSwitchTrippedError || isJarBudgetExhausted(err)
+  err instanceof KillSwitchTrippedError ||
+  err instanceof SignInTurnTimeoutError ||
+  isJarBudgetExhausted(err)
 
 /**
  * The key of a check its own sign-in left undecided; a throttled look at that same session changes nothing. A check that an
@@ -417,6 +421,7 @@ async function signInAgain(
   } catch (err) {
     if (err instanceof KillSwitchTrippedError) throw err
     if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
+    if (err instanceof SignInTurnTimeoutError) throw err
     const safeSecrets = personaSecrets(resolved)
     const scrub = (message: string) => redact(message, safeSecrets)
     // An origin-policy refusal is a typed verdict (the secret never left the host), not a sign-in failure.
