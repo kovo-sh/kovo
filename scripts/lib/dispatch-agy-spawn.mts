@@ -86,7 +86,7 @@ export type SpawnResult = {
   out: AgyOutput
 }
 
-/** One agy process under the worker memory cap: whatever its session starts shares the cap. */
+/** One agy process under the worker memory cap: its session's commands share the cap, and one that hits it dies alone. */
 export function spawnAgy(o: {
   bin: string
   argv: string[]
@@ -104,7 +104,7 @@ export function spawnAgy(o: {
     finish: finishCap,
   } = capInvocation(
     { command: o.bin, args: o.argv, env: o.env },
-    { role: 'agy', cwd: o.cwd, hostEnv: o.env },
+    { role: 'agy', cwd: o.cwd, hostEnv: o.env, capKills: 'command' },
   )
   return new Promise(settle => {
     let stdout = ''
