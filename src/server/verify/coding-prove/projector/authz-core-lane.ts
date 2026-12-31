@@ -31,6 +31,10 @@ import {
   type KernelInputSnapshotV1,
 } from '../../replay/kernel-input-snapshot.ts'
 import type { KisAuthzCaptureMeta } from '../../replay/kis-authz-core-capsule.ts'
+import {
+  isTakeoverOpen,
+  OPEN_TAKEOVER_MOVE,
+} from '../../policy-corroboration/credential-takeover-effect.ts'
 import type { KisJarTakeoverPlane } from '../../replay/kis-takeover-db-codecs.ts'
 import { jarTakeoverPlaneOf } from '../prove-auth-jar-takeover.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
@@ -136,7 +140,11 @@ const provesRefusedWrite = ({ confirmed, receipt }: RoundExecutionResult): boole
   confirmed && receipt?.['oracle'] === REFUSED_THEN_DONE
 
 /** How the Tier 2 review would read the round's own wire; `unread`: no capsule of the round to read it off. */
-export type LiveIntake = ThinWireSettlement | { readonly kind: 'unread' }
+export type LiveIntake =
+  | ThinWireSettlement
+  | { readonly kind: 'unread' }
+  /** No effect: the round attests an account takeover, but not whose account the fresh sign-in opened. */
+  | { readonly kind: 'takeover_open' }
 
 /** Reads the capsule `capture` seals. It only words a hint, so a capsule that cannot be sealed or read is `unread`. */
 export function liveIntakeOf(
@@ -145,7 +153,11 @@ export function liveIntakeOf(
   port: SealedEffectSource['port'] = { kind: 'wire_only' },
 ): LiveIntake {
   try {
-    return thinWireEffectOf(capture(), { runId, port })
+    const capsule = capture()
+    const settled = thinWireEffectOf(capsule, { runId, port })
+    return settled.kind !== 'live_effect' && isTakeoverOpen(capsule)
+      ? { kind: 'takeover_open' }
+      : settled
   } catch (err) {
     process.emitWarning(
       `live intake of an open policy unread (${err instanceof Error ? err.name : typeof err})`,
@@ -246,6 +258,8 @@ export function liveIntakeHintOf(intake: LiveIntake): string {
         `This round is NOT sealed ${REVIEW_STANDING} (${intake.reason}): ${intake.detail}. ` +
         `Next move: ${refusalNextMoveOf(intake.reason)}`
       )
+    case 'takeover_open':
+      return `This round is NOT yet sealed ${REVIEW_STANDING} (takeover_open): ${OPEN_TAKEOVER_MOVE}.`
     case 'unread':
       return 'Policy review depends on a witnessed live effect on the wire.'
     default:

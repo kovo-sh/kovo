@@ -19,7 +19,7 @@ import {
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
 import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
-import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
+import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { isJarAccountPersona } from '../coding-prove/persona-aliases.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
@@ -28,7 +28,6 @@ import { comparableReadWith } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
 import { identitiesOf, sharesAccount } from './shared-account.ts'
 import {
-  argumentValuesOf,
   claimReferencedIds,
   decodedRequestOf,
   isAnonymousKisFact,
@@ -138,25 +137,91 @@ function isAnothersAccount(
   )
 }
 
-/**
- * The sign-in names the target's account and no other persona's, by the identities the host attests. A read cannot stand in
- * for this: a workspace record shows its owner to every member. A bare number in a request may count anything.
- */
-function signsInAsTarget(
+/** Whose account the fresh session of an unauthenticated reset is. */
+type AccountProof =
+  | { readonly kind: 'targets' }
+  | { readonly kind: 'another_persona' }
+  /** Nothing recorded tells the target's account from a page that shows the target to everyone. */
+  | { readonly kind: 'unproven' }
+
+/** A served read of the account address by a user of the target's own tenant whom the host does not know to be the target. */
+function isPeerRead(
   snapshot: KernelInputSnapshotV1,
-  { login }: Ceremony,
-  target: string,
+  { ownerMe, enrolledMe }: Ceremony,
+  f: KisFact,
 ): boolean {
-  const args = objectArgsOf(login, decodedRequestOf(login))
-  if (args === null) return false
-  const sent = new Set([...argumentValuesOf(JSON.stringify(args))].map(selfIdNorm))
-  const isNamed = (persona: string): boolean =>
-    [...identitiesOf(snapshot, persona)].some(id => sent.has(id) && !isNumericSegment(id))
-  const attested = snapshot.runGrantCustody?.personaIdentities ?? []
+  const [peer, target] = [principalOf(snapshot, f), principalOf(snapshot, ownerMe)]
   return (
-    isNamed(target) &&
-    attested.every(({ persona }) => !isNamed(persona) || sharesAccount(snapshot, persona, target))
+    !isAnonymousKisFact(snapshot, f) &&
+    !isJarAccountPersona(f.actorPersona ?? '') &&
+    peer.handle !== null &&
+    !target.account.has(peer.handle) &&
+    peer.tenant !== null &&
+    selfIdNorm(peer.tenant) === selfIdNorm(target.tenant) &&
+    isSameOperation(f, ownerMe, null) &&
+    comparableReadWith(enrolledMe, f)
   )
+}
+
+/**
+ * The address answers each user of the tenant with an account of its own: at a place where the target and the fresh session
+ * are both shown the target's identity, every other user is shown another value. A list may be ordered per reader and one
+ * more element moves every place of a page, so a list proves nothing and a page may show the target to no other user.
+ */
+function isOwnAccountAddress(
+  snapshot: KernelInputSnapshotV1,
+  steps: Ceremony,
+  identities: ReadonlySet<string>,
+): boolean {
+  const [own, shown] = [steps.ownerMe, steps.enrolledMe].map(servedLeavesOf)
+  const peers = snapshot.facts
+    .filter(f => isPeerRead(snapshot, steps, f))
+    .flatMap(f => {
+      const leaves = servedLeavesOf(f)
+      return leaves === null ? [] : [{ leaves, isPage: responseLeavesOf(f).kind === 'markup' }]
+    })
+  if (!own || !shown || peers.length === 0) return false
+  if (peers.some(p => p.isPage && [...p.leaves.values()].some(v => identities.has(selfIdNorm(v)))))
+    return false
+  return [...shown].some(
+    ([path, v]) =>
+      identities.has(selfIdNorm(v)) &&
+      own.get(path) === v &&
+      peers.every(({ leaves, isPage }) => {
+        const theirs = leaves.get(path)
+        return theirs !== undefined && theirs !== v && (isPage || !path.includes('#'))
+      }),
+  )
+}
+
+/**
+ * Whose account the sign-in opened. That the fresh session is shown the target proves nothing by itself: a workspace record
+ * shows its owner to every member. Nor does a sign-in that sends the target's identity beside values nobody can place: one
+ * of them may be the name that really signs in, of a user the host attests no identity for. So either the address is each
+ * user's own ({@link isOwnAccountAddress}), whatever name people sign in by, or the sign-in sends an attested identity of
+ * the target and one more value, its password.
+ */
+function accountProofOf(
+  snapshot: KernelInputSnapshotV1,
+  steps: Ceremony,
+  target: string,
+): AccountProof {
+  const { login } = steps
+  const leaves = jsonPathLeaves(objectArgsOf(login, decodedRequestOf(login)))
+  const sent = new Set(leaves?.values())
+  const namesAnother = (snapshot.runGrantCustody?.personaIdentities ?? []).some(
+    ({ persona }) =>
+      !sharesAccount(snapshot, persona, target) &&
+      [...identitiesOf(snapshot, persona)].some(id => sent.has(id) && !isNumericSegment(id)),
+  )
+  if (namesAnother) return { kind: 'another_persona' }
+  const identities = identitiesOf(snapshot, target)
+  if (leaves !== null && isOwnAccountAddress(snapshot, steps, identities))
+    return { kind: 'targets' }
+  const unplaced = [...sent].filter(v => !identities.has(v))
+  return sent.size > unplaced.length && unplaced.length === 1
+    ? { kind: 'targets' }
+    : { kind: 'unproven' }
 }
 
 /** The fresh session was shown an identity the host attests for the target, where the target's own read shows it. */
@@ -197,39 +262,87 @@ function isTokenGatedWrite(
   )
 }
 
+/** What the capsule says of one attested takeover; `open`: every step is borne out, but not whose account was opened. */
+type Handover = 'proven' | 'open' | 'refuted'
+
 /** The write crossed from its sender to `target`, and the fresh session it opened is the target's. */
-function isHandedOver(snapshot: KernelInputSnapshotV1, steps: Ceremony, target: string): boolean {
+function handoverOf(snapshot: KernelInputSnapshotV1, steps: Ceremony, target: string): Handover {
   const { probe, refusedWrite, sender } = steps
   switch (sender.kind) {
     case 'signed_in':
-      return (
-        isAnothersAccount(snapshot, steps, target) &&
+      return isAnothersAccount(snapshot, steps, target) &&
         isAnonymousKisFact(snapshot, refusedWrite) &&
         isSameOperation(refusedWrite, probe, snapshot.opId) &&
         isDenied(refusedWrite) &&
         readsTargetAccount(steps)
-      )
-    case 'unauthenticated':
-      return (
+        ? 'proven'
+        : 'refuted'
+    case 'unauthenticated': {
+      const isShown =
         isTokenGatedWrite(snapshot, steps, sender.wrongToken, target) &&
-        signsInAsTarget(snapshot, steps, target) &&
         readsAttestedAccount(snapshot, steps, target)
-      )
+      if (!isShown) return 'refuted'
+      const proof = accountProofOf(snapshot, steps, target)
+      switch (proof.kind) {
+        case 'targets':
+          return 'proven'
+        case 'another_persona':
+          return 'refuted'
+        case 'unproven':
+          return 'open'
+        default:
+          return assertNever(proof, 'AccountProof')
+      }
+    }
     default:
       return assertNever(sender, 'TakeoverSender')
   }
 }
 
-function isWitnessed(snapshot: KernelInputSnapshotV1, steps: Ceremony, target: string): boolean {
+function witnessedHandoverOf(
+  snapshot: KernelInputSnapshotV1,
+  steps: Ceremony,
+  target: string,
+): Handover {
   const { refusedLogin, login } = steps
-  return (
-    isSameOperation(refusedLogin, login, null) &&
+  return isSameOperation(refusedLogin, login, null) &&
     isRefusedSecret(refusedLogin) &&
     !decodedRequestOf(login).isReadOperation &&
     mayHaveLandedWrite(outcomeExchangeOf(login)) &&
-    isOneSequence(snapshot, steps) &&
-    isHandedOver(snapshot, steps, target)
+    isOneSequence(snapshot, steps)
+    ? handoverOf(snapshot, steps, target)
+    : 'refuted'
+}
+
+/** The takeovers the host attested for `probe`, each with what the capsule's own exchanges say of it. */
+function handoversOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly { readonly takeover: SealedJarTakeoverFact; readonly handover: Handover }[] {
+  const takeovers = (snapshot.jarTakeovers ?? []).filter(
+    t => t.probeExchangeId === probe.exchangeId,
   )
+  if (takeovers.length === 0) return []
+  if (decodedRequestOf(probe).isReadOperation || !mayHaveLandedWrite(outcomeExchangeOf(probe)))
+    return []
+  return takeovers.flatMap(takeover => {
+    const steps = ceremonyOf(snapshot, probe, takeover)
+    if (steps === null) return []
+    return [{ takeover, handover: witnessedHandoverOf(snapshot, steps, takeover.targetPersona) }]
+  })
+}
+
+/** What the prover is told of a takeover that is `open`: no effect rests on it, and this read would settle it. */
+export const OPEN_TAKEOVER_MOVE =
+  "a fresh sign-in was shown the target user, but nothing recorded tells that user's own account from a page every member " +
+  'sees: before the probe, read the account from an address that answers each user with its own account, as the target ' +
+  'user, in a tenant with another signed-in user who is served there too'
+
+/** Whether an attested takeover of `probe` is left `open`, and none is proven. */
+export function isTakeoverOpen(snapshot: KernelInputSnapshotV1): boolean {
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  const found = probe === undefined ? [] : handoversOf(snapshot, probe).map(h => h.handover)
+  return found.includes('open') && !found.includes('proven')
 }
 
 /** The account `probe` handed over, or `null`: the round attests none, or its exchanges do not bear the attestation out. */
@@ -237,16 +350,7 @@ export function credentialTakeoverEffectOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
 ): CredentialTakeoverWitness | null {
-  const takeovers = (snapshot.jarTakeovers ?? []).filter(
-    t => t.probeExchangeId === probe.exchangeId,
-  )
-  if (takeovers.length === 0) return null
-  if (decodedRequestOf(probe).isReadOperation || !mayHaveLandedWrite(outcomeExchangeOf(probe)))
-    return null
-  const takeover = takeovers.find(t => {
-    const steps = ceremonyOf(snapshot, probe, t)
-    return steps !== null && isWitnessed(snapshot, steps, t.targetPersona)
-  })
+  const takeover = handoversOf(snapshot, probe).find(h => h.handover === 'proven')?.takeover
   if (takeover === undefined) return null
   return {
     kind: 'credential_takeover',

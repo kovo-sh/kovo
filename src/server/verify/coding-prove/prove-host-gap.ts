@@ -327,8 +327,9 @@ function createdProbedObject({ exchanges }: RoundState, probeId: string): boolea
 }
 
 /**
- * The one place a refused capsule's next move is worded for a round no AuthZ core worded. A round told to treat its object
- * as read-only seeded, though it created that object (`isOwnCreate`), is told how to plant the canary instead.
+ * The one place the next move of a refused capsule, or of an open takeover, is worded for a round no AuthZ core worded. A
+ * round told to treat its object as read-only seeded, though it created that object (`isOwnCreate`), is told how to plant
+ * the canary instead.
  */
 function withNextMove(
   result: RoundExecutionResult,
@@ -337,7 +338,8 @@ function withNextMove(
 ): RoundExecutionResult {
   const { hint = '' } = result
   const isWorded = namesReviewStanding(hint)
-  const refusal = intake.kind === 'refused' && !isWorded ? liveIntakeHintOf(intake) : null
+  const isUnsettled = intake.kind === 'refused' || intake.kind === 'takeover_open'
+  const refusal = isUnsettled && !isWorded ? liveIntakeHintOf(intake) : null
   if (isOwnCreate) {
     const move = refusal ?? `Next move: ${PLANT_CANARY_MOVE}.`
     return { ...result, hint: hint.replace(READ_ONLY_SEEDED_PIVOT, () => move) }
