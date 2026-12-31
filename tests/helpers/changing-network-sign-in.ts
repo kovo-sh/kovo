@@ -14,8 +14,8 @@ import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-brow
 import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { launchDefaultChromium } from '../../src/server/boundary/auth/persona-auth.ts'
 import { SEEN, type SeenSignIn } from './changing-network.ts'
-import { FORM, LANDED, ON_SUBMIT, signInAt } from './form-login-driver.ts'
-import { signInFlowApp, type FlowRoute } from './sign-in-flow-app.ts'
+import { ACCOUNT, FORM, LANDED, ON_SUBMIT, signInAt } from './form-login-driver.ts'
+import { signInFlowApp, type FlowAnswer, type FlowRoute } from './sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -23,6 +23,8 @@ interface Scene {
   readonly routes: Readonly<Record<string, FlowRoute>>
   /** `METHOD /path` of the request whose first sending meets the change. */
   readonly dropped: string
+  /** Where that request is then; without it, right before it leaves. */
+  readonly at?: 'in_the_app' | 'answer_before_the_page'
   /** The limit of each step. A sign-in that is to fail waits it out, any other one ends long before. */
   readonly timeoutMs: number
 }
@@ -47,6 +49,45 @@ const ASKS_IN_VAIN = `<form id="login"><input name="username" autocomplete="user
       if (form.password) fetch('/login', { method: 'POST', body: new URLSearchParams(new FormData(form)) })
     }
   </script>`
+
+/** The same, but the field comes at the last moment there is: with the press itself, after Kovo looked for it. */
+const SHOWS_AT_PRESS = ASKS_IN_VAIN.replace(
+  // Behind the button, which so stays under the pointer.
+  '<span id="rest"></span><button type="submit">Go</button>',
+  '<button type="submit">Go</button><span id="rest"></span>',
+)
+  .replace(
+    'setTimeout(() => {',
+    "form.querySelector('button').addEventListener('pointerdown', () => {",
+  )
+  .replace('}, 200)', '}, { once: true })')
+
+/** The app refuses the password while the network changes. The page left the browser a second, idle connection. */
+const changesDuringPassword = (at: NonNullable<Scene['at']>) => {
+  const both = Promise.withResolvers<void>()
+  let warm = 0
+  const warmed = async (): Promise<FlowAnswer> => {
+    if (++warm === 2) both.resolve()
+    await both.promise
+    return {}
+  }
+  return {
+    routes: {
+      'GET /login': {
+        body: `<div id="app"></div><script>Promise.all([fetch('/one'), fetch('/two')]).then(() => {
+          document.getElementById('app').innerHTML = ${JSON.stringify(FORM)}
+          document.getElementById('login').onsubmit = event => {
+            event.preventDefault()
+            fetch('/login', { method: 'POST', body: new URLSearchParams(new FormData(event.target)) })
+          }
+        })</script>`,
+      },
+      ...{ 'GET /one': warmed, 'GET /two': warmed },
+      'POST /login': { status: 401, json: { error: 'Wrong password' } },
+    },
+    ...{ dropped: 'POST /login', at, timeoutMs: 5_000 },
+  }
+}
 
 /** Its server wants a token with the form. The page asks for it once the name is typed, and sends the form in any case. */
 const ASKS_FOR_TOKEN = `<form id="login"><input name="username" autocomplete="username">
@@ -152,6 +193,17 @@ export const SCENES = {
     dropped: 'GET /known',
     timeoutMs: 5_000,
   },
+  password_field_at_press: {
+    routes: {
+      'GET /login': { body: SHOWS_AT_PRESS },
+      'GET /known': {},
+      'POST /login': { status: 401, json: { error: 'Wrong password' } },
+    },
+    dropped: 'GET /known',
+    timeoutMs: 5_000,
+  },
+  change_with_password_in_the_app: changesDuringPassword('in_the_app'),
+  change_before_the_page_has_the_answer: changesDuringPassword('answer_before_the_page'),
   /** Once the page opens at last, its answer leads to an address that Kovo's gate refuses. */
   refused_after_drop: {
     routes: {
@@ -186,9 +238,19 @@ const until = async (done: () => boolean): Promise<void> => {
   while (!done()) await sleep(5)
 }
 
+let proxyPort = 0
+/** The network changes, and the browser has seen that: it ended a connection that was idle. */
+async function changeWhileUnderWay(): Promise<void> {
+  changed = true
+  const open = (): number => connectionsTo(proxyPort).filter(state => state === ESTABLISHED).length
+  const before = open()
+  changeNetwork()
+  await until(() => open() < before)
+}
+
 /** The production browser, whose first sending of `dropped` meets a change of the network. */
 async function launchOnChangingNetwork(
-  dropped: string,
+  { dropped, at }: Scene,
   ...pinned: Parameters<typeof launchDefaultChromium>
 ): Promise<AuthBrowserDriver> {
   const browser = await launchDefaultChromium(...pinned)
@@ -207,7 +269,6 @@ async function launchOnChangingNetwork(
     driver.newContext.bind(browser),
     driver.newBrowserCDPSession.bind(browser),
   ]
-  let proxyPort = 0
   driver.newContext = async options => {
     proxyPort = Number(new URL(options.proxy.server).port)
     return await newContext(options)
@@ -220,7 +281,15 @@ async function launchOnChangingNetwork(
     })
     const send = session.send.bind(session)
     session.send = async (method, params) => {
-      const meets = method === 'Fetch.continueRequest' && chosen.has(params?.requestId ?? '')
+      const isChosen = chosen.has(params?.requestId ?? '')
+      if (
+        isChosen &&
+        !changed &&
+        at === 'answer_before_the_page' &&
+        method === 'Fetch.continueResponse'
+      )
+        await changeWhileUnderWay()
+      const meets = at === undefined && method === 'Fetch.continueRequest' && isChosen
       if (!meets || changed) return await send(method, params)
       changed = true
       changeNetwork()
@@ -243,22 +312,26 @@ const [, , name = ''] = process.argv
 if (name in SCENES)
   test(name, async t => {
     ip('link', 'set', 'lo', 'up')
-    const { routes, dropped, timeoutMs }: Scene = SCENES[name as keyof typeof SCENES]
+    const scene: Scene = SCENES[name as keyof typeof SCENES]
+    const { routes, dropped, at, timeoutMs } = scene
     const asked: string[] = []
+    let passwords = 0
     const counted = Object.entries(routes).map(([route, answer]): [string, FlowRoute] => [
       route,
       async (req, body) => {
         asked.push(route)
+        if (body.includes(ACCOUNT.password)) passwords++
+        if (at === 'in_the_app' && route === dropped && !changed) await changeWhileUnderWay()
         return typeof answer === 'function' ? await answer(req, body) : answer
       },
     ])
     const app = await signInFlowApp(t, Object.fromEntries(counted))
     const ended = await signInAt(app.origin, {
       timeoutMs,
-      launchBrowser: async (...pinned) => await launchOnChangingNetwork(dropped, ...pinned),
+      launchBrowser: async (...pinned) => await launchOnChangingNetwork(scene, ...pinned),
     })
     const seen: SeenSignIn = {
-      ...{ changed, asked, writes: app.writes },
+      ...{ changed, asked, passwords, writes: app.writes },
       ended:
         ended instanceof PersonaAuthError
           ? {

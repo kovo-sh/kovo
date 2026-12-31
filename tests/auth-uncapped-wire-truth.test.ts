@@ -124,6 +124,7 @@ test('a 10 KB bearer sent over loopback is captured whole and leaves no raw byte
     serviceTokens: [],
     exchanges: [],
     allowlist: [origin],
+    gateway: { kind: 'none' },
     fallbackOrigin: origin,
     custodyManifest: {
       v: 1,

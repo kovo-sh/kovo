@@ -261,18 +261,20 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   }
   // The server's observation (`authHint`) is said once, in the message.
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
+  // Why a scan asks the lab's address of the app's data never as this account: said where the hint is not.
+  const atData = typeof result?.notAtGateway === 'string' ? ` ${result.notAtGateway}` : ''
   const where = `${check.method === 'POST' ? 'POST ' : ''}${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
   if (check.outcome === 'ok') {
     return { status: 'ok', signsIn: 'yes', check, appSays: parseAppSays(result?.appSays), say: handles => ({
-      message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}`,
+      message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}${atData}`,
       fixes: [], facts: null,
     }) }
   }
   /** A check that could not tell; what an earlier one proved stays. @param {(handles: string[]) => SignInWords} say @returns {SignInVerdict} */
   const undecided = say => ({ status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => {
     const words = say(handles)
-    return check.lastGoodAt === null ? words
-      : { ...words, message: `${words.message} The last good check, on ${check.lastGoodAt}, still counts.` }
+    const lastGood = check.lastGoodAt === null ? '' : ` The last good check, on ${check.lastGoodAt}, still counts.`
+    return { ...words, message: `${words.message}${lastGood}${atData}` }
   } })
   // The request that ended the check, because the app did not answer it in time.
   const unanswered = typeof result?.unanswered === 'string' ? result.unanswered : null

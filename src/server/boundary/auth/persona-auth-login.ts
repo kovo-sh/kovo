@@ -695,7 +695,7 @@ export async function browserLoginStrategy(
     const { provenOrigins } = settled
     const signedIn = {
       ...{ holdings, observer, writes, targetOrigin, allowlist: persona.originAllowlist },
-      fallbackOrigin: loginTarget.url.origin,
+      ...{ fallbackOrigin: loginTarget.url.origin, gateway: labSignIn.gateway },
     }
     const found = await readSignedIn(signedIn, provenOrigins)
     const { capture, sentBearer } = found
@@ -744,9 +744,9 @@ export async function browserLoginStrategy(
         ...cookieRecords.map(c => c.value),
       ]),
       pageGets: signedInGets(capture.exchanges),
-      accountAnswers: accountAnswers(capture.exchanges, typed, email, isApp).filter(
-        ({ url }) => !isForOnce(url),
-      ),
+      accountAnswers: accountAnswers(capture.exchanges, {
+        ...{ typed, isApp, signInName: email, gateway: labSignIn.gateway },
+      }).filter(({ url }) => !isForOnce(url)),
       heldBack: blocks.heldBack(
         hiddenNow(capture.exchanges),
         origin => responderOf(origin) !== null || asksFirestore(new URL(origin)),

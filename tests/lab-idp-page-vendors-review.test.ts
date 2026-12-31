@@ -39,6 +39,7 @@ const given = (vendor: unknown): Host => ({ host: HOST, vendor: vendor as string
 const isUnknown = (routes: LabVendorRoutes): boolean => {
   const signIn = {
     ...{ idpOrigins: [], assetOrigins: [], listedOrigins: [], publicHeaders: [] },
+    gateway: { kind: 'none' as const },
     ...{ vendorRoutes: routes, emailCode: { kind: 'none' } as const },
   }
   return (

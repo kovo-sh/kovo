@@ -287,6 +287,7 @@ async function startLab(t: TestContext) {
     model,
     on,
     transparent,
+    (name: string) => `${project}-${name}`,
   )
   const slot = `10.214.${randomBytes(1)[0]}`
   const subnet = {

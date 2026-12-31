@@ -2,9 +2,18 @@
  * The session a completed browser sign-in leaves: its cookies, settled token headers, bearers and storage in one bundle,
  * or a plain bearer when that is all there is (no storage either), and when to sign in again.
  */
-import { toCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { PersonaLoginConfig } from '../../../domain.ts'
-import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
+import {
+  type CanonicalOrigin,
+  toCanonicalOrigin,
+  whenCanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
+import type { LabGateway, PersonaLoginConfig } from '../../../domain.ts'
+import { tokensAt } from '../custody/lab-gateway.ts'
+import {
+  type MintedPersonaSession,
+  normalizePersonaBundle,
+  type PersonaCookieRecord,
+} from '../custody/vault.ts'
 import { decodeJwtClaims, decodeJwtPayload } from './auth-credential-codec.ts'
 import { type CapturedExchange, exchangeCredentialMints } from './credential-provenance.ts'
 import type { SignInGeneration } from './issued-session-header-proof.ts'
@@ -36,16 +45,22 @@ export interface SecondSignInNeeded {
   } | null
 }
 
+const canonicalOriginsOf = (allowlist: readonly string[]): CanonicalOrigin[] =>
+  allowlistOrigins(allowlist).flatMap(origin => toCanonicalOrigin(origin) ?? [])
+
 /**
  * Whether a sign-in's one bearer is for `origin` too, though the page did not send it there yet. A token that names no
  * audience is the account's on every allowlisted origin. One that does (RFC 7519 §4.1.3 `aud`) is only for an origin it
- * names or one whose own answer issued it: another app of the same sign-in never gets it.
+ * names or one whose own answer issued it: another app of the same sign-in never gets it. For a gateway of the lab that takes the
+ * tokens of one user it is never picked here (`gatewayTokenOf`).
  */
 function bearerServesOrigin(
   bearer: string,
-  origin: string,
+  origin: CanonicalOrigin,
   exchanges: readonly CapturedExchange[],
+  gateway: LabGateway,
 ): boolean {
+  if (tokensAt(gateway, origin).kind === 'audience') return false
   const audience = decodeJwtClaims(bearer)?.aud
   if (audience === undefined) return true
   const names: readonly unknown[] = Array.isArray(audience) ? audience : [audience]
@@ -64,8 +79,11 @@ export const originsOfBearer = (
   bearer: string,
   allowlist: readonly string[],
   exchanges: readonly CapturedExchange[],
+  gateway: LabGateway,
 ): string[] =>
-  allowlistOrigins(allowlist).filter(origin => bearerServesOrigin(bearer, origin, exchanges))
+  canonicalOriginsOf(allowlist).filter(origin =>
+    bearerServesOrigin(bearer, origin, exchanges, gateway),
+  )
 
 export function browserLoginSession(input: {
   readonly settled: SettledSessionHeaders
@@ -79,10 +97,11 @@ export function browserLoginSession(input: {
   /** What the sign-in's pages sent and were answered: which origin issued the bearer. */
   readonly exchanges: readonly CapturedExchange[]
   readonly allowlist: readonly string[]
+  readonly gateway: LabGateway
   readonly fallbackOrigin: string
   readonly custodyManifest: NonNullable<MintedPersonaSession['custodyManifest']>
 }): MintedPersonaSession {
-  const { settled, cookies, bearers, storageByOrigin, allowlist, fallbackOrigin } = input
+  const { settled, cookies, bearers, storageByOrigin, allowlist, gateway, fallbackOrigin } = input
   const { primary } = bearers
   const secrets = [
     ...(primary ? [primary, ...input.storageTokens, ...input.interceptedBearers] : []),
@@ -106,13 +125,22 @@ export function browserLoginSession(input: {
   const servesStorage = [...storageByOrigin.keys()].some(
     whenCanonicalOrigin(origin => isExactAllowlistedOrigin(origin, allowlist)),
   )
-  if (bearerOnly && !servesStorage)
+  // A gateway for the tokens of one user has a bearer of its own or none, and only a bundle tells it from the other origins.
+  const gatewayOrigin = canonicalOriginsOf(allowlist).find(
+    origin => tokensAt(gateway, origin).kind === 'audience',
+  )
+  const gatewayBearer =
+    gatewayOrigin === undefined ? undefined : bearers.byOrigin.get(gatewayOrigin)
+  const isForAll = gatewayOrigin === undefined || gatewayBearer === primary
+  if (bearerOnly && !servesStorage && isForAll)
     return { ...bearerOnly, adapterUsed: 'browser_session', scrubTokens: secrets, ...custody }
   // The bundle's per-origin rules must not take the lone bearer from an API origin the sign-in made no call to.
   const byOrigin = new Map(bearers.byOrigin)
   if (bearerOnly)
-    for (const origin of originsOfBearer(bearerOnly.value, allowlist, input.exchanges))
+    for (const origin of originsOfBearer(bearerOnly.value, allowlist, input.exchanges, gateway))
       if (!byOrigin.has(origin)) byOrigin.set(origin, bearerOnly.value)
+  // Bound last: it never leads the session of an app that knows its accounts by their cookies.
+  if (gatewayOrigin !== undefined) byOrigin.delete(gatewayOrigin)
   const headersByOrigin = bindWireTruthBearers(
     settled.headersByOrigin,
     byOrigin,
@@ -121,9 +149,20 @@ export function browserLoginSession(input: {
   const { session } = buildImportedBundle({
     ...{ cookies, headersByOrigin, storageByOrigin, allowlist, fallbackOrigin },
   })
-  const scrubTokens = new Set([...(session.scrubTokens ?? []), ...secrets])
+  const ofGateway = gatewayBearer === undefined ? [] : [gatewayBearer]
+  // Cookies cover every port of their host, so the gateway may already stand here with nothing but those.
+  const attachments = [
+    ...(session.bundle?.attachments ?? []).filter(({ origin }) => origin !== gatewayOrigin),
+    ...ofGateway.map(token => ({
+      origin: String(gatewayOrigin),
+      headers: { Authorization: `Bearer ${token}` },
+    })),
+  ]
+  const bundle = normalizePersonaBundle({ ...session.bundle, attachments })
+  const scrubTokens = new Set([...(session.scrubTokens ?? []), ...secrets, ...ofGateway])
   return {
     ...session,
+    ...(bundle === undefined ? {} : { bundle }),
     ...bearerOnly,
     adapterUsed: 'browser_session',
     scrubTokens: [...scrubTokens],

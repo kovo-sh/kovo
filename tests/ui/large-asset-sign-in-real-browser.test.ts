@@ -48,6 +48,7 @@ const NO_VENDOR: PersonaSignIn = {
   emailCode: { kind: 'none' },
   vendorRoutes: { kind: 'none' },
   publicHeaders: [],
+  gateway: { kind: 'none' },
 }
 
 /** Closed in this file's own `after`, so a listener outlives the hook that opened it. */

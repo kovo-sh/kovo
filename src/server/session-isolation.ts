@@ -222,6 +222,9 @@ export function cloneWorkerPersona(
     get headerCustody(): MintedPersonaSession['headerCustody'] {
       return (livePoolSession() ?? base).headerCustody
     },
+    get signedInAs(): MintedPersonaSession['signedInAs'] {
+      return (livePoolSession() ?? base).signedInAs
+    },
     get updatedAt(): number | undefined {
       return livePoolSession()?.updatedAt ?? base.updatedAt
     },
