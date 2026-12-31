@@ -334,7 +334,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
     const jarId = `jar-${ledger.nextId + 1}`
     const options = jarOptionsOf(args)
     const bearer = jarBearerOf(jarId, options)
-    const mint =
+    const mintOrigin =
       bearer.kind === 'declared' && options.from !== undefined
         ? adoptMintedBearer(
             core,
@@ -361,9 +361,9 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
     }
     ledger.jars.set(jarId, record)
     core.onCounter?.('coding_prove.auth_jar.opened')
-    if (mint !== null && bearer.kind === 'declared') {
+    if (mintOrigin !== null && bearer.kind === 'declared') {
       const { provenance } = bearer.custody
-      if (provenance.kind === 'minted_bearer') record.account.adopt(mint.origin, provenance)
+      if (provenance.kind === 'minted_bearer') record.account.adopt(mintOrigin, provenance)
     }
 
     const fetch = (input: unknown, init?: unknown): Promise<unknown> => {

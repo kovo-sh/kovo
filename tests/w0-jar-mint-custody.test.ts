@@ -243,7 +243,8 @@ ${isWrite ? probeWrite('narrow') : "await kovo.probe(() => narrow.fetch('/api/v1
           seen.some(s => s.route === probed && s.authorization?.startsWith('Bearer minted-')),
           why,
         )
-        assert.deepEqual([out.confirmed, out.reasonCode], [false, reasonCode], why)
+        assert.equal(out.confirmed, false, why)
+        assert.equal(out.reasonCode, reasonCode, why)
       })
 })
 

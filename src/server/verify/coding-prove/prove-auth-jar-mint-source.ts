@@ -86,8 +86,7 @@ function mintOf(
 }
 
 /**
- * Bind `custody` to the token the response `from` minted and return the minting exchange as the round now records it.
- * Any refusal throws `fail(problem)` with nothing sent and nothing held.
+ * Bind `custody` to the token the response `from` minted and return the origin that minted it. Any refusal throws `fail(problem)` with nothing sent and nothing held.
  */
 export function adoptMintedBearer(
   core: ProveHostCore,
@@ -96,7 +95,7 @@ export function adoptMintedBearer(
   from: unknown,
   carriedVaultSecret: (exchangeId: string) => boolean,
   fail: (problem: string) => Error,
-): RecordedProveExchange {
+): string {
   const refuse = (reason: JarMintSourceGap): Error => {
     countBearerOutcome(core, { kind: 'refused', reason })
     return fail(`from: ${reason}: ${GAP_MOVE[reason]}`)
@@ -110,11 +109,10 @@ export function adoptMintedBearer(
   const outcome = custody.adopt(core, state.session, mint, mintedOn)
   if (outcome.kind === 'refused') throw refuse(outcome.reason)
   countBearerOutcome(core, outcome)
-  const masked = maskedMint(custody, mint)
   state.choreography.transcript.rewrite(state, e =>
-    e === mint ? masked : e.exchangeId === mint.exchangeId ? maskedMint(custody, e) : e,
+    e.exchangeId === mint.exchangeId ? maskedMint(custody, e) : e,
   )
-  return masked
+  return mint.origin
 }
 
 /** `mint` with the held token masked out of every response plane it records. */
