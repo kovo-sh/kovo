@@ -2,13 +2,17 @@
  * A lab with `firebase.firestore` on a real engine: the real boot, Google's emulator behind Kovo's server, and an app with the unchanged
  * `firebase` library. One lab goes through all of it, in this order:
  *
- * - unchanged servers with `firebase-admin` 13 and 14 and with Python's `google-cloud-firestore` read, query, count and change its data;
+ * - unchanged servers with `firebase-admin` 13 and 14 and with Python's `google-cloud-firestore` read, query, count, change its data and
+ *   listen to it;
+ * - an unchanged Next.js app builds a page with Ada's note on the server, and is refused Bob's;
  * - the 239 plain questions, the 25 of an app's server (gRPC, self-made tokens, transactions that hold a document) and those of group V
  *   get the real service's answers, words included, over the lab's own names, gate and certificates;
- * - the 41 questions a page asks through its two channels do too, but for the messages that may differ;
+ * - the 41 questions a page asks through its two channels do too, but for the messages that may differ, and so do 29 of them in gRPC
+ *   streams, as the browser library sends them in Node;
  * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
  * - in Chromium a page of `firebase/firestore`, of today and of version 8, signs Ada in, shows her note, hears of a change by somebody
- *   else, changes it, and is refused Bob's; 50 pages that listen at once cost both containers what the test then says;
+ *   else, changes it, which a server with `firebase-admin` hears, and is refused Bob's; 50 pages that listen at once cost both containers what the test then says;
+ * - a server that does not read what it listens to is waited for, and hears the rest later;
  * - the lab stops and starts twice: documents of every kind are the same, and the rules are in force;
  * - the emulator alone is killed, then the server alone: a restart brings both back, with the last save, or with all of it;
  * - a damaged save starts the lab empty, is named and stays;
@@ -16,7 +20,7 @@
  * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves only the download, which all labs share.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine or no browser. It downloads two pinned images,
- * Google's emulator (140 MB, kept in a volume), a Python image and five pinned packages of npm and PyPI. A container stands in for
+ * Google's emulator (140 MB, kept in a volume), a Python image and eight pinned packages of npm and PyPI. A container stands in for
  * Kovo's server.
  */
 import assert from 'node:assert/strict'
@@ -29,19 +33,22 @@ import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { connectHttp2, fetchTo, FIRESTORE } from './helpers/firestore-lab.ts'
+import { framed, openCall } from './helpers/firestore-questions/grpc.ts'
+import { createCalls } from './helpers/firestore-questions/lab.ts'
 import { LIBRARIES, startPages, type LibraryFiles } from './helpers/firestore-pages.ts'
 import {
   askFirestore,
   differences,
   type FirestorePlace,
 } from './helpers/firestore-questions/index.ts'
-import { NODE_APPS, PYTHON_APP, SEEN } from './helpers/firestore-server-apps.ts'
+import { NEXT_APP, NODE_APPS, PYTHON_APP, SEEN } from './helpers/firestore-server-apps.ts'
 import {
   askMessages,
   CHANNEL_QUESTIONS,
   messageDifferences,
   PLAIN_QUESTIONS,
   SERVER_QUESTIONS,
+  STREAM_QUESTIONS,
   withLooks,
 } from './helpers/firestore-slice.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
@@ -54,6 +61,9 @@ const { labRestore }: any = await cli('lab-restore.mjs')
 const { restLab, stopLab }: any = await cli('lab-stop.mjs')
 const { currentOverride }: any = await cli('lab-egress.mjs')
 const { jwtOf }: any = await import('./helpers/lab-firebase-rig.mjs' as string)
+const { messageBytes }: any = await import(
+  '../packages/cli/assets/lab-firestore/protobuf.mjs' as string
+)
 
 const RULES = readFileSync(new URL('./fixtures/firestore-questions.rules', import.meta.url), 'utf8')
 const PROJECT_LABEL = 'com.docker.compose.project'
@@ -142,7 +152,8 @@ async function startLab(t: TestContext) {
     for (const kind of ['volume', 'network'])
       for (const name of await mine(kind, 'ls', '-q')) await docker([kind, 'rm', name])
     await docker(['volume', 'rm', server])
-    await docker(['rmi', '-f', server, app, ...serverApps.map(({ name }) => imageOf(name))])
+    const others = [...serverApps, NEXT_APP].map(({ name }) => imageOf(name))
+    await docker(['rmi', '-f', server, app, ...others])
     rmSync(base, { recursive: true, force: true })
   })
   const build = async (
@@ -162,12 +173,13 @@ async function startLab(t: TestContext) {
   await build(app, ['WORKDIR /app', `RUN ${install}`, 'COPY --chmod=644 app.mjs .', 'USER node'], {
     'app.mjs': APP,
   })
-  await Promise.all(
-    serverApps.map(({ name, from, install, file, source }) => {
-      const lines = ['WORKDIR /app', `RUN ${install}`, `COPY --chmod=644 ${file} .`, 'USER 1000']
-      return build(imageOf(name), lines, { [file]: source }, from)
+  await Promise.all([
+    build(imageOf(NEXT_APP.name), NEXT_APP.lines, NEXT_APP.files),
+    ...serverApps.map(({ name, from, install, files }) => {
+      const copy = `COPY --chmod=644 ${Object.keys(files).join(' ')} ./`
+      return build(imageOf(name), ['WORKDIR /app', `RUN ${install}`, copy, 'USER 1000'], files, from)
     }),
-  )
+  ])
   const ext = `for (const port of [8080, 8081, 2525]) process.getBuiltinModule("node:net").createServer(s => s.destroy()).listen(port)`
   await build(server, [`RUN mkdir -p /app/scripts && echo '${ext}' > /app/scripts/lab-ext.ts`])
   await did(
@@ -186,6 +198,10 @@ async function startLab(t: TestContext) {
       expose: ['3000'],
     },
     other: node(['sleep', '1800']),
+    [NEXT_APP.name]: {
+      ...{ image: imageOf(NEXT_APP.name), init: true, command: NEXT_APP.command },
+      environment: { FIREBASE_CONFIG: config },
+    },
     ...Object.fromEntries(
       serverApps.map(({ name }) => {
         const image = imageOf(name)
@@ -386,6 +402,64 @@ const tryPorts = (lab: Lab, ports: number[]) =>
       .then(all => { console.log(JSON.stringify(all)); process.exit(0) })`,
   )
 
+/** Pages that the app's server builds, for Ada and for somebody who has not signed in. */
+async function inNext(t: TestContext, { inside }: Lab, place: FirestorePlace) {
+  const url = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${WEB_KEY}`
+  const { email, password } = ADA
+  const signIn = await place.fetch(url, {
+    ...{ method: 'POST', headers: { 'content-type': 'application/json' } },
+    body: JSON.stringify({ email, password, returnSecureToken: true }),
+  })
+  const { idToken }: any = await signIn.json()
+  for (const [note, cookie, says] of [
+    ['ada', `session=${idToken}`, ADA.id],
+    ['bob', `session=${idToken}`, 'permission-denied'],
+    ['ada', '', 'permission-denied'],
+  ] as const) {
+    const start = Date.now()
+    const html = await inside(
+      'other',
+      `fetch('http://next:3000/notes/${note}', { headers: { cookie: '${cookie}' } }).then(async res => console.log(await res.text()))`,
+    )
+    assert.ok(html.includes(`<p>${says}</p>`), html)
+    t.diagnostic(`Next.js built the page of ${note} with "${says}" in ${Date.now() - start} ms`)
+  }
+}
+
+/** A server that stops to read what it listens to, while a document of nearly 1 MB changes many times. */
+async function slowReader(place: FirestorePlace, memory: (when: string) => Promise<void>) {
+  const calls = createCalls(place, () => true)
+  const session = place.connect()
+  const stream = await openCall(calls, session, 'Listen', 'admin')
+  const big = (n: number) => calls.patch('admin', 'kc_open/big', { text: `#${n} ${'x'.repeat(900_000)}` })
+  await big(0)
+  let rest = ''
+  // Only the numbers are looked for, wherever the text is cut.
+  const numbers = new Set<number>()
+  stream.on('data', (piece: Buffer) => {
+    rest = rest.slice(-20) + piece.toString('latin1')
+    for (const [, n] of rest.matchAll(/#(\d+) x/g)) numbers.add(Number(n))
+  })
+  const documents = { documents: [calls.nameOf('kc_open/big')] }
+  const asked = { database: calls.DB, addTarget: { targetId: 1, documents } }
+  stream.write(framed(messageBytes('ListenRequest', asked)))
+  const hears = async (n: number) => {
+    for (let i = 0; !numbers.has(n); i++) {
+      assert.ok(i < 600 && !stream.closed, `it did not hear of change ${n}`)
+      await new Promise(done => setTimeout(done, 100))
+    }
+  }
+  await hears(0)
+  await memory('before a reader stops')
+  stream.pause()
+  for (let n = 1; n <= 100; n++) assert.equal((await big(n)).status, 200)
+  await memory('after 100 changes of 900 KB that it did not read')
+  stream.resume()
+  await hears(100)
+  stream.close()
+  session.close()
+}
+
 /** Pages of the browser library, in the same lab as everything else. The lab's clock has not been moved yet. */
 async function inChromium(
   t: TestContext,
@@ -399,6 +473,17 @@ async function inChromium(
     ...{ files: await lab.libraryFiles(), config, portOf: () => port },
   })
   const [adas, bobs] = ['kc_notes/ada', 'kc_notes/bob']
+  const listener = lab.container('admin-14')
+  await did('exec', '-d', listener, 'node', '/app/listener.mjs', adas, '/tmp/heard')
+  /** Waits until the app's server, which listens to her note, has heard this. */
+  const serverHears = async (words: string) => {
+    for (let i = 0; i < 300; i++) {
+      const { stdout } = await docker(['exec', listener, 'cat', '/tmp/heard'])
+      if (stdout.includes(words)) return
+      await new Promise(done => setTimeout(done, 100))
+    }
+    assert.fail(`the server did not hear ${words}`)
+  }
   const somebodyWrites = async (text: string) => {
     const headers = { authorization: `Bearer ${await place.administrator()}` }
     const fields = { owner: { stringValue: ADA.id }, text: { stringValue: text } }
@@ -407,6 +492,7 @@ async function inChromium(
   }
   for (const library of ['new', 'old'] as const) {
     await somebodyWrites('first')
+    await serverHears('"first"')
     const page = await pages.open(library)
     await page.signIn(ADA.email, ADA.password)
     const took: string[] = []
@@ -426,6 +512,8 @@ async function inChromium(
     await timed('her own change', async () =>
       assert.equal(await page.change(adas, { text: 'third' }), null),
     )
+    await timed('until the server heard of that', () => serverHears('"third"'))
+    await did('exec', listener, 'truncate', '-s', '0', '/tmp/heard')
     assert.deepEqual(await page.read(adas), { owner: ADA.id, text: 'third' })
     assert.deepEqual(await page.list(ADA.id), ['ada'])
     await timed("the refusal of Bob's", async () => {
@@ -512,9 +600,11 @@ test(
       t.diagnostic(`${args.at(-1)}: ${((Date.now() - ran) / 1000).toFixed(1)} s`)
       ran = Date.now()
     }
+    await inNext(t, lab, place)
     assert.equal(await tryPorts(lab, [9443, 8080, 8081]), '["open","ECONNREFUSED","ECONNREFUSED"]')
 
     await inChromium(t, lab, place, memory)
+    await slowReader(place, memory)
 
     assert.equal(PLAIN_QUESTIONS.length, 239)
     assert.equal(SERVER_QUESTIONS.length, 7 + 8 + 10)
@@ -533,6 +623,13 @@ test(
     )
     assert.equal(channels.length, 22 + 8 + 7 + 2 + 2)
     assert.deepEqual(differences(channels), [])
+    const streamed = Date.now()
+    const streams = await askFirestore(withLooks(place), STREAM_QUESTIONS, 'grpc')
+    t.diagnostic(
+      `${streams.length} of them in gRPC streams in ${((Date.now() - streamed) / 1000).toFixed(1)} s`,
+    )
+    assert.equal(streams.length, 19 + 8 + 2)
+    assert.deepEqual(differences(streams), [])
     await memory('after all questions')
     await lab.inside(
       'kovo-firebase',

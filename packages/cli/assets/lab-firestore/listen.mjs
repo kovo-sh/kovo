@@ -1,18 +1,19 @@
-// What a page listens to in one channel (`Listen`). Each target is read, judged and asked of the emulator under a number of Kovo's own,
-// so what the emulator says late about a target that is over reaches nobody, also when the page gives its number to a new one.
-import { CALLS, json } from './calls.mjs'
+// What a page, or an app's server, listens to in one stream (`Listen`). Each target is read, judged and asked of the emulator under a
+// number of Kovo's own, so what the emulator says late about a target that is over reaches nobody, also when the page gives its number to a
+// new one.
+import { CALLS } from './calls.mjs'
 import { badRequest, fault, Refusal, targetElsewhere } from './refusals.mjs'
 
 /**
  * @typedef {import('./calls.mjs').Asked} Asked
  * @typedef {{ number: number, own: number, asked: Asked, isAsking: boolean, askAgain: boolean }} Target `number`: the page's; `own`:
  *   Kovo's, at the emulator; `asked`: the same target as a plain call
- * @typedef {{ who: import('./who.mjs').Who, database: string, page: import('./page-channel.mjs').PageChannel,
+ * @typedef {{ who: import('./who.mjs').Who, database: string, line: import('./streams.mjs').Line,
  *   emulator: ReturnType<typeof import('./emulator.mjs').createEmulator>, reader: ReturnType<typeof import('./messages.mjs').createReader>,
  *   note: (status: number, code: string) => void, log: (line: string) => void }} Opened what `Listen` and `Write` work with; `note`:
  *   one line of the log
- * @typedef {{ receive: (text: string) => Promise<void>, dataChanged: () => void, over: () => void }} Channel `receive` throws a
- *   {@link Refusal} that ends the channel
+ * @typedef {{ receive: (said: any) => Promise<void>, dataChanged: () => void, over: () => void }} Channel `receive` throws a
+ *   {@link Refusal} that ends the stream
  */
 
 /** The plain call that shows what a target shows. @param {Record<string, any>} target @returns {Asked} */
@@ -25,7 +26,7 @@ function plainCall({ query, documents }) {
 }
 
 /** @param {Opened} opened @returns {Channel} */
-export function openListen({ who, database, page, emulator, reader, note, log }) {
+export function openListen({ who, database, line, emulator, reader, note, log }) {
   /** What the page listens to, by its numbers. @type {Map<number, Target>} */
   const open = new Map()
   /**
@@ -40,19 +41,20 @@ export function openListen({ who, database, page, emulator, reader, note, log })
     channel ??= emulator.listen(/** @type {import('./who.mjs').Asker} */ (who), {
       onMessage: heard,
       onLost: why => endOver(why),
+      whenFree: line.whenFree,
     })
     channel.send({ database, ...message })
   }
   /** The emulator did what this server does not know. @param {string} what never holds text of a message */
   function endOver(what) {
     log(`lab-firestore call="Listen": the emulator's channel ${what}`)
-    page.end(fault())
+    line.end(fault())
   }
 
   /** @param {number} number @param {Refusal} refusal */
   function tellRefusal(number, refusal) {
     note(refusal.status, refusal.code)
-    page.tell({ targetChange: { targetChangeType: 'REMOVE', targetIds: [number], cause: refusal.cause() } })
+    line.tell({ targetChange: { targetChangeType: 'REMOVE', targetIds: [number], cause: refusal.cause() } })
   }
   /** @param {Target} target */
   function forget(target) {
@@ -63,7 +65,7 @@ export function openListen({ who, database, page, emulator, reader, note, log })
   /** @param {Record<string, any>} given read, but not yet whether it makes sense */
   function add({ targetId: number, ...rest }) {
     if (who.kind === 'refused') {
-      page.tell({ targetChange: { targetChangeType: 'ADD', targetIds: [number] } })
+      line.tell({ targetChange: { targetChangeType: 'ADD', targetIds: [number] } })
       if (who.refusal.code === 'UNAUTHENTICATED') throw who.refusal
       return tellRefusal(number, who.refusal)
     }
@@ -77,14 +79,13 @@ export function openListen({ who, database, page, emulator, reader, note, log })
   function remove(number) {
     const target = open.get(number)
     // It was refused meanwhile, and the page counts the answers to what it sent.
-    if (target === undefined) return page.tell({ targetChange: { targetChangeType: 'REMOVE', targetIds: [number] } })
+    if (target === undefined) return line.tell({ targetChange: { targetChangeType: 'REMOVE', targetIds: [number] } })
     open.delete(number)
     toEmulator({ removeTarget: target.own })
   }
 
-  /** @param {string} text */
-  async function receive(text) {
-    const said = json(text)
+  /** @param {any} said a `ListenRequest`, not judged yet */
+  async function receive(said) {
     const number = said?.addTarget?.targetId
     try {
       const read = reader.readMessage(said, 'ListenRequest', '')
@@ -112,20 +113,20 @@ export function openListen({ who, database, page, emulator, reader, note, log })
     if (targetIds.length > 0 && targets.length === 0) return
     if (rest.targetChangeType === 'REMOVE') targets.forEach(forget)
     if (cause !== undefined) return targets.forEach(({ number, asked }) => tellRefusal(number, emulator.refusalOf(asked, cause)))
-    page.tell({ targetChange: { ...rest, ...(targets.length === 0 ? {} : { targetIds: targets.map(({ number }) => number) }) } })
+    line.tell({ targetChange: { ...rest, ...(targets.length === 0 ? {} : { targetIds: targets.map(({ number }) => number) }) } })
   }
   /** @param {Record<string, any>} change */
   function documentChanged({ document, targetIds = [], removedTargetIds = [] }) {
     const [here, gone] = [numbersOf(targetIds), numbersOf(removedTargetIds)]
     const left = gone.length === 0 ? {} : { removedTargetIds: gone }
-    if (here.length > 0) page.tell({ documentChange: { document, targetIds: here, ...left } })
+    if (here.length > 0) line.tell({ documentChange: { document, targetIds: here, ...left } })
     // What a document says that no target shows any longer is not the page's to know.
-    else if (gone.length > 0) page.tell({ documentRemove: { document: document.name, ...left } })
+    else if (gone.length > 0) line.tell({ documentRemove: { document: document.name, ...left } })
   }
   /** @param {'documentDelete' | 'documentRemove'} what @param {Record<string, any>} gone */
   function documentGone(what, { removedTargetIds = [], ...rest }) {
     const numbers = numbersOf(removedTargetIds)
-    if (numbers.length > 0) page.tell({ [what]: { ...rest, removedTargetIds: numbers } })
+    if (numbers.length > 0) line.tell({ [what]: { ...rest, removedTargetIds: numbers } })
   }
 
   /** What the emulator says. @param {unknown} content */

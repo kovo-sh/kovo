@@ -9,7 +9,14 @@ interface Data {
   readonly find: (name: string) => Json
   readonly mayUse: (authorization: string | undefined, name: string) => boolean
 }
+interface Sent {
+  readonly authorization: string | undefined
+  readonly message: Json
+  /** The channel it came through. */
+  readonly sid: string
+}
 interface Channel {
+  readonly sid: string
   readonly authorization: string | undefined
   /** By their numbers: the documents, and what was said of them last. */
   readonly targets: Map<number, { readonly names: readonly string[]; said: string }>
@@ -21,7 +28,7 @@ const QUOTED = "\nfalse for 'get' @ L18, rule of kc_secret"
 
 export function createFakeChannels({ find, mayUse }: Data) {
   const channels = new Map<string, Channel>()
-  const received: { readonly authorization: string | undefined; readonly message: Json }[] = []
+  const received: Sent[] = []
   let count = 0
   let isCutUp = false
 
@@ -66,7 +73,7 @@ export function createFakeChannels({ find, mayUse }: Data) {
   function take(channel: Channel, form: URLSearchParams): void {
     for (let i = 0; i < Number(form.get('count')); i++) {
       const message = JSON.parse(form.get(`req${i}___data__`) ?? '')
-      received.push({ authorization: channel.authorization, message })
+      received.push({ authorization: channel.authorization, message, sid: channel.sid })
       const { addTarget, removeTarget } = message
       if (removeTarget !== undefined && channel.targets.delete(removeTarget))
         say(channel, change('REMOVE', removeTarget))
@@ -83,10 +90,15 @@ export function createFakeChannels({ find, mayUse }: Data) {
     received,
     /** How many channels are open. */
     open: () => channels.size,
+    /** How many bytes wait here because the other side does not read them. */
+    unsent: () => [...channels.values()].reduce((sum, { res }) => sum + (res?.writableLength ?? 0), 0),
     /** From now on every byte is written by itself. */
     cutUp: () => void (isCutUp = true),
-    /** Says something to all channels. */
-    say: (content: unknown[]) => channels.forEach(channel => say(channel, content)),
+    /** Says something to all channels, or to one. */
+    say: (content: unknown[], only?: string) =>
+      channels.forEach(channel => {
+        if (only === undefined || only === channel.sid) say(channel, content)
+      }),
     dataChanged(): void {
       for (const channel of channels.values())
         for (const [id, { names, said }] of [...channel.targets])
@@ -104,7 +116,7 @@ export function createFakeChannels({ find, mayUse }: Data) {
       const sid = query.get('SID')
       if (sid === null) {
         const id = `sid-${++count}`
-        const channel = { authorization, targets: new Map(), told: [], res: null, sent: 0 }
+        const channel = { sid: id, authorization, targets: new Map(), told: [], res: null, sent: 0 }
         channels.set(id, channel)
         const opening = `[[0,["c","${id}","",8,12,30000]]]`
         res.end(`${opening.length}\n${opening}`)

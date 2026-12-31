@@ -63,11 +63,10 @@ without an account reaches. Whether one user can reach the data of another stays
 An app that keeps its data in Firestore may get that in the lab too: Google's own emulator, which judges the app's security rules as
 production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when all that asks Firestore is
 one of these**: the app's server, with Google's libraries (`firebase-admin`, `@google-cloud/firestore`, Python's `google-cloud-firestore`),
-with `firebase/firestore/lite`, or by REST; or the app's pages (`firebase/firestore`). The pages work in a browser, listening (`onSnapshot`)
-included. Kovo's own browser is another matter: see the list. These do not work with it yet:
+with `firebase/firestore` or `firebase/firestore/lite`, or by REST; or the app's pages (`firebase/firestore`). Listening (`onSnapshot`)
+works in a browser and on a server, and so do pages that the server builds, such as those of Next.js. Kovo's own browser is another
+matter: see the list. These do not work with it yet:
 
-- `onSnapshot` on a server. Node's library tries again for about two minutes before it reports an error. The log below shows it at once,
-  as the call `Listen`;
 - `BulkWriter`, `recursiveDelete`, `getPartitions`, pipelines, `explain`, `findNearest` and reads at an earlier time (`readTime`): the lab
   refuses them with `UNIMPLEMENTED`;
 - a query whose index is missing: the lab answers it, and production refuses it;
