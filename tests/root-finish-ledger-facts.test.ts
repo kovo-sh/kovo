@@ -250,12 +250,7 @@ describe('(c) finish facts name every unproved served write', () => {
     answer('DELETE', '/orders/7', 'bob', 403)
     answer('POST', '/moved', 'alice', 302)
     adapter.seedDeclaredRoutes([{ method: 'PUT', pathTemplate: '/orders/{id}' }])
-    const judge = (
-      method: string,
-      path: string,
-      persona: string,
-      oracle = 'intra_tenant_rbac',
-    ) => {
+    const judge = (method: string, path: string, persona: string, oracle = 'intra_tenant_rbac') => {
       const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
       const by = { oracle, persona, verdict }
       const proof = {

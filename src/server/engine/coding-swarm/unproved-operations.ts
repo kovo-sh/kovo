@@ -473,15 +473,32 @@ export const hasActed = (
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
 ): boolean => actedBasisOf(a, operation).kind !== 'not_acted'
 
+/** The place of a basis in the order of {@link ActedBasis}. */
+function basisOrderOf({ kind }: ActedBasis): number {
+  switch (kind) {
+    case 'served_2xx':
+      return 0
+    case 'prg_write_3xx':
+      return 1
+    case 'credential_issuing_3xx':
+      return 2
+    case 'not_acted':
+      return 3
+    default:
+      return assertNever(kind, 'ActedBasis')
+  }
+}
+
 /** {@link OpenOperationRow.actedBasis}. */
-function rowBasisOf(
+const rowBasisOf = (
   answers: readonly SurfaceAnswer[],
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
-): ActedBasis {
-  const shown = new Set(answers.map(a => actedBasisOf(a, operation).kind))
-  const kinds = ['served_2xx', 'prg_write_3xx', 'credential_issuing_3xx'] as const
-  return { kind: kinds.find(kind => shown.has(kind)) ?? 'not_acted' }
-}
+): ActedBasis =>
+  answers
+    .map(a => actedBasisOf(a, operation))
+    .reduce<ActedBasis>((first, b) => (basisOrderOf(b) < basisOrderOf(first) ? b : first), {
+      kind: 'not_acted',
+    })
 
 /** The redirects that answer a write (a `307` / `308` only moves the request on). */
 const isSeeOther = (status: number): boolean => status === 302 || status === 303

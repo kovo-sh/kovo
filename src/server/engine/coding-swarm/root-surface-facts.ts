@@ -210,7 +210,9 @@ export function rootFrontierOf({
       (name, i) => `${name} (${otherwiseUntried[i]!.untriedProofFamilies.join(',')})`,
     ),
     unprovedServedReads: opNamesOf(
-      namedOpenRowsOf(owingOf(openServedOf(open), 'authz').filter(r => !isStateChangingMethod(r.method))),
+      namedOpenRowsOf(
+        owingOf(openServedOf(open), 'authz').filter(r => !isStateChangingMethod(r.method)),
+      ),
     ),
     unsentMutatingOps: unsentNamesOf(siblings.unsentMutating),
     unsentSourceReads: unsentNamesOf(siblings.unsentSourceReads),
@@ -220,11 +222,7 @@ export function rootFrontierOf({
         methods.map(method => ({ op: `${method} ${path}`, origin })),
       ),
     ),
-    unprovedRedirectOps: opNamesOf(
-      namedOpenRowsOf(
-        owingOf(openRedirectedOf(open), 'authz'),
-      ),
-    ),
+    unprovedRedirectOps: opNamesOf(namedOpenRowsOf(owingOf(openRedirectedOf(open), 'authz'))),
     unplacedGraphqlOps: unplacedGraphql.map(
       ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,
     ),
