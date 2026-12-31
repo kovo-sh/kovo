@@ -7,7 +7,8 @@
  */
 import { exportedTierSpec, LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import { redact } from '../../redact.ts'
-import type { StoredPolicyCorroboratedAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
+import type { StandingPolicyCorroboratedAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
+import { cweOfJudgedClass } from '../../verify/judged-lead-class.ts'
 import { judgedGradeFieldsOf } from './leads-export.ts'
 import type { SarifResult } from './sarif-export-types.ts'
 import type { SarifResultContext } from './sarif-export-results.ts'
@@ -19,7 +20,7 @@ const DISPLAY = `${SPEC.displayTier} ${SPEC.label}`
 
 export function buildPolicyCorroboratedSarifResult(
   ctx: Pick<SarifResultContext, 'secrets' | 'ensureRule'>,
-  assessment: StoredPolicyCorroboratedAssessment,
+  assessment: StandingPolicyCorroboratedAssessment,
 ): SarifResult {
   const { secrets } = ctx
   const ruleIndex = ctx.ensureRule(JUDGED_RULE_ID, () => ({
@@ -72,6 +73,7 @@ export function buildPolicyCorroboratedSarifResult(
         pathTemplate: assessment.pathTemplate,
         operationKey: assessment.operationKey,
         label: assessment.label,
+        cwe: cweOfJudgedClass(assessment.standing.vulnClass),
         steelmanDefense: redact(assessment.steelmanDefense, secrets),
         ...judgedGradeFieldsOf(assessment),
         packetSha256: assessment.packetSha256,
