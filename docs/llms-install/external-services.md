@@ -589,7 +589,8 @@ user picks it.
 - **It needs** internet: the app and Kovo's sign-in browser call Clerk. Without it nobody can sign in, also in a lab that ran
   before. When `kovo persona test` says that Clerk's address does not answer, check the connection of the computer, not the app.
 - **It covers** sign-in with an email and a password, on a page of the app or on Clerk's hosted page, the session tokens, users and
-  organizations. A Clerk session token lives 60 seconds; Kovo signs in again by itself, so do nothing about it.
+  organizations. A Clerk session token lives 60 seconds. During a scan Kovo keeps the page of each sign-in open, where Clerk's own library
+  renews the token; when the page cannot, Kovo signs in again. Do nothing about it.
 - **It does not cover** sign-in with Google or another provider, nor every webhook: Clerk cannot deliver them into the lab. Kovo itself
   tells the app about the users, organizations and memberships it makes (below); a handler for deletions, sessions, invitations or changes
   made in Clerk's own dashboard is not tested. Clerk also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the

@@ -15,6 +15,10 @@ import { pathToFileURL } from 'node:url'
 import { registerLabVendorRoutesSchema, type LabVendorRoutes } from '../../src/domain.ts'
 import { testPersonaAuth } from '../../src/server/boundary/auth/persona-auth-probe.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
+import {
+  CLOSE_AFTER_SIGN_IN,
+  type AfterSignIn,
+} from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { launchChromium } from '../../src/server/boundary/browser/scoped-browser-launch-guards.ts'
 import {
   type PlaywrightBrowserLike,
@@ -164,6 +168,7 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
     handle: string,
     account: { email: string; password: string },
     path = '/login',
+    afterSignIn: AfterSignIn = CLOSE_AFTER_SIGN_IN,
   ) => {
     const { id } = createProjectPersona(store, {
       ...{ requestId: randomUUID(), projectId, handle, roleLabel: handle, authKind: 'login' },
@@ -174,7 +179,8 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
       ...{ secret: account.password, canaryMarkers: [] },
     })
     ids.set(handle, id)
-    return await manager.authenticatePersona(store, projectId, id)
+    const options = { afterSignIn }
+    return await manager.authenticatePersona(store, projectId, id, undefined, undefined, options)
   }
   /**
    * Open `path` in a new scan browser that holds the saved session of `handle`. `shows`: what the page has to show before it is

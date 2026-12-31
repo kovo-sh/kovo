@@ -55,13 +55,17 @@ test('persona refresh flight: a joined run never inherits another run abort as i
     )
 
   const refreshErrorsB: unknown[] = []
-  pool.register('p1', { session: session('a0'), allowlist: [], refresh: refreshFor(runA) }, runA)
+  pool.register(
+    'p1',
+    { session: session('a0'), allowlist: [], refresh: () => refreshFor(runA)() },
+    runA,
+  )
   pool.register(
     'p1',
     {
       session: session('b0'),
       allowlist: [],
-      refresh: refreshFor(runB),
+      refresh: () => refreshFor(runB)(),
       onRefreshError: err => refreshErrorsB.push(err),
     },
     runB,

@@ -91,7 +91,7 @@ export class LoginRequestLog {
   }
 
   #watch(context: AuthBrowserContext): void {
-    const entries = new Map<object, RequestEntry | null>()
+    const entries = new WeakMap<object, RequestEntry | null>()
     context.on?.('request', request => {
       const method = request.method?.() ?? 'GET'
       entries.set(request, this.#sent(method, request.url(), 'browser_sign_in'))

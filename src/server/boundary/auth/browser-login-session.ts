@@ -60,6 +60,14 @@ function bearerServesOrigin(
   )
 }
 
+/** The allowlisted origins that a sign-in's one bearer is for ({@link bearerServesOrigin}). */
+export const originsOfBearer = (
+  bearer: string,
+  allowlist: readonly string[],
+  exchanges: readonly CapturedExchange[],
+): string[] =>
+  allowlistOrigins(allowlist).filter(origin => bearerServesOrigin(bearer, origin, exchanges))
+
 export function browserLoginSession(input: {
   readonly settled: SettledSessionHeaders
   readonly cookies: PersonaCookieRecord[]
@@ -105,9 +113,8 @@ export function browserLoginSession(input: {
   // The bundle's per-origin rules must not take the lone bearer from an API origin the sign-in made no call to.
   const byOrigin = new Map(bearers.byOrigin)
   if (bearerOnly)
-    for (const origin of allowlistOrigins(allowlist))
-      if (!byOrigin.has(origin) && bearerServesOrigin(bearerOnly.value, origin, input.exchanges))
-        byOrigin.set(origin, bearerOnly.value)
+    for (const origin of originsOfBearer(bearerOnly.value, allowlist, input.exchanges))
+      if (!byOrigin.has(origin)) byOrigin.set(origin, bearerOnly.value)
   const headersByOrigin = bindWireTruthBearers(
     settled.headersByOrigin,
     byOrigin,
