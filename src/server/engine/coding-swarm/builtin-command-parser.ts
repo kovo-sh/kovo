@@ -362,7 +362,7 @@ const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.leng
 /** `kovo-board claim|release|attach|acquit` (after wrapper prefixes): the next word is a lead number. */
 function isLeadNumberHead(words: readonly string[]): boolean {
   const [head, verb, ...rest] = unwrapCommandPrefix(words)
-  const takesLead = ['claim', 'release', 'attach', 'acquit'].includes(verb ?? '')
+  const takesLead = verb === 'claim' || verb === 'release' || verb === 'attach' || verb === 'acquit'
   return head === 'kovo-board' && takesLead && rest.length === 0
 }
 

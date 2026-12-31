@@ -22,14 +22,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       [['note'], 'from stdin\n'],
       [['note'], undefined],
     ] as const) {
-      const out = runKovoBoardCommand(
-        b,
-        'w13',
-        argv,
-        stdin,
-        new SourceRouteSink(),
-        boardLeadHost(),
-      )
+      const out = runKovoBoardCommand(b, 'w13', argv, stdin, new SourceRouteSink(), boardLeadHost())
       assert.equal(out.exitCode, 2)
       assert.match(out.text, /^kovo-board note: retired; .*kovo-board fact <text>.*kovo-board lead/)
     }

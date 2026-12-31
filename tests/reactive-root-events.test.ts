@@ -411,7 +411,9 @@ describe('event-driven Root', () => {
         w1: async n => {
           if (n === 0) {
             await note.opened
-            return reply('', [bash("kovo-board lead src/a --route 'GET /a' 'auth is in middleware'")])
+            return reply('', [
+              bash("kovo-board lead src/a --route 'GET /a' 'auth is in middleware'"),
+            ])
           }
           await exit.opened
           return reply('REPORT w1')
