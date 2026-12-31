@@ -260,7 +260,11 @@ async function startPreReviewGuard(
   { repoRoot, env, say }: Pick<OverlapDeps, 'repoRoot' | 'env' | 'say'>,
   head: string | null,
 ): Promise<PreEnqueueFailed | null> {
-  const argv = [OVERLAP_SCRIPT, PRE_REVIEW_GUARD_CHILD_FLAG, JSON.stringify({ job, repoRoot, head })]
+  const argv = [
+    OVERLAP_SCRIPT,
+    PRE_REVIEW_GUARD_CHILD_FLAG,
+    JSON.stringify({ job, repoRoot, head }),
+  ]
   try {
     const at = { cwd: repoRoot, env: env as NodeJS.ProcessEnv, say }
     return await runJsonChild<PreEnqueueFailed | null>(`kernel guard of ${job.stream}`, argv, at)

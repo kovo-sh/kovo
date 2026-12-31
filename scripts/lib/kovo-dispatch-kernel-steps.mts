@@ -452,10 +452,14 @@ const sayOnStderr: Say = line => void process.stderr.write(`${line}\n`)
 
 async function reviewChildMain(inputFile: string, outputFile: string): Promise<void> {
   const { job, repoRoot, known } = JSON.parse(readFileSync(inputFile, 'utf8')) as ReviewChildInput
-  const { preMergeReview } = await import('./kovo-dispatch-job-done.mts')
+  // By URL: job-done's types reach the kernel, which the strict scripts typecheck must not load.
+  const url = new URL('./kovo-dispatch-job-done.mts', import.meta.url).href
+  const { preMergeReview } = (await import(url)) as {
+    preMergeReview: (job: StepJob, deps: object) => ReviewResult
+  }
   const checks = besideReviewChecks(known)
   const gateDeps = { repoRoot, env: process.env, say: sayOnStderr, reviewChecks: checks }
-  const review = preMergeReview(job as StepJob & { model: string }, gateDeps)
+  const review = preMergeReview(job, gateDeps)
   const { kernelReviewRevisionsUsed, kernelReviewCounterexampleRepairHead } = job
   const state = { kernelReviewRevisionsUsed, kernelReviewCounterexampleRepairHead }
   writeFileSync(outputFile, JSON.stringify({ review, state }))

@@ -51,12 +51,7 @@ import {
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
-import {
-  killGroup,
-  launch,
-  type TogetherEnd,
-  togetherArgv,
-} from './pre-enqueue-static-launch.mts'
+import { killGroup, launch, type TogetherEnd, togetherArgv } from './pre-enqueue-static-launch.mts'
 import * as strictScope from './pre-enqueue-strict-scope.mts'
 import {
   GATE_SPECS_TIMEOUT_MS,

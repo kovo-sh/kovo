@@ -98,7 +98,8 @@ const runStep = ({ argv, timeoutMs }: TogetherStep): Promise<TogetherEnd> =>
       const text = { stdout, stderr }
       if (!error) return resolve({ status: 0, signal: null, fault: null, ...text })
       const { code, killed, signal } = error
-      if (typeof code === 'number') return resolve({ status: code, signal: null, fault: null, ...text })
+      if (typeof code === 'number')
+        return resolve({ status: code, signal: null, fault: null, ...text })
       const fault = killed && !code ? 'ETIMEDOUT' : (code ?? null)
       resolve({ status: null, signal: signal ?? null, fault, ...text })
     })
