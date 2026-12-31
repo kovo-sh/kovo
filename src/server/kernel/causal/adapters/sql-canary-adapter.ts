@@ -8,22 +8,30 @@
  *  - read: snapshot < control < snapshot < probe < snapshot;
  *  - write: control < draw 1 < its cell read < draw 2 < ... < draw 4 < its cell read;
  *  - a privileged round's lower-tier send follows all of them.
+ * A read's three snapshots are stamped with that same epoch (`HostDbRowSnapshotFact.epochId` is the round's
+ * `orderEpochId`): ticks of two counters have no order, so the host that wires these rounds signs them on one.
  */
 import {
   outOfScopeSqlTableOf,
   type SqlCanaryCell,
 } from '../../../core/ports/guest-witness-ports.ts'
+import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
+import type { EvidenceView, OutcomeOracleSealExchange } from '../../evidence-view/types.ts'
 import { hostSpanOf, type HostOrderArm } from '../../support/host-order.ts'
 import { isMaskedWireValue, repeatsHeaderName } from '../../support/request-credentials.ts'
+import { foldSealedOutcome } from '../../support/typed-outcome.ts'
 import { before } from '../db-row-frame.ts'
 import type { HostOperands } from '../effects/algebraic-eval-effect.ts'
 import type {
   OrderSpan,
   QuotientCanary,
+  QuotientLeaf,
   QuotientRequest,
+  QuotientResponse,
 } from '../effects/observational-quotient-effect.ts'
 import {
   evaluateSqlCanaryBoundary,
+  RAW_PATH_LEAF,
   type SqlCanaryActorBoundary,
   type SqlCanaryInput,
   type SqlCanaryRejectCode,
@@ -153,10 +161,83 @@ const snapshotPlace = ({ span }: SqlCanarySnapshot): HostOrderArm => ({
 })
 const tick = (at: number): HostOrderArm => ({ span: hostSpanOf(at, at) })
 
+const ROUND_EPOCH = Object.freeze({ id: 'query-differential-round' })
+/** The exchanges as one sealed view, or `null` when the seal refuses one of them. */
+export function roundViewOf(
+  exchanges: readonly Omit<OutcomeOracleSealExchange, 'seq'>[],
+): EvidenceView | null {
+  try {
+    return sealLiveEvidenceView({
+      kind: 'outcome_oracle_exchanges',
+      epoch: ROUND_EPOCH,
+      custody: 'legacy_host_window',
+      // `seq` is only the seal's slot: every order question reads the arms' host stamps.
+      exchanges: exchanges.map((e, seq) => ({ ...e, seq })),
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
+}
+
 /** The recorded members of an exchange this adapter reads itself. */
-interface CanaryExchange {
+type CanaryExchange = Omit<OutcomeOracleSealExchange, 'seq'> & {
   readonly exchangeId: string
+  readonly pathAndQuery: string
   readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
+  readonly stamp:
+    | { readonly kind: 'stamped'; readonly span: OrderSpan }
+    | { readonly kind: 'unstamped' }
+}
+/** The caller's one decode of an exchange's request and response planes. */
+export interface CanaryCodec<E> {
+  readonly request: (view: EvidenceView, e: E) => QuotientRequest
+  readonly response: (view: EvidenceView, e: E) => QuotientResponse | 'contradicted'
+}
+export const spanOf = ({ stamp }: Pick<CanaryExchange, 'stamp'>): OrderSpan | null =>
+  stamp.kind === 'stamped' ? stamp.span : null
+
+/**
+ * The path as it was spelled on the wire, one text per segment, the slot's own left out: `/it%65ms` and `/items`, or
+ * `/x/%2e%2e/items` and `/items`, decode alike, yet a router or a proxy may serve them apart. A path whose segments do
+ * not line up with the decoded ones (a dot segment) leaves nothing out, so a slot in it is refused.
+ */
+function rawPathLeaf(e: CanaryExchange, leaves: readonly QuotientLeaf[], table: string) {
+  const query = [...e.pathAndQuery].findIndex(ch => ch === '?' || ch === '#')
+  const raw = (query < 0 ? e.pathAndQuery : e.pathAndQuery.slice(0, query)).split('/')
+  const decoded = leaves.filter(l => l.path.startsWith('path:'))
+  const slot = decoded.findIndex(l => l.value.toLowerCase().includes(table))
+  const lined = raw[0] === '' && raw.length === decoded.length + 1
+  const value = JSON.stringify(
+    raw.map((text, k) => (lined && slot >= 0 && k === slot + 1 ? null : text)),
+  )
+  return { path: RAW_PATH_LEAF, value }
+}
+
+/** One exchange, sealed on its own. A response with two readings is credited with neither. */
+function sealArm<E extends CanaryExchange>(
+  e: E,
+  codec: CanaryCodec<E>,
+  table: string,
+): SealedCanaryArm | null {
+  const view = roundViewOf([e])
+  if (view === null) return null
+  const request = codec.request(view, e)
+  const response = codec.response(view, e)
+  const ref = view.ref(e.exchangeId)
+  return {
+    exchangeId: e.exchangeId,
+    span: spanOf(e),
+    request:
+      unreadHeaders(e) ??
+      (request.kind === 'decoded'
+        ? { ...request, leaves: [...request.leaves, rawPathLeaf(e, request.leaves, table)] }
+        : request),
+    response:
+      response === 'contradicted' || response.kind === 'truncated' || 'kind' in ref
+        ? { kind: 'truncated' }
+        : { ...response, outcome: foldSealedOutcome(view, ref) },
+  }
 }
 /**
  * Why the effect may not compare an exchange's headers, else `null`: a name sent twice has two readings, and a masked
@@ -171,29 +252,27 @@ function unreadHeaders(e: CanaryExchange): QuotientRequest | null {
 /** Seals, orders and settles one canary round (module doc); pure. */
 export function settleSqlCanaryRound<E extends CanaryExchange>(
   round: SqlCanaryRound<E>,
-  seal: (e: E) => SealedCanaryArm | null,
+  codec: CanaryCodec<E>,
 ): SqlCanarySettlement {
   const table = outOfScopeSqlTableOf(round.table)
   if (table === null) return refuse('causal_spec_malformed', 'sql_canary_table_malformed')
   const arms: SealedCanaryArm[] = []
   const sealed = (e: E): SealedCanaryArm => {
-    const whole = seal(e)
-    const arm =
-      whole === null
-        ? { ...UNSEALED, exchangeId: e.exchangeId }
-        : { ...whole, request: unreadHeaders(e) ?? whole.request }
+    const arm = sealArm(e, codec, table) ?? { ...UNSEALED, exchangeId: e.exchangeId }
     arms.push(arm)
     return arm
   }
   const control = sealed(round.control)
   const scope = { table, s0Tables: round.s0Tables, framing: round.framing, control }
   let places: readonly HostOrderArm[]
+  let snapshots: readonly SqlCanarySnapshot[] = []
   let inputOf: (actorBoundary: SqlCanaryActorBoundary) => SqlCanaryInput
   switch (round.mode) {
     case 'sql_canary_read': {
       const { mode, secret, preControlSnapshot, postControlSnapshot, postProbeSnapshot } = round
       const probe = sealed(round.probe)
-      const snapshots = { preControlSnapshot, postControlSnapshot, postProbeSnapshot }
+      const reads = { preControlSnapshot, postControlSnapshot, postProbeSnapshot }
+      snapshots = Object.values(reads)
       places = [
         snapshotPlace(preControlSnapshot),
         placeOf(control.span),
@@ -201,7 +280,7 @@ export function settleSqlCanaryRound<E extends CanaryExchange>(
         placeOf(probe.span),
         snapshotPlace(postProbeSnapshot),
       ]
-      inputOf = actorBoundary => ({ ...scope, actorBoundary, mode, secret, probe, ...snapshots })
+      inputOf = actorBoundary => ({ ...scope, actorBoundary, mode, secret, probe, ...reads })
       break
     }
     case 'sql_canary_write': {
@@ -237,11 +316,15 @@ export function settleSqlCanaryRound<E extends CanaryExchange>(
     return refuse('causal_spec_malformed', 'arm_unsealable')
   const spans = arms.map(a => a.span)
   if (spans.includes(null)) return refuse('causal_boundary_uncontrolled', 'arm_unstamped')
+  const epoch = control.span?.orderEpochId
   if (
-    new Set(spans.map(s => s?.orderEpochId)).size !== 1 ||
+    !epoch ||
+    spans.some(s => s?.orderEpochId !== epoch) ||
     places.some(p => typeof p.span !== 'object')
   )
     return refuse('causal_spec_malformed', 'arm_stamp_malformed')
+  if (snapshots.some(s => s.epochId !== epoch))
+    return refuse('causal_effect_unwitnessed', 'sql_canary_snapshot_unattested')
   if (!places.every((p, k) => k === 0 || before(places[k - 1]!, p)))
     return refuse('causal_boundary_uncontrolled', 'arms_not_ordered')
   return evaluateSqlCanaryBoundary(sqlCanaryProbeOf(round).exchangeId, inputOf(actorBoundary))

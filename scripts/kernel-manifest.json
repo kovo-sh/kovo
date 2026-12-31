@@ -3240,6 +3240,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
         "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
@@ -4973,7 +4974,6 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -7162,6 +7162,7 @@
         "assessBoundDenialControl"
       ],
       "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",

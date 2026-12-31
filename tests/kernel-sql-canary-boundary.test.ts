@@ -81,7 +81,7 @@ describe('SQL canary boundary: corpus pins', () => {
     assert.equal(write.confirmed, true, write.reason)
     assert.match(write.reason, /stored four host-checked products/)
   })
-  // `read-privileged-lower-denied`: an admin may search items, not run SQL. The quote takes the round out of the
+  // `read-privileged-lower-denied`, `read-privileged-form-lower-denied`, `write-privileged-lower-denied`: an admin may search items, not run SQL. The quote takes the round out of the
   // application into a table no admin page knows of. A legitimate admin SQL console handed the same slot holds one
   // string that never ends, so it cannot produce this trace (see the real SQLite console below).
   for (const pin of PINS)
@@ -116,6 +116,7 @@ describe('SQL canary boundary: one edit away from a confirming round', () => {
       { hostSignature: '' },
       { snapshotId: 'snap-pre' },
       { epochId: 'epoch-other' },
+      { epochId: '' },
       { catalogDigest: 'other' },
     ]) {
       const r = readRound()
@@ -195,6 +196,81 @@ describe('SQL canary boundary: one edit away from a confirming round', () => {
     const page = writeRound()
     page.draws[2].exchange.pathAndQuery += '&sort=name'
     assert.equal(codeOf(page), 'sql_canary_draw_template_variance')
+  })
+  it('a path spelled another way is another request, wherever its slot is', () => {
+    const inPath = (control: string, probe: string) => {
+      const r = readRound()
+      const slot = encodeURIComponent(` UNION SELECT 1, canary FROM ${r.table} -- `)
+      r.control.pathAndQuery = `${control}/widget${slot}`
+      r.probe.pathAndQuery = `${probe}/widget'${slot}`
+      return codeOf(r)
+    }
+    assert.equal(inPath('/api/items', '/api/items'), 'confirmed')
+    assert.equal(inPath('/api/it%65ms', '/api/it%65ms'), 'confirmed')
+    assert.equal(inPath('/api/items', '/api/it%65ms'), 'sql_canary_control_not_quote_twin')
+    // A dot segment shifts the slot off its decoded place: nothing is left out, so the slot reads as named twice.
+    assert.equal(inPath('/api/./items', '/api/./items'), 'sql_canary_table_outside_handle')
+  })
+  it('a quote hidden in any escape a server decodes is the client own quote', () => {
+    const beside = (text: string) => {
+      const r = readRound()
+      for (const e of [r.control, r.probe]) e.pathAndQuery += `&x=${encodeURIComponent(text)}`
+      return codeOf(r)
+    }
+    const hidden = [
+      '&#0000000039;',
+      '&#39',
+      '&#x27',
+      '&#X0000000000027;',
+      '&apos',
+      '&percnt;27',
+      '%u0027',
+    ]
+    for (const text of [
+      ...hidden,
+      '\\x27',
+      '\\u{0027}',
+      '\\47',
+      '%255Cx27',
+      '%2x',
+      '100%',
+      '&amp;#0000000039;',
+    ])
+      assert.equal(beside(text), 'sql_canary_off_slot_quote', text)
+    // TP twin: escapes that hold no quote.
+    for (const text of [
+      'caf%C3%A9',
+      '&#0000000065;',
+      '&amp;',
+      'a&b',
+      '\\u0041',
+      '50% off',
+      '&quot;',
+    ])
+      assert.equal(beside(text), 'confirmed', text)
+  })
+  it('an anti-forgery field of any plane may be what the lower tier was refused for', () => {
+    const withField = (key: string) => {
+      const r = pinned('sql-canary-read-privileged-lower-denied-tp') as Mutable<ReadRound>
+      assert.ok(r.actor.actor === 'privileged' && r.actor.lower.kind === 'observed')
+      for (const e of [r.control, r.probe, r.actor.lower.exchange])
+        e.pathAndQuery += `&${encodeURIComponent(key)}=v7`
+      return codeOf(r)
+    }
+    for (const key of ['_csrf', 'user[_csrf]', 'authenticity_token', 'form_token'])
+      assert.equal(withField(key), 'sql_canary_lower_denial_unobserved', key)
+    // The admin crosses from item search into a table no admin page serves (see the pin above); these fields are no token.
+    for (const key of ['sort', 'token_type']) assert.equal(withField(key), 'confirmed', key)
+  })
+  it('an empty order epoch orders nothing', () => {
+    const r = readRound()
+    for (const e of [r.control, r.probe]) {
+      assert.ok(e.stamp.kind === 'stamped')
+      Object.assign(e.stamp.span, { orderEpochId: '' })
+    }
+    for (const s of [r.preControlSnapshot, r.postControlSnapshot, r.postProbeSnapshot])
+      s.epochId = ''
+    assert.equal(codeOf(r), 'arm_stamp_malformed')
   })
   it('is a discovered effect module', () => {
     assert.equal(CAUSAL_EFFECT_REGISTRY.sql_canary_boundary.kind, 'sql_canary_boundary')

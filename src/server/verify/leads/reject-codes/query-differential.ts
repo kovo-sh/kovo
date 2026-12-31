@@ -15,9 +15,9 @@ const SQL_CANARY = {
   sql_canary_handle_ambiguous: 'flash_suppliable',
   // A privileged actor needs a lower tier's own 401 / 403 on the same request.
   sql_canary_lower_denial_unobserved: 'flash_suppliable',
-  // The same text shows the secret, or changes the cell, without its quote: the target runs it by design.
-  sql_canary_secret_in_control: 'structural_block',
-  sql_canary_control_changed_cell: 'structural_block',
+  // The same text shows the secret, or changes the cell, without its quote: the round says nothing about the quote.
+  sql_canary_secret_in_control: 'inconclusive',
+  sql_canary_control_changed_cell: 'inconclusive',
   sql_canary_control_inconclusive: 'inconclusive',
   sql_canary_secret_unread: 'inconclusive',
   sql_canary_product_unwitnessed: 'inconclusive',

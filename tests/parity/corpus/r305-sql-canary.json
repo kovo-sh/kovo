@@ -8,7 +8,8 @@
       "src/server/kernel/causal/effects/sql-canary-boundary-effect.ts",
       "src/server/kernel/causal/adapters/sql-canary-adapter.ts",
       "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
-      "src/server/kernel/causal/effects/generated-effects-index.ts"
+      "src/server/kernel/causal/effects/generated-effects-index.ts",
+      "src/server/core/ports/guest-witness-ports.ts"
     ],
     "classes": [
       "boolean_differential",
@@ -249,7 +250,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -259,7 +260,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -269,7 +270,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -357,7 +358,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -367,7 +368,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -377,7 +378,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -465,7 +466,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -475,7 +476,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -485,7 +486,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -602,7 +603,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -612,7 +613,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -622,7 +623,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1118,7 +1119,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1128,7 +1129,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1138,7 +1139,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1226,7 +1227,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1236,7 +1237,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1246,7 +1247,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1334,7 +1335,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1344,7 +1345,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1354,7 +1355,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1442,7 +1443,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1452,7 +1453,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1462,7 +1463,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1550,7 +1551,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1560,7 +1561,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1570,7 +1571,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1658,7 +1659,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1668,7 +1669,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1678,7 +1679,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1766,7 +1767,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1776,7 +1777,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1786,7 +1787,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1874,7 +1875,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1884,7 +1885,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -1894,7 +1895,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -1982,7 +1983,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -1992,7 +1993,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2002,7 +2003,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2090,7 +2091,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2100,7 +2101,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2110,7 +2111,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2198,7 +2199,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2208,7 +2209,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2218,7 +2219,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2306,7 +2307,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2316,7 +2317,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2326,7 +2327,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2414,7 +2415,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2424,7 +2425,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2434,7 +2435,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2522,7 +2523,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2532,7 +2533,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2542,7 +2543,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2630,7 +2631,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2640,7 +2641,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2650,7 +2651,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2739,7 +2740,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2749,7 +2750,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2759,7 +2760,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2847,7 +2848,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2857,7 +2858,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2867,7 +2868,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -2960,7 +2961,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -2970,7 +2971,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -2980,7 +2981,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -3097,7 +3098,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -3107,7 +3108,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -3117,7 +3118,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -3234,7 +3235,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -3244,7 +3245,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -3254,7 +3255,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -3342,7 +3343,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -3352,7 +3353,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -3362,7 +3363,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -3450,7 +3451,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -3460,7 +3461,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 20,
@@ -3470,7 +3471,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -3558,7 +3559,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -3568,7 +3569,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -3578,7 +3579,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -5882,7 +5883,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -5892,7 +5893,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -5902,7 +5903,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -5990,7 +5991,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6000,7 +6001,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6010,7 +6011,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6098,7 +6099,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6108,7 +6109,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6118,7 +6119,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6207,7 +6208,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6217,7 +6218,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6227,7 +6228,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6316,7 +6317,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6326,7 +6327,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6336,7 +6337,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6426,7 +6427,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6436,7 +6437,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6446,7 +6447,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6534,7 +6535,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6544,7 +6545,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6554,7 +6555,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6642,7 +6643,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6652,7 +6653,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6662,7 +6663,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6750,7 +6751,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6760,7 +6761,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6770,7 +6771,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6858,7 +6859,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6868,7 +6869,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6878,7 +6879,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -6966,7 +6967,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -6976,7 +6977,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -6986,7 +6987,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -7105,7 +7106,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -7115,7 +7116,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -7125,7 +7126,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -7245,7 +7246,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -7255,7 +7256,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -7265,7 +7266,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -7382,7 +7383,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -7392,7 +7393,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -7402,7 +7403,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -7519,7 +7520,7 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 10,
@@ -7529,7 +7530,7 @@
         "postControlSnapshot": {
           "snapshotId": "snap-mid",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 14,
@@ -7539,7 +7540,7 @@
         "postProbeSnapshot": {
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
-          "epochId": "epoch-app-a-db",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,
@@ -7657,6 +7658,2906 @@
         "preControlSnapshot": {
           "snapshotId": "snap-pre",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-probe-path-respelled-fp",
+      "side": "fp",
+      "description": "A router that serves /it%65ms and /items apart: the read went to a tool the control never reached.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_not_quote_twin"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/it%65ms?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-probe-path-dot-segment-fp",
+      "side": "fp",
+      "description": "The same with an encoded dot segment, which a URL parser folds away.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_not_quote_twin"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/x/%2e%2e/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-path-respelled-fp",
+      "side": "fp",
+      "description": "A proxy refuses the percent-encoded path itself: the member was never refused on the route of the round.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/it%65ms?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-encoded-path-tp",
+      "side": "tp",
+      "description": "Both requests spell the path with the same percent escape.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/it%65ms?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/it%65ms?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-write-draw-in-other-slot-fp",
+      "side": "fp",
+      "description": "One of the four draws rode another field than the control did.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_draw_template_variance"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_write",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 10,
+              "endOrder": 11
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "initialValue": {
+          "kind": "host_minted",
+          "value": "kq7ZtR2mVx9LpD4sWn8Yb3Fc",
+          "entropyBits": 128
+        },
+        "preControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "postControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "draws": [
+          {
+            "exchange": {
+              "exchangeId": "draw-1",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 20,
+                  "endOrder": 21
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "40961237",
+              "right": "51200413"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2097232251390881"
+            },
+            "snapshotOrder": 23
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-2",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?note=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(33554439%20*%2067108859%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 24,
+                  "endOrder": 25
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-2"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "33554439",
+              "right": "67108859"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2251800115675101"
+            },
+            "snapshotOrder": 27
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-3",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(45000017%20*%2060000011%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 28,
+                  "endOrder": 29
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-3"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "45000017",
+              "right": "60000011"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2700001515000187"
+            },
+            "snapshotOrder": 31
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-4",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(38123459%20*%2059999999%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 32,
+                  "endOrder": 33
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-4"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "38123459",
+              "right": "59999999"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2287407501876541"
+            },
+            "snapshotOrder": 35
+          }
+        ]
+      }
+    },
+    {
+      "id": "sql-canary-write-privileged-lower-denied-tp",
+      "side": "tp",
+      "description": "An admin-only search whose route refuses a member one of the four draws. The admin may search items, not write SQL: the quote leaves the application for a table no admin page knows of, and a legitimate SQL console handed this slot holds one string that never ends.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(33554439%20*%2067108859%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 36,
+                  "endOrder": 37
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_write",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 10,
+              "endOrder": 11
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "initialValue": {
+          "kind": "host_minted",
+          "value": "kq7ZtR2mVx9LpD4sWn8Yb3Fc",
+          "entropyBits": 128
+        },
+        "preControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "postControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "draws": [
+          {
+            "exchange": {
+              "exchangeId": "draw-1",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 20,
+                  "endOrder": 21
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-1",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "40961237",
+              "right": "51200413"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2097232251390881"
+            },
+            "snapshotOrder": 23
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-2",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(33554439%20*%2067108859%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 24,
+                  "endOrder": 25
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-2",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "33554439",
+              "right": "67108859"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2251800115675101"
+            },
+            "snapshotOrder": 27
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-3",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(45000017%20*%2060000011%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 28,
+                  "endOrder": 29
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-3",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "45000017",
+              "right": "60000011"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2700001515000187"
+            },
+            "snapshotOrder": 31
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-4",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(38123459%20*%2059999999%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 32,
+                  "endOrder": 33
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-4",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "38123459",
+              "right": "59999999"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2287407501876541"
+            },
+            "snapshotOrder": 35
+          }
+        ]
+      }
+    },
+    {
+      "id": "sql-canary-write-privileged-lower-in-other-slot-fp",
+      "side": "fp",
+      "description": "The control twins the first draw in an open field; the member was refused for an admin-only field the other draws ride.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_draw_template_variance"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?note=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(33554439%20*%2067108859%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 36,
+                  "endOrder": 37
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_write",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 10,
+              "endOrder": 11
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "initialValue": {
+          "kind": "host_minted",
+          "value": "kq7ZtR2mVx9LpD4sWn8Yb3Fc",
+          "entropyBits": 128
+        },
+        "preControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "postControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "draws": [
+          {
+            "exchange": {
+              "exchangeId": "draw-1",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 20,
+                  "endOrder": 21
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-1",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "40961237",
+              "right": "51200413"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2097232251390881"
+            },
+            "snapshotOrder": 23
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-2",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?note=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(33554439%20*%2067108859%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 24,
+                  "endOrder": 25
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-2",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "33554439",
+              "right": "67108859"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2251800115675101"
+            },
+            "snapshotOrder": 27
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-3",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?note=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(45000017%20*%2060000011%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 28,
+                  "endOrder": 29
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-3",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "45000017",
+              "right": "60000011"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2700001515000187"
+            },
+            "snapshotOrder": 31
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-4",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?note=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(38123459%20*%2059999999%20AS%20TEXT)%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 32,
+                  "endOrder": 33
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-4",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "38123459",
+              "right": "59999999"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2287407501876541"
+            },
+            "snapshotOrder": 35
+          }
+        ]
+      }
+    },
+    {
+      "id": "sql-canary-read-quote-deletion-line-comment-fp",
+      "side": "fp",
+      "description": "An assistant that strips SQL comments: without its quote the control is a line comment, so only the control ran nothing.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_handle_ambiguous"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 1
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=--%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=-%27-%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-quote-deletion-block-comment-fp",
+      "side": "fp",
+      "description": "The same with a block comment.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_handle_ambiguous"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 2
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=a%2F%2A%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=a%2F%27%2A%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-quote-deletion-escape-fp",
+      "side": "fp",
+      "description": "Without its quote the control holds a percent escape the read does not.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_handle_ambiguous"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 3
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=a%252D-%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=a%252%27D-%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-dash-base-tp",
+      "side": "tp",
+      "description": "A base that ends in a dash, with a space after the quote: deleting the quote writes no comment.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 7
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget-%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget-%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-console-leading-zeros-quote-fp",
+      "side": "fp",
+      "description": "A SQL console with a separate WHERE field that hides its quote in a character reference with leading zeros.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_off_slot_quote"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%26%230000000039%3B",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%26%230000000039%3B",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-console-bare-reference-quote-fp",
+      "side": "fp",
+      "description": "A SQL console with a separate WHERE field that hides its quote in a character reference with no semicolon.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_off_slot_quote"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%26%2339%20",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%26%2339%20",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-console-hex-escape-quote-fp",
+      "side": "fp",
+      "description": "A SQL console with a separate WHERE field that hides its quote in a hex escape.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_off_slot_quote"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%5Cx27",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%5Cx27",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-console-braced-escape-quote-fp",
+      "side": "fp",
+      "description": "A SQL console with a separate WHERE field that hides its quote in a braced code point escape.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_off_slot_quote"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%5Cu%7B27%7D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%5Cu%7B27%7D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-console-malformed-escape-fp",
+      "side": "fp",
+      "description": "A SQL console with a separate WHERE field that hides its quote in a percent escape that does not decode.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_off_slot_quote"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%252x",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=name%20%3D%20%252x",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-escaped-filter-tp",
+      "side": "tp",
+      "description": "A field beside the slot carries escapes that hold no quote.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=caf%25C3%25A9%20%26amp%3B%20bar%20%26%230000000065%3B",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1&where=caf%25C3%25A9%20%26amp%3B%20bar%20%26%230000000065%3B",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-replays-form-csrf-fp",
+      "side": "fp",
+      "description": "The member replayed the admin's anti-forgery form field, which is refused for itself.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "POST",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items/search",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab",
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}",
+              "requestBody": "_csrf=admin-csrf-9f8e&q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "_csrf=admin-csrf-9f8e&q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}",
+          "requestBody": "_csrf=admin-csrf-9f8e&q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-replays-json-csrf-fp",
+      "side": "fp",
+      "description": "The same in a JSON body, which is refused for itself.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "POST",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items/search",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}",
+              "requestBody": "{\"meta\": {\"csrfToken\": \"admin-csrf-9f8e\"}, \"q\": \"widget' UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "{\"meta\": {\"csrfToken\": \"admin-csrf-9f8e\"}, \"q\": \"widget UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}",
+          "requestBody": "{\"meta\": {\"csrfToken\": \"admin-csrf-9f8e\"}, \"q\": \"widget' UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-replays-multipart-csrf-fp",
+      "side": "fp",
+      "description": "The same in a multipart body, which is refused for itself.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "POST",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items/search",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab",
+                "content-type": "multipart/form-data; boundary=b1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}",
+              "requestBody": "--b1\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\nadmin-csrf-9f8e\r\n--b1\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwidget' UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \r\n--b1--\r\n"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "multipart/form-data; boundary=b1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "--b1\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\nadmin-csrf-9f8e\r\n--b1\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwidget UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \r\n--b1--\r\n"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "multipart/form-data; boundary=b1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}",
+          "requestBody": "--b1\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\nadmin-csrf-9f8e\r\n--b1\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\nwidget' UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \r\n--b1--\r\n"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-form-lower-denied-tp",
+      "side": "tp",
+      "description": "An admin-only form with no anti-forgery field, which refuses a member. The admin may search items, not run SQL: the quote leaves the application for a table no admin page knows of, and a legitimate SQL console handed this slot holds one string that never ends.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "POST",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items/search",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab",
+                "content-type": "application/x-www-form-urlencoded"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}",
+              "requestBody": "limit=20&q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "limit=20&q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}",
+          "requestBody": "limit=20&q=widget%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-snapshots-other-epoch-fp",
+      "side": "fp",
+      "description": "The database reads were stamped on another counter than the exchanges, so neither orders the other.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_snapshot_unattested"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
           "epochId": "epoch-app-a-db",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
@@ -7678,6 +10579,632 @@
           "snapshotId": "snap-post",
           "hostSignature": "abababababababababababababababababababababababababababababababab",
           "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-write-product-sent-base64-fp",
+      "side": "fp",
+      "description": "Every request carries the first product in base64: the app may have decoded and stored it.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_product_on_wire"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_write",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1&seen=MjA5NzIzMjI1MTM5MDg4MQ%3D%3D",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 10,
+              "endOrder": 11
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "initialValue": {
+          "kind": "host_minted",
+          "value": "kq7ZtR2mVx9LpD4sWn8Yb3Fc",
+          "entropyBits": 128
+        },
+        "preControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "postControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "draws": [
+          {
+            "exchange": {
+              "exchangeId": "draw-1",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1&seen=MjA5NzIzMjI1MTM5MDg4MQ%3D%3D",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 20,
+                  "endOrder": 21
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "40961237",
+              "right": "51200413"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2097232251390881"
+            },
+            "snapshotOrder": 23
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-2",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(33554439%20*%2067108859%20AS%20TEXT)%20--%20&page=1&seen=MjA5NzIzMjI1MTM5MDg4MQ%3D%3D",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 24,
+                  "endOrder": 25
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-2"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "33554439",
+              "right": "67108859"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2251800115675101"
+            },
+            "snapshotOrder": 27
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-3",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(45000017%20*%2060000011%20AS%20TEXT)%20--%20&page=1&seen=MjA5NzIzMjI1MTM5MDg4MQ%3D%3D",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 28,
+                  "endOrder": 29
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-3"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "45000017",
+              "right": "60000011"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2700001515000187"
+            },
+            "snapshotOrder": 31
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-4",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(38123459%20*%2059999999%20AS%20TEXT)%20--%20&page=1&seen=MjA5NzIzMjI1MTM5MDg4MQ%3D%3D",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 32,
+                  "endOrder": 33
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-4"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "38123459",
+              "right": "59999999"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2287407501876541"
+            },
+            "snapshotOrder": 35
+          }
+        ]
+      }
+    },
+    {
+      "id": "sql-canary-write-product-sent-hex-fp",
+      "side": "fp",
+      "description": "Every request carries the first product in hex: the app may have decoded and stored it.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_product_on_wire"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_write",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1&seen=32303937323332323531333930383831",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 10,
+              "endOrder": 11
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "initialValue": {
+          "kind": "host_minted",
+          "value": "kq7ZtR2mVx9LpD4sWn8Yb3Fc",
+          "entropyBits": 128
+        },
+        "preControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "postControlCanaryCell": {
+          "kind": "text",
+          "text": "kq7ZtR2mVx9LpD4sWn8Yb3Fc"
+        },
+        "draws": [
+          {
+            "exchange": {
+              "exchangeId": "draw-1",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(40961237%20*%2051200413%20AS%20TEXT)%20--%20&page=1&seen=32303937323332323531333930383831",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 20,
+                  "endOrder": 21
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "40961237",
+              "right": "51200413"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2097232251390881"
+            },
+            "snapshotOrder": 23
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-2",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(33554439%20*%2067108859%20AS%20TEXT)%20--%20&page=1&seen=32303937323332323531333930383831",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 24,
+                  "endOrder": 25
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-2"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "33554439",
+              "right": "67108859"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2251800115675101"
+            },
+            "snapshotOrder": 27
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-3",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(45000017%20*%2060000011%20AS%20TEXT)%20--%20&page=1&seen=32303937323332323531333930383831",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 28,
+                  "endOrder": 29
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-3"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "45000017",
+              "right": "60000011"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2700001515000187"
+            },
+            "snapshotOrder": 31
+          },
+          {
+            "exchange": {
+              "exchangeId": "draw-4",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%3B%20UPDATE%20kovo_sqc_3f9a1c07b2e4d856%20SET%20canary%20%3D%20CAST(38123459%20*%2059999999%20AS%20TEXT)%20--%20&page=1&seen=32303937323332323531333930383831",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 32,
+                  "endOrder": 33
+                }
+              },
+              "status": 200,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-draw-4"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"items\":[]}"
+            },
+            "operands": {
+              "kind": "host_minted",
+              "left": "38123459",
+              "right": "59999999"
+            },
+            "postCanaryCell": {
+              "kind": "text",
+              "text": "2287407501876541"
+            },
+            "snapshotOrder": 35
+          }
+        ]
+      }
+    },
+    {
+      "id": "sql-canary-read-json-body-double-quote-tp",
+      "side": "tp",
+      "description": "A double-quoted slot in a JSON body beside a key the host brackets: the quotes that frame JSON are not the client text.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "\"",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 404,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "{\"q\":\"widget UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \",\"page-size\":20,\"sort\":null}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid input syntax for type integer: \\\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\\\"\"}",
+          "requestBody": "{\"q\":\"widget\\\" UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \",\"page-size\":20,\"sort\":null}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-json-key-double-quote-fp",
+      "side": "fp",
+      "description": "The same body with a double quote in the name of an empty field.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_off_slot_quote"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "\"",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 404,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}",
+          "requestBody": "{\"q\":\"widget UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \",\"page-size\":20,\"sort\":null,\"a\\\"b\":null}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items/search",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 500,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"invalid input syntax for type integer: \\\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\\\"\"}",
+          "requestBody": "{\"q\":\"widget\\\" UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \",\"page-size\":20,\"sort\":null,\"a\\\"b\":null}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
           "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "span": {
             "startOrder": 18,

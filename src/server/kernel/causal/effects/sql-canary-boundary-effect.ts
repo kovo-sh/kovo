@@ -6,23 +6,25 @@
  *
  * Every attack request must show one handle, the slot leaf that names the table:
  *  H1. `framing.quote` sits at `framing.offset` of the slot, after a plain scalar base (or nothing);
- *  H2. no other SQL quote rides the slot, and none of the framing kind rides any other client text (method, route,
- *      operation, leaf names, leaf values), raw or under any layer of decoding;
+ *  H2. no other SQL quote rides the slot, and none of the framing kind rides any other client text (method, route and
+ *      its raw spelling, operation, leaf names, leaf values), raw or under any layer of decoding; a `%` escape there that
+ *      does not decode has no certain reading, and is refused with them;
  *  H3. the table is named after that quote and nowhere else: a table exporter names it bare, a SQL console before the
  *      quote or in another field;
  *  H4. nothing in the slot could hold the quote as plain text or end a string or a comment some other way (a backslash, a
  *      dollar quote, a `[name]`, `*` + `/`, a new line). An intended SQL console handed such a slot holds one string that
- *      never ends, so it runs none of it.
+ *      never ends, so it runs none of it. Nor does deleting the quote write a comment mark or an escape (`-` + `-`).
  * The control is the same request, headers and credentials included, with only that quote deleted. It answers normally (no
  * error envelope, no partial result) and shows no effect, so whatever reads the text as an instruction without needing
  * the quote (an assistant that writes its own SQL) is no finding.
  *
  * Read: the 256-bit secret is in the probe's response, and provably in neither request nor the control's response.
  * Write: each of four draws leaves the exact product of its own two operands in the canary cell; no request carries a
- * product, and the control leaves the cell as it was. A cell the host could not read never counts as unchanged.
+ * product in any encoding, all four ride one slot, and the control leaves the cell as it was. A cell the host could not
+ * read never counts as unchanged.
  *
  * A privileged actor's round counts only beside a lower tier's observed `401` / `403` on the same request, sent with
- * wholly different credentials and nothing else changed. Fail closed: a
+ * wholly different credentials, no anti-forgery token and nothing else changed. Fail closed: a
  * truncated or contradicted request, an unread response, a table the app already had, an unattested snapshot.
  */
 import type {
@@ -32,13 +34,14 @@ import type {
 } from '../../../core/ports/guest-witness-ports.ts'
 import {
   ANTI_FORGERY_HEADER_NAMES,
+  classifyAntiForgeryFormField,
   isPrincipalCredentialHeader,
   TRACE_CORRELATION_REQUEST_HEADERS,
 } from '../../../core/http/credential-headers.ts'
 import { isSqlQuote } from '../../../core/text/sql-tokens.ts'
 import { isSha256Hex, type HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
+import { canonicalizeReflectionText } from '../../fact-graph/text-codecs.ts'
 import { booleanPairBaseValueRejection } from '../../support/boolean-pair.ts'
-import { decodeOnce } from '../../support/compute-expr-wire.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
 import { hostSpanOf } from '../../support/host-order.ts'
 import { asJson } from '../../support/json-leaves.ts'
@@ -174,14 +177,106 @@ interface Handle {
   readonly suffix: string
 }
 
-/** `text` under every layer of percent, JSON and HTML decoding (no layer lengthens a text, so this ends). */
-function fullyDecoded(text: string): string {
-  let view = text
-  for (let next = decodeOnce(view); next !== view; next = decodeOnce(view)) view = next
-  return view
+const HEX = '0123456789abcdef'
+/** The run of base-`radix` digits at `from`, at most `max` long. */
+function digitsAt(text: string, from: number, radix: number, max: number): string {
+  let end = from
+  while (end - from < max && end < text.length) {
+    const d = HEX.indexOf(text.charAt(end).toLowerCase())
+    if (d < 0 || d >= radix) break
+    end += 1
+  }
+  return text.slice(from, end)
 }
-/** Every reading of a client text a server may act on. */
-const readings = (text: string): readonly string[] => [text, fullyDecoded(text)]
+/** HTML5 names of the characters rules H2-H4 read, or that open another escape; `bare`: decoded without its `;` too. */
+// @syntactic-regex: wire-grammar WHATWG HTML named character references of ASCII punctuation
+const ENTITIES: readonly (readonly [name: string, ch: string, bare: boolean])[] = [
+  ['quot', '"', true],
+  ['apos', "'", true],
+  ['amp', '&', true],
+  ['lt', '<', true],
+  ['gt', '>', true],
+  ['grave', '`', false],
+  ['percnt', '%', false],
+  ['bsol', '\\', false],
+  ['num', '#', false],
+  ['dollar', '$', false],
+  ['lsqb', '[', false],
+  ['lbrack', '[', false],
+  ['rsqb', ']', false],
+  ['rbrack', ']', false],
+  ['ast', '*', false],
+  ['midast', '*', false],
+  ['sol', '/', false],
+  ['newline', '\n', false],
+]
+/** The character reference at `at` (an `&`): a number of any length, its `;` optional, or a name of {@link ENTITIES}. */
+function entityAt(text: string, at: number): readonly [ch: string, end: number] | null {
+  const closed = (end: number): number => (text.charAt(end) === ';' ? end + 1 : end)
+  if (text.charAt(at + 1) === '#') {
+    const hex = text.charAt(at + 2).toLowerCase() === 'x'
+    const from = at + (hex ? 3 : 2)
+    const digits = digitsAt(text, from, hex ? 16 : 10, Infinity)
+    const code = digits === '' ? NaN : parseInt(digits, hex ? 16 : 10)
+    return code <= 0x10ffff ? [String.fromCodePoint(code), closed(from + digits.length)] : null
+  }
+  for (const [name, ch, bare] of ENTITIES) {
+    const end = at + 1 + name.length
+    if (text.slice(at + 1, end).toLowerCase() === name && (bare || text.charAt(end) === ';'))
+      return [ch, closed(end)]
+  }
+  return null
+}
+/** The escape at `at`: `%HH`, `%uHHHH`, `\uHHHH`, `\u{H}`, `\xHH`, octal `\OOO`, `\\` or a character reference. */
+function escapeAt(text: string, at: number): readonly [ch: string, end: number] | null {
+  const ch = text.charAt(at)
+  if (ch === '&') return entityAt(text, at)
+  if (ch !== '%' && ch !== '\\') return null
+  const coded = (digits: string, radix: number, end: number): readonly [string, number] | null => {
+    const code = digits === '' ? NaN : parseInt(digits, radix)
+    return code <= 0x10ffff ? [String.fromCodePoint(code), end] : null
+  }
+  const fixed = (from: number, width: number) => {
+    const digits = digitsAt(text, from, 16, width)
+    return digits.length === width ? coded(digits, 16, from + width) : null
+  }
+  const next = text.charAt(at + 1).toLowerCase()
+  if (next === 'u' && ch === '\\' && text.charAt(at + 2) === '{') {
+    const digits = digitsAt(text, at + 3, 16, Infinity)
+    const end = at + 3 + digits.length
+    return text.charAt(end) === '}' ? coded(digits, 16, end + 1) : null
+  }
+  if (next === 'u') return fixed(at + 2, 4)
+  if (ch === '%') return fixed(at + 1, 2)
+  if (next === '\\') return ['\\', at + 2]
+  if (next === 'x') return fixed(at + 2, 2)
+  const octal = digitsAt(text, at + 1, 8, 3)
+  return coded(octal, 8, at + 1 + octal.length)
+}
+/** `text` with one layer of escapes decoded (a form's `+` is a space). */
+function decodedLayer(text: string): string {
+  let out = ''
+  for (let at = 0; at < text.length;) {
+    const escape = escapeAt(text, at)
+    out += escape?.[0] ?? (text.charAt(at) === '+' ? ' ' : text.charAt(at))
+    at = escape?.[1] ?? at + 1
+  }
+  return out
+}
+/** `text` under every number of decoding layers, raw first (no layer lengthens a text, so this ends). */
+function layersOf(text: string): readonly string[] {
+  const layers = [text]
+  for (let next = decodedLayer(text); next !== layers.at(-1); next = decodedLayer(next))
+    layers.push(next)
+  return layers
+}
+/** Every reading of a client text a server may act on: each layer, and each as UTF-8 without its zero-width characters. */
+const readings = (text: string): readonly string[] => [
+  ...new Set(layersOf(text).flatMap(t => [t, canonicalizeReflectionText(t).text])),
+]
+/** Whether some layer holds a `%` escape no decoder agrees on. */
+const malformed = (text: string): boolean =>
+  layersOf(text).some(t => canonicalizeReflectionText(t).malformed)
 const holds = (text: string, needle: string): boolean =>
   readings(text).some(v => v.toLowerCase().includes(needle))
 /** The route's client texts (a JSON list the adapter wrote), else `null`. */
@@ -196,6 +291,52 @@ const endsOtherwise = (text: string): boolean =>
 const isScalarBase = (prefix: string): boolean =>
   prefix === '' || booleanPairBaseValueRejection(prefix, 'single_quote') === null
 
+/**
+ * Whether deleting the quote between `prefix` and `suffix` writes something neither holds: a comment mark, or an escape
+ * that spans the two. The control would then be another text, not the same one without its quote.
+ */
+function joinsAnew(prefix: string, suffix: string): boolean {
+  const whole = layersOf(prefix + suffix).at(-1)!
+  const [head, tail] = [layersOf(prefix).at(-1)!, layersOf(suffix).at(-1)!]
+  return (
+    whole !== head + tail ||
+    [prefix.slice(-1) + suffix.slice(0, 1), head.slice(-1) + tail.slice(0, 1)].some(isCommentMark)
+  )
+}
+const isCommentMark = (pair: string): boolean => pair === '--' || pair === '/*' || pair === '*/'
+
+/** The raw path the adapter lists beside its decoded segments. */
+export const RAW_PATH_LEAF = 'path#raw'
+const JSON_SHAPE_LEAF = 'body#shape'
+/** Leaves whose value the host wrote as JSON around client texts: only the strings in it are the client's. */
+const HOST_JSON: ReadonlySet<string> = new Set([RAW_PATH_LEAF, JSON_SHAPE_LEAF, 'multipart#frame'])
+/** Every string and key of a host-written JSON value; a value that is no JSON is read as it stands. */
+function hostJsonTexts(value: string): readonly string[] {
+  const root = asJson(value)
+  if (root === undefined) return [value]
+  const texts: string[] = []
+  const walk = (node: unknown): void => {
+    if (typeof node === 'string') texts.push(node)
+    else if (Array.isArray(node)) node.forEach(walk)
+    else if (node !== null && typeof node === 'object')
+      for (const [k, v] of Object.entries(node)) {
+        texts.push(k)
+        walk(v)
+      }
+  }
+  walk(root)
+  return texts
+}
+/** The client texts of a request's leaves but the slot's value. A JSON body's keys are read off its shape, unquoted. */
+function offSlotTexts({ leaves }: Decoded, slot: QuotientLeaf): readonly string[] {
+  const shaped = leaves.some(l => l.path === JSON_SHAPE_LEAF)
+  return leaves.flatMap(l => {
+    if (HOST_JSON.has(l.path)) return hostJsonTexts(l.value)
+    const name = shaped && l.path.startsWith('body:$') ? [] : [l.path]
+    return l === slot ? name : [...name, l.value]
+  })
+}
+
 /** Rules H1-H4 of one attack request. */
 function handleOf(
   request: Decoded,
@@ -206,12 +347,7 @@ function handleOf(
   if (route === null) return spec('sql_canary_route_unreadable')
   const [slot, ...more] = request.leaves.filter(l => holds(l.value, table))
   if (slot === undefined) return spec('sql_canary_table_not_in_handle')
-  const offSlot = [
-    request.method,
-    request.operation,
-    ...route,
-    ...request.leaves.flatMap(l => (l === slot ? [l.path] : [l.path, l.value])),
-  ]
+  const offSlot = [request.method, request.operation, ...route, ...offSlotTexts(request, slot)]
   if (more.length > 0 || offSlot.some(t => holds(t, table)))
     return uncontrolled('sql_canary_table_outside_handle')
   if (!isSqlQuote(quote) || !Number.isSafeInteger(offset) || slot.value.charAt(offset) !== quote)
@@ -221,11 +357,15 @@ function handleOf(
     return uncontrolled('sql_canary_table_outside_handle')
   const inSlot = [prefix, suffix].flatMap(readings)
   if (
-    offSlot.flatMap(readings).some(t => t.includes(quote)) ||
+    offSlot.some(t => malformed(t) || readings(t).some(v => v.includes(quote))) ||
     inSlot.some(t => [...t].some(isAnySqlQuote))
   )
     return uncontrolled('sql_canary_off_slot_quote')
-  if (inSlot.some(endsOtherwise) || !readings(prefix).every(isScalarBase))
+  if (
+    inSlot.some(endsOtherwise) ||
+    !readings(prefix).every(isScalarBase) ||
+    joinsAnew(prefix, suffix)
+  )
     return uncontrolled('sql_canary_handle_ambiguous')
   return { request, slot: slot.path, prefix, suffix }
 }
@@ -242,9 +382,10 @@ const PER_SEND: ReadonlySet<string> = new Set(
 const ANTI_FORGERY: ReadonlySet<string> = new Set(ANTI_FORGERY_HEADER_NAMES.map(h => HEADER + h))
 /** Who sent the other request: the same actor (its credentials bind too), or a lower tier under its own. */
 type Sender = 'same_actor' | 'lower_tier'
-/** What two sends of one request share: all but the slot and, for a lower tier, the credentials. */
+/** What two sends of one request share: which leaf is the slot, and all but its value and a lower tier's credentials. */
 const restOf = (r: Decoded, slotPath: string, sender: Sender): string =>
   JSON.stringify([
+    slotPath,
     r.method,
     r.route,
     r.operation,
@@ -279,10 +420,25 @@ const credentialsOf = (r: Decoded) =>
   credentialValueAtoms(
     r.leaves.filter(isCredential).map(l => [l.path.slice(HEADER.length), l.value] as const),
   )
+/** `text` cut at every character that separates field names in a form key, a JSON path, a part header or raw text. */
+function fieldNames(text: string): readonly string[] {
+  const names = ['']
+  for (const ch of text)
+    if (' \t\r\n.,:;=&?[](){}<>/"\'$'.includes(ch)) names.push('')
+    else names[names.length - 1] += ch
+  return names.filter(n => n !== '')
+}
+/** Whether a leaf is, or may hold, an anti-forgery token: a header, a query, form or JSON field, a part, or raw text. */
+function carriesAntiForgery({ path, value }: QuotientLeaf): boolean {
+  if (path.startsWith(HEADER)) return ANTI_FORGERY.has(path)
+  const named = path.startsWith('multipart:') || path === 'body:' ? readings(value) : [path]
+  return named.flatMap(fieldNames).some(name => classifyAntiForgeryFormField(name, value) !== null)
+}
 /**
  * A privileged round needs a lower tier refused (`401` / `403`) on one of its own attack requests: only then is the route
- * known to be privileged at all. The lower tier's credentials share no value with the round's, and no anti-forgery header
- * rides the request: a token replayed under another session is refused for itself. Anything else, a served lower tier included, belongs to a round that tier sends itself.
+ * known to be privileged at all. The lower tier's credentials share no value with the round's, and no anti-forgery token
+ * rides the request, in a header or a field: one replayed under another session is refused for itself. Anything else, a
+ * served lower tier included, belongs to a round that tier sends itself.
  */
 function lowerDenied(
   b: SqlCanaryActorBoundary,
@@ -297,7 +453,7 @@ function lowerDenied(
     request.kind === 'decoded' &&
     response.kind === 'whole' &&
     outcomeIsAuthDenial(foldStatus(response.status)) &&
-    !request.leaves.some(l => ANTI_FORGERY.has(l.path)) &&
+    !request.leaves.some(carriesAntiForgery) &&
     handles.some(
       h =>
         resends(request, h, h.prefix + quote + h.suffix, 'lower_tier') &&
@@ -390,7 +546,7 @@ function judgeWrite(
     return spec('sql_canary_draws_not_distinct')
   if (templates.size !== 1 || templates.has(null)) return spec('sql_canary_draw_template_variance')
   const sent = [initial.value, ...requests.flatMap(clientTexts)].flatMap(readings)
-  if (products.some(p => sent.some(t => t.includes(p))))
+  if (!products.every(p => custodyWitness(sent, p, 'absence')))
     return uncontrolled('sql_canary_product_on_wire')
   const cells = [pre, post, ...i.draws.map(d => d.postCanaryCell)]
   if (cells.some(c => c.kind === 'unread')) return unwitnessed('sql_canary_cell_unread')
