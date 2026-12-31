@@ -38,13 +38,18 @@ interface Invocation {
   readonly args: readonly string[]
   readonly env: NodeJS.ProcessEnv
 }
+/**
+ * What the kernel's kill at the cap ends. `command`: only the process that took the memory (systemd `OOMPolicy=continue`),
+ * so a reviewer whose script ran away lives on and can still give its verdict. `scope`: everything in the scope.
+ */
+type CapKills = 'command' | 'scope'
 export interface CappedInvocation {
   readonly command: string
   readonly args: string[]
   readonly env: NodeJS.ProcessEnv
   /** Samples the scope's memory peak from now on (for a child the caller awaits asynchronously). */
   track(): void
-  /** Call once the child is over: `oom:MemoryMax=<cap>:<evidence>` when the cap killed it, else null. */
+  /** Call once the child is over: `oom:MemoryMax=<cap>:<evidence>` when the cap killed it or a command of it, else null. */
   finish(exit: { exitCode: number | null; signal: NodeJS.Signals | null }): string | null
 }
 
@@ -73,7 +78,12 @@ function warnHeapOnly(role: string, reason: string): void {
  */
 export function capInvocation(
   inv: Invocation,
-  { role, cwd, hostEnv }: { role: string; cwd: string; hostEnv: NodeJS.ProcessEnv },
+  {
+    role,
+    cwd,
+    hostEnv,
+    capKills,
+  }: { role: string; cwd: string; hostEnv: NodeJS.ProcessEnv; capKills: CapKills },
 ): CappedInvocation {
   const run = makeSystemRunner(hostEnv)
   const cap = createMemCap({
@@ -82,14 +92,16 @@ export function capInvocation(
     run,
     worktree: cwd,
     apply: false, // the shared slice is dispatch-worker's to size
+    cgroupRoot: hostEnv.KOVO_CGROUP_ROOT?.trim(),
   })
   const { config } = cap
+  const oomPolicy = capKills === 'command' ? ['-p', 'OOMPolicy=continue'] : []
   const memMaxBytes = config.memMaxBytes ?? totalmem()
   let reason = cap.reason
   if (cap.enabled) {
     // The bus can answer where a scope is still refused; a refusal later would read as the child's own exit.
     const scope = ['--user', '--scope', '-q', '--collect', `--slice=${config.slice}`]
-    const props = ['-p', `MemoryMax=${memMaxBytes}`, '-p', 'MemorySwapMax=0']
+    const props = ['-p', `MemoryMax=${memMaxBytes}`, '-p', 'MemorySwapMax=0', ...oomPolicy]
     const probe = run('systemd-run', [...scope, ...verbatimArgs('probe'), ...props, '--', 'true'])
     if (probe.status !== 0)
       reason = `unavailable:systemd-run-scope:${probe.error?.message ?? `exit-${probe.status}`}`
@@ -132,12 +144,14 @@ export function capInvocation(
   const { inv: outer, scope } = cap.wrap(inner, `${role}-${randomBytes(3).toString('hex')}`)
   return {
     command: outer.command,
-    args: [...verbatimArgs(role), ...outer.args],
+    args: [...verbatimArgs(role), ...oomPolicy, ...outer.args],
     env: outer.env,
     track: () => scope?.tracker.start(),
     finish: exit => {
       const { oom, evidence } = cap.finish(scope, exit)
-      return oom ? `oom:MemoryMax=${config.memMax}:${evidence}` : null
+      // systemd names no result for a scope that outlived the kill: the cgroup's own count does.
+      const why = oom ? evidence : scope?.tracker.oomKills ? 'events:oom_kill' : null
+      return why === null ? null : `oom:MemoryMax=${config.memMax}:${why}`
     },
   }
 }

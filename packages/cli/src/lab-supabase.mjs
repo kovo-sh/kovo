@@ -211,17 +211,17 @@ export function supabaseProbe(repo, supabase) {
   return { url: supabase.url, keys: supabaseKeys(repo, supabase), account: checkAccount(supabase), hooks: supabase.hooks.map(h => h.uri) }
 }
 
-/** The account the checks use: the lab file's first, else one of Kovo's own. @param {SupabaseOn} supabase
- * @returns {import('./lab-supabase-checks.mjs').CheckAccount} */
+/** The account the checks use: one of Kovo's own, as the app may have changed or removed any other; the lab file's first where the app
+ * would hear of that one. @param {SupabaseOn} supabase @returns {import('./lab-supabase-checks.mjs').CheckAccount} */
 function checkAccount({ accounts: [listed], env, hooks }) {
-  const on = env.auth['GOTRUE_EXTERNAL_EMAIL_ENABLED'] === 'true'
-  if (listed === undefined) {
-    if (!on) return { kind: 'off', email: OWN_ACCOUNT_EMAIL, name: OWN_ACCOUNT }
-    return { kind: 'own', hooks: hooks.filter(h => PASSWORD_SIGN_IN_HOOKS.includes(h.env)).map(h => h.uri) }
+  if (env.auth['GOTRUE_EXTERNAL_EMAIL_ENABLED'] !== 'true') return { kind: 'off', email: OWN_ACCOUNT_EMAIL, name: OWN_ACCOUNT }
+  return {
+    kind: 'own',
+    hooks: hooks.filter(h => PASSWORD_SIGN_IN_HOOKS.includes(h.env)).map(h => h.uri),
+    instead: listed === undefined
+      ? null
+      : { kind: 'on', email: listed.email, password: listed.password, name: `the seeded account ${listed.email}` },
   }
-  const { email, password } = listed
-  const name = `the seeded account ${email}`
-  return on ? { kind: 'on', email, password, name } : { kind: 'off', email, name }
 }
 
 /**

@@ -47,7 +47,6 @@ import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 
 const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 export const CHECK_KERNEL_REVIEW_SCRIPT = join(SCRIPTS_DIR, 'check-kernel-review.ts')
-const SELF = fileURLToPath(import.meta.url)
 /** Repo-relative checker path for pool workers. */
 const CHECKER_REL = 'scripts/check-kernel-review.ts'
 /**
@@ -320,7 +319,7 @@ function rangeCli(argv: readonly string[]): number {
   return outcomeExitCode(reviewOutcome(verdict))
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SELF) {
+if (import.meta.main) {
   try {
     process.exitCode = rangeCli(process.argv.slice(2))
   } catch (err) {

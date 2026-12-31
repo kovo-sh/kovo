@@ -14,14 +14,17 @@
  * no reader ever yields to it. Only the critical waiter above, which names its nodes, orders anything.
  */
 import { randomBytes } from 'node:crypto'
+import type { GatePriorityLane } from './gate-priority-lane.mts'
 import {
   admissionBoardDir,
   type BoardWaiter,
   criticalWaiterKey,
   fileBoard,
+  gatePickPriority,
   memoryBoard,
   placementLane,
   type WaiterBoard,
+  yieldToCritical,
 } from './pool-scheduler-priority.mts'
 
 type Env = NodeJS.ProcessEnv
@@ -67,6 +70,27 @@ export function boardWaiters(board: WaiterBoard, job: string): readonly BoardWai
     )
     return []
   }
+}
+
+/**
+ * The nodes of `nodes` a merge gate of `lane` may newly take, for its placements outside `pickWithLeases` (shards, headless
+ * rescue): a speculative gate leaves those a landing's Docker suite waits for, and says so.
+ */
+export function openToGate<N extends { readonly name: string }>(
+  lane: GatePriorityLane,
+  nodes: readonly N[],
+  at: BoardRef = {},
+): N[] {
+  const job = 'merge-gate'
+  const names = nodes.map(n => n.name)
+  const waiters = boardWaiters(boardOf(at), job)
+  const contest = yieldToCritical(job, gatePickPriority(lane), names, waiters, process.pid)
+  if (contest.kind === 'clear') return [...nodes]
+  const held = [...contest.nodes].join(',')
+  process.stderr.write(
+    `[pool-scheduler] POOL_PRIORITY_YIELD job=${job} lane=${lane} nodes=${held} behind=${contest.by.job}:critical\n`,
+  )
+  return nodes.filter(n => !contest.nodes.has(n.name))
 }
 
 /**

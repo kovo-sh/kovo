@@ -1,6 +1,5 @@
 /**
- * `supabase.accounts: []`: the app's own seed makes every account, and Kovo proves the lab's credential checks with an account it
- * makes and removes (`packages/cli/src/lab-supabase-check-account.mjs`). A stand-in database hears the SQL and a stand-in gateway
+ * Kovo proves the lab's credential checks with an account it makes and removes, whatever the app did to its own (`packages/cli/src/lab-supabase-check-account.mjs`). A stand-in database hears the SQL and a stand-in gateway
  * lets the account in only while it exists. That nothing in the app shows it afterwards is held against the real Postgres and Auth
  * in `lab-supabase-docker.test.ts`. No Docker, no network.
  */
@@ -9,49 +8,36 @@ import test from 'node:test'
 import { probeLabSupabase } from '../packages/cli/src/lab-supabase-checks.mjs'
 import { supabaseProbe } from '../packages/cli/src/lab-supabase.mjs'
 import { booted } from './helpers/lab-supabase-booted.mjs'
-import { databaseAnswer, gatewayStdout } from './helpers/lab-supabase-gateway.ts'
+import {
+  checkAccountDatabase,
+  databaseAnswer,
+  gatewayStdout,
+} from './helpers/lab-supabase-gateway.ts'
 import { block, lab, NOW, override } from './helpers/lab-supabase-repo.mjs'
 
 const EMAIL = 'kovo-credential-check@kovo.test'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-const fail = stderr => ({ code: 1, stdout: '', stderr })
 
 /**
- * The checks of a lab with that `supabase` block. `state.account`: Kovo's account while it is in the database; `told`: what of the
- * app would hear of it; `failing`: the SQL the database refuses; `tamper`: changes a gateway answer.
+ * The checks of a lab with that `supabase` block. `appAccounts`: those of the app that can sign in; `told` and `failing`: see
+ * `checkAccountDatabase`; `tamper`: changes a gateway answer.
  */
-async function prove(t, more, { told = '', failing = /$^/, tamper = a => a } = {}) {
+async function prove(t, more, { appAccounts = [], tamper = a => a, ...database } = {}) {
   const world = lab(t, block({ accounts: [], ...more }))
   const { supabase } = override(world)
   const probe = supabaseProbe(world.repo, supabase)
-  const state = { account: null, made: 0, sql: [], argv: [] }
-  const database = sql => {
-    state.sql.push(sql)
-    if (failing.test(sql)) return fail('psql:<stdin>:3: ERROR:  no')
-    if (sql.includes('pg_trigger')) return ok(told)
-    if (sql.includes('insert into auth.users')) {
-      const [, password] = /crypt\('(\w+)'/.exec(sql)
-      const [, id] = /'([\w-]{36})', 'authenticated'/.exec(sql)
-      state.account = { email: EMAIL, password, id }
-      state.made++
-    }
-    if (sql.includes('delete from auth.users')) state.account = null
-    return ok()
-  }
+  const state = Object.assign(checkAccountDatabase(database), { argv: [] })
   const engine = {
     kovoProject: 'kovo',
     compose: async () => assert.fail('the checks never run compose'),
     docker: async (args, options) => {
       state.argv.push(args.join(' '))
       if (args[0] === 'ps') return ok('db0001\n')
-      if (args.includes('supabase_admin') && args.includes('psql'))
-        return database(String(options.input))
-      if (args.includes('db0001')) return databaseAnswer(args)
-      const nobody = { email: '', password: '', id: '' }
+      if (args.includes('db0001')) return state.answer(args, options?.input) ?? databaseAnswer(args)
       const signedIn = {
         ...probe.keys,
         now: NOW,
-        account: state.account ?? nobody,
+        accounts: [...appAccounts, ...state.accounts],
         emailSignIn: more.auth === undefined,
       }
       const answers = JSON.parse(gatewayStdout(signedIn, options.input))
@@ -71,7 +57,7 @@ test('an empty list needs no spare account: Kovo makes one, checks with it, and 
     proof.checks.some(c => c.tried.startsWith('the account Kovo made for this check with a wrong')),
   )
   assert.equal(state.made, 1)
-  assert.equal(state.account, null)
+  assert.deepEqual(state.accounts, [])
   // One that a check cut short left behind goes first.
   assert.ok(state.sql[0].includes('delete from auth.users') && state.sql.at(-1) === state.sql[0])
   const [password] = state.sql.flatMap(sql => /crypt\('(\w+)'/.exec(sql)?.[1] ?? [])
@@ -83,7 +69,7 @@ test('the account goes away also when a check fails', async t => {
   const { proof, state } = await prove(t, {}, { tamper: a => ({ ...a, status: 200 }) })
   assert.equal(proof.kind, 'failed')
   assert.equal(state.made, 1)
-  assert.equal(state.account, null)
+  assert.deepEqual(state.accounts, [])
 })
 
 test('an app that would keep a trace gets none, and the message asks for a listed account', async t => {
@@ -103,7 +89,7 @@ test('only the Auth hooks that a sign-in by password runs are asked about', asyn
   const hooks = { customAccessToken: on('claims'), beforeUserCreated: on('invited') }
   const world = lab(t, block({ accounts: [], auth: { hooks } }))
   const { account } = supabaseProbe(world.repo, override(world).supabase)
-  assert.deepEqual(account, { kind: 'own', hooks: [on('claims')] })
+  assert.deepEqual(account, { kind: 'own', hooks: [on('claims')], instead: null })
 })
 
 test('an account that cannot be made or removed is said, and is no mistake in the lab file', async t => {
@@ -123,12 +109,44 @@ test('an app without sign-in by password needs no account at all', async t => {
   assert.equal(state.made, 0)
 })
 
-test('clean twin: a listed account is used, and none is made', async t => {
-  const account = { email: 'ada@app-a.test', password: 'lab-ada' }
-  const { state } = await booted(t, { supabase: { accounts: [account] } })
-  assert.ok(
-    !state.calls.some(
-      cmd => cmd.includes('supabase_admin -d postgres') && cmd.includes('ON_ERROR_STOP'),
-    ),
-  )
+const ADA = { email: 'ada@app-a.test', password: 'lab-ada' }
+const LISTED = { ...ADA, id: '11111111-1111-4111-8111-111111111111' }
+
+test("the app may have removed the lab file's first account, or changed its password: the check stands on its own", async t => {
+  for (const appAccounts of [[], [{ ...LISTED, password: 'changed by the app' }], [LISTED]]) {
+    const { proof, state } = await prove(t, { accounts: [ADA] }, { appAccounts })
+    assert.equal(proof.kind, 'proven', JSON.stringify(proof))
+    assert.ok(!proof.checks.some(c => c.tried.includes(ADA.email)))
+    assert.deepEqual([state.made, state.accounts], [1, []])
+  }
+})
+
+test('a boot and a restart come up after the app removed every account, and neither brings one back', async t => {
+  const { boot, restore, state } = await booted(t, { supabase: { accounts: [ADA] } })
+  state.appAccounts = []
+  for (const start of [boot, restore]) {
+    const ready = await start()
+    assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+    assert.deepEqual([state.appAccounts, state.checkAccount.accounts], [[], []])
+  }
+})
+
+test('a stack that lets a wrong password in fails the check with an account of its own too', async t => {
+  const tamper = a => (a.code === 'invalid_credentials' ? { ...a, status: 200, code: null } : a)
+  const { proof } = await prove(t, { accounts: [ADA] }, { tamper })
+  assert.equal(proof.kind, 'failed')
+  assert.match(proof.hint, /did not refuse the account Kovo made for this check with a wrong/)
+})
+
+test('where the app would hear of an account of Kovo, or none can be made, the listed one is used', async t => {
+  for (const database of [
+    { told: 'the trigger each_session on auth.sessions\n' },
+    { failing: /insert into auth\.users/ },
+  ]) {
+    const options = { appAccounts: [LISTED], ...database }
+    const { proof, state } = await prove(t, { accounts: [ADA] }, options)
+    assert.equal(proof.kind, 'proven', JSON.stringify(proof))
+    assert.ok(proof.checks.some(c => c.tried.includes(`the seeded account ${ADA.email} with a`)))
+    assert.deepEqual([state.made, state.accounts], [0, []])
+  }
 })

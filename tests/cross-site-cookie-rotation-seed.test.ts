@@ -243,7 +243,8 @@ test('a rotation of a host-only cookie keeps its `Domain` twin', () => {
     target,
   )
   assert.ok(write)
-  const entry = { ...write.entry, vaultValueAtWrite: 'vault_app.example.com' }
+  const vaultWrite = { kind: 'renewed', vaultValue: 'vault_app.example.com' } as const
+  const entry = { ...write.entry, vaultWrite }
   const held = overlaidPersonaCookies(
     persona as unknown as Parameters<typeof overlaidPersonaCookies>[0],
     { cookies: new Map([[entry.key, entry]]), cleared: new Map() },

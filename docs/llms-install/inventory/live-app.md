@@ -10,4 +10,4 @@
 - Live apps are public HTTPS names. «A live app must be a public HTTPS name without a port»
 - One confirmed app; show auto-approved requests. «`data.autoApproved`»
 - Live defaults and production limits. «10 requests per second (`--max-rps`)» «refuse `--tier 3`»
-- Approval commands. «--scope route --json» «`kovo runs deny <run-id> <approval-id> --json`»
+- Approval commands. «--scope route --json» «`kovo runs deny <run-id> <approval-id> --json`» «name several ids for several steps» «Show the user each step before you approve it, and name only steps they saw»

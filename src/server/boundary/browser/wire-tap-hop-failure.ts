@@ -43,6 +43,8 @@ function codedFailureOf(err: unknown): HopFailure {
   switch (failure.kind) {
     case 'circuit_open':
       return unsent('quarantined', 'circuit_open')
+    case 'throttled':
+      return unsent('budget_exhausted', 'broker_throttled')
     case 'other':
       return unsent('failed_network', 'network_error')
     case 'denied':

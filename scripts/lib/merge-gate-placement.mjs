@@ -3,7 +3,8 @@
  * `pick --lease-pid "$$"` call and reads the parsed decision through `pick-fields`:
  *
  *   - Bounded placement wait: a transient capacity wait from `pool-scheduler.mjs pick --job merge-gate`
- *     (pool-headroom.mjs CAPACITY_WAIT_REASONS, the one list every pool caller shares) re-polls every
+ *     (pool-headroom.mjs CAPACITY_WAIT_REASONS, the one list every pool caller shares), or a speculative gate's
+ *     `priority_yield` to a landing's waiting Docker suite, re-polls every
  *     KOVO_MERGE_GATE_PLACE_POLL_SEC (default 15) until KOVO_MERGE_GATE_PLACE_WAIT_SEC (default 120);
  *     a non-transient wait (`no_eligible_node`, unparsable pick output) gives up at once. The caller
  *     then falls back to its local gate. A remote-only gate has no fallback (`fallback: 'none'`): every wait
@@ -25,12 +26,11 @@
  * ./pool-gate-capacity.mts.
  */
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
 import { CAPACITY_WAIT_REASONS } from './pool-headroom.mjs'
 import { renewPlacementLease } from './pool-leases.mjs'
 import { probeConfiguredGatePoolCapacity } from './pool-gate-capacity.mts'
+import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
 
 export {
   computeConfiguredGatePoolCapacity,
@@ -85,8 +85,10 @@ export function parsePickDecision(stdout) {
   }
 }
 
-/** Pure: is this pick decision a transient capacity wait worth re-polling? */
-export const isTransientWait = d => d?.action === 'wait' && CAPACITY_WAIT_REASONS.includes(d.reason)
+/** Pure: is this pick decision a transient wait (capacity, or a yield to a critical waiter) worth re-polling? */
+export const isTransientWait = d =>
+  d?.action === 'wait' &&
+  (CAPACITY_WAIT_REASONS.includes(d.reason) || d.reason === PRIORITY_YIELD_REASON)
 
 /** Pure: placement tunables in seconds (missing / invalid values -> defaults; poll and renew >= 1). */
 export function placementTunables(env = process.env) {
@@ -186,7 +188,7 @@ const USAGE =
   '       node scripts/lib/merge-gate-placement.mjs end-wait <wait id> <pid>\n' +
   '       node scripts/lib/merge-gate-placement.mjs gate-capacity\n'
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   const cmd = process.argv[2]
   if (cmd === 'pick-fields') {
     const d = parsePickDecision(readFileSync(0, 'utf8'))

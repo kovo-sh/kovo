@@ -44,6 +44,7 @@ with test accounts made for the test, never the user's own real account.
 On a live app only, a scan can stop with `data.hold.kind` `awaiting_approval`: Kovo wants to send a risky request to
 the app, and each step is in `data.pendingApprovals`. Handle it like any scan stop (step 5): relay
 `message` word for word, wait for the user's own answer, never approve a step or raise a budget on your own, then run
-the matching command: `kovo runs approve <run-id> <approval-id> --json` (that one request, once),
+the matching command: `kovo runs approve <run-id> <approval-id> --json` (that one request, once; name several ids for several steps),
 `kovo runs approve <run-id> <approval-id> --scope route --json` (only when the user also allows similar requests to
 the same route for a while), or `kovo runs deny <run-id> <approval-id> --json`.
+Show the user each step before you approve it, and name only steps they saw.

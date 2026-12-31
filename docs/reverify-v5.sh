@@ -189,20 +189,23 @@ run_cmd "build" 600 npm run build
 if [[ "$MODE" == fast ]]; then
   # Docker-free subset: unit suites that use stubs only. Docker-gated cases may skip,
   # and the result is explicitly labelled non-certifying.
-  run_node "worker lifecycle hygiene (stubs)" 300 tests/v5-gate-worker-lifecycle.test.ts
+  run_node "worker lifecycle hygiene (stubs)" 300 tests/v4-m3-worker-sast-templates.test.ts
 else
+  # The Docker suites run here, and fail without an engine instead of skipping.
+  export KOVO_REQUIRE_DOCKER_TESTS=1
   run_node "v2 core boundaries" 900 \
     tests/boundaries.test.ts tests/persona-login.test.ts tests/approval-judge.test.ts \
     tests/provider-stream.test.ts tests/v2-upgrades.test.ts
   run_node "v3/v4/v5 boundaries" 1800 \
     tests/v3-boundaries.test.ts tests/v3-protocol-browser.test.ts tests/v4-boundaries.test.ts
   run_node "v4 M1-M7 milestone suites" 3600 \
-    tests/v4-m1-schema-verify-routing.test.ts tests/v4-m2-broker-browser-probes.test.ts \
+    tests/store-opens-old-database.test.ts tests/model-role-routing.test.ts tests/v4-m2-broker-browser-probes.test.ts \
     tests/v4-m3-worker-sast-templates.test.ts tests/v4-m5-lab-iast-ui.test.ts
   V5_SUITES="$(find tests -maxdepth 1 -name 'v5-*.test.ts' ! -name 'v5-gate-worker-lifecycle.test.ts' | sort | tr '\n' ' ')"
   run_node "v5 suites (all)" 3600 $V5_SUITES
   run_node "v5 gate worker lifecycle" 600 tests/v5-gate-worker-lifecycle.test.ts
-  run_node "v4 tiered E2E matrix (322)" 3600 tests/v4-e2e-tiers.test.ts
+  run_node "tiered E2E matrix" 3600 tests/e2e-tiers-*.test.ts
+  run_node "labs and worker replies on a real engine" 900 tests/lab-boundary-docker.test.ts tests/v6-verify.test.ts
   run_node "realistic-bench harness" 1800 benchmarks/realistic-bench/tests/
 
   # Playwright UI tier (the legacy tests/guardian-v*.spec.ts specs were retired in Test-Suite Tune-Up 2).

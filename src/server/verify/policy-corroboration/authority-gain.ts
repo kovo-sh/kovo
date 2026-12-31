@@ -230,7 +230,8 @@ export function authorityGainEffectOf({
   const { forkId } = cause
   if (forkId === null || refused.forkId !== forkId || served.forkId !== forkId) return null
   const flip = record.flips.find(f => f.forkId === forkId && isFlipOf(window)(f))
-  if (flip === undefined || flip.writesBetween.some(id => id !== cause.id)) return null
+  if (flip === undefined || flip.persona === null) return null
+  if (flip.writesBetween.some(id => id !== cause.id)) return null
   if (!flip.writesBetween.includes(cause.id)) return null
   const asked = askedKeyOf(refused)
   const sameRead = record.rows.filter(r => r.forkId === forkId && askedKeyOf(r) === asked)

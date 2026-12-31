@@ -126,6 +126,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       discardResponseCookies: req.discardResponseCookies === true || req.hostTokenAlone === true,
       crossSite: req.hostCrossSite ?? null,
       identityBaseline: options.identityBaseline === true,
+      renewalProofOnlyCookies: options.renewalProofOnlyCookies ?? null,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
@@ -388,7 +389,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const atom = req.hostOnlyVaultAtom
         s.credentialPlace = this.credentialPlaceOf(s, req, grant, options)
         const place = s.credentialPlace?.place ?? 'both'
-        const onlyCookies = options.renewalProofOnlyCookies ?? null
+        const onlyCookies = s.renewalProofOnlyCookies
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
           personaHeaders: Object.fromEntries(

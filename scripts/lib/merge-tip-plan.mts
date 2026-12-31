@@ -35,7 +35,9 @@ import {
   type GateSelection,
   type PoolTipRun,
   type PoolTipPlan,
+  type ShardedGateDeps,
   type ShardedGateRequest,
+  type ShardedGateResult,
   type TipExecutor,
   type TipSelection,
 } from './remote-sharded-gate.mts'
@@ -44,9 +46,12 @@ const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const short = (sha: string): string => sha.slice(0, 12)
 const slug = (why: string): string => why.split('\n')[0]!.replace(/\s+/g, '_')
 
-/** The exact identity of one tip plan; `dropped` (no part of it) cancels the pool trip its first holder starts. */
+/**
+ * The exact identity of one tip plan. No part of it: `dropped` cancels the pool trip its first holder starts, and
+ * `priorityLane` is that holder's, for the trip's pick.
+ */
 export type TipPlanAt = Pick<ShardedGateRequest, 'repo' | 'baseSha' | 'tipSha' | 'baseRef'> &
-  Pick<PoolTipRun, 'dropped'>
+  Pick<PoolTipRun, 'dropped' | 'priorityLane'>
 type Checkout = { ok: true; wt: string; dispose(): void } | { ok: false; reason: string }
 /** One (base, tip) planned in one pool-node trip, or why that trip gave no answer. */
 export type PoolPlans =
@@ -203,10 +208,11 @@ export function defaultTipPlanSources(planOnPool: PlanOnPool = planOnPoolTip): T
     },
     poolPlans: async at => {
       if (!SHA_RE.test(at.tipSha)) return { kind: 'failed', reason: 'plan_tip_sha_invalid' }
-      const { repo, tipSha, baseSha, baseRef, dropped = null } = at
+      const { repo, tipSha, baseSha, baseRef, priorityLane, dropped = null } = at
       const cmd = `KOVO_MERGE_BATCH_TIP=${tipSha} node ${TIP_PLANS_CLI} tip-plans`
       const label = `tip plans ${short(tipSha)}`
-      const p = await planOnPool({ repo, tipSha, baseSha, baseRef, cmd, label, dropped })
+      const run = { repo, tipSha, baseSha, baseRef, priorityLane, cmd, label, dropped }
+      const p = await planOnPool(run)
       if (p.kind === 'failed') return { kind: 'failed', reason: p.reason }
       process.stderr.write(`merge-batch: ${label} (gate selection) ran on pool node ${p.node}\n`)
       return poolPlansOf(p.value)
@@ -227,10 +233,13 @@ function poolPlansOf(v: unknown): PoolPlans {
 /** merge-batch's sharded gate + the tip plans its default gate shares with it (one plan per (base, tip)). */
 export function plannedShardedGate() {
   const tipPlans = createTipPlans()
-  const shardedGate = observeShardedGate(runShardedRemoteGate, () => ({
-    ...defaultShardedGateDeps(),
-    selectFiles: tipPlans.selection,
-  }))
+  const shardedGate = observeShardedGate<ShardedGateDeps, ShardedGateResult | null>(
+    runShardedRemoteGate,
+    req => ({
+      ...defaultShardedGateDeps(undefined, req.priorityLane),
+      selectFiles: tipPlans.selection,
+    }),
+  )
   return { tipPlans, shardedGate }
 }
 

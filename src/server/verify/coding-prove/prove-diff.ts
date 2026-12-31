@@ -27,8 +27,10 @@
  *     to its redirect-chain head, must be a hop of this phase and every state-changing request of the phase must BE
  *     that exchange. It resolves the resolver's read ambiguity (a noisy SPA), never a write or jar one.
  *
- * A page hop with no lossless ledger row (raw-bytes body, repeated query key, no broker answer) fails its phase closed
- * (an unrecorded write may have reached the wire).
+ * Page hops with no ledger row ({@link UnrecordedPageHop}) still take part in attribution: one the host withheld, or an
+ * unanswered write (it may have reached the wire, so it is a candidate for the phase's slot), fails the phase closed. An
+ * unanswered read counts like a recorded one (it can make a phase ambiguous) but never takes the place of the exchange
+ * the phase is about: beside a write or an explicitly returned response it is background, counted by cause.
  *
  * Probe hop: the host arms its pre-probe negative controls on the `probe` phase's FIRST claimable hop
  * ({@link claimDiffProbeHop}): its first `user.fetch` hop, or its first state-changing page hop (the WireTap's pre-send
@@ -85,7 +87,9 @@ import {
   CROSS_USER_STORED_BROWSER,
   ONE_WRITE_PER_PHASE,
   resolveCausalSlot,
+  type CausalSlotExchange,
   type CausalSlotRefusal,
+  type CausalSlotResolution,
 } from './prove-causal-slot-resolver.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
@@ -159,9 +163,20 @@ interface DiffArm {
   /** Host step run right before each cross-site page click of this phase dispatches (`null`: none). */
   readonly beforeCrossSiteClick: (() => Promise<void>) | null
   readonly pageHops: DiffPageHop[]
-  /** Page hops of the phase that reached the wire with no lossless ledger row. */
-  unrecordedPageHops: number
+  /** Page hops of the phase the round ledger holds no row for. */
+  readonly unrecordedPageHops: UnrecordedPageHop[]
 }
+
+/**
+ * A page hop with no ledger row, by cause: the host refused to send it, or the broker never answered it (it may have
+ * reached the wire), with the wire facts attribution reads.
+ */
+export type UnrecordedPageHop =
+  | { readonly cause: 'withheld' }
+  | (CausalSlotExchange & { readonly cause: 'unanswered'; readonly resourceType: string })
+
+/** Counter prefix: an unrecorded page hop beside a phase's attributed exchange was read as background (`.<cause>`). */
+const BACKGROUND_HOP_UNRECORDED = 'coding_prove.phase.background_hop_unrecorded'
 
 const diffArmStore = new AsyncLocalStorage<DiffArm>()
 
@@ -224,10 +239,9 @@ export function recordDiffArmPageHop(
   diffArmStore.getStore()?.pageHops.push({ recorded, redirectedFrom })
 }
 
-/** A page hop of the calling phase reached the wire with no lossless ledger row: the phase fails closed. */
-export function noteDiffArmUnrecordedPageHop(): void {
-  const arm = diffArmStore.getStore()
-  if (arm !== undefined) arm.unrecordedPageHops += 1
+/** A page hop of the calling phase has no ledger row: attribution judges it by its cause (no-op outside a phase). */
+export function noteDiffArmUnrecordedPageHop(hop: UnrecordedPageHop): void {
+  diffArmStore.getStore()?.unrecordedPageHops.push(hop)
 }
 
 /**
@@ -319,7 +333,7 @@ const misuse = (problem: string): ProveSandboxApiMisuseError =>
 interface DiffPhaseRun extends PhaseRun {
   /** Page hop exchange id -> the exchange id Chromium redirected it from. */
   readonly redirects: ReadonlyMap<string, string>
-  readonly unrecordedPageHops: number
+  readonly unrecordedPageHops: readonly UnrecordedPageHop[]
 }
 
 /**
@@ -338,17 +352,52 @@ export type BrowserArmReceiptOf = (
 
 export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none' })
 
-/** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
+type UnansweredPageHop = Extract<UnrecordedPageHop, { readonly cause: 'unanswered' }>
+
+const isUnanswered = (hop: UnrecordedPageHop): hop is UnansweredPageHop =>
+  hop.cause === 'unanswered'
+
+const noLedgerRow = (label: AttributedPhase, sent: string): ProveSandboxApiMisuseError =>
+  misuse(
+    `${label} ${sent}, so its request has no lossless ledger row; send that request with user.fetch, or move it ` +
+      'into setup',
+  )
+
+/** The slot of `units` beside `unanswered` reads: they add ambiguity (another read, another jar), never a receipt. */
+function recordedSlotOf(
+  units: readonly RecordedProveExchange[],
+  unanswered: readonly UnansweredPageHop[],
+): CausalSlotResolution<RecordedProveExchange> {
+  const slot = resolveCausalSlot<CausalSlotExchange>([...units, ...unanswered])
+  return slot.kind === 'refused' ? slot : resolveCausalSlot(units)
+}
+
+/** The one exchange a phase is attributed to; every unrecorded hop it leaves as background is counted by cause. */
 function attributedExchange(
+  deps: Pick<KovoDiffDeps, 'onCounter'>,
   label: AttributedPhase,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
-  if (run.unrecordedPageHops > 0)
-    throw misuse(
-      `${label} sent ${run.unrecordedPageHops} page request(s) with no lossless ledger row (a raw-bytes body, a ` +
-        'repeated query key, or no broker answer); send that request with user.fetch, or move it into setup',
-    )
+  const exchange = attributionOf(label, run, browserReceipt)
+  for (const hop of run.unrecordedPageHops)
+    deps.onCounter?.(`${BACKGROUND_HOP_UNRECORDED}.${hop.cause}`)
+  return exchange
+}
+
+/** The attribution itself (module doc); every refusal fails closed before any bind. */
+function attributionOf(
+  label: AttributedPhase,
+  run: DiffPhaseRun,
+  browserReceipt: BrowserArmReceiptOf,
+): RecordedProveExchange {
+  const unanswered = run.unrecordedPageHops.filter(isUnanswered)
+  if (unanswered.length < run.unrecordedPageHops.length)
+    throw noLedgerRow(label, 'opened a page whose request the host refused to send')
+  // It may have changed state, so it is a candidate for the slot whatever else the phase sent.
+  const lostWrite = unanswered.find(h => !isReplaySafeReadMethod(h.method))
+  if (lostWrite !== undefined)
+    throw noLedgerRow(label, `sent a ${lostWrite.method} page request that got no broker answer`)
   const receipt = browserReceipt(run.recorded, run.pageHopIds)
   if (receipt.kind === 'plant' && (label === 'control' || label === 'probe'))
     return receipt.exchange
@@ -365,7 +414,9 @@ function attributedExchange(
     }
   }
   const units = run.recorded.filter(e => headOf(e) === e)
-  const resolved = resolveCausalSlot(units)
+  if (units.length === 0 && unanswered.length > 0)
+    throw noLedgerRow(label, 'sent only page requests that got no broker answer')
+  const resolved = recordedSlotOf(units, unanswered)
   const id = roundExchangeIdOfResponse(run.value)
   if (id !== undefined) {
     const hit = id === null ? undefined : byId.get(id)
@@ -390,6 +441,9 @@ function attributedExchange(
     if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
+  // A lost document may be the very one a `visit` is about: the first recorded read would then be another page.
+  if (receipt.kind === 'visit' && unanswered.some(h => h.resourceType === 'document'))
+    throw noLedgerRow(label, 'opened a document that got no broker answer')
   // A lone write of a `visit` is its page's own background one: the phase is the document, never that write.
   if (
     receipt.kind === 'visit' &&
@@ -440,7 +494,7 @@ async function runDiffPhase(
     onProbeHop,
     beforeCrossSiteClick,
     pageHops: [],
-    unrecordedPageHops: 0,
+    unrecordedPageHops: [],
   }
   let ran: Awaited<ReturnType<typeof runExchangeScope>>
   try {
@@ -532,7 +586,7 @@ export function runDiffPhaseAlone(
   browserReceipt: BrowserArmReceiptOf,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
-    attributedExchange(label, await runPhaseAlone(deps, label, fn), browserReceipt),
+    attributedExchange(deps, label, await runPhaseAlone(deps, label, fn), browserReceipt),
   )
 }
 
@@ -551,7 +605,7 @@ export function runControlAlone(
       ? { kind: 'cross_site', pages: run.crossSitePages }
       : {
           kind: 'exchange',
-          exchange: attributedExchange('control', run, browserReceipt),
+          exchange: attributedExchange(deps, 'control', run, browserReceipt),
         }
   })
 }
@@ -579,7 +633,7 @@ export function runDiffArms(
           hooks.onProbeHop,
           hooks.beforeCrossSiteClick,
         ),
-      attribute: (label, run) => attributedExchange(label, run, arms.browserReceipt),
+      attribute: (label, run) => attributedExchange(deps, label, run, arms.browserReceipt),
       misuse,
       ledger,
     }

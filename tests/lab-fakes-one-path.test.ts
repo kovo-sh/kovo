@@ -420,7 +420,7 @@ function bootWorld(
           now: 0,
           s3AccessKeyId: minted('S3_ACCESS_KEY_ID'),
           s3SecretAccessKey: minted('S3_SECRET_ACCESS_KEY'),
-          account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },
+          accounts: [{ ...ADA, id: '11111111-1111-4111-8111-111111111111' }],
           emailSignIn: true,
         }
         return ok(gateway(gatewayStdout(stack, options.input)))

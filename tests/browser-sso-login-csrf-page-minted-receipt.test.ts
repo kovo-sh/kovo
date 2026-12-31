@@ -3,7 +3,8 @@
  * recorded exchange, and `persistHostConfirmedReceipt` refuses a receipt that cites none, so:
  * - a callback a `kovo.http` hop minted cites that hop, even when an authenticated page saw the same URL too;
  * - a callback minted only inside an authenticated page cites the write that planted the attacker canary, and its finding
- *   names the callback request, never that write.
+ *   names the callback request, never that write. A form write answered by a redirect (Post-Redirect-Get) is cited like
+ *   one answered `200`; a write bounced to the login page is not.
  *
  * Clean twin: `state` bound to the initiating browser never confirms (0 FP).
  */
@@ -70,6 +71,14 @@ async function startApp(stateBoundToBrowser: boolean): Promise<App> {
         const note = (JSON.parse(body || '{}') as { note?: unknown }).note
         notes.set(user, typeof note === 'string' ? note : '')
         return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+      }
+      if (req.method === 'POST' && url.pathname === '/profile') {
+        if (user === undefined) return html(401, 'unauthenticated')
+        notes.set(user, new URLSearchParams(body).get('note') ?? '')
+        return void res.writeHead(303, { location: '/account' }).end()
+      }
+      if (req.method === 'POST' && url.pathname === '/admin/note') {
+        return void res.writeHead(303, { location: '/login' }).end()
       }
       if (req.method === 'GET' && url.pathname === '/sso/start') {
         if (user === undefined) return html(401, 'sign in first')
@@ -226,14 +235,26 @@ const HTTP_MINTED_PAGE_SEEN = `${PRELUDE}
   await attacker.close()
 ${VICTIM_TAIL}`
 
-/** Pure Mode-2: the callback is minted inside an authenticated attacker Chromium page (no `kovo.http` mint hop). */
-const PAGE_MINTED = `${PRELUDE}
+/** The callback is minted inside an authenticated attacker Chromium page (no `kovo.http` mint hop). */
+const PAGE_MINT = `
   const seed = await kovo.crossSite()
   const attacker = await seed.newPage(owner)
   await attacker.goto(\`\${kovo.origin}/sso/start\`)
   const callbackUrl = attacker.url()
   await attacker.close()
 ${VICTIM_TAIL}`
+
+/** Pure Mode-2: the canary is planted by a JSON write answered `200`. */
+const PAGE_MINTED = `${PRELUDE}${PAGE_MINT}`
+
+/** The same, on a server-rendered app: the form write that lands answers `303`, after one bounced to `/login`. */
+const PAGE_MINTED_PRG = `
+  const { owner, anon } = kovo.users
+  if (!owner) throw new Error('needs an authenticated user')
+  const note = kovo.mint('victimCanary')
+  await owner.fetch('/admin/note', { method: 'POST', body: new URLSearchParams({ note }) })
+  await owner.fetch('/profile', { method: 'POST', body: new URLSearchParams({ note }) })
+${PAGE_MINT}`
 
 /**
  * Feed the settled 2-round receipt through the real host-receipt persistence port the way `seam-kernel-port.ts`
@@ -333,9 +354,26 @@ describe('browser_sso 3B confirmed receipt persistence (real Chromium)', () => {
     })
   }
 
+  test('TP twin: a canary planted by a Post-Redirect-Get form write is cited and persists', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await run(false, PAGE_MINTED_PRG)
+    assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
+    const { cited, ref, confirms } = persistSettled(app, result.receipt as Record<string, unknown>)
+    assert.equal(
+      cited.length,
+      2,
+      'one landed form write per round, never the write bounced to /login',
+    )
+    assert.ok(ref !== null, 'the kernel-confirmed login CSRF persists as a finding')
+    assert.deepEqual(
+      confirms.map(c => `${c.method} ${c.path}`),
+      ['GET /sso/callback'],
+    )
+  })
+
   test('clean twin: state bound to the initiating browser never confirms the page-seen callback (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    for (const script of [HTTP_MINTED_PAGE_SEEN, PAGE_MINTED]) {
+    for (const script of [HTTP_MINTED_PAGE_SEEN, PAGE_MINTED, PAGE_MINTED_PRG]) {
       const { result } = await run(true, script)
       assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
       assert.notEqual(result.reasonCode, 'script_error', JSON.stringify(result, null, 2))

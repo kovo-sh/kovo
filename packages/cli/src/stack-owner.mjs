@@ -10,7 +10,7 @@
 // Another Kovo (a second install, a source checkout) can have the same names. While one is there, only what a container of
 // this stack uses is this Kovo's.
 import { realpathSync } from 'node:fs'
-import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { KOVO_SERVICE, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { COPIES_NETWORKS, COPIES_VOLUMES, dataVolumeName, scratchVolumeName, SERVICES } from './stack-files.mjs'
 import { CliError } from './util.mjs'
 import { KOVO_IMAGE_REPOSITORY, WORKER_IMAGE_REPOSITORY } from './version.mjs'
@@ -77,9 +77,9 @@ const CONTAINER_FORMAT =
   '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Ref":{{json .Config.Image}},' +
   '"Labels":{{json .Config.Labels}},"Created":{{json .Created}},"Mounts":{{json .Mounts}},"Networks":{{json .NetworkSettings.Networks}}}'
 
-/** @param {Docker} docker @returns {Promise<Container[]>} */
-async function readContainers(docker) {
-  const rows = await inspected(docker, 'containers', ['ps', '-aq', '--no-trunc'], ['container', 'inspect', '--format', CONTAINER_FORMAT])
+/** @param {Docker} docker @param {string[]} which options of `docker ps` @returns {Promise<Container[]>} */
+async function readContainers(docker, which) {
+  const rows = await inspected(docker, 'containers', ['ps', ...which, '--no-trunc'], ['container', 'inspect', '--format', CONTAINER_FORMAT])
   return rows.map(c => ({
     id: c.Id,
     name: c.Name.replace(/^\//, ''),
@@ -94,7 +94,7 @@ async function readContainers(docker) {
 
 /** @param {Docker} docker @returns {Promise<EngineState>} */
 export async function readEngine(docker) {
-  const containers = await readContainers(docker)
+  const containers = await readContainers(docker, ['-aq'])
   const volumes = await inspected(docker, 'volumes', ['volume', 'ls', '-q'], ['volume', 'inspect', '--format', '{{json .}}'])
   const networks = await inspected(
     docker, 'networks', ['network', 'ls', '-q', '--no-trunc'],
@@ -127,6 +127,17 @@ function realFolder(folder) {
 export function isStackContainer(c, { home, project }) {
   const folder = c.labels[WORKING_DIR_LABEL]
   return c.labels[PROJECT_LABEL] === project && folder !== undefined && (folder === home || realFolder(folder) === realFolder(home))
+}
+
+/**
+ * Does the server of this Kovo home run? A container of the user's own project can have its project and service name. Throws when
+ * the engine does not say.
+ * @param {Docker} docker @param {StackNames} names @returns {Promise<boolean>}
+ */
+export async function stackServerRuns(docker, names) {
+  const labels = [`label=${PROJECT_LABEL}=${names.project}`, `label=${SERVICE_LABEL}=${KOVO_SERVICE}`]
+  const running = await readContainers(docker, ['-q', ...labels.flatMap(label => ['--filter', label])])
+  return running.some(c => isStackContainer(c, names))
 }
 
 /** @param {Container} c @param {StackNames} names a container of the user's own project with the stack's project name */

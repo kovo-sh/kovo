@@ -26,7 +26,10 @@ type RunProcessOptions = {
 }
 type RunProcessResult = {
   readonly code: number
+  /** stdout and stderr joined as they arrived, plus this runner's own notes: text for messages, never an answer. */
   readonly output: string
+  /** What the child wrote to stdout, and nothing else. */
+  readonly stdout: string
   readonly timedOut: boolean
   readonly ended: RunEnded
 }
@@ -36,7 +39,7 @@ const errCode = (err: unknown): string | undefined =>
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /**
- * Spawn and keep the last OUTPUT_TAIL_BYTES of output. `timeoutMs` is a hard wall clock: SIGTERM, SIGKILL after
+ * Spawn and keep the last OUTPUT_TAIL_BYTES of the joined output and of stdout alone. `timeoutMs` is a hard wall clock: SIGTERM, SIGKILL after
  * PROCESS_KILL_GRACE_MS. `processGroup` runs the child as a process-group leader, so every signal (and the final SIGKILL
  * sweep) reaches the whole group. `ended` is `close` | `exit` (orphan held the pipes) | `timeout` | `spawn_error`.
  */
@@ -47,12 +50,13 @@ export function runProcess(
 ): Promise<RunProcessResult> {
   return new Promise<RunProcessResult>(resolvePromise => {
     let tail = ''
+    let stdout = ''
     const keep = (chunk: unknown): void => {
       tail = (tail + String(chunk)).slice(-OUTPUT_TAIL_BYTES)
     }
     const cap = capInvocation(
       { command, args, env },
-      { role: 'repro', cwd: cwd ?? process.cwd(), hostEnv: process.env },
+      { role: 'repro', cwd: cwd ?? process.cwd(), hostEnv: process.env, capKills: 'scope' },
     )
     let child: ChildProcess
     try {
@@ -67,6 +71,7 @@ export function runProcess(
       resolvePromise({
         code: 127,
         output: `spawn failed: ${errText(err)}`,
+        stdout,
         timedOut: false,
         ended: 'spawn_error',
       })
@@ -97,12 +102,13 @@ export function runProcess(
           code: TIMEOUT_EXIT_CODE,
           timedOut: true,
           ended: 'timeout',
+          stdout,
           output:
             `${tail}\n[kernel-review] ${basename(String(command))} timed out after ${timeoutMs}ms` +
             ` (SIGTERM, SIGKILL after ${PROCESS_KILL_GRACE_MS}ms)`,
         }
       }
-      return { code, output: tail, timedOut: false }
+      return { code, output: tail, stdout, timedOut: false }
     }
     const settle = (res: Unsettled, ended: RunEnded): void => {
       if (settled) return
@@ -127,11 +133,14 @@ export function runProcess(
       })
     }
     if (timeoutMs > 0) later(timeoutMs, stop)
-    child.stdout?.on('data', keep)
+    child.stdout?.on('data', chunk => {
+      stdout = (stdout + String(chunk)).slice(-OUTPUT_TAIL_BYTES)
+      keep(chunk)
+    })
     child.stderr?.on('data', keep)
     child.on('error', err =>
       settle(
-        { code: 127, output: `${tail}\nspawn failed: ${errText(err)}`, timedOut: false },
+        { code: 127, output: `${tail}\nspawn failed: ${errText(err)}`, stdout, timedOut: false },
         'spawn_error',
       ),
     )

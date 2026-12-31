@@ -79,7 +79,7 @@ function runLocalCapped(
   try {
     capped = capInvocation(
       { command: process.execPath, args: argv, env: opts.env },
-      { role: 'post-job', cwd: opts.cwd, hostEnv: opts.env },
+      { role: 'post-job', cwd: opts.cwd, hostEnv: opts.env, capKills: 'scope' },
     )
   } catch (err) {
     return { status: 1, stdout: '', stderr: `memory cap: ${(err as Error).message}` }

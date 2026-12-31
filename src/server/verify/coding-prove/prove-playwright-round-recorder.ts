@@ -7,14 +7,14 @@
  * one exchange id (the run recorder's), canary attribution, and host order ticks on the round's one causal axis (sent
  * when the hop was admitted to the broker, done when its response landed, before Chromium was fulfilled).
  *
- * Fail closed: a hop whose request body is not lossless UTF-8 (raw bytes, e.g. a binary multipart upload), or whose
- * query repeats a key (the ledger's single-value `query` record would fold it last-wins), has no faithful projection in
- * the ledger and is never committed (counted), so no kernel ever reads a re-encoded body or a folded query; inside a
- * `kovo.diff` phase it fails that phase closed (an unrecorded write may have reached the wire), as does an admitted hop
- * the broker never answered (`onUnrecorded`).
+ * Every answered hop is committed losslessly, in the forms a `kovo.http` hop is: a repeated query key keeps each ordered
+ * pair in `pathAndQuery` (the kernel view reads it whenever the single-value `query` record cannot carry every pair), and
+ * a body that is not UTF-8 text (a binary upload) keeps its exact bytes in `wireRequestBody` beside a content digest as
+ * its `requestBody`, which the kernels read as unread. A hop the broker never answered (`onUnrecorded`), or one the host
+ * refused at its pre-send point, has no row: it is told to its `kovo.diff` phase, which judges it by its cause.
  *
- * A hop that gets no exchange may still have planted a sink nonce, so its request bytes are read for one: a hop known to
- * be uncommittable before it is sent (`beforeSend`), one the broker never answered, and a passive static resource. Any
+ * A hop may have planted a sink nonce its row does not show as text, so its request bytes are read for one: a binary body
+ * or a repeated query key (`beforeSend`), one the broker never answered, and a passive static resource. Any
  * that may carry a nonce is a breach on the round's nonce ledger, with its page and send time: one that may have delivered
  * the nonce withholds a stored `browser_exec` verdict.
  *
@@ -81,7 +81,7 @@ import {
   noteDiffArmUnrecordedPageHop,
   recordDiffArmPageHop,
 } from './prove-diff.ts'
-import { hostPreProbeLanes } from './prove-host-dispatch.ts'
+import { hostPreProbeLanes, recordedTargetOf } from './prove-host-dispatch.ts'
 import {
   captureTwinsBeforePausedPageWrite,
   roundRenderSweepOf,
@@ -97,16 +97,18 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
+import type { ProveWireBody } from './prove-http-body.ts'
+import { recordedRequestBody } from '../../boundary/transport/broker-wire-body.ts'
 import {
   capturedBodyText,
   readCompleteBrokerBody,
   responseBinaryCustodyOf,
 } from '../../boundary/transport/broker-response-custody.ts'
 
-/** Counter: a round-bound page hop carried a non-UTF-8 request body and was kept out of the round ledger. */
-const LIVE_ROUND_BYTES_BODY_UNRECORDED = 'coding_prove.live_round.bytes_body_unrecorded'
-/** Counter: a round-bound page hop's query repeated a key and was kept out of the round ledger. */
-const LIVE_ROUND_REPEATED_QUERY_UNRECORDED = 'coding_prove.live_round.repeated_query_unrecorded'
+/** Counter: a committed page hop sealed the exact bytes of its non-UTF-8 request body (`wireRequestBody`). */
+const LIVE_ROUND_BYTES_BODY_SEALED = 'coding_prove.live_round.bytes_body_sealed'
+/** Counter: a committed page hop's query repeated a key (every pair is in its `pathAndQuery`). */
+const LIVE_ROUND_REPEATED_QUERY_RECORDED = 'coding_prove.live_round.repeated_query_recorded'
 /** Counter: an admitted page hop the broker never answered (it may have reached the wire) was kept out of the ledger. */
 const LIVE_ROUND_UNANSWERED_UNRECORDED = 'coding_prove.live_round.unanswered_unrecorded'
 /** Counter: one page hop committed into the round's exchange ledger. */
@@ -133,28 +135,54 @@ function roundJarAssignmentOf(core: ProveHostCore, state: RoundState): LiveRound
   }
 }
 
-/** The hop's query as the ledger's single-value record; `null` when a key repeats (no lossless projection). */
-function losslessQueryOf(url: URL): Readonly<Record<string, string>> | null {
+const repeatsQueryKey = (url: URL): boolean => {
   const pairs = queryPairsOf(url)
-  return new Set(pairs.map(([k]) => k)).size === pairs.length ? Object.fromEntries(pairs) : null
+  return new Set(pairs.map(([k]) => k)).size < pairs.length
+}
+
+/** A page hop's request body as the round records it (`text`), its exact bytes, and the text its mints are read from. */
+interface PageHopBody {
+  readonly text: string | undefined
+  readonly wire: ProveWireBody | undefined
+  readonly scan: string | undefined
+}
+
+function pageHopBodyOf({
+  body,
+  headers,
+}: Pick<LiveRoundPendingHop, 'body' | 'headers'>): PageHopBody {
+  switch (body.kind) {
+    case 'none':
+      return { text: undefined, wire: undefined, scan: undefined }
+    case 'text':
+      return { text: body.text, wire: undefined, scan: body.text }
+    case 'bytes': {
+      const wire = { bodyBase64: body.base64 }
+      const scan = Buffer.from(body.base64, 'base64').toString('latin1')
+      return { text: recordedRequestBody(wire, headers), wire, scan }
+    }
+    default:
+      return assertNever(body, 'TappedBody')
+  }
 }
 
 /** A page hop's request with every mint plaintext masked back to its handle, and the handles it carries. */
 function maskedRequestOf(
   state: RoundState,
   hop: Pick<LiveRoundPendingHop, 'url' | 'headers'>,
-  body: string | undefined,
+  body: PageHopBody,
 ) {
   const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
   const url = mask(hop.url.href)
   const headers = Object.fromEntries(Object.entries(hop.headers).map(([k, v]) => [k, mask(v)]))
-  const maskedBody = body === undefined ? undefined : mask(body)
+  const maskedScan = body.scan === undefined ? undefined : mask(body.scan)
   const usedHandles = new Set([
     ...extractHandles(url, state.mints),
-    ...extractHandles(maskedBody, state.mints),
+    ...extractHandles(maskedScan, state.mints),
     ...Object.values(headers).flatMap(v => extractHandles(v, state.mints)),
   ])
-  return { url, headers, body: maskedBody, usedHandles }
+  // Raw bytes stay a digest: only their handles are read.
+  return { url, headers, body: body.wire ? body.text : maskedScan, usedHandles }
 }
 
 /**
@@ -189,7 +217,7 @@ function noteBreaches(
   }
 }
 
-/** A page hop with no round exchange: a breach when its request bytes may carry a sink nonce, else nothing. */
+/** A page hop whose nonce no round exchange shows as text: a breach when its request may carry one, else nothing. */
 function noteUncommittedHop(
   core: ProveHostCore,
   state: RoundState,
@@ -215,11 +243,9 @@ async function beforeProbePageHop(
   await admitPageHop(state, () =>
     assertNoLivePrincipalWrite(core, state, { dial, method: hop.method, url: hop.url }),
   )
-  const query = losslessQueryOf(hop.url)
-  // The ledger never commits such a hop.
-  const uncommittable = query === null || hop.body.kind === 'bytes'
   const persona = hop.persona ?? ANONYMOUS_PERSONA
-  if (uncommittable) {
+  // Its row shows such a body as a digest and such a query's last value alone: a nonce in the rest would go unseen.
+  if (hop.body.kind === 'bytes' || repeatsQueryKey(hop.url)) {
     const sender = { kind: 'page', persona, documentRef: null } as const
     noteUncommittedHop(core, state, hop, sender, Date.now())
   }
@@ -236,20 +262,18 @@ async function beforeProbePageHop(
     dial,
   }
   await acquireSurfaceCsrfPreWindow(core, state, surface)
-  // An uncommitted hop fails its phase closed; it is never a probe (no arms are brokered for it).
-  if (uncommittable) return
   const signal = effectiveRoundSignal(state.signal)
-  const body = hop.body.kind === 'text' ? hop.body.text : undefined
+  const body = pageHopBodyOf(hop)
   const { usedHandles } = maskedRequestOf(state, hop, body)
   const request = {
     persona,
     method: hop.method,
     resolvedHref: hop.url.href,
     resolvedUrl: hop.url,
-    query,
+    query: recordedTargetOf(hop.url).query,
     resolvedHeaders: hop.headers,
-    resolvedBody: body,
-    resolvedWireBody: undefined,
+    resolvedBody: body.text,
+    resolvedWireBody: body.wire,
     usedHandles,
   }
   // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm. Claimed before the
@@ -289,7 +313,15 @@ export function openPlaywrightRoundRecorder(
     },
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
-    beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, page, hop),
+    beforeSend: async (hop: LiveRoundPendingHop) => {
+      try {
+        await beforeProbePageHop(core, state, page, hop)
+      } catch (err) {
+        // The hop is never sent: its phase must not settle on what else the page did.
+        noteDiffArmUnrecordedPageHop({ cause: 'withheld' })
+        throw err
+      }
+    },
     onStaticHop: (hop: LiveUncommittedHop) =>
       noteUncommittedHop(core, state, hop, senderOf('static_resource'), Date.now()),
     onExposedSocketFrame: (nonces: readonly string[]) =>
@@ -302,7 +334,9 @@ export function openPlaywrightRoundRecorder(
     onUnrecorded: (hop: LiveUnansweredHop) => {
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
       noteUncommittedHop(core, state, hop, senderOf('other'), hop.sentAtMs)
-      noteDiffArmUnrecordedPageHop()
+      const { method, resourceType } = hop
+      const actorPersona = hop.persona ?? ANONYMOUS_PERSONA
+      noteDiffArmUnrecordedPageHop({ cause: 'unanswered', method, resourceType, actorPersona })
     },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
@@ -311,19 +345,7 @@ export function openPlaywrightRoundRecorder(
       const shown = lease.kind === 'page' ? lease.documentRef : null
       const documentRef = isTopLevelDocumentExchange(exchange) ? hop.exchangeRef : shown
       lease = { kind: 'page', persona, documentRef }
-      if (request.body.kind === 'bytes') {
-        core.onCounter?.(LIVE_ROUND_BYTES_BODY_UNRECORDED)
-        noteDiffArmUnrecordedPageHop()
-        return null
-      }
-      const query = losslessQueryOf(url)
-      if (query === null) {
-        core.onCounter?.(LIVE_ROUND_REPEATED_QUERY_UNRECORDED)
-        noteDiffArmUnrecordedPageHop()
-        return null
-      }
-      // Every key is unique: the single-value record holds every wire pair (lossless).
-      const body = request.body.kind === 'text' ? request.body.text : undefined
+      const body = pageHopBodyOf(request)
       const masked = maskedRequestOf(state, { url, headers: request.headers }, body)
       const usedHandles = masked.usedHandles
       // The wire's own bytes beside the wire `Content-Length`, as a `kovo.http` hop records them: a redaction marker is
@@ -348,17 +370,15 @@ export function openPlaywrightRoundRecorder(
         build: ({ exchangeId, seq }) => ({
           exchangeId,
           seq,
-          origin: url.origin,
+          ...recordedTargetOf(url),
           method: request.method,
-          path: url.pathname,
-          pathAndQuery: `${url.pathname}${url.search}`,
-          query,
           rawRequestUrl: masked.url,
           rawRequestHeaders: masked.headers,
           rawRequestBody: masked.body,
           requestHeaders: request.headers,
-          requestBody: body,
-          requestJson: tryParseJson(body),
+          requestBody: body.text,
+          requestJson: tryParseJson(body.text),
+          ...(body.wire ? { wireRequestBody: body.wire } : {}),
           status: exchange.status,
           // A broker-cut body rides with the reserved cut mark, so no reader takes the prefix as the whole response.
           responseHeaders: { ...resHeaders, ...bodyTruncatedMark(exchange) },
@@ -377,6 +397,8 @@ export function openPlaywrightRoundRecorder(
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
       recordDiffArmPageHop(recorded, hop.redirectedFrom)
+      if (body.wire) core.onCounter?.(LIVE_ROUND_BYTES_BODY_SEALED)
+      if (repeatsQueryKey(url)) core.onCounter?.(LIVE_ROUND_REPEATED_QUERY_RECORDED)
       core.onCounter?.(LIVE_ROUND_HOP_COMMITTED)
       return recorded.exchangeId
     },

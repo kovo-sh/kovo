@@ -31,7 +31,12 @@ export interface Phase0ProbeLedger {
   readonly truncations: Phase0TruncationRecord[]
 }
 
-export type Phase0ProbeStopReason = 'aborted' | 'circuit_open' | 'broker_denied' | 'request_ceiling'
+export type Phase0ProbeStopReason =
+  | 'aborted'
+  | 'circuit_open'
+  | 'throttled'
+  | 'broker_denied'
+  | 'request_ceiling'
 
 /** Value-free timing of one probe request; `status` is null when the exchange ended without a final response. */
 interface Phase0ProbeRequest {
@@ -86,6 +91,8 @@ function reachedOrigin(failure: BrokerFailure): boolean {
       return failure.denial.answered
     case 'circuit_open':
       return failure.circuit.wire === 'sent'
+    case 'throttled':
+      return failure.throttle.wire === 'sent'
     case 'other':
       return true
     default:
@@ -186,6 +193,8 @@ export async function probeOriginLiveness(
       switch (failure.kind) {
         case 'circuit_open':
           return stopped('circuit_open')
+        case 'throttled':
+          return stopped('throttled')
         case 'denied':
           return stopped('broker_denied')
         case 'other':

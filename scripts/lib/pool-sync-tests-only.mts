@@ -39,7 +39,7 @@ interface RunResult {
 }
 interface SshOpts {
   readonly input?: string
-  readonly keepalive?: boolean
+  readonly long?: boolean
   readonly session?: SshSession
 }
 type Ssh<N> = (node: N, script: string, opts?: SshOpts) => Promise<RunResult>

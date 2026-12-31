@@ -468,7 +468,10 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
     let deadline!: AbortSignal,
       secrets!: NamedSecret[],
       targetClassOverride: TargetClass | undefined
-    let wsTargetClass!: TargetClass, wsScopeRunKey!: string, wsTelemetryRunId!: string | null
+    let wsTargetClass!: TargetClass,
+      wsScopeRunKey!: string,
+      admissionLane!: string,
+      wsTelemetryRunId!: string | null
     let chosen!: PublicAddress, wsHeaders!: Record<string, string>, raw!: WebsocketWireResult
     let wsLive!: ReturnType<WsConversationCustody['begin']>
     const deny: (origin: string, reason: string, code?: string) => never = (
@@ -640,8 +643,13 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           'WebSocket upgrade admitted at the origin quiesce barrier',
         )
         req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
+        admissionLane = this.forkAdmission.laneOf(wsScopeRunKey, {
+          origin: initialOrigin,
+          forkDial,
+        })
         const releaseSlot = await this.admitWithinBudget(
           initialOrigin,
+          admissionLane,
           boundSignal(ctx),
           deadline,
           () =>
@@ -658,6 +666,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
                 targetClassOverride,
                 storage: grant.storage,
                 admissionBudgetMs: timeoutMs,
+                lane: admissionLane,
               },
             ),
         ).catch((err: unknown) => {
@@ -733,6 +742,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
             runId: wsTelemetryRunId,
             targetClass: wsTargetClass,
             storage: grant.storage,
+            lane: admissionLane,
           })
         }
       },

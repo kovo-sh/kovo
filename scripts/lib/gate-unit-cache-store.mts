@@ -101,6 +101,7 @@ export function gateUnitRoleOfLane(lane: GatePriorityLane): GateUnitRole {
     case 'landing':
       return 'merge'
     case 'speculative':
+    case 'speculative_critical':
       return 'speculative'
     case 'advisory':
       return 'pre-enqueue'

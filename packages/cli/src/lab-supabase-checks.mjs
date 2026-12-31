@@ -3,7 +3,8 @@
 // would be fabricated. So once the app answers, Kovo asks the stack from inside its own server, through the gateway:
 //
 //   controls   the lab's own anon key, service_role key, signing key, S3 access key and an account work (else refusals prove
-//              nothing): one of the lab file, else one Kovo makes for the check (`lab-supabase-check-account.mjs`)
+//              nothing): one Kovo makes for the check (`lab-supabase-check-account.mjs`), as the app may have changed or removed
+//              any other; one of the lab file where that cannot be
 //   tokens     Auth, PostgREST and Storage each verify tokens by themselves, so each is asked about every kind of bad one: signed
 //              with another key pair, naming an unknown key, signed with the public key as a shared secret, unsigned, expired
 //   forged     tokens signed with the CLI's public secret or a made-up one, the CLI's published keys,
@@ -30,8 +31,9 @@ import { jwtPart as part, newSigningKeyPair, publicKeyPem, signingKeyPair, signJ
  * @typedef {{ kind: 'on', email: string, password: string, name: string } | { kind: 'off', email: string, name: string }} PasswordSignIn
  *   whether the app's Supabase config lets accounts sign in by email and password, and the account to try; `name`: what the list
  *   of checks calls it
- * @typedef {PasswordSignIn | { kind: 'own', hooks: string[] }} CheckAccount `own`: accounts sign in by password, and the lab file
- *   lists none; `hooks`: those of the app's Auth hooks that a sign-in by password runs
+ * @typedef {PasswordSignIn | { kind: 'own', hooks: string[], instead: Extract<PasswordSignIn, { kind: 'on' }> | null }} CheckAccount
+ *   `own`: accounts sign in by password, and Kovo makes one; `hooks`: those of the app's Auth hooks that a sign-in by password runs;
+ *   `instead`: the lab file's first account, for an app that would keep a trace of Kovo's, or where it cannot be made; null: none
  * @typedef {{ method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string | null }} GatewayRequest
  * @typedef {{ status: number, code: string | null, userId: string | null }} GatewayAnswer `status` 0: no answer
  * @typedef {{ service: string, tried: string, request: GatewayRequest, passes: (answer: GatewayAnswer) => boolean }}
@@ -430,6 +432,7 @@ export async function probeLabSupabase(ctx, engine, { account, ...where }) {
   const failed = (fixBy, hint, checks = []) => ({ kind: /** @type {const} */ ('failed'), checks, fixBy, hint })
   const db = await serviceContainer(engine, where.project, SUPABASE_DB)
   const own = db.kind === 'failed' ? db : await makeOwnAccount(engine, db.id, account.hooks)
+  if (own.kind !== 'made' && account.instead !== null) return probeWith(ctx, engine, { ...where, account: account.instead })
   if (own.kind === 'visible')
     return failed(
       'compose_file',

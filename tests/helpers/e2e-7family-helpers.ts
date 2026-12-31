@@ -463,6 +463,8 @@ interface WireRow {
 /** What one finished CLI process left behind (the store is reopened: only persisted rows count). */
 export interface Scan {
   readonly exitCode: number | null
+  /** What `--output-dir` named. */
+  readonly out: string
   readonly summary: Readonly<Record<string, unknown>>
   readonly leads: Readonly<Record<string, unknown>>
   /** Stored findings per tier. */
@@ -495,7 +497,12 @@ export function assertRefused(
   assert.deepEqual([...new Set(seen)], [status], s.report)
 }
 
-export async function scanFamily(t: TestContext, family: Family, twin: Twin): Promise<Scan> {
+export async function scanFamily(
+  t: TestContext,
+  family: Family,
+  twin: Twin,
+  moreArgs: readonly string[] = [],
+): Promise<Scan> {
   const lab = await startLab(t, family, twin)
   const out = join(lab.dir, 'out')
   const { plan, outputs } = castOf(family)
@@ -507,6 +514,7 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
     ...['scan', '--local-lab', '--origin', lab.origin, '--repo', lab.repo],
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '120'],
     ...['--worker-concurrency', '2', '--max-rps', '20'],
+    ...moreArgs,
   ]
   const cli = await spawnTetheredAsync(
     t,
@@ -555,6 +563,7 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
       }))
     return {
       exitCode: cli.status,
+      out,
       summary,
       leads,
       tiers: {

@@ -7,7 +7,7 @@
  */
 import { attemptDispositionOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
-import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
+import { anchoredDirShareOf, unvisitedRootsOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import type { SharedReceiptCapsules } from './shared-plane-receipts.ts'
@@ -69,11 +69,12 @@ export class RunRoundLedger {
     this.d = d
   }
 
-  /** The run's raw surface rows, the source directories a verified anchor names and the live ones none does. */
+  /** The run's raw surface rows, the source directories a verified anchor names and the roots none reaches. */
   routeCoverage(): RouteCoverageFacts {
     const anchoredDirs = this.d.anchoredDirs()
     const { unvisited } = anchoredDirShareOf(anchoredDirs, this.d.liveSourceDirs())
-    return { ...this.d.routeLedger.coverage(), anchoredDirs, unvisitedDirs: unvisited }
+    const unvisitedDirs = unvisited === null ? null : unvisitedRootsOf(anchoredDirs, unvisited)
+    return { ...this.d.routeLedger.coverage(), anchoredDirs, unvisitedDirs }
   }
 
   /** The run's runtime with observed rounds; a round no worker identity is stamped on ran as `sessionWorkerId`. */

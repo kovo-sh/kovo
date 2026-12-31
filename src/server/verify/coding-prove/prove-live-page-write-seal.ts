@@ -63,7 +63,7 @@ export function openLivePageWriteSeal(core: ProveHostCore, state: RoundState): L
   const judged = (admission: () => Promise<void>): Promise<void> =>
     admitPageHop(state, admission).catch((err: Error) => {
       first ??= err
-      noteUnrecordedHop()
+      noteUnrecordedHop({ cause: 'withheld' })
       throw err
     })
   // Judges the live target alone: a page inside the round's fork answers to `forkPageGuard` (`prove-round-browser.ts`).
