@@ -5,6 +5,7 @@
  * sandboxing, DNS pinning, WebRTC/QUIC hardening, and Playwright resolution error handling
  * never drift across browser entrypoints.
  */
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import {
   httpEquivalentOf,
   isTappablePageWebSocketRoute,
@@ -287,7 +288,7 @@ export async function loadPlaywrightChromium<TBrowser>(deps?: {
  */
 function withoutSessionBus(options: PlaywrightChromiumLaunchOptions): PlaywrightChromiumLaunchOptions {
   if (process.platform !== 'linux') return options
-  return { ...options, env: { ...process.env, ...options.env, DBUS_SESSION_BUS_ADDRESS: 'disabled:' } }
+  return { ...options, env: { ...runtimeConfigEnv(), ...options.env, DBUS_SESSION_BUS_ADDRESS: 'disabled:' } }
 }
 
 /**

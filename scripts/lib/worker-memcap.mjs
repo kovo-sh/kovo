@@ -491,7 +491,8 @@ export function buildScopeArgs({ unit, config, command, args = [] }) {
 /** Wrap an invocation `{ command, args, env, ... }` into its capped scope; systemd-run gets the real bus (pure). */
 export function wrapInvocation(inv, { unit, config, systemdRunBin = 'systemd-run' }) {
   const args = buildScopeArgs({ unit, config, command: inv.command, args: inv.args })
-  return { ...inv, env: inv.env && withSessionBus(inv.env), command: systemdRunBin, args, unit, inner: { command: inv.command, args: inv.args } }
+  const inner = { command: inv.command, args: inv.args }
+  return { ...inv, env: inv.env && withSessionBus(inv.env), command: systemdRunBin, args, unit, inner }
 }
 
 /**

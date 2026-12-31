@@ -156,7 +156,8 @@ const relaysOf = (gateway: string): string[] =>
 
 async function clonesOfAppA(t: TestContext): Promise<void> {
   await provisionedCloningHost(t.signal)
-  const podman = async (...args: string[]) => (await exec('podman', args, { env: withSessionBus(process.env) })).stdout.trim()
+  const podman = async (...args: string[]) =>
+    (await exec('podman', args, { env: withSessionBus(process.env) })).stdout.trim()
   const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
   const captured = published(t, 'lab.fork.vm_template_captured')
   const leftOut = published(t, 'lab.fork.snapshot_entries_left_out')
