@@ -1,5 +1,5 @@
 /**
- * Recorded merge-gate failures: the test files the merge train already saw FAIL for a change, and the source files
+ * Recorded gate failures: the test files the merge train already saw FAIL for a change, and the source files
  * that change touched. The preflight selector (`preflight-test-select.ts`) promotes a recorded failing test to
  * must-run (outside the wall-clock budget) when its change overlaps the diff being checked, so a wide diff whose own
  * suites rank far from the changed files never re-enqueues with the very suite that failed deferred again.
@@ -18,7 +18,11 @@
  * or re-queued ticket's failure would otherwise force its once-failing tests to must-run forever; closed tickets are
  * skipped before their `git diff` runs.
  *
- * Recent failures of other branches (`recent`): the test files that failed ANY branch's merge gate in the last 24h, from
+ * A branch's last failed pre-enqueue check is such an open failure too (pre-enqueue-open-failures.mts; it leaves no
+ * ticket): one record per branch, closed by a passing check, or here once the branch landed or was dropped at or after
+ * it. Its overlap key is the same diff, against the main the check merged with.
+ *
+ * Recent failures of other branches (`recent`; merge gates only): the test files that failed ANY branch's merge gate in the last 24h, from
  * the failure-class ledger (merge-train-failure-ledger.mts, in the same dir), which a later landing does not erase.
  * They carry no overlap key: the selector considers one only when the failing branch is another stream than the one being
  * checked and the change can affect the test. A test that failed two or more other streams is must-run; one that failed a
@@ -32,7 +36,7 @@
  *   - `sent`: a pre-enqueue check placed on a pool node, which has no train state. The coordinator resolves its own
  *     history for the branch and sends the test names (`pre-enqueue-gate-failures.mts`); the node never reads its state.
  *     A dispatched worker's self-check gets the same (`worker-self-check-select.mts`).
- *   - `none`: neither state file exists: selection is exactly the budgeted one.
+ *   - `none`: no state exists: selection is exactly the budgeted one.
  * A ticket whose changed files cannot be resolved (unknown objects, no failed main sha) is counted as `unreadable` and
  * shown in the selection summary, never guessed; so is a malformed ledger, while a missing one is empty.
  */
@@ -47,6 +51,7 @@ import {
 } from './merge-train-failure-ledger.mts'
 import { streamFamilyOf } from './merge-train-operator.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
+import { type OpenCheckFailure, readOpenCheckFailures } from './pre-enqueue-open-failures.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -65,7 +70,7 @@ export interface LocalGateFailures {
   readonly recent: readonly RecentTestFailure[]
   /** Branches of the checked tree (read only when `recent` is not empty). */
   readonly ownBranches: readonly string[]
-  /** GATE_FAILED tickets (or an unparseable queue file / failure-class ledger) whose record could not be resolved. */
+  /** GATE_FAILED tickets and failed checks (or an unparseable queue file / ledger) whose record could not be resolved. */
   readonly unreadable: number
 }
 
@@ -202,29 +207,84 @@ export function readGateFailureHistory(
 ): Exclude<GateFailureHistory, SentGateFailures> {
   const stateDir = resolveMergeTrainQueueDir({ ...env })
   const queueFile = join(stateDir, 'merge-train-queue.json')
-  if (!existsSync(queueFile) && !existsSync(join(stateDir, LEDGER_FILE)))
+  const checks = readOpenCheckFailures(stateDir)
+  if (!existsSync(queueFile) && !existsSync(join(stateDir, LEDGER_FILE)) && checks === null)
     return NO_GATE_FAILURE_HISTORY
-  const open = openFailures(root, queueFile, changedFilesOf)
+  const queue = readQueue(queueFile)
+  const landedAt = landedStreams(queue.entries)
+  const tickets = openFailures(root, queue.entries, landedAt, changedFilesOf)
+  const open = (checks?.failures ?? []).filter(f => isOpenCheck(f, queue, landedAt))
+  const failedChecks = checkRecords(root, open, changedFilesOf)
   const others = recentFailures(root, stateDir, checked)
-  const unreadable = open.unreadable + others.unreadable
-  return { kind: 'local', ...others, records: open.records, unreadable }
+  const unreadable =
+    queue.unreadable +
+    tickets.unreadable +
+    (checks?.unreadable ?? 0) +
+    failedChecks.unreadable +
+    others.unreadable
+  const records = [...tickets.records, ...failedChecks.records]
+  return { kind: 'local', ...others, records, unreadable }
+}
+
+interface QueueState {
+  readonly entries: readonly unknown[]
+  /** Operator drops, the latest per branch (merge-train-operator-drop.mts). */
+  readonly drops: readonly unknown[]
+  readonly unreadable: number
+}
+
+/** The queue file (missing: empty; torn / corrupt: empty and counted, so the selection stays budgeted). */
+function readQueue(file: string): QueueState {
+  if (!existsSync(file)) return { entries: [], drops: [], unreadable: 0 }
+  let q: { entries?: unknown; drops?: unknown } | null
+  try {
+    q = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return { entries: [], drops: [], unreadable: 1 }
+  }
+  if (!Array.isArray(q?.entries)) return { entries: [], drops: [], unreadable: 1 }
+  return { entries: q.entries, drops: Array.isArray(q.drops) ? q.drops : [], unreadable: 0 }
+}
+
+/** Still open: its stream did not land, and nobody dropped or retired the branch, at or after the failed check. */
+function isOpenCheck(
+  f: OpenCheckFailure,
+  queue: QueueState,
+  landedAt: ReadonlyMap<string, number>,
+): boolean {
+  const failed = Date.parse(f.at)
+  const ofBranch = (e: unknown): e is Record<string, unknown> => isObj(e) && e.branch === f.branch
+  const ticket = queue.entries.find(ofBranch)
+  const landed = landedAt.get(ticket ? streamOf(ticket) : streamKeyOf(f.branch))
+  if (landed !== undefined && landed >= failed) return false
+  if (ticket?.state === 'superseded' && updatedMs(ticket) >= failed) return false
+  return !queue.drops.some(d => ofBranch(d) && Date.parse(String(d.at)) >= failed)
+}
+
+type OpenRecords = Pick<LocalGateFailures, 'records' | 'unreadable'>
+
+/** The open failed checks, each keyed by its own changed files. */
+function checkRecords(
+  root: string,
+  open: readonly OpenCheckFailure[],
+  changedFilesOf: ChangedFilesOf,
+): OpenRecords {
+  const records: RecordedGateFailure[] = []
+  for (const { main, sha, failedTests } of open) {
+    const known = main !== null && SHA_RE.test(main) && SHA_RE.test(sha)
+    const changedFiles = known ? changedFilesOf(root, main, sha) : null
+    if (changedFiles) records.push({ changedFiles, failedTests })
+  }
+  return { records, unreadable: open.length - records.length }
 }
 
 /** The queue's OPEN GATE_FAILED tickets, each keyed by its own changed files. */
 function openFailures(
   root: string,
-  file: string,
+  entries: readonly unknown[],
+  landedAt: ReadonlyMap<string, number>,
   changedFilesOf: ChangedFilesOf,
-): Pick<LocalGateFailures, 'records' | 'unreadable'> {
-  if (!existsSync(file)) return { records: [], unreadable: 0 }
-  let entries: unknown
-  try {
-    entries = (JSON.parse(readFileSync(file, 'utf8')) as { entries?: unknown })?.entries
-  } catch {
-    return { records: [], unreadable: 1 } // a torn / corrupt queue file: counted, the selection stays budgeted
-  }
-  if (!Array.isArray(entries)) return { records: [], unreadable: 1 }
-  const landedAt = landedStreams(entries)
+): OpenRecords {
   const records: RecordedGateFailure[] = []
   let unreadable = 0
   for (const e of entries) {

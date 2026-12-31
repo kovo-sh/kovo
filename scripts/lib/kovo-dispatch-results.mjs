@@ -25,6 +25,7 @@ import {
   runKernelReviewOverlap,
   startPreEnqueueChild,
 } from './kovo-dispatch-kernel-overlap.mts'
+import { startKernelReview } from './kovo-dispatch-kernel-steps.mts'
 import { reviewMemoPreservedLine } from './kovo-dispatch-pre-r305-static-gate.mts'
 import { jobDoneHeavyRunner, withPreGateOxfmtLock } from './job-done-offload.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
@@ -519,7 +520,7 @@ export async function runJobDone(argv, deps = {}) {
 
   // Pre-merge gates on a clean exit-0 implement branch: oxfmt + review chain (fail closed) + pre-enqueue check.
   // R3-05 kernel lane with auto-merge: oxfmt runs FIRST (reviewed bytes === merged bytes), then the review chain
-  // and the pre-enqueue check run concurrently on that head and BOTH must pass (kovo-dispatch-kernel-overlap).
+  // and every other check run concurrently on that head and ALL must pass (kovo-dispatch-kernel-overlap).
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
     // A critical job's review session and pre-enqueue picks take the P0 placement path (pool-scheduler-priority).
     const laneEnv = withPlacementLane(env, job.placementLane)
@@ -602,8 +603,9 @@ export async function runJobDone(argv, deps = {}) {
       Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
     else if (formatFirst) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
+      const reviewDeps = { ...gateDeps, git, reviewFailureDetail: KERNEL_REVIEW_FAILED }
       const both = await runKernelReviewOverlap(job, {
-        runReview,
+        startReview: () => (deps.startKernelReview ?? startKernelReview)(job, reviewDeps),
         startPreEnqueue: lineSay => startPre(job, { ...preDeps, say: lineSay }),
         preReviewGuard: deps.preReviewGuard,
         preR305StaticGate: deps.preR305StaticGate,
@@ -611,6 +613,7 @@ export async function runJobDone(argv, deps = {}) {
         reviewFailureDetail: KERNEL_REVIEW_FAILED,
         git,
         repoRoot: ctx.repoRoot,
+        env: laneEnv,
         say,
       })
       switch (both.preReview.kind) {

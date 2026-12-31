@@ -114,7 +114,11 @@ export const JOB_PROFILES = Object.freeze({
     headlessOnly: true,
     sandbox: 'untrusted_target',
   }),
-  /** kovo-dispatch post-job pinned-Opus session (R3-05 reviewer / pre-merge self-repair): a coding worker. */
+  /**
+   * kovo-dispatch post-job pinned session (R3-05 reviewer / pre-merge self-repair): a coding worker. Billed I/O-bound
+   * like every `requiresClaude` kind (pool-headroom-cost `billedProfile`: 0.5 cores, 2 GB), never at these numbers; the
+   * tests a session starts are covered by the node's live load. The repair after a rejection is a `coding-worker`.
+   */
   'kernel-review': profile(4, 8, 5, { requiresClaude: true, remoteWorkerRamBudget: true }),
   /** kovo-dispatch post-job `worker-gate.sh --preflight` (scripts/lib/post-job-placement.mts): a gate. */
   'preflight-review': profile(8, 20, 10),

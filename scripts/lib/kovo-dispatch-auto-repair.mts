@@ -383,6 +383,10 @@ export async function runAutoRepair(
             ...verdict,
             summary,
             slowTests: current.merge?.preEnqueueSlowTests,
+            failedTests:
+              current.merge?.preEnqueueReason === 'fast-test'
+                ? current.merge.preEnqueueFailedFiles
+                : undefined,
             phaseTails,
             rebase: rb,
             attempt: k,

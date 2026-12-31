@@ -171,12 +171,15 @@ export async function jobDone(
     }),
     stderr: { write: (l: string) => err.push(l) },
     preGateOxfmt: () => events.push('oxfmt'),
-    runKernelReview: async () => {
-      const n = ++reviews
-      events.push(`review:start:${n}`)
-      const r = await opts.review(n)
-      events.push(`review:end:${n}`)
-      return r
+    startKernelReview: () => {
+      const review = async () => {
+        const n = ++reviews
+        events.push(`review:start:${n}`)
+        const r = await opts.review(n)
+        events.push(`review:end:${n}`)
+        return r
+      }
+      return { done: review(), cancel: async () => {} }
     },
     git: rs.defaultGit,
     spawnSync: () => {

@@ -30,10 +30,9 @@ import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { kernelDeltaLineCount, recordKernelReviewPass } from './kernel-review-memo.mts'
-import { KERNEL_REVIEW_CHILD_TIMEOUT_MS, trainKernelReview } from './merge-train-kernel-review.mts'
+import { trainKernelReview } from './merge-train-kernel-review.mts'
 import { settleKernelCheckUnplaced } from './kernel-check-offload.mts'
 import { settleKernelCheckFault } from './kernel-gate-verdict.mts'
-import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 import { kernelReviewPacket } from './kernel-review-packet-ask.mts'
 import { kernelReviewPacketLogLine } from './kernel-review-packet-text.mts'
 import {
@@ -43,7 +42,6 @@ import {
   kernelLaneFilesTouched,
 } from './kernel-lane.mts'
 import { poolOpPorts } from './pool-op.mts'
-import { wallClock } from './post-job-placement.mts'
 import { buildKernelRevisionPrompt, kernelRepairBlock } from './kovo-dispatch-repair-brief.mts'
 import {
   deltaReviewEligibility,
@@ -52,8 +50,7 @@ import {
 } from './kernel-reviewer-sessions.mts'
 import { staleKernelImports } from './kernel-review-staleness.mts'
 import { agyRecords, opusStandIn } from './kernel-review-spillover-fallback.mts'
-import { cleanTwinFuzzPrecheck } from './kernel-clean-twin-precheck.mts'
-import { preReviewReceiptLines } from './r305-review-receipt.mts'
+import { serialReviewChecks } from './kovo-dispatch-kernel-steps.mts'
 import {
   buildKernelReviewPrompt,
   kernelReviewerLine,
@@ -125,7 +122,8 @@ const SELF = fileURLToPath(import.meta.url)
  * the reviewer's own commits or the one auto-revise author commit the brand-new review then passed (anything else
  * fails closed), so job-done can tell an attested commit from any other head movement while the pre-enqueue check
  * overlapped the review.
- * `deps`: { repoRoot, env, say, spawnSync, exists, readFile, maxKernelReviewRevisions? (0 | 1, default 1) }.
+ * `deps`: { repoRoot, env, say, spawnSync, exists, readFile, maxKernelReviewRevisions? (0 | 1, default 1),
+ * reviewChecks? (default `serialReviewChecks`: the fuzzers run before each session; job-done runs them beside it) }.
  * `job.kernelReviewRevisionsUsed` persists the spent revision across chain re-runs (the overlap's serial re-run).
  * A kernel check the pool never placed in its wait budget is `{ ok: false, detail: 'kernel-check-unplaced' }`; a
  * kernel gate that named no verdict (exit 2 / 3 / host fault) is `{ ok: false, detail: 'kernel-check-fault' }`.
@@ -176,6 +174,12 @@ function reviewChain(job, deps) {
     return { ok: true, skipped: true, kernelFiles }
   }
   const memoCtx = { repoRoot, branch: job.branch, base: KERNEL_REVIEW_BASE, env, spawnSync, kernel }
+  const checks = (deps.reviewChecks ?? serialReviewChecks)(job, {
+    say,
+    spawnSync,
+    env: opts.env,
+    base: KERNEL_REVIEW_BASE,
+  })
   // One reviewer per chain run, chosen lazily (a memo hit selects none); every pass and attestation binds to it.
   const passDeps = {
     repoRoot,
@@ -183,6 +187,7 @@ function reviewChain(job, deps) {
     say,
     spawnSync,
     opts,
+    settleChecks: () => checks.settle(),
     reviewer: null,
     memoPass: { pass: 'full' },
     reviewedSession: null,
@@ -214,24 +219,13 @@ function reviewChain(job, deps) {
     const { stream, branch } = job
     const fixesTrailers = fixesOf()
     if (!fixesTrailers) return { detail: noFixes, rejection: null }
-    // <5s pre-R3-05 clean-twin fuzz: a confirming mutant rejects (auto-revise) before any reviewer is spawned.
-    const fuzzHead = () => branchHeadSha(repoRoot, branch, spawnSync)
-    const fuzzDeps = { say, spawnSync, env: opts.env, head: fuzzHead, clock: wallClock }
+    // The clean-twin and TP fuzzers on this head: a counterexample rejects (auto-revise) without a reviewer's verdict.
     // A spent pool capacity wait throws KernelCheckUnplacedError: runKernelReviewChain settles it.
-    const fuzz = cleanTwinFuzzPrecheck(job, {
-      ...fuzzDeps,
-      scheduler: spawnPoolScheduler,
-      timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
-    })
-    if (fuzz) return fuzz
-    // Deterministic receipt BEFORE the session: the reviewer never idles on full suites (r305-review-receipt.mts).
-    const receiptAt = {
-      worktree: job.localWorktree,
-      base: KERNEL_REVIEW_BASE,
-      env: opts.env,
-      spawnSync,
-    }
-    const receipt = preReviewReceiptLines({ ...receiptAt, head: fuzzHead() ?? branch }).join('\n')
+    const checked = branchHeadSha(repoRoot, branch, spawnSync)
+    const refuted = checks.begin(checked)
+    if (refuted) return refuted
+    // The reviewer never idles on the suites the host runs (r305-review-receipt.mts).
+    const receipt = checks.receipt(checked).join('\n')
     const fresh = passDeps.reviewer === null
     const { model } = reviewerOf()
     if (fresh) {

@@ -45,6 +45,8 @@ npx.cmd @kovo-sh/cli setup
 ```
 :::
 
+If npx asks whether to install the package, type `y` and press Enter.
+
 **Without Node.js,** run the installer as your normal user:
 
 :::tabs
@@ -66,7 +68,7 @@ Then open a new terminal in the folder of your app and run `kovo setup`. If it s
 Setup needs a file that says how to start your app. A coding agent writes it for you. To write it yourself:
 
 1. Read `kovo guide lab-file` and write the file.
-2. Run `kovo lab boot`, and again until it says that the lab is healthy.
+2. Run `kovo lab boot` and wait until it says that the lab is healthy.
 3. Run `kovo setup` once more.
 
 ## System requirements {#requirements}
@@ -88,6 +90,7 @@ If your computer reaches the internet only through a proxy, setup can stop. Some
 
 - **OpenRouter:** the link cannot get back to the other computer. Create a key at [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) and type it into `kovo setup --key-prompt` in your own terminal.
 - **Dashboard:** ask your agent for the command that connects it to your browser.
+- **Windows on the other computer:** keep the ssh session open. Kovo stops a few minutes after it ends.
 
 ### Inside WSL {#wsl}
 
