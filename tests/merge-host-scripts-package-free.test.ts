@@ -65,7 +65,8 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/bug-hunt-gate.mjs',
   'scripts/c103-recall-fuzzer-daemon.mts',
   'scripts/recall-factory-watchdog.mts',
-  'scripts/lab-neon-pin-drift.mts',
+  'scripts/regular-look.mts',
+  'scripts/lab-neon-pin-drift.mts', // regular-look.mts runs it here
   'scripts/recall-cliff-autopsy-to-backlog.mts',
   'scripts/post-merge-kernel-fp-fuzz.mts',
   'scripts/post-land-orchestrator.mts',
