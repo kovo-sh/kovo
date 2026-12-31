@@ -15,7 +15,7 @@
  *     - Multi-vhost domains on distinct apexes resolving to one IP (`alpha.site-one.test` + `beta.site-two.test`).
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 
 import { startPoliteTargetServer } from '../local-lab/polite-target/server.ts'
 import {
@@ -23,7 +23,7 @@ import {
   EXTERNAL_ORIGIN_MAX_IN_FLIGHT,
 } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerLoadEvent, Grant } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import type { Store } from '../src/server/store.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import {
   classifyTargetClass,
@@ -39,21 +39,11 @@ import {
 } from '../src/server/run-safety-budgets.ts'
 import type { TargetClass } from '../src/server/target-load-policy.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 function makeLocalAdmissionEngine(): RequestAdmissionEngine {
   // Scoped engine allows loopback dialing cleanly WITHOUT mutating process.env.KOVO_ALLOW_LOCAL_LAB.
   return new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } })
-}
-
-function makeRecordingEventStore() {
-  const events: Array<{ runId: string | null; kind: string; message: string; detail?: Record<string, unknown> }> = []
-  const store: SecondOrderStore = {
-    insertSecondOrderCanary: () => { throw new Error('unused') },
-    event: (runId, kind, message, detail) => {
-      events.push({ runId, kind, message, detail })
-    },
-  }
-  return { store, events }
 }
 
 function makeLoopbackGrant(
@@ -152,7 +142,10 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   const fixture = await startPoliteTargetServer()
   t.after(() => fixture.close())
 
-  const { store, events: storeEvents } = makeRecordingEventStore()
+  const { store, events: storeEvents } = realRunStore(after, {
+    runs: ['run-polite-429', 'run-polite-52x'],
+    expectNoCanary: true,
+  })
   const callbackEvents: BrokerLoadEvent[] = []
   const broker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
@@ -192,7 +185,7 @@ test('R2-16.2: polite-target honors 429 Retry-After, halves/recovers adaptiveRps
   assert.equal(throttleCb.routeTemplate, '/throttle/once')
   assert.equal(throttleCb.adaptiveRps, undefined)
   assert.ok(
-    storeEvents.some(e => e.kind === 'broker.target_throttled' && e.runId === 'run-polite-429' && e.detail?.retryAfterSec === 1),
+    storeEvents('broker.target_throttled').some(e => e.runId === 'run-polite-429' && e.detail?.retryAfterSec === 1),
     'store.event must persist structured broker.target_throttled telemetry',
   )
 
@@ -247,7 +240,10 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   const fixture = await startPoliteTargetServer()
   t.after(() => fixture.close())
 
-  const { store, events: storeEvents } = makeRecordingEventStore()
+  const { store, events: storeEvents } = realRunStore(after, {
+    runs: ['run-polite-429', 'run-polite-52x'],
+    expectNoCanary: true,
+  })
   const callbackEvents: BrokerLoadEvent[] = []
   const broker = new SealedRunBroker({
     admissionEngine: makeLocalAdmissionEngine(),
@@ -312,7 +308,7 @@ test('R2-16.3: polite-target 503 and Cloudflare 52x bursts open origin breaker u
   assert.equal(openEvt.statusClass, 'origin_down')
   assert.equal(openEvt.targetClass, 'external')
   assert.ok(
-    storeEvents.some(e => e.kind === 'broker.origin_breaker_open' && e.detail?.statusClass === 'origin_down'),
+    storeEvents('broker.origin_breaker_open').some(e => e.detail?.statusClass === 'origin_down'),
     'store.event must persist broker.origin_breaker_open telemetry',
   )
 

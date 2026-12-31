@@ -25,7 +25,7 @@ import {
 import { extname, isAbsolute, join } from 'node:path'
 import { HOST_MARKER_RE } from '../../domain/seed-recipe.ts'
 import { SHARED_FILE_MODE } from '../core/scratch/shared-plane-files.ts'
-import type { Store } from '../store.ts'
+import type { StorePart } from '../store.ts'
 
 export const EXTERNAL_REPORT_INTAKE_EVENT = 'run.external_report_intake'
 const DOC_STEM = 'external-report'
@@ -132,7 +132,7 @@ export function inspectExternalReport(
 
 /** Durably stamp the run's report provenance (`scoredBenchmarkEligible: false`) as a run event. */
 export function stampExternalReportIntake(
-  storage: Pick<Store, 'event'>,
+  storage: StorePart<'event'>,
   runId: string,
   intake: ExternalReportIntake,
 ): void {
@@ -148,7 +148,7 @@ export function stampExternalReportIntake(
 
 /** The run's stamped intake, or `null` when the run had no `--report`; a malformed stamp throws (fail closed). */
 export function readExternalReportIntake(
-  storage: Pick<Store, 'client'>,
+  storage: StorePart<'client'>,
   runId: string,
 ): ExternalReportIntake | null {
   const row = storage.client

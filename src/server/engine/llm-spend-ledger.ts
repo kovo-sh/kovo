@@ -28,7 +28,7 @@ import type {
 import { OUTPUT_CEILING_LOWERED_EVENT, PRICE_LOOKUP_FAILED_EVENT } from '../core/ports/llm-spend.ts'
 import { LlmCallOverBudgetError } from '../runtime/llm/provider.ts'
 import { assertNever } from '../../shared/run-status.ts'
-import type { Store } from '../store.ts'
+import type { Store, StorePart } from '../store.ts'
 import { JudgingMoney, type JudgingAnswer, type JudgingPrices } from './judging-money.ts'
 
 /** Live-trace counter: an LLM spend write the run store refused (its hold stays set aside until a write lands). */
@@ -166,14 +166,14 @@ const overBudget = (
   )
 
 /** Every change of what is left wakes the waiting calls, and answers the cases that ask to be judged. */
-function moneyChanged(storage: Pick<Store, 'run'>, runId: string, holds: RunHolds): void {
+function moneyChanged(storage: StorePart<'run'>, runId: string, holds: RunHolds): void {
   const { judging } = holds
   if (judging.isAsked) judging.answerAsking(freeForJudging(storage, runId, holds), holds.underWay)
   for (const waiter of [...holds.waiting]) waiter()
 }
 
 /** What judging may count on: its own calls under way are part of it, those of the main part are not. */
-function freeForJudging(storage: Pick<Store, 'run'>, runId: string, holds: RunHolds): number {
+function freeForJudging(storage: StorePart<'run'>, runId: string, holds: RunHolds): number {
   return unclaimedUsd(storage.run(runId)) + holds.judging.underWayUsd
 }
 
@@ -219,7 +219,7 @@ export interface JudgingAccount {
   readonly stop: () => void
 }
 
-export function judgingAccount(storage: Pick<Store, 'run'>, runId: string): JudgingAccount {
+export function judgingAccount(storage: StorePart<'run'>, runId: string): JudgingAccount {
   const holds = runHolds.of(runId)
   const { judging } = holds
   const changed = (): void => moneyChanged(storage, runId, holds)
@@ -263,7 +263,7 @@ export function judgingAccount(storage: Pick<Store, 'run'>, runId: string): Judg
 
 /** The run's meter for one kind of caller; every meter of a run shares the run row and the calls under way. */
 export function runSpendMeter(
-  storage: Pick<Store, 'recordLlmSpend' | 'reserveLlmSpend' | 'run' | 'event'>,
+  storage: StorePart<'recordLlmSpend' | 'reserveLlmSpend' | 'run' | 'event'>,
   runId: string,
   { part, turnsPerCall, onPersistFailure }: RunSpendMeterOptions,
 ): LlmSpendMeter {

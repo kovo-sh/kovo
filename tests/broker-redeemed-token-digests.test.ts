@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
@@ -25,6 +25,7 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 
@@ -40,19 +41,14 @@ const inRound = (roundId: string | null) => ({
   egress: { plane: 'script_http', roundId } as const,
 })
 
-type Ev = { kind: string }
-
 function harness() {
-  const events: Ev[] = []
   const seen: Array<Record<string, string>> = []
   let extra: Record<string, string> = {}
   const respond = (headers: Record<string, string>): void => void (extra = headers)
-  const storage: NonNullable<Grant['storage']> = {
-    insertSecondOrderCanary: () => {
-      throw new Error('unused')
-    },
-    event: (_r: string | null, kind: string) => void events.push({ kind }),
-  }
+  const { store: storage, events } = realRunStore(after, {
+    runs: [RUN, 'run-other'],
+    expectNoCanary: true,
+  })
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
@@ -118,7 +114,7 @@ describe('redeemed-token digests: (run, round, fork, origin) allowlist on the an
     assert.equal(res.status, 200)
     const wire = seen.at(-1) ?? {}
     assert.equal(wire.authorization ?? wire.Authorization, `Bearer ${CAPTURED}`)
-    assert.equal(events.filter(e => e.kind === REDEEMED_TOKEN_ADMITTED_EVENT).length, 1)
+    assert.equal(events(REDEEMED_TOKEN_ADMITTED_EVENT).length, 1)
     // An in-run captured value, never a caller self-minted forgery.
     assert.equal(res.wireCredentialProvenance?.source, 'ephemeral_observed')
   })
@@ -225,7 +221,7 @@ describe('redeemed-token digests: (run, round, fork, origin) allowlist on the an
       digests,
     )
     assert.deepEqual(reg, { kind: 'registered', registered: max, refused: 1, clipped: 1 })
-    assert.equal(events.filter(e => e.kind === 'broker.redeemed_tokens.truncated').length, 1)
+    assert.equal(events('broker.redeemed_tokens.truncated').length, 1)
   })
 
   test('a malformed scope registers nothing', () => {
