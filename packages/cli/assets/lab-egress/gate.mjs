@@ -34,7 +34,9 @@
 // While images build, the gate also records every few seconds whether data still arrives
 // ({"kovoEgress":"traffic",...}), so a download that stopped can be told from a step that computes.
 // Ports the lab publishes are relayed by the gate too: a service only on internal
-// networks gets no port mapping, so the gate publishes the port and pipes each connection to the service.
+// networks gets no port mapping, so the gate publishes the port and pipes each connection to the service. A relay on the gate's
+// address on a lab network opens a port of a faked host to the lab's containers alone: a protocol whose first bytes name no host
+// (Postgres) cannot be led by its name, so all of that port goes to the one service.
 //
 // Zero dependencies; Kovo runs it as `node --input-type=module -e <this file>` from a pinned Node image with the config
 // in the KOVO_EGRESS_GATE environment variable (JSON). The file never contains a dollar sign: compose would read one
@@ -46,7 +48,8 @@ import net from 'node:net'
 import { pipeline } from 'node:stream'
 
 /**
- * @typedef {{ listen: number, host: string, port: number }} GateRelay pipe TCP on `listen` to `host:port`
+ * @typedef {{ listen: number, address: string | null, host: string, port: number }} GateRelay pipe TCP on `listen` to
+ *   `host:port`; `address`: the one address of the gate it listens on, null for every one
  * @typedef {{ address: string, port: number }} GateDns a name server on `address` (UDP and TCP), answering allowed
  *   names with that same address
  * @typedef {{ port: number, upstreamPort: number }} GateForward listen on `port`, forward to the named host's
@@ -322,7 +325,7 @@ function connectTarget(target) {
 
 /**
  * Start the proxy on `config.port`, the name servers, the TLS and HTTP forwarders and every relay, all on the gate
- * container's interfaces (each name server only on its own address).
+ * container's interfaces (each name server, and each relay that names one, only on its own address).
  * @param {GateConfig} config @param {(line: string) => void} log
  * @param {(host: string, closed: string[]) => Promise<string | null>} [resolvePublic] {@link publicAddress}; tests name
  *   loopback upstreams
@@ -641,6 +644,9 @@ export async function startGate(config, log, resolvePublic = publicAddress, cloc
       const upstream = net.connect(relay.port, relay.host)
       client.on('error', () => upstream.destroy())
       upstream.on('error', () => client.destroy())
+      // Once one side is gone, pipe() stops reading the other: keep reading so its end closes the socket.
+      client.on('close', () => upstream.resume())
+      upstream.on('close', () => client.resume())
       client.pipe(upstream).pipe(client)
     }),
   )
@@ -661,7 +667,7 @@ export async function startGate(config, log, resolvePublic = publicAddress, cloc
     await bind(udp[i], server.port, server.address)
     await listen(tcpDns[i], server.port, server.address)
   }
-  for (const [i, server] of relays.entries()) await listen(server, config.relays[i].listen, undefined)
+  for (const [i, server] of relays.entries()) await listen(server, config.relays[i].listen, config.relays[i].address ?? undefined)
   log(JSON.stringify({ kovoEgress: 'listening', phase: config.phase }))
   const stopReports = config.phase === 'build' ? clock.every(TRAFFIC_REPORT_MS, reportTraffic) : () => {}
   const closeOne = server => new Promise(resolve => server.close(() => resolve(undefined)))

@@ -308,6 +308,11 @@ test('the service starts after the database, everything else after it, and not w
   assert.deepEqual(settings.appOrigins, ['http://app-a:3000'])
   assert.deepEqual(settings.smtp, { host: 'kovo-ext', port: 2525 })
   assert.equal(settings.accounts.length, 3)
+  assert.equal(settings.postgresPort, 5432)
+  const gate = JSON.parse(services['kovo-egress'].environment.KOVO_EGRESS_GATE)
+  // On the gate's address in the lab, not on the network where this computer has one, and to nothing else.
+  const relay = { listen: 5432, address: '10.9.8.254', host: 'kovo-neon', port: 5432 }
+  assert.deepEqual(gate.relays, [relay])
 })
 
 test('a restart knows a block that the user changed, and not a setting that Kovo added', t => {
@@ -357,6 +362,7 @@ test('a lab that an older Kovo booted is called changed only when that is sure',
 test('a lab without the block gets nothing of it', t => {
   const { services, volumes } = started(t, servicesOf(t, {}))
   assert.ok(!JSON.stringify([Object.keys(services), volumes]).includes('neon'))
+  assert.deepEqual(JSON.parse(services['kovo-egress'].environment.KOVO_EGRESS_GATE).relays, [])
   assert.deepEqual(serviceDownloads([]), [])
   const repo = repoWith(t, {})
   makeServiceKeys(repo, [])

@@ -2,6 +2,7 @@
 //   Neon Auth   for an app with `@neon/auth`: Better Auth, which is what Neon runs, with Neon's settings (`auth.mjs`). Only with an
 //               `origin` in the settings, and only then does it need its key in `KOVO_NEON_AUTH_SECRET`
 //   the driver  for an app with `@neondatabase/serverless`: queries over HTTPS (`sql-over-http.mjs`) and a WebSocket (`socket.mjs`)
+//   port 5432   for every other client of Postgres (`postgres-port.mjs`)
 // Start: `node server.mjs <settings.json>` (`settings.mjs`). It listens once the database takes its login and the tables and the
 // accounts of the settings are there, so an answer of `/health` says that the lab can use it. The log has one line for each answer of
 // Neon Auth, by the number that is also in its `x-neon-ret-request-id`, and for each other call that did not work: method, path and
@@ -15,6 +16,7 @@ import pg from 'pg'
 import { makeAccounts } from './accounts.mjs'
 import { BASE_PATH, createLabAuth } from './auth.mjs'
 import { createMail } from './mail.mjs'
+import { postgresPort } from './postgres-port.mjs'
 import { DATABASE_HOST, readSettings, SQL_HOST } from './settings.mjs'
 import { databaseSockets } from './socket.mjs'
 import { answerSql, connectionShortage } from './sql-over-http.mjs'
@@ -79,7 +81,9 @@ async function start() {
 
   let count = 0
   const { host, port, certFile, keyFile } = settings.listen
-  const server = https.createServer({ cert: readFileSync(certFile), key: readFileSync(keyFile) }, (req, res) => {
+  const certificate = { cert: readFileSync(certFile), key: readFileSync(keyFile) }
+  const ordinary = postgresPort(database, certificate, log)
+  const server = https.createServer(certificate, (req, res) => {
     const id = `kovo-lab-${++count}`
     const path = pathOf(String(req.url))
     const isQuery = hostOf(req) === SQL_HOST && req.method === 'POST' && path === '/sql'
@@ -106,14 +110,16 @@ async function start() {
     log(`request=kovo-lab-${++count} method=${req.method} path=${JSON.stringify(path)} status=404`)
     connection.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n')
   })
-  server.once('error', stop)
+  for (const each of [ordinary.server, server]) each.once('error', stop)
   const address = settings.origin === null ? `https://${SQL_HOST}/sql` : `${settings.origin}${BASE_PATH}`
-  server.listen(port, host, () => log(`ready at ${address}`))
+  // Docker asks the second one whether the service is ready, so that listens last.
+  ordinary.server.listen(settings.postgresPort, host, () => server.listen(port, host, () => log(`ready at ${address}`)))
   for (const signal of ['SIGINT', 'SIGTERM'])
     process.once(signal, () => {
       server.close(() => void pool.end())
       server.closeAllConnections()
       sockets.stop()
+      ordinary.stop()
     })
 }
 

@@ -42,9 +42,9 @@ import { WORKOS } from './lab-workos.mjs'
  *   waitedFor: Record<string, { condition: string }>,
  *   containers: (labels: Record<string, string>, lab: LabNames) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
  *   another service with a host of its own: its files, what the app waits for, and what compose gets for it
- * @typedef {{ name: string, what: string, turnOn: string, failing: string, endsWith: string | null,
+ * @typedef {{ name: string, ports: number[], what: string, turnOn: string, failing: string, endsWith: string | null,
  *   mistake: ((logTail: string[], words: { again: string, retry: string }) => string | null) | null }} OwnContainer
- *   `what`: "a name Kovo gives ..."; `turnOn`: "turn on ...", in place of a service of the lab file's own; `failing`: "... did not
+ *   `ports`: those beside HTTPS that the lab's gate leads on to it; `what`: "a name Kovo gives ..."; `turnOn`: "turn on ...", in place of a service of the lab file's own; `failing`: "... did not
  *   start"; `endsWith`: the container it waits for and ends with, which is blamed first; `mistake`: what to say when its log shows that
  *   a file of the app is why it did not start, null when it does not
  * @typedef {import('./lab-engine.mjs').AddressForm} AddressForm
@@ -70,6 +70,7 @@ import { WORKOS } from './lab-workos.mjs'
  *   alsoReads: (on: On) => { what: string, text: string }[],
  *   makeKeys: (on: On, repo: string) => void,
  *   service: string,
+ *   ports: number[],
  *   volume: string | null,
  *   download: (on: On) => ServiceDownload | null,
  *   container: (on: On, model: any) => ServiceContainer,
@@ -95,6 +96,7 @@ import { WORKOS } from './lab-workos.mjs'
  *   an older Kovo made its fingerprint of ({@link olderFingerprint}), the same object when that was the block as written;
  *   `alsoReads`: files of the repo that count as a part of the block;
  *   `makeKeys`: puts what the app and the service share into `.kovo/.env` of the repo, once, before Compose reads that file;
+ *   `ports`: {@link OwnContainer};
  *   `volume`: with its data, null when it keeps none itself;
  *   `download`: what it runs on beside Kovo's Node image and gets once for all labs, null for nothing;
  *   `program`: what the service runs and imports, from `assets/`;
@@ -121,9 +123,9 @@ export const SIGN_IN_SERVICES = [FIREBASE, NEON, WORKOS]
  * Every container the services may run in a lab. A function, like {@link signInVolumes}: `lab-egress.mjs` and this module import each other.
  * @returns {OwnContainer[]}
  */
-export const signInContainers = () => SIGN_IN_SERVICES.flatMap(({ name, label, product, service, mistake, more }) => [
+export const signInContainers = () => SIGN_IN_SERVICES.flatMap(({ name, label, product, service, ports, mistake, more }) => [
   {
-    name: service, what: `the ${label} service it runs`, turnOn: `\`${name}\` in .kovo/lab.json if the app signs in with ${product}`,
+    name: service, ports, what: `the ${label} service it runs`, turnOn: `\`${name}\` in .kovo/lab.json if the app signs in with ${product}`,
     failing: `Kovo's ${label} service`, endsWith: null, mistake,
   },
   ...more.containers,

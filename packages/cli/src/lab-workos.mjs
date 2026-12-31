@@ -529,6 +529,7 @@ export const WORKOS = Object.freeze({
   ],
   makeKeys,
   service: SERVICE,
+  ports: [],
   volume: 'kovo-workos-data',
   download: () => null,
   container: () => ({ before: [], service: {}, volumes: {} }),
