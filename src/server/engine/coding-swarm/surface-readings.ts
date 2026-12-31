@@ -2,9 +2,10 @@
  * The two full reads of the run's surface: the footer's counts and the `route-coverage.json` rows. Pure functions over
  * what `RunSurfaceAdapter` read off its own state at that moment; nothing is kept here.
  */
-import type {
-  RunSurfaceSnapshot,
-  SurfaceOperationRecord,
+import {
+  isServedAnswer,
+  type RunSurfaceSnapshot,
+  type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
@@ -86,7 +87,7 @@ export function surfaceTallyOf({
     discovered: count(o => o.sources.length > 0),
     wireSent: count(wasSent),
     unsent: count(o => !wasSent(o)),
-    live: count(o => o.answers.some(a => a.status >= 200 && a.status < 400)),
+    live: count(o => o.answers.some(a => isServedAnswer(a) || (a.status >= 300 && a.status < 400))),
     verbsSent: Object.fromEntries(verbsSent),
     getOnlyPaths: siblings.getOnlyPaths.length,
     unsentAllowedPaths: siblings.unsentAllowed.length,

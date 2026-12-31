@@ -14,6 +14,7 @@ import {
   runDir,
   runSignInListener,
   stageModel,
+  stopSignInListener,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
@@ -22,6 +23,7 @@ import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { recordScan } from '../packages/cli/src/scan-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
+import { personText } from '../packages/cli/src/setup-person.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness, parkedWindows } from './helpers/cli-setup-harness.ts'
@@ -32,7 +34,9 @@ const SSH = { SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }
 const SETUP = 'kovo setup --json'
 const REDO = 'kovo setup --json --model-key'
 const GOES_ON =
-  'Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.'
+  'If your coding agent still waits, it notices this by itself. If nothing happens there within a minute, write there: continue the Kovo setup.'
+const WAIT_AGAIN =
+  ' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.'
 // `--full` where a call shows the real link: it is long, and the harness counts a long text that an envelope has twice.
 const TELL_IT = "Go back to your coding agent and tell it you're done."
 const signInFile = home => join(runDir(home), 'openrouter-signin.json')
@@ -130,6 +134,7 @@ test('the answer with the link has it before the wait; two waits end with the ap
     message,
   )
   assert.ok(message.indexOf('Agent: first write') < message.indexOf('kovo wait --json'))
+  assert.ok(message.endsWith(`something for you to do.${WAIT_AGAIN}`), message)
   const status = await h.cli(['status', '--json', '--full'])
   assert.equal(status.data.next.command, 'kovo wait --json')
 
@@ -193,7 +198,7 @@ test('a key that OpenRouter refuses, a cancelled sign-in and a link that ends en
   let page = ''
   const out = await wait(refused, async () => void (page = await browser.approve()))
   assert.match(page, /Sign-in failed/)
-  assert.doesNotMatch(page, /goes on by itself/)
+  assert.doesNotMatch(page, /notices this by itself/)
   assert.equal(out.data.modelKey.kind, 'refused')
   assert.match(
     out.data.message,
@@ -255,6 +260,46 @@ test('a remote session waits for the typed key, past one that was refused, and t
   without.setup.browserSignIn = browserSignIn
   await without.cli(['setup', '--json', '--full'], { env: SSH })
   assert.ok((await type(without, {}, SSH)).stdout.includes(`OpenRouter key saved. ${TELL_IT}`))
+})
+
+test('the user has the line for a typed key, and the key step does not say so: the wait is there until the key is', async t => {
+  const line = /setup --key-prompt/
+  // The step has passed, once skipped and once with a key whose account has no credit.
+  for (const credit of [null, { kind: 'low', cause: 'balance', amountUsd: 0 }]) {
+    const h = harness(t)
+    h.setup.browserSignIn = browserSignIn
+    if (credit === null) await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+    else {
+      Object.assign(h.model, { credit })
+      await type(h, {}, SSH)
+    }
+    assert.match((await wait(h, undefined, { env: SSH })).data.message, /^There is nothing to wait/)
+    const asked = await h.cli(['setup', '--json', '--full', '--model-key'], { env: SSH })
+    assert.match(asked.data.message, line)
+    const out = await wait(h, async look => void (look === 3 && (await type(h, {}, SSH))), {
+      env: SSH,
+    })
+    assert.equal(out.looks, 3)
+    assert.match(out.data.message, /^Your OpenRouter key is saved\. /)
+    // Once.
+    assert.match((await wait(h, undefined, { env: SSH })).data.message, /^There is nothing to wait/)
+  }
+
+  // An agent ran the line itself, before setup came to the key.
+  const early = harness(t)
+  const { data } = await early.cli(['setup', '--json', '--full', '--key-prompt'], {
+    setup: { promptKey: async () => ({ kind: 'no_tty' }) },
+  })
+  assert.match(data.message, line)
+  assert.equal((await wait(early, () => type(early))).looks, 1)
+
+  // The user would rather add a key later.
+  const later = harness(t)
+  later.setup.browserSignIn = browserSignIn
+  later.setup.stopSignInListener = stopSignInListener
+  await later.cli(['setup', '--json'], { env: SSH })
+  const skip = () => later.cli(['setup', '--json', '--skip-model-key'], { env: SSH })
+  assert.equal((await wait(later, skip, { env: SSH })).data.modelKey.kind, 'skipped')
 })
 
 test('before Kovo runs: the wait for a front-loaded key ends once no other setup is at work', async t => {
@@ -728,7 +773,12 @@ test('two at once: it ends at the first that needs the agent, and says what goes
   const at = online(world)
   const scan = await wait(h, look => look === 2 && (world.runs[RUN] = runOf('complete')), at)
   assert.match(scan.data.message, new RegExp(`^Run ${RUN} passed.* Not over yet: Starting Kovo:`))
-  assert.ok(scan.data.message.includes(`and the scan ${OTHER_RUN}. \`${WAIT}\` waits for that.`))
+  assert.ok(
+    scan.data.message.includes(
+      `and the scan ${OTHER_RUN}. \`${WAIT}\` waits for that.${WAIT_AGAIN}`,
+    ),
+  )
+  assert.doesNotMatch(personText(scan.data.message), /your tool|your turn/)
   assert.deepEqual(scan.data.stillGoingOn, [
     { kind: 'setup', onUser: false, step: 'start' },
     { kind: 'scan', onUser: false, runId: OTHER_RUN },

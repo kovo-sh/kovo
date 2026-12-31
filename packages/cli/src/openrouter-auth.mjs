@@ -44,7 +44,7 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
 
 /**
  * @typedef {{ title: string, command: string }} Remediation
- * @typedef {'oauth' | 'stdin' | 'env'} KeySource
+ * @typedef {'oauth' | 'stdin' | import('./found-model-key.mjs').FoundSource} KeySource
  * @typedef {{ kind: 'ready', source: KeySource, profileId: string, profileName: string, model: string,
  *   credit: CreditStatus }} ConnectReady
  * @typedef {'key_input' | 'callback' | 'link_ended' | 'code_exchange' | 'key_check' | 'key_save'} SignInStage where a key
@@ -53,14 +53,10 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
  * @typedef {{ kind: 'blocked', stage: SignInStage, reason: string, remediation: Remediation[] }} ConnectBlocked
  * @typedef {ConnectBlocked & { answered: boolean }} SaveBlocked `answered`: the server itself did not take the key, so trying the
  *   same one again is no use; else the server was not reached
- * @typedef {{ kind: 'remote', reason: string, action: string, command: string }} ConnectRemote an SSH session whose
- *   OPENROUTER_API_KEY was rejected: the next step is a new key typed into `command` by the user in their own terminal
- *   (never a localhost browser sign-in)
- * @typedef {ConnectReady | ConnectNeedsHuman | ConnectBlocked | ConnectRemote} ConnectResult
  * @typedef {{ kind: 'connected', agentWaits: boolean } | { kind: 'failed', reason: string }} PageOutcome `agentWaits`: a `kovo wait`
  *   of the coding agent is there, which sees the key by itself
  * @typedef {(outcome: PageOutcome) => void} AnswerPage answers the browser tab still waiting on the OAuth callback
- *   (idempotent; a no-op for a piped or env key)
+ *   (idempotent; a no-op for a piped or found key)
  * @typedef {{ kind: 'key', key: string, source: KeySource, answer: AnswerPage } | ConnectNeedsHuman | ConnectBlocked} KeyResult
  * @typedef {'balance' | 'key_limit' | 'free_tier'} LowCreditCause `balance`: the account balance; `key_limit`: the
  *   per-key spending cap chosen on OpenRouter's authorize page; `free_tier`: the account never bought credits
@@ -105,12 +101,6 @@ export const remoteKeySteps = ctx =>
     ? 'set an OPENROUTER_API_KEY user environment variable'
     : 'add export OPENROUTER_API_KEY=<key> to your shell profile')
   + ', restart the agent from a new shell, and run setup again.'
-
-/** @returns {ConnectRemote} */
-function rejectedRemoteEnvKey(ctx) {
-  const text = `OpenRouter rejected the key in OPENROUTER_API_KEY. ${remoteKeySteps(ctx)}`
-  return { kind: 'remote', reason: text, action: text, command: keyPromptCommand(ctx) }
-}
 
 /** @param {SignInStage} stage @returns {ConnectNeedsHuman} */
 function needsHuman(stage, reason, action, url = null) {
@@ -384,10 +374,10 @@ export async function promptOpenRouterKey({ input, output }) {
 }
 
 /**
- * Pick the key source: `--key-stdin` > `OPENROUTER_API_KEY` > browser sign-in.
+ * The key of this call: `--key-stdin`, one that was there already (`found-model-key.mjs`), or the browser sign-in.
  * @returns {Promise<KeyResult>}
  */
-export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, publishUrl, timeoutMs, authOrigin, apiOrigin }) {
+export async function obtainOpenRouterKey(ctx, { found, keyStdin, readStdin, publishUrl, timeoutMs, authOrigin, apiOrigin }) {
   if (keyStdin) {
     const key = String(await readStdin()).trim()
     if (!KEY_RE.test(key)) {
@@ -395,13 +385,9 @@ export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, publishUrl
     }
     return { kind: 'key', key, source: 'stdin', answer: NO_PAGE }
   }
-  const envKey = String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
-  if (envKey) {
-    if (!KEY_RE.test(envKey)) {
-      return needsHuman('key_input', 'OPENROUTER_API_KEY is set but malformed (expected 8-512 printable characters).',
-        `Unset OPENROUTER_API_KEY, then ${RETRY_KEY[0].toLowerCase()}${RETRY_KEY.slice(1)}`)
-    }
-    return { kind: 'key', key: envKey, source: 'env', answer: NO_PAGE }
+  if (found !== undefined) {
+    if (!KEY_RE.test(found.key)) return needsHuman('key_input', 'That is not an OpenRouter key.', RETRY_KEY)
+    return { kind: 'key', key: found.key, source: found.source, answer: NO_PAGE }
   }
   // Only the background listener has a place for the link; every other caller brings a key.
   if (publishUrl === undefined) throw new CliError('No OpenRouter key was given.')
@@ -417,16 +403,17 @@ export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, publishUrl
  * Acquire and validate a key before the local server is available.
  * @param {object} ctx
  * @param {{ publishUrl?: (url: string) => void, keyStdin?: boolean, readStdin?: () => Promise<string>,
- *   timeoutMs?: number, openRouterOrigin?: string }} options `publishUrl` takes the browser sign-in's link; without it and
- *   without a key this throws
+ *   found?: { key: string, source: KeySource }, timeoutMs?: number, openRouterOrigin?: string }} options `publishUrl` takes the
+ *   browser sign-in's link; without it and without a key this throws
  * @returns {Promise<{kind:'prepared', key:string, source:KeySource, credit:CreditStatus, answer:AnswerPage}
- *   | ConnectNeedsHuman | ConnectBlocked | ConnectRemote>} `answer` reports the save (or staging) result to the
+ *   | ConnectNeedsHuman | ConnectBlocked>} `answer` reports the save (or staging) result to the
  *   waiting browser tab
  *   (already answered for every failure returned here)
  */
 export async function prepareOpenRouter(ctx, options) {
   const origin = options.openRouterOrigin ?? OPENROUTER_ORIGIN
   const got = await obtainOpenRouterKey(ctx, {
+    found: options.found,
     keyStdin: options.keyStdin === true,
     readStdin: options.readStdin ?? readProcessStdin,
     publishUrl: options.publishUrl,
@@ -453,12 +440,7 @@ async function checkKey(ctx, { key, source, answer }, origin) {
   if (credit.kind === 'invalid_key') {
     return source === 'oauth'
       ? needsHuman('key_check', 'OpenRouter did not accept the new key.', RETRY_OAUTH)
-      : source === 'env' && isRemoteSession(ctx.env)
-        ? rejectedRemoteEnvKey(ctx)
-        : source === 'env'
-        ? needsHuman('key_check', 'OpenRouter rejected the key from OPENROUTER_API_KEY.',
-          `Unset OPENROUTER_API_KEY, then ${RETRY_KEY[0].toLowerCase()}${RETRY_KEY.slice(1)}`)
-        : needsHuman('key_check', REJECTED_KEY, RETRY_KEY)
+      : needsHuman('key_check', REJECTED_KEY, RETRY_KEY)
   }
   // A valid key is kept even when it cannot pay yet: setup records the warning and re-checks it later.
   return { kind: 'prepared', key, source, credit, answer }
@@ -494,14 +476,4 @@ export async function saveOpenRouter(ctx, conn, { key, source, credit }) {
     model: OPENROUTER_DEFAULT_PROFILE.model,
     credit,
   }
-}
-
-/** Run the complete model-key step when the Kovo server is already running. */
-export async function connectOpenRouter(ctx, conn, options) {
-  const result = await prepareOpenRouter(ctx, options)
-  if (result.kind !== 'prepared') return result
-  const saved = await saveOpenRouter(ctx, conn, result)
-  // No browser tab is open: only the background listener has one.
-  result.answer(saved.kind === 'ready' ? { kind: 'connected', agentWaits: false } : { kind: 'failed', reason: saved.reason })
-  return saved
 }

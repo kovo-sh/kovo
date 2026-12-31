@@ -3,6 +3,7 @@
  * the check that a provider the spec allows served the reply.
  */
 import type { ProviderRouting } from '../../src/domain/provider.ts'
+import { routeOf } from '../../src/server/runtime/llm/provider-routing.ts'
 import type { CheckFailure, ReplyChannels } from './flash-dx-eval-graders.mts'
 import { isRecord, type ReasoningEffort } from './flash-dx-eval-spec.mts'
 
@@ -13,7 +14,7 @@ export interface CompletionRequest {
   readonly maxOutputTokens: number
   /** Sent as `reasoning` (`null`: the field is not sent). */
   readonly reasoning: { readonly max_tokens: number } | { readonly effort: ReasoningEffort } | null
-  /** Sent as OpenRouter's `provider` (`null`: the field is not sent). */
+  /** Sent as `provider`; to OpenRouter with the refusal of hosts that store prompts (`null`: only that). */
   readonly provider: ProviderRouting | null
 }
 
@@ -149,6 +150,14 @@ export function chatCompletionsTransport(
   const redact = (s: string): string => s.split(apiKey).join('[redacted]')
   return async req => {
     try {
+      const profile = {
+        endpoint: baseUrl,
+        model: req.model,
+        key: apiKey,
+        providerRouting: req.provider,
+      }
+      const route = routeOf(profile, { kind: 'not_asked' }, null)
+      const provider = route.kind === 'openrouter' ? route.provider : req.provider
       const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
         method: 'POST',
         headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
@@ -157,7 +166,7 @@ export function chatCompletionsTransport(
           max_tokens: req.maxOutputTokens,
           temperature: 0,
           ...(req.reasoning === null ? {} : { reasoning: req.reasoning }),
-          ...(req.provider === null ? {} : { provider: req.provider }),
+          ...(provider === null ? {} : { provider }),
           usage: { include: true },
           messages: [
             ...(req.system ? [{ role: 'system', content: req.system }] : []),

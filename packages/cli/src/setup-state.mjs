@@ -65,13 +65,15 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
- *   namedApp?:NamedApp, steps:Record<SetupStep, StepRecord>}} SetupState
+ *   passedKeys?:string[], namedApp?:NamedApp, steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
- *   step has run again; `namedApp` is the app an option named, until the app step has run
+ *   step has run again; `passedKeys` are the last four characters of each key that was there but does not count, because OpenRouter
+ *   refused it or the user wants another one (`found-model-key.mjs`), until a key is saved or skipped;
+ *   `namedApp` is the app an option named, until the app step has run
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
@@ -219,6 +221,7 @@ export function validateSetupState(value) {
   if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
+  if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
@@ -308,6 +311,7 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   const base = settled || signInFailure === undefined ? { ...kept } : { ...kept, signInFailure }
   if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
   if (settled) delete base.keptKey
+  if (settled) delete base.passedKeys
   if (step === 'app' && record.status !== 'pending') delete base.namedApp
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
@@ -414,12 +418,13 @@ export async function runStep(kovoHome, step, run, now) {
 /**
  * The model-key choice this run honors: an explicit flag wins (and is persisted by the caller), else the choice an
  * earlier run recorded, so a `--skip-model-key` given before a Windows restart still applies after it.
- * @param {{'skip-model-key'?: unknown, 'key-stdin'?: unknown, 'model-key'?: unknown}} flags @param {SetupState} state
+ * @param {{'skip-model-key'?: unknown, 'key-stdin'?: unknown, 'model-key'?: unknown, 'found-key'?: unknown}} flags
+ * @param {SetupState} state
  * @returns {ModelKeyChoice}
  */
 export function modelKeyChoice(flags, state) {
   if (flags['skip-model-key']) return 'skip'
-  if (flags['key-stdin'] || flags['model-key']) return 'ask'
+  if (flags['key-stdin'] || flags['model-key'] || flags['found-key']) return 'ask'
   return state.modelKeyChoice ?? 'ask'
 }
 

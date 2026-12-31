@@ -20,6 +20,7 @@ import { startLayer } from '../packages/cli/assets/emulate-compat/layer.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { failed } from '../packages/cli/src/lab-boot-result.mjs'
 import { readSeed } from '../packages/cli/src/lab-emulate.mjs'
+import { emulatorService } from '../packages/cli/src/lab-firestore-emulator.mjs'
 import { isStoppedByUser, markStoppedByDown } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { readLabManifest, writeLabManifest } from '../packages/cli/src/lab-repo-config.mjs'
@@ -283,14 +284,23 @@ test('in a terminal setup asks, and starts the lab only after a yes', async t =>
 test('a stop says before and after it what it loses, and only then', async t => {
   const pc = await finished(t)
   const kept = record(pc.repo, LAB_COMPOSE_FILE)
-  const services = { 'kovo-firestore-emulator': {} }
+  // Before Kovo saved the emulator's data, its service had the volume of the program alone.
+  const unsaved = { volumes: [{ source: 'kovo-firestore-emulator' }] }
+  const saved = emulatorService({}, 'demo-app')
   const cache = { service: 'cache', keeps: 'memory', refill: 'none' }
   const db = { service: 'db', keeps: 'unsure', refill: 'by_command' }
   const forgetful = { kind: 'forgetful', places: [], copies: 'unknown', stores: [cache, db] }
-  const withFirestore = { ...kept.restore, override: JSON.stringify({ services }) }
+  const withFirestore = emulator => ({
+    ...kept,
+    restore: {
+      ...kept.restore,
+      override: JSON.stringify({ services: { 'kovo-firestore-emulator': emulator } }),
+    },
+  })
   for (const [lab, lost] of [
-    [{ ...kept, restore: withFirestore }, /Firestore \(Google's emulator keeps nothing/],
+    [withFirestore(unsaved), /Firestore \(Google's emulator keeps nothing/],
     [{ ...kept, database: forgetful }, /the data of cache \(it is in memory only\)/],
+    [withFirestore(saved), null],
     [kept, null],
   ]) {
     pc.lab.running = true

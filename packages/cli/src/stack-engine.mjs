@@ -137,11 +137,12 @@ const vmPublished = new WeakMap()
 
 /**
  * The engine a stack command drives. On the Kovo VM the dashboard port is also forwarded from host 127.0.0.1 into
- * the guest (idempotent), so `http://127.0.0.1:<port>` works after every VM (re)start, as with a native engine.
+ * the guest (idempotent), so `http://127.0.0.1:<port>` works after every VM (re)start, as with a native engine. Not while setup leaves the
+ * VM (`ctx.leavesEngine`): Kovo can have that port in the other Docker already, and nobody opens the dashboard in this one.
  */
 export async function stackRuntime(ctx, config) {
   const runtime = await engineRuntime(ctx, config)
-  if (runtime.engine !== VM_ENGINE) return runtime
+  if (runtime.engine !== VM_ENGINE || ctx.leavesEngine !== undefined) return runtime
   let published = vmPublished.get(config)
   if (!published) {
     published = runtime.publish({ hostPort: config.port, guestPort: config.port }).then(result => {

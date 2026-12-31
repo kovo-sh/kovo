@@ -272,7 +272,6 @@ export const evaluateIdentityBindingOracle = (
     rawEvaluateIdentityBindingOracle(input),
     'kernel.evaluateIdentityBindingOracle',
   )
-// Not a `createKernel()` binding yet: a binding needs a production member-access caller (the settlement route adds both).
 export const evaluateCrossAccountEnrollmentOracle = (
   input: Parameters<typeof rawEvaluateCrossAccountEnrollmentOracle>[0],
 ) =>
@@ -363,6 +362,7 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly evaluateFieldScopeRls: AuthzFacade<typeof evaluateFieldScopeRls>
   readonly evaluateFlowCanary: typeof evaluateFlowCanary
   readonly evaluateIdentityBindingOracle: typeof evaluateIdentityBindingOracle
+  readonly evaluateCrossAccountEnrollmentOracle: typeof evaluateCrossAccountEnrollmentOracle
   readonly evaluateUniversalImpact: typeof evaluateUniversalImpact
   readonly evaluateCausalProof: CausalProofFacade
   // The primary AuthZ judges of an attested round; the legacy tenancy bindings above judge every other round.
@@ -556,6 +556,7 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
       witnessAuthzVerdict(evaluateFieldScopeRls(...args), 'kernel.evaluateFieldScopeRls'),
     evaluateFlowCanary,
     evaluateIdentityBindingOracle,
+    evaluateCrossAccountEnrollmentOracle,
     evaluateUniversalImpact,
     evaluateCausalProof,
     settleAuthzEffect,

@@ -114,6 +114,18 @@ describe('declared request bodies', () => {
     assert.deepEqual(reasonOf({ type: 'object' }), ['no_properties', 0])
   })
 
+  test('a gap below the top level leaves the whole body incomplete', () => {
+    const { read, bodies } = readBody(json({ properties: { a: {}, b: { $ref: '#/missing' } } }))
+    assert.deepEqual(bodies, [
+      {
+        location: 'json',
+        shape: { kind: 'object', keys: ['a', 'b'], complete: false },
+        fieldPaths: ['a', 'b'],
+      },
+    ])
+    assert.deepEqual([read.incompleteBodies, read.operations[0]?.paramRead], [1, 'partial'])
+  })
+
   test('Swagger 2 bodies travel in every declared `consumes` location', () => {
     const parameters = [{ in: 'body', name: 'payload', schema: objectOf('id') }]
     const doc = {

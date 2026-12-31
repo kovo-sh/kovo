@@ -159,29 +159,31 @@ export function harness(t: TestContext, platform = 'linux') {
       calls.push('model_key')
       return model
     },
-    // OPENROUTER_API_KEY.
-    connectOpenRouter: async (): Promise<Record<string, unknown>> => {
-      calls.push('model_key_direct')
-      return { ...model, source: 'env' }
-    },
-    // A typed or piped key: OpenRouter accepts it, Kovo keeps it in the temp home, and the key step saves it.
+    // Windows keeps no OPENROUTER_API_KEY for the user.
+    windowsUserKey: async () => '',
+    // A typed, piped or found key: OpenRouter accepts it. Kovo keeps a given one in the temp home, and the key step saves it.
     prepareOpenRouter: async (
       _ctx: unknown,
-      options: { readStdin?: () => Promise<string> },
+      options: {
+        readStdin?: () => Promise<string>
+        found?: { key: string; source: string }
+      },
     ): Promise<Record<string, unknown>> => ({
       kind: 'prepared',
-      key: options.readStdin ? await options.readStdin() : 'sk-or-v1-piped-key',
-      source: 'stdin',
+      key:
+        options.found?.key ??
+        (options.readStdin ? await options.readStdin() : 'sk-or-v1-piped-key'),
+      source: options.found?.source ?? 'stdin',
       credit: model.credit,
       answer: () => {},
     }),
     saveOpenRouter: async (
       _ctx: unknown,
       _conn: unknown,
-      _prepared: Record<string, unknown>,
+      prepared: Record<string, unknown>,
     ): Promise<Record<string, unknown>> => {
       calls.push('model_key_direct')
-      return { ...model, source: 'stdin' }
+      return { ...model, source: prepared.source, credit: prepared.credit }
     },
     // Real, except for the encryption of Windows, which needs PowerShell.
     ...(platform === 'win32' ? dpapiFake : {}),

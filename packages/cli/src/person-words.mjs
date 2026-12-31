@@ -26,6 +26,7 @@ export const PERSON_WORDS = Object.freeze([
   [', restart the agent from a new shell, and run setup again.', ', open a new terminal, and run setup again.'],
 
   // What `kovo wait` waits for
+  [' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.', ''],
   ["the user's OpenRouter key", 'your OpenRouter key'],
   ['the admin script that the user runs', 'the admin script that you run'],
   ['key that the user types in their own terminal', 'key that you type in a terminal'],

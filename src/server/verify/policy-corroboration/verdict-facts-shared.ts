@@ -133,7 +133,8 @@ export const ADJUDICATION_FACT_SPECS = {
       },
       same_entity_same_operation_restricted: {
         means:
-          'this operation is a write, and either its own guard is bypassed or misapplied for this actor, or another write ' +
+          'this operation is a write, and either its own guard (an allowlist, validation or entitlement rule on what a ' +
+          'create may set included) is bypassed or misapplied for this actor, or another write ' +
           'of the SAME entity refuses this actor class while performing the same action or changing no more than this one ' +
           'does, e.g. an unguarded delete of a whole record whose update requires an admin; or the UNAUTHENTICATED WRITE rule ' +
           'finds a violation',
@@ -145,7 +146,7 @@ export const ADJUDICATION_FACT_SPECS = {
           'authorization authority (a password or its hash, an API, OAuth, signing or other external auth secret, a session ' +
           'or reset token, a second-factor or passkey credential, a role or privilege binding) of a different principal ' +
           'without an active grant on the path that both authorizes managing that target in scope and holds or dominates ' +
-          "the target principal or granted tier; needs no guarded sibling; never the actor's own account, a value the " +
+          "the target principal and any granted tier; needs no guarded sibling; never the actor's own account, a value the " +
           'source masks or withholds, an administrator managing a subordinate or same-tier principal it may manage in ' +
           'scope, or a record that is no such authority, however sensitive',
         convicts: 'any_operation',

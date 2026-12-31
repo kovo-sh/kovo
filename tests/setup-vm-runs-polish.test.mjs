@@ -87,7 +87,13 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
   const transparent = ca.planTransparentMode(root, 'kovo-lab-app-a', routes, Date.now())
   const service = { networks: { default: null } }
   const model = {
-    services: { web: service, emulate: service },
+    services: {
+      web: service,
+      emulate: {
+        ...service,
+        environment: { GRPC_DEFAULT_SSL_ROOTS_FILE_PATH: '/app/roots.pem' },
+      },
+    },
     networks: { default: { name: 'lab' } },
   }
   const net = {
@@ -108,6 +114,9 @@ test('app services trust the lab CA with no *_FILE variable; SSL_CERT_DIR is an 
     assert.equal(env.NODE_EXTRA_CA_CERTS, '/etc/kovo/lab-ca.pem')
     assert.equal(env.REQUESTS_CA_BUNDLE, '/etc/kovo/ca-bundle.pem')
     assert.equal(env.CURL_CA_BUNDLE, '/etc/kovo/ca-bundle.pem')
+    // `emulate` has its own for gRPC in the lab file, and keeps it.
+    const own = name === 'emulate' ? undefined : '/etc/kovo/ca-bundle.pem'
+    assert.equal(env.GRPC_DEFAULT_SSL_ROOTS_FILE_PATH, own, name)
     assert.equal(env.SSL_CERT_DIR, '/etc/kovo/certs')
   }
 

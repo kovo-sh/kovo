@@ -34,8 +34,8 @@ import {
 } from '../src/server/runtime/llm/model-settings.ts'
 import { parseProviderRouting } from '../src/server/runtime/llm/provider-routing.ts'
 import { Store } from '../src/server/store.ts'
-import { modelOnProviderInput } from '../src/domain.ts'
-import type { ProviderRouting, PublicModelProfile, ThinkingLevel } from '../src/domain.ts'
+import { hostRegions, isOpenRouterOrigin, modelOnProviderInput, promptRetentions } from '../src/domain.ts'
+import type { HostRegion, PromptRetention, ProviderRouting, PublicModelProfile, ThinkingLevel } from '../src/domain.ts'
 
 export type PoolPresetKey = 'morph' | 'opencode' | 'vercel-muse-ember' | 'vercel-ergo'
 
@@ -377,6 +377,8 @@ interface ProfileChanges {
   readonly enabled?: boolean
   readonly thinkingLevel?: ThinkingLevel
   readonly providerRouting?: ProviderRouting | null
+  readonly retention?: PromptRetention
+  readonly region?: HostRegion
 }
 
 interface UpdateModelProfileOptions {
@@ -463,6 +465,10 @@ async function updateExistingModelProfile(options: UpdateModelProfileOptions): P
   try {
     const existing = selectStoredProfile(listModelProfiles(storage), options.selector)
     const provider = requireProviderRow(storage, existing.providerId)
+    const limitsHosts = changes.retention !== undefined || changes.region !== undefined
+    if (limitsHosts && !isOpenRouterOrigin(new URL(provider.endpoint).origin)) {
+      throw new Error(`--retention and --region apply to OpenRouter only; "${existing.name}" uses ${provider.endpoint}.`)
+    }
     const profileFields = {
       id: existing.id,
       name: existing.name,
@@ -477,6 +483,8 @@ async function updateExistingModelProfile(options: UpdateModelProfileOptions): P
       cachedInputCostPerMtok: existing.cachedInputCostPerMtok,
       outputCostPerMtok: existing.outputCostPerMtok,
       ...(changes.providerRouting !== undefined ? { providerRouting: changes.providerRouting } : {}),
+      retention: changes.retention ?? existing.retention,
+      region: changes.region ?? existing.region,
     }
     const profileInput = { ...profileFields, providerId: provider.id }
 
@@ -530,7 +538,7 @@ const PIN_LABEL: Readonly<Record<PinCheck['kind'], string>> = { valid: 'true', i
 /** Non-secret table of stored profiles; values are never cut, so a printed name or model can be passed back. */
 function formatStoredProfileTable(summaries: readonly StoredProfileSummary[]): string {
   const rows = [
-    ['PRIORITY', 'ENABLED', 'HEALTH', 'PROTOCOL', 'THINKING', 'PIN_VALID', 'MODEL', 'NAME', 'ID', 'ROUTING'],
+    ['PRIORITY', 'ENABLED', 'HEALTH', 'PROTOCOL', 'THINKING', 'PIN_VALID', 'MODEL', 'NAME', 'ID', 'RETENTION', 'REGION', 'ROUTING'],
     ...summaries.map(({ profile: p, pin }) => [
       String(p.priority),
       p.enabled ? 'yes' : 'no',
@@ -541,6 +549,8 @@ function formatStoredProfileTable(summaries: readonly StoredProfileSummary[]): s
       p.model,
       p.name,
       p.id,
+      p.retention,
+      p.region,
       p.providerRouting ? JSON.stringify(p.providerRouting) : '-',
     ]),
   ]
@@ -574,6 +584,8 @@ interface ProfileChangeFlags {
   readonly enabled?: string | undefined
   readonly 'thinking-level'?: string | undefined
   readonly 'provider-routing'?: string | undefined
+  readonly retention?: string | undefined
+  readonly region?: string | undefined
 }
 
 function profileChangesFromCli(flags: ProfileChangeFlags): ProfileChanges {
@@ -592,6 +604,14 @@ function profileChangesFromCli(flags: ProfileChangeFlags): ProfileChanges {
   if (levelFlag !== undefined && thinkingLevel === undefined) {
     throw new Error('--thinking-level must be one of: none, low, medium, high, max.')
   }
+  const retention = promptRetentions.find(option => option === flags.retention)
+  if (flags.retention !== undefined && retention === undefined) {
+    throw new Error(`--retention must be one of: ${promptRetentions.join(', ')}.`)
+  }
+  const region = hostRegions.find(option => option === flags.region)
+  if (flags.region !== undefined && region === undefined) {
+    throw new Error(`--region must be one of: ${hostRegions.join(', ')}.`)
+  }
   const routingFlag = flags['provider-routing']
   return {
     ...(protocol === undefined ? {} : { protocol }),
@@ -599,11 +619,15 @@ function profileChangesFromCli(flags: ProfileChangeFlags): ProfileChanges {
     ...(flags.enabled === undefined ? {} : { enabled: flags.enabled === 'true' }),
     ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
     ...(routingFlag === undefined ? {} : { providerRouting: parseProviderRoutingFlag(routingFlag) }),
+    ...(retention === undefined ? {} : { retention }),
+    ...(region === undefined ? {} : { region }),
   }
 }
 
 const PRESET_FLAGS = ['morph-key-file', 'opencode-key-file', 'vercel', 'vercel-key-file'] as const
-const CHANGE_FLAGS = ['protocol', 'priority', 'enabled', 'thinking-level', 'provider-routing'] as const
+const CHANGE_FLAGS = [
+  'protocol', 'priority', 'enabled', 'thinking-level', 'provider-routing', 'retention', 'region',
+] as const
 const SELECTOR_FLAGS = ['profile-id', 'name'] as const
 
 type CliMode =
@@ -669,6 +693,8 @@ async function main() {
       enabled: { type: 'string' },
       'thinking-level': { type: 'string' },
       'provider-routing': { type: 'string' },
+      retention: { type: 'string' },
+      region: { type: 'string' },
       'force-shared-provider': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -698,6 +724,8 @@ async function main() {
       '  --enabled <bool>           true | false',
       '  --thinking-level <level>   none | low | medium | high | max (stored as off ... xhigh)',
       '  --provider-routing <json>  OpenRouter provider routing object, or none to clear it',
+      '  --retention <r>            none (only OpenRouter hosts that store no prompts) | allowed (any host)',
+      '  --region <r>               any | us | eu (where the OpenRouter hosts must be)',
       '  --force-shared-provider    Allow --protocol to change a provider that several profiles use',
     ].join('\n'))
     return

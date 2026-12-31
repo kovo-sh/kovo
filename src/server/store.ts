@@ -22,6 +22,7 @@ import { BoundaryRowsRepository } from './storage/repos/boundary-rows.ts'
 import { ModelProfilesRepository } from './storage/repos/model-profiles.ts'
 import { ModelProvidersRepository } from './storage/repos/model-providers.ts'
 import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-providers.ts'
+import { TeamAuthRepository } from './storage/repos/team-auth.ts'
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
@@ -240,6 +241,8 @@ export class Store {
   readonly modelProfileRows: ModelProfilesRepository
   readonly modelProviderRows: ModelProvidersRepository
   readonly runTelemetryRows: RunTelemetryRowsRepository
+  /** Kovo Pro team members, invites and sign-in sessions (empty in open-source mode). */
+  readonly teamAuth: TeamAuthRepository
   /** C19 unverified verification leads (kept out of `findings`; never counted as confirmed). */
   readonly verificationLeads: VerificationLeadsRepository
   /** c111 Tier 2 Judged assessments (advisory; never findings, never a CI exit code). */
@@ -347,6 +350,7 @@ export class Store {
       this.modelProfileRows = new ModelProfilesRepository(this, this.workspace.id)
       this.modelProviderRows = new ModelProvidersRepository(this, this.workspace.id)
       this.runTelemetryRows = new RunTelemetryRowsRepository(this)
+      this.teamAuth = new TeamAuthRepository(this)
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)
       this.sourceEvidenced = new SourceEvidencedFindingsRepository(this)

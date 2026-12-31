@@ -53,7 +53,7 @@ import {
   placeDeclaredRoute,
   type PlacedDeclaredRoute,
 } from '../../discovery/graph/world-graph-openapi.ts'
-import { multiplexSuffixOf, unionSlots } from '../../discovery/route-ir/declared-spec-routes.ts'
+import { multiplexSuffixOf, unionInputs } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
@@ -86,6 +86,7 @@ export interface OpenapiRouteRow {
   readonly line: number
   readonly security: RouteGuardIRRecord['security']
   readonly paramSlots: RouteGuardIRRecord['paramSlots']
+  readonly paramRead: RouteGuardIRRecord['paramRead']
 }
 
 /** `sourceFile` directory of a row read from a spec stored on the project (a served spec names its exchange body). */
@@ -110,6 +111,7 @@ export function openapiRouteRow(
     line: r.line,
     security: r.security,
     paramSlots: r.paramSlots,
+    paramRead: r.paramRead,
   }
 }
 
@@ -125,10 +127,7 @@ function distinctDeclaredRoutes(routes: readonly OpenapiRouteRow[]): OpenapiRout
   for (const route of routes) {
     const key = `${route.opKey}@${route.sourceFile}:${route.line}`
     const held = byLocation.get(key)
-    byLocation.set(
-      key,
-      held ? { ...held, paramSlots: unionSlots(held.paramSlots, route.paramSlots) } : route,
-    )
+    byLocation.set(key, held ? { ...held, ...unionInputs(held, route) } : route)
   }
   return [...byLocation.values()]
 }
@@ -361,17 +360,29 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   }
 }
 
-/** The first of `rows` for each `opKey` that `held` does not carry (the held rows win). */
+/**
+ * Whether `openapi-routes.jsonl`, whose operations `held` names, needs a row more for the operation `key`: its first one,
+ * and the first that was read in part, which a row read whole does not say.
+ */
+export function takeSpecRow(
+  held: Set<string>,
+  key: string,
+  { paramRead }: { readonly paramRead?: OpenapiRouteRow['paramRead'] },
+): boolean {
+  const said = paramRead === 'partial' ? `partial ${key}` : key
+  if (held.has(said)) return false
+  held.add(key).add(said)
+  return true
+}
+
+/** The `rows` that `held` does not carry yet (`takeSpecRow`; the held rows win). */
 function unheldRows(
-  held: readonly Pick<OpenapiRouteRow, 'opKey'>[],
+  held: readonly OpenapiRouteRow[],
   rows: readonly OpenapiRouteRow[],
 ): OpenapiRouteRow[] {
-  const keys = new Set(held.map(r => r.opKey))
-  return rows.filter(r => {
-    if (keys.has(r.opKey)) return false
-    keys.add(r.opKey)
-    return true
-  })
+  const keys = new Set<string>()
+  for (const r of held) takeSpecRow(keys, r.opKey, r)
+  return rows.filter(r => takeSpecRow(keys, r.opKey, r))
 }
 
 /**

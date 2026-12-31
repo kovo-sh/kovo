@@ -9,6 +9,7 @@ export const spec: RouteRow = {
   summary:
     "A secret served to the actor's write redeems into a credential reaching an operation the actor is denied.",
   defaultMode: 'leaked_secret',
+  // A client-generated factor belongs to cross_account_enrollment: this route needs a secret served by leakWrite.
   note:
     'C104a credential custody: `actorBaselineDenied` + anonymous `anonControl` 401/403 on the probe ' +
     "operation; the actor's `leakWrite` 2xx serves the secrets; anonymous `wrongSecretControl` / " +

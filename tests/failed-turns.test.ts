@@ -20,6 +20,7 @@ import {
 import { LoopReader } from '../src/server/observability/loop-timeline-reader.ts'
 import { openChatFeed, type ChatState } from '../tools/run-viewer/ui/run-timeline/chat-feed.ts'
 import { causeOf } from '../tools/run-viewer/ui/run-timeline/failed-turn-reasons.ts'
+import { barMarksOf } from '../tools/run-viewer/ui/run-timeline/failed-turn-marks.ts'
 import { parseOpen, timelineRows } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import type { AgentChat } from '../tools/run-viewer/ui/run-timeline/shown-answers.ts'
 
@@ -315,4 +316,109 @@ test('a lost connection took too long only when its message says so', () => {
   assert.deepEqual(causeOf({ stepId: 's', code: 'toString', message: '' }), {
     ...{ text: 'toString', note: 'unclassified' },
   })
+})
+
+/** The class of a row's bar, and the title of each mark on it. */
+const barIn = (row: string) => ({
+  bar: /data-bar="\w+" class="([^"]*)"/.exec(row)?.[1] ?? null,
+  marks: [...row.matchAll(/data-failed-turn-mark="" title="([^"]*)" class="([^"]*)"/g)].map(
+    ([, title, look]) => {
+      assert.match(look!, /\bbg-warn\b/)
+      return title
+    },
+  ),
+})
+
+test('an agent that went on has a green bar with a yellow mark at each failed turn', async () => {
+  const run = recorder()
+  const { agent, stop } = run.worker()
+  for (let at = 1; at <= 20; at += 1)
+    await run.turn(agent, at, at === 5 || at === 15 ? { outer: ['BROKER_DENIED'] } : {})
+  stop(FINISHED)
+  await run.finish()
+  const titles = ['Turn 5: Kovo blocked the request', 'Turn 15: Kovo blocked the request']
+  const worker = barIn(run.html('w1'))
+  assert.match(worker.bar!, /\bbg-ok\b/)
+  assert.deepEqual(worker.marks, titles)
+  for (const id of ['continuous_loop', 'root']) {
+    const { bar, marks } = barIn(run.html(id))
+    assert.match(bar!, /\bbg-ok\b/, id)
+    assert.deepEqual(marks, [], id)
+  }
+  // The line of a turn has its mark alone, in the same place.
+  const open = 'continuous_loop.w1'
+  const places = (html: string) =>
+    [...html.matchAll(/style="(left:[^"]*)"/g)].map(([, style]) => style)
+  const [bar, own, first] = places(run.html('w1', false, open))
+  assert.equal(bar, own)
+  const line = run.html('w1.turn-5', false, open)
+  assert.deepEqual(barIn(line), { bar: null, marks: titles.slice(0, 1) })
+  assert.deepEqual(places(line), [own, first])
+})
+
+test('the Root has marks too, and a mark says how many commands of its turn failed', async () => {
+  const run = recorder()
+  await run.turn(run.root, 1, { outer: MISUSE }, { outer: ['BROKER_DENIED'] }, { outer: MISUSE })
+  await run.finish()
+  const { bar, marks } = barIn(run.html('root'))
+  assert.match(bar!, /\bbg-ok\b/)
+  const causes = 'Used Kovo’s proof tools the wrong way, Kovo blocked the request'
+  assert.deepEqual(marks, [`Turn 1: 3 commands failed: ${causes}`])
+})
+
+test('stopped and running bars keep their colours and have marks; a red one has none', async () => {
+  const recorded = async (cause: AgentStop['cause'] | null) => {
+    const run = recorder()
+    const { agent, stop } = run.worker()
+    await run.turn(agent, 1, { outer: ['BROKER_DENIED'] })
+    if (cause) stop(cause)
+    return barIn(run.html('w1', cause === null))
+  }
+  const marks = ['Turn 1: Kovo blocked the request']
+  const stopped = await recorded({ kind: 'stopped_by_root' })
+  assert.match(stopped.bar!, /\bbg-fg-subtle(?!\/)/)
+  assert.deepEqual(stopped.marks, marks)
+  const running = await recorded(null)
+  assert.match(running.bar!, /\bbg-accent\b/)
+  assert.deepEqual(running.marks, marks)
+  const died = await recorded({ kind: 'worker_error', status: 'unexpected' })
+  assert.match(died.bar!, /\bbg-danger\b/)
+  assert.deepEqual(died.marks, [])
+})
+
+test('marks stay inside the bar, and those that would touch are one', () => {
+  const axis = { from: 0, to: 1_000 }
+  const at = (from: number, to: number) =>
+    ({ kind: 'recorded', startedAt: from, end: { kind: 'at', at: to } }) as const
+  /** One pixel is one millisecond, unless `trackWidth` says otherwise. */
+  const marks = (within: ReturnType<typeof at>, starts: readonly number[], trackWidth = 1_000) =>
+    barMarksOf(
+      { within, turns: starts.map(start => ({ startedAt: start, title: `at ${start}` })) },
+      ...([axis, 0, trackWidth] as const),
+    ).map(({ left, width, title }) => [Math.round(left * 10), Math.round(width * 10), title])
+  const whole = at(0, 1_000)
+  assert.deepEqual(marks(whole, []), [])
+  assert.deepEqual(marks(whole, [400]), [[400, 3, 'at 400']])
+  assert.deepEqual(marks(whole, [400, 405]), [
+    [400, 3, 'at 400'],
+    [405, 3, 'at 405'],
+  ])
+  assert.deepEqual(marks(whole, [400, 403, 406, 500]), [
+    [400, 9, 'at 400\nat 403\nat 406'],
+    [500, 3, 'at 500'],
+  ])
+  const narrow = marks(whole, [400, 405, 500], 100)
+  assert.deepEqual(
+    narrow.map(([, , title]) => title),
+    ['at 400\nat 405', 'at 500'],
+    'a narrow column joins more',
+  )
+  // At both ends, and outside the bar: the first and the last three pixels of its hundred.
+  assert.deepEqual(marks(at(200, 300), [100, 300, 900]), [
+    [0, 30, 'at 100'],
+    [970, 30, 'at 300\nat 900'],
+  ])
+  // A bar at its own minimum width is all mark, also at the very end of the axis.
+  for (const thin of [at(500, 500), at(1_000, 1_000)])
+    assert.deepEqual(marks(thin, [thin.startedAt]), [[0, 1_000, `at ${thin.startedAt}`]])
 })

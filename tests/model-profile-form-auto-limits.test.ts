@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   autoLimitPrefill,
+  isOpenRouterBaseUrl,
   pickOption,
   type ProfileFormDefaults,
   readAutoLimitFields,
+  readHostLimitFields,
 } from '../src/components/settings/model-profile-form.ts'
 import {
   DEFAULT_PROVIDER,
@@ -29,6 +31,8 @@ const editedProfile: ProfileFormDefaults = {
   maxTokens: 16_384,
   thinkingLevel: 'medium',
   roleAffinity: 'any',
+  retention: 'none',
+  region: 'any',
   contextWindow: 131_072,
   inputCostPerMtok: 3,
   cachedInputCostPerMtok: 0.3,
@@ -71,6 +75,32 @@ test('model profile form drops the previous model window and prices once the mod
     model: DEFAULT_PROVIDER.model,
   }
   assert.equal(autoLimitPrefill(newCustom, 'contextWindow', DEFAULT_PROVIDER.model), '')
+})
+
+test('model profile form sends the chosen prompt storage and region, and nothing when they are not shown', () => {
+  const chosen = readHostLimitFields(formOf({ retention: 'allowed', region: 'eu' }))
+  assert.deepEqual(chosen, { retention: 'allowed', region: 'eu' })
+  const wire = providerSettingsInput.parse({
+    ...blankAutoLimitPayload('vendor/model-b'),
+    ...chosen,
+  })
+  assert.deepEqual([wire.retention, wire.region], ['allowed', 'eu'])
+  assert.deepEqual(readHostLimitFields(formOf({})), {})
+  assert.deepEqual(readHostLimitFields(formOf({ retention: 'bogus', region: '' })), {})
+})
+
+test('prompt storage and region are offered for OpenRouter base URLs only', () => {
+  for (const url of [DEFAULT_PROVIDER.endpoint, 'https://eu.openrouter.ai/api/v1'])
+    assert.equal(isOpenRouterBaseUrl(url), true, url)
+  for (const url of [
+    '',
+    'https://',
+    'http://openrouter.ai/api/v1',
+    'https://openrouter.ai:8443/api/v1',
+    'https://notopenrouter.ai/v1',
+    'https://openrouter.ai.example.test/v1',
+  ])
+    assert.equal(isOpenRouterBaseUrl(url), false, url)
 })
 
 test('model profile form select values narrow to their option tuple', () => {

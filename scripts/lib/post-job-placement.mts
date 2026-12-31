@@ -191,6 +191,8 @@ export interface PostJobDeps {
   readonly onWait?: () => void
   /** Called when the wait for a node is over (default: nothing), right before the work starts there. */
   readonly onPlaced?: () => void
+  /** True once that work is done and needs no node: the wait ends as `unplaced` (default: never). */
+  readonly settled?: () => boolean
 }
 /** The job-done ctx fields placement reads (`postJobPool` is the dispatch `--post-job-pool`; absent = auto). */
 export interface PostJobRef {
@@ -218,6 +220,7 @@ interface Ctx {
   readonly clock: WaitClock
   readonly onWait: () => void
   readonly onPlaced: () => void
+  readonly settled: () => boolean
   /** The caller supplied its own scheduler transport (scripted spawn or ssh shim + registry). */
   readonly injectedTransport: boolean
   /** The registry parks `local` (read once per ctx; a malformed registry throws: fail closed). */
@@ -236,6 +239,7 @@ const ctxOf = (deps: PostJobDeps): Ctx => {
     clock: deps.clock ?? wallClock,
     onWait: deps.onWait ?? (() => {}),
     onPlaced: deps.onPlaced ?? (() => {}),
+    settled: deps.settled ?? (() => false),
     injectedTransport: scripted || (!!env.KOVO_SSH_BIN && !!env.KOVO_COMPUTE_POOL),
     localDisabled: () => (disabled ??= isLocalNodeDisabled(undefined, env)),
   }
@@ -465,7 +469,9 @@ function nextPick<P extends PickResult | null>(
     return again()
   }
   const t0 = c.clock.now()
-  const turn = line.next(since, ms, stopAt)
+  const turn = line.next(since, ms, stopAt, c.settled)
+  // The caller reads `c.settled` before it looks at this pick, which never ran.
+  if (turn.kind === 'settled') return { r: { status: null }, d: null, mark: since, nodes: [] }
   const at = c.clock.now()
   const reason = turn.kind === 'answered' ? 'shared_probe' : turn.reason
   c.say(placeWakeLine(job.stream, reason, at - t0))
@@ -477,6 +483,7 @@ function nextPick<P extends PickResult | null>(
 }
 
 const NO_ELIGIBLE_NODE = 'no_eligible_node'
+const SETTLED_WITHOUT_NODE = 'settled_without_node'
 /** An unplaced pick on a pool fault (ledger unavailable, scheduler fault), not capacity or NO_ELIGIBLE_NODE (no remote fits). */
 const remoteFault = (d: Record<string, unknown> | null): boolean =>
   d?.reason !== NO_ELIGIBLE_NODE && !CAPACITY_WAIT_REASONS.includes(String(d?.reason))
@@ -510,6 +517,7 @@ function placeOrWait(
   let { r, d, mark } = first
   let waitedMs: number | null = null
   for (;;) {
+    if (c.settled()) return unplaced(SETTLED_WITHOUT_NODE, c.clock.now() - start)
     if (isGate && remoteFault(d)) {
       const why = `${REMOTE_FAULT_WAIT} (pick: ${pickReason(r, d)})`
       if (c.clock.now() >= deadline)
@@ -581,6 +589,7 @@ function awaitRemote(
   const again = () => remoteOnlyPick(kind, c)
   let { r, d, mark } = first
   for (;;) {
+    if (c.settled()) return unplaced(SETTLED_WITHOUT_NODE, c.clock.now() - start)
     const why = `${LOCAL_DISABLED} (pick: ${pickReason(r, d)})`
     if (c.clock.now() >= deadline)
       return unplaced(`${why}; remote wait deadline`, c.clock.now() - start)

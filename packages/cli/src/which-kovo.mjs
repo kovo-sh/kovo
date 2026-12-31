@@ -159,7 +159,14 @@ function askShell(ctx) {
     }
     const timer = setTimeout(() => {
       // An interactive shell ignores SIGTERM.
-      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, 'SIGKILL')
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        try {
+          process.kill(-child.pid, 'SIGKILL')
+        } catch (error) {
+          // macOS answers so for a group that has ended and is not collected yet.
+          if (/** @type {any} */ (error)?.code !== 'EPERM') throw error
+        }
+      }
       settle(null)
     }, NEW_TERMINAL_MS)
     child.stdout.setEncoding('utf8').on('data', chunk => {

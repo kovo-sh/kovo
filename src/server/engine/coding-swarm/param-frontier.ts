@@ -135,6 +135,11 @@ export class ParamFrontier {
     return this.ledger.declaresNoInput(identity.key)
   }
 
+  /** Whether a spec read this session may declare an input there that the host could not read. */
+  hasUnreadParams({ identity }: SurfaceOperationRecord): boolean {
+    return this.ledger.hasUnreadParams(identity.key)
+  }
+
   /** What one request sent an operation (`explored`: `SentParam.explored`). */
   observe(
     key: ScopedOperationKey,

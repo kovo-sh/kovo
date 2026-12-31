@@ -19,7 +19,8 @@ import { guestWallCommand } from './lab-wall.mjs'
 import { commandLineOrNull, listDir } from './linux-host.mjs'
 import { probeKvm } from './linux-kvm.mjs'
 import {
-  checkDisk, createDisk, exists, findDisk, newInstance, readOrNull, recordProvisioned, setDiskAside, startTurn,
+  checkDisk, createDisk, exists, findDisk, isFirstStartOpen, newInstance, readOrNull, recordProvisioned, setDiskAside,
+  startTurn,
 } from './linux-vm-disk.mjs'
 import { ensureDockerForward, notReadyText, socketAnswers, stopDockerForward, waitForDocker } from './linux-vm-docker.mjs'
 import { assertNever, cloudInitSeed, GUEST_NET_ID, livePid, namesDisk, qemuArgs } from './linux-vm-qemu.mjs'
@@ -425,6 +426,15 @@ export async function vmProvenOff(ctx) {
   } catch (error) {
     return ['ENOENT', 'ECONNREFUSED'].includes(error?.code)
   }
+}
+
+/**
+ * Can nothing of the user's be in the VM, by what Kovo has written down? Either there is no VM, or its first start has not ended.
+ * @param {{ fs: any, net: VmNet, homedir: string }} ctx @returns {Promise<boolean>} false: something may be, or that is not known
+ */
+export async function vmHoldsNothing(ctx) {
+  const disk = await findDisk(/** @type {any} */ (ctx), vmPaths(ctx.homedir))
+  return disk.kind === 'none' ? vmProvenOff(ctx) : isFirstStartOpen(disk)
 }
 
 /**

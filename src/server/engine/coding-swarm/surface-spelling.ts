@@ -16,7 +16,7 @@ import {
   multiplexSuffixOf,
 } from '../../discovery/route-ir/declared-spec-routes.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
-import type { RouteHop } from './swarm-hop-tap.ts'
+import { graphqlErrorsOf, type RouteHop } from './swarm-hop-tap.ts'
 
 /** One route named by its method and path template (a declared-spec row or a source-read route). */
 export interface NamedRoute {
@@ -57,8 +57,16 @@ export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   path: hop.surfacePath,
 })
 
-/** What a tapped hop's `Location` showed beside its template. */
-export function redirectFactsOf(
+/** What a tapped hop's answer showed beside its status and `Location` template. */
+export function answerFactsOf(
+  hop: RouteHop | undefined,
+): Pick<SurfaceAnswer, 'locationCarriesValue' | 'redirectTarget' | 'graphqlErrors'> {
+  const graphqlErrors = graphqlErrorsOf(hop)
+  return { ...redirectFactsOf(hop), ...(graphqlErrors === null ? {} : { graphqlErrors }) }
+}
+
+/** What its `Location` showed beside its template. */
+function redirectFactsOf(
   hop: RouteHop | undefined,
 ): Pick<SurfaceAnswer, 'locationCarriesValue' | 'redirectTarget'> {
   const to = hop?.redirectTarget ?? null

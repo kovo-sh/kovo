@@ -109,6 +109,7 @@ export const EGRESS_CALL_ALLOWLIST: Readonly<Record<string, number>> = Object.fr
   'src/server/app/update-check.ts': 1,
   'src/server/app/rpc/lab.ts': 1,
   'src/server/orchestration/telemetry/telemetry.ts': 1,
+  'src/server/scheduler/slack-delta-alert.ts': 1,
 })
 
 /** Modules allowed to call `EgressGateway.createLoopbackProxy`. */

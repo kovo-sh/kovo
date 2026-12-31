@@ -38,6 +38,7 @@ const PINNED: Readonly<Record<string, RoutePolicy>> = {
   auth_bypass: { anonControlPolicy: 'script_bound', preProbeIntent: 'none' },
   protocol_state: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
   credential_redemption: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
+  cross_account_enrollment: { anonControlPolicy: 'host_role_legs', preProbeIntent: 'none' },
 }
 const NO_POLICY: RoutePolicy = { anonControlPolicy: 'none', preProbeIntent: 'none' }
 
@@ -131,7 +132,8 @@ test('every route answers one pinned question, read off its own row', () => {
   )
   assert.deepEqual(named, {
     authz: [
-      ...['auth_bypass', 'cross_tenant_read', 'cross_tenant_write', 'egress_exfil'],
+      ...['auth_bypass', 'cross_account_enrollment', 'cross_tenant_read', 'cross_tenant_write'],
+      'egress_exfil',
       ...['exported_artifact_download', 'field_scope_rls', 'intra_tenant_rbac'],
       ...['missing_authentication', 'sensitive_disclosure', 'tenancy_handle_squat'],
     ],

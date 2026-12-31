@@ -24,6 +24,7 @@ import {
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type { LlmCallRates, LlmHostLookup } from '../../core/ports/llm-spend.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { assertNever } from '../../run-status.ts'
@@ -51,7 +52,12 @@ import {
 } from './llm-concurrency-governor.ts'
 import { startEventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import { makeFetch } from './provider-fetch-transport.ts'
-import { cappedAt, dearestListedRates, listedRatesAfterRefusal } from './provider-routing.ts'
+import {
+  type CallRoute,
+  listedHosts,
+  listedRatesAfterRefusal,
+  routeOf,
+} from './provider-routing.ts'
 import { redactProviderText } from './provider-stream.ts'
 import { runProviderBeforeRequestHooks } from './provider-transport-hooks.ts'
 import { providerWireFetch } from './provider-wire-fetch.ts'
@@ -177,6 +183,17 @@ const WIRE_FRAMING_BYTES = 4_096
 export const estimatedRequestBytes = (content: unknown): number =>
   WIRE_FRAMING_BYTES + Buffer.byteLength(JSON.stringify(content), 'utf8')
 
+/** What OpenRouter lists for the attempt. Offline nothing is looked up: `makeFetch` then refuses the turn itself. */
+async function hostsOf(
+  settings: ProviderConfig,
+  options: ProviderOptions,
+  testSeams: ProviderTestSeams,
+): Promise<LlmHostLookup> {
+  if (defaultRuntimeEnv().env.KOVO_OFFLINE === '1') return { kind: 'not_asked' }
+  const wireFetch = providerWireFetch(options, testSeams, OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS)
+  return listedHosts(settings, options.spend?.prices ?? null, wireFetch)
+}
+
 /**
  * Set aside the most this attempt can cost, before it queues for a permit: waiting for money holds up no sibling and is
  * never provider time. `makeFetch` sizes the hold to the exact body.
@@ -185,18 +202,11 @@ async function reserveAttempt(
   settings: ProviderConfig,
   scenario: string,
   options: ProviderOptions,
-  testSeams: ProviderTestSeams,
+  listed: LlmCallRates | null,
   transcript: ProfileStreamCall['transcript'],
 ): Promise<ProviderAttemptState['budget']> {
   if (!options.spend) return null
   const { policy } = resolveAttemptPolicy(settings, scenario, options)
-  const { totalMs } = resolveProviderTimeouts(options.timeouts, policy)
-  const wireFetch = providerWireFetch(options, testSeams, totalMs)
-  // The lookup only ever leaves for OpenRouter: offline it is not sent, and `makeFetch` then refuses the turn itself.
-  const offline = defaultRuntimeEnv().env.KOVO_OFFLINE === '1'
-  const listed = offline
-    ? null
-    : await dearestListedRates(settings, options.spend.prices, wireFetch)
   const { counted } = options.spend
   const input = new CallInput(counted, transcriptPartsOf(settings, transcript, WIRE_FRAMING_BYTES))
   const purpose = options.purpose ?? 'worker'
@@ -235,7 +245,9 @@ export async function openProfileStream(
   testSeams: ProviderTestSeams,
   call: ProfileStreamCall,
 ): Promise<OpenProfileStream> {
-  const budget = await reserveAttempt(settings, scenario, options, testSeams, call.transcript)
+  const lookup = await hostsOf(settings, options, testSeams)
+  const listed = lookup.kind === 'listed' ? lookup.hosts : null
+  const budget = await reserveAttempt(settings, scenario, options, listed, call.transcript)
   const governor = options.governor ?? llmConcurrencyGovernorFor(settings.id ?? '', options.runtime)
   const now = (options.runtime ?? liveHostRuntime).monotonicNow
   let releasePermit: () => void
@@ -267,9 +279,9 @@ export async function openProfileStream(
       loopDelay,
       budget,
     }
-    const capped =
-      budget === null ? settings : cappedAt(settings, callCeilingRates(settings, budget.listed))
-    const stream = startProtocolStream(capped, scenario, options, testSeams, call, attempt)
+    const ceiling = budget === null ? null : callCeilingRates(settings, listed)
+    const route = routeOf(settings, lookup, ceiling)
+    const stream = startProtocolStream(settings, scenario, options, testSeams, call, attempt, route)
     return { stream, attempt, governor, release }
   } catch (error) {
     release()
@@ -284,6 +296,7 @@ function startProtocolStream(
   testSeams: ProviderTestSeams,
   { method, transcript, streamOptions }: ProfileStreamCall,
   attempt: ProviderAttemptState,
+  route: CallRoute,
 ): ReturnType<ProviderStreams['stream']> {
   const { thinking, policy } = resolveAttemptPolicy(settings, scenario, options)
   const connection = scenario === 'connection'
@@ -305,6 +318,7 @@ function startProtocolStream(
       attempt,
       argTracker,
       candidatePolicy: policy,
+      route,
       affinity: { headers: hooked.headers, ...(sessionId ? { sessionId } : {}) },
       testSeams,
     }),

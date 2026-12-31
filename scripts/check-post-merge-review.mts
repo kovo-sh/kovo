@@ -30,8 +30,10 @@
  *                                                                       neither the revert nor the reverted change: it may
  *                                                                       hold the code the revert brought back
  *                                                                       (restored_by_revert), unless git proves that the
- *                                                                       revert came with another branch of the landing
- *                                                                       and touches no file of the P0 or its branch. A
+ *                                                                       revert took back only what the reviewed range
+ *                                                                       itself brought, or came with another branch of the
+ *                                                                       landing and touches no file of the P0 or its
+ *                                                                       branch. A
  *                                                                       history that starts from a snapshot of an older
  *                                                                       one is judged joined with it, at the identical
  *                                                                       tree. One git cannot place still blocks

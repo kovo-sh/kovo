@@ -185,6 +185,15 @@ A solution and its `parameter` are shown only with `solutionMatch` `exact_id` or
 `none`. `expectedCheck`, `parameter` and the `solution...` fields may be `null`. An operation of a single-address API is written
 `/graphql#gql:mutation:closeLoan`.
 
+The small test cases of `scripts/flash-gauntlet.mts` get their keys from this checkout, one `flash-gauntlet.<case>.json` each:
+
+```sh
+node scripts/export-gauntlet-known-vulns.mts --out ~/answer-keys
+```
+
+It writes and removes only files with that prefix. A case that plants no flaw gets no key, and a run of a clean twin never
+matches one. The cases record no severity or class, so the page says "not recorded" for both.
+
 Scans must not read the keys:
 
 - The folder must be apart from the runs and from the viewer's checkout, or the page stays off and the log says why.
@@ -217,7 +226,8 @@ Scans must not read the keys:
   viewer (the devbox does this by itself): a run newer than the viewer may hold records it cannot read, and its page says
   so.
 - "not recorded" for whatever a run does not say. Runs in an older format, damaged runs and runs that were not copied are
-  listed with the reason but cannot be opened.
+  listed with the reason but cannot be opened. The runs list shows a copied run's result and version as `manifest.json` has
+  them, without opening its database; `collect/cli.mts --reindex --dest <dir>` fills in the missing ones from the copies.
 - Working files that were not copied, in their place in the list and wherever a step names them.
 
 ## Links

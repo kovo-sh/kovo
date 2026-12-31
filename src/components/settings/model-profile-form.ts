@@ -1,5 +1,12 @@
 /** Settings → model profile sheet: pure form-value helpers (no React) behind `ModelProfileSheet`. */
-import type { ProviderProtocol, PublicModelProfile, RoleAffinity } from '../../domain.ts'
+import { hostRegions, isOpenRouterOrigin, promptRetentions } from '../../domain.ts'
+import type {
+  HostRegion,
+  PromptRetention,
+  ProviderProtocol,
+  PublicModelProfile,
+  RoleAffinity,
+} from '../../domain.ts'
 
 /** Operator-facing name of each provider wire protocol (profile sheet + pool table). */
 export const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
@@ -14,6 +21,19 @@ export const ROLE_LABEL: Record<RoleAffinity, string> = {
   reasoning: 'Patch writing',
   fast: 'Chat and approval checks',
   any: 'Any (all roles)',
+}
+
+/** Operator-facing name of each prompt storage choice. */
+export const RETENTION_LABEL: Record<PromptRetention, string> = {
+  none: 'Only hosts that store no prompts',
+  allowed: 'Any host, even if it stores prompts',
+}
+
+/** Operator-facing name of each host region. */
+export const REGION_LABEL: Record<HostRegion, string> = {
+  any: 'Any region',
+  us: 'US only',
+  eu: 'EU only',
 }
 
 /**
@@ -47,6 +67,20 @@ export function readAutoLimitFields(
     if (text !== '') values[field] = Number(text)
   }
   return values
+}
+
+/** Whether prompt storage and region apply to this base URL. One still being typed may not parse yet. */
+export function isOpenRouterBaseUrl(endpoint: string): boolean {
+  return URL.canParse(endpoint) && isOpenRouterOrigin(new URL(endpoint).origin)
+}
+
+/** Reads prompt storage and region. The form shows them for OpenRouter only; left out, a save keeps the stored values. */
+export function readHostLimitFields(
+  form: Pick<FormData, 'get'>,
+): Partial<Pick<PublicModelProfile, 'retention' | 'region'>> {
+  const retention = promptRetentions.find(option => option === form.get('retention'))
+  const region = hostRegions.find(option => option === form.get('region'))
+  return { ...(retention ? { retention } : {}), ...(region ? { region } : {}) }
 }
 
 /**

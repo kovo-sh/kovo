@@ -865,6 +865,7 @@ test('WS-20 AST lint: EgressGateway direct egress* and loopback-proxy usage stay
     'src/server/app/update-check.ts': 1,
     'src/server/app/rpc/lab.ts': 1,
     'src/server/orchestration/telemetry/telemetry.ts': 1,
+    'src/server/scheduler/slack-delta-alert.ts': 1,
   }
 
   const loopbackProxyAllowlist = new Set(
