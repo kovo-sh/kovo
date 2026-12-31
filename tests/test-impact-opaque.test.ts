@@ -13,7 +13,6 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -21,7 +20,6 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import {
   linuxOnlyReason,
-  MJS_LINUX_SHARD,
   MJS_SHARD_COUNT,
   mjsShardIndex,
   mjsSuites,
@@ -35,6 +33,7 @@ import {
 } from '../scripts/lib/test-impact-opaque.mts'
 import { resolveUrlAndBarrelEdges } from '../scripts/lib/test-impact-url-barrel.mts'
 import { assertMjsSuitePassed, failedMjsCases, runMjsSuite } from './helpers/mjs-suite-run.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { startForTest } from './helpers/spawn-async.ts'
 import { ALWAYS_ON, makeFixture, T, write } from './helpers/test-impact-fixture.ts'
 
@@ -290,6 +289,7 @@ test('real process: the selector CLI keeps a non-kernel edit on the spine and a 
 })
 
 const shardFile = (k: number) => `tests/mjs-suites-shard-${k}.test.ts`
+const MJS_LINUX_SHARD = 'tests/mjs-suites-linux.test.ts'
 
 test('the shard files are exactly 0..count-1, and together own every file once', () => {
   const present = readdirSync(import.meta.dirname).flatMap(f => mjsShardIndex(`tests/${f}`) ?? [])
@@ -420,18 +420,23 @@ test(
   { timeout: 30_000 },
   async t => {
     const root = makeFixture(t)
-    // The suite connects, says its pid and is then stuck where none of its own code runs. The connection ends with the process.
-    const server = createServer().listen(0, '127.0.0.1')
-    t.after(() => server.close())
-    await once(server, 'listening')
-    const { port } = server.address() as AddressInfo
+    // The suite says its pid and is then stuck where none of its own code runs. Its connection ends with the process.
+    const { promise: stuck, resolve } = Promise.withResolvers<{
+      pid: number
+      closed: Promise<unknown>
+    }>()
+    const { origin } = await listenDisposable(t, (req, res) => {
+      // A process that is killed can reset the connection.
+      req.socket.on('error', () => {})
+      resolve({ pid: Number(req.url?.slice(1)), closed: once(req.socket, 'close') })
+      res.write('go on')
+    })
     write(
       root,
       'tests/stuck.test.mjs',
       `import { spawnSync } from 'node:child_process'
-import { connect } from 'node:net'
-const socket = connect(${port}, '127.0.0.1', () =>
-  socket.write(String(process.pid), () => spawnSync('sleep', ['600'])))
+import { get } from 'node:http'
+get('${origin}/' + process.pid, () => spawnSync('sleep', ['600']))
 `,
     )
     const runner = new URL('./helpers/mjs-suite-run.ts', import.meta.url).href
@@ -443,19 +448,14 @@ const { signal } = new AbortController()
 await runMjsSuite({ after() {}, signal }, 'tests/stuck.test.mjs', ${JSON.stringify(root)})
 `,
     )
-    const connected = once(server, 'connection')
     const { child } = startForTest(t, process.execPath, [join(root, 'runner.mjs')], {
       cwd: root,
       env: process.env,
     })
-    const [socket] = (await connected) as [Socket]
-    // A process that is killed can reset the connection.
-    socket.on('error', () => {})
-    const closed = once(socket, 'close')
-    const [said] = (await once(socket, 'data')) as [Buffer]
+    const { pid, closed } = await stuck
     let ended = false
     t.after(() => {
-      if (!ended) process.kill(-Number(said), 'SIGKILL')
+      if (!ended) process.kill(-pid, 'SIGKILL')
     })
     assert.equal(child.exitCode, null)
     child.kill('SIGKILL')

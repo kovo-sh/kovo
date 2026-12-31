@@ -12,10 +12,10 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+/** The file that runs the suites with a `@linux-only` line. */
+const LINUX_SHARD_FILE = /^tests\/mjs-suites-linux\.test\.ts$/
 const SHARD_FILE = /^tests\/mjs-suites-shard-(0|[1-9][0-9]*)\.test\.ts$/
 export const MJS_SHARD_COUNT = 12
-/** The file that runs the suites with a `@linux-only` line. */
-export const MJS_LINUX_SHARD = 'tests/mjs-suites-linux.test.ts'
 
 /** Every `.test.mjs` file under `<root>/tests`, repo-relative and sorted. */
 export const mjsSuites = (root: string): string[] =>
@@ -42,7 +42,7 @@ export function linuxOnlyReason(root: string, file: string): string | null {
 
 /** The `.test.mjs` files the shard file `file` runs; none for any other file. */
 export function mjsSuitesOfShard(root: string, file: string): string[] {
-  if (file === MJS_LINUX_SHARD)
+  if (LINUX_SHARD_FILE.test(file))
     return mjsSuites(root).filter(f => linuxOnlyReason(root, f) !== null)
   const shard = mjsShardIndex(file)
   if (shard === null) return []
