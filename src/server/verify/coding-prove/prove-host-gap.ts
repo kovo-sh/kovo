@@ -48,6 +48,13 @@ import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
+import type { SettledClaim } from './prove-confirmed-claims.ts'
+import {
+  type OpenPolicyClaims,
+  openPolicyClaimsOf,
+  withoutContradictedClaim,
+} from './scoped-candidate-veto.ts'
+import { recordedProbeIntentOf } from './prove-universal-intent.ts'
 import { rejectingOracleOf, type RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   dispatchIdentityOf,
@@ -79,11 +86,14 @@ export interface DecisiveProof {
   readonly outcome: ProofScriptOutcome
   readonly probeExchangeId: string | null
   readonly hostGap: RejectedRoundGap | null
+  /** Every other claim a confirmed proof stands on (`[]`: a rejection, or one claim). */
+  readonly additional: readonly SettledClaim[]
 }
 /** The driver's running {@link DecisiveProof} facts: the last standing rejection wins. */
 export interface DecisiveSlot {
   probe: string | null
   hostGap: RejectedRoundGap | null
+  additional: readonly SettledClaim[]
 }
 
 /**
@@ -187,14 +197,53 @@ function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string
 }
 
 /**
- * The candidate whose policy the wire left open (`null`: none): the rejecting one, or one the universal set's rejection
- * is not attributed to. The round showed that candidate's effect and no kernel judged its policy, so its claim is sealed
- * for the source review whatever another candidate settled.
+ * The candidates whose policy the wire left open. The round showed each one's effect and no kernel judged its policy, so
+ * every such claim is sealed for the source review, whatever another candidate settled, unless the round's own wire
+ * already answers it on that claim's effect plane, or it contradicts the boundary the probe crossed
+ * (`scoped-candidate-veto.ts`). A declared round has one candidate.
  */
-function openCandidateOf(called: string, result: RoundExecutionResult): string | null {
-  if (result.reasonCode === EFFECT_POLICY_OPEN) return called
-  if (result.witness?.kind !== 'unconfirmed') return null
-  return result.witness.rejects.find(r => r.reasonCode === EFFECT_POLICY_OPEN)?.oracle ?? null
+function openPolicyOf(
+  core: ProveHostCore,
+  state: RoundState,
+  called: string,
+  { reasonCode, witness }: RoundExecutionResult,
+): OpenPolicyClaims {
+  if (witness?.kind !== 'unconfirmed')
+    return openPolicyClaimsOf([{ oracle: called, reasonCode }], [])
+  const claims = openPolicyClaimsOf(witness.rejects, witness.scopedVetoes)
+  // What the round left open, before a contradiction between two of them is resolved.
+  if (claims.open.length > 1) core.onCounter?.('coding_prove.host_gap.multi_open_claims')
+  const probe = roundProbeOf(state)
+  const crossed = probe === undefined ? 'none' : recordedProbeIntentOf(state, probe).kind
+  const open = withoutContradictedClaim(claims.open, crossed)
+  if (open.length < claims.open.length)
+    core.onCounter?.('coding_prove.host_gap.contradicted_claim_dropped')
+  return { ...claims, open }
+}
+
+/**
+ * The rejection a capsule is sealed under. An open policy the wire itself answers is no open policy, so the round is sealed
+ * as the sibling verdict that answers it, else (a host sensor did) as the first sibling's own rejection. With no such
+ * sibling the claim's own stands: the review's wire gate reads the same sensor and refuses it.
+ */
+function sealedRejectOf(
+  called: string,
+  { reasonCode, hint, witness }: RoundExecutionResult,
+  { open, vetoed }: OpenPolicyClaims,
+): { readonly called: string; readonly reasonCode: string; readonly reason: string } {
+  const veto = reasonCode === EFFECT_POLICY_OPEN ? vetoed.find(v => v.oracle === called) : undefined
+  // An open claim dropped for its premise is sealed as the open one that stands.
+  const isDropped =
+    reasonCode === EFFECT_POLICY_OPEN && veto === undefined && !open.includes(called)
+  const standing = isDropped ? (open[0] ?? called) : called
+  const own = { called: standing, reasonCode, reason: hint ?? reasonCode }
+  if (veto === undefined || witness?.kind !== 'unconfirmed') return own
+  const { vetoingOracle, kind } = veto.by
+  const judged = witness.rejects.filter(r => r.reasonCode !== EFFECT_POLICY_OPEN)
+  const by = judged.find(r => r.oracle === vetoingOracle) ?? judged[0]
+  return by === undefined
+    ? own
+    : { called: by.oracle, reasonCode: by.reasonCode, reason: `${kind}: ${by.reasonCode}` }
 }
 
 function hostGapOf(
@@ -213,17 +262,21 @@ function hostGapOf(
   const { probe, hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
   const claimOf = (oracle: string) => sealedOracleOf(roundClaimOf(state, input, oracle))
-  const open = openCandidateOf(called, result)
+  const policy = openPolicyOf(core, state, called, result)
+  const sealed = sealedRejectOf(called, result, policy)
+  // Two routes of one sealed family (a read and a write of the tenancy kernel) are one claim of the capsule.
+  const openClaims = [...new Set(policy.open.map(claimOf))]
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
   const { actorPersona } = wire.facts.find(f => f.exchangeId === probe) ?? {}
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
-    oracle: claimOf(called),
-    openClaim: open === null ? null : claimOf(open),
-    reasonCode: result.reasonCode,
-    reason: result.hint ?? result.reasonCode,
+    oracle: claimOf(sealed.called),
+    openClaims,
+    scopedVetoes: policy.vetoed.map(v => v.by),
+    reasonCode: sealed.reasonCode,
+    reason: sealed.reason,
     missingFact: null,
     facts: wire.facts.map(kisFactOf),
     claims: {
@@ -305,12 +358,15 @@ function withReviewStanding(
   const isOwnCreate =
     settled.hint?.includes(READ_ONLY_SEEDED_PIVOT) === true &&
     createdProbedObject(state, gap.claims.probe)
-  if (gap.openClaim === null && !isOwnCreate) return settled
-  const claim = { ...gap, oracle: gap.openClaim ?? gap.oracle }
-  const intake = liveIntakeOf(() => captureHostGapSnapshot(claim, gap.custody), core.runId, {
-    kind: 'deliveries',
-    deliveriesOf: () => gap.deliveries,
-  })
+  if (gap.openClaims.length === 0 && !isOwnCreate) return settled
+  const intakes = (gap.openClaims.length === 0 ? [gap.oracle] : gap.openClaims).map(oracle =>
+    liveIntakeOf(() => captureHostGapSnapshot({ ...gap, oracle }, gap.custody), core.runId, {
+      kind: 'deliveries',
+      deliveriesOf: () => gap.deliveries,
+    }),
+  )
+  // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
+  const intake = intakes.find(i => i.kind === 'live_effect') ?? intakes[0]!
   const result = withNextMove(settled, intake, isOwnCreate)
   if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
   const { facts } = result

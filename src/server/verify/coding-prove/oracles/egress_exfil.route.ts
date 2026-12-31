@@ -1,6 +1,6 @@
 /** The `egress_exfil` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 import { egressExfilClaimOf, hasSeededVictim, minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
@@ -47,10 +47,14 @@ await kovo.probe(() => importFile('../../..' + s.path))`,
 
 /**
  * Universal `kovo-run --prove` candidate: an OOB canary beside a watched secret (the owner's seeded canary, or the host's
- * planted file), sent by both the silent control and the probe. A bare callback is `oob_custody`, which takes its witness.
+ * planted file), sent by both the silent control and the probe. A bare callback is `oob_custody`'s own claim.
  */
 export const canSettle: RouteCanSettle = f => egressExfilClaimOf(f) !== null
 
 /** The planted file is the watched secret of a round that seeded no owner canary. */
-export const selectMode: RouteSelectMode = f =>
-  !hasSeededVictim(f) && minted(f, 'fsSentinel') ? 'fs_sentinel_egress' : null
+export const admitModes: RouteAdmitModes = f => [
+  {
+    mode: !hasSeededVictim(f) && minted(f, 'fsSentinel') ? 'fs_sentinel_egress' : null,
+    phase: 'mutates_target',
+  },
+]

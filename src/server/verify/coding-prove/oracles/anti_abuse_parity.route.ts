@@ -1,7 +1,7 @@
 /** The `anti_abuse_parity` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { singleProbe, soleArm, unwitnessed } from '../prove-sealed-round-facts.ts'
+import { singleProbe, soleArm } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_burst' },
@@ -36,7 +36,6 @@ export const canSettle: RouteCanSettle = f => {
   const control = soleArm(f, 'validControl') ?? soleArm(f, 'probe')
   const burst = f.exchanges.filter(e => e.roleTag === 'invalidGuess')
   return (
-    unwitnessed(f) &&
     singleProbe(f) !== null &&
     control !== null &&
     burst.length > 1 &&

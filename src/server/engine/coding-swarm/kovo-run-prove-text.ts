@@ -241,6 +241,8 @@ export interface ProveJsonV2 {
   readonly reasonCode: string | null
   readonly operationKey: string | null
   readonly receiptId: string | null
+  /** Every other claim the same rounds confirmed, each a finding with its own receipt (`[]`: one claim). */
+  readonly alsoConfirmed: readonly { readonly oracle: string; readonly receiptId: string | null }[]
   readonly kernel: ProveKernelFields | null
   readonly timeline: readonly ProveTimelineRow[]
   readonly codeFrame: readonly string[]
@@ -414,6 +416,10 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     reasonCode: d.reasonCode,
     operationKey: dispositionKeyOf(d),
     receiptId: d.kind === 'confirmed' ? (o.receiptId ?? null) : null,
+    alsoConfirmed: (o.additionalConfirmations ?? []).map(({ oracle, receiptId = null }) => ({
+      oracle,
+      receiptId,
+    })),
     kernel: d.kind === 'confirmed' ? null : kernelFieldsOf(o.rejectionFacts, s.text),
     timeline,
     codeFrame,
@@ -478,6 +484,7 @@ export function renderProveRunPlainText(view: ProveTextView): string {
     ...(doc.diagnosis === null ? [] : [`diagnosis: ${doc.diagnosis}`]),
     ...diagnosticLinesOf(doc.diagnostics),
     ...(doc.receiptId === null ? [] : [`receipt: ${doc.receiptId}`]),
+    ...doc.alsoConfirmed.map(c => `also confirmed: ${c.oracle} receipt: ${c.receiptId ?? 'none'}`),
     ...doc.hint.map(l => `hint: ${l}`),
     ...(doc.example === null ? [] : exampleLinesOf(doc.example)),
     ...doc.cleanup,

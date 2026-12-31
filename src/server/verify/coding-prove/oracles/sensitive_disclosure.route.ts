@@ -1,7 +1,7 @@
 /** The `sensitive_disclosure` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
-import { minted, unwitnessed } from '../prove-sealed-round-facts.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
+import { minted, type SealedRoundFacts } from '../prove-sealed-round-facts.ts'
 
 /** The exposing read is what a universal round marks as its probe. */
 const EXPOSURE_ALIASES = { exposure: ['probe'] }
@@ -52,16 +52,22 @@ for (const n of ns) await kovo.control('exposure', () => b.fetch(n + '/card'))`,
   ],
 }
 
+const plantsSecret = (f: SealedRoundFacts): boolean =>
+  f.boundSlots.has('plant') && minted(f, 'mutationCanary')
+
 /**
  * Universal `kovo-run --prove` candidate: an exposing read (bound `exposure`, or the marked probe) after the viewer's
  * `lowBefore`, beside the owner's canary `plant` or the `privileged` reads of a projection.
  */
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) &&
   f.boundSlots.has('lowBefore') &&
   (f.boundSlots.has('exposure') || f.boundSlots.has('probe')) &&
-  (f.boundSlots.has('privileged') || (f.boundSlots.has('plant') && minted(f, 'mutationCanary')))
+  (f.boundSlots.has('privileged') || plantsSecret(f))
 
-/** The bound `privileged` reads are what a projection differential compares. */
-export const selectMode: RouteSelectMode = f =>
-  f.boundSlots.has('privileged') ? 'projection_differential' : null
+/** The bound `privileged` reads are what a projection differential compares; a planted canary is a secret of its own. */
+export const admitModes: RouteAdmitModes = f => [
+  ...(plantsSecret(f) ? [{ mode: null, phase: 'read_only_prep' } as const] : []),
+  ...(f.boundSlots.has('privileged')
+    ? [{ mode: 'projection_differential', phase: 'read_only_prep' } as const]
+    : []),
+]

@@ -1,6 +1,6 @@
 /** The `intra_tenant_rbac` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 import { equalRankPeers } from '../prove-probe-owners.ts'
 import {
   egressExfilClaimOf,
@@ -8,8 +8,6 @@ import {
   minted,
   singleProbe,
   soleArm,
-  unwitnessed,
-  witnessedOnly,
   type SealedRoundFacts,
 } from '../prove-sealed-round-facts.ts'
 
@@ -101,12 +99,25 @@ await kovo.probe(() => write(b, kovo.mint('mutationCanary')), { observe: () => a
 }
 
 /**
- * Universal `kovo-run --prove` candidate (auto): an authenticated probe (the host reads the refusals off the wire);
- * `self_grant` witness opts in. A round whose mints name a non-AuthZ claim alone is never one, nor is an unwitnessed
- * one making an `egress_exfil` claim (`egressExfilClaimOf`).
+ * The round names a write of the prober's own authority: the restricted field with the prober's own id leaf, or a
+ * restricted read refused before the probe and served after it.
+ */
+const namesSelfGrant = (f: SealedRoundFacts): boolean =>
+  ['restrictedWritePath', 'selfIdentityPath'].every(p => f.paramNames.has(p)) ||
+  ['deniedBefore', 'grantedAfter'].every(slot => f.boundSlots.has(slot))
+
+/** The arms only a self-grant round binds. The route settles a round holding them all as `self_role_grant`, whatever mode it is under. */
+const GRANT_ARMS = ['superiorControl', 'deniedBefore', 'aliveBefore', 'grantedAfter', 'aliveAfter']
+const isGrantRound = (f: SealedRoundFacts): boolean =>
+  GRANT_ARMS.every(slot => f.boundSlots.has(slot))
+
+/**
+ * Universal `kovo-run --prove` candidate (auto): an authenticated probe (the host reads the refusals off the wire).
+ * A round whose mints name a non-AuthZ claim alone is never one, nor is one making an `egress_exfil` claim
+ * (`egressExfilClaimOf`) that names no self-grant.
  */
 export const canSettle: RouteCanSettle = f =>
-  ((unwitnessed(f) && egressExfilClaimOf(f) === null) || witnessedOnly(f, 'self_grant')) &&
+  (egressExfilClaimOf(f) === null || namesSelfGrant(f)) &&
   !hasExclusiveNonAuthzMint(f) &&
   singleProbe(f)?.authenticated === true
 
@@ -127,8 +138,20 @@ function resourceScoped(f: SealedRoundFacts): boolean {
   )
 }
 
-/** The declared self-grant witness, then the per-resource grant shape; else the tenant-wide role claim. */
-export const selectMode: RouteSelectMode = f => {
-  if (witnessedOnly(f, 'self_grant')) return 'self_role_grant'
-  return resourceScoped(f) ? 'resource_scoped_rbac' : null
-}
+/**
+ * The per-resource grant shape, else the tenant-wide role claim (a round holding every self-grant arm makes neither); and
+ * the self-grant the round names. That one replays the write as a fresh twin on the round's own fork, so it settles last.
+ */
+export const admitModes: RouteAdmitModes = f => [
+  ...(!isGrantRound(f) && (egressExfilClaimOf(f) === null || !namesSelfGrant(f))
+    ? [
+        {
+          mode: resourceScoped(f) ? 'resource_scoped_rbac' : null,
+          phase: 'mutates_target',
+        } as const,
+      ]
+    : []),
+  ...(namesSelfGrant(f)
+    ? [{ mode: 'self_role_grant', phase: 'terminal_fork_dispose' } as const]
+    : []),
+]

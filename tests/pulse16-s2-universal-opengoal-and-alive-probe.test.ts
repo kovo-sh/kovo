@@ -3,7 +3,7 @@
  * pass discharges ONE candidate's deferred live `OpenGoal` broker (the REAL `settlementBrokersOf` brokers, bound before
  * the candidate's first settlement) and re-runs the whole REAL `settleUniversalSet` (ambiguity check included):
  * `NeedFreshRebracket` confirms its vulnerable twin, rejects its clean twin (0 FP), and a re-run confirming two kernels
- * still fails closed `ambiguous_multi_oracle`; a confirmed or ambiguous first pass never sends a broker hop.
+ * keeps every distinct confirmation; a confirmed or contradicting first pass never sends a broker hop.
  * The candidates' verdicts are SYNTHETIC kernel stand-ins reading the recorded loopback transcript (labelled below);
  * the brokers, tactic tables, tactic loop, deferral and set settlement are the production modules.
  */
@@ -128,6 +128,7 @@ const FACTS = {
   proveCalls: 1,
   witnesses: new Set(),
   mintKinds: new Set(),
+  arms: { kind: 'none' },
 } as unknown as SealedRoundFacts
 
 /** The production universal pipeline over `candidates`: live tables bound once, first, then the one tactic loop. */
@@ -145,6 +146,7 @@ async function settleUniversal(candidates: readonly Candidate[]) {
     const settled: SettledCandidate[] = []
     const universal = candidates.map((c, i) => ({
       oracle: c.oracle,
+      mode: null,
       settle: async () => {
         const result = await c.settleOnce()
         settled.push({ candidateKey: c.oracle, result, plan: c.plan, tactics: tables[i]! })
@@ -320,12 +322,17 @@ describe('(1) universal round: NeedFreshRebracket via the live broker', () => {
     assert.ok(counters.includes('coding_prove.universal.opengoal.NeedFreshRebracket.unavailable'))
   })
 
-  test('a re-run where two kernels confirm still fails closed ambiguous_multi_oracle', async t => {
+  test('a re-run where two kernels confirm keeps both, over one bracket', async t => {
     const { out, passes, brokerHops } = await writeRound(t, 'vulnerable', true)
     assert.equal(passes, 2)
     assert.equal(brokerHops.length, 2, 'the brokers send the bracket at most once per round')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(out.witness?.kind === 'settled')
+    assert.equal(out.witness.oracle, 'cross_tenant_write')
+    assert.deepEqual(
+      out.witness.alsoConfirmed.map(c => c.oracle),
+      ['shadow_write'],
+    )
   })
 })
 
@@ -362,12 +369,19 @@ describe('(2) only a 0-confirmation pass discharges a broker', () => {
     {
       confirmed: true,
       reasonCode: 'kernel_confirmed',
-      witness: { kind: 'settled', oracle: 'a', candidates: ['a'], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'a',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: ['a'],
+        unsettled: [],
+      },
     },
     {
       confirmed: false,
-      reasonCode: 'ambiguous_multi_oracle',
-      witness: { kind: 'ambiguous', confirming: [], candidates: [] },
+      reasonCode: 'premise_conflict',
+      witness: { kind: 'conflict', claims: [], candidates: [] },
     },
   ] as unknown as RoundExecutionResult[])
     test(`${out.reasonCode}: the first pass stands verbatim`, async () => {

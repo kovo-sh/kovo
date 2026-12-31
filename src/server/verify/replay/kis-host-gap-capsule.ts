@@ -12,9 +12,11 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
 import type { CapsuleCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import type { ScopedCrossCandidateVeto } from '../coding-prove/scoped-candidate-veto.ts'
 import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
 import { capturedCustodyOf, decodeCustodyPlane } from './kernel-input-custody-codec.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
+import type { KisAuthzCoreCapsule } from './kis-authz-core-shape.ts'
 import type {
   KernelInputSnapshotV1,
   KisCanary,
@@ -77,6 +79,17 @@ export function nonCodecClaimOf(oracle: string): NonCodecClaim {
     : { kind: 'protocol_state', sub: id }
 }
 
+/** The route claim each AuthZ core judges: its capsule is sealed under the core's own name, never the claim's. */
+const CLAIM_OF_AUTHZ_CORE: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    authz_effect: 'tenancy_canary',
+    wire_rbac: 'access_control',
+  } satisfies Record<KisAuthzCoreCapsule['family'], string>),
+)
+
+/** The claim ({@link sealedOracleOf}) a kernel capsule sealed under `oracle` already holds. */
+export const claimHeldBy = (oracle: string): string => CLAIM_OF_AUTHZ_CORE.get(oracle) ?? oracle
+
 /** Whether a kernel oracle judged a sealed round, and what the capsule kept of that evaluation. */
 export type KernelJudgment =
   | 'judged_replayable'
@@ -125,10 +138,12 @@ export interface HostGapRound {
   readonly canaries: readonly KisCanary[]
 }
 
-/** A rejected round as the host closes it, with the run's custody and the claim whose policy its wire left open. */
+/** A rejected round as the host closes it, with the run's custody and the claims whose policy its wire left open. */
 export interface RejectedRoundGap extends HostGapRound {
-  /** Sealed name of a claim no kernel can settle (`effect_policy_open`): `oracle` itself, another candidate, or none. */
-  readonly openClaim: string | null
+  /** Sealed name of every claim no kernel can settle (`effect_policy_open`): `oracle` itself, other candidates, or none. */
+  readonly openClaims: readonly string[]
+  /** The wire facts that dropped a claim its candidate had left open, one per dropped claim. */
+  readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
   readonly custody: CapsuleCustody
   /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
   readonly deliveries: readonly SealedDeliveryFact[]
