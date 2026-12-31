@@ -33,6 +33,7 @@ import {
   isShieldableMint,
   redactKeepingCanaries,
   scanKisBytes,
+  type ShieldedLabels,
 } from './kis-wire-fidelity.ts'
 
 declare const SEALED_CREDENTIAL_TEXT: unique symbol
@@ -74,7 +75,11 @@ export interface CapsuleValueSeal {
   /** Text with each credential of the capsule it spells replaced by that credential's fingerprint. */
   readonly sealText: (text: string) => SealedCredentialText
   /** Canary-shielded `redact()` (already sealed values survive it). */
-  readonly redact: (text: SealedCredentialText, keep?: readonly string[]) => string
+  readonly redact: (
+    text: SealedCredentialText,
+    keep?: readonly string[],
+    labels?: ShieldedLabels,
+  ) => string
   /** What a secret scan of recorded bytes finds: only `clean` ones persist. */
   readonly scanBytes: (bytes: Uint8Array) => BinarySecretScanResult
   /** Whether a header value is a credential: one by its own name (`isNamed`), or by its name on another exchange. */
@@ -258,7 +263,8 @@ export function capsuleValueSealOf(capsule: {
         sealTravellingCredentials(handled, travelling, travellingIn, canaries, sealSlot),
       )
     },
-    redact: (v, keep = []) => redactKeepingCanaries(v, [...keep, ...canaries], [], texts),
+    redact: (v, keep = [], labels = 'kept') =>
+      redactKeepingCanaries(v, [...keep, ...canaries], [], texts, labels),
     isCredentialLine: (value, isNamed) => isNamed || headerLines.has(value),
   }
   return seal

@@ -316,6 +316,16 @@ describe('5. a labelled token no field names', () => {
       assert.ok(bodyOf(round([shown(`<a href="/f?token=${value}">B</a>`)])).includes('[redacted]'))
   })
 
+  test('CLEAN: a form pair that did not decode live gains no name from a token sealed elsewhere', () => {
+    const form = {
+      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestBody: `csrf_token=${TOKEN}.%ZZ&title=a`,
+    }
+    const s = round([shown(LINK)], form, `POST ${DOC}`)
+    const sent = String(s.facts.find(f => f.exchangeId === 'p')?.requestBody)
+    assert.ok(!sent.includes(TOKEN) && !sent.startsWith('csrf_token='), sent)
+  })
+
   const unknown = { requestHeaders: { 'x-link': 'Zk3Lq9XvB7nM2pR5' } }
 
   test('TP: the probe sends another value of unknown source, so it is not the hidden one', () => {

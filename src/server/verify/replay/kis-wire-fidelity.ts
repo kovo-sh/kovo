@@ -40,12 +40,15 @@ function shieldSpans(text: string, live: number): (readonly [number, number])[] 
 }
 
 /**
- * A redacted hunk that swallowed shields: each shield kept, and each other run of the hunk one placeholder, but for the bare
- * label of the shielded value (`token=`), which holds no secret.
+ * What becomes of the bare label (`token=`) of a shielded value. `kept`: free text, where it holds no secret. `cut`: a plane
+ * of `name=value` pairs, whose own seal alone decides which name stays (one that did not decode live must not on replay).
  */
-function rebuildHunk(deleted: string, live: number): string {
+export type ShieldedLabels = 'kept' | 'cut'
+
+/** A redacted hunk that swallowed shields: each shield kept, each other run one placeholder, but for a `kept` label. */
+function rebuildHunk(deleted: string, live: number, labels: ShieldedLabels): string {
   if (shieldSpans(deleted, live).length === 0) return PLACEHOLDER
-  const kept = (run: string): string => (isBareLabel(run) ? run : PLACEHOLDER)
+  const kept = (run: string): string => (labels === 'kept' && isBareLabel(run) ? run : PLACEHOLDER)
   let out = ''
   let cursor = 0
   for (const [s, e] of shieldSpans(deleted, live)) {
@@ -81,6 +84,7 @@ function restoreOverwrittenShields(
   output: string,
   live: number,
   named: readonly string[],
+  labels: ShieldedLabels,
 ): string | null {
   const spans = shieldSpans(input, live)
   if (shieldSpans(output, live).length === spans.length) return output
@@ -109,7 +113,7 @@ function restoreOverwrittenShields(
             : -1
           : input.indexOf(seg, i + 1)
       if (end <= i) return null
-      if (placeholder === PLACEHOLDER) out += rebuildHunk(input.slice(i, end), live)
+      if (placeholder === PLACEHOLDER) out += rebuildHunk(input.slice(i, end), live, labels)
       else if (spans.some(([s, e]) => s < end && e > i)) return null
       else out += placeholder
       hunks.push([i, end])
@@ -159,6 +163,7 @@ export function redactKeepingCanaries(
   canaries: readonly string[],
   secrets: readonly NamedSecret[] = [],
   texts: KisTextWork = DIRECT_TEXT_WORK,
+  labels: ShieldedLabels = 'cut',
 ): string {
   if (!text) return text
   // A shield inside a named secret would hide that secret from its exact match: only a value the named secrets leave
@@ -176,7 +181,7 @@ export function redactKeepingCanaries(
   })
   const redacted = scrub(shielded)
   const named = secrets.map(s => s.placeholder).filter(p => p !== '')
-  let out = restoreOverwrittenShields(shielded, redacted, live.length, named) ?? redacted
+  let out = restoreOverwrittenShields(shielded, redacted, live.length, named, labels) ?? redacted
   live.forEach((c, i) => {
     out = out.split(shieldToken(i)).join(c)
   })
