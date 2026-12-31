@@ -541,7 +541,14 @@ describe('DJ-RCP S2 pure lineage rules', () => {
         key,
         origin,
         cookie: cookieOf('tok', STRONG_A, '/'),
-        ...{ setAt: 0, heldSince: 0, rotatedFromResponse: true, writeCount: 1, liveSeeded: false },
+        ...{
+          setAt: 0,
+          heldSince: 0,
+          rotatedFromResponse: true,
+          vaultWrite: { kind: 'none' },
+          writeCount: 1,
+          liveSeeded: false,
+        },
       })
       return jar
     }
@@ -621,6 +628,7 @@ describe('DJ-RCP S2 pure lineage rules', () => {
       setAt: 0,
       heldSince: 0,
       rotatedFromResponse: true,
+      vaultWrite: { kind: 'none' },
       liveSeeded: false,
       writeCount: 1,
     })

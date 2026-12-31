@@ -444,7 +444,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     )
       return
     const url = new URL(origin)
-    // Only the pair's own cookies leave the round: rotations of the persona's Vault session cookie (attested at write)
+    // Only the pair's own cookies leave the round: rotations of the persona's Vault session cookie (stated at write)
     // and the carrier cookies of the adopted tokens. Every other round-minted cookie stays round-isolated.
     const carriers = new Set(
       tokens.flatMap(([, t]) =>
@@ -453,7 +453,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     )
     for (const [key, entry] of round.cookies) {
       if (isClonedCookie(entry) || !jarredCookieAdmits(entry, url)) continue
-      if (entry.vaultValueAtWrite === undefined && !carriers.has(entry.cookie.name)) continue
+      if (entry.vaultWrite.kind === 'none' && !carriers.has(entry.cookie.name)) continue
       this.makeJarCookieRoom(base, key, bindOpts)
       const { name, value } = entry.cookie
       const label = `jar:${base.session}:${name}`

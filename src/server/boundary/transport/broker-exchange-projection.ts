@@ -43,7 +43,7 @@ import {
   hardMaxBodyBytes,
   normalizeRunKey,
 } from './broker-types.ts'
-import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
+import { vaultWritesOf } from './broker-jar-vault-write.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import {
   captureJarCookiesAndCsrf,
@@ -120,10 +120,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       const { stored, refused } = splitResponseCookies(s.crossSite, s.response.headers, url)
       s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
       const response = { ...s.response, headers: stored }
-      const login = s.replaceableLogin
-      const vaultAt = (cookiePath: string): ReadonlyMap<string, string> =>
-        login === null ? new Map() : vaultCookiesAt(login, cookiePath).cookies
-      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, vaultAt, opts)
+      const writes = vaultWritesOf(s)
+      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, writes, opts)
       s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
     }
   }

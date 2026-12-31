@@ -268,6 +268,7 @@ async function renewing(
       'set-cookie': `sid=${value}; Path=/; HttpOnly; SameSite=${sameSite}`,
     })
     if (req.url === '/callback') return void res.writeHead(200, set('renewedSession2')).end('ok')
+    if (req.url === '/renew') return void res.writeHead(200, set('renewedAgain4')).end('ok')
     if (req.url === '/visitor') return void res.writeHead(200, set('visitorSession3')).end('ok')
     if (req.url === '/away') return void res.writeHead(302, { location: other.origin }).end()
     res.writeHead(200).end('ok')
@@ -359,6 +360,48 @@ describe('a session cookie the app renews on a request from another site that le
     assert.deepEqual(await attested(), { sid: 'Lax' })
     await exchange('/callback', { hostCrossSite: 'post_navigation', method: 'POST' })
     assert.equal(await attested(), undefined)
+  })
+})
+
+describe('whose session a renewed cookie is', () => {
+  const sent = async (app: Awaited<ReturnType<typeof renewing>>, path = '/items') => {
+    const { armIdentity: id } = await app.exchange(path)
+    const kind = id?.kind === 'attested' ? id.principal.kind : id?.kind
+    return [app.arrivals.at(-1), kind]
+  }
+
+  for (const token of [false, true])
+    for (const [hostCrossSite, sameSite] of [
+      ['post_navigation', 'Lax'],
+      ['navigation', 'Strict'],
+    ] as const)
+      test(`stays open when the request left the login cookie out: ${hostCrossSite}, ${token ? 'with' : 'no'} token`, async t => {
+        const app = await renewing(t, { sameSite, token })
+        assert.deepEqual(await sent(app), ['sid=vaultSession1', 'persona'])
+        // The app sees no session on this request and opens a visitor's; Chromium holds that one from here on.
+        const method = hostCrossSite === 'navigation' ? 'GET' : 'POST'
+        await app.exchange('/visitor', { hostCrossSite, method })
+        assert.deepEqual(await sent(app), ['sid=visitorSession3', 'unattested'])
+        // Neither the same value again nor one the app renews it into says more.
+        assert.deepEqual(await sent(app, '/visitor'), ['sid=visitorSession3', 'unattested'])
+        assert.deepEqual(await sent(app, '/renew'), ['sid=visitorSession3', 'unattested'])
+        assert.deepEqual(await sent(app), ['sid=renewedAgain4', 'unattested'])
+      })
+
+  test('is the persona when the request carried the login cookie, from another site too', async t => {
+    for (const hostCrossSite of [undefined, 'navigation'] as const) {
+      const app = await renewing(t, { sameSite: 'Lax', token: false })
+      await app.exchange('/callback', hostCrossSite === undefined ? {} : { hostCrossSite })
+      assert.deepEqual(await sent(app, '/renew'), ['sid=renewedSession2', 'persona'])
+      assert.deepEqual(await sent(app), ['sid=renewedAgain4', 'persona'])
+    }
+  })
+
+  test('stays the persona when a request without the login cookie repeats its renewed value', async t => {
+    const app = await renewing(t, { sameSite: 'Lax', token: false })
+    await app.exchange('/callback')
+    await app.exchange('/callback', { hostCrossSite: 'post_navigation', method: 'POST' })
+    assert.deepEqual(await sent(app), ['sid=renewedSession2', 'persona'])
   })
 })
 

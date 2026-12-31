@@ -61,6 +61,7 @@ function jarWith(
         setAt: Date.now(),
         heldSince: Date.now(),
         rotatedFromResponse: false,
+        vaultWrite: { kind: 'none' },
         liveSeeded: false,
       },
       writeCount: 1,
