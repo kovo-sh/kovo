@@ -121,7 +121,9 @@ describe('role policy', () => {
       .flatMap(file => {
         const module = `src/${file.replaceAll('\\', '/')}`
         const source = readFileSync(module, 'utf8')
-        const names = [...source.matchAll(/^export const (\w+) = createServerFn\(/gm)].map(m => m[1])
+        const names = [...source.matchAll(/^export const (\w+) = createServerFn\(/gm)].map(
+          m => m[1],
+        )
         assert.equal(names.length, source.split('createServerFn(').length - 1, module)
         return names.map(name => `${module} ${name}`)
       })

@@ -151,7 +151,11 @@ test('the plain path is refused for a viewer and served to an admin', async t =>
 })
 
 const ESCAPED = [
-  ['the audit log with an escaped id', `/_serverFn/${escapeFirst(AUDIT_LOG_ID)}`, 'readAuditLogAction'],
+  [
+    'the audit log with an escaped id',
+    `/_serverFn/${escapeFirst(AUDIT_LOG_ID)}`,
+    'readAuditLogAction',
+  ],
   ['lab mail with an escaped id', `/_serverFn/${escapeFirst(LAB_MAIL_ID)}`, 'readLabMail'],
   [
     'the audit log with an escaped prefix',
