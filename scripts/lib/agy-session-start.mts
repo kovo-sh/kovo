@@ -120,9 +120,7 @@ export async function startAgySession(
     score(c) >= STANDARD_ADMISSION_RATIO ? (entries.get(c.node) ?? {}) : {}
   const pick = [...live].sort(
     (a, b) =>
-      byPlacementTier(order(a), order(b)) ||
-      score(b) - score(a) ||
-      a.node.localeCompare(b.node),
+      byPlacementTier(order(a), order(b)) || score(b) - score(a) || a.node.localeCompare(b.node),
   )[0]
   const want = { key: p.key, node: pick.node, account: pick.account, pinnedAt }
   const got = o.store.writePin(want, { replace: Boolean(p.movedFrom) })

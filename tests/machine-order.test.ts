@@ -110,7 +110,7 @@ const takes = (d: Decision, node: string) =>
 const gateDemand = { ts: Date.now(), label: 'merge-gate' }
 const untiered = (nodes: readonly Node[]) =>
   nodes.map(({ placementTier: _t, ...n }) => n as unknown as Node)
-const quiet = <T,>(fn: () => T): T => {
+const quiet = <T>(fn: () => T): T => {
   const write = process.stderr.write
   process.stderr.write = (() => true) as typeof process.stderr.write
   try {
@@ -162,7 +162,10 @@ describe('selectNode', () => {
   })
 
   test('inside tier 2 the least loaded machine wins, as without the field', () => {
-    const nodes = [slow(), ...WORKERS.map((n, i) => row(n, { placementTier: 2, ...load(16 - i * 5) }))]
+    const nodes = [
+      slow(),
+      ...WORKERS.map((n, i) => row(n, { placementTier: 2, ...load(16 - i * 5) })),
+    ]
     takes(selectNode(nodes, CODING), 'd')
     takes(selectNode(untiered(nodes.slice(1)), CODING), 'd')
   })
@@ -227,7 +230,10 @@ describe('no field on any node', () => {
         }),
       )
       const inflight: Inflight = Object.fromEntries(
-        nodes.map(n => [n.name, { cores: next(6), ramGb: next(20), jobs: next(4), gates: next(2) }]),
+        nodes.map(n => [
+          n.name,
+          { cores: next(6), ramGb: next(20), jobs: next(4), gates: next(2) },
+        ]),
       )
       const lastPlacedAt = Object.fromEntries(nodes.map(n => [n.name, next(1000)]))
       return { nodes, inflight, o: { lastPlacedAt, gateDemand: next(3) === 0 ? gateDemand : null } }
@@ -381,7 +387,13 @@ describe('the places that rank by themselves', () => {
     assert.deepEqual(plan([open, a!, b!]), ['a', 'b', 'slow'])
     assert.deepEqual(plan(untiered([a!, open, b!])), ['slow', 'a', 'b'])
     assert.deepEqual(plan([open, { ...a!, ...NO_CPU }, b!]), ['b', 'slow'])
-    assert.deepEqual(plan([{ ...a!, ...load(31) }, { ...open, ...load(28) }]), ['slow'])
+    assert.deepEqual(
+      plan([
+        { ...a!, ...load(31) },
+        { ...open, ...load(28) },
+      ]),
+      ['slow'],
+    )
   })
 
   test('review routes: admitted machines by tier, then the refused ones by tier', async () => {
@@ -450,12 +462,14 @@ describe('the places that rank by themselves', () => {
 })
 
 describe('the field', () => {
-  const NODES = [{ name: 'plain' }, { name: 'late', placementTier: 3 }, { name: 'early', placementTier: 2 }]
+  const NODES = [
+    { name: 'plain' },
+    { name: 'late', placementTier: 3 },
+    { name: 'early', placementTier: 2 },
+  ]
   const env = {
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: NODES }),
-    KOVO_POOL_PROBE_FIXTURE: probeFixture(
-      Object.fromEntries(NODES.map(n => [n.name, IDLE_PROBE])),
-    ),
+    KOVO_POOL_PROBE_FIXTURE: probeFixture(Object.fromEntries(NODES.map(n => [n.name, IDLE_PROBE]))),
   }
   const TIERS = [undefined, 3, 2]
 

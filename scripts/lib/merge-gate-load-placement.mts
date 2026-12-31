@@ -125,9 +125,7 @@ export function planGatePlacement(
   })
   const anyFits = byLoad.some(r => fits(r.withGate))
   // The machine order ranks nodes that fit; with none, the least loaded one stays first.
-  const judged = anyFits
-    ? byLoad.toSorted((a, b) => byPlacementTier(a.c.probe, b.c.probe))
-    : byLoad
+  const judged = anyFits ? byLoad.toSorted((a, b) => byPlacementTier(a.c.probe, b.c.probe)) : byLoad
   const decisions = judged.map((r, i): GatePlacementDecision => ({
     name: r.c.name,
     loadPerCore: r.lpc,
