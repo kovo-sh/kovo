@@ -6,11 +6,14 @@
  *   - the value itself, or its capsule seal: it names one credential exactly;
  *   - the vault's marker `[persona:<handle>:secret]`, or the seal a credential-named field gives that marker. One marker
  *     stands for every value the vault redacts for a persona, its email address too, so a bare marker counts only for a
- *     persona with no email address among them.
+ *     persona with no email address among them. A public client key (`loginConfig.apiKey` / `loginConfig.headers`) is no
+ *     credential, yet it shares that marker and may sit in a credential-named field: for a persona that holds one,
+ *     neither the marker nor its seal counts, only an exact value.
  *
  * No owner is named where the acting persona holds the same value or sent it in a recorded request (an echo is nobody's
  * data), nor for a binary body. The values stay here: a caller learns handles alone. Pure over recorded host facts.
  */
+import { isPublicClientKey } from '../../boundary/custody/declared-client-keys.ts'
 import { isFullEmailAddress } from '../../boundary/custody/vault-persona-slots.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
@@ -35,6 +38,7 @@ interface VaultValues {
   readonly marker: string
   readonly credentials: Set<string>
   hasEmail: boolean
+  hasPublicClientKey: boolean
 }
 
 function vaultValuesOf(secrets: readonly NamedSecret[]): ReadonlyMap<string, VaultValues> {
@@ -46,9 +50,11 @@ function vaultValuesOf(secrets: readonly NamedSecret[]): ReadonlyMap<string, Vau
       marker: secret.placeholder,
       credentials: new Set<string>(),
       hasEmail: false,
+      hasPublicClientKey: false,
     }
     out.set(handle, held)
     if (isFullEmailAddress(secret.value)) held.hasEmail = true
+    else if (isPublicClientKey(secret)) held.hasPublicClientKey = true
     else held.credentials.add(secret.value)
   }
   return out
@@ -58,8 +64,9 @@ function vaultValuesOf(secrets: readonly NamedSecret[]): ReadonlyMap<string, Vau
 function spellingsOf(held: VaultValues, own: ReadonlySet<string>): readonly string[] {
   const foreign = [...held.credentials].filter(v => !own.has(v))
   const exact = foreign.flatMap(v => [v, sealCredential(v, fingerprintOf)])
-  // A value both personas hold may be the one the marker stands for.
-  const isMarkerForeign = foreign.length > 0 && foreign.length === held.credentials.size
+  // A value both personas hold, or a public client key, may be the one the marker stands for.
+  const isMarkerForeign =
+    !held.hasPublicClientKey && foreign.length > 0 && foreign.length === held.credentials.size
   if (!isMarkerForeign) return exact
   return [...exact, fingerprintOf(held.marker), ...(held.hasEmail ? [] : [held.marker])]
 }
