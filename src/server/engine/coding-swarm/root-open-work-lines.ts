@@ -18,7 +18,7 @@ import {
   opNamesOf,
   openActedOf,
   openActedWritesOf,
-  owesIssuance,
+  owesAnswerFamily,
   type OpenOperationRow,
 } from './unproved-operations.ts'
 
@@ -83,7 +83,7 @@ function unprovedServedClaimsOf({
       !isStateChangingMethod(r.method) &&
       (r.actedBasis.kind === 'credential_issuing_3xx' ||
         isServedAcrossPersonas(r) ||
-        owesIssuance(r) ||
+        owesAnswerFamily(r) ||
         isTracedRow(r, tracedSinks)),
   )
   const rows = namedOpenRowsOf([...openActedWritesOf(open), ...reads])

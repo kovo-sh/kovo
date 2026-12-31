@@ -45,9 +45,9 @@ import {
 
 /** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
-/** The families only an answer that issued a credential asks ({@link issuanceFamiliesOf}). */
-type IssuanceFamily = 'cross_site' | 'protocol_state'
-export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | IssuanceFamily
+/** The families only some answers ask ({@link answerFamiliesOf}). */
+type AnswerFamily = 'cross_site' | 'protocol_state'
+export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | AnswerFamily
 
 /**
  * What one settling verdict answers on its operation:
@@ -457,13 +457,12 @@ function redirectStoredCookie({ redirectTarget }: SurfaceAnswer): boolean {
  * What an answer that issued a credential asks of its operation. Any such answer asks whether the credential's own rules
  * hold (`protocol_state`). A cookie stored by a redirect or a write also asks whether another site's page can bring that
  * about (`cross_site`): a browser follows the one and submits the other with no script of the app. A refusal, and a
- * signed-out bounce that stored a visitor cookie, issued nothing. The ledger holds no fact on how a request was signed in,
- * so a write that issued no cookie is not asked.
+ * signed-out bounce that stored a visitor cookie, issued nothing.
  */
 function issuanceFamiliesOf(
   a: SurfaceAnswer,
   { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
-): readonly IssuanceFamily[] {
+): readonly AnswerFamily[] {
   if (!isServedAnswer(a) && !isTellingRedirect(a, template)) return []
   const issued = a.credentialIssued ?? (redirectStoredCookie(a) ? 'cookie' : undefined)
   switch (issued) {
@@ -481,6 +480,22 @@ function issuanceFamiliesOf(
   }
 }
 
+/**
+ * What one answer asks beside the families every operation is asked: what its credential does ({@link issuanceFamiliesOf}),
+ * and `cross_site` where the app acted on a write that a cookie alone signed in, whatever it answered with: a browser
+ * attaches that cookie to another site's request too.
+ */
+function answerFamiliesOf(
+  a: SurfaceAnswer,
+  operation: Pick<SurfaceOperation, 'method' | 'template'>,
+): readonly AnswerFamily[] {
+  const isCookieWrite =
+    a.requestAuth === 'cookie_only' &&
+    isStateChangingMethod(operation.method) &&
+    hasActed(a, operation)
+  return [...issuanceFamiliesOf(a, operation), ...(isCookieWrite ? ['cross_site' as const] : [])]
+}
+
 /** The families `answers` ask of their operation (`null`: nothing named or sent it), in one fixed order. */
 export function askedProofFamiliesOf({
   answers,
@@ -490,10 +505,10 @@ export function askedProofFamiliesOf({
   readonly operation: Pick<SurfaceOperation, 'method' | 'template'> | null
 }): readonly AskedProofFamily[] {
   const asked = new Set(
-    operation === null ? [] : answers.flatMap(a => issuanceFamiliesOf(a, operation)),
+    operation === null ? [] : answers.flatMap(a => answerFamiliesOf(a, operation)),
   )
-  const byIssuance = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
-  return [...OPEN_ON_EVERY_OPERATION, ...byIssuance]
+  const byAnswer = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
+  return [...OPEN_ON_EVERY_OPERATION, ...byAnswer]
 }
 
 /** What one answer shows the app did with its request: the one reading of it every list of acted operations shares. */
@@ -724,8 +739,8 @@ export const owingOf = (
   family: AskedProofFamily,
 ): OpenOperationRow[] => rows.filter(r => r.outstandingProofFamilies.includes(family))
 
-/** Whether the row owes a family that only an answer which issued a credential asks ({@link issuanceFamiliesOf}). */
-export const owesIssuance = (r: OpenOperationRow): boolean =>
+/** Whether the row owes a family that only some answers ask ({@link answerFamiliesOf}). */
+export const owesAnswerFamily = (r: OpenOperationRow): boolean =>
   r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
 
 /** The acted writes with a family no prove round reached a verdict on. */

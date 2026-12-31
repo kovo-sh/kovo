@@ -87,6 +87,7 @@ async function surface(t: TestContext) {
     const { operationKey } = decodeProtocolRequest({ origin, method: 'POST', path, headers, body })
     const hop = routeHopOf(
       {
+        requestAuth: 'unattested',
         persona,
         req: {
           ...{ url, method: 'POST', headers, body, caller: rootCaller() },

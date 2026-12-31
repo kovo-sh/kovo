@@ -139,6 +139,7 @@ const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): 
     a.phase,
     slotOf(a.universe),
     a.persona,
+    a.requestAuth ?? 'unattested',
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,

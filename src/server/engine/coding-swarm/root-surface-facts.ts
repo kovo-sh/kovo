@@ -34,7 +34,7 @@ import {
   openRedirectedOf,
   opNamesOf,
   openServedOf,
-  owesIssuance,
+  owesAnswerFamily,
   owingOf,
   untriedWritesOf,
 } from './unproved-operations.ts'
@@ -173,7 +173,7 @@ function unprovedNonAuthzOf({
     r =>
       nonAuthzFamiliesOf(r).length > 0 &&
       (acted.has(r) ||
-        owesIssuance(r) ||
+        owesAnswerFamily(r) ||
         r.proveAttempts > 0 ||
         isTracedRow(r, tracedSinks) ||
         (isSent(r) && r.params.kind === 'declared' && r.params.unsent.names.length > 0)),

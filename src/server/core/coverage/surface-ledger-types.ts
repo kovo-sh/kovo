@@ -65,6 +65,13 @@ export interface GraphqlErrorReading {
   readonly erroredFields: readonly string[]
 }
 
+/**
+ * What signed a request in, as the broker recorded it on the wire: `cookie_only` is what a browser attaches by itself, so
+ * another site's page can send it too; `mixed`: a cookie and a credential header. `anonymous`: no credential of a persona.
+ * `unattested`: no record says.
+ */
+export type RequestAuthCarrier = 'cookie_only' | 'non_cookie' | 'mixed' | 'anonymous' | 'unattested'
+
 /** What one answered request showed, bound to its host fact-log exchange. */
 export interface SurfaceSighting {
   readonly exchangeId: string
@@ -85,6 +92,8 @@ export interface SurfaceSighting {
    * did, no tapped hop shows it, or the row predates the field.
    */
   readonly credentialIssued?: RecordedCredentialIssuance | undefined
+  /** What signed the request in. Left out: `unattested`, or the row predates the field. */
+  readonly requestAuth?: Exclude<RequestAuthCarrier, 'unattested'> | undefined
   /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
   readonly graphqlErrors?: GraphqlErrorReading | undefined
   /**
@@ -185,8 +194,8 @@ export interface ObservedMountFact {
 }
 
 /**
- * One distinct `(universe, persona, status, redirect target, served-id parameters, attested owners)` answer and the first
- * exchange that showed it.
+ * One distinct `(universe, persona, request credential carrier, status, redirect target, served-id parameters, attested
+ * owners)` answer and the first exchange that showed it.
  */
 export interface SurfaceAnswer extends SurfaceSighting {
   readonly phase: SurfacePhase

@@ -5,6 +5,7 @@ import type {
   RuntimeHttpRequest,
   RuntimeRoundCaller,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RequestAuthCarrier } from '../../src/server/core/coverage/surface-ledger-types.ts'
 import type { ServedIdParamsOf } from '../../src/server/engine/coding-swarm/served-id-params.ts'
 import { type RouteHop, routeHopOf } from '../../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 
@@ -46,6 +47,8 @@ export interface HopSpec {
   readonly operationKey?: string
   /** The run's served-id parameter reader (default: no parameter carried a served id). */
   readonly servedIdParamsOf?: ServedIdParamsOf
+  /** What the broker recorded as signing it in (default: no record). */
+  readonly requestAuth?: RequestAuthCarrier
 }
 
 /** One prove-host hop as the seam send taps it (`null`: host-internal or unscrubbable). */
@@ -77,6 +80,7 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
       pageUrl: h.landedUrl ?? h.url,
       responseBody: h.html ?? (h.json === undefined ? '' : JSON.stringify(h.json)),
       exchangeId,
+      requestAuth: h.requestAuth ?? 'unattested',
       operationKeyOf: () => h.operationKey ?? null,
       servedIdParamsOf: h.servedIdParamsOf ?? (() => []),
     },

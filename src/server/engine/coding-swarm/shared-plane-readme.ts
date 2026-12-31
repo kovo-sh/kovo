@@ -203,7 +203,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialIssued?, ' +
+      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialIssued?, requestAuth?, ' +
       'graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId, " +
       "baselineEpoch: {kind: 'attested', id} | {kind: 'unread'}}}], " +
@@ -235,7 +235,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
       'control, sealed for policy review settles it; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
-      'protocol_state only where a 2xx or redirect issued a credential, cross_site only where a redirect or a write stored a cookie; ' +
+      'protocol_state only where a 2xx or redirect issued a credential, cross_site only where a redirect or a write stored a ' +
+      'cookie, or the app acted on a write that a cookie alone signed in (requestAuth cookie_only); ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
@@ -258,6 +259,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'redirectTarget: whether the Location leaves the origin, and what its answer did (effect, as in route-ledger.jsonl); ' +
       "credentialIssued: 'cookie'|'non_cookie'|'both', how its answers handed over a credential (left out: none did); " +
+      "requestAuth: 'cookie_only'|'non_cookie'|'mixed'|'anonymous', what signed the request in, as the host recorded it on " +
+      'the wire (left out: no record says); ' +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'params: undeclared (params=undeclared in kovo-board open): no spec, schema or form names a parameter there or says ' +
