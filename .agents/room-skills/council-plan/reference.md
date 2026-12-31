@@ -163,7 +163,7 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 
 ### Step 4 — Draft Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
 
-Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 5 essays). Step 4 writes the **Draft Blueprint**, which MUST clear **Step 4b** before Step 5 user delivery:
+Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary: ... }`. Synthesize aggressively (never concatenate 5 essays). Sections, in order:
 
 0. **`## 1. Motivating Examples`** (first `##` heading): ≥100 chars of plain prose, explicit `BEFORE` / `AFTER` labels and one fenced BEFORE/AFTER block; `check-council-signoff-citations.mts --blueprint` fails closed otherwise. Items 1–10 follow it.
 1. **Provenance Header & Bitter-Lesson Re-Audit Verdict:** link all 5 `scratch/` proposals + Step 4b falsification output, exact models from `[kovo-dispatch] DONE` + swarm `model=`, any fallback/retry, explicitly list dropped seats and why (`exit 42`, quota, timeout) so `n of m` counts are honest, AND include a compact **`Bitter-Lesson Re-Audit Verdict`** line populated in Step 4b.
@@ -198,7 +198,7 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),
   3. **Invented thresholds or micro-caps** (magic numbers outside [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)),
   4. **Model cages** (host-side restrictions or crutches narrowing universal primitives/LLM reasoning instead of surfacing raw host facts or custody).
-- **Mandatory resolution & verdict:** key every falsification hit to its move ID: `M3: <objection> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every falsification hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts --blueprint <artifactDir>/<slug>-architecture.md`. Record the final one-line verdict in the blueprint:
+- **Mandatory resolution & verdict:** key every falsification hit to its move ID: `M3: <objection> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every falsification hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run the [SKILL.md](SKILL.md) Step 4b citation check. Record the final one-line verdict in the blueprint:
   ```text
   Bitter-Lesson Re-Audit Verdict: <PASS | REVISED> (<reviewer model(s)>; <N> moves tightened to custody/runtime invariants, <M> Residual Heuristic (Debt) flagged)
   ```

@@ -26,11 +26,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 > Coordinator-only rules (coordinator-callable commands, benchmark hygiene): [`coordinator/SKILL.md`](../coordinator/SKILL.md) · CLI/bridge/OOM/recovery recipes: [`recipes.md`](recipes.md).
 > Shift-left 05:00: [`shift-left-factory/SKILL.md`](../shift-left-factory/SKILL.md) · Hygiene 06:00: [`hygiene-and-retro/SKILL.md`](../hygiene-and-retro/SKILL.md) · Max throughput: [`max-throughput/SKILL.md`](../max-throughput/SKILL.md) · Harness doctrine: [`harness-design/SKILL.md`](../../skills/harness-design/SKILL.md).
 > Bitter-Lesson Factory: [`bitter-lesson-factory/SKILL.md`](../bitter-lesson-factory/SKILL.md) · Design jam: [`design-jam/SKILL.md`](../design-jam/SKILL.md).
-> Merge Ops room (`@merge-ops`) only: [`merge-train-ci/SKILL.md`](../merge-train-ci/SKILL.md) (merge train SLOs, operate/improve loops, standing single-writer lease).
-> Release Manager room (`@release-manager`) only: [`release-kovo/SKILL.md`](../release-kovo/SKILL.md).
-> Perf Velocity Ops room (`@perf-velocity-ops`) only: [`perf-velocity-ops/SKILL.md`](../perf-velocity-ops/SKILL.md).
-> Foundry Warm-Farm Ops room (`@foundry-warm-farm-ops`) only: [`foundry-warm-farm-ops/SKILL.md`](../foundry-warm-farm-ops/SKILL.md).
-> OSS Reporter room (`@oss-reporter`) only: [`oss-reporter/SKILL.md`](../oss-reporter/SKILL.md).
+> Load only in the named room: `@merge-ops` [`merge-train-ci`](../merge-train-ci/SKILL.md) · `@release-manager` [`release-kovo`](../release-kovo/SKILL.md) · `@perf-velocity-ops` [`perf-velocity-ops`](../perf-velocity-ops/SKILL.md) · `@foundry-warm-farm-ops` [`foundry-warm-farm-ops`](../foundry-warm-farm-ops/SKILL.md) · `@oss-reporter` [`oss-reporter`](../oss-reporter/SKILL.md).
 
 ## 1. Room identity & thin-orchestrator role
 

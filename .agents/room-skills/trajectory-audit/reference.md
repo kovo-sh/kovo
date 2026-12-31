@@ -21,7 +21,7 @@ Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md` with raw facts
 4. **Codebase LOC split (non-test TS from `HEAD`), paired with each recent council's `netLocDelta`:**
    ```bash
    loc() { git ls-files -- "$@" | grep -E '\.ts$' | grep -vE '(^|/)tests?/|\.test\.ts$' | xargs -r cat | wc -l; }
-   echo "kernel $(loc src/server/kernel)"
+   echo "kernel $(loc src/server/kernel src/server/proof-kernel)"
    echo "middle $(loc src/server/verify src/server/discovery src/server/engine src/server/orchestration)"
    echo "boundary $(loc src/server/boundary)"
    ```
@@ -29,7 +29,7 @@ Write `<artifactDir>/scratch/trajectory-audit-<slug>.snapshot.md` with raw facts
 
 ## 3. Step 2 — Open Strategic Question & 5-Seat Dispatch
 
-Give every seat the **byte-identical** Step 1 raw-facts brief and this single open-ended strategic question:
+Ask every seat this question:
 
 > _"Given our north star (held-out real-world SaaS TP recall at strict `0.0%` clean-twin FP), our real numbers, and the codebase at `HEAD`: are we on the right trajectory? If you were leading this project from today, what is the single highest-leverage structural bet (deletion, kernel/contract change, architecture pivot, eval fix, or staying the course) and the cheapest way to falsify it? Challenge any assumption; check `HEAD` + git history first so you don't re-propose what already exists or was tried and rejected."_
 
