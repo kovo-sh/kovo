@@ -227,6 +227,71 @@ describe('an expired login on a request from another site', () => {
   })
 })
 
+describe('a session cookie the app renews in its answer to a window from another site', () => {
+  /** The cookie the app gets from `viewer` on its next own request, after `reach` was answered with a renewed `sid`. */
+  async function renewedBy(
+    t: TestContext,
+    reach: 'navigation' | 'post_navigation',
+    login: { readonly sameSite: 'Strict' | 'Lax'; readonly token: boolean },
+  ) {
+    const arrivals: string[] = []
+    const { origin } = await listenDisposable(t, (req, res) => {
+      const { cookie = '', authorization = '' } = req.headers
+      arrivals.push([authorization, cookie].filter(part => part !== '').join(' + '))
+      const line = `sid=renewed2; Path=/; HttpOnly; SameSite=${login.sameSite}`
+      res.writeHead(200, req.url === '/callback' ? { 'set-cookie': [line] } : {}).end('ok')
+    })
+    const { sameSite } = login
+    const sid = { name: 'sid', value: 'first1', sameSite, issuedSameSite: sameSite }
+    const viewer = {
+      ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
+      ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
+      ...{ authKind: 'login', headerName: null, secret: '' },
+      session: {
+        ...{ headerType: 'cookie', adapterUsed: 'browser_session', value: 'sid=first1' },
+        bundle: {
+          cookies: [{ ...sid, domain: '127.0.0.1', path: '/' }],
+          headers: login.token ? { Authorization: TOKEN } : {},
+        },
+      },
+    } as unknown as ResolvedPersona
+    const personas = new Map([['viewer', viewer]])
+    const grant = makeLabGrant(origin, { tier: 3, personas }) as Grant
+    const broker = new SealedRunBroker({ rejectUnauthorized: false })
+    t.after(() => broker.closeTransport())
+    const send = (pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) =>
+      broker.executeHttp(
+        {
+          ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-renewed' },
+          ...{ hopCustody: 'host_choreography', session: 'jar-renewed' },
+          egress: { plane: 'script_http', roundId: null },
+          ...extra,
+        } as BrokerHttpRequest,
+        grant,
+        AbortSignal.timeout(4_000),
+      )
+    await send('/callback', { hostCrossSite: reach })
+    await send('/items')
+    return arrivals.slice(-2)
+  }
+
+  for (const [reach, sameSite] of [
+    ['post_navigation', 'Lax'],
+    ['post_navigation', 'Strict'],
+    ['navigation', 'Strict'],
+    ['navigation', 'Lax'],
+  ] as const)
+    for (const token of [true, false])
+      test(`replaces the old one: ${reach}, ${sameSite}, ${token ? 'with' : 'without'} a token`, async t => {
+        const auth = token ? [TOKEN] : []
+        const rode = reach === 'navigation' && sameSite === 'Lax' ? ['sid=first1'] : []
+        assert.deepEqual(await renewedBy(t, reach, { sameSite, token }), [
+          [...auth, ...rode].join(' + '),
+          [...auth, 'sid=renewed2'].join(' + '),
+        ])
+      })
+})
+
 describe('a form another site posts to a window', () => {
   const setOf = (cookies: string[]) => cookies.filter(name => name.startsWith('set_'))
 
