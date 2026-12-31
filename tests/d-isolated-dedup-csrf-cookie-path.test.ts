@@ -9,6 +9,7 @@
  * 3. A8-08: a name held at several paths sends the longest path that reaches the request, from the vault, an isolated
  *    login and the jar alike.
  */
+import { ASKED_BY_HOST } from '../src/server/boundary/auth/sign-in-marks.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -240,7 +241,7 @@ test('A8-06: login times are strictly ordered, and a login ended by a sibling ex
   const cache = new IsolatedSessionCache()
   let n = 0
   const mint = async () => mintedLogin({ headers: { Cookie: `sid=${(n += 1)}-abcdefgh` } })
-  const login = loginIn(mint, CANONICAL_LOGIN)
+  const login = loginIn(mint, CANONICAL_LOGIN, ASKED_BY_HOST)
   const key = { runId: 'r', sessionKey: 'k', personaHandle: HANDLE, origin }
   const at = async (served: { mintedAt: number; deadSince: number | null } | null) => {
     const out = served ? await cache.remint(key, served, login) : await cache.getOrMint(key, login)

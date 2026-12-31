@@ -309,7 +309,8 @@ export function roundQuiesceWindowOf(
     core.evidence,
     state.exchanges,
     { judged, verdictControls },
-    roundQuiesceScopeOf(core, state.session),
+    // A write proof concludes that nothing else wrote, and no record says what the round's own sign-in did to the app.
+    roundQuiesceScopeOf(core, state.session, mode === 'read' ? 'own' : 'none'),
   )
   const reject = quiesceWindowReject(quiesce, mode)
   const race = family === 'rbac' ? 'host_window' : 'kernel_input'

@@ -68,7 +68,8 @@ function runWriteFrontierOf(factLog: HostFactLog, probe: Fact): RunWriteFrontier
     const seq = ledger.dispatchedAfterSeq(f)
     if (seq < best.seq && mayAuthorContent(f)) best = { seq, boundBy: label(f) }
   }
-  const lost = ledger.unrecordedInWindow(
+  // A sign-in of the host is no authoring request: it sends the account's own credentials, nothing of the script.
+  const lost = ledger.unansweredRequestsInWindow(
     { anchorSeq: 0, endSeq: Number.POSITIVE_INFINITY },
     ANY_UNIVERSE,
   )

@@ -261,6 +261,11 @@ export class SignInCustodyGate {
     else this.#wake()
   }
 
+  /** Settles once no write to the app is under way. After {@link markSignedIn} none follows. */
+  async appAnswered(): Promise<void> {
+    while (this.#underWay().length > 0) await this.#changed.promise
+  }
+
   /** Only a completed sign-in on a local lab is handed to the operator's command. */
   beginOperatorStep(): void {
     if (!this.#policy.allowLocalLab)

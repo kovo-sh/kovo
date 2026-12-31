@@ -515,6 +515,11 @@ export async function runIsolatedVisit(
           if (deniesOrigin(denied)) onDenied(denied.origin)
         },
         onRecord: (rec, ev, raw) => {
+          // The answer to a write that outlived the visit: a fact of the run, not of the visit's result.
+          if (ev.exchange && ev.hop.admission === null) {
+            req.onExchange?.(ev.exchange, raw)
+            return
+          }
           // Recorded before the document is fulfilled: its references are known before Chromium requests them. They
           // are parsed from the bytes Chromium executes (the redacted projection rewrites `<script src>` URLs).
           const doc = ev.exchange

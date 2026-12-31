@@ -316,7 +316,10 @@ export function openRoundAuthHandshake(
       }
       const dial = await hopDialOf(core, state, core.targetOrigin, ROUND_DIAL)
       const { forkDial = null } = forkDialWireOf(dial)
-      const login = await vault.loginPersona(persona, sessionKey, state.caller, liveness, forkDial)
+      const login = await vault.loginPersona(
+        ...([persona, sessionKey, state.caller, liveness, forkDial] as const),
+        state.session,
+      )
       // A session the wire denied is released here: it never registers, so round teardown never sees it.
       if (login.kind === 'wire_auth_denied') core.wire.endSession(sessionKey)
       if (login.kind !== 'minted' && login.kind !== 'mint_unconfirmed') return login

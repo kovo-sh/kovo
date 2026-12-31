@@ -14,6 +14,7 @@ export type BrowserCustodyOp =
   | 'frame_listen'
   | 'handle_close'
   | 'host_resolve'
+  | 'late_write'
   | 'lease_close'
   | 'page_settle'
   | 'page_title'

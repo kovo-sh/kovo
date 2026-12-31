@@ -5,6 +5,7 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
@@ -40,7 +41,7 @@ const SKIP = await launchDefaultChromium(undefined, {
 
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 

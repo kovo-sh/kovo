@@ -45,6 +45,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -94,7 +95,7 @@ function mint(factLog: HostFactLog, round: readonly RecordedProveExchange[]) {
     recorded(factLog),
     round,
     judgedQuiesceSpan(round),
-    { inScopeOrigins: new Set(), leaseWindowOf: HOP_LEASE },
+    { inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT, leaseWindowOf: HOP_LEASE },
   )
   assert.equal(w.kind, 'run_window')
   if (w.kind !== 'run_window' || w.proof.kind !== 'broker_origin_quiesced')

@@ -21,6 +21,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -97,6 +98,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
       judgedQuiesceSpan(round),
       {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({
           kind: 'hop_lease',
         }),
@@ -118,6 +120,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -142,6 +145,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -158,6 +162,7 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
       const proof = proofOf(
         proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(members), {
           inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({ kind: 'hop_lease' }),
         }),
       )

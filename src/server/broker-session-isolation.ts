@@ -11,6 +11,7 @@ import { assertNever } from '../shared/run-status.ts'
 import { onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
 import { forkSessionKey, resolveIsolatedSessionKey } from './boundary/auth/broker-session-keys.ts'
 import type { IsolatedMintResult, UnisolatableReason } from './boundary/auth/isolated-mint-target.ts'
+import { ASKED_BY_HOST, type SignInAsker } from './boundary/auth/sign-in-marks.ts'
 import type { S0SessionVault } from './boundary/auth/s0-session-vault.ts'
 import type { RuntimeForkDial } from './core/ports/kovo-scan-runtime-http.ts'
 import { classifyPrincipalBinding, samePrincipal } from './core/auth/principal-binding.ts'
@@ -65,6 +66,7 @@ export interface MintIsolatedSessionInput {
   sessionKey: string
   origin?: string
   readonly universe: LoginUniverse
+  readonly askedBy: SignInAsker
 }
 
 export type MintIsolatedSessionHandler = (
@@ -85,15 +87,19 @@ export interface ServedIsolatedLogin {
   readonly deadSince: number | null
 }
 
-/** One keyed login as the cache runs it: a {@link MintIsolatedSessionHandler} bound to its universe (`loginIn`). */
+/** One keyed login as the cache runs it: a {@link MintIsolatedSessionHandler} bound to its universe and to who asked (`loginIn`). */
 interface IsolatedLogin {
   readonly universe: LoginUniverse
   readonly run: (key: IsolatedMintKey) => Promise<IsolatedMintResult>
 }
 
-export const loginIn = (mint: MintIsolatedSessionHandler, universe: LoginUniverse): IsolatedLogin => ({
+export const loginIn = (
+  mint: MintIsolatedSessionHandler,
+  universe: LoginUniverse,
+  askedBy: SignInAsker,
+): IsolatedLogin => ({
   universe,
-  run: key => mint({ ...key, universe }),
+  run: key => mint({ ...key, universe, askedBy }),
 })
 
 interface IsolatedMintKey {
@@ -571,7 +577,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   if (ownKey === null && ((held === null && !latched && leftVault === null) || req.authMutation)) return shared
   const outcome: IsolatedSessionMintOutcome =
     held === null
-      ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe))
+      ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe, ASKED_BY_HOST))
       : { kind: 'session', lookup: held }
   switch (outcome.kind) {
     case 'unisolatable':
@@ -619,10 +625,11 @@ export async function mintRoundPersonaLogin(
   cache: IsolatedSessionCache,
   mint: MintIsolatedSessionHandler | undefined,
   universe: LoginUniverse,
-  input: { runId: string; sessionKey: string; personaHandle: string; origin: string },
+  input: IsolatedMintKey & { readonly askedBy: SignInAsker & { readonly kind: 'round' } },
 ): Promise<RoundPersonaLoginOutcome> {
   if (mint === undefined) return { kind: 'mint_unbound' }
-  const outcome = await cache.getOrMint(input, loginIn(mint, universe))
+  const { askedBy, ...key } = input
+  const outcome = await cache.getOrMint(key, loginIn(mint, universe, askedBy))
   if (outcome.kind !== 'session') return outcome
   return { kind: 'minted', headers: outcome.lookup.headers }
 }

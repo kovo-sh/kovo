@@ -360,7 +360,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     if (admitted.stamp.leaseMode !== 'exclusive') return admitted
     const lane = quiesceLaneOf({ origin: hop.url.origin, forkDial: req.forkDial ?? null })
     const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), lane)
-    return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
+    return { ...admitted, release: () => (drop(), admitted.release()) }
   }
 
   /** The single exchange chokepoint (H1 / WS): a hop's lab fork dial rewrites only its own wire request. */

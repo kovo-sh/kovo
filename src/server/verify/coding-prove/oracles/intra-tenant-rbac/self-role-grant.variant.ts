@@ -134,7 +134,7 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
     core.evidence,
     state.exchanges,
     judgedQuiesceSpan(factLogMembersOf(state.exchanges)),
-    roundQuiesceScopeOf(core, state.session),
+    roundQuiesceScopeOf(core, state.session, 'own'),
   )
   if (w.kind === 'single_worker_transcript') return { kind: 'unattested', reason: w.reason }
   const reject = quiesceWindowReject(w, 'write')
