@@ -339,6 +339,22 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
 
+## WorkOS sign-in (reference)
+
+- WO-01 [core] When the app signs people in with WorkOS, read the WorkOS page. «When the app signs people in with WorkOS (AuthKit), also read `kovo guide workos`»
+- WO-02 [ref:external-services] The vendor page leads there, and says that the rest of WorkOS is not in the lab. «Turn it on as `kovo guide workos` says»
+- WO-03 [ref:workos] The app stays as it is; never the user's key or environment. «it goes on calling WorkOS's address» «**Never use the user's own API key**»
+- WO-04 [ref:workos] An app that signs in from the browser alone cannot be signed in to yet: do not change it, tell the user. «**An app with `authkit-react` or `authkit-js` cannot be signed in to yet.**» «Do not change the app for it»
+- WO-05 [ref:workos] The block: addresses as paths, a public client id, another host name. «A path is one on the app's address in the lab» «`clientId` only when the app has one in its code»
+- WO-06 [ref:workos] Tenants are organizations; roles and their permissions. «`owner` and `admin` get the role `admin` there, all others `member`» «with their permissions»
+- WO-07 [ref:workos] The two variables, and the app's own address. «WORKOS_API_KEY: ${KOVO_WORKOS_API_KEY}» «NEXT_PUBLIC_WORKOS_REDIRECT_URI: ${KOVO_APP_URL}/callback» «Kovo refuses to boot a lab with another key»
+- WO-08 [ref:workos] New accounts need a boot only; changed ones a new lab. «New `accounts` are made at the next boot»
+- WO-09 [ref:workos] An access token outlives the sign-out by design. «stays good for up to 5 minutes after the sign-out»
+- WO-10 [ref:workos] Which calls of the app's server the lab has. «only `createUser` and `deleteUser`»
+- WO-11 [ref:workos] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
+- WO-12 [ref:test-accounts] Accounts of a WorkOS app come from `workos.accounts`. «gets its accounts from `workos.accounts`»
+- WO-13 [ref:lab-file] The reserved names. «a service or alias named `kovo-workos` and a volume named `kovo-workos-data`»
+
 ## Auth0
 
 - AU-01 [core] When the app signs people in with Auth0, read its page. «When the app signs people in with Auth0, also read `kovo guide auth0`»
@@ -432,7 +448,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-30 [cli:persona-sign-in-check.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 - PA-37 [ref:test-accounts] An undecided check never signs in twice; `--fresh` does. «Kovo then reuses the session of its last sign-in instead of signing in again»
 - PA-38 [ref:test-accounts] A throttled test is a wait, not an error. «Status `rate_limited` (exit 11) is not an `error`»
-- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`supabase.accounts` or `firebase.accounts`»
+- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`supabase.accounts`, `firebase.accounts` or `workos.accounts`»
 - PA-40 [ref:test-accounts] Admins an app names by Clerk user id: add, set, boot again. «add the account, put its id (`data.clerkUserId` in the answer) in that setting»
 - PA-46 [ref:test-accounts] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
 - PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this» «does not warn of that POST»

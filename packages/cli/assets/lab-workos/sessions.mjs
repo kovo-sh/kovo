@@ -43,15 +43,16 @@ export class Refusal extends Error {
 const refused = (error, description) => new Refusal(400, error, { error, error_description: description })
 const wrongGrant = (/** @type {string} */ description) => refused('invalid_grant', description)
 /** @param {number} status @param {string} code @param {string} message @param {object} [more] */
-const failed = (status, code, message, more = {}) => new Refusal(status, code, { message, code, ...more })
+export const failed = (status, code, message, more = {}) => new Refusal(status, code, { message, code, ...more })
 /** @param {string} code @param {string} message */
-const wrongField = (code, message) => failed(422, 'invalid_request_parameters', 'Validation failed', { errors: [{ code, message }] })
+export const wrongField = (code, message) =>
+  failed(422, 'invalid_request_parameters', 'Validation failed', { errors: [{ code, message }] })
 
 /**
  * A field that may be left out, but is a text that says something when it is there.
  * @param {Record<string, unknown>} asked @param {string} name
  */
-function optional(asked, name) {
+export function optional(asked, name) {
   const value = asked[name] ?? null
   const title = name
     .split('_')
@@ -63,7 +64,7 @@ function optional(asked, name) {
 }
 
 /** @param {string} body @param {string} contentType @returns {Record<string, unknown>} */
-function fieldsOf(body, contentType) {
+export function fieldsOf(body, contentType) {
   if (!contentType.toLowerCase().includes('application/json')) return Object.fromEntries(new URLSearchParams(body))
   try {
     const value = JSON.parse(body)
@@ -77,7 +78,7 @@ function fieldsOf(body, contentType) {
 const timeText = at => (at === null ? null : new Date(at).toISOString())
 
 /** @param {import('./store.mjs').Account} account */
-const userOf = ({ id, email, firstName, lastName, createdAt, lastSignInAt }) => ({
+export const userOf = ({ id, email, firstName, lastName, createdAt, lastSignInAt }) => ({
   object: 'user',
   id,
   email,

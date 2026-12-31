@@ -77,9 +77,9 @@ the verification email, but nobody opens its link.
 
 ### Add every account of the lab file in one command
 
-When `.kovo/lab.json` lists the accounts (`signIn.accounts`, `signIn.mail`, `supabase.accounts` or `firebase.accounts`, all described
-below), give each one a `persona` with what Kovo should know of it, then add them all at once. The passwords come from that file, so
-pass none:
+When `.kovo/lab.json` lists the accounts (`signIn.accounts`, `signIn.mail`, `supabase.accounts`, `firebase.accounts` or `workos.accounts`,
+all described below), give each one a `persona` with what Kovo should know of it, then add them all at once. The passwords come from that
+file, so pass none:
 
 ```json
 {
@@ -143,6 +143,10 @@ signs in and checks the account at the app, never at the gateway.
 An app that signs in with Firebase gets its accounts from `firebase.accounts` in `.kovo/lab.json` (see `kovo guide firebase`). The lab
 makes them at its first start. Add them in the same two ways, with the same email and password and the app's own sign-in page. An account
 with `"disabled": true` is left out of `--all-lab-accounts`, since it cannot sign in.
+
+An app that signs in with WorkOS gets its accounts from `workos.accounts` (see `kovo guide workos`). Here `persona.tenant` and
+`persona.privilege` also decide the account's organization and role in the lab. They sign in on the lab's own sign-in page, so added one
+by one they need no other flag than their email and password either.
 
 A tenant or role comes from the app's own data: its seed (give the account a fixed `id` there), or the account's
 `appMetadata`. An app that offers only an emailed link or code has no password to add: see "Accounts that sign in by mailed

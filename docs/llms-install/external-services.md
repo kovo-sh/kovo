@@ -28,7 +28,8 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`. Firebase and Auth0 are not either: read `kovo guide firebase` or `kovo guide auth0`. Better Auth is no service but a library in
+   `kovo guide supabase`. Firebase, WorkOS and Auth0 are not either: read `kovo guide firebase`, `kovo guide workos` or
+   `kovo guide auth0`. Better Auth is no service but a library in
    the app, so it needs no fake: read `kovo guide better-auth`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
@@ -488,6 +489,11 @@ proves nothing about the real app, and Kovo refuses a lab that has it beside the
 
 **What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs Firestore or the Realtime Database. `kovo guide
 firebase` says what to tell the user then.
+
+## WorkOS
+
+**Sign-in with AuthKit:** Kovo runs a strict copy of WorkOS's sign-in. Turn it on as `kovo guide workos` says. Kovo has nothing for the
+rest of WorkOS (Directory Sync, Admin Portal, Vault and others): name what the app uses of it under `notCovered`.
 
 ## A second address of the app
 
