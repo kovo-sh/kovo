@@ -96,7 +96,9 @@ test('the derived fact view marks an unrecorded value null and joins a recorded 
     'x-list': ['a', 'b'],
     location: ['/a', '/b'],
   })
-  const fact = capsuleFactViewOf(snapshot, { kind: 'post_w1' })?.find(f => f.exchangeId === OFF_PROBE)
+  const fact = capsuleFactViewOf(snapshot, { kind: 'post_w1' })?.find(
+    f => f.exchangeId === OFF_PROBE,
+  )
   assert.ok(fact)
   for (const headers of [fact.requestHeaders, fact.responseHeaders]) {
     const h: Readonly<Record<string, unknown>> = headers ?? {}

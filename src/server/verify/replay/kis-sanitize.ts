@@ -198,7 +198,10 @@ function sealCredentialHeader(name: string, v: string, seal: CredentialSlotSeal)
  * One recorded header value, each string of it through `one`. A list keeps its shape and an unrecorded (non-string) value
  * stays verbatim: the kernel reads it as a partly recorded header plane, so its text spelling would fake a full one.
  */
-function sealHeaderValue<V extends WireHeadersLike[string]>(v: V, one: (text: string) => string): V {
+function sealHeaderValue<V extends WireHeadersLike[string]>(
+  v: V,
+  one: (text: string) => string,
+): V {
   const each = (x: unknown): unknown => (typeof x === 'string' ? one(x) : x)
   return (Array.isArray(v) ? v.map(each) : each(v)) as V
 }
