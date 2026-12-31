@@ -10,7 +10,7 @@
 #          [--auth token [--bind-host 127.0.0.1]]
 #          [--auth none --allowed-hosts <h1,h2,...>]
 #   --roots        benchmark folders on the workers; quote it, so that ~ is the worker's home folder
-#   --workers      machines to fetch from, and to build the viewer on: the first that can be reached (default: kovo-worker-0 to kovo-worker-4)
+#   --workers      machines to fetch from, and to build the viewer on: the first that can be reached (default: kovo-worker-0 to kovo-worker-5)
 #   --dest         folder here for the cleaned copies (default: ~/.local/share/kovo-run-viewer/runs)
 #   --staging      folder on each worker for copies on their way (default: ~/.local/share/kovo-run-viewer/staging)
 #   --min-free-gb  stop fetching at this much free disk space, in GiB (default: 50)
@@ -36,7 +36,7 @@ STAGING='~/.local/share/kovo-run-viewer/staging'
 # shellcheck disable=SC2088
 REMOTE_REPO='~/guardian'
 WORKER_REPOS=()
-WORKERS=kovo-worker-0,kovo-worker-1,kovo-worker-2,kovo-worker-3,kovo-worker-4
+WORKERS=kovo-worker-0,kovo-worker-1,kovo-worker-2,kovo-worker-3,kovo-worker-4,kovo-worker-5
 ROOTS=
 DEST="$HOME/.local/share/kovo-run-viewer/runs"
 MIN_FREE_GB=50

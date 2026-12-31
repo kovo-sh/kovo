@@ -6,7 +6,8 @@
  *
  *  - Any candidate offline -> AGY_NODE_OFFLINE, plus an immediate registry refresh (agy-node-registry-auto-refresh
  *    `refreshOfflineAgyNodes`: no staleness wait, no cooldown), so the next placement plans from the live pool.
- *  - Unpinned: the pin goes to the best live-headroom node among the LIVE spend-tied candidates (rankAgyNodesBySpend
+ *  - Unpinned: the pin goes to the first node in machine order (pool-placement-tier) with room for a job (the scheduler's
+ *    standard admission floor), then to the best live-headroom node, among the LIVE spend-tied candidates (rankAgyNodesBySpend
  *    order is never widened past its leaders). None live -> `nodes-offline` (kovo-dispatch: infra exit 75, which
  *    agy-node-lost-retry re-places once against the refreshed registry).
  *  - Pinned to an offline node: fails at once with AGY_PINNED_NODE_UNAVAILABLE (never moved silently, never a wait).
@@ -22,6 +23,9 @@ import {
 } from './agy-node-registry.mts'
 import type { AgyCandidate, AgyNodeStore } from './agy-node-registry.mts'
 import { refreshOfflineAgyNodes } from './agy-node-registry-auto-refresh.mts'
+import { STANDARD_ADMISSION_RATIO } from './pool-headroom-limits.mts'
+import { byPlacementTier } from './pool-placement-tier.mts'
+import type { TieredNode } from './pool-placement-tier.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -52,16 +56,19 @@ export function poolHeadroomProbe<N extends { name: string }>(o: {
 /** Every live-probed candidate of an unpinned agy job is offline: an infra failure (startAgyBatch `nodes-offline`). */
 export class AgyNodesOfflineError extends Error {}
 
+type PoolEntry = TieredNode & { readonly name: string }
 type StartOpts = {
   store: AgyNodeStore
   headroom: HeadroomProbe
   /** Immediate agy registry refresh once a live probe finds placed nodes offline (never throws). */
   refreshOffline: (nodes: readonly string[]) => Promise<unknown>
   say: (line: string) => void
+  /** The pool registry: its machine order ranks a new session's candidates. */
+  registry: () => readonly PoolEntry[]
   now?: () => Date
 }
 
-/** Job start: live-probe the candidates, pick the node (pin, else best live headroom) and record the pin. */
+/** Job start: live-probe the candidates, pick the node (pin, else machine order, then best live headroom) and record the pin. */
 export async function startAgySession(
   job: { stream: string; placement?: unknown },
   o: StartOpts,
@@ -106,8 +113,15 @@ export async function startAgySession(
       `[kovo-dispatch] AGY_HEADROOM_TIEBREAK job=${job.stream} ${p.candidates.map(c => `${c.node}=${score(c)}`).join(' ')}`,
     )
   }
-  const pick = [...live].sort((a, b) => score(b) - score(a) || a.node.localeCompare(b.node))[0]
-  if (p.pinned) return pick.node
+  if (p.pinned) return live[0].node
+  const entries = new Map(o.registry().map(n => [n.name, n]))
+  // A node without room for a job has no place in the machine order: it ranks after the others, by headroom alone.
+  const order = (c: AgyCandidate): TieredNode =>
+    score(c) >= STANDARD_ADMISSION_RATIO ? (entries.get(c.node) ?? {}) : {}
+  const pick = [...live].sort(
+    (a, b) =>
+      byPlacementTier(order(a), order(b)) || score(b) - score(a) || a.node.localeCompare(b.node),
+  )[0]
   const want = { key: p.key, node: pick.node, account: pick.account, pinnedAt }
   const got = o.store.writePin(want, { replace: Boolean(p.movedFrom) })
   if (got.node !== want.node) {
@@ -123,9 +137,9 @@ export async function startAgySession(
  * executePlan hook: start every agy job's session (pins), and for a remote agy job (always its own batch, see
  * dispatch-agy splitLocalCliPlan) restrict run-batch to exactly its node. Returns the batch's poolNodes.
  */
-export async function prepareAgyBatch<N extends { name: string }>(
+export async function prepareAgyBatch<N extends PoolEntry>(
   jobs: readonly { stream: string; placement?: unknown }[],
-  o: StartOpts & { poolNodes: N[] | undefined; registry: () => N[] },
+  o: Omit<StartOpts, 'registry'> & { poolNodes: N[] | undefined; registry: () => N[] },
 ): Promise<N[] | undefined> {
   let remote: string | null = null
   for (const j of jobs.filter(j => agyPlacementOf(j))) {
@@ -148,7 +162,7 @@ export type AgyBatchStart<N> =
  * the offline-triggered registry refresh. A pin conflict / unreadable store / offline placement is reported
  * (AGY_SESSION_START_FAILED) and returned, never thrown into the batch.
  */
-export async function startAgyBatch<N extends { name: string }>(
+export async function startAgyBatch<N extends PoolEntry>(
   jobs: readonly { stream: string; placement?: unknown }[],
   o: {
     env: Env

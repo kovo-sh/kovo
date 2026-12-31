@@ -377,11 +377,12 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
 - Form behind a button: on a local lab it needs no `--login-url`. Kovo presses the page's controls and uses the one that opens
   the form. If several open different forms, Kovo names them and types nothing: pass the address that shows the right form, or
   use `--storage-state <file>`. When the message names an element that takes the click, turn that window off for the lab.
-- Several forms on the sign-in page, such as one that makes an account beside one that signs in: Kovo takes the one on top, else the
-  first that asks for an email and a password. When the password is refused, the message describes the forms and says into which one
-  Kovo typed. If that is the wrong one, name the fields of the right one by their `name` in the page:
-  `--email-field login --password-field secret`. When the page asks for the email alone first, `--password-field` is the field of the
-  page after it, and `--email-field` is often enough. `remediation` has the command. Kovo keeps both with the account.
+- Several forms on the sign-in page, such as one that makes an account beside one that signs in: Kovo takes the one on top, else
+  the one with nothing left to fill in beside the account's email and password (a form that also asks for a name comes later),
+  else the first that asks for both. When the password is refused, the message describes the forms and says into which one Kovo
+  typed. If that is the wrong one, name the fields of the right one by their `name` in the page:
+  `--email-field login --password-field secret`. When the page asks for the email alone first, `--password-field` is the field
+  of the page after it, and `--email-field` is often enough. `remediation` has the command. Kovo keeps both with the account.
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
   `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
 
@@ -409,10 +410,14 @@ does.
 Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that
 named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
 itself and saves the first one the app answers differently signed in.
+**An app with a second address** (pages at one, API at another) needs no extra step when both are in the project and the account
+has both: Kovo also tries what the page asked there and saves the request with its address; to name one yourself, add
+`--origin <that address>` to `--verify-path`.
 `inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
 (`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. When the page itself sent one
 that named the account in that sign-in, `message` names it. Else find it in the app's code
 and replace `<path>` in the suggested command; ask the user for one if the code does not tell you.
+An account whose last test was `ok` still counts after an `inconclusive` one: `data.check.lastGoodAt` is the page of that good test.
 Kovo also tries the request with made-up credentials of the same form, because an app that takes any credential proves no account. One
 is enough when the app refuses it. When only the pages differ, a check takes up to 15 answers of the app, 6 of them to made-up ones.
 When the app gives that one the same answer, name a path that shows who is signed in or, if every path answers it, make the lab
@@ -470,7 +475,7 @@ is saved, so later tests of the account need no flags. Kovo sends one only to an
 ## Scan signed in
 
 ```sh
-kovo scan --persona ada --persona alice --persona bob --json
+kovo scan --persona ada --persona alice --persona bob --json --no-wait
 ```
 
 `kovo scan` in the repo uses the lab's project. Its envelope lists the project's accounts in

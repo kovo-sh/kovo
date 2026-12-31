@@ -18,6 +18,7 @@ import { originBootFactsOf } from '../../boundary/transport/origin-recovery-prob
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { installedLabOf } from '../../core/ports/universe-dial.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
 import { buildAttachForkRunArgs } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
 import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
@@ -101,23 +102,26 @@ export async function labSensorContainers(
   }
 }
 
+/** The stack a run is attached to, as its DB discovery names it. */
+export type AttachedDbScope = Extract<KovoLabDbScope, { readonly kind: 'attach_origin' }>
+
 /**
  * The attached stack's candidate live DBs (the DB snapshot's `attach_origin` discovery), each server expanded
  * to its sibling databases; any discovery or listing gap makes the candidate set unattestable (refuse the fork).
  */
 export function discoverAttachLiveDbs(
   exec: DbPlantExecutor,
-  origin: string,
+  scope: AttachedDbScope,
   signal: AbortSignal,
   bridgePeerIds: ReadonlySet<string>,
 ): Promise<LabForkLiveDbDiscovery> {
-  return discoverLabForkLiveDbs(exec, { kind: 'attach_origin', origin }, signal, bridgePeerIds)
+  return discoverLabForkLiveDbs(exec, scope, signal, bridgePeerIds)
 }
 
 export interface AttachLabForkDeps extends LabForkCoordinatorDeps {
   /** The attached stack's candidate live DBs, its attested sidecars excluded (live: {@link discoverAttachLiveDbs}). */
   readonly discover: (
-    origin: string,
+    scope: AttachedDbScope,
     signal: AbortSignal,
     bridgePeerIds: ReadonlySet<string>,
   ) => Promise<LabForkLiveDbDiscovery>
@@ -263,7 +267,11 @@ export class AttachLabForks {
     if (resolved.kind === 'unresolved') return attachUnresolvedFinding(exec, origin, signal)
     const bridgePeerIds = this.bridgePeersOf(runId)
     const read = await readAttachForkTemplate(exec, resolved.server, origin, signal)
-    const discovery = await discover(origin, signal, bridgePeerIds)
+    const discovery = await discover(
+      { kind: 'attach_origin', runId, origin },
+      signal,
+      bridgePeerIds,
+    )
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
     const primary =
       read.kind === 'template' ? read.template.primaryContainer : read.primaryContainer

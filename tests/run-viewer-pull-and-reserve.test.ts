@@ -39,7 +39,7 @@ import {
   pullSweep,
 } from '../tools/run-viewer/collect/pull-sweep.mts'
 import { sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
-import { isRemotePath } from '../tools/run-viewer/remote.ts'
+import { DEFAULT_WORKERS, isRemotePath } from '../tools/run-viewer/remote.ts'
 import { RunIndex } from '../tools/run-viewer/server/run-index.ts'
 
 // Node strips types but does not compile JSX.
@@ -663,9 +663,10 @@ test('a dry run prints whole units and the commands to start them, and writes no
   assert.deepEqual(readdirSync(home), [])
   const dest = join(home, '.local/share/kovo-run-viewer/runs')
   assert.ok(stdout.includes(`\nBindReadOnlyPaths=${dest}\n`))
-  assert.match(
-    stdout,
-    /pull-sweep\.mts --workers "kovo-worker-0,.*,kovo-worker-4" --roots "~\/runs\/nightly"/,
+  // The installer and the commands name the same machines when --workers is not given.
+  assert.ok(DEFAULT_WORKERS.split(',').includes('kovo-worker-5'))
+  assert.ok(
+    stdout.includes(`pull-sweep.mts --workers "${DEFAULT_WORKERS}" --roots "~/runs/nightly"`),
   )
   assert.match(stdout, /--staging "~\/\.local\/.*" --min-free-gb "75" --remote-repo "~\/guardian"/)
   assert.match(

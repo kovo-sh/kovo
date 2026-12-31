@@ -92,6 +92,8 @@ interface RemoteProbeOpts {
 interface PoolProbeOpts {
   readonly nodes?: readonly PoolNodeConfig[]
   readonly sshTimeoutMs?: number
+  /** Called with each node's state as it answers, ahead of the slowest node. */
+  readonly onNode?: (state: PoolNodeState) => void
   readonly deps?: {
     readonly local?: LocalProbeDeps
     readonly exec?: SshExec
@@ -372,6 +374,7 @@ export async function probeRemote(
 export async function probePool({
   nodes = loadPoolConfig(),
   sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS,
+  onNode,
   deps = {},
 }: PoolProbeOpts = {}): Promise<{ probedAt: number; nodes: PoolNodeState[] }> {
   const source = probeSource(process.env)
@@ -389,7 +392,13 @@ export async function probePool({
         : null
     return Promise.all([probeLocal(n, deps.local), local]).then(([state]) => state)
   }
-  const states = await Promise.all(nodes.map(probeOne))
+  const states = await Promise.all(
+    nodes.map(async n => {
+      const state = await probeOne(n)
+      onNode?.(state)
+      return state
+    }),
+  )
   const probedAt = Date.now()
   for (const n of states) if (n.online) appendPoolEvent(probeEvent(n, probedAt))
   return { probedAt, nodes: states }

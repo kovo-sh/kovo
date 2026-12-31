@@ -90,7 +90,9 @@ import {
   readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
+import { CPU_FLOOR_REASON } from './pool-cpu-floor.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
+import { byPlacementTier, type TieredNode } from './pool-placement-tier.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
   acquireWarmGateWorktree,
@@ -390,7 +392,7 @@ export interface ShardedGateResult {
   readonly unavailable: boolean
 }
 
-interface PoolNode {
+interface PoolNode extends TieredNode {
   readonly name: string
   readonly host?: string
   readonly online?: boolean
@@ -510,7 +512,8 @@ function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: str
  * a probed capacity releases every lease taken and returns no nodes and no demand. `open()` false after the probe:
  * no placement transaction at all (an ended gate neither leases nor records a demand). `idle` (`idleNode`; null: a
  * shard's pick): the nodes this gate holds without running anything there. One of them is picked without a new lease,
- * no pick records a demand, and the headroom pass takes the least loaded node, whatever role the pool gave it.
+ * no pick records a demand, and the headroom pass takes the least loaded node of the first tier with room, whatever
+ * role the pool gave it.
  */
 async function placeHeadlessNodes(
   lib: PoolLibs,
@@ -603,6 +606,12 @@ function othersLeases(
   return { ...s, leases, inflightByNode: lib.leasesToInflight(leases, now) }
 }
 
+/** A `selectNode` decision as `placeInto` ranks it. */
+type Placed = Partial<Pick<PickDecision, 'node' | 'reason'>> & {
+  readonly action: string
+  readonly effectiveFreeRatio?: number
+}
+
 /** Fill `picked` (up to `limit`); true when the final pick waited with gate-demand tracking on (demand recorded). */
 function placeInto(
   lib: PoolLibs,
@@ -625,11 +634,16 @@ function placeInto(
           lib.selectNode(of, 'merge-gate', inflightByNode, {
             minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
             lastPlacedAt,
-          }) as { readonly action: string; readonly effectiveFreeRatio?: number }
+          }) as Placed
         if (o.idle === null) return pick(nodes)
         const placeable = nodes.map(n => pick([n])).filter(d => d.action === 'place')
-        const freest = (d: { readonly effectiveFreeRatio?: number }) => d.effectiveFreeRatio ?? 0
-        return placeable.sort((a, b) => freest(b) - freest(a))[0] ?? pick(nodes)
+        const freest = (d: Placed) => d.effectiveFreeRatio ?? 0
+        // Machine order first; a place below the CPU floor has none, so it comes after every node with real room.
+        const order = (d: Placed): TieredNode =>
+          (d.reason === CPU_FLOOR_REASON ? undefined : nodes.find(n => n.name === d.node)) ?? {}
+        const best = (a: Placed, b: Placed) =>
+          byPlacementTier(order(a), order(b)) || freest(b) - freest(a)
+        return placeable.sort(best)[0] ?? pick(nodes)
       },
       lease: d => shardLease(lib, d, o.idle),
     })

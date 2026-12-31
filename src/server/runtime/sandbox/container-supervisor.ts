@@ -24,6 +24,7 @@ import {
   validateLabRunId,
 } from '../../lab-proxy.ts'
 import type { DockerRunner } from '../../lab-proxy.ts'
+import { LAB_SQLITE_HELPER_ROLE } from '../lab/lab-labels.ts'
 import {
   LAB_OWNER_PID_LABEL,
   LAB_OWNER_PID_NS_LABEL,
@@ -419,7 +420,8 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
     }
     const labelFormat =
       `{{index .Config.Labels "${LAB_LABELS.run}"}}\t{{index .Config.Labels "${LAB_OWNER_PID_LABEL}"}}\t` +
-      `{{index .Config.Labels "${LAB_OWNER_PID_NS_LABEL}"}}\t{{index .Config.Labels "${LAB_OWNER_START_TIME_LABEL}"}}\t{{.Created}}`
+      `{{index .Config.Labels "${LAB_OWNER_PID_NS_LABEL}"}}\t{{index .Config.Labels "${LAB_OWNER_START_TIME_LABEL}"}}\t{{.Created}}\t` +
+      `{{index .Config.Labels "${LAB_LABELS.role}"}}`
     for (const batch of dockerArgvBatches(ids)) {
       let labels: string
       try {
@@ -432,7 +434,10 @@ export class ContainerSupervisor extends ContainerSupervisorReaper {
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i]
         if (line === undefined) continue
-        const [rawRunId = '', ownerPidRaw = '', ownerPidNsRaw = '', ownerStartTimeRaw = '', createdAtRaw = ''] = line.split('\t')
+        const [rawRunId = '', ownerPidRaw = '', ownerPidNsRaw = '', ownerStartTimeRaw = '', createdAtRaw = '', role = ''] = line.split('\t')
+        // A SQLite helper names no owner, so it proves no orphan: its run may be attached to a stack and own nothing else yet.
+        // It is `--rm` and ends with its client; a run found orphaned by anything else still loses its helpers.
+        if (role.trim() === LAB_SQLITE_HELPER_ROLE && !options.includeLiveOwners) continue
         const runId = rawRunId.trim()
         const ownerPidNum = /^\d+$/.test(ownerPidRaw.trim()) ? Number(ownerPidRaw.trim()) : 0
         const parsedCreatedAt = createdAtRaw.trim() ? Date.parse(createdAtRaw.trim()) : NaN

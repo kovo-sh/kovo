@@ -1,7 +1,7 @@
 /** How the shared machine reaches the workers: over ssh and rsync, without a password. Needs Node alone. */
 
 export const DEFAULT_WORKERS =
-  'kovo-worker-0,kovo-worker-1,kovo-worker-2,kovo-worker-3,kovo-worker-4'
+  'kovo-worker-0,kovo-worker-1,kovo-worker-2,kovo-worker-3,kovo-worker-4,kovo-worker-5'
 export const DEFAULT_REMOTE_REPO = '~/guardian'
 
 /**

@@ -20,8 +20,11 @@
  * `selectCheckFloorNode`): their shards run in the advisory lane, which nothing yields to. A node that does not fit is
  * never taken (no fail open): the check keeps running on the node it has and polls again.
  *
- * Zero dependencies (pool-headroom imports this module; merge-gate-load-placement re-exports the definition).
+ * Imports only the zero-dependency machine order (pool-headroom imports this module; merge-gate-load-placement re-exports
+ * the definition).
  */
+import { byPlacementTier } from './pool-placement-tier.mts'
+import type { TieredNode } from './pool-placement-tier.mts'
 
 /** One runnable task per core. This is a definition, not a tunable cap (no env knob). */
 export const OVERLOAD_LOAD_PER_CORE = 1.0
@@ -177,14 +180,19 @@ export function checkFloorLoad(o: {
   }
 }
 
-/** The nodes one more check shard fits: fewest running checks first, then least loaded, then least recently placed. */
+/** The nodes one more check shard fits: lowest `placementTier` first, then fewest running checks first, then least loaded, then least recently placed. */
 export function rankCheckFloor<
-  R extends { readonly check: CheckFloorLoad; readonly placedAt: number },
+  R extends {
+    readonly node: TieredNode
+    readonly check: CheckFloorLoad
+    readonly placedAt: number
+  },
 >(rows: readonly R[]): { readonly fit: R[]; readonly over: CheckFloorLoad[] } {
   const fit = rows
     .filter(r => r.check.verdict === 'fits')
     .sort(
       (a, b) =>
+        byPlacementTier(a.node, b.node) ||
         a.check.checks - b.check.checks ||
         a.check.loadPerUsableCore - b.check.loadPerUsableCore ||
         a.placedAt - b.placedAt,

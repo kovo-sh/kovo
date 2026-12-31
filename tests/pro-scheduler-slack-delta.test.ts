@@ -269,7 +269,7 @@ describe('computeNextRunAt', () => {
 })
 
 describe('finding delta', () => {
-  it('splits new, still open and fixed by fingerprint, worst first', () => {
+  it('splits new, still open and not re-observed by fingerprint, worst first', () => {
     const delta = computeFindingDelta(
       [row('/a'), row('/b', 'low'), row('/c', 'critical')],
       [row('/a'), row('/gone')],
@@ -277,7 +277,7 @@ describe('finding delta', () => {
     const titles = (findings: readonly Finding[]) => findings.map(f => f.title)
     assert.deepEqual(titles(delta.newConfirmed), ['/c', '/b'])
     assert.deepEqual(titles(delta.stillOpen), ['/a'])
-    assert.deepEqual(titles(delta.verifiedFixed), ['/gone'])
+    assert.deepEqual(titles(delta.notReobserved), ['/gone'])
     assert.equal(computeFindingDelta([row('/a')], null).newConfirmed.length, 1)
   })
 
@@ -405,15 +405,18 @@ describe('ProjectScheduler', () => {
     assert.equal(slack.received.length, 2, 'the 503 and its one retry')
     const [first, second] = slack.received
     assert.deepEqual(first, second)
-    assert.match(second!.text, /Acme Corp: 1 new confirmed, 1 still open, 1 verified fixed/)
+    assert.match(second!.text, /Acme Corp: 1 new confirmed, 1 still open, 1 not re-observed$/)
     assert.deepEqual(
       second!.blocks.map(b => b.type),
       ['header', 'section', 'section', 'context', 'actions'],
     )
     const json = JSON.stringify(second)
-    for (const part of ['*New confirmed*', '*Still open*', '*Verified fixed*', 'GET /new']) {
+    for (const part of ['*New confirmed*', '*Still open*', '*Not re-observed*', 'GET /new']) {
       assert.ok(json.includes(part), part)
     }
+    // No retest ran, so the absence of `/gone` is never published as a fix.
+    assert.doesNotMatch(json, /verified fixed/i)
+    assert.match(json, /does not prove a fix/)
     assert.ok(json.includes(`"url":"${DASHBOARD}/runs/${runId}"`))
     assert.equal(readProjectSchedule(store.client, projectId).lastAlert.kind, 'ok')
   })
