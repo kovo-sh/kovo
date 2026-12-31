@@ -44,6 +44,7 @@ export function sealedEffectAxisOf({ kind }: Pick<LiveEffectWitness, 'kind'>): S
     case 'state_delta':
     case 'authority_gain':
     case 'credential_takeover':
+    case 'minted_credential_reach':
       return 'state'
     default:
       return assertNever(kind, 'LiveEffectWitness')

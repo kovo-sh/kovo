@@ -1,6 +1,7 @@
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { authorityGainEffectOf, contestedGainOf } from './authority-gain.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
+import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { rowStateUniverseOf, sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
 import { flipPollution, type PollutionFact, type RunAuthority } from './state-pollution.ts'
 import type { ClaimAxes, ObtainedSettlement } from './thin-wire-effect.ts'
@@ -22,6 +23,22 @@ export function withCredentialTakeover(
   if (probe === undefined) return settled
   if (scope !== 'access_control' || plane !== 'state') return settled
   const effect = credentialTakeoverEffectOf(snapshot, probe)
+  return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
+}
+
+/**
+ * A request that only answered, whose answer issued a credential that opened another principal's data in a later read. It
+ * upgrades `served_only` alone: a refusal, a disclosure and a changed state each stand as they are.
+ */
+export function withMintedCredentialReach(
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+  probe: KisFact | undefined,
+  { scope, plane }: ClaimAxes,
+): ObtainedSettlement {
+  if (settled.kind !== 'source_only' || settled.witness.kind !== 'served_only') return settled
+  if (probe === undefined || scope !== 'access_control' || plane !== 'state') return settled
+  const effect = mintedReachEffectOf(snapshot, probe)
   return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }
 

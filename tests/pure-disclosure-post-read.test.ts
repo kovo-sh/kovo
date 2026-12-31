@@ -178,6 +178,7 @@ describe('a POST with another live effect', () => {
       state_delta: WRITE,
       authority_gain: WRITE,
       credential_takeover: WRITE,
+      minted_credential_reach: WRITE,
       stored_sink_execution: WRITE,
     } as const satisfies Record<LiveEffectWitness['kind'], unknown>
     for (const kind of Object.keys(expected) as LiveEffectWitness['kind'][])
