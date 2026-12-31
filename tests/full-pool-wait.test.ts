@@ -104,7 +104,9 @@ function poolRig(t: TestContext) {
   }
 }
 
-function ended(child: ChildProcess): Promise<{ readonly code: number | null; readonly out: string }> {
+function ended(
+  child: ChildProcess,
+): Promise<{ readonly code: number | null; readonly out: string }> {
   let out = ''
   child.stdout?.on('data', c => (out += c))
   child.stderr?.on('data', c => (out += c))

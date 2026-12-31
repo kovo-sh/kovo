@@ -143,7 +143,15 @@ describe('a critical pre-enqueue pick never leaves a stale board waiter', () => 
   it('falling through to a floor pick drops the waiter: a later normal pick places, never priority_yield', async () => {
     const { lib, board, seenAtFloor, normalPick } = criticalLib('place')
     const { picks } = await quiet(() =>
-      placePreEnqueuePeers(lib, [node()], [], 1, ownLine(), () => {}, newJobWait('pre-enqueue-check', false)),
+      placePreEnqueuePeers(
+        lib,
+        [node()],
+        [],
+        1,
+        ownLine(),
+        () => {},
+        newJobWait('pre-enqueue-check', false),
+      ),
     )
     assert.deepEqual(
       picks.map(p => p.node),
@@ -163,7 +171,17 @@ describe('a critical pre-enqueue pick never leaves a stale board waiter', () => 
   it('a throw after the headroom wait still drops the waiter and propagates', async () => {
     const { lib, board, normalPick } = criticalLib('throw')
     await assert.rejects(
-      quiet(() => placePreEnqueuePeers(lib, [node()], [], 1, ownLine(), () => {}, newJobWait('pre-enqueue-check', false))),
+      quiet(() =>
+        placePreEnqueuePeers(
+          lib,
+          [node()],
+          [],
+          1,
+          ownLine(),
+          () => {},
+          newJobWait('pre-enqueue-check', false),
+        ),
+      ),
       /floor pick bug/,
     )
     assert.equal(board.list().length, 0)
@@ -293,7 +311,12 @@ function offloadRig(nodes: readonly (Row | Error)[], cwd = ROOT) {
 
 describe('two critical waits of one process for one job share the waiter', () => {
   const pick = (lib: Lib, at: PoolRow) =>
-    lib.pickWithLeases([at], { job: 'pre-enqueue-check', minHeadroom: 0.25, leasePid: process.pid, wait: newJobWait('pre-enqueue-check', false) })
+    lib.pickWithLeases([at], {
+      job: 'pre-enqueue-check',
+      minHeadroom: 0.25,
+      leasePid: process.pid,
+      wait: newJobWait('pre-enqueue-check', false),
+    })
 
   for (const end of ['gives up', 'places'] as const)
     it(`the first ${end}: the second keeps its waiter until it ends too`, async () => {

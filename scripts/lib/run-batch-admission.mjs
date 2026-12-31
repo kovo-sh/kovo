@@ -197,8 +197,7 @@ export function createAdmissionBoard(deps = {}) {
     owner,
     boostMs,
     /** Journal a refusal of `job` the ledger never saw (its nodes were contested, or the board unreadable). */
-    refused: job =>
-      journalWait({ jobKind: job.kind, wait: jobWaitOf(job), now: now(), env }),
+    refused: job => journalWait({ jobKind: job.kind, wait: jobWaitOf(job), now: now(), env }),
     /** `jobs` ordered by effective lane (FIFO within a lane). */
     order: jobs => orderByPriority(jobs, { nowMs: now(), boostMs }),
     /**

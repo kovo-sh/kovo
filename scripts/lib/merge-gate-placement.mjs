@@ -199,7 +199,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   } else if (cmd === 'end-wait') {
     const { endJobWait, receivedJobWait } = await import('./pool-critical-waiter.mts')
     const [id, pid] = process.argv.slice(3)
-    endJobWait(receivedJobWait({ id, since: null, job: 'merge-gate', pid: Number(pid), stands: true }))
+    endJobWait(
+      receivedJobWait({ id, since: null, job: 'merge-gate', pid: Number(pid), stands: true }),
+    )
   } else if (cmd === 'gate-capacity') {
     process.stdout.write(`${JSON.stringify(await probeConfiguredGatePoolCapacity())}\n`)
   } else {

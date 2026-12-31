@@ -123,7 +123,15 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
   it('floor picks lease kovo-worker-3 only while it runs no merge gate or train check, else keep it as a slot', async () => {
     const place = (leases: readonly Lease[]) => {
       const lib = hermetic([node(W(1)), node(W(2)), node(W(3))], 'none', leases)
-      return placePreEnqueuePeers(lib, [], [], 5, ownLine(), () => {}, newJobWait('pre-enqueue-check', false))
+      return placePreEnqueuePeers(
+        lib,
+        [],
+        [],
+        5,
+        ownLine(),
+        () => {},
+        newJobWait('pre-enqueue-check', false),
+      )
     }
     for (const leases of [[], [lease(W(3), CHECK)]]) {
       const idle = await place(leases)
@@ -141,7 +149,15 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
     const place = (scanLocks: number) => {
       const slow = { ...node(W(4)), gateDisabled: true, scanLocks } as Row
       const beside = { ...node(W(1)), scanLocks } as Row // a gate node takes checks beside its scan
-      return placePreEnqueuePeers(hermetic([slow, beside], 'none'), [], [], 5, ownLine(), () => {}, newJobWait('pre-enqueue-check', false))
+      return placePreEnqueuePeers(
+        hermetic([slow, beside], 'none'),
+        [],
+        [],
+        5,
+        ownLine(),
+        () => {},
+        newJobWait('pre-enqueue-check', false),
+      )
     }
     const busy = await place(1)
     assert.deepEqual(

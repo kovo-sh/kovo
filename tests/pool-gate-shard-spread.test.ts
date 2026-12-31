@@ -452,7 +452,9 @@ describe('pre-queue checks spread, then wait, instead of stacking', () => {
       )
     const lines: string[] = []
     const one = (line = ownLine()) =>
-      placePreEnqueuePeers(lib, [], [], 1, line, l => lines.push(l), checkWait()).then(p => p.picks[0]?.node)
+      placePreEnqueuePeers(lib, [], [], 1, line, l => lines.push(l), checkWait()).then(
+        p => p.picks[0]?.node,
+      )
     return { lib, store, seed, checksOn, one, lines }
   }
   const CHECK = 'pre-enqueue-check'
@@ -485,7 +487,15 @@ describe('pre-queue checks spread, then wait, instead of stacking', () => {
     const p = await pool([0, 1, 2].map(i => loaded(W(i), 3)))
     for (const i of [0, 1, 2])
       for (let k = 0; k < 40; k++) p.seed(W(i), 'coding-worker', 0.5, Date.now() - AGED_MS)
-    const { picks, unplaced } = await placePreEnqueuePeers(p.lib, [], [], 9, ownLine(), () => {}, checkWait())
+    const { picks, unplaced } = await placePreEnqueuePeers(
+      p.lib,
+      [],
+      [],
+      9,
+      ownLine(),
+      () => {},
+      checkWait(),
+    )
     assert.deepEqual(picks.map(x => x.node).sort(), [W(0), W(1), W(2)])
     assert.equal(unplaced, 0)
   })
