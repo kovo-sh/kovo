@@ -327,11 +327,6 @@ const LEAD_OF: ReadonlyMap<VulnClass, string> = new Map([
   [RBAC, 'access_control'],
   [IDOR, 'tenancy_canary'],
 ])
-/** A flagless round judges the served cross-tenant write as a role claim too, and the wire leaves that one open as well. */
-const FLAGLESS_ALSO_OPEN: ReadonlyMap<VulnClass, readonly string[]> = new Map([
-  [RBAC, []],
-  [IDOR, ['access_control']],
-])
 
 type CellRun = Awaited<ReturnType<typeof proveCell>>
 
@@ -382,14 +377,10 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
         })
       else
         it(`${cell}: recall gap, the vulnerable app fails closed as ${gap.reason}`, async () => {
-          for (const [call, { out, leads }] of Object.entries(await both('vulnerable'))) {
+          for (const { out, leads } of Object.values(await both('vulnerable'))) {
             assert.equal(out.confirmed, false, JSON.stringify(out))
             if (gap.reason === 'effect_policy_open' && protocol.name !== 'WebSocket')
-              assert.deepEqual(
-                leads,
-                [LEAD_OF.get(cls), ...(call === 'flagless' ? FLAGLESS_ALSO_OPEN.get(cls)! : [])],
-                'every open policy is a Tier 2 lead',
-              )
+              assert.deepEqual(leads, [LEAD_OF.get(cls)], 'the open policy is a Tier 2 lead')
             assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
           }
         })

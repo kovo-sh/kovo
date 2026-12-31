@@ -144,3 +144,25 @@ export function openPolicyClaimsOf(
   }
   return { open, vetoed }
 }
+
+/**
+ * `open` without the claims whose premise contradicts what the probe crossed. One access is either across tenants or inside
+ * one, so where both kinds of claim are left open only the kind the host saw (`crossed`) is reviewed. A claim that rests on
+ * neither premise stays, and so does every claim when none of the seen kind is open.
+ */
+export function withoutContradictedPremise(
+  open: readonly string[],
+  crossed: PrincipalPremise,
+): readonly string[] {
+  const premises = new Map(
+    open.map(oracle => {
+      const route = resolveOracleRoute(oracle)
+      return [oracle, route === null ? 'unstated' : premiseOf(route)] as const
+    }),
+  )
+  if (crossed === 'unstated' || ![...premises.values()].includes(crossed)) return open
+  return open.filter(oracle => {
+    const premise = premises.get(oracle)
+    return premise === 'unstated' || premise === crossed
+  })
+}

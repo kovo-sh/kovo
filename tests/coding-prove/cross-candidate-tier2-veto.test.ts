@@ -1,7 +1,7 @@
 /**
  * Which claims a rejected round hands to policy review when several of its candidates left one open:
  *   1. a wire fact drops the claims of its own effect plane and no other (pure);
- *   2. on the real wire every open claim is sealed for review, and a page both tenants write is sealed for none.
+ *   2. on the real wire one access is one lead, under the boundary it crossed; a page both tenants write is none.
  *   3. a claim a kernel capsule already holds open is one lead, never a second one under the route's name.
  * The scenes pair each veto with the adjacent real bug it must keep.
  */
@@ -16,6 +16,7 @@ import {
 } from '../../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
   openPolicyClaimsOf,
+  withoutContradictedPremise,
   type ScopedCrossCandidateVeto,
   scopedVetoesOf,
 } from '../../src/server/verify/coding-prove/scoped-candidate-veto.ts'
@@ -134,6 +135,21 @@ describe('1. a wire fact drops the claims of its own effect plane alone', () => 
   })
 })
 
+describe('one access is reviewed under the boundary it crossed', () => {
+  const both = ['cross_tenant_write', 'intra_tenant_rbac', 'missing_authentication']
+
+  it('TP twin: the claim of the crossed boundary stays, beside every claim that rests on neither', () => {
+    assert.deepEqual(withoutContradictedPremise(both, 'cross_tenant'), [both[0], both[2]])
+    assert.deepEqual(withoutContradictedPremise(both, 'same_tenant'), [both[1], both[2]])
+  })
+
+  it('nothing is dropped when the boundary is unknown, or no claim of its kind is open', () => {
+    assert.deepEqual(withoutContradictedPremise(both, 'unstated'), both)
+    assert.deepEqual(withoutContradictedPremise([both[1]!], 'cross_tenant'), [both[1]])
+    assert.deepEqual(withoutContradictedPremise([both[0]!], 'same_tenant'), [both[0]])
+  })
+})
+
 // --- 2. What reaches the review on the real wire ----------------------------------------------------------------------
 
 const PERSONAS: readonly LoopbackPersona[] = [
@@ -195,16 +211,18 @@ async function reviewed(t: TestContext, kind: Parameters<typeof pagesApp>[0]) {
     ),
     leads: leads.select([]).leads.map(l => l.oracle),
     vetoes: kis.counters.get('kis.host_gap.scoped_veto_applied') ?? 0,
+    contradicted: counters.get('coding_prove.host_gap.contradicted_claim_dropped') ?? 0,
     multiOpen: counters.get('coding_prove.host_gap.multi_open_claims') ?? 0,
   }
 }
 
 describe('2. what a rejected round hands to the review', () => {
-  it('TP twin: a page any tenant reads, both claims its wire leaves open are sealed and led', async t => {
+  it('TP twin: a page any tenant reads is one cross-tenant lead, never a role claim beside it', async t => {
     const r = await reviewed(t, 'any_tenant_reads')
-    assert.deepEqual(r.open, ['tenancy_canary', 'access_control'], JSON.stringify(r.out))
-    assert.deepEqual([...r.leads].sort(), ['access_control', 'tenancy_canary'])
+    assert.deepEqual(r.open, ['tenancy_canary'], JSON.stringify(r.out))
+    assert.deepEqual(r.leads, ['tenancy_canary'])
     assert.equal(r.multiOpen, 1)
+    assert.equal(r.contradicted, 1)
     assert.equal(r.vetoes, 0)
   })
 
@@ -229,25 +247,16 @@ const FOREIGN_READ = `
 `
 
 describe('3. a claim a kernel capsule already holds open is never sealed again', () => {
-  for (const [oracle, claims] of [
-    ['cross_tenant_read', 1],
-    [UNIVERSAL_PROVE_ORACLE, 2],
-  ] as const)
-    it(`${oracle}: one lead per open claim on an attested fork`, async () => {
-      const round = {
-        oracle,
-        tenants: TWO_WORKSPACES,
-        script: FOREIGN_READ,
-        guard: 'none',
-      } as const
+  for (const oracle of ['cross_tenant_read', UNIVERSAL_PROVE_ORACLE])
+    it(`${oracle}: one open read on an attested fork is one lead`, async () => {
+      const round = { oracle, tenants: TWO_WORKSPACES, script: FOREIGN_READ, guard: 'none' } as const
       const r = await proveOnForks(round)
       assert.equal(r.out.confirmed, false, r.why)
       const sealed = r.rows
         .filter(({ snapshot: s }) => s.reasonCode === EFFECT_POLICY_OPEN)
         .map(({ snapshot: s }) => claimHeldBy(s.oracle))
-      assert.ok(sealed.includes('tenancy_canary'), r.why)
-      assert.equal(new Set(sealed).size, claims, sealed.join())
+      assert.deepEqual(sealed, ['tenancy_canary'], r.why)
       const { leads } = selectWireLeads({ rows: r.rows, confirmed: [] })
-      assert.equal(leads.length, claims, leads.map(l => l.oracle).join())
+      assert.equal(leads.length, 1, leads.map(l => l.oracle).join())
     })
 })

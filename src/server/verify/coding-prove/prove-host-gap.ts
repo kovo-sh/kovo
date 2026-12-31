@@ -49,7 +49,14 @@ import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
 import type { SettledClaim } from './prove-confirmed-claims.ts'
-import { type OpenPolicyClaims, openPolicyClaimsOf } from './scoped-candidate-veto.ts'
+import {
+  type OpenPolicyClaims,
+  openPolicyClaimsOf,
+  withoutContradictedPremise,
+} from './scoped-candidate-veto.ts'
+import type { PrincipalPremise } from './choreography/multi-oracle-resolution.ts'
+import { recordedProbeIntentOf } from './prove-universal-intent.ts'
+import { assertNever } from '../../run-status.ts'
 import { rejectingOracleOf, type RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   dispatchIdentityOf,
@@ -194,12 +201,41 @@ function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string
 /**
  * The candidates whose policy the wire left open. The round showed each one's effect and no kernel judged its policy, so
  * every such claim is sealed for the source review, whatever another candidate settled, unless the round's own wire
- * already answers it on that claim's effect plane (`scoped-candidate-veto.ts`). A declared round has one candidate.
+ * already answers it on that claim's effect plane, or it contradicts the boundary the probe crossed
+ * (`scoped-candidate-veto.ts`). A declared round has one candidate.
  */
-function openPolicyOf(called: string, { reasonCode, witness }: RoundExecutionResult) {
-  if (witness?.kind === 'unconfirmed')
-    return openPolicyClaimsOf(witness.rejects, witness.scopedVetoes)
-  return openPolicyClaimsOf([{ oracle: called, reasonCode }], [])
+function openPolicyOf(
+  core: ProveHostCore,
+  state: RoundState,
+  called: string,
+  { reasonCode, witness }: RoundExecutionResult,
+): OpenPolicyClaims {
+  if (witness?.kind !== 'unconfirmed')
+    return openPolicyClaimsOf([{ oracle: called, reasonCode }], [])
+  const claims = openPolicyClaimsOf(witness.rejects, witness.scopedVetoes)
+  // What the round left open, before a contradiction between two of them is resolved.
+  if (claims.open.length > 1) core.onCounter?.('coding_prove.host_gap.multi_open_claims')
+  const open = withoutContradictedPremise(claims.open, crossedPremiseOf(state))
+  if (open.length < claims.open.length)
+    core.onCounter?.('coding_prove.host_gap.contradicted_claim_dropped')
+  return { ...claims, open }
+}
+
+/** The boundary the round's probe crossed, as the host resolves it from the object's owners (an equal-rank peer's: a tenancy one). */
+function crossedPremiseOf(state: RoundState): PrincipalPremise {
+  const probe = roundProbeOf(state)
+  if (probe === undefined) return 'unstated'
+  const intent = recordedProbeIntentOf(state, probe)
+  switch (intent.kind) {
+    case 'tenancy':
+      return 'cross_tenant'
+    case 'intra_tenant_rbac':
+      return 'same_tenant'
+    case 'none':
+      return 'unstated'
+    default:
+      return assertNever(intent, 'HopSettlementIntent')
+  }
 }
 
 /**
@@ -210,10 +246,14 @@ function openPolicyOf(called: string, { reasonCode, witness }: RoundExecutionRes
 function sealedRejectOf(
   called: string,
   { reasonCode, hint, witness }: RoundExecutionResult,
-  { vetoed }: OpenPolicyClaims,
+  { open, vetoed }: OpenPolicyClaims,
 ): { readonly called: string; readonly reasonCode: string; readonly reason: string } {
-  const own = { called, reasonCode, reason: hint ?? reasonCode }
   const veto = reasonCode === EFFECT_POLICY_OPEN ? vetoed.find(v => v.oracle === called) : undefined
+  // An open claim dropped for its premise is sealed as the open one that stands.
+  const isDropped =
+    reasonCode === EFFECT_POLICY_OPEN && veto === undefined && !open.includes(called)
+  const standing = isDropped ? (open[0] ?? called) : called
+  const own = { called: standing, reasonCode, reason: hint ?? reasonCode }
   if (veto === undefined || witness?.kind !== 'unconfirmed') return own
   const { vetoingOracle, kind } = veto.by
   const judged = witness.rejects.filter(r => r.reasonCode !== EFFECT_POLICY_OPEN)
@@ -239,11 +279,10 @@ function hostGapOf(
   const { probe, hops } = wire
   const called = rejectingOracleOf(input.oracle, result)
   const claimOf = (oracle: string) => sealedOracleOf(roundClaimOf(state, input, oracle))
-  const policy = openPolicyOf(called, result)
+  const policy = openPolicyOf(core, state, called, result)
   const sealed = sealedRejectOf(called, result, policy)
   // Two routes of one sealed family (a read and a write of the tenancy kernel) are one claim of the capsule.
   const openClaims = [...new Set(policy.open.map(claimOf))]
-  if (openClaims.length > 1) core.onCounter?.('coding_prove.host_gap.multi_open_claims')
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
   const { actorPersona } = wire.facts.find(f => f.exchangeId === probe) ?? {}
