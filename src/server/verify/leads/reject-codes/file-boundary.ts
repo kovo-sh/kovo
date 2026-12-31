@@ -73,6 +73,10 @@ export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
     missing_fs_snapshots: 'inconclusive',
     unknown_file_boundary_mode: 'inconclusive',
     file_boundary_rejected: 'inconclusive',
+    // An asynchronous write (`preparations/file-boundary.ts`): the benign control was watched for less time than the
+    // probe's write took, or an entry without the nonce appeared while the host waited; the kernel judged neither.
+    fs_async_control_watch_short: 'inconclusive',
+    fs_async_unexpected_entry_in_drop: 'inconclusive',
   },
   refuted: REFUTED,
 }

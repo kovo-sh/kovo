@@ -27,6 +27,7 @@ const noForkDb = () => NO_FORK_DB
 test('newRoundExecLedgers builds no hard-wired detached port', () => {
   const ledgers = newRoundExecLedgers() as unknown as Record<string, unknown>
   assert.deepEqual(Object.keys(ledgers).sort(), [
+    'asyncFsControlHoldMs',
     'bracketPeer',
     'browserAttestations',
     'browserExecNonces',
