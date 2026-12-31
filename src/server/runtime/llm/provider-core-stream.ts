@@ -29,6 +29,7 @@ import {
   resolveProviderRuntimePolicy,
   type ProviderRuntimePolicy,
 } from '../../provider-runtime-policy.ts'
+import { isPrivacySwitchOn } from '../../../domain/env-switch.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { LlmCallRates, LlmHostLookup } from '../../core/ports/llm-spend.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
@@ -214,7 +215,7 @@ async function hostsOf(
   options: ProviderOptions,
   testSeams: ProviderTestSeams,
 ): Promise<LlmHostLookup> {
-  if (defaultRuntimeEnv().env.KOVO_OFFLINE === '1') return { kind: 'not_asked' }
+  if (isPrivacySwitchOn(defaultRuntimeEnv().env.KOVO_OFFLINE)) return { kind: 'not_asked' }
   const wireFetch = providerWireFetch(options, testSeams, OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS)
   return listedHosts(settings, options.spend?.prices ?? null, wireFetch)
 }

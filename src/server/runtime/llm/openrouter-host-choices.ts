@@ -11,6 +11,7 @@ import {
   type PromptRetention,
   type ProviderRouting,
 } from '../../../domain.ts'
+import { isPrivacySwitchOn } from '../../../domain/env-switch.ts'
 import { MODEL_CATALOG_PROBE_BOUNDS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import { providerEgressGet } from './provider.ts'
@@ -60,7 +61,7 @@ export async function readOpenRouterHostChoices(
   routing: ProviderRouting | null,
   fetchList: ListFetch = readList,
 ): Promise<HostChoices> {
-  if (defaultRuntimeEnv().env.KOVO_OFFLINE === '1') return { kind: 'unreadable', why: 'offline' }
+  if (isPrivacySwitchOn(defaultRuntimeEnv().env.KOVO_OFFLINE)) return { kind: 'unreadable', why: 'offline' }
   const [slug = model] = model.split(':') // a `:variant` routes over the same upstreams
   try {
     const [listed, storeNone] = await Promise.all([

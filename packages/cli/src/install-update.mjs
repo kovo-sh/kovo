@@ -2,6 +2,7 @@
 // the latest release; a git-ref install (`KOVO_INSTALL_REF`) follows its own ref with the installer of that ref, never
 // the release guide.
 import { updateCommand } from './install-behind.mjs'
+import { isPrivacySwitchOn } from './privacy-switch.mjs'
 import { compareReleaseTags, fetchLatestReleaseTag, fetchNewestCommit } from './stack-release.mjs'
 import { DEFAULT_IMAGE_TAG, installSource } from './version.mjs'
 
@@ -27,7 +28,7 @@ export async function installUpdate(ctx, patience) {
   if (update.kind === 'pinned') return update
   const { command } = update
   const source = (ctx.installSource ?? installSource)()
-  const offline = ctx.env.KOVO_OFFLINE === '1' || ctx.env.KOVO_DISABLE_UPDATE_CHECK === '1'
+  const offline = isPrivacySwitchOn(ctx.env.KOVO_OFFLINE) || ctx.env.KOVO_DISABLE_UPDATE_CHECK === '1'
   const switchedOff = { kind: 'unanswered', reason: 'Update checks are switched off (KOVO_OFFLINE or KOVO_DISABLE_UPDATE_CHECK).' }
   switch (source.kind) {
     case 'package': {

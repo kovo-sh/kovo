@@ -13,6 +13,7 @@ import { printedCommand } from './user-command.mjs'
 export const STACK_SETTINGS = Object.freeze([
   'KOVO_VERSION', 'KOVO_IMAGE', 'KOVO_WORKER_IMAGE', 'KOVO_PORT', 'KOVO_BIND_HOST', 'KOVO_DOCKER_SOCK',
   'KOVO_PUBLIC_ORIGIN', 'KOVO_TELEMETRY', 'KOVO_WORKER_SCRATCH_VOLUME', 'DO_NOT_TRACK',
+  'KOVO_OFFLINE', 'KOVO_ZDR_MODE',
 ])
 
 /**

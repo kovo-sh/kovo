@@ -91,6 +91,11 @@ services:
       # or `DO_NOT_TRACK=1|true|yes|on`. Empty values (the default) are inert.
       KOVO_TELEMETRY: "${KOVO_TELEMETRY:-}"
       DO_NOT_TRACK: "${DO_NOT_TRACK:-}"
+      # Privacy switches, off by default; `1|true|yes|on` turns one on (so does any value but `0|false|no|off`).
+      # KOVO_OFFLINE: only a loopback model is called, no target host is looked up, and no release check is made.
+      # KOVO_ZDR_MODE: reports, exports and alerts are redacted for zero data retention.
+      KOVO_OFFLINE: "${KOVO_OFFLINE:-}"
+      KOVO_ZDR_MODE: "${KOVO_ZDR_MODE:-}"
       DOCKER_HOST: tcp://docker-proxy:2375
       KOVO_DATA_DIR: /data
       # Same tag as build.args above, so a pulled kovo image never spawns a worker from a different release.

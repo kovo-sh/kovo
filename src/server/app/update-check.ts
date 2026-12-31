@@ -11,13 +11,14 @@
  *     `KOVO_VERSION=<vX.Y.Z> docker compose up -d`).
  *   - Dialed only through the canonical `EgressGateway` (`egressFetch`): public-address-only DNS
  *     pinning, no redirects, bounded body + timeout. No raw `fetch` outside the gateway.
- *   - Opt-out: `KOVO_DISABLE_UPDATE_CHECK=1` or `KOVO_OFFLINE=1`. Disabled under tests
+ *   - Opt-out: `KOVO_DISABLE_UPDATE_CHECK=1` or `KOVO_OFFLINE` on. Disabled under tests
  *     (`NODE_ENV=test`, `node --test` child or `--test-isolation=none` batch) unless a `fetchImpl`
  *     is injected.
  *   - Release-notes URLs are derived from the validated semver tag, never taken from the network.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isPrivacySwitchOn } from '../../domain/env-switch.ts'
 import { egressFetch } from '../boundary/egress/gateway.ts'
 
 export const UPDATE_CHECK_URL = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
@@ -208,7 +209,7 @@ function isTestEnv(env: NodeJS.ProcessEnv, execArgv: readonly string[] = process
 
 function disabledReason(env: NodeJS.ProcessEnv, injected: boolean): string | null {
   if (env.KOVO_DISABLE_UPDATE_CHECK === '1') return 'opt_out'
-  if (env.KOVO_OFFLINE === '1') return 'offline_mode'
+  if (isPrivacySwitchOn(env.KOVO_OFFLINE)) return 'offline_mode'
   if (!injected && isTestEnv(env)) return 'test_env'
   return null
 }

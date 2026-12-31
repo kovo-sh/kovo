@@ -17,6 +17,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { decodeEnvBoolean } from '../../../domain/env-switch.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { egressFetch } from '../../boundary/egress/gateway.ts'
 import { resolveKovoDataDir } from '../../core/config/kovo-paths.ts'
@@ -229,15 +230,6 @@ export function classifyModelProvider(endpoint: string): ModelProviderClass {
 }
 
 // --- gating -----------------------------------------------------------------------------------
-/** Env-boolean wire codec: the conventional switch tokens decode to a boolean; empty/unknown → `null` (inert). */
-const ENV_BOOLEAN_CODEC: Readonly<Record<string, boolean>> = {
-  '1': true, true: true, yes: true, on: true,
-  '0': false, false: false, no: false, off: false,
-}
-function decodeEnvBoolean(raw: string | undefined): boolean | null {
-  const token = (raw ?? '').trim().toLowerCase()
-  return Object.hasOwn(ENV_BOOLEAN_CODEC, token) ? ENV_BOOLEAN_CODEC[token]! : null
-}
 /** Hard kill-switches. Empty / unset values (e.g. compose `${KOVO_TELEMETRY:-}` pass-through) are inert. */
 export function telemetryEnvDisabled(env: TelemetryEnv = process.env): boolean {
   return decodeEnvBoolean(env.KOVO_TELEMETRY) === false || decodeEnvBoolean(env.DO_NOT_TRACK) === true

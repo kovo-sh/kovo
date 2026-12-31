@@ -1,6 +1,7 @@
 import {
   JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE, SENSITIVE_HTTP_HEADER_RE,
 } from '../secret-redaction.ts'
+import { isPrivacySwitchOn } from '../domain/env-switch.ts'
 import { RUN_SAFETY_BUDGET_HARD_CEILINGS } from './run-safety-budgets.ts'
 import { bindRedactHost } from './core/redact/redact-host.ts'
 import { compileSecretMatcher } from './core/redact/redact-matcher.ts'
@@ -190,8 +191,7 @@ export function isSensitiveCredentialKey(key: string): boolean {
 
 /** True when Zero-Data-Retention (ZDR) mode is enabled via environment configuration. */
 export function isZdrModeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = (env.KOVO_ZDR_MODE ?? '').trim().toLowerCase()
-  return raw === '1' || raw === 'true' || raw === 'yes'
+  return isPrivacySwitchOn(env.KOVO_ZDR_MODE)
 }
 
 bindRedactHost(Object.freeze({

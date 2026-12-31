@@ -1,6 +1,7 @@
 // `kovo upgrade` passive update hint: latest published release lookup + 1-line "newer release" notice.
 import { updateCommand } from './install-behind.mjs'
 import { outsideRequest } from './outside-request.mjs'
+import { isPrivacySwitchOn } from './privacy-switch.mjs'
 import { DEFAULT_IMAGE_TAG, compareVersions, installSource } from './version.mjs'
 
 export const RELEASES_LATEST_API = 'https://api.github.com/repos/kovo-sh/kovo/releases/latest'
@@ -132,14 +133,14 @@ export async function fetchNewestCommit(ctx, ref, patience) {
 
 /**
  * Whether the passive update hint may hit the network. Opt-outs: `--json`, `KOVO_DISABLE_UPDATE_CHECK=1`,
- * `KOVO_OFFLINE=1`. Without an injected `ctx.latestRelease`, the real lookup only runs for interactive
+ * `KOVO_OFFLINE` on. Without an injected `ctx.latestRelease`, the real lookup only runs for interactive
  * terminals (never in CI, pipes, or `node --test`).
  */
 function updateHintEnabled(ctx, flags) {
   if (flags.json) return false
   const env = ctx.env ?? {}
   if (env.KOVO_DISABLE_UPDATE_CHECK === '1' || process.env.KOVO_DISABLE_UPDATE_CHECK === '1') return false
-  if (env.KOVO_OFFLINE === '1') return false
+  if (isPrivacySwitchOn(env.KOVO_OFFLINE)) return false
   if (typeof ctx.latestRelease === 'function') return true
   return Boolean(process.stdout.isTTY) && !process.env.NODE_TEST_CONTEXT && !env.CI
 }

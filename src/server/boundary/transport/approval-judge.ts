@@ -1,5 +1,6 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern } from '../../../domain.ts'
+import { isPrivacySwitchOn } from '../../../domain/env-switch.ts'
 import type { LlmJudgeProfile } from '../../core/ports/llm-judge.ts'
 import type { LlmSpendMeter } from '../../core/ports/llm-spend.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -584,7 +585,7 @@ export async function evaluateTier3Approval(
   if (fastPathDecision) return fastPathDecision
 
   // Stage 2 — Independent Zero-Context Safety-Judge LLM
-  const isOffline = input.offline ?? (process.env.KOVO_OFFLINE === '1' && !input.llmCall)
+  const isOffline = input.offline ?? (isPrivacySwitchOn(process.env.KOVO_OFFLINE) && !input.llmCall)
   if (isOffline) {
     return {
       decision: 'escalate_human',
