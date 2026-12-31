@@ -155,6 +155,8 @@ export class RunSurfaceAdapter {
   private readonly target: CanonicalOrigin
   /** Where a worker may place a route: the target alone until {@link bindAllowedOrigins}. */
   private allowedOrigins: ReadonlySet<CanonicalOrigin>
+  /** The project's own addresses the run does not cover: a refusal there says so. */
+  private uncoveredOrigins: ReadonlySet<string> = new Set()
   /** Answered sends per effective method: each tapped hop once, plus each folded exchange no tap saw. */
   private readonly verbsSent = new Map<string, number>()
   /** Last rendered fact per operation, kind and universe: a fact resurfaces only when its sightings change. */
@@ -211,8 +213,9 @@ export class RunSurfaceAdapter {
   }
 
   /** Bind the run's approved origins; the target is always one. */
-  bindAllowedOrigins(origins: readonly string[]): void {
+  bindAllowedOrigins(origins: readonly string[], uncovered: readonly string[] = []): void {
     this.allowedOrigins = new Set([this.target, ...origins.map(requireCanonicalOrigin)])
+    this.uncoveredOrigins = new Set(uncovered)
   }
 
   /** Bind the run's introspection probe, whose answers come back through {@link foldHostIntrospection}. */
@@ -230,7 +233,8 @@ export class RunSurfaceAdapter {
     { method, pathTemplate }: NamedRoute,
     named: string | null,
   ): ScopedOperationSpelling {
-    return readScopedOperation({ method, path: pathTemplate }, named, this.allowedOrigins)
+    const op = { method, path: pathTemplate }
+    return readScopedOperation(op, named, this.allowedOrigins, this.uncoveredOrigins)
   }
 
   /** `path` as a {@link NamedRoute} spells it: rooted on the target, absolute elsewhere. */

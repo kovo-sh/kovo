@@ -24,6 +24,7 @@ import {
   type GraphqlWsSubscriptionPlan,
 } from '../../boundary/transport/ws-broker.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import type {
   RuntimeForkDial,
   RuntimeRoundCaller,
@@ -444,6 +445,8 @@ function originAttestationOf(
 export interface WsPlanScope {
   readonly targetOrigin: string
   readonly allowedOrigins: ReadonlySet<string>
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncoveredOrigins: ReadonlySet<string>
   /** The round's host-minted canary origins: the only cross-site `Origin` values `kovo.ws` may send. */
   readonly canaryOrigins: ReadonlySet<string>
 }
@@ -453,7 +456,7 @@ export interface WsPlanScope {
  * (self-substituting mints: plaintext === minted origin; exact origin equality only).
  */
 export function wsPlanScope(
-  core: { readonly targetOrigin: string; readonly allowedOrigins: ReadonlySet<string> },
+  core: Omit<WsPlanScope, 'canaryOrigins'>,
   mints: Iterable<{ readonly kind: string; readonly plaintext: string }>,
 ): WsPlanScope {
   const canaryOrigins = new Set<string>()
@@ -462,7 +465,8 @@ export function wsPlanScope(
       canaryOrigins.add(m.plaintext)
     }
   }
-  return { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins, canaryOrigins }
+  const { targetOrigin, allowedOrigins, uncoveredOrigins } = core
+  return { targetOrigin, allowedOrigins, uncoveredOrigins, canaryOrigins }
 }
 
 /**
@@ -493,7 +497,11 @@ export function planProveWebsocket(
     )
   }
   if (!scope.allowedOrigins.has(url.origin)) {
-    throw new ProveWsRequestError('off_scope', `origin "${url.origin}" is outside allowedOrigins`)
+    const note = uncoveredNote(url.origin, scope.uncoveredOrigins)
+    throw new ProveWsRequestError(
+      'off_scope',
+      `origin "${url.origin}" is outside allowedOrigins${note}`,
+    )
   }
   const persona = typeof input.persona === 'string' ? input.persona.trim() : ''
   const { originHeader, attestation } = originAttestationOf(

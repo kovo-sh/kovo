@@ -314,7 +314,8 @@ test('the run fact is recorded from Plane-1 and a cut capture carries the trunca
 })
 
 test('kovo.ws origin: only a round-minted canary origin is admitted (fail closed otherwise)', () => {
-  const core = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]) }
+  const uncoveredOrigins = new Set<string>()
+  const core = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]), uncoveredOrigins }
   const scope = wsPlanScope(core, [
     { kind: 'corsCanaryOrigin', plaintext: CANARY_ORIGIN },
     { kind: 'redirectCanary', plaintext: 'https://kovo-redirect-00.invalid' },

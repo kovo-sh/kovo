@@ -61,7 +61,11 @@ const personas = [
   { id: 'owner', tenant: 'tenant-a', role: 'admin' },
   { id: 'member', tenant: 'tenant-a', role: 'member' },
 ]
-const SCOPE = { targetOrigin: ORIGIN, allowedOrigins: new Set([ORIGIN]) }
+const SCOPE = {
+  targetOrigin: ORIGIN,
+  allowedOrigins: new Set([ORIGIN]),
+  uncoveredOrigins: new Set<string>(),
+}
 
 function ex(
   exchangeId: string,

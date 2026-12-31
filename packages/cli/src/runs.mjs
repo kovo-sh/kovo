@@ -10,6 +10,7 @@ import {
   SEVERITY_RANK, findReplaySpec, findingEndpoint, findingProjection, isListedFinding, isReportableFinding, redactText,
 } from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
+import { bootedLabs } from './lab-record.mjs'
 import { asksForBudget, budgetAnswer } from './run-first.mjs'
 import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
 import { refusedCalls } from './model-in-use.mjs'
@@ -25,6 +26,7 @@ import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, run
 import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { goneScan, isOldEnd, isScanAtWork, readScan, recordScan, scanEnd, stoppedScan } from './scan-record.mjs'
+import { coveredTarget, leftOutSentence, scanCoverage, scopeAssetIds } from './scan-scope.mjs'
 import { orTellCutOff, stopText, tellCutOff } from './run-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { screenOf } from './terminal-progress.mjs'
@@ -525,7 +527,7 @@ export const cmdScan = (ctx, flags) => agentCommand(ctx, flags, 'scan', emit => 
 async function scan(ctx, typed, emit) {
   let flags = typed
   const example = 'kovo scan --origin https://staging.example.com --json'
-  const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
+  let origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) {
     const lab = labForCwd(resolveHome(ctx, flags.dir), ctx.cwd)
     if (lab !== null && UUID_RE.test(lab.projectId)) flags = { ...flags, project: lab.projectId }
@@ -544,12 +546,25 @@ async function scan(ctx, typed, emit) {
   const conn = connect(ctx, flags)
 
   // 0. Target: Kovo's own lab, or a live app that needs the user's recorded permission first (live-target.mjs).
-  const given = flags.project ?? null
-  const givenDetail = given ? await rpcCall(ctx, conn, 'projectData', { projectId: given }) : null
-  const projectOrigins = (givenDetail?.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin)
-  const target = gateScanTarget(home, { origins, projectAssets: projectOrigins, projectId: given })
+  let given = flags.project ?? null
+  let givenDetail = given ? await rpcCall(ctx, conn, 'projectData', { projectId: given }) : null
+  const gate = () => {
+    const projectAssets = (givenDetail?.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin)
+    return gateScanTarget(home, { origins, projectAssets, projectId: given })
+  }
+  let target = gate()
+  if (target.kind === 'local_lab' && given === null) {
+    // `--origin` said which lab. The scan covers that lab's whole project, so a live address in it needs the user's permission too.
+    ;({ projectId: given, origins } = target)
+    givenDetail = await rpcCall(ctx, conn, 'projectData', { projectId: given })
+    target = gate()
+  }
   if (target.kind === 'too_many_live') {
     throw usage(`Scan one live app at a time (got ${target.origins.join(', ')}).`,
+      kovoCommand(['scan', '--origin', target.origins[0], '--json'], ctx))
+  }
+  if (target.kind === 'too_many_labs') {
+    throw usage(`Scan one lab at a time (got ${target.origins.join(', ')}): each has a project of its own.`,
       kovoCommand(['scan', '--origin', target.origins[0], '--json'], ctx))
   }
   if (target.kind === 'unscannable_live') throw usage(unscannableLiveMessage(target.origin), 'kovo lab boot --json')
@@ -568,6 +583,7 @@ async function scan(ctx, typed, emit) {
   const scanOrigins = target.kind === 'local_lab' ? target.origins : origins
   let projectId = target.kind === 'local_lab' ? target.projectId : given
   const detail = projectId === given ? givenDetail : await rpcCall(ctx, conn, 'projectData', { projectId })
+  if (target.kind === 'local_lab' && !flags.project) checkInProject(ctx, home, scanOrigins, detail)
   // Personas (test accounts) to sign in as: handles/ids of this project's personas; they raise an unset tier to 2.
   const personaPlan = planScanPersonas({ projectId: projectId ?? null, detail, refs: flags.persona ?? [], tier: tierRaw }, ctx)
   if (personaPlan.kind === 'usage') throw usage(personaPlan.message, personaPlan.hint)
@@ -647,14 +663,9 @@ async function scan(ctx, typed, emit) {
     data = await rpcCall(ctx, conn, 'runData', { runId })
   }
   if (data?.run?.phase === 'review') {
-    const candidates = Array.isArray(data.run.candidates) ? data.run.candidates : []
-    const wanted = new Set(scanOrigins)
-    let assetIds = candidates.filter(c => !c.thirdParty && wanted.has(c.origin)).map(c => c.id)
-    if (!assetIds.length && !scanOrigins.length) {
-      assetIds = Array.isArray(data.recommendedScopeAssetIds) && data.recommendedScopeAssetIds.length
-        ? data.recommendedScopeAssetIds
-        : candidates.filter(c => !c.thirdParty).map(c => c.id)
-    }
+    // Only where the user named the live app itself is the scan of nothing else: the name of a lab stands for its project.
+    const kind = target.kind === 'live' && scanOrigins.includes(target.confirmation.origin) ? 'live' : 'local_lab'
+    const assetIds = scopeAssetIds(home, { kind, projectId, named: scanOrigins }, data)
     if (!assetIds.length) throw new CliError(`None of the requested origins are scannable candidates for run ${runId}.`)
     const approval = {
       requestId: randomUUID(),
@@ -682,18 +693,23 @@ async function scan(ctx, typed, emit) {
       }
       throw endsWith(ctx, home, stoppedScan(runId, data), error)
     }
+    data = { ...data, run: { ...data.run, approved: assetIds } }
     log(`[kovo] Approved ${assetIds.length} origin(s); scan started.`)
   }
 
   if (flags.wait === false) {
+    const coverage = scanCoverage(home, data)
+    const leftOut = leftOutSentence(targetSummary, coverage)
     const shown = emit ? await shownNow(ctx, conn, home, runId) : {}
     const link = await dashboardLink(ctx, conn, runId)
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
-        + `${waitForRunText(runId)} ${stopText(runId)}${personaHint(personas)}${openScan(link)}`
+        + `${waitForRunText(runId)} ${stopText(runId)}${leftOut && ` ${leftOut}`}${personaHint(personas)}${openScan(link)}`
       const { dashboardLink } = link
-      return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, dashboardLink, ...shown })
+      const covered = coveredTarget(targetSummary, coverage)
+      return emit('ok', message, { runId, projectId, budget, target: covered, personas, dashboardLink, ...shown })
     }
+    if (leftOut) ctx.err(leftOut)
     // Scripts read the run id from stdout.
     ctx.out(runId)
     ctx.err(viewLine(link))
@@ -718,6 +734,20 @@ async function scan(ctx, typed, emit) {
     () => runUntilTurn(ctx, conn, home, runId, runProgress(ctx, flags, home), stopWhenLate),
   )
   return answerRun(ctx, flags, emit, 'scan', conn, data, new Date(ctx.now()).toISOString())
+}
+
+/**
+ * Refuse a name of the lab that its project does not have: only `kovo lab address` can tell whether it is a part of the app.
+ * @param {{ platform: string }} ctx @param {string} home @param {string[]} origins @param {any} detail `projectData()`
+ */
+function checkInProject(ctx, home, origins, detail) {
+  const known = (detail?.assets ?? []).map(a => a.origin)
+  const apps = bootedLabs(home).map(lab => lab.origin)
+  const missing = origins.filter(origin => !known.includes(origin) && !apps.includes(origin))
+  if (known.length === 0 || missing.length === 0) return
+  throw usage(`${missing.join(', ')} is not in the project of this lab, so no scan covers it (the project has ${known.join(', ')}). ` +
+    "If it is a container of the app's lab, run the command below in the app's folder, then scan again.",
+  kovoCommand(['lab', 'address', ...missing, '--json'], ctx))
 }
 
 /** `RunNotFoundError` of the server, whose errors have no code. */
@@ -800,10 +830,12 @@ export const serverGoneText = (runId, error) =>
 export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, more = '') {
   const { id: runId } = data.run
   const home = resolveHome(ctx, flags.dir)
-  const { failOn, sarif: sarifFile, markdown, ...asked } = readScan(home, runId)?.asked ?? {
+  const { failOn, sarif: sarifFile, markdown, ...call } = readScan(home, runId)?.asked ?? {
     failOn: 'high', projectId: data.run.projectId ?? null, budget: { kind: 'custom', preset: null, usd: data.run.budgetUsd },
     ...{ target: null, personas: null, sarif: null, markdown: null },
   }
+  const coverage = scanCoverage(home, data)
+  const asked = { ...call, target: call.target === null ? null : coveredTarget(call.target, coverage) }
   const { budget, personas } = asked
   const shown = emit ? shownScans(home, [data]) : {}
   const turn = runTurn(data)
@@ -836,6 +868,7 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
     ? await exportOrFailed(() => exportedRun({ home, cwd: ctx.cwd, nowMs: ctx.now(), runData: data, repo: { kind: 'auto' } }))
     : await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
+  const leftOut = leftOutSentence(call.target, coverage)
   const refused = await refusedCalls(ctx, conn)
   const link = await dashboardLink(ctx, conn, runId)
   nameEnd(ctx, home, end)
@@ -844,13 +877,15 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
       ...summary, runId, budget, target: asked.target, personas, failOn, dashboardLink: link.dashboardLink, reports: written,
       export: exported, ...shown,
     }
-    const result = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)
+    const reached = [routes, leftOut].filter(Boolean).join(' ')
+    const result = scanResultMessage(summary, exitCode, failOn, seenLive, reached, exported)
     const message = refused === '' ? result : `${refused} ${result}`
     return emit(SCAN_STATUS[exitCode], `${message}${personas === null ? '' : personaHint(personas)}${more}${openResults(link)}`, found)
   }
   printSummary(ctx, summary)
   if (refused !== '') ctx.out(`AI model  : ${refused}`)
   if (routes) ctx.out(`Routes    : ${routes}`)
+  if (leftOut) ctx.out(`Addresses : ${leftOut}`)
   ctx.out(`Budget    : ${budgetLabel(budget)}`)
   ctx.out('')
   for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)

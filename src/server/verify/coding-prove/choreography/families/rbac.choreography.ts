@@ -538,7 +538,8 @@ export function queryRbacPremiseOnHost(
   core: ProveHostCore,
   query: RbacPremiseQuery,
 ): RbacPremiseQueryResult {
-  const scope = { targetOrigin: core.targetOrigin, allowedOrigins: core.allowedOrigins }
+  const { targetOrigin, allowedOrigins, uncoveredOrigins } = core
+  const scope = { targetOrigin, allowedOrigins, uncoveredOrigins }
   return queryRbacPremise(rbacRunScopedDeps(core, { universe: { kind: 'live' } }), scope, query)
 }
 
