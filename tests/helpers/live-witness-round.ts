@@ -202,6 +202,7 @@ export function silentSweep(
     port,
     personas,
     credentialOf,
+    declaredPrivilegeOf: () => 'low',
     log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,

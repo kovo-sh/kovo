@@ -197,6 +197,7 @@ function browserOf(render: (path: string) => Render) {
     },
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
+    declaredPrivilegeOf: () => 'low',
     log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,

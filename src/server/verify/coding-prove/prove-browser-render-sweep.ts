@@ -64,6 +64,8 @@ import {
 } from './prove-browser-principal.ts'
 import { storedTwinParityDrift } from './prove-browser-exec-twin-controls.ts'
 import type { StoredTwinParityDrift } from './prove-reject-facts-types.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import type { DeclaredPersonaPrivilege } from './prove-persona-privilege.ts'
 
 /** One request a sweep visit issued, as the WireTap saw it (before it reached the target). */
 export type RenderSweepWireEvent = BrowserWireGuardEvent
@@ -255,14 +257,22 @@ function wireViolation(event: RenderSweepWireEvent): RenderSweepInconclusive | n
 const sweepGuard = (event: RenderSweepWireEvent): RenderSweepWireVerdict =>
   wireViolation(event) === null ? 'proceed' : 'abort'
 
+const isAnonymous = (persona: string): boolean => canonicalPersonaId(persona) === ANONYMOUS_PERSONA
+
 /**
- * The configured personas that are a DIFFERENT principal than the writer (roster order): both host-attested with no
- * shared credential fingerprint, so a second label riding the writer's credential (or an unattested label) is never a
- * viewer. The sweep renders as each in turn until one executes on a page it has a pre-write twin of.
+ * The roster's viewers that are not the writer (roster order): a persona host-attested as a DIFFERENT principal (no
+ * shared credential fingerprint, so a second label riding the writer's credential, or an unattested label, is never a
+ * viewer), and the credential-free visitor, only for an attested writer of declared low privilege (an anonymous writer
+ * and an anonymous viewer may be one person). The sweep renders as each until one executes on a page it has a twin of.
  */
-const distinctViewersOf = (writer: BrowserPrincipal, host: RenderSweepHost): readonly string[] =>
+const distinctViewersOf = (
+  writer: { readonly persona: string; readonly principal: BrowserPrincipal },
+  host: RenderSweepHost,
+): readonly string[] =>
   host.personas.filter(p =>
-    distinctPrincipals(writer, browserPrincipalOf(p, host.credentialOf, null)),
+    isAnonymous(p)
+      ? writer.principal.kind === 'attested' && host.declaredPrivilegeOf(writer.persona) === 'low'
+      : distinctPrincipals(writer.principal, browserPrincipalOf(p, host.credentialOf, null)),
   )
 
 type VisitSettlement =
@@ -316,10 +326,12 @@ export interface RenderSweepHost {
   /** The run's fact log, whose pages widen the targets; `undefined` = unbound evidence: the round's own pages alone. */
   readonly log: HostFactLog | undefined
   readonly exchanges: readonly RecordedProveExchange[]
-  /** Configured persona handles the round may drive. */
+  /** Persona handles the round may drive: the configured ones, and the anonymous alias when a visitor may view. */
   readonly personas: readonly string[]
   /** A persona's host credential identity: principal distinctness is decided on it, never on the label alone. */
   readonly credentialOf: BrowserCredentialOf
+  /** A persona's declared privilege tier: the credential-free visitor views only a `low` writer's input. */
+  readonly declaredPrivilegeOf: (persona: string) => DeclaredPersonaPrivilege
   readonly port: RenderSweepBrowserPort
   readonly budget: RenderSweepBudget
   /** The round's host-minted `browserExecNonce` plaintext every sweep visit arms. */
@@ -397,7 +409,8 @@ export async function capturePrewriteTwins(
   operationKey: string,
   kind: TwinCaptureKind = 'script_hop',
 ): Promise<PrewriteTwinSet | null> {
-  const viewers = distinctViewersOf(browserPrincipalOf(writer, host.credentialOf, null), host)
+  const principal = browserPrincipalOf(writer, host.credentialOf, null)
+  const viewers = distinctViewersOf({ persona: writer, principal }, host)
   if (viewers.length === 0) return null
   // Called before the write reaches the wire: every exchange of the round and the run precedes it.
   const write = { kind: 'sending', operationKey } as const
@@ -542,11 +555,6 @@ export async function sweepCrossPrincipalRenders(
     host.credentialOf,
     planted.exchange.credentialFingerprint,
   )
-  // A PRG write binds only a distinct-principal render (its commit witness; a self-render may be a validation flash).
-  const viewers = distinctViewersOf(writerPrincipal, host).filter(
-    v => bindPlantingWriteViewer(planted, v, host.emitCounter).kind === 'bound',
-  )
-  if (viewers.length === 0) return { kind: 'no_distinct_principal' }
   // Twins only count when captured for this writer, before the write reached the ledger.
   const captured =
     prewrite !== null &&
@@ -555,13 +563,19 @@ export async function sweepCrossPrincipalRenders(
     writeIndex >= prewrite.ledgerLength
       ? prewrite
       : null
+  // The visitor revisits only the pages it holds a twin of: a page closed to the public must not read as an unread one.
+  // A PRG write binds only a distinct-principal render (its commit witness; a self-render may be a validation flash).
+  const viewers = distinctViewersOf({ persona: writer, principal: writerPrincipal }, host)
+    .filter(v => !isAnonymous(v) || (captured?.of(v).size ?? 0) > 0)
+    .filter(v => bindPlantingWriteViewer(planted, v, host.emitCounter).kind === 'bound')
+  if (viewers.length === 0) return { kind: 'no_distinct_principal' }
   const landed = { kind: 'landed', exchange: planted.exchange } as const
-  const tours = viewers.map((viewer): ViewerTour => ({
-    viewer,
-    plan: runRenderTargetsOf({ log: host.log, round: host.exchanges, write: landed, viewer }),
-    twins: captured?.of(viewer) ?? new Map<string, SweptRender>(),
-    failed: failedManual.get(viewer) ?? new Set(),
-  }))
+  const tours = viewers.map((viewer): ViewerTour => {
+    const plan = runRenderTargetsOf({ log: host.log, round: host.exchanges, write: landed, viewer })
+    const twins = captured?.of(viewer) ?? new Map<string, SweptRender>()
+    const failed = failedManual.get(viewer) ?? new Set()
+    return { viewer, plan: isAnonymous(viewer) ? twinnedPlanOf(plan, twins) : plan, twins, failed }
+  })
   const candidates: RenderSweepCandidate[] = []
   for (const { plan } of tours) {
     if (plan.fromRunLog > 0) host.emitCounter('coding_prove.browser_render_sweep.run_wide_targets')
@@ -597,6 +611,18 @@ interface ViewerTour {
   readonly plan: RunRenderPlan
   readonly twins: ReadonlyMap<string, SweptRender>
   readonly failed: ReadonlySet<NormalizedUrl>
+}
+
+/** `plan` cut to the pages `twins` holds. */
+function twinnedPlanOf(plan: RunRenderPlan, twins: ViewerTour['twins']): RunRenderPlan {
+  const held = (urls: readonly string[]) => urls.filter(url => twins.has(url))
+  return {
+    ...plan,
+    urls: held(plan.urls),
+    guessedUrls: held(plan.guessedUrls),
+    loadedOnlyUrls: held(plan.loadedOnlyUrls),
+    sessionEndUrls: held(plan.sessionEndUrls),
+  }
 }
 
 /**

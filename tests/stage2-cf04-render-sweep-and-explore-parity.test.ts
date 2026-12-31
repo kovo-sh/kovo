@@ -242,6 +242,7 @@ function sweepHost(broker: RequestBroker, exchanges: RecordedProveExchange[]) {
     exchanges,
     personas: ['alice', 'bob', 'carol'],
     credentialOf: p => `fp-${p}`,
+    declaredPrivilegeOf: () => 'low',
     port: scopedRenderSweepPort(runtimeOver(broker), new AbortController().signal, emitCounter),
     log: undefined,
     budget: { remainingMs: () => 5_000 },
