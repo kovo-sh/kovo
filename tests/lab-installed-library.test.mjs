@@ -83,6 +83,27 @@ test('with two versions in one repository the old ones are named, each once', as
   assert.deepEqual(await warned(t, two('1.7.16', '1.7.16-beta.1')), says('1.7.16-beta.1'))
 })
 
+test("with Neon Auth in the lab the warning comes only when the app makes a Better Auth server of its own", async t => {
+  const lab = auth =>
+    JSON.stringify({ neon: { database: 'postgres://app:lab@db:5432/app', ...(auth && { auth }) } })
+  const app = {
+    'pnpm-lock.yaml': LOCKFILES['pnpm-lock.yaml']('1.4.6'),
+    '.kovo/lab.json': lab({}),
+    'lib/auth.ts': `import { createNeonAuth } from '@neon/auth/next/server'`,
+    'lib/client.tsx': `import { createAuthClient } from 'better-auth/react'`,
+    'README.md': `import { betterAuth } from 'better-auth'`,
+  }
+  assert.deepEqual(await warned(t, app), [])
+  for (const own of [
+    `import { betterAuth } from "better-auth"`,
+    `import {\n  APIError,\n  betterAuth as make,\n} from 'better-auth'`,
+    `const { betterAuth } = require('better-auth')`,
+    `import { betterAuth } from 'better-auth/minimal'`,
+  ])
+    assert.deepEqual(await warned(t, { ...app, 'server/own.ts': own }), says('1.4.6'), own)
+  assert.deepEqual(await warned(t, { ...app, '.kovo/lab.json': lab(null) }), says('1.4.6'))
+})
+
 test('without a lockfile that names Better Auth nothing is said', async t => {
   const wants = JSON.stringify({ dependencies: { 'better-auth': '1.7.12' } })
   for (const files of [
