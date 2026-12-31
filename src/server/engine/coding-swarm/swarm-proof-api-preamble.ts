@@ -76,10 +76,10 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   The host settles every oracle its sealed facts admit; each one both rounds confirm is its own finding
   (two that contradict each other reject premise_conflict).
   Omit witness unless the round is one of these (shape: { kind } only):
-  - 'handle_squat': the attacker claimed a handle before the victim
+  - 'handle_squat': the attacker claimed a handle before the victim; name its part kovo.control('attackerClaim' | 'commit', fn)
   - 'identity_binding': a link / invite binds the caller to another principal
-  - 'self_grant': the probe raises its own role or permissions
-  - 'secondary_fk': the probe references another tenant's object
+  - 'self_grant': the probe raises its own role; needs params: { restrictedWritePath, selfIdentityPath }
+  - 'secondary_fk': the probe references another tenant's object; needs params: { fkLeafPath: '/projectId' }
   - 'field_scope': the probe reaches a forbidden field of an object it may access
   - 'protocol_state': probes overrun a one-use or counted limit, or skip or reorder a required step
   - 'browser_exec': a payload's __kovoAttestExecution(nonce) runs in a host visit; nonce: kovo.mint('browserExecNonce')

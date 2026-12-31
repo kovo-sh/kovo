@@ -483,7 +483,7 @@ describe('(2) a universal round discharges several distinct tactics', () => {
         settled.push({ candidateKey: 'cross_tenant_read', result, plan: PLAN, tactics })
         return result
       }
-      const candidates = [{ oracle: 'cross_tenant_read', settle: settleOne }]
+      const candidates = [{ oracle: 'cross_tenant_read', mode: null, settle: settleOne }]
       return universalPassOf(await settleUniversalSet(FACTS, candidates, () => {}), settled)
     }
     const { settled } = await runOpenGoalTactics({

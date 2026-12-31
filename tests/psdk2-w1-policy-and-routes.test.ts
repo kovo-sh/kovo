@@ -159,12 +159,13 @@ const WRITE: Hop = ['probe', 'outsider', `PATCH ${ITEM}`]
 type NamedModes = string | null | readonly (string | null)[]
 const MODES: readonly (readonly [string, NamedModes, SealedRoundFacts])[] = [
   ['auth_state_machine', 'identity_binding', factsOf([WRITE], { witness: 'identity_binding' })],
-  // A named foreign key is a claim beside the probe's own write.
+  // A named foreign key is a claim beside the write of a cross-tenant round, and the only one of a one-tenant round.
   [
     'cross_tenant_write',
     [null, 'secondary_fk_write'],
-    factsOf([WRITE], { params: ['fkLeafPath'] }),
+    factsOf([['victimSetup', 'owner', 'POST /items', 201], WRITE], { params: ['fkLeafPath'] }),
   ],
+  ['cross_tenant_write', 'secondary_fk_write', factsOf([WRITE], { params: ['fkLeafPath'] })],
   ['cross_tenant_write', 'delete', factsOf([['probe', 'outsider', `DELETE ${ITEM}`, 204]])],
   [
     'cross_tenant_write',
@@ -497,12 +498,12 @@ describe('2. collision isolation', () => {
   it('a genuine fs_sentinel_egress round is egress_exfil alone', () => {
     const f = factsOf(oobInBothArms(EXPORT.slice(1)), { mints: ['fsSentinel', 'oobCanary'] })
     assert.deepEqual(admittedBy(f), ['egress_exfil'])
-    assert.equal(modeOf('egress_exfil', f), 'fs_sentinel_egress')
+    assert.deepEqual(modesOf('egress_exfil', f), ['fs_sentinel_egress'])
   })
 
-  it('an unwitnessed round holding only an OOB canary has no candidate', () => {
+  it('a round holding only an OOB canary is oob_custody alone', () => {
     const f = factsOf(oobInBothArms(EXPORT.slice(1)), { mints: ['oobCanary'] })
-    assert.deepEqual(admittedBy(f), [])
+    assert.deepEqual(admittedBy(f), ['oob_custody'])
   })
 
   it('a cross-site SSO round is never a missing_authentication one', () => {

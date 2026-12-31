@@ -342,6 +342,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
   const rows: LoopbackKisRow[] = []
   const bodies = new Map<string, string>()
   const failures: string[] = []
+  const counters = new Map<string, number>()
   const storage = withKisReadBack({
     insertKernelInputSnapshot: (row: KernelInputSnapshotInsert) => {
       for (const blob of row.exchanges) bodies.set(blob.sha256, blob.body)
@@ -367,7 +368,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
   const { port, captureHostGap, saved, close } = seamKernelSnapshotPort(
     createTestExecutionSeam({ storage, swarmRuntime }),
     LOOPBACK_RUN_ID,
-    () => undefined,
+    name => void counters.set(name, (counters.get(name) ?? 0) + 1),
     Number.MAX_SAFE_INTEGER,
   )
   // Each open capture holds a save thread of its own, which costs over a CPU second to start.
@@ -394,6 +395,8 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     saved,
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
+    /** The seam's own counters (`kis.*`). */
+    counters: counters as ReadonlyMap<string, number>,
     read,
     readResult,
   }

@@ -122,6 +122,8 @@ export async function settleRound(
 /** One admitted mode claim of a universal round, as its settlement and the transcript overlay name it. */
 interface AdmittedClaim {
   readonly oracle: string
+  /** The claimed mode (`null`: the route's default). */
+  readonly mode: string | null
   /** The candidate's name in the transcript overlay: its oracle, and its mode where that is not the default. */
   readonly key: string
   /** Its position among the round's claims (menu order). */
@@ -152,7 +154,7 @@ function admittedClaimsOf(
     .map(({ oracle, mode: claimed, phase }, menu) => {
       const mode = claimed ?? resolveOracleRoute(oracle)?.defaultMode
       return {
-        ...{ oracle, menu, phase },
+        ...{ oracle, mode: claimed, menu, phase },
         key: claimed === null ? oracle : `${oracle}:${claimed}`,
         input: { ...called, oracle, ...(mode === undefined ? {} : { mode }) },
       }
@@ -221,7 +223,7 @@ async function settleUniversal(
     const settleSet = (resultOf: (c: AdmittedClaim) => RoundExecutionResult) =>
       settleUniversalSet(
         facts,
-        all.map(c => ({ oracle: c.oracle, settle: async () => resultOf(c) })),
+        all.map(c => ({ oracle: c.oracle, mode: c.mode, settle: async () => resultOf(c) })),
         onCounter,
       )
     state.standingSettlement = async ended =>

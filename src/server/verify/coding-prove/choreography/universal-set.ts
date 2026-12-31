@@ -8,7 +8,7 @@
 import { isVerdictBearingReject } from '../../../core/coverage/prove-outcome-classifier.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { UniversalRoleSlots } from '../oracle-module-contract.ts'
-import { resolveOracleRoute } from '../prove-oracle-routing.ts'
+import { resolveOracleRoute, routeSettlesNonAuthz } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import {
   crossSiteClaimOf,
@@ -36,6 +36,8 @@ import { retagRecordedExchange } from '../prove-recorded-wire-body.ts'
  */
 export interface UniversalCandidate {
   readonly oracle: string
+  /** The claimed mode (`null`: the route's default); the verdict names it where one oracle claims several. */
+  readonly mode: string | null
   readonly settle: () => Promise<RoundExecutionResult>
 }
 
@@ -215,9 +217,17 @@ export async function settleUniversalSet(
       return assertNever(resolution, 'RoundResolution')
   }
   onCounter('coding_prove.universal.unconfirmed')
-  const primary = headlineOf(settled)
+  const primary = headlineOf(facts, settled)
+  if (primary !== settled[0])
+    onCounter(`coding_prove.universal.reject_attributed.${primary.oracle}`)
   const head = primary.result
-  const reasons = settled.map(s => `${s.oracle}: ${s.result.reasonCode}`).join('; ')
+  const labelOf = ({ oracle, mode }: UniversalCandidate): string =>
+    candidates.filter(c => c.oracle === oracle).length > 1
+      ? `${oracle} (${mode ?? 'default mode'})`
+      : oracle
+  const reasons = settled
+    .map((s, i) => `${labelOf(candidates[i]!)}: ${s.result.reasonCode}`)
+    .join('; ')
   const rejects = [primary, ...settled.filter(s => s !== primary)].map(candidateRejectOf)
   return {
     ...head,
@@ -248,15 +258,25 @@ function settledResult(
 }
 
 /**
- * The candidate whose rejection speaks for an unconfirmed set: the first one a send failure left unjudged (a sibling's
- * kernel reject never retires a claim no kernel judged), else the first the kernel gave a verdict on, else the first.
+ * The candidate whose rejection words an unconfirmed set's verdict; every sibling's own stays on the witness, its open
+ * policy claim included. The first one a send failure left unjudged (a sibling's kernel reject never retires a claim no
+ * kernel judged), else the first the kernel gave a verdict on, else the first. A write candidate that lacks a
+ * `mutationCanary` the script never minted judged nothing, and a round whose mints name a non-AuthZ claim alone is worded by
+ * its non-AuthZ candidates.
  */
-function headlineOf(settled: readonly Confirmation[]): Confirmation {
-  return (
-    settled.find(s => isUnjudged(s.result)) ??
-    settled.find(s => isVerdictBearingReject(s.result)) ??
-    settled[0]!
-  )
+function headlineOf(facts: SealedRoundFacts, settled: readonly Confirmation[]): Confirmation {
+  const unjudged = settled.find(s => isUnjudged(s.result))
+  if (unjudged !== undefined) return unjudged
+  const claimed = facts.exclusiveNonAuthzMint
+    ? settled.filter(s => {
+        const route = resolveOracleRoute(s.oracle)
+        return route !== null && routeSettlesNonAuthz(route)
+      })
+    : settled
+  const pool = claimed.length > 0 ? claimed : settled
+  const isJudged = ({ result }: Confirmation) =>
+    isVerdictBearingReject(result) && result.reasonCode !== 'missing_mutation_canary'
+  return pool.find(isJudged) ?? pool[0]!
 }
 
 /** A rejected candidate's raw settlement facts (verbatim; the rejection boundary scrubs, redacts and clips them). */

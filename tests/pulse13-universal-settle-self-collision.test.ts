@@ -47,6 +47,7 @@ const tenancyRead = (exchangeIds: readonly string[]) =>
 
 const candidate = (oracle: string, settle: UniversalCandidate['settle']): UniversalCandidate => ({
   oracle,
+  mode: null,
   settle,
 })
 

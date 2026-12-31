@@ -121,8 +121,8 @@ describe('an unconfirmed universal set attributes its reject to the verdict-bear
     const out = settleUniversalSet(
       FACTS,
       [
-        { oracle: 'intra_tenant_rbac', settle: async () => rbacPremiseGap },
-        { oracle: 'tenancy_canary', settle: async () => tenancy },
+        { oracle: 'intra_tenant_rbac', mode: null, settle: async () => rbacPremiseGap },
+        { oracle: 'tenancy_canary', mode: null, settle: async () => tenancy },
       ],
       n => void counters.push(n),
     )

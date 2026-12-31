@@ -12,7 +12,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { siblingVetoKindOf } from '../leads/sibling-vetoes.ts'
-import { principalPremiseOf } from './choreography/multi-oracle-resolution.ts'
+import { type PrincipalPremise, principalPremiseOf } from './choreography/multi-oracle-resolution.ts'
 import { confirmedPairingOf } from './oracle-spec-compile.ts'
 import {
   publicServeBearingOf,
@@ -33,7 +33,10 @@ export type ScopedCrossCandidateVeto =
       readonly vetoingOracle: string
       readonly probeExchangeId: string
     }
-  /** Both sides write the probed channel: it refutes cross-tenant claims on that canary. */
+  /**
+   * Both tenants write the probed channel: it refutes a cross-tenant claim on that canary, and a same-tenant role claim on it
+   * too (the two sides are no one tenant's).
+   */
   | {
       readonly kind: 'bidirectional_shared_channel'
       readonly vetoingOracle: string
@@ -93,8 +96,8 @@ export function scopedVetoesOf(
 const claimsWriteOnly = ({ spec }: ProveOracleRoute): boolean =>
   spec.modes.some(m => m.mode === 'write') && !spec.modes.some(m => m.mode === 'read')
 
-const claimsCrossTenant = ({ spec }: ProveOracleRoute): boolean =>
-  principalPremiseOf(confirmedPairingOf(spec)) === 'cross_tenant'
+const premiseOf = ({ spec }: ProveOracleRoute): PrincipalPremise =>
+  principalPremiseOf(confirmedPairingOf(spec))
 
 /** Whether `veto` speaks for the effect `oracle` claims. An oracle no route names is on no plane, so nothing drops it. */
 export function vetoReaches(veto: ScopedCrossCandidateVeto, oracle: string): boolean {
@@ -105,8 +108,9 @@ export function vetoReaches(veto: ScopedCrossCandidateVeto, oracle: string): boo
     case 'db_noop':
       return claimsWriteOnly(route)
     case 'own_object':
+      return premiseOf(route) === 'cross_tenant'
     case 'bidirectional_shared_channel':
-      return claimsCrossTenant(route)
+      return premiseOf(route) !== 'unstated'
     case 'public_access':
       return publicServeBearingOf(route.spec.sealedAs ?? route.canonical) === 'refutes'
     default:

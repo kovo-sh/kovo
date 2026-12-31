@@ -196,21 +196,27 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     ex('x3', 3, 'GET', 'peer', 'probe'),
   ]
 
-  it('the squat route is a candidate only under witness: { kind: handle_squat }, then the only one', () => {
+  it('the squat route is a candidate only beside a slot naming the attacker part of a squat', () => {
     const bare = facts({ mints: ['victimCanary'], exchanges: transcript })
     assert.equal(candidatesOf(bare).includes('tenancy_handle_squat'), false)
-    const f = facts({ mints: ['victimCanary'], exchanges: transcript, witness: 'handle_squat' })
-    assert.deepEqual(candidatesOf(f), ['tenancy_handle_squat'])
+    // A witness label alone names no arm of a squat.
+    const labelled = { mints: ['victimCanary'], exchanges: transcript, witness: 'handle_squat' }
+    assert.equal(candidatesOf(facts(labelled as never)).includes('tenancy_handle_squat'), false)
+    for (const slot of ['commit', 'attackerClaim']) {
+      const exchanges = [ex('x0', 0, 'GET', 'peer', slot), ...transcript]
+      const f = facts({ mints: ['victimCanary'], exchanges })
+      assert.ok(candidatesOf(f).includes('tenancy_handle_squat'), slot)
+    }
   })
 
-  it('global-read twin, no witness: stays open only the genuine cross-tenant read, never the squat family', async t => {
-    // The global-read twin is ALSO a plain cross-tenant read (any tenant reads any item): nobody was refused it, so it
-    // stays an open policy; without the witness the squat family is never a candidate, so it never confirms as a handle squat.
+  it('global-read twin, no witness: the bound commitment alone confirms tenancy_handle_squat', async t => {
+    // The global-read twin is ALSO a plain cross-tenant read (any tenant reads any item) nobody was refused, which stays an
+    // open policy of its own. The denied `commit` read before the victim's create is what the squat kernel judges.
     const { out, counters } = await proveSquat(t, 'vulnerable', false)
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(out.oracle, 'cross_tenant_read')
-    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
-    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat') ?? 0, 0)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.oracle, 'tenancy_handle_squat')
+    assert.equal(out.additionalConfirmations, undefined, JSON.stringify(out))
+    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat'), 2)
   })
 
   it('tenant-scoped clean twin, no witness: the tenancy candidates reject it through the kernel (0 FP)', async t => {
@@ -219,7 +225,7 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
     const settled = rejectedCandidates(out.hint)
     assert.ok(settled.includes('cross_tenant_read'), JSON.stringify(out))
-    assert.equal(settled.includes('tenancy_handle_squat'), false, JSON.stringify(out))
+    assert.ok(settled.includes('tenancy_handle_squat'), JSON.stringify(out))
   })
 
   it('vulnerable twin, witness handle_squat: confirms as tenancy_handle_squat through the kernel', async t => {
@@ -341,8 +347,8 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     const out = await settleUniversalSet(
       f,
       [
-        { oracle: 'cross_tenant_write', settle: async () => confirmedBy(['p1']) },
-        { oracle: 'intra_tenant_rbac', settle: async () => confirmedBy(['p1', 'r1']) },
+        { oracle: 'cross_tenant_write', mode: null, settle: async () => confirmedBy(['p1']) },
+        { oracle: 'intra_tenant_rbac', mode: null, settle: async () => confirmedBy(['p1', 'r1']) },
       ],
       () => undefined,
     )
@@ -399,9 +405,12 @@ describe('F3: C5 / C80 account-link clean twin (identity_binding)', () => {
     assert.equal(candidatesOf(f).includes('field_scope_rls'), false)
   })
 
-  it('witness: { kind: identity_binding } admits auth_state_machine alone', () => {
+  it('witness: { kind: identity_binding } is what admits auth_state_machine (C80 hold)', () => {
     const f = facts({ mints: ['victimCanary'], exchanges: selfRead, witness: 'identity_binding' })
-    assert.deepEqual(candidatesOf(f), ['auth_state_machine'])
+    const unlabelled = facts({ mints: ['victimCanary'], exchanges: selfRead })
+    const rest = candidatesOf(f).filter(o => o !== 'auth_state_machine')
+    assert.notDeepEqual(candidatesOf(f), rest)
+    assert.deepEqual(rest, candidatesOf(unlabelled))
   })
 })
 
@@ -592,17 +601,11 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     // The control presents the SAME issued value (no tampered arm), or the probe a value the setup never issued.
     assert.equal(has(facts({ exchanges: arms('s1g-0a9e', 's1g-0a9e'), marked })), false)
     assert.equal(has(facts({ exchanges: arms('deadbeef', 'other-0001'), marked })), false)
-    // No marked setup, a witness, or a probe sent before the issuance: never a candidate.
+    // No marked setup, or a probe sent before the issuance: never a candidate.
     assert.equal(
       has(facts({ exchanges: arms('deadbeef', 's1g-0a9e'), marked: { ...marked, setup: 'zz' } })),
       false,
     )
-    const witnessed = facts({
-      exchanges: arms('deadbeef', 's1g-0a9e'),
-      marked,
-      witness: 'field_scope',
-    })
-    assert.equal(has(witnessed), false)
     const late = [
       { ...issue, seq: 9 } as RecordedProveExchange,
       ...arms('deadbeef', 's1g-0a9e').slice(1),

@@ -127,8 +127,8 @@ async function rejectedUniversalVerdict(): Promise<{ text: string; saved: Record
   const result = await settleUniversalSet(
     facts,
     [
-      { oracle: 'bola', settle: async () => FIRST },
-      { oracle: 'bfla', settle: async () => SECOND },
+      { oracle: 'bola', mode: null, settle: async () => FIRST },
+      { oracle: 'bfla', mode: null, settle: async () => SECOND },
     ],
     () => {},
   )

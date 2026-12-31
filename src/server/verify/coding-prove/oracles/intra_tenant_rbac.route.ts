@@ -106,6 +106,11 @@ const namesSelfGrant = (f: SealedRoundFacts): boolean =>
   ['restrictedWritePath', 'selfIdentityPath'].every(p => f.paramNames.has(p)) ||
   ['deniedBefore', 'grantedAfter'].every(slot => f.boundSlots.has(slot))
 
+/** The arms only a self-grant round binds. The route settles a round holding them all as `self_role_grant`, whatever mode it is under. */
+const GRANT_ARMS = ['superiorControl', 'deniedBefore', 'aliveBefore', 'grantedAfter', 'aliveAfter']
+const isGrantRound = (f: SealedRoundFacts): boolean =>
+  GRANT_ARMS.every(slot => f.boundSlots.has(slot))
+
 /**
  * Universal `kovo-run --prove` candidate (auto): an authenticated probe (the host reads the refusals off the wire).
  * A round whose mints name a non-AuthZ claim alone is never one, nor is one making an `egress_exfil` claim
@@ -134,11 +139,11 @@ function resourceScoped(f: SealedRoundFacts): boolean {
 }
 
 /**
- * The per-resource grant shape, else the tenant-wide role claim; and the self-grant the round names. That one replays the
- * write as a fresh twin on the round's own fork, so it settles last.
+ * The per-resource grant shape, else the tenant-wide role claim (a round holding every self-grant arm makes neither); and
+ * the self-grant the round names. That one replays the write as a fresh twin on the round's own fork, so it settles last.
  */
 export const admitModes: RouteAdmitModes = f => [
-  ...(egressExfilClaimOf(f) === null
+  ...(!isGrantRound(f) && (egressExfilClaimOf(f) === null || !namesSelfGrant(f))
     ? [{ mode: resourceScoped(f) ? 'resource_scoped_rbac' : null, phase: 'mutates_target' } as const]
     : []),
   ...(namesSelfGrant(f)

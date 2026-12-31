@@ -111,7 +111,9 @@ export const admitModes: RouteAdmitModes = f => {
   const operation =
     probeOperationOf(f) === 'delete' ? 'delete' : readsOwnCopy(f) ? 'derived_copy' : null
   return [
-    ...(claimsOperation(f) ? [{ mode: operation, phase: 'mutates_target' } as const] : []),
+    ...(claimsOperation(f) || !namesForeignKey(f)
+      ? [{ mode: operation, phase: 'mutates_target' } as const]
+      : []),
     ...(namesForeignKey(f)
       ? [{ mode: 'secondary_fk_write', phase: 'mutates_target' } as const]
       : []),
