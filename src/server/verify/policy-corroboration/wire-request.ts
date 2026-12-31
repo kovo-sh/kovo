@@ -5,8 +5,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
-import { isCrudMutationMethod } from '../../core/http/crud-methods.ts'
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { mayTargetAction } from '../../core/http/action-method.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import type { MintCarrier } from '../../core/ports/sealed-effect-witness.ts'
 import {
   canonicalLeadOperationKey,
@@ -79,7 +79,7 @@ function isOwnAnswer(carrier: MintCarrier): boolean {
  */
 function declaresWrite(probe: KisFact, { transport, fidelity }: DecodedRequest): boolean {
   if (transport === 'graphql') return fidelity.kind === 'exact'
-  return isCrudMutationMethod(probe.method) && canonicalMethod(probe.method) !== 'POST'
+  return !isSafeMethod(probe.method) && !mayTargetAction(probe.method)
 }
 
 /**
