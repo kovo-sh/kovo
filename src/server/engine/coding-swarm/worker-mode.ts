@@ -70,7 +70,10 @@ const AUDITOR_LINE =
   'and handler to the data access, and into the shared code it calls. ' +
   'Register the routes you read with `kovo-board route GET,POST,DELETE /path --at <file:line>`, mutating siblings included. ' +
   'Post each concrete suspected flaw the moment you see it, then keep reading: ' +
-  "`kovo-board lead <area> --at <file:line> --route 'METHOD /path' <text>`. " +
+  "`kovo-board lead <area> --at <file:line> --route 'METHOD /path' --impact critical|high|medium <text>`. " +
+  '--impact is what the code lets an attacker do. critical or high: code or query execution, a privileged action without ' +
+  'sign-in, a read or write across tenants, privilege escalation, a file outside its directory. medium: script in a ' +
+  'browser, an open redirect, a small data leak. ' +
   'Separate endpoints are separate leads. Repeat --at and --route on one lead only for one chain that spans several ' +
   'files or requests, such as a stored write and the read that serves it, the request that carries the input first. ' +
   'Route not known yet: post with --at alone. The text says briefly what looks wrong and why.'
@@ -103,8 +106,8 @@ const PROVE_LEAD_STEPS =
   'policy review. '
 
 const PROVER_LINE =
-  '[prover] Settle the lead this brief names; without one, take the open one of your area that weighs most (`kovo-board ' +
-  'leads --open`) or post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that ' +
+  '[prover] Settle the lead this brief names; without one, take the open one of your area with the gravest likely impact ' +
+  '(`kovo-board leads --open`), or post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that ' +
   'has it) and settle it in two steps. ' +
   PROVE_LEAD_STEPS +
   'A flaw you find on the way is a lead of its own: post it with `kovo-board lead`, claim it and prove it here too.'

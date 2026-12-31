@@ -167,6 +167,11 @@ export interface Option7TurnRequest {
   readonly branchId: string
   /** 0-based turn of the `branchId` conversation. */
   readonly turn: number
+  /**
+   * The conversation this one opens with a byte-identical copy of: its provider cache shard and serving profile are reused,
+   * and the wire of the calls it served is known. Absent: a conversation of its own.
+   */
+  readonly forkedFromBranchId?: string
   readonly messages: readonly ContextMessage[]
   readonly toolNames: readonly string[]
   /** Whether this turn must call a tool (absent = `auto`, the wire default). */

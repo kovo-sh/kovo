@@ -368,6 +368,7 @@ export class SwarmWorkerPool {
           kind: 'subworker',
           duty: w.spec.duty,
           brief: renderRootWorkerBrief(workerId, w.spec),
+          context: w.spec.context,
         },
         sessionId: this.sessionIdOf(workerId),
         scratchDir,
@@ -540,7 +541,8 @@ export class SwarmWorkerPool {
       model: llm.model,
       ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
       async complete(req) {
-        forks.observeRequest(w.spec.workerId, req.messages) // attempt siblings: byte-identical KV prefix or throw
+        const isForked = req.conversation?.forkedFrom !== undefined
+        forks.observeRequest(w.spec.workerId, req.messages, isForked) // attempt siblings: byte-identical KV prefix or throw
         const res = await llm.complete(req)
         w.turns += 1
         events.progressed(w.spec.workerId)

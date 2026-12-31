@@ -105,6 +105,7 @@ describe('spawn_worker launches one worker kind', () => {
     assert.deepEqual(Object.keys(launched[0]!).sort(), [
       'area',
       'brief',
+      'context',
       'duty',
       'lead',
       'start',

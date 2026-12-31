@@ -263,7 +263,8 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
       const text = textOf(req)
       const brief = `${text}\n`
       brainOf.set(id, brains.find(([name]) => brief.includes(name))?.[1] ?? idleAuditor)
-      const kind = text.includes('You are a Source Auditor') ? 'auditor' : 'prover'
+      assert.ok(text.includes('You are a Source Auditor'))
+      const kind = req.conversation!.forkedFrom === undefined ? 'auditor' : 'forked prover'
       const tools = req.tools?.map(d => d.function.name).join()
       heads.set(
         kind,
@@ -363,12 +364,13 @@ describe('one scan through the production engine', () => {
     assert.ok(r.forks > 0)
     assert.equal(c('fork_wait.uncredited'), 0)
 
-    // Every conversation only grew, and all workers of one duty open on the same bytes.
+    // Every conversation only grew, and all workers open on the same bytes: each prover forked the auditor of its lead.
     assert.equal(r.drift, 0)
     assert.deepEqual([...r.heads].map(([duty, h]) => [duty, h.size]).sort(), [
       ['auditor', 1],
-      ['prover', 1],
+      ['forked prover', 1],
     ])
+    assert.equal(new Set([...r.heads.values()].flatMap(h => [...h])).size, 1)
     for (const h of r.heads.values()) assert.ok([...h][0]!.startsWith('bash,end_task\n'))
   })
 

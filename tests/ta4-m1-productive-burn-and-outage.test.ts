@@ -228,6 +228,7 @@ function outagePool(failures: readonly unknown[], deadlineInMs: number, children
       lead: UNANCHORED_LEAD,
       duty: 'prover',
       start: { toolCallId: `call_${i}`, lead: null },
+      context: { kind: 'fresh' },
     })
   }
   /** Real event-loop turns (no virtual time passes) until `done`. */

@@ -38,7 +38,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
   description:
     'Launch one parallel sub-worker while you investigate something else (idle slots = spare wall). An auditor reads one ' +
     'area of /repos in depth and posts kovo-board leads; it sends no request. A prover takes the lead you pass, proves ' +
-    'or acquits it live, then the related open ones in the same warm session. ' +
+    "or acquits it live, then the related open ones in the same warm session. A prover on an auditor's lead opens on a copy " +
+    "of that auditor's context, with the source it read; one auditor can be forked any number of times. " +
     'The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself. Areas of ' +
     'running workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
     'siblings and you. ' +
@@ -70,6 +71,11 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
         description:
           'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the prover should settle ' +
           'first',
+      },
+      fork_from: {
+        type: 'string',
+        description:
+          'Optional, provers only: the auditor (e.g. w3) whose context to open on. Omit it to use the auditor that posted lead.',
       },
       attempt: {
         type: 'object',

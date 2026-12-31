@@ -324,6 +324,7 @@ describe('(f) a child that only talks reads the board on its next turn', () => {
       ...{ workerId, area, brief: 'prove it', lead: UNANCHORED_LEAD },
       duty: 'prover',
       start: { toolCallId: 'call_1', lead: null },
+      context: { kind: 'fresh' },
     })
     await pool.drain()
     const reports = await nextReports(pool, run.signal)

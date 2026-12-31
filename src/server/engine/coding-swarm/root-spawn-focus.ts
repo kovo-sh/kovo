@@ -1,11 +1,12 @@
 /**
- * `spawn_worker` focus arguments (`duty`, `lead`, `attempt`) as one parsed host value, split out of `root-orchestration.ts`: the
+ * `spawn_worker` focus arguments (`duty`, `lead`, `attempt`, `fork_from`) as one parsed host value, split out of `root-orchestration.ts`: the
  * pass@k attempt slot (`SwarmBoard.claimAttempt`) and the focus lines that open the worker brief
  * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; `lead: 0`
  * (board seqs start at 1) and an empty or single-attempt `attempt` (`{}`, `k <= 1`) mean omitted,
  * like `null`; any other seq that is not a board lead is a raw `[host facts]` refusal naming the plain-spawn recovery
  * and the board's lead seqs. The duty (`worker-mode.ts`) defaults to a prover for a lead or a pass@k attempt, and to what
- * the run's source allows for a plain area spawn (`areaDutyOf`).
+ * the run's source allows for a plain area spawn (`areaDutyOf`). `fork_from` names the auditor whose context a prover opens on
+ * (`worker-context-fork.ts`); whether that auditor has one is the orchestrator's to say.
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
@@ -32,6 +33,8 @@ export interface SpawnFocus {
   readonly duty: SubWorkerDuty
   readonly source: WorkerSource
   readonly attempt: AttemptGroup | null
+  /** The auditor whose context the prover was asked to open on (`null`: whoever posted its lead). */
+  readonly forkFrom: string | null
   /** The followed `kovo-board lead` event. */
   readonly lead: Extract<
     SwarmBoardEvent,
@@ -43,8 +46,8 @@ export interface SpawnFocus {
 
 const USAGE =
   'spawn_worker: lead (an existing kovo-board lead seq >= 1) and attempt ({ group: non-empty string, k: integer >= 2 }) ' +
-  `are optional: omit both for an area spawn; duty is ${SUB_WORKER_DUTIES.join(' or ')} (a lead or an attempt always ` +
-  'goes to a prover); there is no mode argument'
+  `are optional: omit both for an area spawn; duty is ${SUB_WORKER_DUTIES.join(' or ')} (a lead, an attempt or a ` +
+  'fork_from always goes to a prover); fork_from is the worker id of an auditor (w3); there is no mode argument'
 
 /** Parse the focus arguments against the board (`string` = the refusal text to return as the tool output). */
 export function parseSpawnFocus(
@@ -61,7 +64,10 @@ export function parseSpawnFocus(
   if (lead != null && !(typeof lead === 'number' && Number.isInteger(lead))) return USAGE
   const leadEvent = lead == null || lead === 0 ? null : boardLeadAt(board, lead)
   if (typeof leadEvent === 'string') return leadEvent
-  const settles = leadEvent !== null || parsedAttempt !== null
+  const { fork_from: rawFork } = args
+  if (rawFork != null && typeof rawFork !== 'string') return USAGE
+  const forkFrom = rawFork?.trim() || null
+  const settles = leadEvent !== null || parsedAttempt !== null || forkFrom !== null
   const duty = args.duty == null ? null : SUB_WORKER_DUTIES.find(d => d === args.duty)
   if (duty === undefined || (duty === 'auditor' && settles)) return USAGE
   const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
@@ -69,6 +75,7 @@ export function parseSpawnFocus(
     duty: duty ?? (settles ? 'prover' : areaDutyOf(source)),
     source,
     attempt: parsedAttempt,
+    forkFrom,
     lead: leadEvent,
     packet,
   }

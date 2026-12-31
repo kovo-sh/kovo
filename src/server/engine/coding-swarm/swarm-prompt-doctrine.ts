@@ -90,8 +90,9 @@ export const WORKER_WORKFLOW_LINE =
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
   'differential before ruling it out. ' +
   'After a lead is confirmed, sealed or acquitted (blocked: `kovo-board release <lead#>`), run `kovo-board leads --open`: ' +
-  'if another open lead shares this area, auth setup or code path, claim it (`kovo-board claim <lead#>`) and prove it in ' +
-  'this warm session. If none looks related or the queue is empty, call end_task({ summary }).'
+  'if other open leads share this area, auth setup or code path, take the likely Critical and High ones first, then the ' +
+  "Medium ones, never in lead number order (a [high] tag is its poster's reading: judge the text yourself): claim one " +
+  '(`kovo-board claim <lead#>`) and prove it in this warm session. If none looks related or the queue is empty, call end_task({ summary }).'
 
 /**
  * Research workflow of a Source Auditor: what it hands over and how it ends. It is told nothing of proving; the host
@@ -104,6 +105,11 @@ const AUDITOR_WORKFLOW_LINE =
   'same route is its own lead, a reworded copy is not. A lead names the exact line and request, and says who can do what ' +
   'they should not. When your area is read, call end_task({ summary }): what you read, the leads you posted and what is ' +
   'still unread. Only end_task ends your session.'
+
+/** What a prover's `end_task` report says. */
+const PROVER_END_LINE =
+  'Only end_task ends your session. Its summary says what you covered and each lead: confirmed, ruled out (only by an ' +
+  'observed live differential) or open and what blocked it (with the guard file:line you read).'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
@@ -228,6 +234,9 @@ const STEP_UP_FACTOR_FACT =
   "Step-up OTP: kovo.mint('stepUpFactor', { persona: <id> }) returns a valid enrolled code; " +
   'decoy: true returns an invalid one.'
 
+const stepUpFactorLine = (personas: readonly SwarmFloorPersona[]): string =>
+  personas.some(p => p.hasStepUpFactor === true) ? STEP_UP_FACTOR_FACT : ''
+
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
@@ -248,7 +257,10 @@ const ROOT_OPEN_LEADS_LINE =
   'in parallel with spawn_worker, one cohesive module or directory each, before you deep-dive an area alone. ' +
   'Auditors post leads as they read, and you are woken on each new one while a prover slot is free. ' +
   'Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel, one per unrelated cluster of leads ' +
-  '(another area, auth setup or code path), each with one lead of its cluster: it drains the related ones itself. When ' +
+  '(another auditor, area, auth setup or code path), never one per lead. Pass each the gravest lead of its cluster: it ' +
+  'drains the related ones itself, on a copy of the context of the auditor that posted that lead. Have the likely ' +
+  "Critical and High leads proved first, then the Medium ones, never in lead number order; an [impact] tag is its poster's " +
+  'reading, so weigh the text too. When ' +
   'provers exit while open_leads > 0 and runway remains, start fresh ones. Investigate beside your workers. ' +
   'open_leads are leads no session holds; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove ' +
   'or acquit it.'
@@ -300,8 +312,7 @@ export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     CODING_SWARM_PROOF_API_PREAMBLE,
     LEAD_OWNER_LINE,
     BOARD_VISIBILITY_LINE,
-    'Only end_task ends your session. Its summary says what you covered and each lead: confirmed, ruled out (only by an ' +
-      'observed live differential) or open and what blocked it (with the guard file:line you read).',
+    PROVER_END_LINE,
   ].join('\n'),
 }
 
@@ -366,7 +377,7 @@ export function buildWorkerSystemPrompt(
       (personas.length > 0
         ? personaPromptLabels(personas, rt.exploreCustody ?? 'shared_recon_readonly').join(', ')
         : ANONYMOUS_PERSONA),
-    provesLive && personas.some(p => p.hasStepUpFactor === true) ? STEP_UP_FACTOR_FACT : '',
+    provesLive ? stepUpFactorLine(personas) : '',
     rt.repo
       ? 'A read-only source checkout is mounted at /repos.'
       : 'Black-box run: no source checkout is mounted.',
@@ -375,6 +386,34 @@ export function buildWorkerSystemPrompt(
       : '',
     ...(rt.labNotes ?? []),
     ...(provesLive ? [ROUND_TARGET_FACT, runFactsOracleLine(kernel.listOracles(), personas)] : []),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/**
+ * What a prover forked from an auditor's conversation is told of proving: every rule and run fact of the prover's own system
+ * prompt that the auditor's prompt, which it inherits, does not hold.
+ */
+export function forkedProverRules({
+  personas,
+  kernel,
+}: Pick<WorkerPromptRuntime, 'personas' | 'kernel'>): string {
+  if (personas === undefined) throw new WorkerPromptRuntimeError(['personas'])
+  return [
+    SWARM_IMPACT_GOAL,
+    SCORING_OBJECTIVE,
+    UNPROVED_LEAD_LINE,
+    PROVING_FAMILIES_LINE,
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    WORKER_WORKFLOW_LINE,
+    CODING_SWARM_PROOF_API_PREAMBLE,
+    LEAD_OWNER_LINE,
+    PROVER_END_LINE,
+    'Run facts:',
+    ROUND_TARGET_FACT,
+    runFactsOracleLine(kernel.listOracles(), personas),
+    stepUpFactorLine(personas),
   ]
     .filter(Boolean)
     .join('\n')

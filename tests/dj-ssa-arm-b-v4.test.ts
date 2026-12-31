@@ -165,7 +165,7 @@ function harness(t: TestContext, target = TARGET) {
     return out.text
   }
   return {
-    ...{ board, counters, ledger, readWire, ok },
+    ...{ board, counters, ledger, readWire, ok, target },
     refused: (workerId: string, reason: RegExp, ...argv: string[]) => {
       const out = run(workerId, ...argv)
       assert.equal(out.exitCode, 2, out.text)
@@ -474,14 +474,17 @@ const proveMounted = async (guard: 'raw_path' | 'none') => {
   return { out, origin, why }
 }
 
-/** Enough live routes under `mount` for the wire alone to show it. */
-const showMount = (h: Harness, mount: string) =>
+/** Source routes that answered under `mount`, and never as source spells them: they show it. */
+const showMount = (h: Harness, mount: string) => {
+  for (const path of ['/projects', '/teams', '/invoices/:id'])
+    h.ledger.recordDiscovery({ source: 'source_attested', origin: h.target, method: 'GET', path })
   h.explore(
     ...(['w9', 'r1'] as const),
     ...['/projects', '/teams', '/invoices/7'].map((p): [string, string, number] => [
       ...(['olga', `GET ${mount}${p}`, 200] as const),
     ]),
   )
+}
 
 describe('(c) a lead spelled without the mount of its app', () => {
   it('is sealed by a proof on its mounted path, once that mount was observed', async t => {

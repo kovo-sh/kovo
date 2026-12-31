@@ -3,9 +3,10 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ area, brief, duty?, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a
- *     Source Auditor (reads and posts leads) or a prover (`worker-mode.ts`) on a canonical path-prefix area
- *     (`root-spawn-focus.ts`); running workers' areas may overlap. The host starts no worker on a lead.
+ *   - `spawn_worker({ area, brief, duty?, lead?, fork_from?, attempt? })` (optional: the Root spawns only on its own
+ *     judgment): a Source Auditor (reads and posts leads) or a prover (`worker-mode.ts`) on a canonical path-prefix area
+ *     (`root-spawn-focus.ts`); running workers' areas may overlap. The host starts no worker on a lead. A prover on an
+ *     auditor's lead opens on a copy of that auditor's context (`worker-context-fork.ts`).
  *     The two are admitted apart (`liveSlots`): auditors by `resolveMaxConcurrentAuditors`, provers by money and memory.
  *     When provers hold every slot (`max_children === 0` included: the tool stays in the run-constant schema)
  *     or a pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
@@ -112,35 +113,14 @@ import {
   type LiveWorkerSlots,
 } from './root-worker-slots.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
+import type { RootWorkerSpec } from './root-worker-spec.ts'
+import { AuditorSnapshots } from './worker-context-fork.ts'
 import { workerSourceOf, type SubWorkerDuty } from './worker-mode.ts'
 import { forkBranchFactor, type SettleableLead } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
 
-/** The board lead a sub-worker follows, and the session that posted it. */
-export interface FollowedLead {
-  readonly seq: number
-  readonly postedBy: string
-}
-
-/** What started a sub-worker, and on what. */
-export interface WorkerStart {
-  /** The Root's `spawn_worker` call. */
-  readonly toolCallId: string
-  readonly lead: FollowedLead | null
-}
-
-/** One sub-worker the Root launched. */
-export interface RootWorkerSpec {
-  readonly workerId: string
-  readonly duty: SubWorkerDuty
-  /** Canonical area (scopes the board leads and lifecycle it reads). */
-  readonly area: string
-  readonly brief: string
-  /** The exact operation of the board lead it follows (`UNANCHORED_LEAD`: none named). */
-  readonly lead: SettleableLead
-  readonly start: WorkerStart
-}
+export type { FollowedLead, RootWorkerSpec, WorkerStart } from './root-worker-spec.ts'
 
 /** Host capabilities behind the Root's control tools (bound by `coordinator-engine.ts` over the worker pool). */
 export interface RootOrchestrationHost extends RootSurfaceHost {
@@ -224,6 +204,8 @@ export class RootOrchestrator {
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private readonly auditorIds = new Set<string>()
+  /** The latest context each auditor published, for the provers that fork it. */
+  readonly auditorSnapshots = new AuditorSnapshots()
   private finished: TerminalDisposition | null = null
   /** Tool results appended since the last served turn that read them (`acknowledgeDeliveries`). */
   private unreadToolResults = 0
@@ -240,6 +222,11 @@ export class RootOrchestrator {
     this.o = o
     this.bootTopology = this.topologyNow()
     this.burnMeter = new AgentBurnMeter(o.host, RUN_WORKER_CONCURRENCY_DEFAULTS.burnWarmupAgentSec)
+  }
+
+  /** The run is over. */
+  dispose(): void {
+    this.auditorSnapshots.dispose()
   }
 
   private nextWorkerId(): string {
@@ -451,6 +438,8 @@ export class RootOrchestrator {
     const source = workerSourceOf(host.liveSourceDirs())
     const focus = parseSpawnFocus(args, board, this.o.leadPacket, source)
     if (typeof focus === 'string') return refusal(focus)
+    const unforkable = this.auditorSnapshots.refusalOf(focus.forkFrom, this.auditorIds)
+    if (unforkable !== null) return refusal(unforkable)
     const slots = this.liveSlots()
     const refused = this.refuseFull(focus.duty, slots)
     if (refused !== null) return refusal(refused)
@@ -463,6 +452,9 @@ export class RootOrchestrator {
     }
     const lead: SettleableLead = focus.lead ?? UNANCHORED_LEAD
     const opening = focusedWorkerBrief(focus, lease, brief)
+    const parent = focus.forkFrom ?? focus.lead?.workerId ?? null
+    const request = { workerId, area, brief: opening }
+    const opened = this.auditorSnapshots.open(focus.duty, parent, request)
     this.launch({
       workerId,
       duty: focus.duty,
@@ -473,6 +465,7 @@ export class RootOrchestrator {
         toolCallId,
         lead: focus.lead && { seq: focus.lead.seq, postedBy: focus.lead.workerId },
       },
+      context: opened.context,
     })
     const after = this.liveSlots()
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
@@ -483,10 +476,11 @@ export class RootOrchestrator {
         ? ''
         : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, slots.provers, slots.activeProvers)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
+    if (opened.counter !== null) host.counter(opened.counter)
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
     if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
     return answer(
-      `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
+      `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}${opened.facts}; ` +
         `active_children=${host.activeChildren()} max_children=${maxChildrenOf(after)}${forkRoom}` +
         auditorSlotFacts(after),
       { kind: 'started', agentId: workerId },

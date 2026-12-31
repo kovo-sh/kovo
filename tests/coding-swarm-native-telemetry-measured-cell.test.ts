@@ -204,6 +204,7 @@ describe('raw Law-3 live worker facts', () => {
       lead: UNANCHORED_LEAD,
       duty: 'prover',
       start: { toolCallId: 'call_1', lead: null },
+      context: { kind: 'fresh' },
     })
     // Let the worker run its explore + prove turns and block on the gate (still active).
     const waitUntil = Date.now() + 10_000

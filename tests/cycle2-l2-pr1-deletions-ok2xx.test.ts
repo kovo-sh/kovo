@@ -50,6 +50,7 @@ describe('deleted spawn cages', () => {
       duty: 'prover',
       source: 'black_box',
       attempt: null,
+      forkFrom: null,
       lead,
       packet: null,
     })

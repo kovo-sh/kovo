@@ -74,7 +74,7 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
   const { lead: posted } = board.leads.openRows()[0]!
   const messagesOf = (lead: typeof posted | null): SwarmLlmMessage[] => {
     const brief = focusedWorkerBrief(
-      { duty: 'prover', source: 'black_box', attempt: null, lead, packet: null },
+      { duty: 'prover', source: 'black_box', attempt: null, forkFrom: null, lead, packet: null },
       null,
       'B',
     )

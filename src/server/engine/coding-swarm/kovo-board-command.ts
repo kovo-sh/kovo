@@ -13,7 +13,13 @@ import {
   withSpelledVariant,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { anchorRoutesOf, leadRoutesOf } from './board-lead-key.ts'
+import {
+  anchorRoutesOf,
+  LEAD_IMPACT_FORM,
+  leadImpactOf,
+  leadRoutesOf,
+  type LeadImpact,
+} from './board-lead-key.ts'
 import {
   leadStateLabel,
   unroutedLeadHint,
@@ -49,7 +55,8 @@ import { mutatedInputLabel, type LeadInput } from './worker-prefix-fork.ts'
  */
 export const KOVO_BOARD_USAGE =
   "kovo-board fact [--route 'METHOD /path' --oracle <id>] <text> | " +
-  "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] <text> " +
+  "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] " +
+  `[--impact <${LEAD_IMPACT_FORM}>] <text> ` +
   '(--route, --at or both, each repeatable; ' +
   '--route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | ' +
   'kovo-board leads [--open] | kovo-board open | ' +
@@ -176,6 +183,7 @@ function postBoardLead(
     routePath,
     null,
     param,
+    parsed.impact,
   )
   sources.followLead(e.seq, anchors)
   const area = e.kind === 'note' && e.audience === 'lead' ? e.targetArea : targetArea
@@ -184,11 +192,16 @@ function postBoardLead(
     route === null
       ? `; no route yet: name its request with kovo-board attach ${e.seq} --route 'METHOD /path'`
       : `${registered}${e.kind === 'note' && e.audience === 'lead' ? droppedParamNote(e.input, param) : ''}`
+  const { impact, impactNote } = parsed
+  const isRetag =
+    e.kind === 'note' && e.audience === 'lead' && impact !== null && e.impact !== impact
   return kind === 'posted'
-    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${next}` }
+    ? { exitCode: 0, text: `posted lead #${e.seq} for area ${area}${verified}${next}${impactNote}` }
     : {
         exitCode: 0,
-        text: `lead already on the board as #${e.seq} (same area, route and text; not re-posted)`,
+        text:
+          `lead already on the board as #${e.seq} (same area, route and text; not re-posted)` +
+          (isRetag ? '; its impact stays as posted' : impactNote),
       }
 }
 
@@ -262,10 +275,11 @@ function attachLeadRoute(
     registered = registerLeadRoutes(sources, workerId, { origin, routes }, anchors)
     const anchor = { origin, route, oracle: oracle ?? lead.oracle }
     // The text keeps its author: routing a lead never turns a host note into a worker's claim.
-    const { targetArea, authorship, input, text } = lead
+    const { targetArea, authorship, input, text, impact } = lead
     const named = param ?? (input.kind === 'named' ? input.input : null)
     return board.postLead(
       ...([workerId, targetArea, text, authorship, anchor, routePath, lead.seq, named] as const),
+      parsed.impact ?? impact,
     ).event
   })
   if (out.kind === 'refused') return refuse(out.reason)
@@ -281,7 +295,7 @@ function attachLeadRoute(
   sources.followLead(lead.seq, anchors)
   return {
     exitCode: 0,
-    text: `#${seq} is now lead #${lead.seq} on [${on}] (${leadStateLabel(state)})${unread}${registered}`,
+    text: `#${seq} is now lead #${lead.seq} on [${on}] (${leadStateLabel(state)})${unread}${registered}${parsed.impactNote}`,
   }
 }
 
@@ -527,6 +541,10 @@ interface LeadFlags extends LeadAnchor {
   readonly ats: readonly string[]
   /** The input `--param` names. */
   readonly param: MutatedInput | null
+  /** What `--impact` says (`null`: nothing readable). */
+  readonly impact: LeadImpact | null
+  /** The reply's suffix about an `--impact` that was not readable (`''`: none was). */
+  readonly impactNote: string
   readonly words: readonly string[]
 }
 
@@ -540,7 +558,8 @@ function namedInputOf(value: string): MutatedInput {
 
 /**
  * Leading `--route "METHOD [origin]/path"` / `--origin <origin>` / `--oracle <oracle>` / `--at <file:line>` /
- * `--param <name>` flags (only `--route` and `--at` repeat), then text.
+ * `--param <name>` / `--impact <level>` flags (only `--route` and `--at` repeat), then text. An `--impact` that names no level
+ * costs a lead its tag, never its post.
  */
 function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFlags | string {
   const spelled: string[] = []
@@ -548,6 +567,8 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
   let oracle: string | null = null
   const ats: string[] = []
   let param: MutatedInput | null = null
+  let impact: LeadImpact | null = null
+  let impactNote = ''
   let i = 0
   for (; i < tail.length; i += 2) {
     const flag = tail[i]
@@ -569,6 +590,11 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
       if (input.name === '' || value.includes(' '))
         return `--param '${value}' is not one input name`
       param = input
+    } else if (flag === '--impact') {
+      impact = leadImpactOf(value)
+      if (impact === null)
+        impactNote = `; --impact '${value}' not kept: it is one of ${LEAD_IMPACT_FORM}`
+      if (value.startsWith('--')) i -= 1 // its value was left out: that word is the next flag
     } else break
   }
   const words = tail.slice(i)
@@ -578,7 +604,7 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
       ...{ origin: null, route: null, routes: [], routePath: null },
       oracle,
       ats,
-      param,
+      ...{ param, impact, impactNote },
       words,
     }
   }
@@ -593,7 +619,10 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
   if (others.some(r => r.origin !== origin))
     return 'the --route flags name different origins: a lead is on one origin, so name it with --origin or post one lead each'
   const anchor = anchorRoutesOf([first, ...others].map(r => r.route))
-  return { origin, ...anchor, routes: leadRoutesOf(anchor), routePath, oracle, ats, param, words }
+  return {
+    ...{ origin, ...anchor, routes: leadRoutesOf(anchor), routePath, oracle, ats },
+    ...{ param, impact, impactNote, words },
+  }
 }
 
 /** One `--route` value read against the run's origins (`string`: why it is refused). */
@@ -663,9 +692,17 @@ function postBoardFact(
   if (typeof parsed === 'string') return boardUsageError(`kovo-board fact: ${parsed}`)
   if (parsed.routes.length > 1)
     return boardUsageError('kovo-board fact: takes one --route: post one fact per route')
-  if (parsed.ats.length > 0 || parsed.param !== null)
+  const leadFlag =
+    parsed.ats.length > 0
+      ? '--at'
+      : parsed.param !== null
+        ? '--param'
+        : parsed.impact !== null || parsed.impactNote !== ''
+          ? '--impact'
+          : null
+  if (leadFlag !== null)
     return boardUsageError(
-      `kovo-board fact: ${parsed.ats.length === 0 ? '--param' : '--at'} is a lead flag (kovo-board lead <area> --at <file:line>)`,
+      `kovo-board fact: ${leadFlag} is a lead flag (kovo-board lead <area> --at <file:line>)`,
     )
   const text = boardTextOf(parsed.words, stdin)
   if (!text.trim()) return boardUsageError('kovo-board fact: empty text')

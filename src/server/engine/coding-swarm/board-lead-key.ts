@@ -5,6 +5,19 @@ import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts
 import type { LeadAnchor } from './swarm-board.ts'
 import { mutatedInputLabel, type SettleableLead } from './worker-prefix-fork.ts'
 
+/** How grave its poster reads a lead's flaw to be: shown as posted, and never a rank the host orders or drops leads by. */
+export type LeadImpact = 'critical' | 'high' | 'medium' | 'low'
+const LEAD_IMPACTS: readonly LeadImpact[] = ['critical', 'high', 'medium', 'low']
+
+/** The `--impact` values, as the usage and a reply to a misspelled one name them. */
+export const LEAD_IMPACT_FORM = LEAD_IMPACTS.join('|')
+
+/** `raw` as an impact in any letter case (`null`: it is none). */
+export function leadImpactOf(raw: string): LeadImpact | null {
+  const spelled = raw.trim().toLowerCase()
+  return LEAD_IMPACTS.find(impact => impact === spelled) ?? null
+}
+
 /** Every route a lead names, its primary one first (`[]`: it names none). */
 export const leadRoutesOf = ({
   route,
@@ -34,6 +47,7 @@ const leadTextHash = (text: string): string =>
 /**
  * The author kind is part of the key: a host note never swallows a worker's own lead as its duplicate. A lead on several
  * routes is the same lead in whatever order they were given, so its key holds them sorted and no posted path of the first.
+ * Its impact is no part of the key: a lead tagged anew is the same lead.
  */
 export function leadDedupKey(
   lead: SettleableLead & {

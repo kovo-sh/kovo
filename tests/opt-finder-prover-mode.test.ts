@@ -224,6 +224,7 @@ describe('spawn arguments and framing', () => {
         duty: 'prover',
         source: 'black_box',
         attempt: null,
+        forkFrom: null,
         lead: null,
         packet: null,
       })

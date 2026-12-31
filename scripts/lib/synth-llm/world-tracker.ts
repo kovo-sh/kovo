@@ -7,6 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import { normalizeLoopbackOrigins } from '../../../src/server/engine/cassette.ts'
+import { forkedWorkerIn } from '../../../src/server/engine/coding-swarm/worker-context-fork.ts'
 import type {
   AdvertisedToolSchema,
   JsonRecord,
@@ -140,6 +141,8 @@ export function parseResponsesRequest(input: ParseResponsesRequestInput): SynthR
   const itemHashes: string[] = []
   let conversationTurn = 0
   let prevAssistant = false
+  /** The prover this conversation was forked for: it shares its auditor's wire key, but is a conversation of its own. */
+  let forkedWorker: string | null = null
   for (const raw of items) {
     const item = asRecord(raw)
     if (!item) continue
@@ -159,6 +162,9 @@ export function parseResponsesRequest(input: ParseResponsesRequestInput): SynthR
       outputs.push({ callId: String(item.call_id ?? ''), output: outputText(item.output) })
     } else if (type === 'reasoning' || item.role === 'assistant') {
       assistant = true
+    } else if (item.role === 'user') {
+      const worker = forkedWorkerIn(outputText(item.content))
+      if (worker !== null) [forkedWorker, conversationTurn] = [worker, 0]
     }
     if (assistant && !prevAssistant) conversationTurn += 1
     prevAssistant = assistant
@@ -175,8 +181,10 @@ export function parseResponsesRequest(input: ParseResponsesRequestInput): SynthR
     // Port-independent: the same conversation keys identically against a target / listener on any loopback port.
     `prefix:${sha(normalizeLoopbackOrigins(`${String(body.instructions ?? '')}\u0000${JSON.stringify(items[0] ?? null)}`, input.keyOrigins))}`
   const toolNames = tools.map(t => t.name)
+  const wireKey = stripRunId(rawKey)
+  const parentAt = wireKey.lastIndexOf(':') + 1
   return {
-    sessionKey: stripRunId(rawKey),
+    sessionKey: forkedWorker === null ? wireKey : `${wireKey.slice(0, parentAt)}${forkedWorker}`,
     conversationTurn,
     stream: body.stream === true,
     model: typeof body.model === 'string' ? body.model : '',

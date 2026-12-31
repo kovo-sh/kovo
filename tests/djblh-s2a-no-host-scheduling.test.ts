@@ -151,6 +151,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
       'attempt',
       'brief',
       'duty',
+      'fork_from',
       'lead',
     ])
     assert.deepEqual(params.required, ['area', 'brief'])

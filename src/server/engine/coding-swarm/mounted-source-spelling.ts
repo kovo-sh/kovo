@@ -11,6 +11,7 @@
  * long as nothing has the mounted operation itself on record: until then only the open work moves, and nothing closes.
  */
 import { isQueryVariant, type ScopedOperationKey } from '../../core/coverage/operation-identity.ts'
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   ObservedMountFact,
@@ -215,6 +216,57 @@ function handlerMountsOf(
         .flatMap(file => [...(shown.get(placeOf(o.identity.origin, file)) ?? [])])
         .flatMap(([prefix, routes]) => (routes.size >= 2 ? [prefix] : [])),
     )
+}
+
+/** Whether every segment of a mount path is literal: the id of a record (`/orgs/7`) heads a resource, never a mount. */
+export const isMountPrefix = (path: string): boolean => {
+  const segments = normalizeRouteShape(path).split('/').filter(Boolean)
+  return segments.length > 0 && !segments.includes('{id}')
+}
+
+/**
+ * The mounts the source routes of one origin show: a prefix `P` under which two or more routes only source spells, none of
+ * them served as spelled, were answered at `P + template` with the same method. One origin may show several (`/site-a`
+ * beside `/site-b`). `numericMount`, spelled `:id` in templates, is the one number a mount may hold. A live path that other
+ * files alone registered is their own route: `/admin/users` is no mounted `/users` when source spells both.
+ */
+export function sourceRouteMountsOf(
+  onOrigin: readonly SurfaceOperationRecord[],
+  isServed: (o: SurfaceOperationRecord) => boolean,
+  numericMount: readonly string[],
+): readonly string[] {
+  const spelled = new Map(
+    onOrigin
+      .filter(o => {
+        const { operation } = o.identity
+        const isSource = o.sources.includes('source_attested') && isBare(operation)
+        return isSource && hasLiteral(operation.template) && !isServed(o)
+      })
+      .map(o => [o.identity.operation.key as string, o]),
+  )
+  const spelledMount = numericMount.map((s, i) => (i === numericMount.length - 1 ? ':id' : s))
+  const isMount = (prefix: readonly string[]): boolean => {
+    const isUnder = spelledMount.length > 0 && spelledMount.every((s, i) => s === prefix[i])
+    return !prefix.slice(isUnder ? spelledMount.length : 0).includes(':id')
+  }
+  const shown = new Map<string, Set<string>>()
+  for (const o of onOrigin) {
+    const { method, template } = o.identity.operation
+    if (!isBare(o.identity.operation) || !o.answers.some(isLive) || !isServed(o)) continue
+    const segments = template.split('/').slice(1)
+    const files = filesOf(o)
+    for (let cut = 1; cut < segments.length; cut += 1) {
+      const route = `/${segments.slice(cut).join('/')}`
+      const source = spelled.get(`${method} ${route}`)
+      if (source === undefined || !isMount(segments.slice(0, cut))) continue
+      const ownFiles = filesOf(source)
+      const isOther = files.length > 0 && ownFiles.length > 0
+      if (isOther && !files.some(f => ownFiles.includes(f))) continue
+      const prefix = `/${segments.slice(0, cut).join('/')}`
+      shown.set(prefix, (shown.get(prefix) ?? new Set()).add(route))
+    }
+  }
+  return [...shown].flatMap(([prefix, routes]) => (routes.size >= 2 ? [prefix] : []))
 }
 
 /** A template and, for an item, its collection: a hidden or missing record answers `404` on a path its collection proves live. */

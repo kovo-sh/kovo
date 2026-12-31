@@ -253,6 +253,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   let wireIndexFile: string | null = null
   let settleIntrospection = async (): Promise<void> => {} // bound with the round ledger
   let closeCoverage = async (): Promise<void> => {} // bound with the run plane
+  let disposeRoot = (): void => {} // bound with the orchestrator
   try {
     const admitTurn = createTurnGate({
       ...(cfg.maxTurns !== undefined ? { maxTurns: cfg.maxTurns } : {}),
@@ -361,6 +362,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       },
     })
     orchestrator.bindWorkerEvents(p.events)
+    disposeRoot = () => orchestrator.dispose()
     srt.forkWaits.bind(() => orchestrator.beginStall())
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
@@ -489,6 +491,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     try {
       await pool?.drain()
       pool?.dispose()
+      disposeRoot()
       // A round an abandoned child left behind still settles on the ledgers, the board and the scratch below.
       await settleOpenRounds(ctx)
       await settleIntrospection()

@@ -162,6 +162,7 @@ function poolOf(o: {
       ...{ workerId, area, brief: 'prove it', lead },
       duty: 'prover',
       start: { toolCallId: 'call_1', lead: null },
+      context: { kind: 'fresh' },
     })
   }
   const close = async (): Promise<void> => {

@@ -107,6 +107,7 @@ function poolHarness(scratchRoot: string) {
         lead: UNANCHORED_LEAD,
         duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
+        context: { kind: 'fresh' },
       })
     }
     await pool.drain()

@@ -223,6 +223,7 @@ test(
         lead: UNANCHORED_LEAD,
         duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
+        context: { kind: 'fresh' },
       })
       const until = Date.now() + 4000
       while ((pool.activeFacts()[0]?.proves ?? 0) < 1 && Date.now() < until)

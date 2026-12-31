@@ -313,17 +313,18 @@ class MinimalCodingWorker {
             messages: session.snapshot(),
             tools: role.sessionTools(this.o.role),
             toolChoice: 'auto',
-            conversation: { id: session.conversationId(), turn: session.sessionTurns },
+            conversation: session.conversation(),
             signal,
           }),
         )
       } catch (err) {
         if (signal.aborted) stopReason = 'aborted'
         else if (isRunRefusal(err)) stopReason = 'budget'
-        else if (isPromptTooLarge(err) && session.sessionTurns > 0) {
+        else if (isPromptTooLarge(err) && (session.sessionTurns > 0 || session.isForked)) {
           // Reactive twin of the proactive guard (Coordinator parity): the provider rejected the physical window, or
           // Kovo its own request size limit (e.g. parallel tool outputs landed between estimates) -> the same checkpoint + fresh session, never a
-          // rewrite of the rejected history. A fresh session (0 turns) that still overflows has nothing to shed.
+          // rewrite of the rejected history. A fresh session (0 turns) that still overflows has nothing to shed; a forked
+          // one sheds the conversation it inherited.
           this.counter('checkpoint_reset.reactive_context_overflow')
           await session.checkpointAndReset('context_overflow')
           continue
@@ -394,6 +395,7 @@ class MinimalCodingWorker {
       }
       await runToolCallBatch(res.toolCalls, this.toolBatch)
       this.breach.rethrow()
+      if (!signal.aborted && res.finishReason !== 'length') session.publishContext()
       if (this.finished) break // an accepted finish_scan / end_task (stopReason stays `finished`)
     }
     // The `end_task` report, or the prose a session stopped by something else leaves.

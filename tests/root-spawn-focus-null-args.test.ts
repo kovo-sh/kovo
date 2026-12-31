@@ -9,7 +9,10 @@ import { parseSpawnFocus } from '../src/server/engine/coding-swarm/root-spawn-fo
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 
 const board = () => new SwarmBoard(() => assert.fail('no truncation expected'))
-const GENERAL = { duty: 'prover', source: 'black_box', attempt: null, lead: null, packet: null }
+const GENERAL = {
+  ...{ duty: 'prover', source: 'black_box', attempt: null, forkFrom: null },
+  ...{ lead: null, packet: null },
+}
 
 describe('parseSpawnFocus null optional args', () => {
   it('accepts JSON null mode/lead/attempt as omitted', () => {
@@ -71,6 +74,7 @@ describe('parseSpawnFocus null optional args', () => {
       duty: 'prover',
       source: 'black_box',
       attempt: { group: 'g', k: 2 },
+      forkFrom: null,
       lead: null,
       packet: null,
     })

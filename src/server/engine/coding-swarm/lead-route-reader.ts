@@ -3,26 +3,31 @@
  * (`GET /v1/records/:id`), while the wire shows it under the app's mount (`GET /ctx/api/v1/records/:id`). A request on the
  * lead's own route always counts. One on its mounted twin counts only when the ledger observed that mount on the origin that
  * answered, the lead's path has a literal segment (`/:id` would fit anything), and that origin never answered the path
- * without the mount: an app that serves both `/users/:id` and `/api/v1/users/:id` has two routes, not one.
+ * without the mount: an app that serves both `/users/:id` and `/api/v1/users/:id` has two routes, not one. An origin may
+ * have any number of mounts: each is shown by its own facts (`mountShownBy`, `observedMountsOf`, `sourceRouteMountsOf`), and
+ * none by its share of the traffic.
  */
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
+  ObservedMountFact,
   SurfaceAnswer,
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { operationPartsOf, type CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
-import {
-  inferObservedLiveMountPrefixes,
-  isMountRedirect,
-  joinMountPath,
-  type MountPrefixEvidence,
-} from '../../core/url/mount-prefix.ts'
+import { isMountRedirect, joinMountPath } from '../../core/url/mount-prefix.ts'
 import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { serializeOperationKey } from '../../protocol/operation-key-serializer.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { leadRouteFor, type DeclaredVariants } from './lead-page-filter.ts'
-import { hasLiteral, isRedirect, observedMountsOf } from './mounted-source-spelling.ts'
+import {
+  hasLiteral,
+  isMountPrefix,
+  isRedirect,
+  observedMountsOf,
+  sourceRouteMountsOf,
+} from './mounted-source-spelling.ts'
+import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor } from './swarm-board.ts'
 
 /** The ledger facts leads are matched on. */
@@ -148,39 +153,44 @@ function mountedSpellingsOn(
   return keys
 }
 
+/**
+ * The mount one sighting shows by itself. The base path of a served spec is one as it stands, and so is the directory
+ * (`/ctx/`) a root redirect landed on. A sign-in path shows the directory it is in only below another one: `/ctx/api/auth`
+ * shows `/ctx/api`, while `/auth/login` names two pages. A bare leaf (`/admin`) shows none.
+ */
+function mountShownBy(m: ObservedMountFact): readonly ObservedMountFact[] {
+  switch (m.kind) {
+    case 'served_spec':
+      return [m]
+    case 'root_redirect':
+      return m.path.endsWith('/') && isMountPrefix(m.path) ? [m] : []
+    case 'auth_path': {
+      const dir = m.path.split('/').filter(Boolean).slice(0, -1)
+      const path = `/${dir.join('/')}`
+      return dir.length >= 2 && isMountPrefix(path) ? [{ ...m, path }] : []
+    }
+    default:
+      return assertNever(m.kind, 'ObservedMountKind')
+  }
+}
+
 function originMountsOf({
   operations,
   mounts,
 }: ReturnType<LeadRouteLedger['snapshot']>): ReadonlyMap<CanonicalOrigin, OriginMounts> {
-  // The base path of a served spec is a mount as it stands. A root redirect or a sign-in only hints at one (`/admin` names a
-  // page), so those two are evidence for `inferObservedLiveMountPrefixes` and never a prefix by themselves.
-  const observed = observedMountsOf(
-    operations,
-    mounts.filter(m => m.kind === 'served_spec'),
-  )
-  const evidence = new Map<CanonicalOrigin, MountPrefixEvidence[]>()
-  for (const [origin, paths] of observed.livePaths)
-    evidence.set(
-      origin,
-      paths.map(path => ({ kind: 'live_shape', path })),
-    )
-  for (const { kind, origin, path } of mounts)
-    if (kind !== 'served_spec')
-      evidence.set(origin, [...(evidence.get(origin) ?? []), { kind, path }])
+  const observed = observedMountsOf(operations, mounts.flatMap(mountShownBy))
   const byOrigin = Map.groupBy(operations, (o: SurfaceOperationRecord) => o.identity.origin)
-  const origins = new Set([...evidence.keys(), ...observed.prefixes.keys()])
   return new Map(
-    [...origins].map(origin => {
+    [...new Set([...byOrigin.keys(), ...observed.prefixes.keys()])].map(origin => {
       const numericMount = observed.numericMounts.get(origin) ?? []
-      const served = (byOrigin.get(origin) ?? [])
-        .filter(({ identity: { operation }, answers }) =>
-          answers.some(a => servesAsSpelled(a, operation.template, numericMount)),
-        )
-        .map(o => o.identity.operation.template)
+      const onOrigin = byOrigin.get(origin) ?? []
+      const isServed = ({ identity: { operation }, answers }: SurfaceOperationRecord): boolean =>
+        answers.some(a => servesAsSpelled(a, operation.template, numericMount))
       const prefixes = new Set([
         ...(observed.prefixes.get(origin) ?? []),
-        ...inferObservedLiveMountPrefixes(evidence.get(origin) ?? []),
+        ...sourceRouteMountsOf(onOrigin, isServed, numericMount),
       ])
+      const served = onOrigin.filter(isServed).map(o => o.identity.operation.template)
       return [origin, { prefixes: [...prefixes], served: [...new Set(served)], mounted: new Map() }]
     }),
   )

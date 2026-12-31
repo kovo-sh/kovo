@@ -91,7 +91,7 @@ test('a spawn with and without a lead keeps a byte-identical messages[0..1]; the
   const posted = postedLead('browser_cswsh')
   const messagesOf = (lead: typeof posted | null): readonly string[] => {
     const brief = focusedWorkerBrief(
-      { duty: 'prover', source: 'black_box', attempt: null, lead, packet: null },
+      { duty: 'prover', source: 'black_box', attempt: null, forkFrom: null, lead, packet: null },
       null,
       'B',
     )

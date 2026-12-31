@@ -57,6 +57,7 @@ import {
   type CodingSwarmToolOutput,
   type ToolCallScheduling,
 } from './tool-surface.ts'
+import type { WorkerContext } from './worker-context-fork.ts'
 import { dutyRefusal, type DutyCall, type SubWorkerDuty } from './worker-mode.ts'
 
 /** What one session is: the run's Root (control tools + direct work) or a Root-spawned sub-worker. */
@@ -72,6 +73,8 @@ export type SwarmSessionRole =
       readonly duty: SubWorkerDuty
       /** The full, untruncated Root brief (`renderRootWorkerBrief`), closing its opening facts. */
       readonly brief: string
+      /** How it is related to its siblings' conversations (the pool always says; left out: `fresh`). */
+      readonly context?: WorkerContext
     }
 
 /** Run counter sink recording `coding_swarm.<name>`. */
@@ -160,6 +163,28 @@ function isAuditorDelta(e: SwarmBoardEvent): boolean {
   }
 }
 
+const FRESH_CONTEXT: WorkerContext = { kind: 'fresh' }
+
+/** How a session's conversation relates to its siblings' (the Root's: not at all). */
+export function workerContextOf(role: SwarmSessionRole): WorkerContext {
+  switch (role.kind) {
+    case 'root':
+      return FRESH_CONTEXT
+    case 'subworker':
+      return role.context ?? FRESH_CONTEXT
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
+/** Whether a forked prover holds the event already: its auditor posted it before the fork, as one of its own calls. */
+function isInherited(role: SwarmSessionRole, e: SwarmBoardEvent): boolean {
+  const context = workerContextOf(role)
+  if (context.kind !== 'forked') return false
+  const { workerId, boardHead } = context.fork.snapshot
+  return e.workerId === workerId && e.seq <= boardHead
+}
+
 const foreignEventsOf = ({ board, workerId }: BoardReader, cursor: number): SwarmBoardDelta => {
   const delta = board.readDeltaSince(cursor)
   return { cursor: delta.cursor, events: delta.events.filter(e => e.workerId !== workerId) }
@@ -174,7 +199,7 @@ export function openingBoardEvents(s: BoardReader, counter: SwarmCounter): Swarm
     case 'root':
       return foreignEventsOf(s, 0)
     case 'subworker':
-      return unseenBoardEvents(s, 0, counter)
+      return scopedEventsOf(s, s.role.duty, () => true, counter, 0)
     default:
       return assertNever(s.role, 'SwarmSessionRole')
   }
@@ -189,6 +214,20 @@ function readsBoardEvent(duty: SubWorkerDuty, e: SwarmBoardEvent): boolean {
     default:
       return assertNever(duty, 'SubWorkerDuty')
   }
+}
+
+/** A child's scoped view past `cursor`, less what its duty does not read and what `isNews` leaves out; each event counted. */
+function scopedEventsOf(
+  { board, workerId }: BoardReader,
+  duty: SubWorkerDuty,
+  isNews: (e: SwarmBoardEvent) => boolean,
+  counter: SwarmCounter,
+  from: number,
+): SwarmBoardDelta {
+  const { cursor, events: scoped } = board.readScopedDeltaFor(workerId, from)
+  const events = scoped.filter(e => readsBoardEvent(duty, e) && isNews(e))
+  if (events.length > 0) counter('board.scoped_delivery', events.length)
+  return { cursor, events }
 }
 
 /** Whether the session is told what other workers' requests drew on the routes of its leads: an auditor settles none. */
@@ -224,18 +263,14 @@ export function unseenBoardEvents(
   cursor: number,
   counter: SwarmCounter,
 ): SwarmBoardDelta {
-  const { board, role, workerId } = s
+  const { role } = s
   switch (role.kind) {
     case 'root': {
       const delta = foreignEventsOf(s, cursor)
       return { cursor: delta.cursor, events: delta.events.filter(isRootDelta) }
     }
-    case 'subworker': {
-      const scoped = board.readScopedDeltaFor(workerId, cursor)
-      const events = scoped.events.filter(e => readsBoardEvent(role.duty, e))
-      if (events.length > 0) counter('board.scoped_delivery', events.length)
-      return { cursor: scoped.cursor, events }
-    }
+    case 'subworker':
+      return scopedEventsOf(s, role.duty, e => !isInherited(role, e), counter, cursor)
     default:
       return assertNever(role, 'SwarmSessionRole')
   }

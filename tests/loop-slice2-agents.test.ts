@@ -526,6 +526,7 @@ test('what ended the run is read from its typed abort reason, and the Root’s s
         ...{ workerId: 'w1', area: 'src', brief: 'read', lead: UNANCHORED_LEAD },
         duty: 'prover',
         start: { toolCallId: 'c1', lead: null },
+        context: { kind: 'fresh' },
       },
       'run-1:w1',
       run.signal,
