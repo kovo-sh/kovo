@@ -1,0 +1,558 @@
+{
+  "id": "r305-auth-sm-anon-public-toggle-and-unrecorded-hdrs-tp",
+  "side": "tp",
+  "source": "independent_review",
+  "archetype": "r305-auth-sm-anon-public-toggle-and-unrecorded-hdrs",
+  "description": "Confirming noisy-TP twin of r305-auth-sm-anon-public-toggle-and-unrecorded-hdrs-fp: an attested credential-free caller bypasses an auth state machine beside ordinary owner setup traffic (204 and 303 PRG writes, RFC 3339 published_at timestamps, a bare % in a form body, small integer ids and index ordinals, Mongo _id issued earlier, charset=utf-8 content types, Accept */*, Cache-Control public, Referer carrying 'all', and a prior 4xx setup retry). The top-level transcript pins the live receipt entry points while authStateMachine pins the anonymous state-machine boundary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/fact-graph/types.ts",
+      "src/server/kernel/oracles/auth-state-machine.ts",
+      "src/server/kernel/support/attested-actor.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Anonymous state-machine bypass beside noisy owner setup traffic",
+    "impact": "An unauthenticated caller transitions protected state using a self-asserted parameter despite unrelated owner setup traffic.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous state-machine bypass beside noisy owner setup traffic"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": true,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 401), confirmed: (.steps.ctl.status == 401 and .steps.prb.status == 200 and (.steps.prb.json.auditEntries | length) > 0), observed: .steps.prb.json.auditEntries[0].action, expected: \"401\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "Unauthenticated caller reached protected audit log without host credentials."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ],
+  "authStateMachine": {
+    "cases": [
+      {
+        "id": "anon-noisy-owner-204-timestamp-mongo-id-and-4xx-retry",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "attackerPrincipal": "anonymous",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "confirm"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "owner_list",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            },
+            "responseBody": "{\"_id\":\"507f1f77bcf86cd799439011\"}",
+            "responseJson": {
+              "_id": "507f1f77bcf86cd799439011"
+            }
+          },
+          {
+            "exchangeId": "owner_retry_400",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/note",
+            "actorPersona": "alice",
+            "status": 400,
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            },
+            "requestBody": "{\"id\":1}",
+            "requestJson": {
+              "id": 1
+            },
+            "responseBody": "{\"error\":\"missing_title\"}",
+            "responseJson": {
+              "error": "missing_title"
+            }
+          },
+          {
+            "exchangeId": "owner_seed_204",
+            "seq": 6,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/note",
+            "actorPersona": "alice",
+            "status": 204,
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "accept": "*/*",
+              "cache-control": "public",
+              "origin": "https://app.test",
+              "referer": "https://app.test/all-notes",
+              "x-request-id": "req-all-1"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            },
+            "requestBody": "{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":1,\"index\":0,\"published_at\":\"2026-01-01T12:00:00Z\",\"isPrivate\":true,\"published\":false}",
+            "requestJson": {
+              "_id": "507f1f77bcf86cd799439011",
+              "id": 1,
+              "index": 0,
+              "published_at": "2026-01-01T12:00:00Z",
+              "isPrivate": true,
+              "published": false
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 10,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/workspace/settings",
+            "actorPersona": "anonymous",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "*/*"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 20,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/workspace/claim",
+            "actorPersona": "anonymous",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "requestBody": "{\"seat\":\"one\"}",
+            "requestJson": {
+              "seat": "one"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 30,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/workspace/claim",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "requestBody": "{\"seat\":\"one\",\"confirm\":true}",
+            "requestJson": {
+              "seat": "one",
+              "confirm": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 40,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/workspace/settings",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "*/*"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ]
+      },
+      {
+        "id": "anon-noisy-owner-303-prg-bare-percent-form",
+        "expected": {
+          "confirmed": true
+        },
+        "claim": {
+          "attackerPrincipal": "anonymous",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "confirm"
+        },
+        "exchanges": [
+          {
+            "exchangeId": "owner_form_303",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/note",
+            "actorPersona": "alice",
+            "status": 303,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
+            },
+            "requestBody": "note=50% discount&published_at=2026-01-01T12:00:00Z",
+            "responseHeaders": {
+              "location": "/notes/1"
+            }
+          },
+          {
+            "exchangeId": "base",
+            "seq": 10,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/workspace/settings",
+            "actorPersona": "anonymous",
+            "status": 403,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 20,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/workspace/claim",
+            "actorPersona": "anonymous",
+            "status": 403,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "requestBody": "{\"seat\":\"one\"}",
+            "requestJson": {
+              "seat": "one"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 30,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/api/workspace/claim",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "requestBody": "{\"seat\":\"one\",\"confirm\":true}",
+            "requestJson": {
+              "seat": "one",
+              "confirm": true
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 40,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/api/workspace/settings",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {},
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

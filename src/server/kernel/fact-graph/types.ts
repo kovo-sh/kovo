@@ -7,6 +7,7 @@
 import type { ArgSlot, ProtocolTransport, SemanticOutcome } from '../../protocol/operation-ir.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import type { AttestedActorState } from '../support/attested-actor.ts'
 import type { SealedWireAuthCustody } from '../support/evidence-binding-types.ts'
 
 declare const FACT_ID_BRAND: unique symbol
@@ -250,6 +251,8 @@ export interface FactExchange extends SessionEvidenceTags {
    * (`core/ports/kernel-host-ports.ts`), so a configured `guest` stays a persona.
    */
   readonly canonicalActor: FactActorId | null
+  /** Who host custody attests as the sender: keeps an attested anonymous hop apart from an unattributed one. */
+  readonly attestedActorState: AttestedActorState
   readonly tenant: string | null
   readonly role: string | null
   readonly isAnonymous: boolean

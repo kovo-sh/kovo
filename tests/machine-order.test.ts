@@ -131,7 +131,9 @@ describe('selectNode', () => {
     for (const nodes of pools({})) {
       assert.match(String(selectNode(nodes, CHECK).node), /^mac-/)
       const full = nodes.map(n => (n.testsOnly ? { ...n, ...load(10) } : n))
-      inTier2(selectNode(full, CHECK))
+      const shard = { cores: 0, ramGb: 0, jobs: 1 }
+      const held = Object.fromEntries(full.filter(n => n.testsOnly).map(n => [n.name, shard]))
+      inTier2(selectNode(full, CHECK, held))
     }
   })
 
@@ -539,5 +541,30 @@ describe('the field', () => {
     assert.match(text, /^early +online\(headless\) tier 2 /m)
     assert.match(text, /^plain +online\(headless\) {2}/m)
     assert.equal(run('pick', '--job', CODING).trim(), 'early')
+  })
+})
+
+describe('a tests-only machine right after a shard ended', () => {
+  const tail = load(7) // the 1-minute load average the shard leaves behind on 10 cores
+  const held: Inflight = { 'mac-a': { cores: 0, ramGb: 0, jobs: 1, gates: 1 } }
+  const none = { lastPlacedAt: {}, cleanHeldShards: 0, checksByNode: new Map() }
+  const gate = { lastPlacedAt: {}, cleanHeldShards: 0, fitHeldShards: 0 }
+  const after1 = [mac('mac-a', tail)]
+
+  test('no lease on it: the next check, gate shard and merge gate take it at once', () => {
+    takes(selectCheckFloorNode(after1, {}, none), 'mac-a')
+    takes(selectShardFloorNode(after1, {}, gate), 'mac-a')
+    takes(selectNode([...after1, ...tier2()], 'merge-gate', {}), 'mac-a')
+  })
+
+  test('a live lease on it: its load counts, also when the launch cost has decayed', () => {
+    const d = selectCheckFloorNode(after1, held, none)
+    assert.deepEqual([d.action, d.reason], ['wait', 'checks_over_capacity'], JSON.stringify(d))
+    inTier2(selectNode([...after1, ...tier2()], 'merge-gate', held))
+  })
+
+  test('an ordinary worker with the same load per core and no lease still waits', () => {
+    const d = selectCheckFloorNode([row('a', load(28))], {}, none)
+    assert.deepEqual([d.action, d.reason], ['wait', 'checks_over_capacity'], JSON.stringify(d))
   })
 })
