@@ -437,6 +437,7 @@ test('a repair whose formatting got no pool answer stops: no worker is dispatche
     kernelScope: undefined,
     branchFiles: () => assert.fail('a format bounce needs no file list'),
     deriveLease: () => assert.fail('a format bounce needs no lease'),
+    leaseHolders: () => assert.fail('a format bounce is never salvaged'),
     mainRedLocked: () => false,
     say: l => said.push(l),
   })

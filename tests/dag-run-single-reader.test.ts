@@ -13,7 +13,9 @@ import { test, type TestContext } from 'node:test'
 import { bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
 import { readDagRunDir, readDagRuns } from '../scripts/lib/dag-run-dir-reap.mts'
-import { settleAndRepairRows } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import { classifyMergeResult } from '../scripts/lib/kovo-dispatch-merge-failure.mts'
+import { autoSalvageLogLine } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
+import { liveLeaseHolders, planAttemptSalvage } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 
 const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
 const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
@@ -147,23 +149,15 @@ async function salvage(state: string): Promise<string[]> {
   const logPath = join(state, 's-gate.log')
   writeFileSync(logPath, '  FAIL tests/w.test.mts (1 unlisted / 0 listed)\n    - [unlisted] w\n')
   const merge = { exit: 1, status: 'GATE_FAILED', line: 'GATE_FAILED agents/s', logPath }
-  const row = {
-    stream: 's',
-    mode: 'implement',
-    branch: 'agents/s',
-    exit: 1,
-    detail: 'merge-failed',
-    merge,
-  }
   const said: string[] = []
-  const deps = {
-    env: { KOVO_STATE_DIR: state },
-    say: (l: string) => void said.push(l),
-    attempts: 1,
-  }
-  const repair = { settle: async (r: unknown) => r, repairRow: async () => ({ repaired: 1 }) }
-  await settleAndRepairRows([row], { ...deps, ...repair } as never)
-  return said
+  const holders = liveLeaseHolders({ KOVO_STATE_DIR: state }, { stream: 's', branch: 'agents/s' })
+  const planned = await planAttemptSalvage('s', merge, {
+    holders,
+    classify: m => classifyMergeResult(m),
+    say: l => void said.push(l),
+  })
+  assert.ok(planned)
+  return [...said, autoSalvageLogLine('s', planned.plan)]
 }
 
 test(

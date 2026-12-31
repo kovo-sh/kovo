@@ -91,6 +91,7 @@ async function repair(t: TestContext, files: readonly string[]) {
     kernelScope: { touchesKernel: false },
     branchFiles: () => ({ kind: 'known', files }),
     deriveLease: () => deriveBranchLease(dir, 'main', 'agents/hand-fix'),
+    leaseHolders: async () => null, // unreadable holds: never salvaged, so the bounded round decides
     mainRedLocked: () => false,
     say: (l: string) => said.push(l),
   })
