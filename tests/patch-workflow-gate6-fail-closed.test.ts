@@ -172,6 +172,7 @@ async function labTrial(
       }
     }),
     grant: grant(lab.origin),
+    signal: new AbortController().signal,
     storage,
   } as PatchLabRetestContext
   const events = () => storage.eventsAfter(run.id, 0, 10_000).map(e => e.kind)
