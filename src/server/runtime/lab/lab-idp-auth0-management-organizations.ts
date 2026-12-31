@@ -23,7 +23,7 @@ import {
   paged,
   pagedFrom,
   read,
-  Refusal,
+  Auth0ManagementRefusal,
   shownRole,
   userOf,
   yesOrNo,
@@ -32,7 +32,8 @@ import type { Ask } from './lab-idp-auth0-management-answers.ts'
 
 function organizationOf({ directory, id }: Ask): Auth0Organization {
   const organization = directory.organization(id)
-  if (organization === null) throw new Refusal(404, 'The organization does not exist.', null)
+  if (organization === null)
+    throw new Auth0ManagementRefusal(404, 'The organization does not exist.', null)
   return organization
 }
 
@@ -58,7 +59,8 @@ export const oneOrganization = (ask: Ask): ExtHttpReply =>
 
 export function organizationByName({ directory, id: name }: Ask): ExtHttpReply {
   const found = directory.organizations.find(organization => organization.name === name)
-  if (found === undefined) throw new Refusal(404, 'The organization does not exist.', null)
+  if (found === undefined)
+    throw new Auth0ManagementRefusal(404, 'The organization does not exist.', null)
   return ok(shownOrganization(found))
 }
 
@@ -102,7 +104,7 @@ const changedOrganization = z.strictObject({
 
 function checkNameIsFree({ directory }: Ask, wanted: string, own: string | null): void {
   if (directory.organizations.some(({ id, name }) => name === wanted && id !== own))
-    throw new Refusal(409, 'An organization with this name already exists.', null)
+    throw new Auth0ManagementRefusal(409, 'An organization with this name already exists.', null)
 }
 
 export function createOrganization(ask: Ask): ExtHttpReply {
@@ -191,7 +193,7 @@ function memberOf(ask: Ask): { organization: Auth0Organization; member: Auth0Mem
   const { user_id } = userOf(ask.directory, ask.second)
   const member = organization.members.find(one => one.user_id === user_id)
   if (member === undefined)
-    throw new Refusal(400, 'The user is not a member of the organization.', null)
+    throw new Auth0ManagementRefusal(400, 'The user is not a member of the organization.', null)
   return { organization, member }
 }
 
@@ -247,7 +249,8 @@ export function createInvitation(ask: Ask): ExtHttpReply {
   const { provider, directory, nowMs, sendMail } = ask
   const organization = organizationOf(ask)
   const asked = read(newInvitation, ask)
-  const refused = (message: string): Refusal => new Refusal(400, message, 'invalid_body')
+  const refused = (message: string): Auth0ManagementRefusal =>
+    new Auth0ManagementRefusal(400, message, 'invalid_body')
   const client = provider.clients.find(({ clientId }) => clientId === asked.client_id)
   if (client === undefined) throw refused('The specified client_id does not exist.')
   if (client.loginUri === undefined) {
@@ -296,7 +299,7 @@ export function deleteInvitation(ask: Ask): ExtHttpReply {
   const { id } = organizationOf(ask)
   const found = directory.invitations.find(one => one.id === second && one.organization === id)
   if (found === undefined)
-    throw new Refusal(404, 'The invitation does not exist.', 'inexistent_invitation')
+    throw new Auth0ManagementRefusal(404, 'The invitation does not exist.', 'inexistent_invitation')
   directory.endInvitation(found.id)
   return done()
 }

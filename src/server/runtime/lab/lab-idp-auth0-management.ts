@@ -33,7 +33,7 @@ import {
   PAGE,
   paged,
   read,
-  Refusal,
+  Auth0ManagementRefusal,
   shownRole,
   userOf,
 } from './lab-idp-auth0-management-answers.ts'
@@ -213,7 +213,7 @@ function createUser(ask: Ask): ExtHttpReply {
   const email = asked.email.toLowerCase()
   const id = asked.user_id === undefined ? directory.newId() : `auth0|${asked.user_id}`
   if (directory.byEmail(email) !== null || directory.isUsed(id))
-    throw new Refusal(409, 'The user already exists.', 'auth0_idp_error')
+    throw new Auth0ManagementRefusal(409, 'The user already exists.', 'auth0_idp_error')
   const made = auth0ProfileOf(email)
   const user: Auth0User = {
     user_id: id,
@@ -249,7 +249,7 @@ function changeUser(ask: Ask): ExtHttpReply {
   const { verify_email: _false, connection: _theOnly, ...values } = change
   const ofTheStore = [values.email, values.email_verified, values.password]
   if (auth0Identity(old.user_id).provider !== 'auth0' && ofTheStore.some(v => v !== undefined))
-    throw new Refusal(
+    throw new Auth0ManagementRefusal(
       400,
       "The user's main connection does not support this operation.",
       'operation_not_supported',
@@ -257,7 +257,11 @@ function changeUser(ask: Ask): ExtHttpReply {
   const email = values.email?.toLowerCase() ?? old.email
   const holder = directory.byEmail(email)
   if (holder !== null && holder.user_id !== old.user_id)
-    throw new Refusal(400, 'The specified new email already exists.', 'auth0_idp_error')
+    throw new Auth0ManagementRefusal(
+      400,
+      'The specified new email already exists.',
+      'auth0_idp_error',
+    )
   const said = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined))
   const user: Auth0User = {
     ...old,
@@ -469,8 +473,8 @@ function isServerToken(
 
 function checkRight({ kind, of }: Right, scope: string): void {
   const has = (right: string): boolean => hasScope(scope, right)
-  const refused = (words: string): Refusal =>
-    new Refusal(
+  const refused = (words: string): Auth0ManagementRefusal =>
+    new Auth0ManagementRefusal(
       403,
       `Insufficient scope, expected ${words} of: ${of.join(', ')}`,
       'insufficient_scope',
@@ -510,9 +514,9 @@ export function auth0Management(
 ): ExtHttpReply {
   try {
     const asked = callOf(req.method, pathname)
-    if (asked === null) throw new Refusal(404, AUTH0_NO_CALL, null)
+    if (asked === null) throw new Auth0ManagementRefusal(404, AUTH0_NO_CALL, null)
     if (directory === null || token === null || !isServerToken(provider, token))
-      throw new Refusal(401, 'Invalid token.', null)
+      throw new Auth0ManagementRefusal(401, 'Invalid token.', null)
     const { right, takes, run } = asked.call
     const scope = String(token.payload['scope'])
     checkRight(right, scope)
@@ -526,7 +530,7 @@ export function auth0Management(
       needs: own => checkRight(any(own), scope),
     })
   } catch (err) {
-    if (err instanceof Refusal) return err.reply
+    if (err instanceof Auth0ManagementRefusal) return err.reply
     throw err
   }
 }

@@ -46,7 +46,7 @@ export const done = (): ExtHttpReply => ({
 })
 
 /** An answer that is an error, in the shape Auth0's libraries read. Its texts hold nothing of the request but names of fields. */
-export class Refusal extends Error {
+export class Auth0ManagementRefusal extends Error {
   static {
     brandAcrossModuleCopies(this, 'Auth0ManagementRefusal')
   }
@@ -65,14 +65,15 @@ const REASONS = {
   409: 'Conflict',
 }
 
-export const badQuery = (why: string): Refusal =>
-  new Refusal(400, `Query validation error: ${why}`, 'invalid_query_string')
-export const badBody = (why: string): Refusal =>
-  new Refusal(400, `Payload validation error: ${why}`, 'invalid_body')
+export const badQuery = (why: string): Auth0ManagementRefusal =>
+  new Auth0ManagementRefusal(400, `Query validation error: ${why}`, 'invalid_query_string')
+export const badBody = (why: string): Auth0ManagementRefusal =>
+  new Auth0ManagementRefusal(400, `Payload validation error: ${why}`, 'invalid_body')
 
 export function userOf(directory: Auth0Directory, id: string): Auth0User {
   const user = directory.user(id)
-  if (user === null) throw new Refusal(404, 'The user does not exist.', 'inexistent_user')
+  if (user === null)
+    throw new Auth0ManagementRefusal(404, 'The user does not exist.', 'inexistent_user')
   return user
 }
 
@@ -84,7 +85,8 @@ export function existingRoles(ask: Ask): readonly string[] {
   if (!roles.every(id => ask.directory.roles.some(role => role.id === id))) throw noRole()
   return roles
 }
-export const noRole = (): Refusal => new Refusal(404, 'The role does not exist.', null)
+export const noRole = (): Auth0ManagementRefusal =>
+  new Auth0ManagementRefusal(404, 'The role does not exist.', null)
 
 /** `value` of the query parameter `key` as a whole number; `usual` when it is not there. */
 function whole(query: URLSearchParams, key: string, usual: number): number {
