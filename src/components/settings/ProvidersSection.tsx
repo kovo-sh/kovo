@@ -13,12 +13,7 @@ import {
   knownProviders,
   providerProtocols,
 } from '../../domain.ts'
-import type {
-  KnownProvider,
-  ProviderKeyCheck,
-  PublicModelProvider,
-  SignedInKey,
-} from '../../domain.ts'
+import type { ProviderKeyCheck, PublicModelProvider, SignedInKey } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -27,7 +22,8 @@ import { Button } from '../ui/button.tsx'
 import { Card } from '../ui/card.tsx'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '../ui/dialog.tsx'
 import { Input, NativeSelect } from '../ui/input.tsx'
-import { pickOption, PROTOCOL_LABEL } from './model-profile-form.ts'
+import { KnownProviderSelect, KnownProviderSummary, OTHER_ADDRESS } from './KnownProviderFields.tsx'
+import { endpointLabel, pickOption, PROTOCOL_LABEL } from './model-profile-form.ts'
 import { ProviderKeyEntry } from './ProviderKeyEntry.tsx'
 import { CLOSE_ICON_CLASS, DANGER_OUTLINE_BTN } from './settings-ui-shared.tsx'
 
@@ -35,8 +31,6 @@ const TH_CLASS =
   'h-8 whitespace-nowrap border-b border-line bg-sunk px-3.5 text-[11.5px] font-medium text-fg-subtle'
 const ROW_BUTTON = 'h-6 rounded-[5px] px-[7px] text-[12px]'
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
-/** Choice of the add dialog for a provider Kovo does not know by name. */
-const OTHER_ADDRESS = 'other'
 
 /** Operator-facing label and tone of a provider's key health (a key problem shows once, on the provider). */
 export function providerKeyStatus(provider: Pick<PublicModelProvider, 'keyHealth'>): {
@@ -81,16 +75,6 @@ export function ProviderKeyBadge({
       {status.label}
     </Badge>
   )
-}
-
-/** Host + path of a provider endpoint ("openrouter.ai/api/v1"), falling back to the raw value. */
-export function endpointLabel(endpoint: string): string {
-  try {
-    const { host, pathname } = new URL(endpoint)
-    return `${host}${pathname}`.replace(/\/$/, '')
-  } catch {
-    return endpoint
-  }
 }
 
 type ProviderDialogState =
@@ -409,33 +393,6 @@ function ProviderDialog({
   )
 }
 
-/** Address, protocol and prompt storage of a provider Kovo knows, in place of the fields for them. */
-function KnownProviderSummary({ known }: { known: KnownProvider }) {
-  return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-sunk px-[11px] py-[9px]">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="neutral" className="bg-panel font-mono font-medium text-fg-muted">
-          {endpointLabel(known.endpoint)}
-        </Badge>
-        <Badge variant="neutral" className="font-medium">
-          {PROTOCOL_LABEL[known.protocol]}
-        </Badge>
-      </div>
-      <span className="text-[11.5px] leading-4 text-fg-subtle">
-        {known.promptStorage.says}{' '}
-        <a
-          className="font-medium text-accent-text no-underline hover:underline"
-          href={known.promptStorage.source}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {known.name} on prompt storage ↗
-        </a>
-      </span>
-    </div>
-  )
-}
-
 function OtherAddressFields() {
   return (
     <>
@@ -482,22 +439,7 @@ function AddProviderFields({
   const known = knownProviders.find(({ id }) => id === knownId)
   return (
     <>
-      <label className={FIELD_CLASS}>
-        Provider
-        <NativeSelect
-          className="w-full bg-panel font-normal text-fg"
-          name="known"
-          value={knownId}
-          onChange={event => setKnownId(event.target.value)}
-        >
-          {knownProviders.map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-          <option value={OTHER_ADDRESS}>Another address…</option>
-        </NativeSelect>
-      </label>
+      <KnownProviderSelect value={knownId} onChange={setKnownId} />
       {known ? <KnownProviderSummary known={known} /> : <OtherAddressFields />}
       <ProviderKeyEntry
         key={knownId}

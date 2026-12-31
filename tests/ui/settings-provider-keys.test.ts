@@ -11,6 +11,8 @@
  * - adding a provider checks its key: a rejected key is saved but the row shows "Key rejected" after reload;
  * - "Create a key with OpenRouter" makes and saves a key from the add dialog and the model sheet, against a stand-in for
  *   openrouter.ai: said no, closed tab, came back twice; the key is in no answer to the browser and no log;
+ * - DeepInfra and Fireworks, against a stand-in for both, take a name and a key and nothing else; the sheet shows the price
+ *   of the place the model runs in, and offers the United States at Fireworks only;
  * - the model sheet says how many hosts the choices of prompt storage and region leave, and the table shows them;
  * - key inputs are not password fields, so browsers do not offer to save the key as a site password;
  * - no key is ever echoed into the DOM.
@@ -33,6 +35,7 @@ import { DEFAULT_PROVIDER } from '../../src/domain.ts'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
+import { startNamedProviderStandIn } from '../helpers/named-provider-stand-in.ts'
 import { startOpenRouterStandIn, type OpenRouterStandIn } from '../helpers/openrouter-stand-in.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
@@ -56,6 +59,7 @@ async function capture(p: Page, name: string): Promise<void> {
   await p.evaluate(() => document.documentElement.setAttribute('data-appearance', 'light'))
 }
 
+const KEY_NAMED = `named-${randomUUID().replace(/-/g, '')}`
 const KEY_SPARE = `sk-provider-spare-${randomUUID().replace(/-/g, '')}`
 
 /** Minimal Responses-API SSE stream returning one tool call (the save-time connection check). */
@@ -147,7 +151,7 @@ function openRouterPage(standIn: OpenRouterStandIn, authUrl: string): string {
   )
 }
 
-async function bootKovo(openRouterPort: number): Promise<Booted> {
+async function bootKovo(openRouterPort: number, namedProvidersPort: number): Promise<Booted> {
   const dataDir = await mkdtemp(join(tmpdir(), 'kovo-provider-keys-ui-'))
   try {
     const server = await spawnKovoServer({
@@ -157,6 +161,7 @@ async function bootKovo(openRouterPort: number): Promise<Booted> {
         KOVO_OFFLINE: '',
         KOVO_PUBLIC_ORIGIN: '',
         KOVO_TEST_OPENROUTER_PORT: String(openRouterPort),
+        KOVO_TEST_NAMED_PROVIDERS_PORT: String(namedProvidersPort),
       },
     })
     const secret = await server.readBootstrapSecret()
@@ -206,6 +211,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
   let booted: Booted | undefined
   let mock: Awaited<ReturnType<typeof startMockProvider>> | undefined
   let openRouter: OpenRouterStandIn | undefined
+  let namedProviders: Awaited<ReturnType<typeof startNamedProviderStandIn>> | undefined
   let browser: Browser | undefined
   let context: BrowserContext | undefined
   let page: Page | undefined
@@ -239,9 +245,11 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       modelReply: responsesSseToolCall(),
     })
     const { port } = openRouter
+    namedProviders = await startNamedProviderStandIn({})
+    const { port: namedPort } = namedProviders
     const launched = await launchBesideBoot(
       chromium,
-      () => bootKovo(port),
+      () => bootKovo(port, namedPort),
       async b => {
         await b.server.stop()
         await rm(b.dataDir, { recursive: true, force: true })
@@ -277,6 +285,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       await rm(booted.dataDir, { recursive: true, force: true })
     }
     await openRouter?.close()
+    await namedProviders?.close()
     if (mock) {
       mock.server.closeAllConnections()
       await new Promise<void>(done => mock!.server.close(() => done()))
@@ -293,7 +302,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
 
   async function assertNoKeyInDom(p: Page): Promise<void> {
     const html = await p.content()
-    for (const key of [KEY_A, KEY_B, KEY_SPARE, KEY_MADE])
+    for (const key of [KEY_A, KEY_B, KEY_SPARE, KEY_MADE, KEY_NAMED])
       assert.equal(html.includes(key), false, 'a stored API key reached the DOM')
   }
 
@@ -545,6 +554,8 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await add.waitFor({ state: 'visible' })
     assert.deepEqual(await add.locator('select[name="known"] option').allTextContents(), [
       'OpenRouter',
+      'DeepInfra',
+      'Fireworks',
       'Another address…',
     ])
     assert.equal(await add.locator('input[name="endpoint"]').count(), 0, 'no address to type')
@@ -649,6 +660,107 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     assert.equal(await edit.getByLabel('Where the model runs').inputValue(), 'us')
     await page.keyboard.press('Escape')
     await edit.waitFor({ state: 'hidden' })
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete profile' }).click()
+    await row.waitFor({ state: 'detached' })
+  })
+
+  it('DeepInfra and Fireworks: a name and a key, the price of the place, the United States', async t => {
+    if (skipReason || !page || !booted || !namedProviders)
+      return t.skip(skipReason ?? 'browser setup unavailable')
+    const { calls } = namedProviders
+    await openSettings(page)
+    await page.getByRole('button', { name: 'Add provider' }).click()
+    const add = page.getByRole('dialog').filter({ hasText: 'Add provider' })
+    await add.waitFor({ state: 'visible' })
+    const fits = async (dialog: Locator, width: number, height: number) => {
+      const overflow = await dialog.evaluate(el => el.scrollWidth - el.clientWidth)
+      assert.ok(overflow <= 1, `the dialog fits ${width}px (${overflow}px over)`)
+      const save = await dialog
+        .getByRole('button', { name: /^Save (model|provider)$/ })
+        .boundingBox()
+      assert.ok(save && save.y + save.height <= height + 1 && save.x + save.width <= width + 1)
+    }
+    const sizes = [
+      [1280, 720, ''],
+      [1440, 900, '-1440'],
+      [390, 844, '-phone'],
+    ] as const
+    for (const [name, keysUrl, price] of [
+      ['Fireworks', 'https://app.fireworks.ai/settings/users/api-keys', '$0.30 in, $0.006 cached'],
+      [
+        'DeepInfra',
+        'https://deepinfra.com/dash/api_keys',
+        '$0.098 in, $0.00294 cached, $0.294 out',
+      ],
+    ] as const) {
+      await add.locator('select[name="known"]').selectOption({ label: name })
+      await add.getByTestId('known-provider-price').filter({ hasText: price }).waitFor()
+      const keys = add.getByRole('link', { name: `Your ${name} keys` })
+      assert.equal(await keys.getAttribute('href'), keysUrl)
+      await add.getByRole('link', { name: `${name} on prompt storage` }).waitFor()
+      assert.equal(await add.locator('input').count(), 1, 'only the key is asked for')
+      for (const [width, height, size] of sizes) {
+        await page.setViewportSize({ width, height })
+        await fits(add, width, height)
+        await capture(page, `add-${name.toLowerCase()}${size}`)
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await add.locator('input[name="key"]').fill(KEY_NAMED)
+    await add.getByRole('button', { name: 'Save provider' }).click()
+    await add.waitFor({ state: 'hidden', timeout: 10_000 })
+    await page
+      .getByText('Provider DeepInfra added. The provider accepted the key.')
+      .waitFor({ state: 'visible' })
+    assert.deepEqual(
+      calls.splice(0).map(({ route }) => route),
+      ['GET /v1/openai/models', 'POST /v1/openai/chat/completions'],
+    )
+
+    await page.getByRole('button', { name: 'Add model profile' }).first().click()
+    const sheet = page.getByRole('dialog').filter({ hasText: 'Add model profile' })
+    await sheet.waitFor({ state: 'visible', timeout: 10_000 })
+    const known = sheet.locator('select[name="known"]')
+    const region = sheet.getByLabel('Where the model runs')
+    await known.selectOption({ label: 'DeepInfra' })
+    await sheet.getByTestId('model-provider-summary').waitFor()
+    assert.equal(await region.count(), 0, 'DeepInfra has no choice of region, so none is shown')
+    await known.selectOption({ label: 'Fireworks' })
+    assert.deepEqual(await region.locator('option').allTextContents(), [
+      'Anywhere',
+      'United States',
+    ])
+    const inputPrice = sheet.locator('input[name="inputCostPerMtok"]')
+    assert.equal(await inputPrice.inputValue(), '0.3')
+    await region.selectOption({ label: 'United States' })
+    await sheet.getByText('us.api.fireworks.ai/inference/v1').waitFor()
+    await sheet.getByTestId('known-provider-price').filter({ hasText: '$0.45 in' }).waitFor()
+    assert.equal(await inputPrice.inputValue(), '0.45')
+    for (const [width, height, size] of sizes) {
+      await page.setViewportSize({ width, height })
+      await fits(sheet, width, height)
+      await capture(page, `sheet-fireworks-us${size}`)
+    }
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await sheet.locator('input[name="key"]').fill(KEY_NAMED)
+    await sheet.getByRole('button', { name: 'Save model', exact: true }).click()
+    await sheet.waitFor({ state: 'hidden', timeout: 20_000 })
+    assert.equal(calls[0]?.host, 'us.api.fireworks.ai')
+    const row = page
+      .locator('tr[data-profile-id]')
+      .filter({ hasText: 'Fireworks DeepSeek V4.1 Flash' })
+    await row.getByText('United States only').waitFor()
+
+    // Editing: back to anywhere takes the lower price along.
+    await row.getByRole('button', { name: 'Edit' }).click()
+    const edit = page.getByRole('dialog').filter({ hasText: 'Edit profile' })
+    await edit.getByLabel('Where the model runs').selectOption({ label: 'Anywhere' })
+    assert.equal(await edit.locator('input[name="outputCostPerMtok"]').inputValue(), '1.2')
+    await page.keyboard.press('Escape')
+    await edit.waitFor({ state: 'hidden' })
+    await assertNoKeyInDom(page)
+    // The next cases count the models and providers left.
     await row.getByRole('button', { name: 'Delete' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete profile' }).click()
     await row.waitFor({ state: 'detached' })

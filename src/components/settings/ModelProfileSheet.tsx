@@ -1,15 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { listProviders, saveModel, testModel } from '../../actions.ts'
 import {
   DEFAULT_PROVIDER,
+  hostRegions,
   isOpenRouterEndpoint,
   knownProviderAt,
+  knownProviders,
   MIN_EXPLICIT_CONTEXT_WINDOW,
   providerProtocols,
+  regionsAt,
   roleAffinities,
   thinkingLevels,
 } from '../../domain.ts'
-import type { OpenRouterSignInTarget, PublicModelProfile, PublicModelProvider, SignedInKey, ThinkingLevel } from '../../domain.ts'
+import type { HostRegion, OpenRouterSignInTarget, PublicModelProfile, PublicModelProvider, SignedInKey, ThinkingLevel } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { namesAnthropicModel } from '../../shared/anthropic-model.ts'
 import { useAction } from '../common.tsx'
@@ -20,10 +23,12 @@ import { Checkbox } from '../ui/checkbox.tsx'
 import { Dialog, DialogContent, DialogTitle } from '../ui/dialog.tsx'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
 import { Input, NativeSelect } from '../ui/input.tsx'
+import { KnownProviderSelect, KnownProviderSummary, RegionField } from './KnownProviderFields.tsx'
 import {
   AUTO_LIMIT_FIELDS,
   type AutoLimitField,
   autoLimitPrefill,
+  defaultModelSetup,
   pickOption,
   type ProfileFormDefaults,
   PROTOCOL_LABEL,
@@ -33,6 +38,7 @@ import {
 } from './model-profile-form.ts'
 import {
   defaultSetupProvider,
+  firstSetupProvider,
   NEW_PROVIDER,
   pickerProviders,
   ProviderPicker,
@@ -104,19 +110,6 @@ const PRICE_FIELDS: ReadonlyArray<{ name: Exclude<AutoLimitField, 'contextWindow
   { name: 'outputCostPerMtok', label: 'Output cost ($ / 1M)' },
 ]
 
-/** Default-provider endpoint badge ("openrouter.ai/api/v1"), derived from the structured endpoint. */
-const DEFAULT_ENDPOINT_BADGE = (({ host, pathname }: URL) => `${host}${pathname}`.replace(/\/$/, ''))(
-  new URL(DEFAULT_PROVIDER.endpoint),
-)
-
-/** The default model's known limits and prices; only the fixed default-provider form prefills them. */
-const DEFAULT_PROVIDER_AUTO_LIMITS: Required<Pick<ProfileFormDefaults, AutoLimitField>> = {
-  contextWindow: DEFAULT_PROVIDER.contextWindow,
-  inputCostPerMtok: DEFAULT_PROVIDER.inputCostPerMtok,
-  cachedInputCostPerMtok: DEFAULT_PROVIDER.cachedInputCostPerMtok,
-  outputCostPerMtok: DEFAULT_PROVIDER.outputCostPerMtok,
-}
-
 /** Editable configuration of a profile (no health fields), used to detect edits made elsewhere. */
 function profileConfigKey(profile: PublicModelProfile): string {
   const { providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens } = profile
@@ -154,6 +147,8 @@ export function ModelProfileSheet({
 }: ModelProfileSheetProps) {
   const action = useAction()
   const [mode, setMode] = useState<SetupMode>('default')
+  // The provider of the default setup.
+  const [known, setKnown] = useState(() => firstSetupProvider(givenProviders))
   // The provider the model uses (`NEW_PROVIDER` = add one inline with endpoint, protocol and key).
   const [providerId, setProviderId] = useState(NEW_PROVIDER)
   const [feedback, setFeedback] = useState('')
@@ -166,7 +161,9 @@ export function ModelProfileSheet({
   // Auto fields (window/prices) the operator typed into since the form was (re)keyed; never auto-cleared.
   const touchedAutoFields = useRef(new Set<string>())
   // Fields typed since the form was (re)keyed, for what the sheet says and offers beside them.
-  const [typed, setTyped] = useState<{ model?: string; endpoint?: string; protocol?: string }>({})
+  const [typed, setTyped] = useState<{ model?: string; endpoint?: string; protocol?: string; region?: HostRegion }>({})
+  // The user is at the list of providers: its key field, new with each choice, must not take the focus from there.
+  const [choosing, setChoosing] = useState(false)
   // The model ID once the operator left its field: Kovo asks OpenRouter for its hosts, not for every keystroke.
   const [leftModel, setLeftModel] = useState<string>()
   // A key made by signing in is saved as a provider while the sheet is open: the list read since then.
@@ -183,7 +180,9 @@ export function ModelProfileSheet({
       return
     }
     setMode(editing ? 'custom' : 'default')
-    setProviderId(editing ? editing.providerId : defaultSetupProvider(givenProviders)?.id ?? NEW_PROVIDER)
+    const first = firstSetupProvider(givenProviders)
+    setKnown(first)
+    setProviderId(editing ? editing.providerId : defaultSetupProvider(first, givenProviders)?.id ?? NEW_PROVIDER)
     setFeedback('')
     setReread(undefined)
     setAdvancedOpen(Boolean(editing))
@@ -195,18 +194,18 @@ export function ModelProfileSheet({
   const isEditing = Boolean(editing)
   const isDefaultMode = !isEditing && mode === 'default'
   const choices = pickerProviders(providers, editing)
-  const savedDefault = isDefaultMode ? defaultSetupProvider(providers) : undefined
+  const savedDefault = isDefaultMode ? defaultSetupProvider(known, providers) : undefined
   const reusedDefault = savedDefault && providerId === savedDefault.id ? savedDefault : undefined
   const newProvider = providerId === NEW_PROVIDER
 
   const nextPriority = profiles.length === 0 ? 100 : Math.max(10, Math.min(...profiles.map(p => p.priority)) - 10)
+  const setup = defaultModelSetup(known)
   const suggestedName = isDefaultMode || profiles.length === 0
-    ? suggestUniqueProfileName(DEFAULT_PROVIDER.name, profiles)
+    ? suggestUniqueProfileName(isDefaultMode ? setup.name : DEFAULT_PROVIDER.name, profiles)
     : suggestUniqueProfileName(`Custom profile ${profiles.length + 1}`, profiles)
   // A new custom profile leaves the window and prices blank: omitted fields let the server discover the real window
   // and apply conservative fallback pricing instead of silently inheriting the default model's 1M window and rates.
   const defaults: ProfileFormDefaults = (editing ? formSource ?? editing : undefined) ?? {
-    name: suggestedName,
     endpoint: DEFAULT_PROVIDER.endpoint,
     model: DEFAULT_PROVIDER.model,
     protocol: DEFAULT_PROVIDER.protocol,
@@ -217,13 +216,15 @@ export function ModelProfileSheet({
     roleAffinity: DEFAULT_PROVIDER.roleAffinity,
     retention: 'none',
     region: 'any',
-    ...(isDefaultMode ? DEFAULT_PROVIDER_AUTO_LIMITS : {}),
+    ...(isDefaultMode ? setup : {}),
+    name: suggestedName,
   }
 
   useEffect(() => {
     touchedAutoFields.current = new Set()
     setTyped({})
     setLeftModel(undefined)
+    setChoosing(false)
   }, [formKey])
 
   const endpointInUse = newProvider
@@ -247,9 +248,19 @@ export function ModelProfileSheet({
   function selectMode(next: SetupMode) {
     if (next === mode) return
     setMode(next)
-    setProviderId(next === 'default' ? defaultSetupProvider(providers)?.id ?? NEW_PROVIDER : NEW_PROVIDER)
+    setProviderId(next === 'default' ? defaultSetupProvider(known, providers)?.id ?? NEW_PROVIDER : NEW_PROVIDER)
     setFeedback('')
     setFormKey(k => k + 1)
+  }
+
+  function selectKnown(id: string) {
+    const next = knownProviders.find(candidate => candidate.id === id)
+    if (!next) return selectMode('custom')
+    setKnown(next)
+    setProviderId(defaultSetupProvider(next, providers)?.id ?? NEW_PROVIDER)
+    touchedAutoFields.current = new Set()
+    setTyped({})
+    setChoosing(true)
   }
 
   function reloadFromServer() {
@@ -260,12 +271,20 @@ export function ModelProfileSheet({
     setFormKey(k => k + 1)
   }
 
-  const hostFields = isOpenRouterEndpoint(endpointInUse) && (
+  const regions = regionsAt(endpointInUse)
+  const region = typed.region ?? defaults.region
+  const hostFields = isOpenRouterEndpoint(endpointInUse) ? (
     <OpenRouterHostFields
       model={leftModel || defaults.model}
       profileId={editing?.id}
       defaultRetention={defaults.retention}
       defaultRegion={defaults.region}
+    />
+  ) : regions.length > 1 && (
+    <RegionField
+      regions={regions}
+      value={region}
+      onChange={next => setTyped(prev => ({ ...prev, region: next }))}
     />
   )
 
@@ -324,13 +343,15 @@ export function ModelProfileSheet({
             if ((AUTO_LIMIT_FIELDS as readonly string[]).includes(target.name)) touchedAutoFields.current.add(target.name)
             if (target.name === 'endpoint') setTyped(prev => ({ ...prev, endpoint: target.value }))
             if (target.name === 'protocol') setTyped(prev => ({ ...prev, protocol: target.value }))
-            if (target.name !== 'model') return
-            setTyped(prev => ({ ...prev, model: target.value }))
-            // Editing the model ID: untouched window/price fields stop carrying the previous model's values.
+            if (target.name === 'model') setTyped(prev => ({ ...prev, model: target.value }))
+            else if (target.name !== 'region') return
+            // Another model or region: untouched window/price fields stop carrying the values of the previous one.
+            const form = new FormData(event.currentTarget)
+            const chosen = { endpoint: endpointInUse, region: pickOption(hostRegions, form.get('region'), defaults.region) }
             for (const field of AUTO_LIMIT_FIELDS) {
               const input = event.currentTarget.elements.namedItem(field)
               if (input instanceof HTMLInputElement && !touchedAutoFields.current.has(field)) {
-                input.value = autoLimitPrefill(defaults, field, target.value)
+                input.value = autoLimitPrefill(defaults, field, String(form.get('model') ?? defaults.model), chosen)
               }
             }
           }}
@@ -409,7 +430,7 @@ export function ModelProfileSheet({
                       Default provider
                     </strong>
                     <span className="text-[11.5px] leading-4 text-fg-muted">
-                      {DEFAULT_PROVIDER.name}. Paste one key; Kovo pre-fills endpoint, model, and limits.
+                      {knownProviders.map(({ name }) => name).join(', ')}. Paste one key; Kovo pre-fills the rest.
                     </span>
                   </div>
                 </button>
@@ -444,54 +465,51 @@ export function ModelProfileSheet({
 
             {isDefaultMode ? (
               <>
-                <input type="hidden" name="endpoint" value={DEFAULT_PROVIDER.endpoint} />
-                <input type="hidden" name="model" value={DEFAULT_PROVIDER.model} />
-                <input type="hidden" name="protocol" value={DEFAULT_PROVIDER.protocol} />
+                <KnownProviderSelect value={known.id} onChange={selectKnown} />
+                <Fragment key={known.id}>
+                  <input type="hidden" name="endpoint" value={setup.endpoint} />
+                  <input type="hidden" name="model" value={setup.model} />
+                  <input type="hidden" name="protocol" value={setup.protocol} />
+                  <KnownProviderSummary known={known} region={region} />
 
-                <div
-                  className="flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-sunk px-[11px] py-[9px]"
-                  aria-label="Pre-filled OpenRouter defaults"
-                >
-                  <Badge variant="neutral" className="bg-panel font-mono font-medium text-fg-muted">
-                    {DEFAULT_ENDPOINT_BADGE}
-                  </Badge>
-                  <Badge variant="neutral" className="bg-panel font-mono font-medium text-fg-muted">
-                    {DEFAULT_PROVIDER.model}
-                  </Badge>
-                  <Badge variant="neutral" className="font-medium">{PROTOCOL_LABEL[DEFAULT_PROVIDER.protocol]}</Badge>
-                </div>
+                  {reusedDefault ? (
+                    <SavedDefaultKey
+                      provider={reusedDefault}
+                      onUseNewKey={() => {
+                        setChoosing(false)
+                        setProviderId(NEW_PROVIDER)
+                      }}
+                    />
+                  ) : (
+                    <ProviderKeyEntry
+                      label={`${known.name} API key`}
+                      {...(isOpenRouterEndpoint(known.endpoint) ? { placeholder: 'sk-or-v1-...' } : {})}
+                      {...(savedDefault
+                        ? { hint: `Replaces the saved key of ${savedDefault.name} for every model on it.` }
+                        : {})}
+                      known={known}
+                      signIn={signIn}
+                      busy={action.pending}
+                      autoFocus={!choosing}
+                      onSignedIn={takeSignedInKey}
+                    />
+                  )}
 
-                {reusedDefault ? (
-                  <SavedDefaultKey provider={reusedDefault} onUseNewKey={() => setProviderId(NEW_PROVIDER)} />
-                ) : (
-                  <ProviderKeyEntry
-                    label="OpenRouter API key"
-                    placeholder="sk-or-v1-..."
-                    {...(savedDefault
-                      ? { hint: `Replaces the saved key of ${savedDefault.name} for every model on it.` }
-                      : {})}
-                    known={knownProviderAt(DEFAULT_PROVIDER.endpoint)}
-                    signIn={signIn}
-                    busy={action.pending}
-                    autoFocus
-                    onSignedIn={takeSignedInKey}
-                  />
-                )}
+                  {hostFields}
 
-                {hostFields}
-
-                <div className="flex-none overflow-hidden rounded-lg border border-line bg-sunk">
-                  <Disclosure>
-                    <DisclosureTrigger className="rounded-none bg-transparent px-3 py-2 text-[12px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg">
-                      Customize profile name &amp; limits
-                    </DisclosureTrigger>
-                    <DisclosureContent keepMounted className="flex flex-col gap-2.5 border-t border-line p-3">
-                      <ProfileBasicsFields defaults={defaults} />
-                      <EnabledCheckbox defaultChecked={defaults.enabled} />
-                      <LimitsPricingFields defaults={defaults} />
-                    </DisclosureContent>
-                  </Disclosure>
-                </div>
+                  <div className="flex-none overflow-hidden rounded-lg border border-line bg-sunk">
+                    <Disclosure>
+                      <DisclosureTrigger className="rounded-none bg-transparent px-3 py-2 text-[12px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg">
+                        Customize profile name &amp; limits
+                      </DisclosureTrigger>
+                      <DisclosureContent keepMounted className="flex flex-col gap-2.5 border-t border-line p-3">
+                        <ProfileBasicsFields defaults={defaults} />
+                        <EnabledCheckbox defaultChecked={defaults.enabled} />
+                        <LimitsPricingFields defaults={defaults} />
+                      </DisclosureContent>
+                    </Disclosure>
+                  </div>
+                </Fragment>
               </>
             ) : (
               <>

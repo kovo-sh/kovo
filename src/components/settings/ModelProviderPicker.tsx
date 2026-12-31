@@ -2,29 +2,33 @@
  * Model sheet → provider choice: a model either uses an existing provider (its endpoint, protocol and saved API key,
  * so no key is asked for) or adds a new provider inline (endpoint + protocol + key fields in the sheet).
  */
-import { DEFAULT_PROVIDER, knownProviderAt } from '../../domain.ts'
-import type { PublicModelProfile, PublicModelProvider } from '../../domain.ts'
+import { knownProviders } from '../../domain.ts'
+import type { KnownProvider, PublicModelProfile, PublicModelProvider } from '../../domain.ts'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
 import { NativeSelect } from '../ui/input.tsx'
-import { PROTOCOL_LABEL } from './model-profile-form.ts'
-import { endpointLabel, ProviderKeyBadge } from './ProvidersSection.tsx'
+import { endpointLabel, PROTOCOL_LABEL } from './model-profile-form.ts'
+import { ProviderKeyBadge } from './ProvidersSection.tsx'
 
 /** `providerId` form value meaning "add a new provider" (endpoint + protocol + key in the sheet). */
 export const NEW_PROVIDER = ''
 
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
 
-/** The saved provider the default (OpenRouter) setup reuses, so a second default model never asks for the key. */
+/** The saved provider the default setup at `known` reuses, so a second default model never asks for the key. */
 export function defaultSetupProvider(
+  known: KnownProvider,
   providers: readonly PublicModelProvider[],
 ): PublicModelProvider | undefined {
-  const known = knownProviderAt(DEFAULT_PROVIDER.endpoint)
   const matches = providers.filter(
-    p => p.protocol === DEFAULT_PROVIDER.protocol && knownProviderAt(p.endpoint) === known,
+    p => p.protocol === known.protocol && p.endpoint === known.endpoint,
   )
   return matches.find(p => p.keyHealth.state === 'ok') ?? matches[0]
 }
+
+/** The provider a new default model starts with: the first one with a saved key, else the first of the table. */
+export const firstSetupProvider = (providers: readonly PublicModelProvider[]): KnownProvider =>
+  knownProviders.find(known => defaultSetupProvider(known, providers)) ?? knownProviders[0]!
 
 /**
  * Providers the sheet offers. The edited model's own provider is always present, even when the provider list could
@@ -114,7 +118,7 @@ export function ProviderPicker({
   )
 }
 
-/** Default (OpenRouter) setup with a saved OpenRouter provider: reuse its key, or switch to entering a new one. */
+/** Default setup with a saved provider: reuse its key, or switch to entering a new one. */
 export function SavedDefaultKey({
   provider,
   onUseNewKey,
