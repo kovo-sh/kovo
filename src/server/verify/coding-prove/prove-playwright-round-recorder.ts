@@ -335,8 +335,12 @@ export function openPlaywrightRoundRecorder(
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
       noteUncommittedHop(core, state, hop, senderOf('other'), hop.sentAtMs)
       const { method, resourceType } = hop
-      const actorPersona = hop.persona ?? ANONYMOUS_PERSONA
-      noteDiffArmUnrecordedPageHop({ cause: 'unanswered', method, resourceType, actorPersona })
+      const requestBody = pageHopBodyOf(hop).text
+      noteDiffArmUnrecordedPageHop({
+        ...{ cause: 'unanswered', method, resourceType, ...recordedTargetOf(hop.url) },
+        ...{ requestHeaders: hop.headers, requestBody, requestJson: tryParseJson(requestBody) },
+        actorPersona: hop.persona ?? ANONYMOUS_PERSONA,
+      })
     },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
