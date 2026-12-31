@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -27,6 +26,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { fakeBashTool } from './helpers/fake-tool.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const DEPLOY = 'tools/run-viewer/deploy'
@@ -103,14 +103,11 @@ function devbox(t: TestContext, { npm }: { npm: string }) {
   git('config', 'user.name', 'test')
   git('config', 'user.email', 'test@team.example')
 
-  const script = (name: string, body: string) => {
-    writeFileSync(join(bin, name), `#!/usr/bin/env bash\nset -eu\n${body}\n`)
-    chmodSync(join(bin, name), 0o755)
-  }
+  const script = (name: string, body: string) => fakeBashTool(join(bin, name), `set -eu\n${body}\n`)
   script('npm', 'echo "npm must not run on the devbox" >&2; exit 1')
   const worker = join(home, WORKER)
   mkdirSync(join(worker, 'bin'), { recursive: true })
-  writeFileSync(join(worker, 'bin/npm'), `#!/usr/bin/env bash\nset -eu\n${npm}\n`, { mode: 0o755 })
+  fakeBashTool(join(worker, 'bin/npm'), `set -eu\n${npm}\n`)
   script(
     'ssh',
     `while [[ "$1" == -o ]]; do shift 2; done
@@ -359,7 +356,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const file = join(box.home, 'ips.json')
     const list = ['--allowed-client-ips-file', file, '--workers', 'w1']
     const program = (name: string, body: string) =>
-      writeFileSync(join(box.home, 'bin', name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 })
+      fakeBashTool(join(box.home, 'bin', name), `${body}\n`)
     const Peer = { a: { TailscaleIPs: ['100.64.0.7'], Tags: ['tag:employee'] } }
     const status = JSON.stringify({ Self: { TailscaleIPs: ['100.64.0.9'] }, Peer })
     program('tailscale', `echo '${status}'`)

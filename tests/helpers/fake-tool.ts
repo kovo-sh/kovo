@@ -27,6 +27,12 @@ export function fakeTool(path: string, body: string): void {
   linkFakeTool(path, 'shell-body.sh')
 }
 
+/** A tool at `path` that runs the Bash commands `body` (no `#!` line). `$0` is the path it was started by. */
+export function fakeBashTool(path: string, body: string): void {
+  writeFileSync(`${path}.body`, body)
+  linkFakeTool(path, 'bash-body.sh')
+}
+
 /** A tool at `path` that runs the CommonJS program `body` (no `#!` line). */
 export function fakeNodeTool(path: string, body: string): void {
   writeFileSync(`${path}.body`, body)

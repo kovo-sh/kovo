@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { fakeNodeTool, fakeTool, linkFakeTool } from './helpers/fake-tool.ts'
+import { fakeBashTool, fakeNodeTool, fakeTool, linkFakeTool } from './helpers/fake-tool.ts'
 
 const SCRIPTS = join(import.meta.dirname, 'helpers', 'fake-tools')
 
@@ -49,6 +49,43 @@ test('`kill -9 $$` ends the tool itself, and `exec` puts a program in its place'
   assert.deepEqual(run(tool, ['a b']), ended(0, 'a b'))
 })
 
+test('a Bash tool is run by Bash, with its arguments, stdin, `$0` and process id as in a script of its own', t => {
+  const dir = folder(t)
+  const tool = join(dir, 'fake-bash-tool')
+  fakeBashTool(
+    tool,
+    `set -eu
+[[ "$1" == a* ]] && args=("\${@:2}")
+set -- "$1" 30s "\${args[@]}"
+printf '<%s>' "$#" "$@" "\${!#}" "$0" "$PPID"
+bash -c '[[ "$PPID" == "$1" ]]' child "$$"
+cat
+exit 7
+`,
+  )
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}` }
+  const said = `<4><a b><30s><><*><*><${tool}><${process.pid}>in\n`
+  for (const command of [tool, 'fake-bash-tool'])
+    assert.deepEqual(run(command, ['a b', '', '*'], { env, input: 'in\n' }), ended(7, said))
+})
+
+test('`set -e`, `trap`, `kill -9 $$` and `exec` act in a Bash tool as in a script of its own', t => {
+  const tool = join(folder(t), 'tool')
+  fakeBashTool(
+    tool,
+    `set -e
+[[ "$1" != die ]] || kill -9 $$
+[[ "$1" != exec ]] || exec printf '%s' "\${@:2}"
+trap 'printf "trap %s" "$?"' EXIT
+(exit "$1")
+echo 'not reached'
+`,
+  )
+  assert.deepEqual(run(tool, ['die']), { status: null, signal: 'SIGKILL', stdout: '', stderr: '' })
+  assert.deepEqual(run(tool, ['exec', 'a b']), ended(0, 'a b'))
+  assert.deepEqual(run(tool, ['5']), ended(5, 'trap 5'))
+})
+
 test('a Node tool gets its arguments and stdin, finds itself, and ends with its own exit code', t => {
   const dir = folder(t)
   const tool = join(dir, 'fake-node-tool')
@@ -72,6 +109,8 @@ test('a tool written again is replaced, whatever its kind, and no checked-in scr
   assert.equal(run(tool).stdout, 'one\n')
   fakeTool(tool, 'echo two\n')
   assert.equal(run(tool).stdout, 'two\n')
+  fakeBashTool(tool, '[[ -n x ]] && echo bash\n')
+  assert.equal(run(tool).stdout, 'bash\n')
   fakeNodeTool(tool, `console.log('three')\n`)
   assert.equal(run(tool).stdout, 'three\n')
   linkFakeTool(tool, 'wsl.sh')

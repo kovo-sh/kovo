@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -25,6 +24,7 @@ import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import { fakeBashTool } from './helpers/fake-tool.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(ROOT, 'scripts/pino-failover.sh')
@@ -262,9 +262,7 @@ async function fixture(t: TestContext, blobUrl: string): Promise<Fixture> {
   const shimLog = join(home, 'shim.log')
   mkdirSync(bin)
   function shim(name: string, ...body: string[]) {
-    const shim = join(bin, name)
-    writeFileSync(shim, ['#!/usr/bin/env bash', ...body, ''].join('\n'))
-    chmodSync(shim, 0o755)
+    fakeBashTool(join(bin, name), [...body, ''].join('\n'))
   }
   for (const name of ['systemctl', 'tailscale']) {
     shim(
