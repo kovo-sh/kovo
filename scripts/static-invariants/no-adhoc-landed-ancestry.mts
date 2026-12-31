@@ -321,6 +321,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     'scripts/sync-warm-farm.sh#<top-level>',
     not('fast-forward guards: incremental bundle vs REMOTE_AHEAD, remote FF-only'),
   ],
+  [
+    'scripts/worker-self-check.sh#<top-level>',
+    not('diff base: a main merged mid-session is newer than, or diverged from, the landing base'),
+  ],
 ])
 
 interface AncestrySite {
