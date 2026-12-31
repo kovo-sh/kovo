@@ -1,8 +1,7 @@
 /**
  * Gives host names such as `shop.example` a public address from the system's lookup, so a test can run a command against
  * `https://shop.example`; every other name has none. The test leads the addresses to its own servers with a proxy
- * (`KOVO_EGRESS_PROXY`). `node --import <this file>` with `KOVO_TEST_PUBLIC_HOSTS='{"shop.example":"93.184.215.1"}'` does it
- * for a process of its own.
+ * (`KOVO_EGRESS_PROXY`).
  */
 import dnsPromises from 'node:dns/promises'
 import { syncBuiltinESMExports } from 'node:module'
@@ -20,6 +19,3 @@ export function givePublicAddresses(addresses: Readonly<Record<string, string>>)
   })
   return () => answerWith(lookup)
 }
-
-if (process.env.KOVO_TEST_PUBLIC_HOSTS)
-  givePublicAddresses(JSON.parse(process.env.KOVO_TEST_PUBLIC_HOSTS) as Record<string, string>)

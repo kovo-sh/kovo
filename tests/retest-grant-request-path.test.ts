@@ -1,8 +1,9 @@
 /**
  * What a `kovo retest` sends and records under the grant it makes for itself. That grant is smaller than the grant of a scan:
- * it names one origin and carries no scope policy, no storage and no live reader of the rate limit. The real command runs here
+ * it names one origin and carries no scope policy, no storage and no live reader of the rate limit. The command runs here
  * against a small app on this computer, and each check is one an operator can make: which requests reached the app and as
- * whom, what the script got back, and what the command says and counts at the end.
+ * whom, what the script got back, and what the command says and counts at the end. The first case starts the real `kovo`
+ * process; the others call the command in this one, where the apps move the clock ({@link passTime}).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -11,16 +12,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, test, type TestContext } from 'node:test'
+import { after, before, describe, mock, test, type TestContext } from 'node:test'
 import { TLSSocket } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { runRetestCli } from '../scripts/lib/cli-retest.ts'
+import { defaultMaxRpsPerOrigin } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
-import { givePublicAddresses } from './helpers/public-looking-hosts-preload.ts'
+import { givePublicAddresses } from './helpers/public-looking-hosts.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -39,6 +41,20 @@ const ACCOUNTS = [
   { handle: 'alice', tenantRef: 'tenant-a', secret: 'tok-retest-alice' },
   { handle: 'bob', tenantRef: 'tenant-b', secret: 'tok-retest-bob' },
 ] as const
+
+/**
+ * A retest sends at most ten requests a second to an app, and a search proof sends about ninety. The apps here let the time
+ * between two such requests pass on the clocks of this process, so the command finds it has waited long enough.
+ */
+const BETWEEN_REQUESTS_MS = 1000 / defaultMaxRpsPerOrigin
+let passedMs = 0
+const passTime = () => void (passedMs += BETWEEN_REQUESTS_MS)
+before(() => {
+  const [wallNow, monotonicNow] = [Date.now.bind(Date), performance.now.bind(performance)]
+  mock.method(Date, 'now', () => wallNow() + passedMs)
+  mock.method(performance, 'now', () => monotonicNow() + passedMs)
+})
+after(() => mock.restoreAll())
 
 /** Alice plants a note, Bob is refused it, and a signed-out visitor reads it. `more` runs between the plant and the reads. */
 const proofScript = (more = '') => `
@@ -110,6 +126,7 @@ function notesListener(kind: 'broken' | 'fixed') {
     return reply(200, note)
   }
   const listener = (req: IncomingMessage, res: ServerResponse) => {
+    passTime()
     let sent = ''
     req.on('data', chunk => (sent += chunk))
     req.on('end', () => answer(req, res, sent))
@@ -168,31 +185,38 @@ const lastLine = (stdout: string) =>
   JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as Record<string, unknown>
 
 /** Runs the real `kovo retest`, in a process of its own. */
-async function runCommand(
-  t: TestContext,
-  args: readonly string[],
-  { flags = [], env = {} }: { flags?: readonly string[]; env?: Record<string, string> } = {},
-) {
+async function runCommand(t: TestContext, args: readonly string[]) {
   const { status, stdout, stderr } = await spawnAsync(
     t,
     process.execPath,
-    [...NODE_FLAGS, ...flags, 'scripts/cli.ts', 'retest', ...args],
-    { cwd: REPO_ROOT, env: { ...process.env, ...env }, signal: t.signal },
+    [...NODE_FLAGS, 'scripts/cli.ts', 'retest', ...args],
+    { cwd: REPO_ROOT, env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' }, signal: t.signal },
   )
   return { exit: status, said: lastLine(stdout), stderr }
 }
 
-/** Runs the real `kovo retest` for a proof with `script` against a lab at `origin`. */
-const retest = (t: TestContext, origin: string, script: string) =>
-  runCommand(t, [...retestArgs(t, origin, script), '--local-lab'], {
-    env: { KOVO_ALLOW_LOCAL_LAB: '1' },
-  })
+/** The command in this process: what it says and the exit code it returns. */
+async function callCommand(t: TestContext, args: readonly string[]) {
+  const [out, err] = [t.mock.method(console, 'log'), t.mock.method(console, 'error')].map(m => {
+    m.mock.mockImplementation(() => undefined)
+    return () => m.mock.calls.map(c => c.arguments.join(' ')).join('\n')
+  }) as [() => string, () => string]
+  const exit = await runRetestCli(args)
+  t.mock.restoreAll()
+  return { exit, said: lastLine(out()), stderr: err() }
+}
 
-// Each case waits for a process of its own, so they run side by side.
-describe('kovo retest under its own grant', { concurrency: true }, () => {
+/** Calls the command for a proof with `script` against a lab at `origin`. */
+async function retest(t: TestContext, origin: string, script: string) {
+  using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  return await callCommand(t, [...retestArgs(t, origin, script), '--local-lab'])
+}
+
+describe('kovo retest under its own grant', () => {
   test('every request of the proof reaches the app as its own account, is answered and is counted', async t => {
     const app = await notesApp(t)
-    const { exit, said, stderr } = await retest(t, app.origin, proofScript())
+    const args = [...retestArgs(t, app.origin, proofScript()), '--local-lab']
+    const { exit, said, stderr } = await runCommand(t, args)
     const round = [PLANTED, ...READS]
     assert.deepEqual(app.arrived, [...round, ...round], stderr)
     assert.deepEqual(said, {
@@ -267,7 +291,7 @@ const UPLOADS = `
   await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
 `
 
-/** `shop` and `other` at public-looking `https:` origins, for this process and (`forCommand`) for a command it starts. */
+/** `shop` and `other` at public-looking `https:` origins. */
 async function publicApps(t: TestContext, kind: 'broken' | 'fixed') {
   const tls = trustedLoopbackCert(t, `DNS:${SHOP},DNS:${OTHER}`)
   const [shop, other] = [notesListener(kind), notesListener(kind)]
@@ -293,34 +317,15 @@ async function publicApps(t: TestContext, kind: 'broken' | 'fixed') {
   const env = withEnv({ KOVO_EGRESS_PROXY: proxy.origin })
   t.after(() => env[Symbol.dispose]())
   t.after(givePublicAddresses(addresses))
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-ca-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const ca = join(dir, 'ca.pem')
-  writeFileSync(ca, tls.cert)
-  const forCommand = {
-    flags: ['--import', './tests/helpers/public-looking-hosts-preload.ts'],
-    env: { NODE_EXTRA_CA_CERTS: ca, KOVO_TEST_PUBLIC_HOSTS: JSON.stringify(addresses) },
-  }
-  return { origin: `https://${SHOP}`, shop, other, forCommand }
-}
-
-/** The command in this process: what it says and the exit code it returns. */
-async function callCommand(t: TestContext, args: readonly string[]) {
-  const [out, err] = [t.mock.method(console, 'log'), t.mock.method(console, 'error')].map(m => {
-    m.mock.mockImplementation(() => undefined)
-    return () => m.mock.calls.map(c => c.arguments.join(' ')).join('\n')
-  }) as [() => string, () => string]
-  const exit = await runRetestCli(args)
-  t.mock.restoreAll()
-  return { exit, said: lastLine(out()), stderr: err() }
+  return { origin: `https://${SHOP}`, shop, other }
 }
 
 const NEEDS_YES = { status: 'inconclusive', reasonCode: 'retest_needs_yes' }
 
 describe('kovo retest of a proof that deletes or uploads', () => {
   test('on a public origin it asks first, and nothing reaches the app', async t => {
-    const { origin, shop, forCommand } = await publicApps(t, 'broken')
-    const { exit, said, stderr } = await runCommand(t, retestArgs(t, origin, DELETES), forCommand)
+    const { origin, shop } = await publicApps(t, 'broken')
+    const { exit, said, stderr } = await callCommand(t, retestArgs(t, origin, DELETES))
     assert.equal(exit, 2, stderr)
     assert.deepEqual(said, {
       ...{ findingId: 'finding-notes', oracle: 'tenancy_canary', ...NEEDS_YES, exchangeCount: 0 },
@@ -330,18 +335,18 @@ describe('kovo retest of a proof that deletes or uploads', () => {
   })
 
   test('with --yes a delete is repeated: the broken app is reproduced', async t => {
-    const { origin, shop, forCommand } = await publicApps(t, 'broken')
+    const { origin, shop } = await publicApps(t, 'broken')
     const args = [...retestArgs(t, origin, DELETES), '--yes']
-    const { exit, said, stderr } = await runCommand(t, args, forCommand)
+    const { exit, said, stderr } = await callCommand(t, args)
     assert.equal(said.status, 'reproduced', `${JSON.stringify(said)} ${stderr}`)
     assert.equal(exit, 1)
     assert.ok(shop.arrived.includes('alice DELETE /api/notes/:id 200'), shop.arrived.join('\n'))
   })
 
   test('with --yes an upload is repeated: the fixed app is fixed', async t => {
-    const { origin, shop, forCommand } = await publicApps(t, 'fixed')
+    const { origin, shop } = await publicApps(t, 'fixed')
     const args = [...retestArgs(t, origin, UPLOADS), '--yes']
-    const { exit, said, stderr } = await runCommand(t, args, forCommand)
+    const { exit, said, stderr } = await callCommand(t, args)
     assert.equal(said.status, 'fixed', `${JSON.stringify(said)} ${stderr}`)
     assert.equal(exit, 0)
     assert.ok(shop.arrived.includes('alice POST /api/notes 201'), shop.arrived.join('\n'))
