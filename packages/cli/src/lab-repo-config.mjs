@@ -379,8 +379,8 @@ export function wrongVariable(addresses, services) {
       if (wrong === undefined) continue
       const has = `${place}${Array.isArray(given) ? `[${i}]` : ''} has ${wrong}, which`
       return known === undefined
-        ? `${has} Kovo does not fill in there. Only \${KOVO_HOST_<SERVICE>} may stand there, the name of a service of the lab file, as in ` +
-            'http://${KOVO_HOST_WEB}:3000'
+        ? `${has} Kovo does not fill in there. Only \${KOVO_HOST_<SERVICE>} may stand there, the name of a service of the lab file, as ` +
+            'in http://${KOVO_HOST_WEB}:3000'
         : `${has} names no one service of the lab file. It has ${known.join(', ')}`
     }
   }
