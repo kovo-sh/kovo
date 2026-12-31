@@ -2,7 +2,7 @@
  * What the capsule's own DB bracket shows the probe did (`causal.dbRowDiff`), as the sensor fact `settleDbEffect` weighs.
  *
  * One fact only, `db_row_mutation`: another principal's bracket row changed in a non-clock cell or was deleted, or a row
- * that predated the round and whose declared owner reference was explicitly empty was deleted. The judged row speaks
+ * that predated the round and whose every declared reference to a principal was explicitly empty was deleted. The judged row speaks
  * first. A row the actor holds, one with unknown ownership, and one the write appended say nothing of the claim.
  *
  * A bracket that saw nothing move is no fact either: it reads the judged row and one hop around it, never the whole
@@ -15,9 +15,9 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SealedDbEffectFact } from '../../core/ports/sealed-effect-witness.ts'
-import type { DbMutatedRow } from '../../host-db-snapshot-log.ts'
+import type { DbMutatedRow, DbRowObservation } from '../../host-db-snapshot-log.ts'
 import { holds, norm } from '../../kernel/causal/db-row-diff-parties.ts'
-import { rowKey } from '../../kernel/causal/db-row-ownership.ts'
+import { rowKey, type IndexedSnapshot } from '../../kernel/causal/db-row-ownership.ts'
 import { bracketMutationsOf } from '../../runtime/lab/lab-db-mutation-delta.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { comparableBracketOf, unmovedBetween, type BracketReads } from './frontier-drift.ts'
@@ -44,24 +44,50 @@ function rowOwnershipOf(
   if (s0.rows.get(key)?.row.presence !== 'present' || s2.rows.get(key)?.row.presence !== 'absent')
     return 'owner_unknown'
 
-  const { capture, linkCatalog } = s1.fact
-  const fks = linkCatalog?.tables.find(t => t.table === table)?.foreignKeys
-  if (capture.kind !== 'complete' || !fks?.length) return 'owner_unknown'
-  // Signed FK declarations and witnessed principal rows identify an owner column. A blank unrelated cell proves nothing.
-  const principalTables = new Set(
-    [...capture.rows, ...(capture.links ?? [])]
-      .filter(r => r.presence === 'present' && r.owner.kind === 'owned')
-      .map(r => r.table),
-  )
-  const cells = new Map(held.cells.map(c => [c.column, c.value]))
-  const empty = (column: string): boolean => {
-    const value = cells.get(column)
-    return value?.kind === 'null' || (value?.kind === 'text' && value.spelling === '')
-  }
-  return fks.every(fk => fk.columns.length > 0 && fk.columns.every(empty)) &&
-    fks.some(fk => principalTables.has(fk.refTable))
+  return s1.fact.capture.kind === 'complete' && namesNoPrincipal(s1, held)
     ? 'attested_unowned_s0'
     : 'owner_unknown'
+}
+
+/**
+ * Whether `held` declares a reference to a principal and every such reference is explicitly empty. Signed FK declarations
+ * and witnessed principal rows identify those references: a blank unrelated cell proves nothing, and a set reference to a
+ * row that is no principal (a storage bucket) names no owner. A set reference is followed to its row and that row's own
+ * references, since a record in someone's folder is theirs through it; one whose row was not read proves nothing.
+ */
+function namesNoPrincipal(s1: IndexedSnapshot, held: DbRowObservation): boolean {
+  const read = [...s1.rows.values(), ...s1.links.values()]
+    .map(r => r.row)
+    .filter(r => r.presence === 'present')
+  const principalTables = new Set(read.filter(r => r.owner.kind === 'owned').map(r => r.table))
+  const fksOf = ({ table }: DbRowObservation) =>
+    s1.fact.linkCatalog?.tables.find(t => t.table === table)?.foreignKeys
+  if (!fksOf(held)?.some(fk => principalTables.has(fk.refTable))) return false
+
+  const valueOf = (row: DbRowObservation, column: string | undefined) =>
+    row.cells.find(c => c.column === column)?.value
+  const reached = new Set([held])
+  for (const row of reached) {
+    const fks = fksOf(row)
+    if (fks === undefined) return false
+    for (const { columns, refTable, refColumns } of fks) {
+      const values = columns.map(c => valueOf(row, c))
+      const empty = values.every(v => v?.kind === 'null' || (v?.kind === 'text' && v.spelling === ''))
+      if (values.length > 0 && empty) continue
+      if (values.length === 0 || principalTables.has(refTable)) return false
+      const parent = read.find(
+        r =>
+          r.table === refTable &&
+          values.every((v, i) => {
+            const key = valueOf(r, refColumns[i])
+            return v?.kind === 'text' && key?.kind === 'text' && key.spelling === v.spelling
+          }),
+      )
+      if (parent === undefined) return false
+      reached.add(parent)
+    }
+  }
+  return true
 }
 
 /** The counterparty row the probe changed or deleted (module doc). */
