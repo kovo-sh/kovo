@@ -38,8 +38,14 @@ const FORM = `<!doctype html><title>Sign in</title><form method="post" action="/
 <input name="email" type="email" autocomplete="username"><input name="password" type="password">
 <button type="submit">Sign in</button></form>`
 
-/** An app that answers a write only when told to: the writes it has read, and how many there were. */
-async function patientApp(t: TestContext) {
+/** A sign-in page that tells the app of each visit, before anybody typed. */
+const COUNTS_VISITS = `${FORM}<script>fetch('/api/visit', { method: 'POST' }).catch(() => {})</script>`
+
+/**
+ * An app that answers a write only when told to: the writes it has read, and how many there were. `visits`: its sign-in page
+ * reports a visit, which the app answers at once, or reads and never answers.
+ */
+async function patientApp(t: TestContext, visits: 'answered' | 'lost' | null = null) {
   const waiting: (() => void)[] = []
   const writes: string[] = []
   const sessions = new Set<string>()
@@ -53,6 +59,8 @@ async function patientApp(t: TestContext) {
   const { origin } = await listenDisposable(t, (req, res) => {
     req.resume()
     req.on('end', () => {
+      if (req.url === '/api/visit')
+        return void (visits === 'lost' ? req.socket.destroy() : res.writeHead(204).end())
       if (req.method === 'POST') {
         writes.push(req.url ?? '')
         waiting.push(() => {
@@ -65,7 +73,7 @@ async function patientApp(t: TestContext) {
       }
       const html = (page: string): void =>
         void res.writeHead(200, { 'content-type': 'text/html' }).end(page)
-      if (req.url === '/login') return html(FORM)
+      if (req.url === '/login') return html(visits === null ? FORM : COUNTS_VISITS)
       const sid = /sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
       const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
       if (sessions.has(sid ?? token ?? '')) return html('<h1>Desk</h1>')
@@ -138,6 +146,35 @@ test('a JSON login and the refresh of its token have a mark while the app has th
   assert.deepEqual(app.writes, ['/api/login', '/api/refresh'])
   assert.equal(scan.marks().length, 2, 'one for each request that may write, none for a read')
 })
+
+test('a JSON login that ends without an answer has a mark whose end nobody knows', async t => {
+  const { origin } = await listenDisposable(t, (req, res) => {
+    if (req.method === 'POST') return void req.resume().on('end', () => req.socket.destroy())
+    res.writeHead(200).end()
+  })
+  const { signIn } = accountAt(origin, 'json')
+  const scan = scanOf(t, origin)
+  await assert.rejects(signIn())
+  const [mark, ...others] = scan.marks()
+  assert.ok(mark !== undefined && others.length === 0 && mark.settledAfterSeq !== null)
+  assert.equal(mark.endedAtStep, null)
+})
+
+for (const visits of ['answered', 'lost'] as const)
+  test(`a sign-in in a browser whose page had another write ${visits}`, async t => {
+    if (NO_BROWSER !== null) return t.skip(NO_BROWSER)
+    const app = await patientApp(t, visits)
+    const { signIn } = accountAt(app.origin, 'browser_session')
+    const scan = scanOf(t, app.origin)
+    const signedIn = signIn()
+    const answer = await app.nextWrite()
+    answer()
+    await signedIn
+    const [mark, ...others] = scan.marks()
+    assert.ok(mark !== undefined && others.length === 0 && mark.settledAfterSeq !== null)
+    // The app may still apply a write that it never answered.
+    assert.equal(mark.endedAtStep === null, visits === 'lost')
+  })
 
 test('a scan that starts while a sign-in is under way has its mark; one that ended has none', async t => {
   const app = await patientApp(t)
@@ -217,6 +254,7 @@ test('a page kept open after the sign-in has no mark: it writes nothing any more
   await signedIn
   assert.deepEqual(scan.open(), [])
   assert.equal(scan.marks().length, 1)
+  assert.notEqual(scan.marks()[0]?.endedAtStep, null, 'the app has answered')
 })
 
 test('the operator step on a signed-in page has a mark until the page closes', async t => {

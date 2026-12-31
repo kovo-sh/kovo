@@ -262,6 +262,24 @@ describe('the write that commits a sign-in', () => {
     })
   })
 
+  test('the writes of a sign-in ended without an answer if one to the app did', async () => {
+    const endOf = async (path: string, ends: 'answered' | 'lost', method = 'POST') => {
+      const gate = open()
+      await step(gate, SECRET, async () => {
+        const other = await request(path, { method })
+        assert.equal(await admits(gate, other), true)
+        if (ends === 'lost') gate.onBeforeResponse(other, { kind: 'lost' })
+        else reply(gate, other)
+        await exchange(gate, await login())
+      })
+      gate.markSignedIn()
+      return await gate.writesEnded()
+    }
+    assert.equal(await endOf('/visit', 'answered'), 'answered')
+    assert.equal(await endOf('/visit', 'lost'), 'unknown')
+    assert.equal(await endOf('/logo', 'lost', 'GET'), 'answered', 'a read changes nothing')
+  })
+
   // MF-2
   test('while it is under way every other write is held; a success refuses them, an error lets them go', async () => {
     for (const [status, leaves] of [

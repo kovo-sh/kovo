@@ -167,8 +167,8 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       signal.throwIfAborted()
       if (changes !== 'none') throw new UnansweredChangeError()
       writes.markSignedIn()
-      void writes.appAnswered().then(() => {
-        if (!operated) session.endWrites()
+      void writes.writesEnded().then(end => {
+        if (!operated) session.endWrites(end)
       })
     }
     let operated = false

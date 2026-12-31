@@ -21,10 +21,16 @@ export type SignInAsker =
 
 export const ASKED_BY_HOST: SignInAsker = Object.freeze({ kind: 'host' })
 
-/** What stands on a scan's ordered list for one write (`OriginDispatch`). */
+/** How the writes of a sign-in ended. `answered`: the app has answered each. `unknown`: it may still apply one of them. */
+export type SignInEnd = 'answered' | 'unknown'
+
+/** Ends the time in which a sign-in may write. Idempotent: the first call counts. */
+export type EndSignInWrites = (end: SignInEnd) => void
+
+/** What stands on a scan's ordered list for one write (`OriginDispatchLedger.signIn`). */
 interface ListedWrite {
   admitted(): void
-  settle(): void
+  settle(end: SignInEnd): void
 }
 
 /** One scan, or one repeat of a proof, with an ordered list of its own. */
@@ -56,19 +62,23 @@ export class SignInMarks {
     for (const signIn of this.#writing) mark(signIn, scan)
     return () => {
       if (!this.#scans.delete(scan)) return
-      for (const signIn of this.#writing) unmark(signIn, scan)
+      for (const signIn of this.#writing) unmark(signIn, scan, 'unknown')
     }
   }
 
   /** A sign-in may write to `origins` of `universe` from now until the returned (idempotent) call. */
-  begin(origins: Iterable<string>, universe: EgressUniverse, askedBy: SignInAsker): () => void {
+  begin(
+    origins: Iterable<string>,
+    universe: EgressUniverse,
+    askedBy: SignInAsker,
+  ): EndSignInWrites {
     const once = [...new Set(origins)]
     const signIn: WritingSignIn = { origins: once, universe, askedBy, marks: new Map() }
     this.#writing.add(signIn)
     for (const scan of this.#scans) mark(signIn, scan)
-    return () => {
+    return end => {
       this.#writing.delete(signIn)
-      for (const scan of [...signIn.marks.keys()]) unmark(signIn, scan)
+      for (const scan of [...signIn.marks.keys()]) unmark(signIn, scan, end)
     }
   }
 
@@ -87,8 +97,8 @@ function mark(signIn: WritingSignIn, scan: MarkedScan): void {
   signIn.marks.set(scan, writes)
 }
 
-function unmark(signIn: WritingSignIn, scan: MarkedScan): void {
-  for (const write of signIn.marks.get(scan) ?? []) write.settle()
+function unmark(signIn: WritingSignIn, scan: MarkedScan, end: SignInEnd): void {
+  for (const write of signIn.marks.get(scan) ?? []) write.settle(end)
   signIn.marks.delete(scan)
 }
 

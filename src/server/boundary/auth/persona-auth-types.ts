@@ -13,6 +13,7 @@ import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import type { ChangeTurns } from '../egress/lab-firestore-turns.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { IsolatedPersonaTarget } from './isolated-mint-target.ts'
+import type { EndSignInWrites } from './sign-in-marks.ts'
 import type {
   MintedPersonaSession,
   PersonaCookieRecord,
@@ -357,7 +358,7 @@ export interface PersonaAuthStrategyDeps {
     options?: { requireResolution?: boolean },
   ): Promise<ValidatedCredentialTarget>
   /** `AuthBrowserPorts.beginWrites` where this login's requests go: the live target, or its lab fork. */
-  readonly beginWrites: (origins: Iterable<string>) => () => void
+  readonly beginWrites: (origins: Iterable<string>) => EndSignInWrites
   /** A request that may write has its mark until it is answered (`sign-in-marks.ts`). */
   credentialFetch(
     url: string,

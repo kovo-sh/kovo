@@ -45,6 +45,7 @@ import {
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
+import type { SignInEnd } from '../../boundary/auth/sign-in-marks.ts'
 import type { RoundDbUniverse } from './prove-fork-round-ledger.ts'
 
 type RecordedStamp = Pick<HostExchangeFact, 'exchangeId' | 'seq'>
@@ -144,6 +145,17 @@ export interface UnrecordedDispatch {
   readonly sentBy: DispatchSender
   readonly dispatchedAfterSeq: number
   readonly settledAfterSeq: number | null
+  /**
+   * The ledger step since which it certainly writes nothing ({@link OriginDispatchLedger.placeOf}). `null` while still in
+   * flight, and for good once it ended without an answer: the app may apply it at any time after.
+   */
+  readonly endedAtStep: number | null
+}
+
+/** The two recorded reads that bracket a proof's state: open from the send of `first` until `last` has landed. */
+export interface ReadWindow {
+  readonly first: RecordedStamp
+  readonly last: RecordedStamp
 }
 
 /** A proof window on the fact-log axis: the anchor's fact `seq` through the readback's fact `seq`. */
@@ -178,6 +190,8 @@ interface OpenEntry {
   readonly sentAfterSeq: number
   /** High-water at barrier admission; `null` while `queued` (parked before the barrier, nothing on the wire). */
   admittedAfterSeq: number | null
+  /** The ledger step of the admission; of the send while `queued`. */
+  sentAtStep: number
 }
 
 /** The abandoned spans of one {@link DispatchSender} kind, up to the ceiling. */
@@ -212,15 +226,17 @@ class AbandonedSpans {
 
 export class OriginDispatchLedger {
   private highWater = 0
+  /** Counts sends, admissions and ends in the order they happen. Marks on the seq axis tie while no answer lands. */
+  private step = 0
   private readonly open = new Set<OpenEntry>()
   private readonly abandoned: Readonly<Record<DispatchSender['kind'], AbandonedSpans>> = {
     request: new AbandonedSpans(),
     sign_in: new AbandonedSpans(),
   }
-  /** Each covered fact's send mark and the universe its dispatch reached. */
+  /** Each covered fact's send mark, on both axes, and the universe its dispatch reached. */
   private readonly dispatched = new Map<
     string,
-    { readonly afterSeq: number; readonly universe: string }
+    { readonly afterSeq: number; readonly atStep: number; readonly universe: string }
   >()
   private observedMode: OriginDispatchMode = 'serial_retest'
 
@@ -231,7 +247,8 @@ export class OriginDispatchLedger {
 
   /** A request is leaving the egress now, `queued` until its barrier admission (call immediately before the send). */
   dispatch(origin: string, method: string, universe: EgressUniverse): OriginDispatch {
-    return this.openDispatch(origin, method, universe, A_REQUEST)
+    const { admitted, recorded, close } = this.openDispatch(origin, method, universe, A_REQUEST)
+    return { admitted, recorded, settle: () => close('unknown') }
   }
 
   /** A sign-in of the host may write to `origin` from its admission until it settles; no fact ever records it. */
@@ -239,8 +256,12 @@ export class OriginDispatchLedger {
     origin: string,
     universe: EgressUniverse,
     owner: SignInOwner,
-  ): Omit<OriginDispatch, 'recorded'> {
-    return this.openDispatch(origin, SIGN_IN_METHOD, universe, { kind: 'sign_in', owner })
+  ): { admitted(): void; settle(end: SignInEnd): void } {
+    const { admitted, close } = this.openDispatch(origin, SIGN_IN_METHOD, universe, {
+      kind: 'sign_in',
+      owner,
+    })
+    return { admitted, settle: close }
   }
 
   private openDispatch(
@@ -248,7 +269,7 @@ export class OriginDispatchLedger {
     method: string,
     universe: EgressUniverse,
     sentBy: DispatchSender,
-  ): OriginDispatch {
+  ): Omit<OriginDispatch, 'settle'> & { close(end: SignInEnd): void } {
     const entry: OpenEntry = {
       universe: exchangeUniverseIdOf(universe),
       origin,
@@ -256,23 +277,26 @@ export class OriginDispatchLedger {
       sentBy,
       sentAfterSeq: this.highWater,
       admittedAfterSeq: null,
+      sentAtStep: ++this.step,
     }
     this.open.add(entry)
     // Every admission happens on an open entry, so an overlap at any admit was first observed at a dispatch open.
     if (this.open.size > 1) this.observedMode = 'concurrent_live'
     return {
       admitted: () => {
-        if (this.open.has(entry) && entry.admittedAfterSeq === null)
-          entry.admittedAfterSeq = this.highWater
+        if (!this.open.has(entry) || entry.admittedAfterSeq !== null) return
+        entry.admittedAfterSeq = this.highWater
+        entry.sentAtStep = ++this.step
       },
       recorded: fact => {
         if (!this.open.delete(entry)) return 'not_open'
         const afterSeq = entry.admittedAfterSeq ?? entry.sentAfterSeq
-        this.dispatched.set(fact.exchangeId, { afterSeq, universe: entry.universe })
+        const { universe: reached, sentAtStep: atStep } = entry
+        this.dispatched.set(fact.exchangeId, { afterSeq, atStep, universe: reached })
         this.observe(fact)
         return entry.admittedAfterSeq === null ? 'recorded_unadmitted' : 'recorded'
       },
-      settle: () => {
+      close: end => {
         // A `queued` dispatch refused / timed out / aborted at the barrier never reached the target: no trace.
         if (!this.open.delete(entry) || entry.admittedAfterSeq === null) return
         const { origin: o, method: m, admittedAfterSeq } = entry
@@ -283,6 +307,7 @@ export class OriginDispatchLedger {
           sentBy,
           dispatchedAfterSeq: admittedAfterSeq,
           settledAfterSeq: this.highWater,
+          endedAtStep: end === 'answered' ? ++this.step : null,
         })
       },
     }
@@ -342,6 +367,7 @@ export class OriginDispatchLedger {
         sentBy: e.sentBy,
         dispatchedAfterSeq: e.admittedAfterSeq,
         settledAfterSeq: null,
+        endedAtStep: null,
       })
     }
     return [...this.abandoned.request.kept, ...this.abandoned.sign_in.kept, ...inFlight]
@@ -369,6 +395,17 @@ export class OriginDispatchLedger {
       spans: this.spansInWindow('request', window, universes),
       abandonedOverflowed: this.abandoned.request.overflowedInto(window, universes),
     }
+  }
+
+  /**
+   * Where `d` wrote, seen from the two reads of `window`: `before` the first was sent, `after` the last landed, or perhaps
+   * `during`. A first read that no dispatch covered has no known send, so nothing is known to have ended before it.
+   */
+  placeOf(d: UnrecordedDispatch, { first, last }: ReadWindow): 'before' | 'during' | 'after' {
+    if (d.dispatchedAfterSeq >= last.seq) return 'after'
+    const sent = this.dispatched.get(first.exchangeId)
+    const endedBefore = sent !== undefined && d.endedAtStep !== null && d.endedAtStep < sent.atStep
+    return endedBefore ? 'before' : 'during'
   }
 
   private spansInWindow(

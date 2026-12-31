@@ -324,9 +324,11 @@ export class PersonaAuthManager {
         const mayWrite = !isReplaySafeReadMethod(init.method ?? 'GET')
         const endWrites = beginWrites(mayWrite ? [target.url.origin] : [])
         try {
-          return await this.transport.credentialFetch(url, init, target, ...rest)
+          const response = await this.transport.credentialFetch(url, init, target, ...rest)
+          endWrites('answered')
+          return response
         } finally {
-          endWrites()
+          endWrites('unknown')
         }
       },
     })

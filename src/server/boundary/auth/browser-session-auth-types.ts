@@ -5,6 +5,7 @@
 import type { AuthBrowserDriver } from './auth-browser-driver.ts'
 import type { AuthContainment } from './auth-loopback-proxy.ts'
 import type { AdmittedRefreshTarget } from './browser-session-auth-refresh.ts'
+import type { EndSignInWrites } from './sign-in-marks.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
@@ -96,7 +97,7 @@ export interface RefreshBrowserSessionOptions {
   /** Timer source of the settle's quiet window. */
   timers: SignInTimers
   /** The mark of this sign-in on the scans it may disturb, naming who asked for it (`sign-in-marks.ts`). */
-  beginWrites: (origins: Iterable<string>) => () => void
+  beginWrites: (origins: Iterable<string>) => EndSignInWrites
   storageState: PlaywrightStorageState
   /** Allowlisted origins for scoping extracted cookies/headers/storage (defaults to [targetOrigin]). */
   originAllowlist?: readonly string[]
