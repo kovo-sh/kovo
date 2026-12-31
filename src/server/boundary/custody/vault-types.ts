@@ -96,6 +96,8 @@ export interface ObservedCustodyManifest {
   loginEntryRoutes: CustodyTuple[]
   /** Routes the capture's wire attested to end a session (`core/http/session-end-wire.ts`); never login routes. */
   sessionEndRoutes: CustodyTuple[]
+  /** Where the capture's `3xx` answers sent the client on their own origin; absent: none, or captured before the field. */
+  redirectTargets?: CustodyTuple[] | undefined
   /** Where the signed-in page sent its bearer token and where it did not (`pageCredentialUses`); absent: it sent none. */
   credentialUses?: CredentialUse[] | undefined
   /** Capture dropped exchanges/bodies over `CREDENTIAL_PROVENANCE_BUDGET` (unrecorded minters are never admitted). */

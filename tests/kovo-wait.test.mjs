@@ -25,6 +25,7 @@ import { recordScan } from '../packages/cli/src/scan-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
 import { personText } from '../packages/cli/src/setup-person.mjs'
+import { CHAT_MARKS } from '../packages/cli/src/terminal-progress.mjs'
 import { forgetTold, keepTold, nameEnd, toldMark } from '../packages/cli/src/told.mjs'
 import { askVendorKey, vendorKeyCame } from '../packages/cli/src/user-steps.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -307,6 +308,73 @@ test('the user has the line for a typed key, and the key step does not say so: t
   assert.equal((await wait(later, skip, { env: SSH })).data.modelKey.kind, 'skipped')
 })
 
+/** The key step is skipped, and the user has the line for a typed key. */
+async function lineAfterSkip(t, ...provider) {
+  const h = harness(t)
+  h.setup.browserSignIn = browserSignIn
+  h.setup.listSavedModels = async () => []
+  await h.cli([...SETUP.split(' ').slice(1), '--skip-model-key', '--app-current'])
+  await h.cli([...REDO.split(' ').slice(1), ...provider], { env: SSH })
+  return h
+}
+
+test('a typed key that is refused after a skipped step, or beside another setup, ends the wait and is told once', async t => {
+  const beforeKey = harness(t)
+  beforeKey.setup.browserSignIn = browserSignIn
+  await beforeKey.cli(['setup', '--json'], { env: SSH })
+  for (const [h, isBeside] of [
+    [await lineAfterSkip(t), false],
+    [await lineAfterSkip(t), true],
+    [beforeKey, true],
+  ]) {
+    const lock = isBeside ? acquireSetupLock(h.home, Date.now(), process.ppid) : null
+    const refuse = () => type(h, { prepareOpenRouter: async () => REFUSED }, SSH)
+    const out = await wait(h, look => look === 2 && refuse(), { env: SSH })
+    assert.equal(out.looks, 2)
+    assert.equal(out.data.message.split(REFUSED.reason).length, 2, out.data.message)
+    lock?.release()
+    const again = await wait(h, undefined, { env: SSH })
+    assert.ok(!again.data.message.includes(REFUSED.reason), again.data.message)
+    // The next one is another end.
+    await refuse()
+    assert.ok((await wait(h, undefined, { env: SSH })).data.message.includes(REFUSED.reason))
+    // Setup gives the line again, and the user a good key.
+    await h.cli(['setup', '--json', '--model-key'], { env: SSH })
+    const good = await wait(h, look => look === 2 && type(h, {}, SSH), { env: SSH })
+    assert.match(good.data.message, /^Your OpenRouter key is saved\. /)
+  }
+})
+
+test('a refused key of another provider ends the wait, also when only the Kovo server refuses it', async t => {
+  const reason = 'This key may not run models.'
+  const refused = { kind: 'blocked', reason, remediation: [] }
+  for (const more of [
+    { prepareOpenRouter: async () => ({ ...refused, stage: 'key_check' }) },
+    { saveOpenRouter: async () => ({ ...refused, stage: 'key_save', answered: true }) },
+  ]) {
+    const h = await lineAfterSkip(t, '--model-provider', 'deepinfra')
+    const out = await wait(h, () => type(h, more, SSH), { env: SSH })
+    assert.equal(out.looks, 1)
+    assert.ok(out.data.message.startsWith(`The DeepInfra key is not in Kovo: ${reason}`))
+    assert.equal(out.data.next.command, REDO)
+    assert.ok(!(await wait(h, undefined, { env: SSH })).data.message.includes(reason))
+  }
+})
+
+test('after a refused key the wait goes on for a sign-in link that is still open', async t => {
+  const h = harness(t)
+  signIn(t, h)
+  await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+  await h.cli(['setup', '--json', '--full', '--model-key'])
+  const refuse = () => type(h, { prepareOpenRouter: async () => REFUSED })
+  assert.ok((await wait(h, refuse)).data.message.includes(REFUSED.reason))
+  const { kind: _, ...profile } = h.model
+  const saved = JSON.stringify({ kind: 'saved', pid: process.pid, sink: 'save', profile })
+  const out = await wait(h, look => look === 3 && writeFileSync(signInFile(h.home), saved))
+  assert.equal(out.looks, 3)
+  assert.match(out.data.message, /^Your OpenRouter key is saved\. /)
+})
+
 test('before Kovo runs: the wait for a front-loaded key ends once no other setup is at work', async t => {
   const h = parkedWindows(t)
   signIn(t, h)
@@ -567,6 +635,73 @@ for (const { step, platform, nameOf, task, ends } of ENDS)
         assert.notEqual(readJob(h.home, name), null)
         if (!('pid' in end)) await sameAsStatus(h, out)
       }
+  })
+
+/** What a boot that ended ready stores. */
+const LAB_READY = {
+  ...{ kind: 'ready', origin: 'http://web:3000', projectId: 'project-1', vendors: [] },
+  ...{ services: [{ name: 'web', healthy: true }], blockedHosts: [], baseImageRegistries: [] },
+  ...{ buildHosts: { kind: 'not_built' }, hostPorts: { kind: 'ports', ports: [] } },
+}
+
+for (const isTold of [true, false])
+  test(`a boot that worked after one that failed: every command tells the one that worked (the failure was ${isTold ? '' : 'never '}told)`, async t => {
+    const h = harness(t)
+    const name = labJobName(h.repo)
+    const task = { kind: 'lab_boot', repo: h.repo, source: { kind: 'not_copied' } }
+    if (isTold) {
+      stateAt(h, 'lab_boot')
+      job(h, name, task, { result: BLOCKED })
+      assert.match((await wait(h)).data.message, /^Starting the app in the lab failed: /)
+      const failed = await h.cli(['lab', 'boot', '--json'])
+      assert.equal(failed.envelope.status, 'lab_boot_failed')
+      assert.match((await h.cli(['status', '--json'])).data.overview, /✗ Starting the app/)
+    } else {
+      const at = new Date().toISOString()
+      stateAt(h, 'lab_boot', { status: 'failed', at, reason: BLOCKED.hint, remediation: [] })
+    }
+    const startedAt = Date.now() + 1
+    job(h, name, task, { startedAt })
+    const during = await h.cli(['status', '--json', '--full'])
+    assert.doesNotMatch(during.stdout, /build of web failed/, 'a new boot is at work')
+
+    const out = await wait(h, () => job(h, name, task, { startedAt, result: LAB_READY }))
+    const status = await h.cli(['status', '--json', '--full'])
+    for (const { data, stdout } of [out, status]) {
+      assert.match(data.message, /^Starting the app in the lab is done\. Next setup step: ready\.$/)
+      assert.match(data.overview, /✓ Starting the app in the lab/)
+      assert.doesNotMatch(stdout, /✗|build of web failed/)
+      assert.equal(data.next.command, 'kovo lab boot --json')
+    }
+    const watchScreen = { kind: 'console', columns: () => 80, rows: () => 30, marks: CHAT_MARKS }
+    const oneLook = async () => assert.fail('enough')
+    const watch = await h.cli(['status', '--watch'], { setup: { watchScreen }, sleep: oneLook })
+    assert.match(watch.stdout, /✓ Starting the app in the lab/)
+    assert.doesNotMatch(watch.stdout, /✗/)
+    const boot = await h.cli(['lab', 'boot', '--json'])
+    assert.match(
+      boot.data.message,
+      /^The lab is healthy and Kovo reaches it at http:\/\/web:3000\./,
+    )
+    assert.deepEqual(h.calls, [], 'nothing was started again')
+    assert.equal((await h.cli(['status', '--json'])).data.next.command, SETUP)
+
+    // After a restore setup goes on itself, and the failure before it is just as old.
+    stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
+    job(h, name, { kind: 'lab_restore', repo: h.repo }, { startedAt, result: LAB_READY })
+    const restored = await h.cli(['status', '--json', '--full'])
+    assert.doesNotMatch(restored.stdout, /✗|Old\./)
+    assert.equal(restored.data.next.step, 'lab_boot')
+
+    // The other way round: a failure is the last one's, not the one before it.
+    stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
+    job(h, name, task, { startedAt: startedAt + 1, result: BLOCKED })
+    const again = await wait(h)
+    assert.match(
+      again.data.message,
+      /Starting the app in the lab failed: The build of web failed\. /,
+    )
+    assert.doesNotMatch(again.data.message, /Old\./)
   })
 
 test('a question of a job is asked by the wait as status asks it', async t => {

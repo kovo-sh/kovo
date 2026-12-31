@@ -1,9 +1,11 @@
 /**
  * Bounded child runner of the host repro gate (kernel-review-repro-gate-cli.mts). It never waits for a grandchild: a
  * direct-child `exit` settles after PIPE_DRAIN_GRACE_MS even while an orphan still holds stdout / stderr.
+ * Every run is memory-capped (child-mem-cap.mts); a run the cap killed says so in its output.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { basename } from 'node:path'
+import { capInvocation } from './child-mem-cap.mts'
 import { closeExit, exitStatus } from './merge-infra-verdict.mts'
 import { signalGroupOrThrow } from './process-group-reaper.mts'
 
@@ -48,15 +50,20 @@ export function runProcess(
     const keep = (chunk: unknown): void => {
       tail = (tail + String(chunk)).slice(-OUTPUT_TAIL_BYTES)
     }
+    const cap = capInvocation(
+      { command, args, env },
+      { role: 'repro', cwd: cwd ?? process.cwd(), hostEnv: process.env },
+    )
     let child: ChildProcess
     try {
-      child = spawn(command, args, {
+      child = spawn(cap.command, cap.args, {
         cwd,
-        env,
+        env: cap.env,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: processGroup,
       })
     } catch (err) {
+      cap.finish({ exitCode: null, signal: null })
       resolvePromise({
         code: 127,
         output: `spawn failed: ${errText(err)}`,
@@ -65,6 +72,7 @@ export function runProcess(
       })
       return
     }
+    cap.track()
     let timedOut = false
     let settled = false
     const timers = new Set<NodeJS.Timeout>()
@@ -104,7 +112,10 @@ export function runProcess(
       child.stderr?.destroy()
       // Final sweep: any group member still alive is an orphan of a run that is over.
       if (processGroup) signal('SIGKILL')
-      resolvePromise({ ...res, ended })
+      const memKill = cap.finish({ exitCode: child.exitCode, signal: child.signalCode })
+      const output =
+        memKill && res.code !== 0 ? `${res.output}\n[kernel-review] ${memKill}` : res.output
+      resolvePromise({ ...res, output, ended })
     }
     const stop = (): void => {
       if (timedOut || settled) return

@@ -1,14 +1,23 @@
 /**
  * What an actor's own safe read handed the probe it ran beside (rung 1, `<5s`, `$0`, SYNTHETIC app).
  *   TP     a form page whose own form the probe submits is shown to the reviewer, never a hard pollution;
+ *          so is a listing that handed the probe nothing but the id of the record it addresses;
  *   CLEAN  a minted or redeemed token, a cookie, a redirect, a credential header, an earlier refusal, and a value the page
  *          showed anywhere but in that form all keep the lead out of review.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
-import type { StateUniverse } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
+import { NO_DECLARED_ROUTES } from '../src/server/verify/policy-corroboration/declared-route-words.ts'
+import {
+  NO_OWN_STATE,
+  type StateUniverse,
+} from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import {
+  handsOverCapability,
+  safeReadHandoverOf,
+} from '../src/server/verify/policy-corroboration/safe-read-handover.ts'
 import {
   NO_RUN_AUTHORITY,
   SEALED_GRANT_BEFORE_PROBE,
@@ -179,6 +188,39 @@ describe('TP: the form page the probe submits is weighed by the reviewer', () =>
     const s = roundOf([page], { path })
     assert.deepEqual(scanOf(s), { hard: null, shown: ['g'] })
     assert.equal(decide(s).kind, 'review')
+  })
+})
+
+describe('the arm of a listing', () => {
+  const JSON_TYPE = { 'content-type': 'application/json' }
+  const listing = (body: unknown): KisFact =>
+    opened({
+      ...{ path: '/api/shares/items', responseHeaders: JSON_TYPE },
+      responseBody: JSON.stringify(body),
+    })
+  // `role_uuid` would be a grant name: the probe names its record by a plain id.
+  const PROBED = { path: `${FORM}?item_id=${ROLE}` }
+  const kindOf = (read: KisFact, probed = PROBED): string => {
+    const [g, p] = ['g', 'p'].map(id =>
+      roundOf([read], probed).facts.find(f => f.exchangeId === id)!,
+    )
+    return safeReadHandoverOf(g!, p!, NO_DECLARED_ROUTES, NO_OWN_STATE).kind
+  }
+
+  test('TP: only ids of records, shown as ids', () => {
+    assert.equal(kindOf(listing({ items: [{ id: ROLE }] })), 'inert_listing_record_ids')
+    assert.equal(kindOf(listing({ items: [] })), 'none')
+    assert.equal(kindOf(opened(), { path: `${FORM}?role_uuid=${ROLE}` }), 'form_or_non_capability')
+    assert.equal(handsOverCapability({ kind: 'inert_listing_record_ids' }), false)
+    isShown('listing', roundOf([listing({ items: [{ id: ROLE }] })], PROBED))
+  })
+
+  test('CLEAN: the same value under any other name', () => {
+    for (const body of [{ code: ROLE }, { inviteId: ROLE }, { id: ROLE, code: ROLE }]) {
+      assert.equal(kindOf(listing(body)), 'issued_capability_handover', JSON.stringify(body))
+      isTied(JSON.stringify(body), roundOf([listing(body)], PROBED))
+    }
+    isTied('sent under a grant name', roundOf([listing({ id: ROLE })]))
   })
 })
 

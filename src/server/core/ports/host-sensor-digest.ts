@@ -33,6 +33,14 @@ export interface HostSensorDigest {
     | { readonly kind: 'mutated_unattributed' }
 }
 
+/** Whether the host could credit the callbacks of the universe a round dialed: without credit, their silence says nothing. */
+export type ExploreOobCredit =
+  | { readonly kind: 'credited' }
+  | {
+      readonly kind: 'uncredited'
+      readonly reason: 'fork_no_egress_sink' | 'lab_relay_absent'
+    }
+
 /** The sensors of one explore round, read once when its script phase ended and before any `afterEach` cleanup ran. */
 export interface ExploreSensorFacts {
   readonly digest: HostSensorDigest

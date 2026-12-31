@@ -248,6 +248,18 @@ export function bindDiffPageResponse(response: object, roundExchangeId: string |
   DIFF_RETURNED_RESPONSES.set(response, roundExchangeId)
 }
 
+/**
+ * The round exchange id of the response object `value` the host handed the script (`null`: it has no ledger row;
+ * `undefined`: no such object: a copy, a clone or a hand-built one never resolves).
+ */
+export function roundExchangeIdOfResponse(value: unknown): string | null | undefined {
+  // The script holds the realm copy of the host response record; its host source is the registered key.
+  const source = hostRecordOfRealmCopy(value) ?? value
+  return typeof source === 'object' && source !== null
+    ? DIFF_RETURNED_RESPONSES.get(source)
+    : undefined
+}
+
 export interface CrossSiteDiffInput {
   readonly twinBefore: RecordedProveExchange | null
   readonly twinPages: readonly CrossSitePageRecord[]
@@ -398,10 +410,8 @@ function attributedExchange(
   const units = run.recorded.filter(e => headOf(e) === e)
   const resolved = resolveCausalSlot(units)
   const readBackWrite = writeBeforeReadbacks(kind, units, resolved)
-  // The script returns the realm copy of the host response record; its host source is the registered key.
-  const value = hostRecordOfRealmCopy(run.value) ?? run.value
-  if (typeof value === 'object' && value !== null && DIFF_RETURNED_RESPONSES.has(value)) {
-    const id = DIFF_RETURNED_RESPONSES.get(value) ?? null
+  const id = roundExchangeIdOfResponse(run.value)
+  if (id !== undefined) {
     const hit = id === null ? undefined : byId.get(id)
     if (hit === undefined)
       throw misuse(

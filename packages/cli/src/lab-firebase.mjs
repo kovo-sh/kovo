@@ -40,7 +40,7 @@ const HOME = '/home/node'
 /** The folder of the volume that the app's services get, and nothing else of it. */
 const APP_FOLDER = 'app'
 /** The program and what it imports, from the CLI's `assets/`, at the same places from each other. */
-const PROGRAM = ['lab-firebase', 'emulate-compat/resend/smtp.mjs']
+const PROGRAM = ['lab-firebase', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs']
 const PROGRAM_DIR = `${TRUST_DIR}/firebase`
 const SETTINGS_FILE = 'firebase/settings.json'
 /** The check of the running service, as its container starts it (`lab-firebase-checks.mjs`). */

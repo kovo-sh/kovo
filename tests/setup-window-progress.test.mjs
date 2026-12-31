@@ -4,6 +4,7 @@
  * the program that is fed a file is a real one, and Ctrl+C goes to a real process.
  */
 import assert from 'node:assert/strict'
+import { createHook } from 'node:async_hooks'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -592,6 +593,24 @@ test("installing Docker in the sandbox follows apk's own count", async t => {
 
 // ---- The whole window
 
+/** The file work of this process that is under way. `process.getActiveResourcesInfo()` does not list all of it. */
+const filesAtWork = new Set()
+createHook({
+  init: (id, type) => void (/^(FSREQ|FILEHANDLECLOSEREQ)/.test(type) && filesAtWork.add(id)),
+  before: id => void filesAtWork.delete(id),
+  destroy: id => void filesAtWork.delete(id),
+  trackPromises: false,
+}).enable()
+
+/**
+ * For a clock that a sleep moves: a turn of the event loop, and more until the jobs beside that sleep wait for no file. Their files take
+ * real time, on a busy computer a lot of it, and the clock must not run on meanwhile, or a job misses what it has minutes for.
+ */
+async function filesDone() {
+  do await new Promise(resolve => setImmediate(resolve))
+  while (filesAtWork.size > 0)
+}
+
 /** The "Kovo setup" window over a clock that runs only while setup waits. Its jobs run beside it, as real ones do. */
 function setupWindow(t, { columns = 100 } = {}) {
   const h = harness(t, 'win32')
@@ -603,7 +622,7 @@ function setupWindow(t, { columns = 100 } = {}) {
     now += ms
     tick()
     frames.push(screen.shown())
-    await new Promise(resolve => setImmediate(resolve))
+    await filesDone()
   }
   Object.assign(h.setup, {
     screen: { kind: 'console', columns: () => columns, rows: () => 40, marks: ASCII },
@@ -782,7 +801,7 @@ function labTerminal(t, boot) {
   })
   const sleep = async ms => {
     now += ms
-    await new Promise(resolve => setImmediate(resolve))
+    await filesDone()
   }
   const run = (...args) => h.cli(['lab', 'boot', ...args], { now: () => now, sleep })
   return { h, run, until, sleep, now: () => now, starts, asked: () => asked }

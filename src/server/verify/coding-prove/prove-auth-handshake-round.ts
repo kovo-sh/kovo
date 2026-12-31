@@ -60,6 +60,7 @@ import {
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { NO_MINTED_BEARER } from './prove-auth-jar-bearer.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -422,6 +423,7 @@ export function openRoundAuthHandshake(
       fingerprint: info.credentialFingerprint ?? null,
       creationSeq: evidenceFactLog(core.evidence)?.orderedExchanges().at(-1)?.seq ?? 0,
       previous: reoccupiedIncarnationOf(core.hostPersonaSessions, info.id),
+      mintedBearer: NO_MINTED_BEARER,
     })
     registry.set(info.id, info)
     core.hostPersonaSessions.set(info.id, {

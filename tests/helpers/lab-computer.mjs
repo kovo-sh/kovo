@@ -42,6 +42,8 @@ export async function labComputer(t, make) {
   }
   const { runner } = world
   world.runner = async (cmd, args, options) => {
+    // Or the end of a machine and its next start are one step here, and no lab stops or starts.
+    await world.settled?.()
     follow()
     const at = [cmd, ...args].findIndex(word => /^([^=]*[\\/])?docker(\.exe)?$/.test(word))
     const words = at < 0 ? [] : args.slice(at)

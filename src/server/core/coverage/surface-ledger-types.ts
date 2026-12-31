@@ -13,7 +13,7 @@ import type {
 
 /**
  * How the run learned of an operation: the repo's spec, a spec served live, a browser frame, a source reading, or the sign-in
- * and token refresh requests the host itself made before the run (`auth_custody`).
+ * and token refresh requests the host itself made before the run, with where they were redirected (`auth_custody`).
  */
 export type SurfaceDiscoverySource =
   | 'declared_spec'

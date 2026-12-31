@@ -207,7 +207,7 @@ describe('2. the sealed plane', () => {
 
   test('a value the sanitizer rewrites withholds that persona alone, reason kept', () => {
     const str = (v: string): string => (v === OWNER_MAIL ? '[redacted]' : v)
-    const clean = sanitizeCustodyPlane(PLANE, str)
+    const clean = sanitizeCustodyPlane(PLANE, str, v => v)
     assert.deepEqual(clean.personaIdentities, [
       { kind: 'unattested', persona: OWNER, reason: 'identity_redacted' },
       PLANE.personaIdentities![1],

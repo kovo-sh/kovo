@@ -144,10 +144,10 @@ describe('one run of proofs over a shared history', () => {
 describe('a growing history of every recorded body shape', () => {
   /** The SHA-256 of what each save hands the store, as sealed before any reading was reused between proofs. */
   const SAVED: readonly string[] = [
-    '495b4e5bf820f4e8dff6209bfe4f5f1c572614633cc3acf7318dd73e76c7a134',
-    'ab812622e12c59a6a1a46e363781e761fb6de8b72161eaca880083767c65ada7',
-    '66a337ee0d85d47b3b4cf7ba648410efab63c3f2592115ce5643851024332ea5',
-    '46ad7346c67be13e6530beef46f5ef3440b69d28a1588a9411d12f966fd8c35d',
+    '37f5525236cac81a6bae7cd3922a9c3f936cc0d43d29de33a59d6330cb05d689',
+    '31b234c854d4d6c5db64a5fe2e976385a897ba96c0d8e566f28b841732e3bc10',
+    '3f497db5f1377da8b03090cb156fbd44f2cec6b166bbf7614c76c37d852fd5c6',
+    '6337ada9b1e8c49137458a11351c9d57ab03144da2bd904ce1913550850dffd4',
   ]
 
   test('every save is byte-identical to the one sealed from scratch, before and after reuse', () => {

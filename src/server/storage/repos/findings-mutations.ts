@@ -5,10 +5,15 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { and, desc, eq, sql } from 'drizzle-orm'
-import type { Finding, InlineVerifyFeedback, VerificationTier } from '../../../domain.ts'
+import type {
+  Finding,
+  InlineVerifyFeedback,
+  SecurityPolicyDisclaimer,
+  VerificationTier,
+} from '../../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../../replay-spec.ts'
 import { type FindingProvenance } from '../../../report-summary.ts'
-import { FindingCodec } from '../../core/dedup/finding-codec.ts'
+import { FindingCodec, type TriagedFinding } from '../../core/dedup/finding-codec.ts'
 import { replaySpecOobSubscriptionIds } from '../../core/ports/store-primitives.ts'
 import { redactJsonValue, redactProofReceiptDisplayText } from '../../redact.ts'
 import * as tables from '../schema.ts'
@@ -414,6 +419,29 @@ export abstract class FindingsMutationsRepository extends FindingsRetentionRepos
       },
       { behavior: 'immediate' },
     )
+  }
+
+  /**
+   * Attach a verified repository-policy disclaimer to a finding, as metadata only: the write sets that one key inside the
+   * stored body, so no verdict, severity or triage value is ever derived again.
+   */
+  attachFindingSecurityPolicyDisclaimer(
+    runId: string,
+    findingId: string,
+    disclaimer: SecurityPolicyDisclaimer,
+  ): TriagedFinding {
+    this.assertTenantRun(runId)
+    const { finding } = tables.findings
+    const row = this.session.db
+      .update(tables.findings)
+      .set({
+        finding: sql`json_set(${finding}, '$.securityPolicyDisclaimer', json(${JSON.stringify(disclaimer)}))`,
+      })
+      .where(and(eq(tables.findings.runId, runId), eq(tables.findings.id, findingId)))
+      .returning()
+      .get()
+    if (!row) throw new Error(`Finding ${findingId} not found in run ${runId}.`)
+    return FindingCodec.fromRow(row)
   }
 
   /**

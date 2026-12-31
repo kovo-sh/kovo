@@ -246,7 +246,7 @@ describe('(f) the sign-in routes the host used before the run', () => {
 
   it("open on the run's own origins, method and path alone, and survive a checkpoint", () => {
     const ledger = new RunSurfaceLedger()
-    assert.equal(seedAuthCustodyRoutes(ledger, factLog().authCustody(), [APP]), 2)
+    assert.equal(seedAuthCustodyRoutes(ledger, factLog().authCustody(), [], [APP]), 2)
     const { operations, mounts } = ledger.snapshot()
     assert.deepEqual(
       operations.map(o => [o.identity.operation.key, o.sources, o.answers]),
@@ -268,7 +268,7 @@ describe('(f) the sign-in routes the host used before the run', () => {
 
   it('open nothing when the run observed no sign-in', () => {
     const ledger = new RunSurfaceLedger()
-    assert.equal(seedAuthCustodyRoutes(ledger, new HostFactLog({}).authCustody(), [APP]), 0)
+    assert.equal(seedAuthCustodyRoutes(ledger, new HostFactLog({}).authCustody(), [], [APP]), 0)
     assert.deepEqual(ledger.snapshot().operations, [])
   })
 

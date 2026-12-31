@@ -3,7 +3,7 @@
 // emulator itself, so nothing goes on as it came, in either direction. What is said in a channel: `streams.mjs`.
 import { hasToken, json } from './calls.mjs'
 import { createPageChannel } from './page-channel.mjs'
-import { readMessageBody } from '../lab-firebase/read-message.mjs'
+import { readMessageBody } from '../lab-sign-in/read-message.mjs'
 import { checkDatabase, LOOK_MS } from './streams.mjs'
 import { authorizationsOf } from './who.mjs'
 

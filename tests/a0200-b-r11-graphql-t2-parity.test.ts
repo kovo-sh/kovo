@@ -20,6 +20,8 @@ import { protocolCallOf } from '../src/server/verify/policy-corroboration/protoc
 import {
   probeObjectSiblingDenied,
   shownSiblingsOf,
+  type ObservedDenialFact,
+  type ObservedExchangeFact,
 } from '../src/server/verify/policy-corroboration/sibling-facts.ts'
 import type {
   KernelInputSnapshotV1,
@@ -265,6 +267,81 @@ describe('whose record a mutation changed', () => {
       })
     assert.equal(statedBy(owned('5'), between(5)), null)
     assert.deepEqual(statedBy(owned('5'), between(6)), STATED)
+  })
+})
+
+describe('a Server Action posted to the page of the record it changes', () => {
+  const PAGE = '/records/{id}/edit'
+  const rest = (seq: number, who: string, path: string, status: number, body: object): KisFact => ({
+    ...factOf({ who, query: '', body, status }, `r${seq}`, seq),
+    ...{ method: 'GET', path, requestHeaders: {}, requestBody: undefined },
+  })
+  const actionOn = (path: string, args: readonly unknown[]): KisFact => ({
+    ...{ ...factOf({ who: ACTOR!, query: '', body: { ok: true } }, 'r2', 2), path },
+    requestHeaders: { 'next-action': 'a'.repeat(40), 'content-type': 'text/plain;charset=UTF-8' },
+    requestBody: JSON.stringify(args),
+  })
+  const objectOf = (template: string, probe: KisFact) =>
+    requestObjectOf(template, probe.path, undefined, protocolCallOf(probe))
+
+  /** The probe changes record 5; beside it, `read` answers a REST read of `/records/<read>`. */
+  function shownBeside(args: readonly unknown[], read: number) {
+    const probe = actionOn('/records/5/edit', args)
+    assert.ok(protocolCallOf(probe)?.args, 'the action and its arguments are decoded')
+    const path = `/records/${read}`
+    const stated = rest(1, OWNER!, path, 200, { id: read, ownerId: 'u-1' })
+    const me = (seq: number, who: string, id: string) =>
+      rest(seq, who, '/me', 200, { id, login: who })
+    const base = snapshotOf([WRITE, WRITE])
+    const claims = { ...base.claims, probe: 'r2', controls: ['r1'] }
+    const snapshot = { ...base, claims, facts: [stated, probe] }
+    const lead = { method: 'POST', pathTemplate: PAGE }
+    const at = (who: string, status: number): ObservedExchangeFact => ({
+      ...{ persona: { handle: who, tenantRef: 'tenant-a' }, path, status },
+      universe: { kind: 'canonical' },
+    })
+    const observedDenials: ObservedDenialFact[] = [
+      {
+        ...{ kind: 'object_denial', method: 'GET', routeTemplate: '/records/{id}' },
+        ...{ refused: at(ACTOR!, 403), served: at(OWNER!, 200) },
+      },
+      { kind: 'identity_read', read: me(3, OWNER!, 'u-1') },
+      { kind: 'identity_read', read: me(4, ACTOR!, 'u-2') },
+    ]
+    const shown = shownSiblingsOf({ lead, snapshot, observedDenials })
+    return {
+      denied: probeObjectSiblingDenied(observedDenials, snapshot, lead),
+      scopes: shown.denials.map(d => d.scope),
+      references: shown.preWrite?.references ?? null,
+      actor: shown.preWrite?.actor ?? null,
+    }
+  }
+
+  for (const [sent, args] of [
+    ['the same record', [{ recordId: '5', title: 'x' }]],
+    ['another object', [{ assigneeId: '9' }]],
+    ['no object', [{ title: 'x' }]],
+  ] as const) {
+    test(`TP: its REST owner and refusal still count when it sends the id of ${sent}`, () => {
+      assert.deepEqual(shownBeside(args, 5), {
+        ...{ denied: true, scopes: ['same_object'] },
+        ...{ references: [{ name: 'owner', value: 'u-1' }], actor: 'is_not_owner' },
+      })
+    })
+    test(`CLEAN: those of another record do not when it sends the id of ${sent}`, () => {
+      assert.deepEqual(shownBeside(args, 6), {
+        ...{ denied: false, scopes: [], references: null, actor: null },
+      })
+    })
+  }
+
+  test('an argument still names the object where the path names none, or only the container of an endpoint', () => {
+    const action = actionOn('/records', [{ recordId: '5' }])
+    assert.equal(targetObjectOf(objectOf('/records', action))?.kind, 'protocol_arg')
+    const nested = { ...factOf(WRITE, 'x', 1), path: '/orgs/1/graphql' }
+    assert.deepEqual(targetObjectOf(objectOf('/orgs/{id}/graphql', nested)), {
+      ...{ kind: 'protocol_arg', opId: 'gql:mutation:updateRecord', key: 'recordId', id: '5' },
+    })
   })
 })
 

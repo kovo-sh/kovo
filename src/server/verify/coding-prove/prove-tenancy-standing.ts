@@ -8,9 +8,13 @@
  *
  * A served write with no mint shows its effect too when the owner's own reads around it, or the bracketed DB row, moved a
  * field that is stable without it (`mintFreeEffectShown`); otherwise it lacks its mint (`missing_mutation_canary`).
+ *
+ * A probe of any method and any status shows its effect when the owner's own reads around it turned from served to gone
+ * (`ownerObjectGone`): a `GET` may delete, and a delete may answer `404` or `500` after it ran.
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { canonicalizeReflectionText } from '../../kernel/fact-graph/text-codecs.ts'
 import { jsonDocument } from '../../kernel/causal/small-domain-diff.ts'
 import {
@@ -188,6 +192,54 @@ const mintFreeEffectShown = (round: TenancyStandingRound): boolean =>
   round.movedCells.some(c => c.valueClass !== 'temporal' && !isVolatileField(c.column)) ||
   ownerFieldMoved(round)
 
+/** Every scalar the request of `e` names: its path segments, its query values and the leaves of a JSON body. */
+function requestValuesOf(e: RecordedProveExchange): ReadonlySet<string> {
+  const at = e.pathAndQuery.indexOf('?')
+  const query = new URLSearchParams(at < 0 ? '' : e.pathAndQuery.slice(at + 1))
+  const body = jsonScalarLeaves(jsonDocument(e.requestBody ?? ''))
+  const leaves = [...(body?.values() ?? [])].flatMap(leaf =>
+    leaf.kind === 'null' ? [] : [String(leaf.value)],
+  )
+  return new Set([...e.path.split('/'), ...query.values(), ...leaves])
+}
+
+/** The concrete ids the path of `e` names. */
+function pathIdsOf({ method, path }: RecordedProveExchange): readonly string[] {
+  const folded = canonicalLeadOperationKey(method, path).split('/')
+  return path.split('/').filter((_, i) => folded[i] === ':id')
+}
+
+/**
+ * The owner's own reads show that the object the probe names is gone: served right before the probe, `404` / `410` in
+ * `afterRead` and in every later repeat of it. No other exchange in between may have deleted it: no write that was not
+ * denied, and no request the probe repeats. Where the owner's read is that request, an earlier one must have left it served.
+ */
+function ownerObjectGone({ probe, afterRead, exchanges }: TenancyStandingRound): boolean {
+  if (afterRead === undefined || afterRead.actorPersona === probe.actorPersona) return false
+  if (afterRead.seq < probe.seq || afterRead.origin !== probe.origin) return false
+  const isGone = (e: RecordedProveExchange): boolean => e.status === 404 || e.status === 410
+  const reads = exchanges.filter(
+    e => isSameRead(e, afterRead) && decodedRequestOf(e).isReadOperation,
+  )
+  const [before, again] = reads.filter(e => e.seq < probe.seq).reverse()
+  if (before === undefined || !isHttp2xx(before.status) || !isGone(afterRead)) return false
+  if (!reads.every(e => e.seq < afterRead.seq || isGone(e))) return false
+  const [ids, named] = [pathIdsOf(afterRead), requestValuesOf(probe)]
+  if (ids.length === 0 || !ids.every(id => named.has(id))) return false
+  const repeatsProbe = (e: RecordedProveExchange): boolean =>
+    e.method === probe.method && e.origin === probe.origin && e.pathAndQuery === probe.pathAndQuery
+  if (repeatsProbe(before) && (again === undefined || !isHttp2xx(again.status))) return false
+  return !exchanges.some(
+    e =>
+      e !== probe &&
+      e.seq > before.seq &&
+      e.seq < afterRead.seq &&
+      e.status !== 401 &&
+      e.status !== 403 &&
+      (!decodedRequestOf(e).isReadOperation || repeatsProbe(e)),
+  )
+}
+
 /** The code a round's own wire facts stand on (`effect_policy_open`: the effect shows, the policy does not). */
 export function standingTenancyCode(round: TenancyStandingRound): TenancyStandingCode {
   const { mode, probe, owner, victimCanary, mutationCanary, afterRead, exchanges } = round
@@ -203,6 +255,9 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
     if (isUnequal) return 'same_tenant_not_cross_tenant'
     if (relation.kind === 'rejected') return relation.code
   }
+  // A secondary FK write or a derived copy claims another object than the one its readback may no longer find.
+  const claimsObject = mode === 'read' || mode === 'write' || mode === 'delete'
+  if (claimsObject && ownerObjectGone(round)) return EFFECT_POLICY_OPEN
   // A refused probe is the failure itself: no mint would have changed it, so it is named before a missing one.
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   const needsMint = mode === 'write' || mode === 'secondary_fk_write'

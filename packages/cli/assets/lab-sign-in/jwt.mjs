@@ -1,12 +1,14 @@
 // Signed tokens (JWT, RS256 only). Reading is strict: exactly three parts, each in its one canonical base64url form, so a
 // token with a changed last character is refused even where that character carries unused bits.
 import { sign, verify } from 'node:crypto'
-import { isObject } from './answers.mjs'
 
 /**
  * @typedef {import('node:crypto').KeyObject} KeyObject
  * @typedef {{ header: Record<string, unknown>, claims: Record<string, any>, signedPart: string, signature: Buffer }} Jwt
  */
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+export const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** @param {string} text @returns {Buffer | null} the bytes, or null when `text` is not their canonical form */
 export function fromBase64Url(text) {
