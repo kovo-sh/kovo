@@ -4,7 +4,7 @@
  * browser of a scan (launch.ts), whose job keeps the bus.
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +19,7 @@ import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../../src/server/boundary/browser/launch.ts'
+import { spawnDisposable } from '../helpers/disposable.ts'
 
 const real = withSessionBus(process.env)
 
@@ -53,13 +54,9 @@ async function untilOneWithBusLeft(t: TestContext, shell: string): Promise<void>
     '--remote-debugging-port=0',
     `--user-data-dir=${dir}`,
   ]
-  const child = spawn(shell, [...flags, 'about:blank'], { env: real, stdio: 'ignore' })
-  const closed = new Promise(done => child.on('close', done))
-  t.after(async () => {
-    child.kill('SIGKILL')
-    await closed
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
-  })
+  const opts = { env: real, stdio: 'ignore' } as const
+  const { child } = spawnDisposable(t, shell, [...flags, 'about:blank'], opts)
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
   assert.ok(child.pid)
   const home = cgroup('self')
   for (let i = 0; i < 100; i++) {
@@ -69,7 +66,7 @@ async function untilOneWithBusLeft(t: TestContext, shell: string): Promise<void>
   t.diagnostic('this Chromium stays in its cgroup even with the bus')
 }
 
-/** A process that starts the browser, prints its pid and waits for the end of its stdin. */
+/** A process that starts the browser and prints its pid. */
 const JOB = `
   const { spawn } = require('node:child_process')
   const [shell, dir] = process.argv.slice(1)
@@ -80,15 +77,12 @@ const JOB = `
     if (said || !String(d).includes('DevTools listening')) return
     said = true
     console.log(b.pid)
-  })
-  b.on('close', () => process.exit())
-  process.stdin.on('end', () => b.kill('SIGKILL')).resume()`
+  })`
 
 test('a browser started by a job stays in the real scope of the job', async t => {
   const host = headlessShell()
   if ('lack' in host) return t.skip(host.lack)
   const dir = mkdtempSync(join(tmpdir(), 'browser-in-job-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
   const unit = `kovo-browser-in-job-${process.pid}`
   const { command, args, env } = wrapInvocation(
     {
@@ -98,15 +92,17 @@ test('a browser started by a job stays in the real scope of the job', async t =>
     },
     { unit, config: { slice: 'kovo-workers.slice', memMaxBytes: 2 * 1024 ** 3 } },
   )
-  const job = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'inherit'] })
+  const { child: job } = spawnDisposable(t, command, args, {
+    env,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
   const closed = new Promise(done => job.on('close', done))
-  const said = new Promise(up => job.stdout.once('data', d => up(String(d))))
+  const said = new Promise(up => job.stdout?.once('data', d => up(String(d))))
   const pid = Number(await Promise.race([said, closed]))
   assert.ok(pid, 'the browser of the job came up')
   await untilOneWithBusLeft(t, host.shell)
   const at = cgroup(pid)
-  job.stdin.end()
-  await closed
   assert.ok(at.endsWith(`/${unit}.scope`), at)
 })
 
