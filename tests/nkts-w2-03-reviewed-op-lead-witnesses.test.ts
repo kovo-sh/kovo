@@ -31,6 +31,7 @@ import {
   DEFENSE_ATTORNEY_LABELS,
   type LabelPermutation,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
+import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { reviewedOperationOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -88,6 +89,9 @@ const LEAD = storedLeadOf(
   selectWireLeads({ rows: [{ id: ITEM.id, snapshot: LIVE }], confirmed: [] }).leads[0]!,
 )
 
+const operationOf = (snapshot: KernelInputSnapshotV1) =>
+  reviewedOperationOf(snapshot, thinWireEffectOf(snapshot, WIRE_ONLY))
+
 describe('ReviewedOperation', () => {
   test('TP: a request no exchange states may rest on a write restriction, with nothing sticky', () => {
     const decoded = decodeOn(UNSTATED)
@@ -104,7 +108,7 @@ describe('ReviewedOperation', () => {
   })
 
   test('clean twin: a read the host decoded from the wire still vetoes a write restriction, which admits nothing', () => {
-    const operation = reviewedOperationOf(LIVE)
+    const operation = operationOf(LIVE)
     assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
     const decoded = decodeOn({ operation, effectPlane: 'state', conflictingDenials: [] })
     assert.ok(decoded.kind === 'fact_rejected')
@@ -115,8 +119,8 @@ describe('ReviewedOperation', () => {
 
   test('a decoded write and a capsule with no probe both leave a write restriction open', () => {
     const missing = { ...LIVE, claims: { ...LIVE.claims, probe: 'absent' } }
-    assert.deepEqual(reviewedOperationOf(missing), { kind: 'unstated' })
-    const operations = [reviewedOperationOf(missing), { kind: 'decoded', effect: 'write' }] as const
+    assert.deepEqual(operationOf(missing), { kind: 'unstated' })
+    const operations = [operationOf(missing), { kind: 'decoded', effect: 'write' }] as const
     for (const operation of operations)
       assert.equal(
         decodeOn({ operation, effectPlane: 'state', conflictingDenials: [] }).kind,

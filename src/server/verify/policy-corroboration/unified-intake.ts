@@ -687,7 +687,7 @@ function decideLead(
       effect: settled.effect,
       bearing: settled.bearing,
       premise: {
-        operation: reviewedOperationOf(snapshot),
+        operation: reviewedOperationOf(snapshot, settled),
         effectPlane: sealedEffectAxisOf(settled.effect),
         conflictingDenials: conflictingDenialsOf(
           factScopeOf(kisOracleIdentityOf(snapshot)),
