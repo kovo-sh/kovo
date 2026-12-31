@@ -118,6 +118,11 @@ export interface CdpWitnessBus {
   attachesSettled(signal: AbortSignal): Promise<WitnessDrain>
   /** Every started load and issued request settled in every frame, and `socketsSettled()` holds; `signal` bounds it. */
   drain(signal: AbortSignal, socketsSettled: () => boolean): Promise<WitnessDrain>
+  /**
+   * Every body whose load has already ended in a renderer is read, or known to be unreadable: call it around a script's
+   * navigation, which discards them. A load still open (a stream) is never waited for; only `signal` bounds the wait.
+   */
+  settleBodies(signal: AbortSignal): Promise<void>
 }
 
 /** The host-held CDP session of a page; page scripts (any world) can never reach or answer it. */
@@ -381,6 +386,22 @@ export async function attachCdpWitnessBus(
     },
     omitted: () => ledger.omitted(),
     attachesSettled: signal => waitUntil(signal, attaching),
+    settleBodies: async signal => {
+      const open = ledger.hasOpenChains()
+      if (signal.aborted || (!open && !ledger.readingBodies())) return
+      // One round trip through each renderer: an end it already reported arrives, and starts its read, before the answer.
+      let answered = !open
+      if (open) {
+        const sessions = [root, ...[...children.values()].map(c => c.session)]
+        void Promise.allSettled(
+          sessions.map(s => s.send('Runtime.evaluate', { expression: '0' })),
+        ).then(() => {
+          answered = true
+          wake()
+        })
+      }
+      await waitUntil(signal, () => (answered && !ledger.readingBodies() ? [] : ['body']))
+    },
     drain: async (signal, socketsSettled) => {
       const pending = (): readonly WitnessDrainPending[] => [
         ...attaching(),
