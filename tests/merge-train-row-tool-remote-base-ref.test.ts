@@ -5,7 +5,7 @@
  * snapshot the remote job script pins: a raised shrink-only baseline returns the check's real verdict (exit 1), a
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
  * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason. A Docker suite that
- * failed or ran out of time on its node (merge-docker-suite.mts) runs again on another one over the same route, which decides
+ * failed, ran out of time or was lost on its node (merge-docker-suite.mts) runs again on another one over the same route, which decides
  * for the check before queueing and the landing alike, and one whose landing
  * check is stopped, or fails on another suite, ends on its node. All that such a suite printed is kept (`thenDockerSuites`). So does the merge gate of a candidate the train dropped (merge-batch-default-gate.mts
  * over the real `remote-gate`), with its lease and without a strike against the node.
@@ -542,6 +542,42 @@ for (const [name, end] of [
       assert.match(retries[0]![3]!, / decides=first_failure$/)
     }
   })
+
+for (const [name, cmd, down] of [
+  ['becomes unreachable', () => 'exit 0', true],
+  ['gives exit 75', inTurn(`exit ${INFRA_FAULT_EXIT}`, 'exit 0'), false],
+] as const)
+  test(`a suite whose worker ${name} runs on another one, whose pass is the verdict of both callers`, t => {
+    const l = lane(t, BOTH, 1, cmd)
+    const bin = mkdtempSync(join(dirname(l.board), 'ssh-'))
+    const ssh = join(bin, 'ssh')
+    // The first node it is asked for never answers.
+    const dead = `[ -e ${bin}/down ] || echo "$2" >${bin}/down\n[ "$(cat ${bin}/down)" != "$2" ] || exit 255\n`
+    fakeTool(ssh, `while [ "$1" != -- ]; do shift; done\n${dead}shift 2\nexec sh -c "$*"\n`)
+    const over = down ? { KOVO_SSH_BIN: ssh } : {}
+    for (const { got, retries, stderr } of [l.beforeQueueing(over), l.landing(over)]) {
+      assert.ok(got.ok && !('skipped' in got && got.skipped), `${JSON.stringify(got)}\n${stderr}`)
+      assert.equal(retries.length, 1, stderr)
+      const [suite, from, to, what] = retries[0]!
+      assert.deepEqual([suite, what], [l.files[0], 'no_verdict outcome=passed decides=host_cleared'])
+      assert.deepEqual([from, to].toSorted(), BOTH)
+      assert.match(stderr, down ? / first_reason=".*ssh_unreachable/ : / first_reason=".*exit 75/)
+    }
+  })
+
+test('a suite whose pool run ends here without an exit is not run again', t => {
+  const { suite } = sandbox(t, 1)
+  // As the end of the wait does, it ends the transport: the pool run this suite's shell descends from.
+  const cmd = `p=$$
+until tr '\\0' ' ' </proc/$p/cmdline | grep -q 'pool-scheduler[.]mjs remote-exec'; do
+  p=$(sed -n 's/^PPid:[^0-9]*//p' /proc/$p/status); [ "$p" -gt 1 ] || exit 1
+done
+kill -s KILL "$p"`
+  const got = suite([NODE, OTHER_NODE], cmd)
+  assert.equal(got.status, INFRA_FAULT_EXIT, got.stderr)
+  assert.equal(got.ranOn.length, 1, got.stderr)
+  assert.doesNotMatch(got.stderr, /CROSS_HOST_RETRY/)
+})
 
 test('a cleared failure lets the suite beside it run to its end', t => {
   // The first to start fails once the other runs; the other ends only after the second run has passed.
