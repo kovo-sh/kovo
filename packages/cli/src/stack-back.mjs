@@ -17,6 +17,7 @@ import { checkHealth, resolveHome } from './rpc.mjs'
 import { olderNeedsFolders, usersFilesInMachine } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
 import { labsInTheWay, leaveSandbox, whyNotNow } from './sandbox-folders.mjs'
+import { refusalBefore } from './server-refusal.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { withJsonFlag } from './setup-state.mjs'
 import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
@@ -83,6 +84,19 @@ export async function beforeNewServer(ctx, config, say) {
   writeState(home, { formerServers: { from: from ?? look.form, byForm: known } })
 }
 
+/**
+ * That the last start of the server failed for a reason that it named, for `kovo status`; null when it did not.
+ * @param {string} home @param {string} command what goes on with it @returns {string | null}
+ */
+export function refusedStart(home, command) {
+  const refusal = refusalBefore(home)
+  if (refusal === null) return null
+  const what = formerServers(home).from === null
+    ? 'Kovo is not running: its server did not start.'
+    : 'An update of Kovo is not finished: its new server did not start.'
+  return `${what} ${refusal} Once this is solved, \`${command}\` goes on.`
+}
+
 /** The new server is healthy: a start that fails later is no failed update. @param {string} home */
 export function newServerWorks(home) {
   const former = formerServers(home)
@@ -141,7 +155,10 @@ export async function unhealthyError(ctx, config, flags, failure, hint) {
     const text = `To go back, install the version you had before; if that one cannot open the database, run \`${back}\` first.`
     return new CliError(`${failure}. ${text}`, { hint })
   }
-  if (look.refusal !== null) return new CliError(`${failure}. ${look.refusal}`, { hint })
+  if (look.refusal !== null) {
+    writeState(config.home, { refusal: look.refusal })
+    return new CliError(`${failure}. ${look.refusal}`, { hint })
+  }
   if (look.form > from) {
     const text = `The update changed Kovo's database, so the version before cannot open it as it is. To go back, run \`${back}\`.`
     return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
@@ -252,7 +269,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
 }
 
 /** The next start is a new server's for this database, whichever it is. @param {string} home */
-const noServerNow = home => writeState(home, { server: null, formerServers: { ...formerServers(home), from: null } })
+const noServerNow = home => writeState(home, { server: null, refusal: null, formerServers: { ...formerServers(home), from: null } })
 
 /**
  * What the user's own containers wrote into Kovo's sandbox where the older Kovo sees this computer's folders; '' when there is nothing.
