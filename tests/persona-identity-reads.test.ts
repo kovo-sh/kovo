@@ -195,6 +195,64 @@ describe('a page that does not tell callers apart names nobody', () => {
   })
 })
 
+describe('an answer in which a value of the persona changed', () => {
+  const bob = { userId: 'bob', credits: 100, locale: 'en-GB', active: true }
+  const alice = { userId: 'alice', credits: 250, locale: 'en-US', active: true }
+  const steps = baseline(steady(bob, alice))
+  const readOf = (handle: string) => record(steps).readOf(RUN, ORIGIN, handle)
+  const rows: readonly (readonly [string, string, unknown, number?])[] = [
+    ['exact', 'nothing changed', bob],
+    ['anchored', 'a credit was spent', { ...bob, credits: 99 }],
+    ['anchored', 'two values changed', { ...bob, credits: 99, locale: 'fr-FR' }],
+    ['mismatch', 'refused', { ...bob, credits: 99 }, 401],
+    ['mismatch', 'an empty object', {}],
+    ['mismatch', 'a null user beside the old balance', { ...bob, userId: null }],
+    ['mismatch', 'no user beside the old balance', { credits: 100, active: true }],
+    ['mismatch', 'a zero user beside the locale', { ...bob, userId: 0 }],
+    ['mismatch', 'an empty user beside the locale', { ...bob, userId: '' }],
+    ['mismatch', 'a user of another JSON type', { ...bob, userId: 7 }],
+    ['mismatch', 'the peer beside the old balance', { ...alice, credits: 100 }],
+    ['mismatch', 'the balance of the peer', { ...bob, credits: 250 }],
+    ['mismatch', 'the signed-in flag flipped', { ...bob, active: false }],
+    ['mismatch', 'every value changed', { ...bob, userId: 'x', credits: 1, locale: 'fr-FR' }],
+    ['mismatch', 'no JSON object', '[]'],
+    ['unreadable', 'cut off', JSON.stringify(bob).slice(0, -4)],
+    ['unreadable', 'not kept whole', null],
+    ['unreadable', 'a repeated key', '{"userId":"bob","userId":"bob","credits":100}'],
+  ]
+  for (const [expected, name, body, status] of rows)
+    it(`${expected}: ${name}`, () => {
+      const read = readOf('bob')
+      assert.equal(read?.match(answer(body, status)), expected)
+      assert.equal(read?.names(answer(body, status)), expected === 'exact', 'names is exact only')
+    })
+  it('mismatch for both: Alice spent down to the balance of Bob', () => {
+    for (const handle of ['alice', 'bob'])
+      assert.equal(readOf(handle)?.match(answer({ ...alice, credits: 100 })), 'mismatch', handle)
+  })
+  it('mismatch: a new guest id beside the locale, on a page that gives every visitor one', () => {
+    const guests = baseline(steady(bob, alice), n => [{ userId: `guest-${n}`, credits: 0 }])
+    const read = bobReads(guests)
+    assert.equal(read?.match(answer({ ...bob, credits: 99 })), 'anchored')
+    assert.equal(read?.match(answer({ ...bob, userId: 'guest-9' })), 'mismatch')
+  })
+  it('a cookie that must sign nobody in is still refuted by any one value of a persona', () => {
+    const reads = record(steps)
+    const names = (body: unknown, status?: number) =>
+      reads.namesAnyPersona(RUN, ORIGIN, answer(body, status))
+    for (const [body, status] of [
+      [bob, 200],
+      [{ ...bob, credits: 99 }, 200],
+      [{ userId: 'bob' }, 200],
+      [{ userId: null, locale: 'en-GB' }, 200],
+      [{ userId: 'bob', error: 'sign in again' }, 401],
+      [null, 200],
+    ] as const)
+      assert.equal(names(body, status), true, JSON.stringify(body))
+    assert.equal(names({ error: 'unauthorized' }, 401), false)
+  })
+})
+
 describe('asking the app whose cookie it is', () => {
   const v = 'hm-p1' as WireBindingHmac
   const unproven: UnprovenRenewal = {

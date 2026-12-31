@@ -18,6 +18,7 @@ import {
   parseWireJsonText,
   readSpelledLeaf,
   spelledJsonReading,
+  type SpelledJsonLeaf,
 } from '../../core/json/wire-json.ts'
 import type { CustodyHost } from './persona-custody-host.ts'
 import { namedValues } from './persona-self-principal.ts'
@@ -35,6 +36,7 @@ export type IdentityReader =
 
 /** A string or number leaf: its text with its JSON type (`"7"` is not `7`), and the bare text. */
 interface Identifier {
+  readonly valueType: SpelledJsonLeaf['valueType']
   readonly wire: string
   readonly raw: string
 }
@@ -73,12 +75,24 @@ interface QualifiedReads {
   readonly booleans: ReadonlyMap<string, boolean>
 }
 
+/**
+ * Whose an answer is. `exact`: it holds every value that identifies the persona. `anchored`: it holds at least one, and
+ * every other one only changed (a balance): still filled in, of the same JSON type, in a slot no visitor was ever given,
+ * and not the value of a peer. `unreadable`: a `2xx` the host cannot read whole and unambiguously. `mismatch`: any other
+ * answer. The first two also hold all that only signed-in callers see.
+ */
+export type IdentityMatch = 'exact' | 'anchored' | 'unreadable' | 'mismatch'
+
 /** An identity read of one persona. */
 export interface IdentityRead {
   readonly pathAndQuery: string
-  /** Whether `answer` is the persona's own: every value that identifies it, and all that only signed-in callers see. */
+  readonly match: (answer: IdentityAnswer) => IdentityMatch
+  /** Whether `answer` is an `exact` match: a cookie nobody has proved gets no allowance for a value that changed. */
   readonly names: (answer: IdentityAnswer) => boolean
-  /** Whether `answer` may be the persona's: it holds one value that identifies it, or the host cannot read it whole. */
+  /**
+   * Whether `answer` holds one value that identifies the persona, whatever its status and its other values, or cannot be
+   * read whole. Wider than any `match` but `mismatch`: only for credentials that must not sign anybody in.
+   */
   readonly mayName: (answer: IdentityAnswer) => boolean
 }
 
@@ -101,9 +115,9 @@ function identifierOf(tagged: string): Identifier | null {
   if (leaf === null) return null
   const { valueType, spelling } = leaf
   if (valueType === 'json_number')
-    return Number(spelling) === 0 ? null : { wire: `n${spelling}`, raw: spelling }
+    return Number(spelling) === 0 ? null : { valueType, wire: `n${spelling}`, raw: spelling }
   const isDefault = spelling.trim() === '' || INSTANT.test(spelling.trim())
-  return isDefault ? null : { wire: `s${spelling}`, raw: spelling }
+  return isDefault ? null : { valueType, wire: `s${spelling}`, raw: spelling }
 }
 
 /** Every leaf of `root` outside arrays: a list holds what the caller sees, not who the caller is. */
@@ -202,17 +216,30 @@ function identityOn(path: IdentityPath, handle: string): IdentityRead | null {
       qualified.every(q => q.booleans.get(at) === value) &&
       visitorFields.every(f => f.booleans.get(at) !== value),
   )
+  /** The slot still holds a value like the persona's own that was never seen to be anybody else's. */
+  const onlyChanged = (at: string, own: Identifier, now: Identifier | undefined): boolean =>
+    now?.valueType === own.valueType &&
+    // Where a visitor is given a value too, a new one may be the next visitor's (a guest id).
+    !visitorFields.some(f => f.identifiers.has(at)) &&
+    !otherFields.some(f => f.identifiers.get(at)?.wire === now.wire)
+  const match = ({ status, body }: IdentityAnswer): IdentityMatch => {
+    if (!isHttp2xxStatus(status)) return 'mismatch'
+    const seen = observe(body)
+    if (seen.kind === 'unreadable') return 'unreadable'
+    if (seen.kind === 'nothing') return 'mismatch'
+    const { identifiers, booleans } = seen.fields
+    if (!signedInOnly.every(([at, value]) => booleans.get(at) === value)) return 'mismatch'
+    const changed = ownIds.filter(([at, { wire }]) => identifiers.get(at)?.wire !== wire)
+    if (changed.length === 0) return 'exact'
+    if (changed.length === ownIds.length) return 'mismatch'
+    return changed.every(([at, id]) => onlyChanged(at, id, identifiers.get(at)))
+      ? 'anchored'
+      : 'mismatch'
+  }
   return {
     pathAndQuery,
-    names: ({ status, body }) => {
-      const seen = isHttp2xxStatus(status) ? observe(body) : null
-      if (seen?.kind !== 'object') return false
-      const { identifiers, booleans } = seen.fields
-      return (
-        ownIds.every(([at, { wire }]) => identifiers.get(at)?.wire === wire) &&
-        signedInOnly.every(([at, value]) => booleans.get(at) === value)
-      )
-    },
+    match,
+    names: answer => match(answer) === 'exact',
     mayName: ({ body }) => {
       const seen = observe(body)
       if (seen.kind !== 'object') return seen.kind === 'unreadable'
