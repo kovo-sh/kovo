@@ -208,8 +208,8 @@ account itself stays: fix the cause that `message` names, then run the same comm
 organization Clerk had before. An app that has no use for events about organizations may refuse them, which does no harm. A 2xx only says
 that the app took it: check that the user, and its team, are in the app's data.
 
-When the lab's data was deleted and made anew (`kovo lab down`), the app has forgotten its users, but Kovo and Clerk have not. The ready
-message of the next boot then names the accounts and a command for each (`clerk_users_not_in_app` in `data.warnings`), and later answers
+When the lab's data was deleted and made anew (`kovo lab down`), the app has forgotten its users, but Kovo and Clerk have not. A
+warning of the next boot then names the accounts and a command for each (`clerk_users_not_in_app` in `data.warnings`), and later answers
 of `kovo lab boot` and `kovo setup` repeat it for each account until the app took `user.created` for it. So run the same `kovo persona add
 ... --create-in-clerk` command again for each account, without removing it first: it leaves the account as it is and sends `user.created`
 again, and the organization and the membership too. `--all-lab-accounts` creates no user in Clerk, so it sends nothing.

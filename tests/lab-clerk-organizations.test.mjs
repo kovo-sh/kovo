@@ -18,7 +18,7 @@ import {
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
 import { prepareLabClerk } from '../packages/cli/src/lab-clerk.mjs'
-import { forgottenUsersNote, withoutForgottenUsers } from '../packages/cli/src/lab-clerk-events.mjs'
+import { withoutForgottenUsers } from '../packages/cli/src/lab-clerk-events.mjs'
 import {
   checkVendorFakes,
   chooseVendor,
@@ -869,7 +869,6 @@ test('a boot on new data names the accounts that the app has forgotten and what 
     const { result } = await boot(lab, fakeClerk().fetch, options)
     assert.equal(result.kind, 'ready', JSON.stringify(result))
     const said = result.warnings.filter(w => w.code === 'clerk_users_not_in_app')
-    assert.equal(forgottenUsersNote(result), said.map(w => ` ${w.message}`).join(''))
     assert.deepEqual(
       withoutForgottenUsers(result.warnings),
       result.warnings.filter(w => !said.includes(w)),

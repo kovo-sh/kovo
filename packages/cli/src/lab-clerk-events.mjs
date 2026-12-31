@@ -338,12 +338,6 @@ export function recordToldUser(home, lab, detail, personaId, { webhooks }) {
 const isForgottenUsers = ({ code }) => code === 'clerk_users_not_in_app'
 
 /**
- * What the ready message says of {@link forgottenClerkUsers}, with a space before it.
- * @param {{ warnings?: { code: string, message: string }[] }} result
- */
-export const forgottenUsersNote = ({ warnings }) => (warnings ?? []).filter(isForgottenUsers).map(({ message }) => ` ${message}`).join('')
-
-/**
  * A boot's warnings without that one, for a later answer about the same lab, which asks again ({@link forgottenUsersNow}): the app may
  * know the users by then. A result without any has none.
  * @template {{ code: string }} W @param {W[] | undefined} warnings @returns {W[]}
