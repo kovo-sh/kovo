@@ -1,6 +1,7 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
 import type { EgressUniverse } from '../ids/exchange-universe.ts'
+import type { RecordedCredentialIssuance } from '../http/credential-response-types.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
@@ -62,6 +63,11 @@ export interface SurfaceSighting {
   readonly locationCarriesValue?: true | undefined
   /** Left out: no redirect to a route, no tapped hop shows it, or the row predates the field. */
   readonly redirectTarget?: RedirectReading | undefined
+  /**
+   * How the answers of this row handed over a credential (`responseCredentialIssuance`), never its value. Left out: none
+   * did, no tapped hop shows it, or the row predates the field.
+   */
+  readonly credentialIssued?: RecordedCredentialIssuance | undefined
   /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
   readonly graphqlErrors?: GraphqlErrorReading | undefined
   /**

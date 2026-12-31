@@ -3,27 +3,25 @@
  * tenant. Read by structure and value alone, never by a route or a field name.
  */
 import { REDACTED } from '../../../secret-redaction.ts'
-import { RFC_CREDENTIAL_HEADERS, CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import { headerCI } from '../../core/http/header-read.ts'
+import { responseCredentialIssuance } from '../../core/http/credential-response.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
-import { redact } from '../../redact.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import { namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
 import { sentScalarsOf } from './readback-delta.ts'
 import { decodedRequestOf } from './wire-request.ts'
 
-const showsCredential = (body: string): boolean =>
-  body.includes(REDACTED) || showsSealedCredential(body.toLowerCase()) || redact(body) !== body
-
-/** The answer hands its caller a credential: a credential header, or a body field the store or the seal hides as one. */
+/**
+ * The answer hands its caller a credential (`responseCredentialIssuance`), or shows the seal this snapshot put in place of
+ * one. An undated answer is read as of the epoch, never the clock: a replay reads a cookie as the run did.
+ */
 export function issuesCredential(f: KisFact): boolean {
   if (!outcomeIsOk(foldStatus(f.status))) return false
-  const names = [...CREDENTIAL_HEADERS, ...RFC_CREDENTIAL_HEADERS]
-  if (names.some(name => headerCI(f.responseHeaders, name) !== '')) return true
-  return typeof f.responseBody === 'string' && showsCredential(f.responseBody)
+  const { method, status, responseHeaders: headers, responseBody: body = '' } = f
+  if (showsSealedCredential(body.toLowerCase())) return true
+  return responseCredentialIssuance({ method, status, headers, body, undatedAtMs: 0 }) !== 'none'
 }
 
 /**
