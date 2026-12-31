@@ -216,6 +216,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
   )
   const provenance = personaHopWireProvenance(Boolean(req.persona), res.wireCredentialProvenance)
   const jarLineage = hopJarLineageOf(res)
+  const actor = res.personaHandle ?? req.persona ?? null
   const fact = hop.factLog.recordExchange({
     exchangeId: hop.exchangeId,
     op: 'http',
@@ -228,8 +229,10 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
     responseHeaders: factHeaders,
     rawResponseBody: factBody,
-    actor: res.personaHandle ?? req.persona ?? null,
+    actor,
     actorTenant: hop.actorTenant,
+    // One stamp rule with the live seam: the grant's typed privilege, so a retest settles the writer gates as the scan did.
+    actorPrivilege: actor === null ? null : (hop.grant.personas?.get(actor)?.privilege ?? null),
     durationMs: res.durationMs,
     ...hop.clock,
     timestampMs: hop.clock.startedAt,

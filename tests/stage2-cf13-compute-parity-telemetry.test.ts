@@ -34,7 +34,10 @@ import {
   type BooleanPairRecordView,
 } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import {
+  SPAN_CLAIM_TOOL_NAME,
+  SPAN_CLAIM_TOOLS,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
@@ -230,7 +233,12 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
     }
     const check = liveSpanClaimCheckOf(
       () => llm,
-      (user: string) => ({ system: 's', user, quotable: () => ['line 3 has no guard'] }),
+      (user: string) => ({
+        system: 's',
+        user,
+        tools: SPAN_CLAIM_TOOLS,
+        quotable: () => ['line 3 has no guard'],
+      }),
       NOTHING_READ,
     )
     const verify = (claim: string, on: AbortSignal) => check.verify(claim, on, UNWATCHED_FACT_CHECK)

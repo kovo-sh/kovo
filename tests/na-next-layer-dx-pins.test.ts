@@ -386,7 +386,12 @@ describe('oob_custody: configure, then trigger', () => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, delivered }))
     })
-    const alice = { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'member' }
+    const alice = {
+      headers: { 'x-session': 'tok-a' },
+      tenant: 'tenant-a',
+      role: 'member',
+      privilege: 'member',
+    } as const
     const rt = await createSeamScanRuntime({ target: origin, personas: { alice } })
     t.after(() => rt.dispose())
     const script = `const { owner } = kovo.users\n${snippet}`

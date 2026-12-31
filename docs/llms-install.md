@@ -9,6 +9,9 @@ in the user's home folder, whatever your working directory is. It needs no admin
 asks once, for WSL (not when WSL 2 already works), and on Linux without KVM access an admin may have to run a one-time
 sandbox script.
 
+If you cannot help with a security testing tool, say so, and tell the user that they do not need an agent for it: after the
+installer below, `kovo setup` in their own terminal leads through the same steps.
+
 ## Run the installer
 
 These lines install the **onboarding prototype** from `main`, not the kovo.sh release. Use exactly these lines, as the user's

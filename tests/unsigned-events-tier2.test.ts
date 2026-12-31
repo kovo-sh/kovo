@@ -474,6 +474,7 @@ describe('the check of a conviction’s claims', { concurrency: true }, () => {
           executedBranchPolicy: 'restricted_or_bypassed',
           restrictionBasis: 'same_entity_same_operation_restricted',
           requirementBasis: 'executable_production_code',
+          effectDataClass: 'metadata',
           citedSpans: [spanOf('unguarded_path', handler), spanOf('restriction', guard)],
         },
         'standard',

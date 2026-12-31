@@ -306,7 +306,13 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
     const exchange: CustodyExchange = {
       ...{ runKey, personaKey, handle: 'member', persona: undefined, origin: exchangeOrigin },
       ...{ pathAndQuery: '/api/orders', template: `${exchangeOrigin}/api/orders`, method: 'GET' },
-      ...{ mutating: false, status: 401, startedAt: 40_000, callerAuthHeaders: [] },
+      ...{
+        mutating: false,
+        status: 401,
+        startedAt: 40_000,
+        callerAuthHeaders: [],
+        withheldAuthHeaders: [],
+      },
       wireCookies: { sent: new Map(), jarAdopts: false },
       servedGeneration: UNATTRIBUTED_GENERATION,
     }
@@ -366,7 +372,13 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
   const exchange: CustodyExchange = {
     ...{ runKey, personaKey, handle: 'member', persona: undefined, origin: 'http://app-a.test' },
     ...{ pathAndQuery: '/api/orders', template: 'http://app-a.test/api/orders', method: 'GET' },
-    ...{ mutating: false, status: 401, startedAt: 40_000, callerAuthHeaders: [] },
+    ...{
+      mutating: false,
+      status: 401,
+      startedAt: 40_000,
+      callerAuthHeaders: [],
+      withheldAuthHeaders: [],
+    },
     wireCookies: { sent: new Map(), jarAdopts: false },
     servedGeneration: UNATTRIBUTED_GENERATION,
   }

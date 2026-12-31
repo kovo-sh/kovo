@@ -48,9 +48,16 @@
     }
   ],
   "baselinedExports": [
+    "src/server/app/export/advisory-leak-gate.ts::assertAdvisoryBundleLeakFree",
+    "src/server/app/export/advisory-leak-gate.ts::blindAdvisoryText",
+    "src/server/app/export/advisory-leak-gate.ts::buildRunBlindingMap",
+    "src/server/app/export/advisory-pvr.ts::buildGhsaReport",
+    "src/server/app/export/advisory-pvr.ts::loadPvrTemplate",
+    "src/server/app/export/advisory-pvr.ts::parsePvrTemplate",
+    "src/server/app/export/advisory-pvr.ts::pvrTemplatePromptBlock",
+    "src/server/app/export/advisory-pvr.ts::renderPvrForm",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
     "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",
-    "src/server/core/ports/guest-witness-ports.ts::outOfScopeSqlTableOf",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_NAME",
@@ -78,6 +85,54 @@
   ],
   "ticketedAdditions": [
     {
+      "key": "src/server/app/export/advisory-leak-gate.ts::assertAdvisoryBundleLeakFree",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/app/export/advisory-leak-gate.ts::blindAdvisoryText",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/app/export/advisory-leak-gate.ts::buildRunBlindingMap",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/app/export/advisory-pvr.ts::buildGhsaReport",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/app/export/advisory-pvr.ts::loadPvrTemplate",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/app/export/advisory-pvr.ts::parsePvrTemplate",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/app/export/advisory-pvr.ts::pvrTemplatePromptBlock",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/app/export/advisory-pvr.ts::renderPvrForm",
+      "owner": "adv-p1-w0-advisory-bedrock",
+      "ticket": "adv-p1-w1-root-cause-clustering",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
@@ -87,12 +142,6 @@
       "key": "src/server/core/ports/guest-witness-ports.ts::hostFenceIntervalOf",
       "owner": "kvmw-w0-ports",
       "ticket": "KVMW-W1-GUEST-VM",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/ports/guest-witness-ports.ts::outOfScopeSqlTableOf",
-      "owner": "kvmw-w0-ports",
-      "ticket": "KVMW-W1-SQL-PLANT",
       "expires": "2027-01-31"
     },
     {

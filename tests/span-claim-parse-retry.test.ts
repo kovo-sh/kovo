@@ -12,7 +12,10 @@ import type {
 import type { FactCheckPrompt } from '../src/server/observability/post-loop-verdict-records.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
-import { SPAN_CLAIM_TOOL_NAME } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import {
+  SPAN_CLAIM_TOOL_NAME,
+  SPAN_CLAIM_TOOLS,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
 import { NOTHING_READ } from './helpers/review-offer.ts'
@@ -55,7 +58,12 @@ async function checkOver(
   }
   const finding = await liveSpanClaimCheckOf(
     () => llm,
-    (user: string) => ({ system: 's', user, quotable: () => ['  return rows'] }),
+    (user: string) => ({
+      system: 's',
+      user,
+      tools: SPAN_CLAIM_TOOLS,
+      quotable: () => ['  return rows'],
+    }),
     NOTHING_READ,
   ).verify('claims', stop.signal, (prompt, run) => {
     prompts.push(prompt)

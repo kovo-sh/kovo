@@ -7,7 +7,7 @@ import { keyMark } from './found-model-key.mjs'
 import { noteKeyRefused } from './key-line.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { keyReceived } from './model-key-state.mjs'
-import { isOpenRouter, keyName, keyStepTitle, OPENROUTER_PLACE, placeRecord, recordedPlace, wantedPlace } from './model-providers.mjs'
+import { isOpenRouter, KEY_STEP, keyName, keyStepTitle, OPENROUTER_PLACE, placeRecord, recordedPlace, wantedPlace } from './model-providers.mjs'
 import { dropPendingKey, isPidAlive, pendingKeyPlace, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
@@ -38,7 +38,7 @@ const AFTER_SIGN_IN = 'Check again after the browser sign-in'
  * @param {string} command the setup call that takes the key up @param {string} [text]
  */
 export const waitForKey = (command, text = AFTER_SIGN_IN) => ({
-  ...remediation('Once the user has the text above: this ends by itself when the key is there', WAIT_COMMAND),
+  ...remediation('This ends by itself when the key is there', WAIT_COMMAND),
   byHand: remediation(text, command),
 })
 /** What an agent does while a job of Kovo's is at work. */
@@ -194,7 +194,8 @@ export function modelKeyProgress(source, place = OPENROUTER_PLACE) {
     case 'env':
       return `Saving the ${key} from ${signsIn ? 'OPENROUTER_API_KEY' : 'the environment'}`
     case 'found':
-      return keyStepTitle(place)
+      // It can be of any provider, and the question about it is still to come.
+      return KEY_STEP
     case 'browser':
       return `${keyStepTitle(place)}${signsIn ? ' (sign-in continues in the browser)' : ''}`
     default:

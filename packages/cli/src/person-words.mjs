@@ -7,9 +7,9 @@
 /** [to an agent, to a person], longer pieces before the ones they contain. @type {readonly (readonly [string, string])[]} */
 export const PERSON_WORDS = Object.freeze([
   // The offer to commit the lab files
-  ['If you have not asked yet, ask the user (and never commit for them): "Kovo\'s lab setup is in `.kovo/`. Do you want to commit ' +
-    'it so anyone can boot the same lab? Secrets stay in `.kovo/.env`, which git ignores."',
-  'Kovo\'s lab setup is in `.kovo/`. If you commit it, anyone can boot the same lab. Secrets stay in `.kovo/.env`, which git ignores.'],
+  ['Ask the user (and never commit for them): "', ''],
+  ['Do you want to commit them so anyone can boot the same lab?', 'If you commit them, anyone can boot the same lab.'],
+  ['which git ignores."', 'which git ignores.'],
 
   // A line to type
   ['The user (not the agent) runs this in their own terminal: relay it in full, then wait', 'Run this in a terminal'],
@@ -23,10 +23,10 @@ export const PERSON_WORDS = Object.freeze([
     'yourself, ask for the key in chat, or pipe a pasted key. The line: ', 'so run it in a terminal: '],
   ['so the user runs this in their own terminal (agents: relay it, never ask for the key in chat): ', 'so run this in a terminal: '],
   ['then run this in your own terminal (not through the agent):', 'then run this in a terminal:'],
-  ['Tell the agent when it is done. Fallback: ', 'Then run `kovo setup` again. Fallback: '],
+  ['Your agent notices when it is done. Fallback: ', 'Then run `kovo setup` again. Fallback: '],
   [', restart the agent from a new shell, and run setup again.', ', open a new terminal, and run setup again.'],
 
-  [': tell your agent if you prefer one.', ', for example: `kovo setup --model-provider deepinfra`.'],
+  [': say so if you prefer one.', ', for example: `kovo setup --model-provider deepinfra`.'],
 
   // What `kovo wait` waits for
   [' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.', ''],

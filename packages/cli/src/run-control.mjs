@@ -2,9 +2,10 @@
 // server function. Every command prints one `kovo.agent/v1` envelope with --json, naming the exact next commands.
 import { randomUUID } from 'node:crypto'
 import { dashboardLink, openResults, viewLine } from './dashboard-link.mjs'
+import { liveVerifiedSentence, readLiveVerified } from './live-verified.mjs'
 import { approvalLine, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
 import { rpcCall } from './rpc.mjs'
-import { agentCommand, connect, requireRunId } from './runs.mjs'
+import { agentCommand, connect, requireRunId, summarizeRun } from './runs.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, parseNumberOption, table } from './util.mjs'
 
@@ -15,10 +16,10 @@ const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
 
 /**
  * Report where the run stands after a command: status, hold, pending approvals and next commands.
- * @param {string} message what the command did
+ * @param {string} message what the command did @param {object} [extra] @param {any} [seen] its `runData`, when it was read since
  */
-async function reportRun(ctx, conn, emit, runId, message, extra = {}) {
-  const data = await rpcCall(ctx, conn, 'runData', { runId })
+async function reportRun(ctx, conn, emit, runId, message, extra = {}, seen = undefined) {
+  const data = seen ?? await rpcCall(ctx, conn, 'runData', { runId })
   const status = data?.run?.status
   const hold = runHold(data)
   const next = nextCommands(runId, status, hold)
@@ -103,9 +104,21 @@ function decide(decision) {
 export const cmdRunsApprove = decide('approved')
 export const cmdRunsDeny = decide('denied')
 
+/** After a stop: whether the scan still spends, and what it had until then. */
+async function reportStopped(ctx, conn, emit, runId) {
+  const data = await rpcCall(ctx, conn, 'runData', { runId })
+  const live = await readLiveVerified(ctx, conn, runId, data)
+  const run = summarizeRun(data, live)
+  const { findings: { verified }, spentUsd, status } = run
+  const ends = status === 'stopped' ? 'The scan has ended and spends nothing more.' : 'Kovo has not ended the scan yet: look again.'
+  const spent = typeof spentUsd === 'number' ? ` It spent $${spentUsd.toFixed(2)}.` : ''
+  const seenLive = liveVerifiedSentence(live, 'data.run.liveVerified.findings')
+  const found = ` Found until then, and kept: ${verified} verified finding(s).${seenLive ? ` ${seenLive}` : ''}`
+  return reportRun(ctx, conn, emit, runId, `${ends}${spent}${found}`, { run }, data)
+}
+
 /** @param {'stop' | 'pause' | 'resume'} action */
 function lifecycle(action) {
-  const done = { stop: 'Stopped the run; its findings are kept.', pause: 'Paused the run.', resume: 'Resumed the run.' }[action]
   return (ctx, flags, positionals) => agentCommand(ctx, flags, `runs ${action}`, async emit => {
     const runId = requireRunId(positionals[0])
     const conn = connect(ctx, flags)
@@ -119,7 +132,8 @@ function lifecycle(action) {
       }
     }
     await command(ctx, conn, runId, { action })
-    return reportRun(ctx, conn, emit, runId, done)
+    if (action === 'stop') return reportStopped(ctx, conn, emit, runId)
+    return reportRun(ctx, conn, emit, runId, action === 'pause' ? 'Paused the run.' : 'Resumed the run.')
   })
 }
 

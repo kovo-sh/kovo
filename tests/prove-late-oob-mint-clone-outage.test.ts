@@ -42,7 +42,13 @@ type Twin = 'vulnerable' | 'clean'
 type Boots = 'healthy' | 'round1_outage'
 
 const PERSONAS: readonly LoopbackPersona[] = [
-  { handle: 'alice', tenant: 't-a', role: 'member', token: 'sess-alice-7e20b4' },
+  {
+    handle: 'alice',
+    tenant: 't-a',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-alice-7e20b4',
+  },
 ]
 const LIVE_CONTAINER = 'c-live-app'
 /** The kernel orders a callback strictly inside its probe on ms clocks: keep both edges off its own millisecond. */

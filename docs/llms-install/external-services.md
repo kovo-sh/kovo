@@ -123,7 +123,7 @@ carry `email_verified`, `name`, `given_name`, `family_name`, `picture` (served i
 paths answer 404). The boot fails if the fake accepts a forged token, code or client, and stops the lab. If a sign-in comes back to the
 app and then fails, read the app's own error with `kovo lab logs --json`. Do not name a service `kovo-ext`, `mock-idp`
 or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
-`kovo guide test-accounts`.
+`kovo guide test-accounts-more`.
 
 At Microsoft the answer may come as a form (`response_mode=form_post`), with a code or, given a `nonce`, with an ID token. The lab is
 plain HTTP, so **a `SameSite=None` cookie of the app does not come with that form**: unless its code says otherwise, ASP.NET Core
@@ -589,7 +589,7 @@ verifies them, give only the `url`: Kovo signs with a secret it makes up.
 
 To test paid features, seed the app's plan as a price with `"recurring": { "interval": "month" }` and the price id the app
 uses, then give one test account the plan with `kovo persona subscribe` (see "Give one account a paid plan" in
-`kovo guide test-accounts`). It works only with Kovo's fake:
+`kovo guide test-accounts-more`). It works only with Kovo's fake:
 in a lab on the user's own Stripe test account Kovo refuses, because it would create customers and subscriptions there
 and Stripe cannot send webhooks into the lab.
 
@@ -645,7 +645,7 @@ address of that route inside the lab, a service of the lab file with its port:
 The boot writes a `whsec_` secret into `.kovo/.env` once. Pass it to the app in the lab file, under the name its code reads
 (`CLERK_WEBHOOK_SECRET: ${CLERK_WEBHOOK_SECRET}`; without an option, `verifyWebhook` reads `CLERK_WEBHOOK_SIGNING_SECRET`). From then on
 `kovo persona add --create-in-clerk` tells the app about each account and its organization, signed as Clerk signs, from inside the lab (see "Accounts by
-sign-in service" in `kovo guide test-accounts`). It works the same on the user's own Clerk keys: nothing of it goes to Clerk.
+sign-in service" in `kovo guide test-accounts-more`). It works the same on the user's own Clerk keys: nothing of it goes to Clerk.
 
 Each boot takes the first keys it finds:
 
@@ -690,7 +690,7 @@ turns on organizations when `uses` lists `organizations`. It changes no setting 
 **Organizations.** Once a new Clerk app has them on, every user has to belong to one: until then the app answers the account as
 if it were signed out (401). So list `organizations` in `uses` when the app uses them, and give every account a `--tenant` and a
 `--privilege`: `kovo persona add` then puts it in the Clerk organization of that name, which Kovo creates when there is none
-(`kovo guide test-accounts`). When the app's code compares the Clerk role with a word of its own, such as `org:manager`, add
+(`kovo guide test-accounts-more`). When the app's code compares the Clerk role with a word of its own, such as `org:manager`, add
 `--clerk-role`.
 
 The ready message's Clerk line says whose keys the lab uses and where they live. `kovo lab down --purge` deletes the keys Kovo kept.

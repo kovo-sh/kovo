@@ -131,6 +131,7 @@ function exchange(
     servedGeneration: UNATTRIBUTED_GENERATION,
     wireCookies: { sent: new Map(), jarAdopts: false },
     callerAuthHeaders: [],
+    withheldAuthHeaders: [],
   }
 }
 

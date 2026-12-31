@@ -356,6 +356,7 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
     }
     factLog.recordBrokerExchange(exchangeId, brokerReq as never, brokerRes as never, {
       actorTenant: persona === 'anonymous' ? null : 't-a',
+      actorPrivilege: persona === 'anonymous' ? null : 'member',
       startedAt,
     })
     return {

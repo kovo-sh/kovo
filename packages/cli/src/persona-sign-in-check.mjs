@@ -32,7 +32,7 @@ function checkFirst(persona) {
   return persona.authKind === 'login' ? `--login-url is the absolute URL of the sign-in page and ${verify}` : verify
 }
 
-const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in `kovo guide test-accounts`'
+const TOKEN_ACCOUNTS = '"Token accounts for an API that ignores cookies" in `kovo guide test-accounts-more`'
 
 /**
  * What the checked page refused after Kovo signed in: the `session` (401), or this

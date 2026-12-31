@@ -56,7 +56,7 @@ test('work with a known amount has a bar, a percentage and the time so far', () 
     ' ✓ Checking this computer        5 s',
     ' ✓ Preparing the sandbox         1 min 33 s',
     ' > Starting Kovo                 [######----] 65%  1 min 50 s so far',
-    '   Connecting OpenRouter',
+    '   Connecting the AI model',
     '   Choosing the app              about a minute',
     '   Starting the app in the lab   typically a few minutes',
     '   Finishing setup               a few seconds',
@@ -76,13 +76,15 @@ test('a step that waits for the user, a failed one, a skipped one and the end', 
   const state = passed(5_000, 93_000, 60_000)
   const asks = { kind: 'needs_human', step: 'model_key', reason: signInUrl }
   const waits = block(state, { next: asks })
-  assert.equal(lineOf(waits, 'OpenRouter'), ' > Connecting OpenRouter         waits for you')
+  assert.equal(lineOf(waits, 'Connecting'), ' > Connecting the AI model       waits for you')
+  const chosen = { ...state, modelProvider: { provider: 'openrouter', region: 'any' } }
+  assert.match(lineOf(block(chosen, { next: asks }), 'Connecting'), /> Connecting OpenRouter /)
   assert.doesNotMatch(waits.join('\n'), /http|sk-or/)
   const admin = { next: { ...RUNNING, step: 'runtime' }, job: job({ label: UAC_WAITING }) }
   assert.match(lineOf(block(passed(5_000), admin), 'sandbox'), /> .*waits for you$/)
   // The browser sign-in of a setup that still runs in another terminal.
   const signIn = { setupRun: { step: 'model_key' }, modelKey: { kind: 'waiting' } }
-  assert.match(lineOf(block(state, signIn), 'OpenRouter'), /waits for you$/)
+  assert.match(lineOf(block(state, signIn), 'Connecting'), /waits for you$/)
 
   const failed = applyOutcome(passed(5_000), 'runtime', FAILED, T0, 40_000)
   const next = { kind: 'failed', step: 'runtime', reason: 'No Docker.' }
@@ -92,7 +94,7 @@ test('a step that waits for the user, a failed one, a skipped one and the end', 
   assert.doesNotMatch(plain.join('\n'), /[^\x20-\x7e\n]/)
 
   const skipped = applyOutcome(state, 'model_key', { kind: 'skipped', reason: 'Later.' }, T0, 10)
-  assert.match(lineOf(block(skipped, { next: { step: 'app' } }), 'OpenRouter'), /✓ .* skipped$/)
+  assert.match(lineOf(block(skipped, { next: { step: 'app' } }), 'Connecting'), /✓ .* skipped$/)
   const end = block(passed(1, 1, 1, 1, 1, 1, 1), { complete: true })
   assert.equal(end[0], 'Kovo setup  [########################]  7 of 7 steps done')
   // An error of an answer that is about no step, and a command typed wrong, draw nothing.
@@ -151,6 +153,10 @@ test('no line is wider than a chat or than the terminal', () => {
 
 const answer = async (h, ...args) => {
   const { data } = await h.cli([...args, '--json'])
+  // The answer itself says when to show it, and not in the text for the user.
+  const note = data.overviewChanged ? 'Agent: copy data.overview into your reply now.' : undefined
+  assert.equal(data.overviewNote, note)
+  assert.doesNotMatch(data.message, /data\.overview/)
   return { text: data.overview, isNew: data.overviewChanged, data }
 }
 
@@ -162,7 +168,7 @@ test('over a run of answers it is new when a step has ended or there is a new qu
   h.setup.browserSignIn = waitingSignIn
   const asked = await answer(h, 'setup')
   assert.deepEqual([asked.data.next.step, asked.isNew], ['model_key', true])
-  assert.match(asked.text, /^ > Connecting OpenRouter +waits for you$/m)
+  assert.match(asked.text, /^ > Connecting the AI model +waits for you$/m)
   const same = await answer(h, 'status')
   assert.deepEqual([same.text, same.isNew], [asked.text, false])
   assert.equal((await answer(h, 'setup')).isNew, false)
@@ -276,7 +282,7 @@ test('--watch ends when setup needs the user, and is refused without a terminal'
   const out = await watch(h, () => assert.fail('it is the turn of the user'))
   assert.match(
     out.stdout,
-    /Connecting OpenRouter +waits for you[^]*Setup waits for you\. `kovo status` says what to do\.\n$/,
+    /Connecting the AI model +waits for you[^]*Setup waits for you\. `kovo status` says what to do\.\n$/,
   )
   assert.doesNotMatch(out.stdout, /http/)
 

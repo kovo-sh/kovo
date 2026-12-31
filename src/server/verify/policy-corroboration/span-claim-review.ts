@@ -89,6 +89,7 @@ export async function checkSpanClaims(
         executedBranchPolicy: reply.executedBranchPolicy,
         restrictionBasis: reply.restrictionBasis,
         requirementBasis: reply.requirementBasis,
+        effectDataClass: reply.effectDataClass,
         citedSpans: verified.map((span, i) => ({
           ...cited[i]!,
           text: maskedSpanText(pass.liveness, pass.repo, span),
