@@ -84,7 +84,7 @@ function beside(firebase) {
     files: leaf => firestoreFiles(firebase, leaf),
     // The emulator is there to be stopped after the app: it saves its data when it stops, and the app may write until it ends.
     waitedFor: { [FIRESTORE_SERVICE]: { condition: 'service_healthy' }, [FIRESTORE_EMULATOR_SERVICE]: { condition: 'service_started' } },
-    compose: labels => firestoreServices(firebase, labels),
+    containers: labels => firestoreServices(firebase, labels),
   }]
 }
 

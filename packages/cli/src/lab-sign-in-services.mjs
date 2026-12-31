@@ -28,7 +28,7 @@ import { programFiles } from './lab-program-files.mjs'
  *   `home`: where the volume is in the service
  * @typedef {{ service: string, files: (leaf: { cert: string, key: string }) => ServiceFile[],
  *   waitedFor: Record<string, { condition: string }>,
- *   compose: (labels: Record<string, string>) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
+ *   containers: (labels: Record<string, string>) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
  *   another service with a host of its own: its files, what the app waits for, and what compose gets for it
  */
 
@@ -186,7 +186,7 @@ export function withSignInServices(aliases, model, services, transparent) {
     }
     parsed.volumes[entry.volume] = {}
     for (const other of beside) {
-      const more = other.compose(labelsOf(other.service))
+      const more = other.containers(labelsOf(other.service))
       Object.assign(composed, more.services)
       Object.assign(parsed.volumes, more.volumes)
     }

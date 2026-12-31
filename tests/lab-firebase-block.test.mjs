@@ -380,10 +380,7 @@ test('a restart knows a block that changed since the boot, was added or was take
     assert.equal(recordsSignInServices(recorded, servicesOf(now)).kind, 'changed')
   const data = started(t, withFirestore(t), NO_SIGN_IN).text
   assert.deepEqual(recordsSignInServices(data, servicesOf(withFirestore(t))), { kind: 'same' })
-  const edited = recordsSignInServices(
-    data,
-    servicesOf(withFirestore(t, `${RULES}// a new line`)),
-  )
+  const edited = recordsSignInServices(data, servicesOf(withFirestore(t, `${RULES}// a new line`)))
   assert.match(edited.what, /or its rules file config\/firestore\.rules, changed since/)
 })
 
@@ -441,7 +438,10 @@ test('the ready message names the hosts, the path of the key and what is not cov
   ])
   assert.equal(report.routes.length, 8)
   // Beside the stand-in for Google, whose own entry names its hosts, no host is named twice.
-  const both = [...signInReports(GOOGLE), ...serviceReports(servicesOf(firebase), signInRoutes(GOOGLE))]
+  const both = [
+    ...signInReports(GOOGLE),
+    ...serviceReports(servicesOf(firebase), signInRoutes(GOOGLE)),
+  ]
   const hosts = both.flatMap(({ routes }) => routes.map(route => route.split(' ')[0]))
   assert.deepEqual(hosts, [...new Set(hosts)])
   assert.equal(hosts.length, 10)

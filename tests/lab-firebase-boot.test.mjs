@@ -411,7 +411,10 @@ test('a second sign-in service boots and restarts beside Firebase or alone, unle
   for (const start of [boot, restore]) {
     const shared = await start()
     assert.deepEqual([shared.kind, shared.fixBy], ['failed', 'compose_file'])
-    assert.match(shared.hint, /`firebase` and `mimic`, which both answer for oauth2\.googleapis\.com/)
+    assert.match(
+      shared.hint,
+      /`firebase` and `mimic`, which both answer for oauth2\.googleapis\.com/,
+    )
     assert.ok(!state.verbs.includes('up'))
     assert.ok(!shared.hint.includes(WEB_KEY))
   }
