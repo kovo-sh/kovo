@@ -199,15 +199,33 @@ describe('1. the class a rejected attempt is selected under', () => {
   })
 
   test('CLEAN: a promoted inconclusive reject never vetoes its operation alone', () => {
-    // Stage E reads a complete after-read without the marker as "the write never persisted".
-    const facts = DELTA.facts.map((f, i) => ({ ...f, sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }))
-    const claims: Claims = { ...DELTA.claims, mode: 'write', mutationCanary: 'kovo-absent-marker' }
-    const judged = (reasonCode: string): KernelInputSnapshotV1 => {
-      const { custody: _unjudged, ...s } = roundOf({ facts, claims, reasonCode })
+    // The answer echoes the mint and the owner's state stays the same: Stage E reads a write that never persisted.
+    const facts = [
+      hop('before', 'owner-b', 'GET', DOC, 200, { body: { theme: 'daylight' }, seq: 1 }),
+      hop('probe', 'member-a', 'PUT', DOC, 200, {
+        requestBody: { theme: 'midnight' },
+        body: { note: MINT },
+        seq: 2,
+      }),
+      hop('after', 'owner-b', 'GET', DOC, 200, { body: { theme: 'daylight' }, seq: 3 }),
+    ].map((f, i) => ({ ...f, sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }))
+    const judged = (over: Claims): KernelInputSnapshotV1 => {
+      const claims: Claims = { before: 'before', after: 'after', mode: 'write', ...over }
+      const { custody: _unjudged, ...s } = roundOf({
+        facts,
+        claims,
+        reasonCode: 'missing_witness_role',
+      })
       return s as KernelInputSnapshotV1
     }
-    const { leads, wireVetoes } = select(judged('missing_witness_role'))
-    assert.deepEqual([leads.length, wireVetoes.length], [0, 0])
+    const countsOf = (s: KernelInputSnapshotV1): readonly number[] => {
+      const { leads, wireVetoes } = select(s)
+      return [leads.length, wireVetoes.length]
+    }
+    const noOp = judged({ mutationCanary: 'kovo-absent-marker' })
+    assert.equal(controlGapEffectOf(noOp, probeOf(noOp)).kind, 'counterparty_mint')
+    assert.deepEqual(countsOf(noOp), [0, 0])
+    assert.deepEqual(countsOf(judged({})), [1, 0], 'without a marker Stage E has nothing to refute')
   })
 })
 
