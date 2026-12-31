@@ -1,5 +1,5 @@
 /**
- * What a page may change at the lab's Firestore while an account signs in: the account's own record, and nothing else. Apps write one
+ * What a page changes at the lab's Firestore. While an account signs in: the account's own record, and nothing else. Apps write one
  * such record at every sign-in, or make it at the first, and wait for it. The token says who it is (`sub`), and the path of the
  * document whose record it is: the account's user id has to be the id of a document in it, as in `users/<id>` or
  * `users/<id>/visits/<any>`. A batch with one other document is refused whole, and no document is deleted. A field of the account's own
@@ -7,6 +7,9 @@
  *
  * Whatever names a document counts, also one that is only verified. A reference in a field of a document changes nothing there. A field
  * of a write that Kovo does not know is refused, because it may name one.
+ *
+ * In a scan any document may be changed or deleted, as the app's rules allow. {@link readPlainChange} and {@link readWriteMessages} say
+ * which ones, and as what one `commit`; whether the change leaves is judged elsewhere (`lab-firestore-turns.ts`).
  *
  * In the channel `Write` the page is told only later whether a change was made, and Firestore makes it although the page has said
  * goodbye. {@link WriteChannel} knows which ones still have no answer. When a change may leave: `lab-firestore-service.ts`.
@@ -19,6 +22,7 @@ import {
   type PageMessage,
   type ServerMessage,
 } from './lab-firestore-listening.ts'
+import type { AskedChange } from './lab-firestore-turns.ts'
 
 type Refusal = ReturnType<typeof refuse>
 
@@ -96,11 +100,17 @@ function pathIn(name: unknown): string[] | null {
 
 const refusedName = (name: unknown, own: OwnRecord): Refusal | null => {
   const path = pathIn(name)
-  return path === null ? refusedChange('a document without its full name') : refusedPath(path, own)
+  return path === null ? refusedChange(NO_FULL_NAME) : refusedPath(path, own)
 }
 
-/** Every way in which one field of a write names a document; `null`: it names none. */
-function namedBy(field: string, value: unknown): readonly unknown[] | null | Refusal {
+const UNKNOWN_IN_WRITE = 'a write with a field that Kovo does not know'
+const NO_WRITE = 'a write that was no JSON object'
+const NO_DOCUMENT = 'a write that names no document'
+const NO_FULL_NAME = 'a document without its full name'
+const NO_LIST = 'writes that are no list'
+
+/** Every way in which one field of a write names a document; `null`: it names none; `unknown`: nobody knows whether it does. */
+function namedBy(field: string, value: unknown): readonly unknown[] | null | 'unknown' {
   switch (field) {
     case 'update':
       return [object(value)?.name]
@@ -113,13 +123,13 @@ function namedBy(field: string, value: unknown): readonly unknown[] | null | Ref
     case 'currentDocument':
       return null
     default:
-      return refusedChange('a write with a field that Kovo does not know')
+      return 'unknown'
   }
 }
 
 function refusedWrite(write: unknown, own: OwnRecord): Refusal | null {
   const fields = object(write)
-  if (fields === null) return refusedChange('a write that was no JSON object')
+  if (fields === null) return refusedChange(NO_WRITE)
   if (Object.hasOwn(fields, 'delete')) {
     const path = pathIn(fields.delete)
     const told = path === null ? '' : toldPlace(path, own.hidden)
@@ -129,19 +139,19 @@ function refusedWrite(write: unknown, own: OwnRecord): Refusal | null {
   for (const [field, value] of Object.entries(fields)) {
     const named = namedBy(field, value)
     if (named === null) continue
-    if ('kind' in named) return named
+    if (named === 'unknown') return refusedChange(UNKNOWN_IN_WRITE)
     for (const name of named) {
       names++
       const why = refusedName(name, own)
       if (why !== null) return why
     }
   }
-  return names > 0 ? null : refusedChange('a write that names no document')
+  return names > 0 ? null : refusedChange(NO_DOCUMENT)
 }
 
 /** Why a list of writes may not leave, whole; null when every document in it is the account's own. */
 export function refusedWrites(writes: unknown, own: OwnRecord): Refusal | null {
-  if (!Array.isArray(writes)) return refusedChange('writes that are no list')
+  if (!Array.isArray(writes)) return refusedChange(NO_LIST)
   for (const write of writes as unknown[]) {
     const why = refusedWrite(write, own)
     if (why !== null) return why
@@ -151,33 +161,28 @@ export function refusedWrites(writes: unknown, own: OwnRecord): Refusal | null {
 
 /** A change by a plain call. `ids`: the path in its address, below `documents`, as it came. */
 export interface PlainChange {
-  readonly name: 'commit' | 'createDocument' | 'patch'
+  readonly name: 'commit' | 'createDocument' | 'patch' | 'delete'
   readonly ids: readonly string[]
 }
 
 // @syntactic-regex: wire-grammar `google.firestore.v1.CommitRequest` — its fields, as the libraries write them
 const COMMIT_FIELDS: ReadonlySet<string> = new Set(['database', 'writes'])
 
-/** Why a plain change may not leave; `asked`: its body. */
-export function refusedPlainChange(
-  { name, ids }: PlainChange,
-  search: URLSearchParams,
-  asked: JsonObject,
-  own: OwnRecord,
-): Refusal | null {
-  if (name === 'commit') {
-    if (Object.keys(asked).some(field => !COMMIT_FIELDS.has(field)))
-      return refusedChange('a commit with a field that Kovo does not know')
-    return refusedWrites(asked.writes ?? [], own)
-  }
-  // A collection takes a new document, and only a document is patched.
-  if ((ids.length % 2 === 0) !== (name === 'patch'))
-    return refusedChange(`${name} at another place`)
+/** What Kovo cannot read of a change, in words of its own. */
+interface Unknown {
+  readonly unknown: string
+}
+
+/** The path that a plain change of one document names in its address; for a new one without an id, that of its collection. */
+function pathOf({ name, ids }: PlainChange, search: URLSearchParams): string[] | Unknown {
+  // A collection takes a new document, and only a document is patched or deleted.
+  if ((ids.length % 2 === 0) !== (name !== 'createDocument'))
+    return { unknown: `${name} at another place` }
   let path: string[]
   try {
     path = ids.map(decodeURIComponent)
   } catch (error) {
-    if (error instanceof URIError) return refusedChange('an address that nobody can read')
+    if (error instanceof URIError) return { unknown: 'an address that nobody can read' }
     throw error
   }
   // The server takes this word in either spelling, once.
@@ -185,9 +190,31 @@ export function refusedPlainChange(
     ([word]) => word.replaceAll('_', '').toLowerCase() === 'documentid',
   )
   if (given.some(([word]) => word !== 'documentId') || given.length > 1)
-    return refusedChange('a document id that stands twice, or in another spelling')
+    return { unknown: 'a document id that stands twice, or in another spelling' }
   const [id] = given
   if (name === 'createDocument' && id !== undefined) path.push(id[1])
+  return path
+}
+
+const hasUnknownField = (asked: JsonObject, known: ReadonlySet<string>): boolean =>
+  Object.keys(asked).some(field => !known.has(field))
+const UNKNOWN_IN_COMMIT = 'a commit with a field that Kovo does not know'
+const UNKNOWN_IN_MESSAGE = 'a message with a field that Kovo does not know'
+const WRITES_AT_ONCE = 'writes in the first message of the channel Write'
+
+/** Why a plain change may not leave; `asked`: its body. */
+export function refusedPlainChange(
+  change: PlainChange,
+  search: URLSearchParams,
+  asked: JsonObject,
+  own: OwnRecord,
+): Refusal | null {
+  if (change.name === 'commit') {
+    if (hasUnknownField(asked, COMMIT_FIELDS)) return refusedChange(UNKNOWN_IN_COMMIT)
+    return refusedWrites(asked.writes ?? [], own)
+  }
+  const path = pathOf(change, search)
+  if (!Array.isArray(path)) return refusedChange(path.unknown)
   return (
     refusedPath(path, own) ??
     // The document in the body may say its name once more.
@@ -210,17 +237,84 @@ export function refusedWriteMessage(
   own: OwnRecord,
   place: 'opening' | 'later',
 ): Refusal | null {
-  if (Object.keys(said).some(field => !WRITE_REQUEST_FIELDS.has(field)))
-    return refusedChange('a message with a field that Kovo does not know')
+  if (hasUnknownField(said, WRITE_REQUEST_FIELDS)) return refusedChange(UNKNOWN_IN_MESSAGE)
   if (said.writes === undefined) return null
-  if (place === 'opening') return refusedChange('writes in the first message of the channel Write')
+  if (place === 'opening') return refusedChange(WRITES_AT_ONCE)
   return refusedWrites(said.writes, own)
+}
+
+/** What `writes` change, whosever the documents are. A document that is only verified stays as it is. */
+function readWrites(writes: unknown, hidden: OwnRecord['hidden']): AskedChange | Unknown {
+  if (!Array.isArray(writes)) return { unknown: NO_LIST }
+  const documents: string[][] = []
+  for (const write of writes as unknown[]) {
+    const fields = object(write)
+    if (fields === null) return { unknown: NO_WRITE }
+    let names = 0
+    for (const [field, value] of Object.entries(fields)) {
+      const named = field === 'delete' ? [value] : namedBy(field, value)
+      if (named === null) continue
+      if (named === 'unknown') return { unknown: UNKNOWN_IN_WRITE }
+      for (const name of named) {
+        names++
+        const path = pathIn(name)
+        if (path === null) return { unknown: NO_FULL_NAME }
+        if (field !== 'verify') documents.push(path)
+      }
+    }
+    if (names === 0) return { unknown: NO_DOCUMENT }
+  }
+  const [first] = documents
+  return { writes, documents, told: first === undefined ? '' : toldPlace(first, hidden) }
+}
+
+/** What a plain change of a scan's page changes; `asked`: its body, `database`: the full name of the database in its address. */
+export function readPlainChange(
+  change: PlainChange & { readonly database: string },
+  search: URLSearchParams,
+  asked: JsonObject,
+  hidden: OwnRecord['hidden'],
+): AskedChange | Unknown {
+  if (change.name === 'commit')
+    return hasUnknownField(asked, COMMIT_FIELDS)
+      ? { unknown: UNKNOWN_IN_COMMIT }
+      : readWrites(asked.writes ?? [], hidden)
+  const path = pathOf(change, search)
+  if (!Array.isArray(path)) return path
+  const name = `${change.database}/documents/${path.join('/')}`
+  if (asked.name !== undefined && asked.name !== name)
+    return { unknown: 'a document with another name in its body' }
+  const { fields = {} } = asked
+  const isNew = change.name === 'createDocument'
+  return {
+    writes: [
+      change.name === 'delete'
+        ? { delete: name }
+        : { update: { name, fields }, ...(isNew ? { currentDocument: { exists: false } } : {}) },
+    ],
+    documents: [path],
+    told: toldPlace(path, hidden),
+  }
+}
+
+/** What the messages of a scan's page in the channel `Write` change, all together; null when nothing. */
+export function readWriteMessages(
+  messages: readonly PageMessage[],
+  place: 'opening' | 'later',
+  hidden: OwnRecord['hidden'],
+): AskedChange | Unknown | null {
+  if (messages.some(({ said }) => hasUnknownField(said, WRITE_REQUEST_FIELDS)))
+    return { unknown: UNKNOWN_IN_MESSAGE }
+  const all = messages.flatMap(({ said: { writes } }) => (writes === undefined ? [] : [writes]))
+  if (all.length === 0) return null
+  if (place === 'opening') return { unknown: WRITES_AT_ONCE }
+  return all.every(Array.isArray) ? readWrites(all.flat(), hidden) : { unknown: NO_LIST }
 }
 
 /** One channel `Write`, from its opening on: which messages of the page the server has still to answer, one by one and in order. */
 export class WriteChannel {
-  /** The user whose token opened it. */
-  readonly user: string
+  /** The user whose token opened it; null for a visitor of a scan. */
+  readonly user: string | null
   readonly #said = new SaidByNumber()
   #heardUpTo = 0
   #unanswered: {
@@ -231,7 +325,7 @@ export class WriteChannel {
   /** Requests in which somebody waits for news of it. */
   #waits = 0
 
-  constructor(user: string) {
+  constructor(user: string | null) {
     this.user = user
   }
 
@@ -243,6 +337,17 @@ export class WriteChannel {
   changes(): boolean {
     const missing = this.#said.missing()
     return this.#unanswered.some(({ number, changes }) => changes && number < missing)
+  }
+
+  /**
+   * Whether every change in `messages` has its answer. One behind a missing number has none: it is made once that number comes, without
+   * another word about it.
+   */
+  hasAnswered(messages: readonly PageMessage[]): boolean {
+    return messages.every(
+      ({ number: asked }) =>
+        !this.#unanswered.some(({ number, changes }) => changes && number === asked),
+    )
   }
 
   /** Whether the page gives a number that it had used another text now. */

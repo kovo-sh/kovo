@@ -1,7 +1,7 @@
 /**
  * What Kovo's browsers may ask of the lab's Firestore (`packages/cli/assets/lab-firestore/`), the app's own data. A page of a sign-in
  * reads its user's profile there, goes on listening for as long as it is open, and may write the account's own record until the sign-in
- * is over. A page of a scan reads and listens the same way, and changes nothing:
+ * is over. A page of a scan reads and listens the same way, and may change any document, each change in its turn:
  *
  *   call                                what may pass
  *   the channel `Listen`                its opening, the messages of the page, the waiting `GET` that brings the news, the goodbye;
@@ -9,9 +9,13 @@
  *   `get`, `list`, `runQuery`,          the plain reads
  *   `batchGet`, `runAggregationQuery`
  *   the channel `Write`, `commit`,      in a sign-in, with a token, until it is over: changes of documents that are the account's own,
- *   `createDocument`, `patch`           by the token's user and the document's path (`lab-firestore-changes.ts`). In a scan none, and
- *                                       each one is told ({@link ScanBrowser.onHeldBack})
- *   everything else                     refused by name: what deletes a document, whatever belongs to a transaction
+ *   `createDocument`, `patch`           by the token's user and the document's path (`lab-firestore-changes.ts`). In a scan any,
+ *                                       until the visit is over; one that does not leave is told ({@link ScanBrowser.onHeldBack})
+ *   `delete`                            in a scan like the ones above; in a sign-in no document is deleted
+ *   everything else                     refused by name: `batchWrite`, whatever belongs to a transaction that the server holds open.
+ *                                       A transaction of the browser library is a read and then a `commit`
+ *
+ * Before a change leaves, its turn begins, and it is over when the answer is here (`lab-firestore-turns.ts`, `lab-vendor-route.ts`).
  *
  * Who asks is said by one ID token, in a sign-in one that the lab's sign-in service gave this very browser, in a scan one that the
  * account came with whose page it is, never that of another account of the scan. It stands in the one place its form has: the
@@ -55,6 +59,8 @@ import {
 } from './lab-firebase-service.ts'
 import {
   changeNotNow,
+  readPlainChange,
+  readWriteMessages,
   refusedChange,
   refusedPlainChange,
   refusedWriteMessage,
@@ -74,13 +80,19 @@ import {
   type PageMessage,
   type WrongWords,
 } from './lab-firestore-listening.ts'
+import type { AskedChange, WhyNoTurn } from './lab-firestore-turns.ts'
 
 type PlainRead = 'get' | 'list' | 'runQuery' | 'batchGet' | 'runAggregationQuery'
 type ChannelKind = 'Listen' | 'Write'
 /** `below`: the parts of the path that name the project, the database and what is read or changed, as they came. */
 type FirestoreAsk =
   | { readonly kind: 'plain'; readonly name: PlainRead; readonly below: readonly string[] }
-  | ({ readonly kind: 'change'; readonly below: readonly string[] } & PlainChange)
+  /** `database`: its full name. */
+  | ({
+      readonly kind: 'change'
+      readonly below: readonly string[]
+      readonly database: string
+    } & PlainChange)
   | { readonly kind: 'opening'; readonly channel: ChannelKind }
   /** `id`: the channel's. */
   | {
@@ -105,16 +117,37 @@ type AskingBrowser = Exclude<FirebaseBrowser['kind'], 'no_account'>
 const UNKNOWN: Never = { kind: 'other', what: null }
 const other = (what: string): Never => ({ kind: 'other', what })
 
-/** Why a page of a scan may not make the change `what`. */
-const noChangeInScan = (what: string): string =>
-  `Kovo does not let a page change data in Firestore during a scan yet (${what}): a button that saves something does nothing here, ` +
-  'and that is no fault of the app'
+const NO_FAULT = 'and that is no fault of the app'
+
+/** Why a page of a scan may not make the change `what`, whatever it is about. */
+const unknownInScan = (what: string): string =>
+  `Kovo lets a page change documents in Firestore during a scan, and this was a change that it does not know (${what}): it was not ` +
+  `sent, ${NO_FAULT}`
+
+function whyNoTurn(why: WhyNoTurn): string {
+  switch (why) {
+    case 'no_address':
+      return 'the project has no address at which a scan asks for this data'
+    case 'visit':
+      return 'this visit does not allow it'
+    case 'not_allowed':
+      return "the scan may not make it at the address of the lab's Firestore"
+    case 'shared_account':
+      return 'it is about an account that every test of the scan uses'
+    case 'no_turn':
+      return 'a test of the scan held the data for too long'
+    case 'over':
+      return 'the page was closed before that'
+    default:
+      return assertNever(why)
+  }
+}
 
 function refusedIn(browser: AskingBrowser, { kind, what }: Never): Refusal {
   const isScan = browser === 'scan'
-  if (kind === 'other_change') return isScan ? refuse(noChangeInScan(what)) : refusedChange(what)
+  if (kind === 'other_change') return isScan ? refuse(unknownInScan(what)) : refusedChange(what)
   const may = isScan
-    ? 'read and listen in Firestore during a scan'
+    ? 'read, listen and change documents in Firestore during a scan'
     : "read, listen and write the account's own record in Firestore during a sign-in"
   return refuse(`Kovo lets a page only ${may}, and this was ${what ?? 'no call that Kovo knows'}`)
 }
@@ -170,7 +203,8 @@ function askOf(method: string, { pathname, searchParams }: URL): FirestoreAsk | 
   if (!project || !database || documents !== 'documents') return UNKNOWN
   const below = [project, database, ...ids]
   const plain = (name: PlainRead) => ({ kind: 'plain', name, below }) as const
-  const change = (name: PlainChange['name']) => ({ kind: 'change', name, below, ids }) as const
+  const change = (name: PlainChange['name']) =>
+    ({ kind: 'change', name, below, ids, database: `projects/${project}/databases/${database}` }) as const
   switch (method) {
     case 'GET':
       if (ids.length === 0) return UNKNOWN
@@ -184,7 +218,7 @@ function askOf(method: string, { pathname, searchParams }: URL): FirestoreAsk | 
     case 'PATCH':
       return change('patch')
     case 'DELETE':
-      return { kind: 'other_change', what: 'delete' }
+      return change('delete')
     default:
       return UNKNOWN
   }
@@ -192,6 +226,12 @@ function askOf(method: string, { pathname, searchParams }: URL): FirestoreAsk | 
 
 const isNever = (ask: FirestoreAsk | Never): ask is Never =>
   ask.kind === 'other' || ask.kind === 'other_change'
+
+/** The same for one kind of browser: in a sign-in no document is deleted. */
+const askedBy = (browser: AskingBrowser, ask: FirestoreAsk | Never): FirestoreAsk | Never =>
+  browser === 'sign_in' && ask.kind === 'change' && ask.name === 'delete'
+    ? { kind: 'other_change', what: ask.name }
+    : ask
 
 /** The change that is asked for, by its name, or null. To wait in a channel for changes and to leave it changes nothing. */
 function changeIn(ask: FirestoreAsk): string | null {
@@ -215,7 +255,7 @@ export function askedAtFirestore(
   method: string,
   url: URL,
 ): { readonly kind: 'read' | 'change' } | Refusal {
-  const ask = askOf(method, url)
+  const ask = askedBy('sign_in', askOf(method, url))
   if (isNever(ask)) return refusedIn('sign_in', ask)
   return { kind: changeIn(ask) === null ? 'read' : 'change' }
 }
@@ -339,11 +379,15 @@ export interface FirestoreRequest {
   readonly body: Buffer | null
 }
 
-/** An admitted request. `says`: the messages of the page in it, which only a channel has; `user`: whose token stood in it, or null. */
+/**
+ * An admitted request. `says`: the messages of the page in it, which only a channel has; `user`: whose token stood in it, or null;
+ * `change`: what it changes, or null.
+ */
 export interface FirestoreCall {
   readonly ask: FirestoreAsk
   readonly says: readonly PageMessage[]
   readonly user: string | null
+  readonly change: AskedChange | null
 }
 
 /** Of the changes that left: whether each has its answer, some do not yet, or one never will. */
@@ -389,12 +433,10 @@ export class LabFirestoreCustody implements FirestoreListening {
     const lines = Object.entries(headers)
     if (browser.kind === 'scan' && !originOf(lines).some(([, origin]) => browser.isApp(origin)))
       return refuse(OTHER_SITE)
-    const ask = askOf(method, url)
+    const ask = askedBy(kind, askOf(method, url))
     if (isNever(ask)) return this.#never(ask)
-    const change = changeIn(ask)
-    if (change !== null && kind === 'scan')
-      return this.#never({ kind: 'other_change', what: change })
-    if (change !== null && !this.#mayChange(asking)) return refuse(changeNotNow('after'))
+    if (changeIn(ask) !== null && !this.#mayChange(asking))
+      return kind === 'scan' ? this.notBegun('', 'over') : refuse(changeNotNow('after'))
     if (
       [...url.searchParams.keys()].some(word =>
         TOKEN_WORDS.has(word.startsWith('$') ? word.slice(1) : word),
@@ -408,8 +450,10 @@ export class LabFirestoreCustody implements FirestoreListening {
     if (ask.kind === 'plain' || ask.kind === 'change') {
       const token = this.#token(kind, inHeader, query.held)
       if (token.kind === 'refused') return token
-      const called = plainCall(ask, url, query, body, token.value, lines, hidden)
-      return called.kind === 'other' ? this.#never(called) : called
+      const called = plainCall(kind, ask, url, query, body, token.value, lines, hidden)
+      return called.kind === 'other' || called.kind === 'other_change'
+        ? this.#never(called)
+        : called
     }
     const form = splitFields(new URLSearchParams(body?.toString('utf8') ?? ''), 'headers')
     const inPlace = ask.kind === 'opening' ? [...query.held, ...form.held] : []
@@ -429,8 +473,10 @@ export class LabFirestoreCustody implements FirestoreListening {
       return this.#never(wrongWords('two_texts'))
     const user =
       ask.kind === 'opening' ? userOf(token.value) : (this.#writes.get(ask.id)?.user ?? null)
-    const why = ask.channel === 'Write' ? refusedInWrite(ask, words.messages, user, hidden) : null
-    if (why !== null) return why
+    const change =
+      ask.channel === 'Write' ? changeInWrite(kind, ask, words.messages, user, hidden) : null
+    if (change !== null && 'kind' in change)
+      return change.kind === 'refused' ? change : this.#never(change)
     if (ask.kind === 'wait') query.others.set('CI', '1')
     const said = words.kind === 'said' ? { ...form, others: words.form } : form
     const [inQuery, inForm] = form.held.length > 0 ? [null, token.value] : [token.value, null]
@@ -438,7 +484,7 @@ export class LabFirestoreCustody implements FirestoreListening {
     const written = withBlock(said, 'headers', inForm)
     const searched = withBlock(said, 'headers', null)
     return {
-      ...{ kind: 'admitted', call: { ask, says: words.messages, user } },
+      ...{ kind: 'admitted', call: { ask, says: words.messages, user, change } },
       leaving: {
         path: `${url.pathname}?${search}`,
         body: body === null ? null : Buffer.from(String(written)),
@@ -450,6 +496,19 @@ export class LabFirestoreCustody implements FirestoreListening {
         },
       },
     }
+  }
+
+  /** Why a change, ` in <place>` or nothing, does not leave now. One that a page of a scan wanted is told. */
+  notBegun(told: string, why: WhyNoTurn): Refusal {
+    const browser = this.#browser
+    if (browser.kind !== 'scan')
+      return refuse(`${whyNoTurn(why)}, so the change${told} was not sent; the page may be waiting for it`)
+    const refusal = refuse(
+      `Kovo did not send a change that the page wanted to make${told} in Firestore: ${whyNoTurn(why)}. A button that ` +
+        `makes it does nothing here, ${NO_FAULT}`,
+    )
+    browser.onHeldBack(refusal.reason)
+    return refusal
   }
 
   /** Why what no page may ask does not leave. A change that a page of a scan wanted is told. */
@@ -516,6 +575,22 @@ export class LabFirestoreCustody implements FirestoreListening {
       default:
         return assertNever(this.#changesAre)
     }
+  }
+
+  /** The messages with a change in `call`, by a name that stays the same when the page says one again. None for a plain call. */
+  changesIn({ ask, says }: FirestoreCall): string[] {
+    if (ask.kind !== 'message') return []
+    return says.flatMap(({ number, said }) =>
+      number === null || said.writes === undefined ? [] : [`${ask.id} ${number}`],
+    )
+  }
+
+  /** Whether each change in `call` has its answer, or never will: nothing of it is made any more. */
+  hasAnswered(call: FirestoreCall): boolean {
+    const { ask, says } = call
+    return ask.kind === 'message'
+      ? (this.#writes.get(ask.id)?.hasAnswered(says) ?? true)
+      : !this.#changing.has(call)
   }
 
   /** From now on no new change leaves. */
@@ -589,7 +664,6 @@ export class LabFirestoreCustody implements FirestoreListening {
         const id = channelIdIn(said)
         if (id === null) return
         if (ask.channel === 'Write') {
-          if (user === null) return
           const channel = new WriteChannel(user)
           this.#writes.set(id, channel)
           channel.says(says)
@@ -639,23 +713,33 @@ const originOf = (lines: readonly (readonly [string, string])[]) =>
     name.toLowerCase() === 'origin' ? [['origin', value] as const] : [],
   )
 
-/** Why the messages of a request in the channel `Write` may not leave. */
-function refusedInWrite(
+/** What the messages of a request in the channel `Write` change, null when nothing, or why they may not leave. */
+function changeInWrite(
+  browser: AskingBrowser,
   { kind }: Exclude<FirestoreAsk, { kind: 'plain' | 'change' }>,
   messages: readonly PageMessage[],
   user: string | null,
   hidden: OwnRecord['hidden'],
-): Refusal | null {
-  if (user === null) return refuse(changeNotNow('before'))
+): AskedChange | Refusal | Never | null {
   const place = kind === 'opening' ? 'opening' : 'later'
-  for (const { said } of messages) {
-    const why = refusedWriteMessage(said, { user, hidden }, place)
-    if (why !== null) return why
+  if (browser === 'sign_in') {
+    if (user === null) return refuse(changeNotNow('before'))
+    for (const { said } of messages) {
+      const why = refusedWriteMessage(said, { user, hidden }, place)
+      if (why !== null) return why
+    }
   }
-  return null
+  return knownChange(readWriteMessages(messages, place, hidden))
 }
 
+/** A change as it was read; what could not be read of it leaves in no browser. */
+const knownChange = <Change extends AskedChange | null>(
+  read: Change | { readonly unknown: string },
+): Change | Never =>
+  read !== null && 'unknown' in read ? { kind: 'other_change', what: read.unknown } : read
+
 function plainCall(
+  browser: AskingBrowser,
   ask: Extract<FirestoreAsk, { kind: 'plain' | 'change' }>,
   url: URL,
   query: ReturnType<typeof splitFields>,
@@ -663,23 +747,29 @@ function plainCall(
   token: string | null,
   lines: readonly (readonly [string, string])[],
   hidden: OwnRecord['hidden'],
-): FirestoreAdmission | (Never & { readonly kind: 'other' }) {
+): FirestoreAdmission | Never {
   const asked = body === null ? {} : jsonObject(body.toString('utf8'))
   if (asked === null)
     return refuse("the lab's Firestore is asked with one JSON object, and this was none")
   if ([...url.searchParams.keys(), ...Object.keys(asked)].some(ofTransaction))
-    return { kind: 'other', what: `${ask.name} in a transaction` }
+    return {
+      kind: browser === 'scan' && ask.kind === 'change' ? 'other_change' : 'other',
+      what: `${ask.name} in a transaction`,
+    }
   const user = userOf(token)
-  if (ask.kind === 'change') {
+  if (ask.kind === 'change' && browser === 'sign_in') {
     if (user === null) return refuse(changeNotNow('before'))
     const why = refusedPlainChange(ask, url.searchParams, asked, { user, hidden })
     if (why !== null) return why
   }
+  const change =
+    ask.kind === 'change' ? knownChange(readPlainChange(ask, url.searchParams, asked, hidden)) : null
+  if (change !== null && 'kind' in change) return change
   const search = String(withBlock(query, '$httpHeaders', null))
   const address = search === '' ? '' : `?${search}`
   const text = JSON.stringify(asked)
   return {
-    ...{ kind: 'admitted', call: { ask, says: [], user } },
+    ...{ kind: 'admitted', call: { ask, says: [], user, change } },
     leaving: {
       path: url.pathname + address,
       body: body === null ? null : Buffer.from(text),

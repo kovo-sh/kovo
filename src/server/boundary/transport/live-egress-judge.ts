@@ -72,7 +72,7 @@ export type EgressRefusal = Extract<EgressVerdict, { readonly kind: 'refuse' }>
 
 /** The broker's `reasonCode` of a refusal: the target is forkable, or its forkability did not settle. */
 export const egressRefusalReasonCode = (
-  refusal: EgressRefusal,
+  refusal: Pick<EgressRefusal, 'code'>,
 ): 'fork_scope_unsupported' | 'fork_unavailable' =>
   refusal.code === 'forkability_unsettled' ? 'fork_unavailable' : 'fork_scope_unsupported'
 

@@ -1,9 +1,10 @@
 /**
  * UI tier (real Chromium): the scan's browser on pages that show what the lab's Firestore holds. Ada and Bob sign in once, with
  * Kovo's own sign-in browser; then a scan opens their pages with the saved sessions. Each sees their own list, a visitor only what
- * is public, a page that stays open hears of a change made meanwhile, and listening makes no visit longer. A change that a page wants
- * to make is told and does not leave, and a frame of another site gets nothing. Counted is what arrived at Kovo's real Firestore
- * server. The rules one by one: `tests/firestore-scan-pages.test.ts`.
+ * is public, a page that stays open hears of a change made meanwhile, and listening makes no visit longer. A button saves, waits while a
+ * proof holds the data, and is marked: a proof in whose time a page or a sign-in changed something does not stand. Without an address for
+ * the data a change is told and does not leave, and a frame of another site gets nothing. Counted is what arrived at Kovo's real
+ * Firestore server. The rules one by one: `tests/firestore-scan-pages.test.ts`.
  *
  * With the unchanged `firebase` library only under `KOVO_REQUIRE_DOCKER_TESTS=1`: it comes from a small image with pinned npm packages.
  */
@@ -12,7 +13,9 @@ import { before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { KOVO_EXECUTION_ATTESTATION_BINDING } from '../../src/server/boundary/browser/scoped-browser-attestor.ts'
 import { scopedRenderSweepPort } from '../../src/server/verify/coding-prove/prove-browser-render-sweep.ts'
+import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { firebaseLibraries } from '../helpers/firebase-libraries.ts'
+import { startScanRun } from '../helpers/firestore-scan-run.ts'
 import {
   ADA,
   BOB,
@@ -53,15 +56,19 @@ const ASKS = `
     ...(token ? { headers: 'Authorization:Bearer ' + token + '\\r\\n' } : {}),
   }) }).then(async answer => /"c","([^"]+)"/.exec(await answer.text())[1])
   const read = (path, token) => fetch(documents + '/' + path, { headers: signed(token) }).then(answer => 'got ' + answer.status)
-  const commit = (path, token) => fetch(documents + ':commit', { method: 'POST', headers: signed(token),
-    body: JSON.stringify({ writes: [{ update: { name: '${DATABASE}/documents/' + path, fields: { t: { stringValue: 'by the page' } } } }] }) })
+  const nameOf = path => '${DATABASE}/documents/' + path
+  const says = (path, t) => ({ update: { name: nameOf(path), fields: { t: { stringValue: t } } } })
+  const commits = (writes, token) => fetch(documents + ':commit', { method: 'POST', headers: signed(token),
+    body: JSON.stringify({ writes }) }).then(answer => { if (!answer.ok) throw new Error(answer.status) })
+  const commit = (path, token) => commits([says(path, 'by the page')], token)
   const shown = new Map()
   const show = document => {
     shown.set(document.name, document.fields.t.stringValue)
     globalThis.list.innerHTML = [...shown.values()].map(text => '<li>' + text + '</li>').join('')
   }
   const tell = text => fetch('/seen?' + encodeURIComponent(text))`
-const LOGIN = `<!doctype html><form id="login"><input name="email" type="email">
+/** `then`: what the page does with the token before it shows that somebody is signed in. */
+const login = (then = '') => `<!doctype html><form id="login"><input name="email" type="email">
   <input name="password" type="password"><button type="submit">Go</button></form><script>
   document.getElementById('login').addEventListener('submit', async event => {
     event.preventDefault()
@@ -69,10 +76,15 @@ const LOGIN = `<!doctype html><form id="login"><input name="email" type="email">
     const signedIn = await fetch(${JSON.stringify(SIGN_IN)}, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email, password, returnSecureToken: true }) })
     const { idToken, localId } = await signedIn.json()
+    ${then}
     localStorage.setItem('session', JSON.stringify({ uid: localId, idToken }))
     document.getElementById('login').remove()
   })
 </script>`
+/** As many apps do: the account's own record is written at every sign-in. */
+const LOGIN_WITH_RECORD = login(`await fetch('https://firestore.googleapis.com/v1/${DATABASE}/documents:commit', { method: 'POST',
+      headers: { authorization: 'Bearer ' + idToken },
+      body: JSON.stringify({ writes: [{ update: { name: '${DATABASE}/documents/kc_signed/' + localId, fields: { t: { stringValue: email } } } }] }) })`)
 const LIST = `<!doctype html><ul id="list"></ul>`
 const PAGES: Record<string, string> = {
   // Asks once.
@@ -98,6 +110,23 @@ const PAGES: Record<string, string> = {
   </script>`,
   '/saves': `<!doctype html><button id="save">Save</button><script>${ASKS}
     document.getElementById('save').onclick = () => commit('kc_signed/' + uid, idToken).then(() => tell('saved'), () => tell('not saved'))
+  </script>`,
+  // One button for each way in which a page changes a list. With \`?as=\` it asks with a token that somebody hands it.
+  '/tasks': `<!doctype html>${['add', 'finish', 'remove'].map(id => `<button id="${id}">${id}</button>`).join('')}<script>${ASKS}
+    const token = new URLSearchParams(location.hash.slice(1)).get('as') ?? idToken
+    const does = {
+      add: () => commits([{ ...says('kc_signed/new', 'Buy tea'), currentDocument: { exists: false } }], token),
+      finish: async () => {
+        const got = await fetch(documents + ':batchGet', { method: 'POST', headers: signed(token),
+          body: JSON.stringify({ documents: [nameOf('kc_signed/old')] }) })
+        const [{ found }] = await got.json()
+        const { updateTime, fields } = found
+        await commits([{ ...says('kc_signed/old', fields.t.stringValue + ' (done)'), currentDocument: { updateTime } }], token)
+      },
+      remove: () => commits([{ delete: nameOf('kc_signed/gone') }], token),
+    }
+    for (const [id, act] of Object.entries(does))
+      document.getElementById(id).onclick = () => act().then(() => tell(id), () => tell('not ' + id))
   </script>`,
   // Wants to change something as soon as it is open.
   '/saves-at-once': `${LIST}<script type="module">${ASKS}
@@ -126,8 +155,12 @@ const note = (owner: string, t: string) => ({
 })
 const SHOWS = { shows: ['li'] }
 
-/** The lab with a note of each account and a public one, and both accounts signed in. */
-async function startScan(t: Parameters<typeof startFirebaseLab>[0], routes: AppRoutes) {
+/** The lab with a note of each account and a public one, and both accounts signed in. `address`: whether a scan can ask for the data. */
+async function startScan(
+  t: Parameters<typeof startFirebaseLab>[0],
+  routes: AppRoutes,
+  address: 'no_address' | 'address' = 'no_address',
+) {
   const lab = await startFirebaseLab(t, 'firestore')
   const { put } = lab.firestore
   await put('kc_notes/a1', note('ada', 'Milk'))
@@ -135,13 +168,14 @@ async function startScan(t: Parameters<typeof startFirebaseLab>[0], routes: AppR
   await put('kc_notes/b1', note('bob', 'Paint'))
   await put('kc_open/hello', note('nobody', 'Welcome'))
   const app = await startApp(t, routes)
-  const kovo = kovoProject(t, lab, app)
+  const data = address === 'address' ? lab.firestore.data : null
+  const kovo = kovoProject(t, lab, app, 5_000, data)
   await Promise.all([kovo.signIn('ada', ADA), kovo.signIn('bob', BOB)])
   lab.firestore.arrived.length = 0
   return { lab, app, kovo, put }
 }
 const BY_HAND: AppRoutes = {
-  'GET /login': () => ({ body: LOGIN }),
+  'GET /login': () => ({ body: login() }),
   ...Object.fromEntries(
     Object.entries(PAGES).map(([path, body]) => [
       `GET ${path}`,
@@ -191,11 +225,11 @@ test("each account's page shows its own list, and one that stays open hears of a
   await showsToEach(t, await startScan(t, BY_HAND))
 })
 
-test('a change that a page wants to make is told and does not leave, and the visit goes on', async t => {
+test('without an address for the data a change is told and does not leave, and the visit goes on', async t => {
   const { lab, app, kovo } = await startScan(t, BY_HAND)
   const why =
-    'Kovo does not let a page change data in Firestore during a scan yet (commit): a button that saves something does nothing here, ' +
-    'and that is no fault of the app'
+    'Kovo did not send a change that the page wanted to make in kc_signed in Firestore: the project has no address at which a scan asks ' +
+    'for this data. A button that makes it does nothing here, and that is no fault of the app'
   const visited = await kovo.visit('ada', '/saves-at-once', SHOWS)
   assert.deepEqual(visited.subresources?.heldBack, [{ reason: why, count: 1 }])
   assert.deepEqual(itemsOf(visited.domSnippet), ['Bread', 'Milk'])
@@ -221,6 +255,154 @@ test('a change that a page wants to make is told and does not leave, and the vis
   assert.equal(swept.kind, 'loaded', JSON.stringify(swept))
   assert.equal(lab.firestore.emulator.fieldsOf('kc_signed/ada'), null)
   assert.ok(!lab.firestore.arrived.some(({ path }) => path.endsWith(':commit')))
+})
+
+/** The same with an address for the data, three tasks and a run. */
+async function startRun(t: Parameters<typeof startFirebaseLab>[0], routes: AppRoutes) {
+  const scan = await startScan(t, routes, 'address')
+  for (const task of ['old', 'gone'])
+    await scan.put(`kc_signed/${task}`, { t: { stringValue: task } })
+  const { lab, kovo, app } = scan
+  const run = await startScanRun(t, kovo, app, lab.firestore.data)
+  lab.firestore.arrived.length = 0
+  const task = (id: string) => lab.firestore.emulator.fieldsOf(`kc_signed/${id}`)?.t?.stringValue
+  const commits = () => lab.firestore.arrived.filter(({ body }) => body.includes('"writes"')).length
+  /** Until the page has told `count` things. */
+  const told = async (count: number) => {
+    while (app.seen.length < count) await new Promise(done => setTimeout(done, 5))
+    return app.seen
+  }
+  return { ...scan, run, task, commits, told }
+}
+type Run = Awaited<ReturnType<typeof startRun>>
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms))
+
+/** One button adds a task, one finishes one in a transaction, one deletes one; each is marked, and none is evidence. */
+async function buttonsSave({ run, app, task, told }: Run): Promise<void> {
+  const { page, heldBack } = await run.open('ada')
+  await page.goto(`${app.origin}/tasks`)
+  for (const [i, id] of ['add', 'finish', 'remove'].entries()) {
+    await page.locator(`#${id}`).click()
+    assert.equal((await told(i + 1)).at(-1), id, heldBack.join())
+  }
+  await page.close()
+  assert.deepEqual([task('new'), task('old'), task('gone')], ['Buy tea', 'old (done)', undefined])
+  assert.deepEqual(heldBack, [])
+  const marks = run.marks()
+  assert.equal(marks.length, 3)
+  assert.ok(marks.every(({ method, settledAfterSeq }) => method === 'POST' && settledAfterSeq !== null))
+  assert.ok(!run.factLog.orderedExchanges().some(({ origin }) => origin.includes('googleapis')))
+}
+
+test('a button adds, one finishes in a transaction and one deletes, each marked and none evidence', async t => {
+  await buttonsSave(await startRun(t, BY_HAND))
+})
+
+test('while a proof holds the data a button waits, and a proof in whose time it saves does not stand', async t => {
+  const { run, app, task, commits, told } = await startRun(t, BY_HAND)
+  const { page } = await run.open('ada')
+  await page.goto(`${app.origin}/tasks`)
+  assert.equal(await run.proves(async () => {}), 'confirmed')
+
+  const release = await run.holds()
+  const before = commits()
+  await page.locator('#add').click()
+  await pause(300)
+  assert.deepEqual([commits(), task('new'), app.seen], [before, undefined, []])
+  assert.deepEqual(run.marks(), [], 'what waits has changed nothing')
+  release()
+  assert.deepEqual(await told(1), ['add'])
+
+  const during = await run.proves(async () => {
+    await page.locator('#remove').click()
+    await told(2)
+  })
+  assert.equal(during, 'foreign_mutations_in_window')
+  assert.equal(await run.proves(async () => {}), 'confirmed', 'the next one stands again')
+  // A page that closes while its change waits: that one is never made.
+  const again = await run.holds()
+  await page.locator('#finish').click()
+  await pause(300)
+  await page.close()
+  again()
+  await pause(100)
+  assert.equal(task('old'), 'old')
+})
+
+test('a sign-in in the middle of a scan is marked, and waits when the clock asked for it', async t => {
+  const { lab, kovo, run, commits } = await startRun(t, {
+    ...BY_HAND,
+    'GET /login': () => ({ body: LOGIN_WITH_RECORD }),
+  })
+  assert.deepEqual(run.marks(), [], 'the sign-ins before the scan mark nothing')
+  const ada = kovo.ids.get('ada') ?? assert.fail()
+  const signsIn = async () => {
+    const minted = await kovo.manager.mintIsolatedPersonaSession('ada', run.runId, {
+      ...{ storage: kovo.store, projectId: kovo.projectId, personaId: ada },
+      universe: CANONICAL_LOGIN,
+    })
+    assert.equal(minted.kind, 'minted')
+  }
+  assert.equal(await run.proves(signsIn), 'foreign_mutations_in_window')
+  assert.equal(await run.proves(async () => {}), 'confirmed')
+  assert.equal(run.marks().length, 1)
+
+  // A round that holds the data and waits for a sign-in gets one.
+  const release = await run.holds()
+  await signsIn()
+  assert.equal(run.marks().length, 2)
+  const before = commits()
+  const arrived = lab.arrived.length
+  const byClock = kovo.manager.startRunRefreshers(kovo.store, run.runId, kovo.projectId, [ada])
+  while (!lab.arrived.slice(arrived).some(({ path }) => path.includes('signInWithPassword')))
+    await pause(5)
+  await pause(300)
+  assert.equal(commits(), before, 'it waits')
+  release()
+  await byClock
+  assert.equal(commits(), before + 1)
+  assert.equal(run.marks().length, 3)
+})
+
+test("a visit that may write nothing writes nothing, and Bob's page changes nothing with Ada's token", async t => {
+  const { run, app, commits, kovo, told, task } = await startRun(t, BY_HAND)
+  const { labGateway } = run.grant
+  assert.ok(labGateway?.kind === 'gateway')
+  const asked: string[] = []
+  const { page, heldBack } = await run.open('ada', {
+    kind: 'admitted',
+    admit: async ({ method, url }) => {
+      if (method === 'GET') return
+      asked.push(`${method} ${url}`)
+      throw new Error('this visit only reads')
+    },
+    ...{ admitTunnel: async () => undefined, admitClientMessage: async () => undefined },
+  })
+  await page.goto(`${app.origin}/tasks`)
+  await page.locator('#add').click()
+  assert.deepEqual(await told(1), ['not add'])
+  await page.close()
+  assert.deepEqual(asked, [`POST ${labGateway.origin}/v1/${DATABASE}/documents:commit`])
+  assert.match(heldBack.join(), /in kc_signed in Firestore: this visit does not allow it\. A button/)
+
+  const nonce = 'scanPagesNonce0123456789abcdefABCDEF'
+  const swept = await scopedRenderSweepPort(
+    ...([run.runtime, AbortSignal.timeout(30_000), () => undefined] as const),
+  ).visit({
+    ...{ persona: 'ada', url: `${app.origin}/saves-at-once`, timeoutMs: 30_000 },
+    attestationNonce: nonce,
+    guard: { kind: 'consult', consult: ({ method }) => (method === 'GET' ? 'proceed' : 'abort') },
+  })
+  assert.equal(swept.kind, 'loaded', JSON.stringify(swept))
+
+  const session = kovo.personasOf('ada').get('ada')?.session ?? assert.fail()
+  const token = /eyJ[\w-]+\.[\w-]+\.[\w-]+/.exec(JSON.stringify(session))?.[0] ?? assert.fail()
+  const bobs = await run.open('bob')
+  await bobs.page.goto(`${app.origin}/tasks#as=${token}`)
+  await bobs.page.locator('#add').click()
+  assert.deepEqual((await told(2)).slice(1), ['not add'])
+  await bobs.page.close()
+  assert.deepEqual([commits(), task('new'), run.marks()], [0, undefined, []])
 })
 
 test("a frame of another site gets nothing, and a stored script runs in the app's page and is seen", async t => {
@@ -262,13 +444,20 @@ const loaded = (version: (typeof VERSIONS)[number], code: string): string =>
       const find = user => (user ? db.collection('kc_notes').where('owner', '==', user.uid) : db.collection('kc_open'))
       const once = (found, then) => found.get().then(got => then(got.docs.map(one => one.data().t)))
       const watch = (found, then) => found.onSnapshot(got => then(got.docs.map(one => one.data().t)))
+      const at = id => db.doc('kc_signed/' + id)
+      const does = {
+        add: () => at('new').set({ t: 'Buy tea' }),
+        finish: () => db.runTransaction(async all => all.update(at('old'), { t: (await all.get(at('old'))).data().t + ' (done)' })),
+        remove: () => at('gone').delete(),
+      }
       ${code}</script>`
     : `<script type="importmap">
       {"imports":{"https://www.gstatic.com/firebasejs/${version}/firebase-app.js":"/lib/app.js"}}</script>
       <script type="module">
       import { initializeApp } from '/lib/app.js'
       import { getAuth, onAuthStateChanged, signInWithEmailAndPassword } from '/lib/auth.js'
-      import { collection, getDocs, getFirestore, onSnapshot, query, where } from '/lib/firestore.js'
+      import { collection, deleteDoc, doc, getDocs, getFirestore, onSnapshot, query, runTransaction, setDoc, where }
+        from '/lib/firestore.js'
       const app = initializeApp(${CONFIG})
       const auth = getAuth(app)
       const signIn = (email, password) => signInWithEmailAndPassword(auth, email, password)
@@ -277,6 +466,12 @@ const loaded = (version: (typeof VERSIONS)[number], code: string): string =>
       const find = user => (user ? query(collection(db, 'kc_notes'), where('owner', '==', user.uid)) : collection(db, 'kc_open'))
       const once = (found, then) => getDocs(found).then(got => then(got.docs.map(one => one.data().t)))
       const watch = (found, then) => onSnapshot(found, got => then(got.docs.map(one => one.data().t)))
+      const at = id => doc(db, 'kc_signed/' + id)
+      const does = {
+        add: () => setDoc(at('new'), { t: 'Buy tea' }),
+        finish: () => runTransaction(db, async all => all.update(at('old'), { t: (await all.get(at('old'))).data().t + ' (done)' })),
+        remove: () => deleteDoc(at('gone')),
+      }
       ${code}</script>`
 const SHOW = `const show = texts => { document.getElementById('list').innerHTML = texts.map(text => '<li>' + text + '</li>').join('') }`
 const LIBRARY_LOGIN = `<!doctype html><form id="login"><input name="email" type="email">
@@ -288,7 +483,14 @@ const SIGNS_IN = `document.getElementById('login').addEventListener('submit', as
     document.getElementById('login').remove()
   })`
 
-test('the pages of an app with the unchanged library show the same', { skip: SKIP }, async t => {
+const BUTTONS = `<!doctype html>${['add', 'finish', 'remove'].map(id => `<button id="${id}">${id}</button>`).join('')}`
+const ACTS = `const tell = text => fetch('/seen?' + encodeURIComponent(text))
+  onUser(() => {
+    for (const [id, act] of Object.entries(does))
+      document.getElementById(id).onclick = () => act().then(() => tell(id), error => tell('not ' + id + ' ' + error.code))
+  })`
+
+test('the pages of an app with the unchanged library show and save the same', { skip: SKIP }, async t => {
   const library = await firebaseLibraries(t, VERSIONS)
   for (const version of VERSIONS)
     await t.test(`firebase ${version}`, async t => {
@@ -297,14 +499,16 @@ test('the pages of an app with the unchanged library show the same', { skip: SKI
         body,
       })
       const page = (html: string, code: string) => () => ({ body: html + loaded(version, code) })
-      const scan = await startScan(t, {
+      const routes: AppRoutes = {
         'GET /lib/app.js': script(library[version].app),
         'GET /lib/auth.js': script(library[version].auth),
         'GET /lib/firestore.js': script(library[version].firestore),
         'GET /login': page(LIBRARY_LOGIN, SIGNS_IN),
         'GET /reads': page(LIST, `${SHOW}; onUser(user => once(find(user), show))`),
         'GET /listens': page(LIST, `${SHOW}; onUser(user => watch(find(user), show))`),
-      })
-      await showsToEach(t, scan)
+        'GET /tasks': page(BUTTONS, ACTS),
+      }
+      await showsToEach(t, await startScan(t, routes))
+      await buttonsSave(await startRun(t, routes))
     })
 })

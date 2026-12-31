@@ -20,8 +20,10 @@
  *            rest of such a request is searched like any other.
  *   moment   a request is let go once, in `exchangeThroughGate`: judged again when its connection stands, right before its
  *            bytes go. Until its answer is here, `end` of the session or the caller's signal ends that connection.
- *   changes  what a sign-in page changed at Firestore is made there although the page is gone. `endChanges` lets no new one leave, and
+ *   changes  what a page changed at Firestore is made there although the page is gone. `endChanges` lets no new one leave, and
  *            waits until each that was on its way has its answer; when nobody listens for one any more, the session asks for it itself.
+ *            Each one waits until its turn begins (`lab-firestore-turns.ts`). The turn is over when the answer to it is here, which in a
+ *            channel is later than the answer to its request, or when the browser is gone.
  *
  * A vendor hop is navigation only: it never enters the broker, the exchange recorder or the evidence log, so a vendor
  * page is never a scan target and never yields a finding.
@@ -55,6 +57,7 @@ import {
   type ChangesUnderWay,
   type FirestoreCall,
 } from './lab-firestore-service.ts'
+import { OUTSIDE_SCAN, type ChangeTurn, type ChangeTurns } from './lab-firestore-turns.ts'
 import { searchSecrets, type SentBody } from './secret-search.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
@@ -189,6 +192,12 @@ export class LabVendorSession {
   readonly #jar = new Map<string, Map<string, string>>()
   readonly #firebase: LabFirebaseCustody
   readonly #firestore: LabFirestoreCustody
+  readonly #turns: ChangeTurns
+  /** The turn of each message with a change that is under way. The library says one again when its answer is late. */
+  readonly #turnOf = new Map<string, Promise<ChangeTurn>>()
+  /** A scan's page closes: what still waits for its turn does not leave. A sign-in is over only when each change of it was made. */
+  readonly #dropsWaiting: boolean
+  readonly #closing = new AbortController()
   readonly #ended = new AbortController()
   /** Where this browser's Firestore is, since it asked something there. */
   #data: { readonly match: VendorMatch; readonly headers: RawCallerHeaders } | null = null
@@ -200,6 +209,8 @@ export class LabVendorSession {
     this.#firestore = new LabFirestoreCustody(browser, token =>
       this.#firebase.isIdTokenOfItsOwn(token),
     )
+    this.#turns = browser.kind === 'no_account' ? OUTSIDE_SCAN : browser.turns
+    this.#dropsWaiting = browser.kind === 'scan'
   }
 
   /** What its pages listen to at the lab's Firestore. */
@@ -218,6 +229,7 @@ export class LabVendorSession {
    */
   async endChanges(signal: AbortSignal): Promise<ChangesUnderWay> {
     this.#firestore.closeChanges()
+    if (this.#dropsWaiting) this.#closing.abort()
     await this.#changesAnswered(signal)
     this.#firestore.endChanges()
     return this.#firestore.changes()
@@ -225,9 +237,7 @@ export class LabVendorSession {
 
   async #changesAnswered(signal: AbortSignal): Promise<ChangesUnderWay> {
     const ended = AbortSignal.any([signal, this.#ended.signal])
-    const over = new Promise<void>(resolve =>
-      ended.addEventListener('abort', () => resolve(), { once: true }),
-    )
+    const over = whenAborted(ended)
     while (this.#firestore.changes() === 'under_way' && !ended.aborted) {
       const { promise } = this.#dataChanged
       for (const url of this.#firestore.unheard()) void this.#hear(url, ended)
@@ -249,6 +259,41 @@ export class LabVendorSession {
     if (outcome.kind === 'refused' && !signal.aborted) this.#firestore.cannotHear()
   }
 
+  /** Lets the change in `call` begin its turn, which {@link #endTurn} ends; null when it changes nothing. */
+  async #beginTurn(call: FirestoreCall, signal: AbortSignal): Promise<ChangeTurn | null> {
+    if (call.change === null) return null
+    const names = this.#firestore.changesIn(call)
+    const before = names.flatMap(name => this.#turnOf.get(name) ?? [])
+    if (names.length > 0 && before.length === names.length) {
+      const turns = await Promise.all(before)
+      return turns.find(({ kind }) => kind === 'refused') ?? { kind: 'begun', over: () => undefined }
+    }
+    const turn = this.#turns.begin(call.change, AbortSignal.any([signal, this.#closing.signal]))
+    for (const name of names) this.#turnOf.set(name, turn)
+    const forget = (): void => names.forEach(name => this.#turnOf.delete(name))
+    try {
+      const begun = await turn
+      if (begun.kind === 'refused') {
+        forget()
+        return begun
+      }
+      return { kind: 'begun', over: () => (forget(), begun.over()) }
+    } catch (error) {
+      forget()
+      this.#firestore.unanswered(call, false)
+      this.#dataEnded()
+      throw error
+    }
+  }
+
+  /** Ends the turn of `call` once each change in it has its answer, or once nobody can hear one any more. */
+  async #endTurn(call: FirestoreCall, over: () => void, ended: AbortSignal): Promise<void> {
+    const gone = whenAborted(ended)
+    while (!this.#firestore.hasAnswered(call) && !ended.aborted)
+      await Promise.race([this.#dataChanged.promise, gone])
+    over()
+  }
+
   #dataEnded(): void {
     const { resolve } = this.#dataChanged
     this.#dataChanged = Promise.withResolvers<void>()
@@ -259,21 +304,37 @@ export class LabVendorSession {
    * Send one browser request to its vendor host through the lab gate (`match` from {@link matchLabVendorHost}),
    * refusing it when its URL, headers or body hold any of the context's persona `secrets`, or a token the lab's Firebase
    * sign-in service gave this browser. That service and the lab's Firestore get a credential in the one place their files name.
+   * `withinMs`: how long it may take from when it may leave, so without the time in which a change waits for its turn; null: as long as
+   * `signal` lets it.
    */
   async exchange(
     match: VendorMatch,
     req: LabVendorRequest,
     secrets: readonly VendorSecret[],
     signal: AbortSignal,
+    withinMs: number | null = null,
   ): Promise<LabVendorOutcome> {
+    const ended = AbortSignal.any([signal, this.#ended.signal])
+    const inTime = (): AbortSignal =>
+      withinMs === null ? ended : AbortSignal.any([ended, AbortSignal.timeout(withinMs)])
+    let until = inTime()
     const judged = this.#judge(match, req, secrets, 'first')
     if (judged.kind === 'refused') return judged
     const { own } = judged
+    let turn: ChangeTurn | null = null
     if (own?.at === 'firestore') {
       this.#data ??= { match, headers: originOf(req.headers) }
-      if (this.#firestore.isTooEarly(own.call) && (await this.#changesAnswered(signal)) !== 'none')
+      if (this.#firestore.isTooEarly(own.call) && (await this.#changesAnswered(until)) !== 'none')
         return cancelled(match.host)
       this.#firestore.leaves(own.call)
+      turn = await this.#beginTurn(own.call, ended)
+      if (turn?.kind === 'refused') {
+        this.#firestore.unanswered(own.call, false)
+        this.#dataEnded()
+        const { reason } = this.#firestore.notBegun(own.call.change?.told ?? '', turn.why)
+        return refused('sign_in_service_refused', reason)
+      }
+      if (turn !== null) until = inTime()
     }
     if (own?.at === 'sign_in') this.#firebase.leaves(own.call)
     let left = false
@@ -285,13 +346,14 @@ export class LabVendorSession {
         left = again.kind === 'let_go'
         return again
       },
-      AbortSignal.any([signal, this.#ended.signal]),
+      until,
     )
     const answer = outcome.kind === 'answered' ? outcome.response : null
     if (own?.at === 'firestore') {
       if (answer === null) this.#firestore.unanswered(own.call, left)
       else this.#firestore.answered(own.call, answer.status, answer.body)
       this.#dataEnded()
+      if (turn !== null) void this.#endTurn(own.call, turn.over, ended)
     }
     if (outcome.kind === 'refused') return outcome
     const { status, body } = outcome.response
@@ -403,6 +465,11 @@ const originOf = (headers: RawCallerHeaders): RawCallerHeaders =>
   asRawCallerHeaders(
     Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() === 'origin')),
   )
+
+const whenAborted = (signal: AbortSignal): Promise<void> =>
+  signal.aborted
+    ? Promise.resolve()
+    : new Promise(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
 
 type GateExchange =
   | {
@@ -636,8 +703,9 @@ export async function answerLabVendorHop(
   req: LabVendorRequest,
   secrets: readonly VendorSecret[],
   signal: AbortSignal,
+  withinMs: number | null = null,
 ): Promise<LabVendorOutcome> {
-  const outcome = await session.exchange(match, req, secrets, signal)
+  const outcome = await session.exchange(match, req, secrets, signal, withinMs)
   if (outcome.kind === 'answered') {
     const { status, headers, body } = outcome.response
     await route.fulfill({ status, headers: fulfillHeaders(headers), body }).catch(() => undefined)

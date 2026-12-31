@@ -762,15 +762,17 @@ describe('a page of a scan', () => {
       onHeldBack: reason => void told.push(reason),
     })
 
-  test('changes nothing by the ways that a sign-in has, and each is told', async t => {
+  test('that may write nothing changes nothing by the ways that a sign-in has, and each is told', async t => {
     const lab = await signedIn(t)
     const { token, arrived, changed } = lab
     const told: string[] = []
     const page = lab.browserOf(pageOf(token, told))
     const id = idIn((await page.send(opens({ inForm: [line(token)] }))).text)
     const change = says(id, 1, JSON.stringify({ writes: [update(OWN)], streamToken: 'MA==' }))
+    // The greeting of a channel for changes changes nothing.
+    const forChanges = idIn((await page.send(greets(token))).text)
     const asks: Record<string, Asked> = {
-      'a channel for changes': greets(token),
+      'a change in a channel for changes': says(forChanges, 1, saying(update(OWN))),
       'a change in the channel Listen': {
         ...change,
         url: change.url.replace('/Write/', '/Listen/'),
@@ -784,7 +786,8 @@ describe('a page of a scan', () => {
     const theirs = await openWrite(lab.browser, token)
     await noneArrives(page, arrived, { goodbye: goodbye(theirs), wait: hears(theirs) })
     assert.deepEqual(changed(), [])
-    for (const reason of told) assert.ok(!reason.includes('kc_') && !reason.includes('ada'), reason)
+    for (const reason of told)
+      assert.ok(!reason.replace(' in kc_signed ', ' ').includes('kc_') && !reason.includes('ada'), reason)
     assert.equal((await page.send(get(`${HOST}/v1/${NOTE}`, bearer(token)))).status, 200)
   })
 

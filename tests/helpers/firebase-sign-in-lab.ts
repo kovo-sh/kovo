@@ -13,7 +13,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { registerLabVendorRoutesSchema, type LabVendorRoutes } from '../../src/domain.ts'
+import {
+  type LabGateway,
+  registerLabGatewaySchema,
+  registerLabVendorRoutesSchema,
+  type LabVendorRoutes,
+} from '../../src/domain.ts'
 import { testPersonaAuth } from '../../src/server/boundary/auth/persona-auth-probe.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import {
@@ -26,6 +31,7 @@ import {
   ScopedBrowser,
 } from '../../src/server/boundary/browser/scoped-browser.ts'
 import type { BrowserRequestGuard } from '../../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { registerLabGateway } from '../../src/server/boundary/custody/lab-gateway.ts'
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import {
   createProjectPersona,
@@ -48,6 +54,7 @@ const cli = (file: string) =>
   import(pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src', file)).href)
 const labCa: any = await cli('lab-ca.mjs')
 const { FIREBASE }: any = await cli('lab-firebase.mjs')
+const { firestoreGateway }: any = await cli('lab-firestore.mjs')
 const { listening, startRig }: any = await import('./lab-firebase-rig.mjs' as string)
 
 export const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
@@ -89,6 +96,8 @@ export async function startFirestore(
   const arrived: Omit<Arrived, 'status' | 'answer'>[] = []
   return {
     ...{ emulator, arrived, log, port: started.port as number },
+    /** Where a scan asks for the same data by plain calls. */
+    data: `http://127.0.0.1:${started.plainPort as number}`,
     /** How long a request in which a page waits for news is on its way to the server. */
     slow: { newsMs: 0 },
     /** What an administrator changes, as somebody else than the page. */
@@ -230,30 +239,51 @@ export type App = Awaited<ReturnType<typeof startApp>>
 
 const VISIT_MS = 30_000
 
-/** The project of the lab in Kovo's own store: its accounts sign in as in a run, and a scan's browser opens their pages. */
-export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutMs = 5_000) {
+/**
+ * The project of the lab in Kovo's own store: its accounts sign in as in a run, and a scan's browser opens their pages. `data`: where a
+ * scan asks for the app's data, registered as a boot registers it; without it the project has no such address.
+ */
+export function kovoProject(
+  t: TestContext,
+  lab: FirebaseLab,
+  app: App,
+  timeoutMs = 5_000,
+  data: string | null = null,
+) {
   const store = new Store(join(lab.dir, 'data'))
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Lab', seeds: [app.origin], environment: 'local-lab' },
+    ...{ requestId: randomUUID(), name: 'Lab', environment: 'local-lab' },
+    seeds: data === null ? [app.origin] : [app.origin, data],
   })
+  const gateway: LabGateway =
+    data === null
+      ? { kind: 'none' }
+      : { ...firestoreGateway('app-a-lab', (name: string) => `app-a-${name}`), origin: data }
+  const boot = { requestId: randomUUID(), projectId, gateway }
+  registerLabGateway(store, registerLabGatewaySchema.parse(boot))
   const requestId = randomUUID()
   registerLabVendorRoutes(
     store,
     registerLabVendorRoutesSchema.parse({ requestId, projectId, routes: lab.routes }),
   )
-  const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'], timeoutMs })
+  const sessionPoolOptions = { minRefreshIntervalMs: 0 }
+  const resolveHost = async () => ['127.0.0.1']
+  const manager = new PersonaAuthManager({ resolveHost, timeoutMs, sessionPoolOptions })
+  t.after(() => manager.stopAll())
   const ids = new Map<string, string>()
   const signIn = async (
     handle: string,
     account: { email: string; password: string },
     path = '/login',
     afterSignIn: AfterSignIn = CLOSE_AFTER_SIGN_IN,
+    refreshIntervalSec?: number,
   ) => {
     const { id } = createProjectPersona(store, {
       ...{ requestId: randomUUID(), projectId, handle, roleLabel: handle, authKind: 'login' },
-      originAllowlist: [app.origin],
+      originAllowlist: data === null ? [app.origin] : [app.origin, data],
       loginConfig: {
+        ...(refreshIntervalSec === undefined ? {} : { refreshIntervalSec }),
         ...{ adapter: 'browser_session', email: account.email, loginUrl: `${app.origin}${path}` },
       },
       ...{ secret: account.password, canaryMarkers: [] },
@@ -345,6 +375,8 @@ export function kovoProject(t: TestContext, lab: FirebaseLab, app: App, timeoutM
   return {
     store,
     projectId,
+    manager,
+    ids,
     signIn,
     check,
     visit,

@@ -10,6 +10,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   readSignInRequest,
   type SignInDestination,
@@ -41,13 +42,13 @@ const RIGHT = JSON.stringify({ email: ADA.email, password: ADA.password, returnS
 const OAUTH2 = 'https://oauth2.googleapis.com/token'
 const SECRET: SignInStepIntent = { kind: 'secret', typed: ADA.password, account: ADA.email }
 const signInBrowser = (lab: Pick<ReviewLab, 'routes'>, password = ADA.password) =>
-  vendorBrowser(lab, { kind: 'sign_in', typed: () => ({ password, account: ADA.email }) }, [
+  vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => ({ password, account: ADA.email }) }, [
     password,
   ])
 
 /** The production route with its signal and its session in the hands of the test. */
 function sending({ routes }: Pick<ReviewLab, 'routes'>, body: string) {
-  const session = new LabVendorSession({ kind: 'sign_in', typed: () => TYPED })
+  const session = new LabVendorSession({ kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => TYPED })
   const over = new AbortController()
   const url = new URL(SIGN_IN_URL)
   const match = matchLabVendorHost(routes, url)
@@ -100,7 +101,7 @@ describe('the moment a request leaves', () => {
     const match = matchLabVendorHost(lab.routes, url)
     assert.ok(match.kind === 'vendor')
     const headers = asRawCallerHeaders({})
-    const session = new LabVendorSession({ kind: 'sign_in', typed: () => gate.typedPassword() })
+    const session = new LabVendorSession({ kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => gate.typedPassword() })
     let stepOver = false
     const { outcome } = await gate.withSubmit(SECRET, 5, async () => {
       const request = await readSignInRequest({

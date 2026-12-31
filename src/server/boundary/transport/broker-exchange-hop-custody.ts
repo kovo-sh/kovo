@@ -18,6 +18,7 @@ import { brokerDialOf, egressRefusalReasonCode, type RunEgressSeal } from './liv
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
+import { quiesceWorkerId } from './broker-origin-quiesce.ts'
 import { sessionShareRefusal } from '../identity/cookie-ablation.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -332,6 +333,55 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     if (verdict.kind !== 'admit')
       this.denyExchangeHop(s, req, grant, method, verdict.message, egressRefusalReasonCode(verdict))
     return verdict.ticket
+  }
+
+  /**
+   * Asks for a page's write that leaves by another way than this broker (one at the lab's Firestore) what `executeHttp` asks before it
+   * sends `req`: the run's admission with its approval, and the live egress judge. The judge is asked of `req`, and of each of
+   * `changed`, the addresses of what the write changes where that of `req` names none. Nothing is sent or recorded; a refusal throws.
+   */
+  async admitPageWrite(
+    req: BrokerHttpRequest,
+    changed: readonly URL[],
+    grant: Grant,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { method, egress } = req
+    this.getKillSwitch().assertAllowed(grant.tenantId ?? null)
+    const { url: at, initialOrigin: origin } = this.prepareHttpRequest(req, grant)
+    const port = Number(at.port || (at.protocol === 'https:' ? '443' : '80'))
+    const dial = { kind: 'logical_unpinned', origin, port } as const
+    const { judge } = this.authCustody.liveEgress.judgeOf(
+      this.resolveScopeRunKey(req, grant),
+      egress.roundId,
+    )
+    for (const url of [at, ...changed]) {
+      const hop = { kind: 'http_request', plane: egress.plane, method, url, dial } as const
+      const verdict = await judge(hop, signal)
+      if (verdict.kind === 'admit') continue
+      const { message: reason } = verdict
+      const meta = { reasonCode: 'broker_denied', reason, method, path: req.pathAndQuery } as const
+      const persona = req.persona === undefined ? {} : { persona: req.persona }
+      this.auditDenied(grant, origin, { ...meta, ...persona }, req.secrets)
+      throw new BrokerDenied(reason, egressRefusalReasonCode(verdict))
+    }
+  }
+
+  /**
+   * The turn of such a write at its origin, as every write takes one: resolves once no other worker holds the origin, and keeps each
+   * exclusive hold waiting until the returned release, which may be called twice. Rejects with an `OriginQuiesceError`.
+   */
+  async enterPageWrite(
+    write: Pick<BrokerHttpRequest, 'origin' | 'runId' | 'assignmentId' | 'leaseToken'>,
+    grant: Pick<Grant, 'scopePolicy'>,
+    signal: AbortSignal,
+  ): Promise<() => void> {
+    const { release } = await this.originQuiesce.enterHop({
+      ...{ runKey: this.resolveScopeRunKey(write, grant), origin: write.origin },
+      ...{ workerId: quiesceWorkerId(write), leaseToken: write.leaseToken ?? null },
+      ...{ mutating: true, signal, forkDial: null },
+    })
+    return release
   }
 
   /**
