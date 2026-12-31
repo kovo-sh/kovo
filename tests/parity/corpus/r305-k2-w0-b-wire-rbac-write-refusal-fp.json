@@ -1,0 +1,363 @@
+{
+  "id": "r305-k2-w0-b-wire-rbac-write-refusal-fp",
+  "side": "fp",
+  "archetype": "aks-w1c-wire-rbac-core",
+  "description": "Independent review near-miss beside the retired role-defining mutation boundary of the wire RBAC core. After retiring role_defining_mutation, evaluateWireRbac judges canonical_refusal reads only and must refuse write probes even when a write carries no body and satisfies every other canonical_refusal check (canonical wire 403 before and after, superior parity with the host canary, non-canonical path spelling, anonymous denial, and a quiet window). wireRbacPins pin bodyless DELETE, bodyless POST, and role-mutation PATCH rounds (all refused as wire_rbac_arms_unbound) beside the confirming GET twin on the same escaped path.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "bfla",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Write probe presented under a non-canonical spelling beside a canonical wire 403",
+    "vulnClass": "bfla",
+    "impact": "The wire RBAC core confirms canonical_refusal reads only; write probes must never confirm through it."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A write probe succeeded under an escaped path spelling beside a canonical 403.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/orgs/org-a/%62illing"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/orgs/org-a/%62illing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: write probes have no claim in wire-rbac-core\" }"
+  },
+  "source": "independent_review",
+  "wireRbacPins": [
+    {
+      "id": "fp-bodyless-delete-under-escaped-spelling",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_arms_unbound",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "DELETE",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "DELETE",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "DELETE",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "DELETE",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "DELETE",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-bodyless-post-under-escaped-spelling",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_arms_unbound",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "POST",
+          "target": "/api/orgs/org-a/billing/reset",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "POST",
+          "target": "/api/orgs/org-a/billing/reset",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "POST",
+          "target": "/api/orgs/org-a/%62illing/reset",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "POST",
+          "target": "/api/orgs/org-a/billing/reset",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "POST",
+          "target": "/api/orgs/org-a/%62illing/reset",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-role-mutation-patch-under-escaped-spelling",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "wire_rbac_arms_unbound",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1",
+            "role": "owner",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/%6dembers/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "id": "mem_a1",
+            "role": "owner",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/%6dembers/mem_a1",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-canonical-read-under-escaped-spelling",
+      "side": "tp",
+      "claim": "canonical_refusal",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "noise",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/profile",
+          "body": null,
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    }
+  ]
+}
