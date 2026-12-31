@@ -8,6 +8,8 @@
  * O_APPEND write: dir 0700, file 0600) carrying `{ runId, jobId, branch, sha, reason, commitsAhead, downstreamCount,
  * at }`, instead of the failure surfacing only in the final DAG summary after every unrelated sibling settled.
  *
+ * An infra-fault `retry` (below) runs for every job, with or without anything waiting on it; only the alert needs a waiter.
+ *
  * Then ONE bounded salvage: only when the branch carries own commits (`commitsAhead > 0`, read from git, never the
  * row) AND the failure is a transient merge outcome with no verdict (`merge-unsettled`). A `merge-failed` row is never
  * salvaged here: its retry policy has ONE owner, `runAutoRepair` (repairMergeFailedRow), which already re-merged an
@@ -252,6 +254,24 @@ export function settleNodeResult<R extends { readonly exit: number }>(
     : { ...r, exit: out.exit, detail: out.detail }
 }
 
+/** The DAG_NODE_FAIL_EARLY line and ledger row of a failed node that something waits on. */
+function alertEarlyFailure(
+  rec: EarlyFailureRecord,
+  afterBranchWaiterCount: number,
+  decision: SalvageDecision,
+  { env, say }: Pick<EarlyFailDeps, 'env' | 'say'>,
+): void {
+  const { runId, jobId, branch, sha, commitsAhead } = rec
+  say(
+    `${PRE} ${DAG_NODE_FAIL_EARLY} run_id=${runId ?? '-'} id=${jobId} branch=${branch ?? '-'} ` +
+      `sha=${sha?.slice(0, 12) ?? '-'} reason=${JSON.stringify(rec.reason)} commits_ahead=${commitsAhead ?? '-'} ` +
+      `downstream=${rec.downstreamCount} after_branch_waiters=${afterBranchWaiterCount} ` +
+      `salvage=${decision.kind}:${decision.reason}`,
+  )
+  const ledgerErr = appendEarlyFailure(resolveKovoStateDir(env), rec)
+  if (ledgerErr) say(`${PRE} DAG_EARLY_FAIL_LEDGER_FAILED id=${jobId} error=${ledgerErr}`)
+}
+
 /**
  * Early-failure hook for one failed node (runDagDispatch calls it before the node's result is published). Returns
  * the node's final `{ exit, detail, salvaged }`.
@@ -279,7 +299,9 @@ export async function onDagNodeFailed(
   const own = new Set(dependents)
   const foreign = waiters.filter(w => w.runId !== runId || !own.has(w.id))
   const downstreamCount = dependents.length + foreign.length
-  if (downstreamCount === 0) return unchanged
+  const noVerdict =
+    f.detail === PREFLIGHT_INFRA_FAULT || f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL
+  if (downstreamCount === 0 && !noVerdict) return unchanged
   const { sha, commitsAhead } = branchFacts(deps.git, f.branch, f.baseSha)
   let verdict: MergeVerdict | null = null
   if (f.verdict && f.detail === MERGE_FAILED) {
@@ -304,14 +326,8 @@ export async function onDagNodeFailed(
     downstreamCount,
     at,
   }
-  say(
-    `${PRE} ${DAG_NODE_FAIL_EARLY} run_id=${runId ?? '-'} id=${jobId} branch=${f.branch ?? '-'} ` +
-      `sha=${sha?.slice(0, 12) ?? '-'} reason=${JSON.stringify(reason)} commits_ahead=${commitsAhead ?? '-'} ` +
-      `downstream=${downstreamCount} after_branch_waiters=${foreign.length} ` +
-      `salvage=${decision.kind}:${decision.reason}`,
-  )
-  const ledgerErr = appendEarlyFailure(resolveKovoStateDir(env), rec)
-  if (ledgerErr) say(`${PRE} DAG_EARLY_FAIL_LEDGER_FAILED id=${jobId} error=${ledgerErr}`)
+  // The alert is for whoever waits on the node: a retry nobody waits for has its own log line below.
+  if (downstreamCount > 0) alertEarlyFailure(rec, foreign.length, decision, { env, say })
   if (decision.kind === 'skip' || !f.land) return unchanged
   const resumes = f.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL || f.land === f.resumeJobDone
   if (decision.kind === 'retry' && resumes)

@@ -51,7 +51,7 @@ function rootHarness() {
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 20, concurrencyTopology: { explicitOverride: 8 }, deadlineMs: undefined },
     ...{ board, host, rootId: 'root', leadPacket: () => null, now: () => 0 },
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const spawn = async (args: object): Promise<void> => {
     const raw = JSON.stringify({ area: 'src/api', brief: 'prove it', ...args })

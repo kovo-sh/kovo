@@ -25,6 +25,7 @@ import { test, type TestContext } from 'node:test'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { Store } from '../src/server/store.ts'
+import { fakeBashTool } from './helpers/fake-tool.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
@@ -39,8 +40,7 @@ const SECRET =
   /credential|guardian-data|kovo\.sqlite|\.config\/kovo|compute-pool|anthropic|frozen-blind|oss-corpus|docker|kovo-worker:|sk-test/i
 
 /** One file per command: parallel ssh calls appending to a shared log would tear each other's records. */
-const SSH_SHIM = `#!/usr/bin/env bash
-WIRE_DIR='@WIRE_DIR@'; REMOTE_HOME='@REMOTE_HOME@'
+const SSH_SHIM = `WIRE_DIR='@WIRE_DIR@'; REMOTE_HOME='@REMOTE_HOME@'
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
 shift; host="$1"; shift
 [[ $# -eq 0 ]] && exit 0 # ControlMaster -O exit
@@ -54,15 +54,13 @@ if [[ "$host" != mac-* ]]; then
 fi
 exec env -i HOME="$REMOTE_HOME" PATH=/usr/bin:/bin sh -c "$*"
 `
-const SCP_SHIM = `#!/usr/bin/env bash
-WIRE_DIR='@WIRE_DIR@'
+const SCP_SHIM = `WIRE_DIR='@WIRE_DIR@'
 while [[ $# -gt 0 && "$1" != "--" ]]; do shift; done
 printf '%s\\t%s' "\${3%%:*}" "scp $(head -c 15 "$2") \${3#*:}" >"$(mktemp "$WIRE_DIR/XXXXXXXXXX")"
 cp "$2" "\${3#*:}"
 `
 /** The Mac's npm: installs what the fixture lockfiles need and records how it was called. */
-const NPM_STUB = `#!/usr/bin/env bash
-echo "$PWD $*" >>"$HOME/npm.log"
+const NPM_STUB = `echo "$PWD $*" >>"$HOME/npm.log"
 [[ " $* " == *" --ignore-scripts "* ]] || exit 9
 dir=.; [[ " $* " == *" --prefix worker "* ]] && dir=worker
 if [[ "$dir" = worker || "$PWD" == */worker ]]; then mkdir -p "$dir/node_modules/just-bash"; exit 0; fi
@@ -82,15 +80,14 @@ function fixture(t: TestContext, nodes: object[]) {
     join(root, d),
   ) as [string, string, string, string]
   for (const d of [bin, macBin, mac, join(local, 'worker')]) mkdirSync(d, { recursive: true })
-  const exe = (p: string, text: string) => writeFileSync(p, text, { mode: 0o755 })
   const wireDir = join(root, 'wire')
   mkdirSync(wireDir)
   // Written into the shims: ssh to a test machine starts without the coordinator's variables.
   const placed = (shim: string) =>
     shim.replaceAll('@WIRE_DIR@', wireDir).replaceAll('@REMOTE_HOME@', mac)
-  exe(join(bin, 'ssh'), placed(SSH_SHIM))
-  exe(join(bin, 'scp'), placed(SCP_SHIM))
-  exe(join(macBin, 'npm'), NPM_STUB)
+  fakeBashTool(join(bin, 'ssh'), placed(SSH_SHIM))
+  fakeBashTool(join(bin, 'scp'), placed(SCP_SHIM))
+  fakeBashTool(join(macBin, 'npm'), NPM_STUB)
   symlinkSync(process.execPath, join(macBin, 'node'))
   writeFileSync(join(mac, '.bash_profile'), `export PATH="${macBin}:$PATH"\n`)
 

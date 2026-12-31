@@ -95,7 +95,13 @@ test('every command ends with the code its envelope names, with --json and witho
       let out = ''
       const ctx = {
         ...{ env: {}, homedir: '/nonexistent-kovo-home', platform: 'linux', now: () => 0 },
-        ...{ write: chunk => (out += chunk), out: () => {}, err: () => {}, labNews: [] },
+        ...{
+          write: chunk => (out += chunk),
+          out: () => {},
+          err: () => {},
+          labNews: [],
+          namedEnds: [],
+        },
       }
       const what = `${command}: ${status}`
       const answer = json => onboardingCommand(ctx, { json }, command, emit => emit(status, 'x'))

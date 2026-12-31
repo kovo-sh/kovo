@@ -2,6 +2,7 @@
 // by `kovo scan` (waits until a hold), `kovo runs inspect` and the `kovo runs approve|deny|budget|...` controls.
 import { redactText } from './fix-prompt.mjs'
 import { kovoCommand } from './user-command.mjs'
+import { assertNever } from './util.mjs'
 
 /** The server's `raise_budget` / `scope` schema ceiling for `budgetUsd` (src/domain/run.ts). */
 export const MAX_BUDGET_USD = 500
@@ -90,6 +91,27 @@ export function runTurn(data) {
   if (ENDED.includes(run.status)) return { kind: 'over' }
   if (run.phase === 'review' && run.status === 'waiting' && !data.subdomainDiscoveryPending) return { kind: 'scope_open' }
   return { kind: 'working', at: `${run.phase}/${run.status}` }
+}
+
+/**
+ * Tells one end or question of a run from another: the goal it had, what waits for approval, which budget is spent.
+ * @param {any} data `runData` of a run that is not at work @returns {string}
+ */
+export function runMark(data) {
+  const { status, goalRevision = 0, scopeRevision = 0 } = data.run
+  const hold = runHold(data)
+  switch (hold.kind) {
+    case 'awaiting_approval':
+      return [hold.kind, ...hold.approvals.map(({ id }) => id)].join(' ')
+    case 'budget_paused':
+      return `${hold.kind} ${hold.budgetUsd}`
+    case 'paused':
+      return hold.kind
+    case 'none':
+      return `${status} ${goalRevision} ${scopeRevision}`
+    default:
+      return assertNever(hold, 'hold of a run')
+  }
 }
 
 /** A raised cap to offer the user: double the old one, within the server ceiling, or null when it cannot grow. */

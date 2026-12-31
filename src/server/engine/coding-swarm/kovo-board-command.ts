@@ -13,11 +13,13 @@ import {
   withSpelledVariant,
 } from '../../core/url/lead-operation-key.ts'
 import {
+  claimNextOpenLead,
   leadStateLabel,
   unroutedLeadHint,
   type AcquittalOffer,
   type BoardLeadHost,
   type BoardLeadRow,
+  type LeadClaimResult,
 } from './board-lead-lifecycle.ts'
 import {
   claimOf,
@@ -33,6 +35,7 @@ import {
   SHARED_FACTS_FILE,
   SOURCE_ROUTES_FILE,
 } from './shared-plane-readme.ts'
+import { assertNever } from './seam-contracts.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import { renderSwarmBoardEvent, type LeadAnchor, type SwarmBoard } from './swarm-board.ts'
 // Type-only: `tool-surface.ts` imports `KOVO_BOARD_USAGE` from here, so a value import back would be an ESM cycle.
@@ -48,7 +51,7 @@ export const KOVO_BOARD_USAGE =
   "kovo-board note <text> | kovo-board fact [--route 'METHOD /path' --oracle <id>] <text> | " +
   "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] <text> " +
   '(--route, --at or both; --route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | kovo-board leads [--open] | kovo-board open | ' +
-  "kovo-board claim (<lead#> | 'METHOD /path' | '<opType> <field>') | " +
+  "kovo-board claim (--next-lead | <lead#> | 'METHOD /path' | '<opType> <field>') | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> --basis wire --round r<N> <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
@@ -79,7 +82,7 @@ const LEAD_ROUTE_HINT =
  *
  * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
  * `open` lists the operations and unplaced GraphQL root fields nobody else holds,
- * `claim` takes a lead or one of those rows for
+ * `claim` takes a lead (`--next-lead`: the oldest open one) or one of those rows for
  * this worker until it stops, and `acquit` rules a held lead out on a basis the host checks, for the live board only.
  * Every post is a team coordination note: only a sealed prove round enters Tier 1 confirmation or Tier 2 policy review.
  * A refused verb exits 2 and changes nothing.
@@ -352,7 +355,7 @@ function listOpenWork(
   return { exitCode: 0, text: lines.join('\n') || 'no open work' }
 }
 
-/** `kovo-board claim`: a lead by its number, else an operation or a GraphQL root field by the name `open` prints. */
+/** `kovo-board claim`: the next open lead, a lead by its number, else an operation or a GraphQL root field by the name `open` prints. */
 function claimBoardRow(
   board: SwarmBoard,
   workerId: string,
@@ -360,6 +363,7 @@ function claimBoardRow(
   sources: SourceRouteSink,
   host: BoardLeadHost,
 ): CodingSwarmToolOutput {
+  if (rest[0] === '--next-lead') return claimNextBoardLead(board, workerId, rest, sources, host)
   const name = rest.join(' ').trim()
   if (name === '' || leadSeqOf(rest[0]) !== null)
     return claimBoardLead(board, workerId, rest, sources, host)
@@ -377,7 +381,29 @@ function claimBoardRow(
   }
 }
 
-/** `kovo-board claim <lead#>`: the lead, what the wire already answered on its route, and its anchored source lines. */
+/** `kovo-board claim --next-lead`: the oldest open lead, listed and taken in one step; an empty queue is no error. */
+function claimNextBoardLead(
+  board: SwarmBoard,
+  workerId: string,
+  rest: readonly string[],
+  sources: SourceRouteSink,
+  host: BoardLeadHost,
+): CodingSwarmToolOutput {
+  if (rest.length !== 1) return boardUsageError('kovo-board claim: --next-lead takes no arguments')
+  const claim = claimNextOpenLead(board.leads, workerId, host)
+  switch (claim.kind) {
+    case 'empty':
+      return { exitCode: 0, text: 'no open leads: nothing was claimed' }
+    case 'refused':
+      return boardUsageError(`kovo-board claim: ${claim.reason}`)
+    case 'claimed':
+      return claimedLeadOutput(claim, sources, host)
+    default:
+      return assertNever(claim, 'LeadClaimResult')
+  }
+}
+
+/** `kovo-board claim <lead#>`. */
 function claimBoardLead(
   board: SwarmBoard,
   workerId: string,
@@ -393,6 +419,16 @@ function claimBoardLead(
     )
   const claim = board.leads.claim(seq, workerId, host)
   if (claim.kind === 'refused') return boardUsageError(`kovo-board claim: ${claim.reason}`)
+  return claimedLeadOutput(claim, sources, host)
+}
+
+/** A claimed lead, what the wire already answered on its route, and its anchored source lines. */
+function claimedLeadOutput(
+  claim: Extract<LeadClaimResult, { readonly kind: 'claimed' }>,
+  sources: SourceRouteSink,
+  host: BoardLeadHost,
+): CodingSwarmToolOutput {
+  const { seq } = claim.row.lead
   const mode = host.repoRoot() === null ? 'blackbox' : 'whitebox'
   const source = sources.leadPacket(seq)
   const lines = [

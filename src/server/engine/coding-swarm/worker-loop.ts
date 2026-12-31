@@ -84,6 +84,7 @@ import { SourceLeadEmitter } from './source-leads.ts'
 import { isPromptTooLarge } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
+import type { ForkWaitPort } from './fork-wait-stalls.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
 import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session-options.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
@@ -120,6 +121,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly personas?: readonly SwarmPersonaSummary[]
   /** The seam send's scrubbed per-hop feed (the engine subscribes the run's route ledger). */
   readonly hopTap: RouteHopTap
+  /** Where the engine binds the credit of an agent's fork-checkout waits. */
+  readonly forkWaits: ForkWaitPort
   readonly repo:
     | (NonNullable<KovoScanRuntime['repo']> & {
         listFiles?(prefix?: string): Promise<readonly string[]>

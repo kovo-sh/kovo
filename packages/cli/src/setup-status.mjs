@@ -30,6 +30,7 @@ import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
 import { appRepo } from './setup-job-poll.mjs'
+import { nameEnd } from './told.mjs'
 import { labStoppedAnswer, labUnknownAnswer } from './setup-lab-stopped.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 import { adminTurn, bootIdNow, restartTurn, vendorKeyTurns } from './user-steps.mjs'
@@ -45,14 +46,14 @@ export const cmdSetupStatus = (ctx, flags, overrides = {}) =>
   })
 
 /**
- * What the user has done since the open step of setup asked for it, which setup has not seen yet; null: nothing.
+ * What the user has done since the open step of setup asked for it, which setup has not seen yet; empty: nothing.
  * @param {import('./setup-state.mjs').SetupState} state @param {string | null} bootId
  */
 function stepsOver(ctx, home, state, bootId) {
   const isNext = !isPassed(state.steps.lab_boot) && isPassed(state.steps.app)
   const keys = isNext ? vendorKeyTurns(home).filter(({ repo }) => repo === appRepo(state)).map(({ turn }) => turn) : []
-  const said = [restartTurn(state, bootId), adminTurn(ctx, state), ...keys].flatMap(turn => (turn?.kind === 'over' ? [turn.said] : []))
-  return said.length === 0 || keys.some(({ kind }) => kind === 'waiting') ? null : said.join(' ')
+  const over = [restartTurn(state, bootId), adminTurn(ctx, state), ...keys].flatMap(turn => (turn?.kind === 'over' ? [turn] : []))
+  return keys.some(({ kind }) => kind === 'waiting') ? [] : over
 }
 
 /**
@@ -94,11 +95,13 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   // that restores Kovo or the lab after every step has passed.
   if (work?.kind === 'running') return emit('ok', work.message, { ...data, ...work.data }, [WAIT_FIX])
   const came = stepsOver(ctx, home, state, await bootIdNow(ctx, deps, state))
-  if (came !== null && data.next.kind !== 'complete') {
+  if (came.length > 0 && data.next.kind !== 'complete') {
+    for (const { end } of came) nameEnd(ctx, home, end)
     const next = { kind: 'run', step: data.next.step, command: data.next.command }
-    return emit('ok', `${came} Go on with setup.`, { ...data, complete: false, next }, [remediation('Continue setup', next.command)])
+    const message = `${came.map(({ said }) => said).join(' ')} Go on with setup.`
+    return emit('ok', message, { ...data, complete: false, next }, [remediation('Continue setup', next.command)])
   }
-  if (!state.restartPending) askLeftQuestion(home, state, ctx.now())
+  if (!state.restartPending) askLeftQuestion(ctx, home, state)
   const health = isPassed(state.steps.start) && !state.restartPending ? await deps.checkHealth(ctx, localConnection(ctx, home)) : null
   /** What there is to say of setup's lab when Kovo does not start it by itself. */
   let rests = null
@@ -110,7 +113,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   if (health?.ok && data.next.step === 'lab_boot' && appRepo(state) !== null)
     restsBy(await setupLabWay(ctx, home, state, appRepo(state), deps))
   if (work !== null && rests === null) {
-    markFailureShown(home, state, work.step, ctx.now(), { kind: 'crash' })
+    markFailureShown(ctx, home, state, work.step, { kind: 'crash' })
     // Nothing runs any more (e.g. after a restart): polling status would wait forever, so send the agent to setup.
     const next = { kind: 'run', step: work.step, command: STEP_COMMAND_RESUME }
     return emit('ok', work.message, { ...data, complete: false, job: work.job, next }, [
@@ -124,7 +127,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     const downBecause = (step, message) => {
       const restore = stepJobStatus(home, state, step, ctx.now())
       if (restore?.kind !== 'crashed') return { message, job: {} }
-      markFailureShown(home, state, step, ctx.now(), { kind: 'crash' })
+      markFailureShown(ctx, home, state, step, { kind: 'crash' })
       return { message: restore.message, job: { job: restore.job } }
     }
     if (health.ok) {
@@ -226,7 +229,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       : data.next.kind === 'failed'
         ? data.next.remediation
         : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
-  if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
+  if (data.next.kind === 'failed') markFailureShown(ctx, home, state, data.next.step, { kind: 'failure', reason: data.next.reason })
   // Setup is over: what goes on now is a scan, if anything.
   const scans = data.complete && health?.ok ? await scansAtWork(ctx, connect(ctx, flags), home) : []
   if (scans.length > 0 && !flags.json) ctx.out(`${scanBlock(home, scans, screenOf(process.stdout, ctx)).join('\n')}\n`)

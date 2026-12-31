@@ -106,8 +106,8 @@ function liveHolder(text, mtimeMs, pid, own, port) {
   return { pid: 0, step: null, startedAt: new Date(modified).toISOString() }
 }
 
-/** The mtime of `path`, or null once it is gone. */
-function mtimeOrNull(path) {
+/** The mtime of `path`, or null once it is gone. @param {string} path @returns {number | null} */
+export function mtimeOrNull(path) {
   try {
     return statSync(path).mtimeMs
   } catch (error) {

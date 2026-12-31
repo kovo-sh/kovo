@@ -229,8 +229,8 @@ const RUNTIME_STEPS = 2
  * @param {JobDeps} deps @param {number} startedAt
  */
 export async function runJobTask(caller, home, name, task, deps, startedAt) {
-  // What this job has to tell about labs goes into its own result.
-  const ctx = { ...caller, labNews: [] }
+  // What this job has to tell about labs goes into its own result, and it gives no answer that tells an end.
+  const ctx = { ...caller, labNews: [], namedEnds: [] }
   /** @type {import('./background-job.mjs').JobOwner} */
   let record = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid), task, startedAt }
   let shown = ''
@@ -370,12 +370,12 @@ async function takeLabRecovery(ctx, home, deps, onProgress) {
  * @param {JobCtx} ctx @param {string} home @param {string} repo
  */
 export function dropEndedRestore(ctx, home, repo) {
-  const [name, now] = [labJobName(repo), ctx.now()]
+  const name = labJobName(repo)
   const left = readJob(home, name)
   if (left?.kind === 'finished' && left.task.kind === 'lab_restore' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
   const isRestore = () => readJob(home, name)?.task.kind === 'lab_restore'
-  markRead(home, name, now, isRestore)
-  dropRead(home, name, now, isRestore)
+  markRead(ctx, home, name, isRestore)
+  dropRead(home, name, ctx.now(), isRestore)
 }
 
 /**

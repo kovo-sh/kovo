@@ -2,7 +2,8 @@
  * The real pre-queue check (`runPlacedPreEnqueueCheck`) in a process of its own: real placement wait, scheduler, lease
  * ledger, fan-out CLI, `remote-gate` and batch delivery over the scripted pool of tests-only-fanout-rig.ts.
  *
- * "No worker is free" is a lease in the ledger; the test drops it once the machines did what the case needs.
+ * "No worker is free" is a lease in the ledger; the test drops it once the machines did what the case needs. The check's
+ * own wait for a machine is counted on `performance.now()`, which `advance` moves (shifted-clock.mts).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -31,6 +32,7 @@ import {
 } from './tests-only-fanout-rig.ts'
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url))
+const CLOCK = new URL('./shifted-clock.mts', import.meta.url).href
 export const MAC2 = 'rig-mac-2'
 export const TESTS = Array.from(
   { length: PRE_ENQUEUE_SHARD_THRESHOLD },
@@ -88,6 +90,14 @@ export function rigFor(
         ...{ cores: 64, ramGb: 250, containers: 0 },
       }),
     }).lease
+  const drop = (lease: ReturnType<typeof take>) =>
+    assert.ok(lease && releasePlacementLease(lease.id, { env: rig.env }))
+  const clock = join(rig.dir, 'clock')
+  let ahead = 0
+  const advance = (ms: number) => writeFileSync(clock, String((ahead += ms)))
+  advance(0)
+  rig.env.KOVO_TEST_CLOCK_FILE = clock
+  rig.env.NODE_OPTIONS = `${rig.env.NODE_OPTIONS ?? ''} --import ${CLOCK}`
   const lease = o.taken ? take(PRIMARY) : null
   if (o.macs === 0) take(LINUX)
   assert.equal(lease !== null, o.taken)
@@ -106,7 +116,7 @@ export function rigFor(
       { stream: 'work', postJobPool: null, say })
     say(formatPreEnqueueLine('job=work', r))
     writeFileSync(${JSON.stringify(out)}, JSON.stringify(r))`
-  /** Run the check; `free` says when a worker becomes free (never: it does not). */
+  /** Run the check; `free` says when a worker becomes free (never: it does not). It is asked until it says so. */
   const check = async (script: RigScript, free?: (runs: readonly RigRun[]) => boolean) => {
     writeFileSync(rig.scriptPath, JSON.stringify(script))
     writeFileSync(rig.runsLog, '')
@@ -121,7 +131,7 @@ export function rigFor(
     while (free && !over) {
       before = runs()
       if (free(before)) {
-        assert.ok(lease && releasePlacementLease(lease.id, { env: rig.env }))
+        if (lease) drop(lease)
         break
       }
       await delay(50)
@@ -138,7 +148,7 @@ export function rigFor(
     assert.deepEqual(left, [], 'nothing is left behind')
     return { result, stderr, before, runs: runs() }
   }
-  return { ...rig, check, program, runs }
+  return { ...rig, check, program, runs, take, drop, advance }
 }
 
 export const onMacs = (runs: readonly RigRun[]) => [...ranOn(runs, MAC), ...ranOn(runs, MAC2)]
