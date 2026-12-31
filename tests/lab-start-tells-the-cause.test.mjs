@@ -114,7 +114,13 @@ test('a failed health check says itself why, without a secret, a mail address or
       logs: says('ready on http://0.0.0.0:3000'),
       states: { web: { State: 'running', Health: 'unhealthy', ExitCode: 0 } },
       checks: {
-        web: { Status: 'unhealthy', Log: [{ ExitCode: 1, Output: 'older' }, { ExitCode, Output }] },
+        web: {
+          Status: 'unhealthy',
+          Log: [
+            { ExitCode: 1, Output: 'older' },
+            { ExitCode, Output },
+          ],
+        },
       },
       secrets: [{ name: 'APP_KEY', value: secret }],
     })
@@ -135,7 +141,10 @@ test('a failed health check says itself why, without a secret, a mail address or
   )
 
   const told = await answer(`GET /health?k=${secret} for ada%40app-a.test and bob@app-b.test`)
-  assert.match(told.hint, /\[APP_KEY from \.kovo\/\.env\] for \[mail address\] and \[mail address\]/)
+  assert.match(
+    told.hint,
+    /\[APP_KEY from \.kovo\/\.env\] for \[mail address\] and \[mail address\]/,
+  )
   assert.ok(!told.all.includes(secret) && !told.all.includes('app-a.test'), told.all)
 
   // Docker cuts the output inside the secret.

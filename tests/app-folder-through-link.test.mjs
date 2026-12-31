@@ -184,10 +184,13 @@ test('one app of a big repository: --app-current and the lab commands take its f
   const shop = join(h.repo, 'examples', 'shop')
   mkdirSync(join(shop, '.kovo'), { recursive: true })
   const taken = async () => {
-    const said = await h.cli(['lab', 'boot', '--plan', '--service', 'web', '--port', '3000', '--json'], {
-      cwd: shop,
-      setup: { gitTopLevel },
-    })
+    const said = await h.cli(
+      ['lab', 'boot', '--plan', '--service', 'web', '--port', '3000', '--json'],
+      {
+        cwd: shop,
+        setup: { gitTopLevel },
+      },
+    )
     await h.cli([...SETUP, '--app-current'], { cwd: shop, setup: { gitTopLevel } })
     return [said.data.labRepo.path, h.state().app]
   }
