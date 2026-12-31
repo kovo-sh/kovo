@@ -274,7 +274,8 @@ before the lab file exists, so the app's own public URL variables can be set in 
 --force: start the lab again although it is healthy and nothing it is made of changed (its seeds then run again).
 Without it, such a boot only answers that the lab is healthy.
 --same-app: the folder there now is the app this lab was started with. Only for a lab of an older Kovo, when a boot asks.
-stop: stop the lab and keep its containers and data. Nothing starts it by itself after that; boot starts it again.
+stop: stop the lab and keep its containers and data, except data in memory only: the lab's Firestore is empty after it.
+Nothing starts it by itself after that; boot starts it again.
 Kovo runs one lab at a time of two whose app folders lie one inside the other.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache
 and the keys of the Clerk development app Kovo created for it (a plain down keeps both for the next boot).
