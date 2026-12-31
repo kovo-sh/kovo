@@ -239,7 +239,7 @@ describe('a path that answered as GraphQL is asked for its schema', () => {
 
   it('TP: so does an answer of a lab fork, where a run with a lab explores', async t => {
     const r = await run(t, () => ({ body: SCHEMA }))
-    const fork = { kind: 'fork', forkId: 'f1' } as const
+    const fork = { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'unread' } } as const
     const envelope = { kind: 'graphql_envelope' } as const
     const hop = tappedHop({
       url: `${r.origin}/graphql`,

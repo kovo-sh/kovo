@@ -38,10 +38,13 @@ import {
   sentParamNamesOf,
   surfaceQueryOf,
 } from '../../core/http/request-dispatch-identity.ts'
-import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
-import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
+import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
-import type { GraphqlErrorReading } from '../../core/coverage/surface-ledger-types.ts'
+import {
+  sightingUniverseOf,
+  type AttestedSightingUniverse,
+  type GraphqlErrorReading,
+} from '../../core/coverage/surface-ledger-types.ts'
 import {
   responseCredentialIssuance,
   type CredentialIssuance,
@@ -95,7 +98,7 @@ export interface RouteHop {
   readonly isProveRound: boolean
   readonly origin: string
   /** The universe the socket reached: the live target, or a host-checked-out lab fork of it. */
-  readonly fork: EgressUniverse
+  readonly fork: AttestedSightingUniverse
   /** The effective method: the verb a `POST`'s override carrier names (`effectiveMethodOf`). */
   readonly method: string
   /** The scrubbed sent pathname; `normalizePathTemplate` keys it here and in the route ledger alike. */
@@ -487,7 +490,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     lane,
     isProveRound: h.proveHop && lane.kind !== 'explore_round',
     origin: url.origin,
-    fork: egressUniverseOf(req.forkDial),
+    fork: sightingUniverseOf(req.forkDial),
     method,
     wireRoute,
     opId: `${method} ${withOperationSuffix(template, protocolOp)}`,
@@ -530,7 +533,7 @@ export const hopFactsOf = (hop: RouteHop | undefined) => ({
   ...(graphqlErrorsOf(hop) === null ? {} : { graphqlErrors: graphqlErrorsOf(hop) }),
 })
 
-export type RouteUniverse = EgressUniverse['kind']
+export type RouteUniverse = AttestedSightingUniverse['kind']
 
 /** What one explore round's claimed hops say: each exchange's hop, and what the run drew on those operations before. */
 export interface RoundHops {

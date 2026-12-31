@@ -353,7 +353,7 @@ function routesOf(t, tell) {
         ...{ origin: APP, method: 'GET', path, status, locationTemplate, persona: 'writer' },
         ...{ authenticated: true, wireObservedServedIdParams: [], attestedOwners: [] },
         ...{ exchangeId: id, workerId: 'w1', roundId: id, liveExemplar: null },
-        universe: { kind: 'fork', forkId: `fork-${id}` },
+        universe: { kind: 'fork', forkId: `fork-${id}`, baselineEpoch: { kind: 'unread' } },
       })
     },
     judge: path =>

@@ -228,7 +228,11 @@ describe('a source method nobody sent on a served path', () => {
       assert.ok(s.ops().source.includes('DELETE /users/:id'), arrange.toString())
     }
     kept(s => s.answer('GET /api/users/7', 'mia', 404))
-    kept(s => s.answer('GET /api/users/7', 'mia', 200, { universe: { kind: 'fork', forkId: 'f' } }))
+    kept(s =>
+      s.answer('GET /api/users/7', 'mia', 200, {
+        universe: { kind: 'fork', forkId: 'f', baselineEpoch: { kind: 'unread' } },
+      }),
+    )
     kept(s => {
       s.answer('GET /api/users/7', 'mia', 200)
       s.answer('DELETE /users/7', 'mia', 403)

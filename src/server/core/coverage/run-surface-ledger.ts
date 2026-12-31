@@ -89,8 +89,8 @@ const universeSlot = (u: SightingUniverse): string => {
 }
 
 /**
- * `answers` split by the universe that drew them, first-seen order. Only answers of one universe are comparable: a fork's
- * state is not the live target's nor another fork's. Unattested answers belong to no known universe and are left out.
+ * `answers` split by the universe that drew them, first-seen order. Only answers of one universe met the same records: a
+ * fork's state is not the live target's nor another fork's. Unattested answers belong to no known universe and are left out.
  */
 export function answersByUniverse(
   answers: readonly SurfaceAnswer[],
@@ -104,14 +104,40 @@ export function answersByUniverse(
   return byUniverse
 }
 
+/** The state an answer's universe started from: forks of one attested `S_0` share it, any other universe is its own. */
+const baselineSlot = (u: SightingUniverse): string =>
+  u.kind === 'fork' && u.baselineEpoch.kind === 'attested'
+    ? `s0:${u.baselineEpoch.id}`
+    : universeSlot(u)
+
+/**
+ * `answers` split by the state their universe started from, each distinct answer once, first-seen order. Each explore round
+ * runs on its own fork, so this joins what personas drew on one route in different rounds. It only says that a persona was
+ * served on a route: a record created in one fork does not exist in the next, so answers that must have met the same
+ * records (a `404` beside a `200`) are compared by {@link answersByUniverse}.
+ */
+export function answersByBaseline(
+  answers: readonly SurfaceAnswer[],
+): ReadonlyMap<string, readonly SurfaceAnswer[]> {
+  const byBaseline = new Map<string, Map<string, SurfaceAnswer>>()
+  for (const a of answers) {
+    if (a.universe.kind === 'unattested') continue
+    const slot = baselineSlot(a.universe)
+    const drawn = byBaseline.get(slot) ?? new Map<string, SurfaceAnswer>()
+    byBaseline.set(slot, drawn)
+    addAnswer(drawn, a, baselineSlot)
+  }
+  return new Map([...byBaseline].map(([slot, drawn]) => [slot, [...drawn.values()]]))
+}
+
 /**
  * A resumed answer never fills the slot of a live one (only this run's exchanges can be replayed), nor a fork's answer the
  * live target's.
  */
-const answerSlot = (a: SurfaceAnswer): string =>
+const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): string =>
   JSON.stringify([
     a.phase,
-    universeSlot(a.universe),
+    slotOf(a.universe),
     a.persona,
     a.status,
     a.locationTemplate,
@@ -124,8 +150,12 @@ const answerSlot = (a: SurfaceAnswer): string =>
   ])
 
 /** Keep `answer` unless its slot has one, which then also names how `answer` issued a credential. `true`: it was kept. */
-function addAnswer(answers: Map<string, SurfaceAnswer>, answer: SurfaceAnswer): boolean {
-  const slot = answerSlot(answer)
+function addAnswer(
+  answers: Map<string, SurfaceAnswer>,
+  answer: SurfaceAnswer,
+  slotOf: (u: SightingUniverse) => string = universeSlot,
+): boolean {
+  const slot = answerSlot(answer, slotOf)
   const first = answers.get(slot)
   if (first === undefined) {
     answers.set(slot, answer)

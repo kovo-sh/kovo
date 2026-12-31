@@ -6,7 +6,7 @@
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
-import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
+import { answersByBaseline, answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import { isServedAnswer, type SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -248,39 +248,42 @@ function multiPersonaWritesOf(
   return new Set(writes.map(s => s.persona)).size >= 2 ? writes : null
 }
 
-/** One differential, the answers it rests on, and the universe that drew every one of them. */
+/** One differential, the answers it rests on, and the universe (or shared start, `answersByBaseline`) that drew them all. */
 export interface OperationDifferential {
   readonly kind: RouteLedgerFactKind
   readonly universe: string
   readonly sightings: readonly SurfaceAnswer[]
 }
 
-/** Every differential an operation's answers hold within one attested universe (`answersByUniverse`), never across two. */
+/**
+ * Every differential an operation's answers hold. A status split needs answers that met the same records, so it stays within
+ * one attested universe (`answersByUniverse`): a record one fork created is a plain `404` in the next. A write two personas
+ * carried out needs no shared record, so it also joins the forks of one `S_0` (`answersByBaseline`).
+ */
 export function differentialsOf(
   identity: OperationIdentity,
   answers: readonly SurfaceAnswer[],
   personaCount: number,
 ): OperationDifferential[] {
-  return [...answersByUniverse(answers)].flatMap(([universe, drawn]) => {
-    const writes = multiPersonaWritesOf(identity, drawn, personaCount)
-    const anonymous2xx = isStateChangingMethod(identity.operation.method)
-      ? drawn.filter(
-          a =>
-            !a.authenticated &&
-            canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA &&
-            statusBucketOf(a.status) === '2xx',
-        )
-      : []
-    return [
-      ...statusSplitsOf(drawn).map(({ kind, split }) => ({ kind, universe, sightings: split })),
-      ...(writes === null
-        ? []
-        : [{ kind: 'multi_persona_write' as const, universe, sightings: writes }]),
-      ...(anonymous2xx.length === 0
-        ? []
-        : [{ kind: 'anon_2xx_write' as const, universe, sightings: anonymous2xx }]),
-    ]
+  const byUniverse = [...answersByUniverse(answers)]
+  const splits = byUniverse.flatMap(([universe, drawn]) =>
+    statusSplitsOf(drawn).map(({ kind, split }) => ({ kind, universe, sightings: split })),
+  )
+  const writes = [...answersByBaseline(answers)].flatMap(([universe, drawn]) => {
+    const sightings = multiPersonaWritesOf(identity, drawn, personaCount)
+    return sightings === null ? [] : [{ kind: 'multi_persona_write' as const, universe, sightings }]
   })
+  if (!isStateChangingMethod(identity.operation.method)) return [...splits, ...writes]
+  const anonymousWrites = byUniverse.flatMap(([universe, drawn]) => {
+    const sightings = drawn.filter(
+      a =>
+        !a.authenticated &&
+        canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA &&
+        statusBucketOf(a.status) === '2xx',
+    )
+    return sightings.length === 0 ? [] : [{ kind: 'anon_2xx_write' as const, universe, sightings }]
+  })
+  return [...splits, ...writes, ...anonymousWrites]
 }
 
 /** `persona:auth|unauth status worker:round ex=<id>`: one sighting with its attested auth tag. */

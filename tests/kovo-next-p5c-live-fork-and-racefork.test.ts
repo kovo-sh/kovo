@@ -437,6 +437,7 @@ describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () =>
       exchangeId,
       forkId,
       role: 'probe' as const,
+      s0Epoch: null,
       session: UNREAD_FORK_SESSION,
     })
     const ids = ['a', 'b']
@@ -444,6 +445,7 @@ describe('P5C kovo.fork chain ablation (paired vulnerable / clean twins)', () =>
     assert.equal(chainForkScopeRefusalOf([probe('a'), probe('b'), probe('d')], ids, ['d']), null)
     const race = {
       ...{ exchangeId: 'a', forkId: 'r1', role: 'race_parallel' as const },
+      s0Epoch: null,
       session: UNREAD_FORK_SESSION,
     }
     for (const [split, hops, decoys] of [
@@ -513,7 +515,7 @@ describe('P5C fail-closed fork scope', () => {
       { exchangeId: 'a', forkId: 'f1', role: 'race_parallel' as const },
       { exchangeId: 'b', forkId: 'f1', role: 'race_parallel' as const },
       { exchangeId: 'c', forkId: 'f2', role: 'race_serial' as const },
-    ].map(s => ({ ...s, session: UNREAD_FORK_SESSION }))
+    ].map(s => ({ ...s, s0Epoch: null, session: UNREAD_FORK_SESSION }))
     const run = (...ids: string[]) => ids.map(exchangeId => ({ exchangeId }))
     assert.deepEqual(forkFreshStateOf(scopes, run('a', 'b')), {
       kind: 'forked',

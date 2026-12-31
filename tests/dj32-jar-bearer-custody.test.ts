@@ -468,7 +468,7 @@ describe('minted bearer custody at the seal', () => {
     const round = await openRound(t)
     const hops = await signIn(round.jar(BEARER))
     round.state.fork.scopes.push({
-      ...{ exchangeId: hops.login.exchangeId, forkId: 'fork-1', role: 'probe' },
+      ...{ exchangeId: hops.login.exchangeId, forkId: 'fork-1', s0Epoch: null, role: 'probe' },
       session: { kind: 'anonymous', forkId: 'fork-1' },
     })
     assert.equal(gapOf(seal(round, hops)), 'minted_bearer_universe_split')

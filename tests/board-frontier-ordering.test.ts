@@ -7,9 +7,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import type {
-  ProofSettlementState,
-  SurfaceSighting,
+import {
+  sightingUniverseOf,
+  type ProofSettlementState,
 } from '../src/server/core/coverage/surface-ledger-types.ts'
 import {
   frontierItemNamed,
@@ -37,8 +37,7 @@ function surface() {
   const answer = (op: string, persona: string, status = 200, forkId?: string): string => {
     const [method = '', path = ''] = op.split(' ')
     const exchangeId = `x${++n}`
-    const fork: SurfaceSighting['universe'] =
-      forkId === undefined ? { kind: 'canonical' } : { kind: 'fork', forkId }
+    const fork = sightingUniverseOf(forkId === undefined ? null : { forkId, s0Epoch: null })
     const hop = tappedHop({ url: `${ORIGIN}${path}`, method, persona, status, exchangeId })
     adapter.recordHop({ ...hop, fork })
     return exchangeId

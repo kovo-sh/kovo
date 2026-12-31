@@ -20,7 +20,8 @@ import { crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
-const fork = (forkId: string) => ({ kind: 'fork', forkId }) as const
+const fork = (forkId: string) =>
+  ({ kind: 'fork', forkId, baselineEpoch: { kind: 'unread' } }) as const
 
 const ADMIN = { id: 'root', authenticated: true, role: 'admin' }
 
