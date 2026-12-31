@@ -14,3 +14,6 @@ export declare function computeHeadroom(node: object): {
   effectiveFreeRatio: number
   usableCores: number
 }
+
+/** Why a probed node takes no job of `prof` whatever its load; null: nothing speaks against it. */
+export function admissionRefusal(node: object, prof: object): string | null

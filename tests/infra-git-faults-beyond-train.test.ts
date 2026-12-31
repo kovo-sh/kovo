@@ -409,9 +409,16 @@ test('a slow test file the branch adds: one warning line under the result, and n
   ])
   assert.match(with_.said.at(-2) ?? '', /PRE_ENQUEUE_CHECK job=s1 ok=1 /)
   assert.deepEqual(warnings(without.said), [])
-  const { slowTests, elapsedMs: _a, phasesMs: _p, testedMain: _m, ...rest } = with_.result
+  const {
+    slowTests,
+    elapsedMs: _a,
+    linuxLeaseMs: _l,
+    phasesMs: _p,
+    testedMain: _m,
+    ...rest
+  } = with_.result
   assert.deepEqual(slowTests, [slow(OWN_TEST, 31_449)])
-  const { elapsedMs: _b, phasesMs: _q, testedMain: _n, ...same } = without.result
+  const { elapsedMs: _b, linuxLeaseMs: _k, phasesMs: _q, testedMain: _n, ...same } = without.result
   assert.deepEqual(rest, same, 'the verdict itself is the same')
   assert.equal(with_.ledgered.length, 1)
   assert.doesNotMatch(with_.ledgered[0]!, /slow/i, 'the train reads no word of it')

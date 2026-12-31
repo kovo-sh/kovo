@@ -1,5 +1,5 @@
 /**
- * The type check and static checks of a waiting pre-queue check run on tests-only machines
+ * The type check and static checks of a pre-queue check run on tests-only machines
  * (scripts/lib/pre-enqueue-mac-checks.mts). The real check in a process of its own over a scripted pool
  * (helpers/placed-check-rig.ts); `checksInTurn` is what the first, second, ... such step of a check answers.
  */
@@ -7,11 +7,13 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   linuxOnlyReason,
+  needsDockerWorker,
   redEvidence,
   settledWithoutWorker,
   trackedFiles,
 } from '../scripts/lib/pre-enqueue-mac-checks.mts'
 import type { MacFirst } from '../scripts/lib/pre-enqueue-mac-first.mts'
+import { MAC_WAIT_MS } from '../scripts/lib/pre-enqueue-mac-wait.mts'
 import { allRan, kinds, MAC2, onMacs, rigFor, TESTS } from './helpers/placed-check-rig.ts'
 import {
   KERNEL_FILE,
@@ -39,7 +41,7 @@ const ended = (runs: readonly RigRun[], kind: RigRun['kind']) =>
   runs.filter(r => r.kind === kind && r.phase === 'end').length
 
 describe('the checks step while no worker is free', { concurrency: 3 }, () => {
-  test('all green on the machines: the check passes without a worker, and its wait ends', async t => {
+  test('all green on the machines: the check passes and never asks for a worker', async t => {
     const script = { checksInTurn: ['pass'] } as const
     const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script)
     assert.ok(result.ok && !result.skipped, stderr)
@@ -51,7 +53,7 @@ describe('the checks step while no worker is free', { concurrency: 3 }, () => {
     assert.equal(result.checksNodeOs, 'darwin')
     assert.equal(result.phasesMs?.tsc, 7)
     assert.match(stderr, /PRE_ENQUEUE_CHECK job=work ok=1 .* checks_node_os=darwin/)
-    assert.match(stderr, /host=none reason=unplaced \(settled_without_node\)/)
+    assert.doesNotMatch(stderr, /WORKER_WANTED|POST_JOB_PLACEMENT/)
   })
 
   test('one open file: the worker runs that file and nothing else', async t => {
@@ -189,25 +191,24 @@ describe('the checks step while no worker is free', { concurrency: 3 }, () => {
     assert.equal(result.checksNodeOs, 'linux')
   })
 
-  test('the worker comes before a plan while a machine has the step: it plans, and checks nothing', async t => {
-    const held = { holdPlanFor: `${PRIMARY}:plan`, holdChecksFor: `${PRIMARY}:plan` }
-    const script = { checksInTurn: ['pass'], [MAC]: held, [MAC2]: held } as const
-    const free = (runs: readonly RigRun[]) => checksOnMachines(runs, 1)
-    const { result, stderr, runs } = await rigFor(t, { taken: true }).check(script, free)
+  test('no machine takes the plan in time while one has the step: the worker plans, and checks nothing', async t => {
+    const script = {
+      checksInTurn: ['pass'],
+      [MAC]: { holdChecksFor: `${PRIMARY}:plan` },
+    } as const
+    const rig = rigFor(t, { taken: true, probes: { [MAC2]: null } })
+    const free = (runs: readonly RigRun[]) => {
+      if (!checksOnMachines(runs, 1)) return false
+      rig.advance(MAC_WAIT_MS)
+      return true
+    }
+    const { result, stderr, runs } = await rig.check(script, free)
     assert.ok(result.ok && !result.skipped, stderr)
     assert.ok(checksOnMachines(runs, 1) && kinds(runs, 'checks').length === 1)
-    assert.equal(kinds(runs, 'plan').at(-1), PRIMARY)
+    assert.deepEqual(kinds(runs, 'plan'), [PRIMARY])
     assert.equal(result.checksNodeOs, 'darwin')
     assert.equal(ranOn(runs, PRIMARY).length + onMacs(runs).length, TESTS.length)
   })
-})
-
-test('a worker that is free at once takes the step', async t => {
-  const script = { checksInTurn: ['pass', 'pass'] } as const
-  const { result, stderr, runs } = await rigFor(t, { taken: false }).check(script)
-  assert.ok(result.ok && !result.skipped, stderr)
-  assert.deepEqual(kinds(runs, 'checks'), [PRIMARY])
-  assert.equal(result.checksNodeOs, 'linux')
 })
 
 test('linuxOnlyReason: changed npm manifests and paths that differ only in case', t => {
@@ -246,12 +247,10 @@ test('redEvidence: only a finding with a file of the commit and a message', () =
 
 test('settledWithoutWorker: a pass whose Docker suites are still to run keeps its wait', t => {
   const rig = rigFor(t, { taken: false })
-  const over = (verdict: ReturnType<MacFirst['settled']>, tip: string) =>
-    settledWithoutWorker({
-      fanout: () => ({ settled: () => verdict, join: () => null, abandon: () => undefined }),
-      range: () => ({ repo: rig.local, main: rig.main, merged: tip }),
-      env: rig.env,
-    })()
+  const over = (verdict: ReturnType<MacFirst['settled']>, tip: string) => {
+    const range = { repo: rig.local, main: rig.main, merged: tip }
+    return settledWithoutWorker({ settled: () => verdict }, needsDockerWorker(range, rig.env))()
+  }
   assert.equal(over('pass', rig.tip()), true)
   assert.equal(over(null, rig.tip()), false)
   rig.change({ Dockerfile: 'FROM scratch\n' })

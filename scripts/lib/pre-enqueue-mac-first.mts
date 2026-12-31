@@ -1,16 +1,17 @@
 /**
- * A pre-queue check that starts on tests-only machines while it waits for its Linux worker (the primary).
+ * Every pre-queue check starts on the tests-only machines, before it asks for a Linux worker (the primary).
  *
- *   - Coordinator (`startMacFirst`, called by the first wait of the placement): the wait blocks its process, so the
- *     fan-out CLI (`pre-enqueue-sharded.mts pre-enqueue-fanout <dir>`) starts as a process of its own, reading its request
- *     from `<dir>/request.json`. When the wait places a worker, `join` writes `<dir>/primary.json` and waits for
+ *   - Coordinator (`startMacFirst`): its process blocks, so the fan-out CLI (`pre-enqueue-sharded.mts pre-enqueue-fanout
+ *     <dir>`) is a process of its own, reading its request from `<dir>/request.json`. `untilWanted` waits for its verdict
+ *     or for `<dir>/wanted`, which the fan-out writes once it needs a worker; until then the check holds no Linux lease
+ *     and stands in no line for one. When the placement gave a worker, `join` writes `<dir>/primary.json` and waits for
  *     `<dir>/result.json`; `abandon` stops the process when no worker came (whatever the machines proved is dropped).
- *     A verdict that needs no worker is there before one is placed (`settled`): the wait ends, and `join` takes it.
+ *     A verdict that needs no worker may be there before one is placed (`settled`): the wait ends, and `join` takes it.
  *     The process stops by itself when its coordinator dies.
  *   - Fan-out (`watchForPrimary`, `planFirst`): one tests-only machine computes the plan (`PLAN_SCRIPT` without
  *     `--checks`), then test-only shards start from it (`pre-enqueue-sharded.mts`). A machine that gives no plan, or one
- *     that is refused, is not asked again; the next one is. When none is left, or the worker comes first, the fan-out goes
- *     on exactly as it does with a worker from the start: the worker computes the plan beside its checks.
+ *     that is refused, is not asked again; the next one is. When none is left, or none took the plan in time
+ *     (pre-enqueue-mac-wait.mts), the worker computes the plan and the fan-out goes on as with a worker from the start.
  *
  * A tests-only machine's plan is untrusted text (tests-only-trust.mts). `planRefusal` checks what this host can know
  * without the import graph: the merged commit has every named file, and every test that a selection always holds is in it.
@@ -31,6 +32,7 @@ import type { SentGateFailures } from './gate-failure-history.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
+import { type MacPlaces, type MacTurn, takeMac } from './pre-enqueue-mac-wait.mts'
 import { parsePlanLine, PLAN_MARKER, type ShardPlan } from './pre-enqueue-plan-overlap.mts'
 import { quoteUntrusted } from './tests-only-trust.mts'
 
@@ -54,6 +56,7 @@ interface Owner {
 }
 
 const REQUEST = 'request.json'
+const WANTED = 'wanted'
 const PRIMARY = 'primary.json'
 const RESULT = 'result.json'
 const LOG = 'log'
@@ -67,6 +70,8 @@ type SpawnText = (
 ) => SpawnSyncReturns<string>
 
 export interface MacFirst {
+  /** Block until the fan-out needs a worker, gave its verdict or ended, at most `timeoutMs`. */
+  untilWanted(timeoutMs: number): void
   /** Hand the placed worker over and wait for the fan-out's reply; null: its process is gone without one. */
   join(primary: Node | null, timeoutMs: number): SpawnSyncReturns<string> | null
   /** The verdict it already gave without a worker; null: it has none yet. `join(null, ...)` then takes its reply. */
@@ -149,6 +154,10 @@ export function startMacFirst(o: {
   }
   say(`PRE_ENQUEUE_MAC_FIRST started pid=${pid}`)
   return {
+    untilWanted(timeoutMs) {
+      const over = () => replied() || existsSync(join(dir, WANTED)) || ended()
+      waitUntil(over, Date.now() + timeoutMs)
+    },
     join(primary, timeoutMs) {
       if (!open) return null
       if (primary) writeFileAtomic(join(dir, PRIMARY), JSON.stringify(primary))
@@ -187,6 +196,17 @@ const coordinatorAlive = (dir: string): boolean => {
 export function replyToCoordinator(dir: string, outcome: string): void {
   if (coordinatorAlive(dir)) writeFileAtomic(join(dir, RESULT), outcome)
   else rmSync(dir, { recursive: true, force: true })
+}
+
+/** Tells the coordinator, once, that the check needs a Linux worker. */
+export function askForWorker(dir: string, stopped: AbortSignal, say: Say): (why: string) => void {
+  let asked = false
+  return why => {
+    if (asked || stopped.aborted) return
+    asked = true
+    say(`PRE_ENQUEUE_WORKER_WANTED reason=${why}`)
+    writeFileAtomic(join(dir, WANTED), why)
+  }
 }
 
 function readPrimary(dir: string): Node | null {
@@ -274,64 +294,49 @@ export interface PlannedFirst<P> {
   /** The machine that planned; its lease is still held, for its first shard. */
   readonly planner: P
 }
+export type FirstPlan<P> =
+  | ({ readonly kind: 'planned' } & PlannedFirst<P>)
+  /** A machine says that the selection is no fan-out: one worker runs the whole check. */
+  | { readonly kind: 'no_fanout' }
+  /** The worker plans: no machine gave a usable plan, or none took it in time. */
+  | { readonly kind: 'worker' }
 
-/**
- * The plan of the first tests-only machine that gives a usable one; null: the fan-out goes on with its worker alone
- * (none gave one, the plan is not to shard, or the worker came first).
- */
+/** The plan of the first tests-only machine that gives a usable one. */
 export async function planFirst<P extends Node, N extends { readonly name: string }>(o: {
   readonly nodes: readonly N[]
-  /** One leased pick among `nodes`, or null while none has room. */
-  readonly pick: (nodes: readonly N[]) => Promise<P | null>
-  readonly release: (pick: P) => Promise<void>
-  readonly run: (pick: P) => { readonly done: Promise<number>; cancel(): void; log(): string }
+  readonly turn: MacTurn
+  readonly places: MacPlaces<P, N>
+  readonly run: (pick: P) => { readonly done: Promise<number>; log(): string }
   readonly refusal: (plan: ShardPlan) => string | null
-  /** The worker, or null for a cancelled check. */
-  readonly primary: Promise<unknown>
-  readonly pollMs: number
   readonly say: Say
-}): Promise<PlannedFirst<P> | null> {
+}): Promise<FirstPlan<P>> {
+  const { release } = o.places
   let left = o.nodes
-  let waiting = true
-  const arrived = new AbortController()
-  const primary = o.primary.then(() => {
-    waiting = false
-    arrived.abort()
-  })
-  while (waiting && left.length) {
-    const pick = await o.pick(left)
-    if (!pick) {
-      await delay(o.pollMs, undefined, { signal: arrived.signal }).catch((err: unknown) => {
-        if (!arrived.signal.aborted) throw err
-      })
-      continue
-    }
-    if (!waiting) {
-      await o.release(pick)
-      break
-    }
+  while (left.length) {
+    const pick = await takeMac(o.turn, left, o.places)
+    if (!pick) break
     const started = performance.now()
     const run = o.run(pick)
-    await Promise.race([primary, run.done])
-    if (!waiting) {
-      run.cancel()
-      await run.done
-      await o.release(pick)
+    await run.done
+    if (o.turn.linux.aborted) {
+      await release(pick) // the check is over
       break
     }
     const plan = readPlan(run.log())
-    const usable = plan !== null && typeof plan !== 'string'
-    const why = usable ? o.refusal(plan) : plan
+    if (plan === null) {
+      await release(pick)
+      return { kind: 'no_fanout' }
+    }
+    const why = typeof plan === 'string' ? plan : o.refusal(plan)
     const ms = Math.round(performance.now() - started)
-    if (usable && why === null) {
+    if (typeof plan !== 'string' && why === null) {
       o.say(`PRE_ENQUEUE_PLAN_FIRST node=${pick.node} selected=${plan.tests.length} wall_ms=${ms}`)
       const selection = quoteUntrusted(plan.selection)
-      return { plan: { tests: plan.tests, selection }, planner: pick }
+      return { kind: 'planned', plan: { tests: plan.tests, selection }, planner: pick }
     }
-    await o.release(pick)
-    if (plan === null) break
+    await release(pick)
     o.say(`PRE_ENQUEUE_PLAN_REFUSED node=${pick.node} wall_ms=${ms}: ${quoteUntrusted(why ?? '')}`)
     left = left.filter(n => n.name !== pick.node)
   }
-  return null
+  return { kind: 'worker' }
 }
