@@ -68,7 +68,7 @@ export interface RootFrontier {
 export interface RootSurfaceHost {
   /** Running sub-workers. */
   activeChildren(): number
-  /** The running sub-workers without a container of their own, and how the next one opens (host-memory accounting). */
+  /** The running agents without a container of their own, and those whose container is still to open (host memory). */
   workerLeases(): WorkerLeases
   /** Whether the run's first lab copy, which `kovo-run` waits for, is being prepared right now. */
   labCopy(): LabCopyState
