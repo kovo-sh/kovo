@@ -22,10 +22,11 @@
  * A `preflight-infra-fault` row (the worker exited 0 and the job-done preflight gate / repair session faulted on pool
  * placement / saturation / transport: no verdict on the head) is a `retry` of the SAME one landing when the branch
  * carries own commits: `land()` re-enqueues the already-pulled tip with `preflightVerified: false`, so the merge train
- * re-runs the preflight review + merged-tree gate on it (never the LLM coding session). A `--target-branch` node has no
- * train: its `land` IS `resumeJobDone` (the resumed job-done chain + target fast-merge + the node's own promotion), whose
- * `{ exit, detail }` is the node's verdict exactly like the deliverable retry below. `PREFLIGHT_INFRA_SALVAGE_RETRY` tags
- * it in telemetry. Every preflight VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
+ * re-runs the preflight review + merged-tree gate on it (never the LLM coding session). A held node and a
+ * `--target-branch` node have no train: their `land` IS `resumeJobDone` (the resumed job-done chain, then for a target
+ * node its fast-merge + own promotion; a held branch stays where it is), whose `{ exit, detail }` is the node's verdict
+ * exactly like the deliverable retry below. `PREFLIGHT_INFRA_SALVAGE_RETRY` tags it in telemetry. Every preflight
+ * VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
  *
  * A `deliverable-check-infra-fault` row (the host deliverable gate named no verdict: saturated pool, checker exit 75 / 2,
  * timeout) is a `retry` of the WHOLE job-done chain, never a bare landing: every gate after the deliverable check
@@ -81,8 +82,9 @@ export interface NodeFailure {
   /** Lazily classify a `merge-failed` row (git diff for kernel scope); null when the row has no merge result. */
   readonly verdict: (() => MergeVerdict) | null
   /**
-   * ONE landing of the unchanged branch through the run's lease gate; null = nothing can land (cmd / no row). A
-   * `--target-branch` node passes `resumeJobDone` itself (same reference): it only lands through the resumed chain.
+   * ONE landing of the unchanged branch through the run's lease gate; null = nothing can land (cmd / no row). A held
+   * node (never on main) and a `--target-branch` node pass `resumeJobDone` itself (same reference): only the resumed
+   * chain knows whether and where they land.
    */
   readonly land: (() => Promise<{ exit: number; detail: string | null }>) | null
   /**
