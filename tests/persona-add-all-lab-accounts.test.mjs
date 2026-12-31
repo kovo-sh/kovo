@@ -232,8 +232,8 @@ test('a flag of one account, an empty lab file and a wrong `persona` add nothing
   assert.equal(none.code, 8)
   assert.equal(
     none.env.data.message,
-    '.kovo/lab.json lists no accounts: --all-lab-accounts adds those of `signIn.accounts`, `signIn.mail`, `supabase.accounts` and ' +
-      '`firebase.accounts`. Add any other account by itself.',
+    '.kovo/lab.json lists no accounts: --all-lab-accounts adds those of `signIn.accounts`, `signIn.mail`, `supabase.accounts`, ' +
+      '`firebase.accounts` and `workos.accounts`. Add any other account by itself.',
   )
   const one = await lab.add(['--tenant', 'org-a'])
   assert.equal(one.code, 8)
@@ -280,6 +280,30 @@ test('the accounts of the firebase block are added as password accounts; a disab
   assert.deepEqual([bob.secret, bob.loginConfig.signInVia], [BOB, undefined])
   lab.write({ firebase: { ...firebase, accounts: [{ ...accounts[0], persona: { boss: true } }] } })
   assert.match((await lab.add()).out, /firebase\.accounts\[0\]\.persona has \\?"boss/)
+})
+
+test("the accounts of the lab's WorkOS are added with their tenant, and sign in on its page", async t => {
+  const persona = { tenant: 'org-a', privilege: 'owner' }
+  const accounts = [
+    { email: 'ada@app-a.test', password: ADA, persona },
+    { email: 'bob@app-a.test', password: BOB, persona: { tenant: 'org-b' } },
+  ]
+  const lab = await labOf(t, { workos: { redirectUris: ['/callback'], accounts } })
+  const { code, rows } = await lab.add()
+  assert.equal(code, 0)
+  assert.deepEqual(results(rows), [
+    ['ada@app-a.test', 'ada', 'added'],
+    ['bob@app-a.test', 'bob', 'added'],
+  ])
+  assert.deepEqual(
+    lab.registered.map(one => [
+      ...[one.secret, one.tenantRef, one.privilege, one.loginConfig.signInVia],
+    ]),
+    [
+      [ADA, 'org-a', 'owner', 'sso'],
+      [BOB, 'org-b', null, 'sso'],
+    ],
+  )
 })
 
 test('the accounts of a second sign-in service are added, for the own form of the app or for the page of the lab', async t => {
@@ -330,7 +354,7 @@ test('the accounts of a second sign-in service are added, for the own form of th
       lab.write({})
       assert.match(
         (await lab.add()).out,
-        /`supabase\.accounts`, `firebase\.accounts` and `mimic\.accounts`\./,
+        /`supabase\.accounts`, `firebase\.accounts`, `workos\.accounts` and `mimic\.accounts`\./,
       )
       lab.write({ mimic: { accounts: 'x' } })
       const before = lab.registered.length
