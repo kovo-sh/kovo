@@ -398,45 +398,50 @@ test(
       assert.deepEqual(Object.keys(first.notServed), ['404'], JSON.stringify(first.notServed))
     })
 
-    await t.test('every answer of Neon Auth has a number, the log has one line for each, and no secret', () => {
-      const lines = first.log.filter(line => line.startsWith('lab-neon request='))
-      assert.equal(new Set(first.requestIds).size, first.requestIds.length)
-      const idOf = (/** @type {string} */ line) => /request=(\S+)/.exec(line)?.[1]
-      // The older library shows only the last answer of the two when it follows a redirect.
-      const followed = lines.filter(line => !first.requestIds.includes(idOf(line)))
-      const toTheLink = 'method=GET path="/neondb/auth/reset-password/..." status=302'
-      assert.deepEqual(
-        followed.map(line => line.replace(/^.*(?=method=)/, '')),
-        [toTheLink, toTheLink],
-      )
-      assert.deepEqual(
-        lines
-          .filter(line => !followed.includes(line))
-          .map(idOf)
-          .sort(),
-        [...first.requestIds].sort(),
-      )
-      for (const line of lines)
-        assert.match(
-          line,
-          /^lab-neon request=kovo-lab-\d+ method=[A-Z]+ path="[^"?]*" status=\d{3}$/,
+    await t.test(
+      'every answer of Neon Auth has a number, the log has one line for each, and no secret',
+      () => {
+        const lines = first.log.filter(line => line.startsWith('lab-neon request='))
+        assert.equal(new Set(first.requestIds).size, first.requestIds.length)
+        const idOf = (/** @type {string} */ line) => /request=(\S+)/.exec(line)?.[1]
+        // The older library shows only the last answer of the two when it follows a redirect.
+        const followed = lines.filter(line => !first.requestIds.includes(idOf(line)))
+        const toTheLink = 'method=GET path="/neondb/auth/reset-password/..." status=302'
+        assert.deepEqual(
+          followed.map(line => line.replace(/^.*(?=method=)/, '')),
+          [toTheLink, toTheLink],
         )
-      assert.ok(
-        lines.some(line => line.endsWith('method=POST path="/neondb/auth/delete-user" status=404')),
-      )
-      assert.deepEqual(
-        first.log.filter(line => !lines.includes(line)),
-        [
-          `lab-neon ready at ${ORIGIN}/neondb/auth`,
-          // Better Auth's own word on a call that Neon's document names.
-          '[Deprecation] The "/forget-password/email-otp" endpoint is deprecated. Please use "/email-otp/request-password-reset" ' +
-            'instead. This endpoint will be removed in the next major version.',
-        ],
-      )
-      assert.ok(first.secrets > 50)
-      assert.deepEqual([first.leaked, confirming.leaked], [0, 0])
-      assert.deepEqual([first.mailsLeft, confirming.mailsLeft], [0, 0])
-    })
+        assert.deepEqual(
+          lines
+            .filter(line => !followed.includes(line))
+            .map(idOf)
+            .sort(),
+          [...first.requestIds].sort(),
+        )
+        for (const line of lines)
+          assert.match(
+            line,
+            /^lab-neon request=kovo-lab-\d+ method=[A-Z]+ path="[^"?]*" status=\d{3}$/,
+          )
+        assert.ok(
+          lines.some(line =>
+            line.endsWith('method=POST path="/neondb/auth/delete-user" status=404'),
+          ),
+        )
+        assert.deepEqual(
+          first.log.filter(line => !lines.includes(line)),
+          [
+            `lab-neon ready at ${ORIGIN}/neondb/auth`,
+            // Better Auth's own word on a call that Neon's document names.
+            '[Deprecation] The "/forget-password/email-otp" endpoint is deprecated. Please use "/email-otp/request-password-reset" ' +
+              'instead. This endpoint will be removed in the next major version.',
+          ],
+        )
+        assert.ok(first.secrets > 50)
+        assert.deepEqual([first.leaked, confirming.leaked], [0, 0])
+        assert.deepEqual([first.mailsLeft, confirming.mailsLeft], [0, 0])
+      },
+    )
 
     await t.test(
       'the accounts have the numbers of the settings, and the numbers are of the type uuid',
