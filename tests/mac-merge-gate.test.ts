@@ -180,7 +180,7 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
   })
 
   const row = (file: string, over: Partial<SuiteCases> = {}): SuiteCases => ({
-    ...{ file, ok: true, tests: 2, pass: 2, skipped: 0, reason: '' },
+    ...{ file, ok: true, tests: 2, pass: 2, skipped: 0, todo: 0, reason: '' },
     ...over,
   })
   const forged: Readonly<Record<string, NodeScript>> = {
@@ -429,7 +429,7 @@ test('the queue: the longest goes out without barred files, and what comes back 
 })
 
 test('openFiles: two rows for one file prove nothing', () => {
-  const ok = { file: 'a', ok: true, tests: 1, pass: 1, skipped: 0, reason: '' }
+  const ok = { file: 'a', ok: true, tests: 1, pass: 1, skipped: 0, todo: 0, reason: '' }
   assert.deepEqual(openFiles({ ok: true, suites: [ok] }, ['a']), [])
   assert.equal(openFiles({ ok: true, suites: [ok, ok] }, ['a'])[0]?.why, 'unrun')
 })
