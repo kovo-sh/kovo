@@ -409,10 +409,14 @@ does.
 Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that
 named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
 itself and saves the first one the app answers differently signed in.
+**An app with a second address** (pages at one, API at another) needs no extra step when both are in the project and the account
+has both: Kovo also tries what the page asked there and saves the request with its address; to name one yourself, add
+`--origin <that address>` to `--verify-path`.
 `inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
 (`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. When the page itself sent one
 that named the account in that sign-in, `message` names it. Else find it in the app's code
 and replace `<path>` in the suggested command; ask the user for one if the code does not tell you.
+An account whose last test was `ok` still counts after an `inconclusive` one: `data.check.lastGoodAt` is the page of that good test.
 Kovo also tries the request with made-up credentials of the same form, because an app that takes any credential proves no account. One
 is enough when the app refuses it. When only the pages differ, a check takes up to 15 answers of the app, 6 of them to made-up ones.
 When the app gives that one the same answer, name a path that shows who is signed in or, if every path answers it, make the lab

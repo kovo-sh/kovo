@@ -3,8 +3,13 @@
  * dead session too. The page of the persona's last good check can, asked again with the same session.
  */
 import type { RequestBroker } from '../transport/broker.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-import { lastGoodRequestOf, type PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
+import {
+  lastGoodCheckOf,
+  placeOf,
+  type PersonaCheckRequest,
+} from '../custody/persona-sign-in-check.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaAuthTestOutcome } from '../../../domain.ts'
@@ -17,13 +22,14 @@ interface RefusedCheck {
   readonly project: ReturnType<Store['project']>
   readonly resolved: Map<string, ResolvedPersona>
   readonly persona: ResolvedPersona
+  readonly origin: CanonicalOrigin
   readonly request: PersonaCheckRequest
   /** Whether the project may be sent a `POST` check. */
   readonly allowsPost: boolean
 }
 
 /**
- * After a named page answered `403`: the path of the persona's last good check when the app still answers it for the same
+ * After a named page answered `403`: the page of the persona's last good check when the app still answers it for the same
  * session, by the whole signed-out comparison (`ask`), so only the role was refused. Null when there was no good check, or
  * when that page does not prove the session alive.
  */
@@ -32,11 +38,11 @@ export async function stillGoodAt<Refused extends RefusedCheck>(
   ask: (again: Refused) => Promise<{ outcome: PersonaAuthTestOutcome; path: string }>,
 ): Promise<string | null> {
   const { storage, broker, project, resolved, persona, allowsPost } = refused
-  const request = lastGoodRequestOf(storage, project.id, persona.id)
-  if (request === null || (request.method === 'POST' && !allowsPost)) return null
+  const good = lastGoodCheckOf(storage, project.id, persona.id, refused.origin)
+  if (good === null || (good.request.method === 'POST' && !allowsPost)) return null
   try {
-    const { outcome, path } = await ask({ ...refused, request })
-    return outcome === 'ok' && path === request.path ? path : null
+    const { outcome, path } = await ask({ ...refused, ...good })
+    return outcome === 'ok' && path === good.request.path ? placeOf(good, refused.origin) : null
   } catch (err) {
     broker.getKillSwitch().assertAllowed(project.tenantId ?? null)
     if (err instanceof KillSwitchTrippedError) throw err

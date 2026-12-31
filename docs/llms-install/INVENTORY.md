@@ -375,6 +375,8 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-24 [cli:persona-subscribe.mjs] A lab on the user's real Stripe test account is refused, with the reason. «only in its fake Stripe»
 - PA-25 [ref:test-accounts] Token accounts for an API that ignores cookies: seed a made-up token, name its header and a verify path. «have the lab seed store a made-up token for each user» «--header-name X-Api-Key --verify-path /api/me»
 - PA-26 [ref:test-accounts] Coverage counts only accounts whose last test was `ok`, and one user once. «`data.coverage.accounts.notWorking`» «whose `--verify-path` answered the same user id»
+- PA-54 [ref:test-accounts] An app with its API at a second address: Kovo tries it by itself; how to name it. «**An app with a second address**» «saves the request with its address»
+- PA-55 [ref:test-accounts] An undecided test takes nothing from an account whose last one was `ok`. «still counts after an `inconclusive` one»
 - PA-35 [ref:test-accounts] An API that takes only POST: name a read-only request from the app's code. «--verify 'POST /api/auth.info' --verify-body '{}' --verify-read-only» «is your word that it only reads»
 - PA-36 [ref:test-accounts] An app that makes its first user the admin: that account signs in first. «Some apps make the first user who ever signs in the admin»
 - PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»

@@ -21,7 +21,7 @@ import type {
   PersonaAuthKind,
   PersonaEntitlement,
   PersonaSignInCheck,
-  PersonaVerifyRequest,
+  PersonaSavedRequest,
   PersonaLoginConfig,
   PersonaPrivilege,
 } from '../../../domain.ts'
@@ -64,8 +64,8 @@ export interface PersonaRow {
   entitlement: PersonaEntitlement | null
   /** The path a cookie, bearer or header persona is checked on; null for the app root (login: `loginConfig`). */
   verifyPath: string | null
-  /** The `POST` checks send instead of opening the verify path; null for none. */
-  verifyRequest: PersonaVerifyRequest | null
+  /** What checks send instead of opening the verify path: a `POST`, or a page at another address; null for none. */
+  verifyRequest: PersonaSavedRequest | null
   /** The last sign-in check; null until one ran since the persona was added or edited. */
   signInCheck: PersonaSignInCheck | null
   originAllowlist: string[]
