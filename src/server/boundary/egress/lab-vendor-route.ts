@@ -514,10 +514,10 @@ async function exchangeThroughGate(
   const tunnel = await connectThroughGate(match, signal)
   if (tunnel.kind !== 'tunnel') return tunnel
   return new Promise<GateExchange>(resolve => {
-    let settled = false
+    let phase: 'handshaking' | 'connected' | 'over' = secured ? 'handshaking' : 'connected'
     const finish = (value: GateExchange) => {
-      if (settled) return
-      settled = true
+      if (phase === 'over') return
+      phase = 'over'
       signal.removeEventListener('abort', onAbort)
       if (value.kind !== 'answered') stream.destroy()
       resolve(value)
@@ -534,25 +534,33 @@ async function exchangeThroughGate(
         : tunnel.socket
     const onAbort = () => finish(cancelled(match.host))
     signal.addEventListener('abort', onAbort, { once: true })
-    // Inside the gate's tunnel, an error before the handshake completed is the handshake refusing the certificate.
-    let handshaken = !secured
     stream.once('error', error => {
       const code = errorCode(error)
-      finish(
-        handshaken
-          ? refused(
-              'vendor_unreachable',
-              `The faked vendor host ${match.host} did not answer (${code}).`,
-            )
-          : refused(
+      switch (phase) {
+        case 'handshaking':
+          // Inside the gate's tunnel, an error before the handshake completed is the handshake refusing the certificate.
+          return finish(
+            refused(
               'tls_untrusted',
               `${match.host} did not present a lab-CA certificate for its name (${code}).`,
             ),
-      )
+          )
+        case 'connected':
+          return finish(
+            refused(
+              'vendor_unreachable',
+              `The faked vendor host ${match.host} did not answer (${code}).`,
+            ),
+          )
+        case 'over':
+          return
+        default:
+          return assertNever(phase, 'vendor exchange phase')
+      }
     })
     const send = (): void => {
-      handshaken = true
-      if (settled) return
+      if (phase === 'over') return
+      phase = 'connected'
       const going = letGo()
       if (going.kind === 'refused') return finish(going)
       const request = http.request({
@@ -584,7 +592,7 @@ async function exchangeThroughGate(
           cap: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
           wholeBodyMaxBytes: null,
           label: 'Lab vendor response',
-          isDone: () => settled,
+          isDone: () => phase === 'over',
           wireComplete: () => res.complete,
           cancelWire: () => res.destroy(),
           trailers: () => res.trailers,
