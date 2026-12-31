@@ -13,7 +13,7 @@ import {
   confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
 } from './live-target.mjs'
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified, sourceOnlySummary } from './live-verified.mjs'
-import { planScanPersonas } from './persona-scan.mjs'
+import { personaViews, planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
@@ -258,6 +258,27 @@ export function cmdRunsList(ctx, flags) {
   return agentCommand(ctx, flags, 'runs list', emit => listRuns(ctx, flags, emit))
 }
 
+/**
+ * The command of the first scan: for a lab's project with test accounts the scan that signs in as each, else one for any address.
+ * @returns {Promise<string>}
+ */
+async function firstScan(ctx, conn, flags) {
+  const anyAddress = 'kovo scan --origin <url>'
+  const projectId = flags.project ?? labForCwd(resolveHome(ctx, flags.dir), ctx.cwd)?.projectId
+  if (!UUID_RE.test(projectId ?? '')) return anyAddress
+  let detail
+  try {
+    detail = await rpcCall(ctx, conn, 'projectData', { projectId })
+  } catch (error) {
+    // This server does not have the project: an empty list is still the answer.
+    if (error instanceof RpcServerError) return anyAddress
+    throw error
+  }
+  const accounts = personaViews(detail).flatMap(({ handle }) => ['--persona', handle])
+  if (detail?.project?.environment !== 'local-lab' || accounts.length === 0) return anyAddress
+  return kovoCommand(['scan', ...(flags.project ? ['--project', projectId] : []), ...accounts], ctx)
+}
+
 async function listRuns(ctx, flags, emit) {
   const limit = parseIntOption('limit', flags.limit ?? '20', { min: 1, max: 1000 })
   if (flags.project && !UUID_RE.test(flags.project)) throw usage('--project must be a project id (UUID).', RUNS_LIST)
@@ -279,11 +300,11 @@ async function listRuns(ctx, flags, emit) {
     }))
     const message = listed.length
       ? `${listed.length} run(s), newest first.`
-      : 'No runs yet. Start one with `kovo scan --origin <url> --json`.'
+      : `No runs yet. Start one with \`${await firstScan(ctx, conn, flags)} --json\`.`
     return emit('ok', message, { runs: listed })
   }
   if (!runs.length) {
-    ctx.out('No runs yet. Start one with `kovo scan --origin <url>`.')
+    ctx.out(`No runs yet. Start one with \`${await firstScan(ctx, conn, flags)}\`.`)
     return 0
   }
   const row = r => [r.id, r.status, r.phase, r.findings ?? '', r.liveVerified ?? '', r.projectName ?? '',

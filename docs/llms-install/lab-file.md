@@ -288,7 +288,8 @@ running: the next call then returns `ok` with `data.job.kind` `cancelled` (nothi
 Kovo runs one lab at a time of two whose app folders lie one inside the other. The exception is Kovo's own Windows sandbox: each app has
 a copy of its own there, so both may run. Two apps side by side in one repository can run together, and so can one lab for the whole
 repository. `kovo lab stop --app-folder <path> --json` stops a lab and keeps its data until
-`kovo lab boot` starts it again, except data in memory only: the lab's Firestore is empty after a stop. A lab that Kovo stopped starts only through Kovo, which checks its folder first. `docker start` and
+`kovo lab boot` starts it again, the lab's Firestore included. Only what a service holds in memory alone is lost, and `message` names it.
+A lab that Kovo stopped starts only through Kovo, which checks its folder first. `docker start` and
 Docker Desktop's start button then answer with an error about the "Memoryswap limit" (or that the network
 `kovo:start-this-lab-with-kovo-lab-boot` was not found), and start nothing. Do not change that limit or make that network; run
 `kovo lab boot --json`. Before you go back to an older Kovo, start the lab with the newer one: the older one does not put the limit back.

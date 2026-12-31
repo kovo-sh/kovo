@@ -11,16 +11,17 @@ import { THIS_COMPUTER, canPrint, kovoCommand } from './user-command.mjs'
  * @typedef {{ id: string, handle: string, roleLabel: string, tenantRef: string | null, privilege: string | null,
  *   entitlement: PersonaEntitlement | null, authKind: string, adapter: string | null, originAllowlist: string[],
  *   signInWith: 'email' | 'username' | null, accountKey: string | null, verifyPath: string | null,
- *   verifyPost: string | null, signInVia: string | null, signIn: PersonaSignIn }} PersonaView
+ *   verifyPost: string | null, verifyOrigin: string | null, signInVia: string | null, signIn: PersonaSignIn }} PersonaView
  *   `adapter` is the stored login adapter (`browser_session`, `json`, `imported`), null for cookie/bearer/header;
  *   `signInWith` is the name a login persona types into the sign-in field; `accountKey` is a SHA-256 digest of the account
  *   it signs in as (its normalized sign-in email, or its exact username); both are null when the
  *   server holds no sign-in identity for it (cookie, bearer, header and captured-session personas); `verifyPath` is the
- *   path the server checks it on at its first origin, null for the app root; `verifyPost` is the path of the POST saved with it,
- *   which every plain check sends instead (null for none); `signInVia` is `--sign-in-via` as stored (null for the app's own form)
+ *   path the server checks it on, null for the app root; `verifyPost` is the path of the POST saved with it,
+ *   which every plain check sends instead (null for none); `verifyOrigin` is the address that saved request is asked at, null for
+ *   the first origin; `signInVia` is `--sign-in-via` as stored (null for the app's own form)
  * @typedef {{ state: 'untested' } | { state: 'working', path: string, accountKeys: string[] }
- *   | { state: 'failing', outcome: string, path: string, status: number | null }} PersonaSignIn the last `kovo persona test` the server
- *   recorded since the persona was added or edited; `accountKeys` are digests of who it signed in as
+ *   | { state: 'failing', outcome: string, path: string, origin?: string, status: number | null }} PersonaSignIn the last `kovo persona test` the server
+ *   recorded since the persona was added or edited; `origin`: where it asked, when not at the first origin; `accountKeys` are digests of who it signed in as
  *   (`credential:…`: the credential sent, `user:…`: the user id the checked path answered)
  * @typedef {{ handle: string, state: 'untested' | 'failing', outcome: string | null, command: string | null }} NotWorking
  *   `command` is null when the same check would only answer the same: it needs another request ({@link coverageFixes})
@@ -57,21 +58,25 @@ export function personaView(p) {
     adapter: typeof p?.loginConfig?.adapter === 'string' ? p.loginConfig.adapter : null,
     originAllowlist: Array.isArray(p?.originAllowlist) ? p.originAllowlist.map(String) : [],
     ...signInNameOf(p),
-    verifyPath: verifyPathOf(p),
-    verifyPost: typeof p?.verifyRequest?.path === 'string' ? p.verifyRequest.path : null,
+    ...savedCheckOf(p),
     signInVia: typeof p?.loginConfig?.signInVia === 'string' ? p.loginConfig.signInVia : null,
-    signIn: signInOf(p?.signInCheck),
+    signIn: signInOf(p?.signInCheck, p?.originAllowlist?.[0]),
   }
 }
 
 /**
- * The verify path saved with a persona, as the server reads it (`storedVerifyPathOf`): one saved for another origin than the
- * one a check opens does not apply. @param {any} p @returns {string | null}
+ * The request saved with a persona and its address, as the server reads them (`checkTargetOf`): one saved for an address that is
+ * none of the persona's does not apply. @param {any} p @returns {Pick<PersonaView, 'verifyPath' | 'verifyPost' | 'verifyOrigin'>}
  */
-function verifyPathOf(p) {
-  const { verifyPath, verifyOrigin } = p?.loginConfig ?? {}
-  if (typeof verifyOrigin === 'string' && verifyOrigin !== p?.originAllowlist?.[0]) return null
-  return [verifyPath, p?.verifyPath].find(path => typeof path === 'string' && path !== '') ?? null
+function savedCheckOf(p) {
+  const { loginConfig, verifyRequest, originAllowlist } = p ?? {}
+  const first = originAllowlist?.[0]
+  const origin = verifyRequest?.origin ?? loginConfig?.verifyOrigin ?? first
+  if (origin !== first && !originAllowlist.includes(origin)) return { verifyPath: null, verifyPost: null, verifyOrigin: null }
+  const page = [verifyRequest?.method === 'GET' ? verifyRequest.path : null, loginConfig?.verifyPath, p?.verifyPath]
+    .find(path => typeof path === 'string' && path !== '') ?? null
+  const post = verifyRequest?.method === 'POST' ? verifyRequest.path : null
+  return { verifyPath: page, verifyPost: post, verifyOrigin: origin === first || (page ?? post) === null ? null : origin }
 }
 
 /**
@@ -88,12 +93,13 @@ export function personaOrigins(detail, named, app) {
   return [...new Set(named.length === 0 ? own : named)].sort((a, b) => rank(a) - rank(b))
 }
 
-/** The recorded sign-in check (`PersonaSignInCheck`), or `untested`. @param {any} check @returns {PersonaSignIn} */
-function signInOf(check) {
+/** The recorded sign-in check (`PersonaSignInCheck`), or `untested`. @param {any} check @param {unknown} first @returns {PersonaSignIn} */
+function signInOf(check, first) {
   if (typeof check?.outcome !== 'string') return { state: 'untested' }
   const path = String(check.path ?? '/')
   if (check.outcome !== 'ok') {
-    return { state: 'failing', outcome: check.outcome, path, status: typeof check.status === 'number' ? check.status : null }
+    const at = typeof check.origin === 'string' && check.origin !== first ? { origin: check.origin } : {}
+    return { state: 'failing', outcome: check.outcome, path, ...at, status: typeof check.status === 'number' ? check.status : null }
   }
   return { state: 'working', path, accountKeys: Array.isArray(check.accountKeys) ? check.accountKeys.map(String) : [] }
 }
@@ -296,8 +302,10 @@ const roleKey = p => JSON.stringify([p.tenantRef, p.privilege])
  */
 function notWorkingOf(p, projectId, ctx) {
   // The server sends a saved POST by itself; a path named here would replace it. It sends a saved path by itself too, so one
-  // this shell could misread (the tested app may have chosen it) is not named.
-  const named = p.verifyPath === null || p.verifyPost !== null || !canPrint(p.verifyPath, ctx) ? [] : ['--verify-path', p.verifyPath]
+  // this shell could misread (the tested app may have chosen it) is not named, nor one at another address, which only it knows to be
+  // still the project's.
+  const isNamed = p.verifyPath !== null && p.verifyPost === null && p.verifyOrigin === null && canPrint(p.verifyPath, ctx)
+  const named = isNamed ? ['--verify-path', p.verifyPath] : []
   const command = kovoCommand([...testArgs([p.handle], projectId), ...named], ctx)
   switch (p.signIn.state) {
     case 'working':
@@ -319,10 +327,10 @@ const testArgs = (handles, projectId) => ['persona', 'test', ...handles, ...(pro
  * exist, and nothing else is saved with the persona.
  * @param {PersonaView} p @param {Extract<PersonaSignIn, { state: 'failing' }>} signIn
  */
-function answersTheSame(p, { outcome, path, status }) {
+function answersTheSame(p, { outcome, path, origin = null, status }) {
   const undecided = outcome === 'inconclusive' || (outcome === 'failed' && (status === 404 || status === 405))
   const saved = p.verifyPost ?? p.verifyPath
-  return undecided && (saved === null || saved === path)
+  return undecided && (saved === null || (saved === path && p.verifyOrigin === origin))
 }
 
 /** @param {NotWorking[]} notWorking */
