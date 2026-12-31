@@ -23,6 +23,7 @@ import {
   resolveRunPersonas,
   type ResolvedPersona,
 } from '../boundary/custody/vault.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { RunScopeDrainReport } from '../core/ports/run-graph.ts'
 import { cloneWorkerPersona } from '../session-isolation.ts'
@@ -324,6 +325,16 @@ function forkTeardownOnceOf(source: RunForkTeardown, runId: string) {
   }
 }
 
+/** Where a session stands to its one close. */
+type ClosePhase =
+  | { readonly phase: 'open' }
+  /** The synchronous part of the close is on the stack, or threw there: no tail exists to wait for. */
+  | { readonly phase: 'closing' }
+  /** The close goes on behind its review; `tail` ends, or fails, with it. */
+  | { readonly phase: 'reviewing'; readonly tail: Promise<void> }
+  /** The close was over when it returned. */
+  | { readonly phase: 'closed' }
+
 /** Open the run's ONE session over its `RunGraph`; identical for every `TurnSource` except the worker label. */
 export function openRunSession(
   graph: LiveRunGraph,
@@ -506,12 +517,10 @@ export function openRunSession(
     dbPrewarm.signal,
     graph.scope,
   )
-  let closed = false
-  /** The close tail still running behind the Tier 2 Judged pass (`dispose` awaits it before draining the scope). */
-  let closing: Promise<void> | null = null
+  let state: ClosePhase = { phase: 'open' }
   const close = (input: LiveRunSessionClose): void => {
-    if (closed) return
-    closed = true
+    if (state.phase !== 'open') return
+    state = { phase: 'closing' }
     dbPrewarm.abort()
     emitVaultTiers(graph, run.id, assignment.id, 'closed')
     try {
@@ -528,7 +537,7 @@ export function openRunSession(
       /* ignore if closed */
     }
     liveRoleDenialLedger.dispose()
-    closing = closeRunSession(
+    const tail = closeRunSession(
       session,
       input,
       disposeClones,
@@ -537,8 +546,10 @@ export function openRunSession(
         tier2Stream.drainAndFinalize(reviewed, parent, released),
     )
     // Only a close that is over knows that it ran no review.
-    if (closing === null) tier2Stream.abandon()
-    else closing = closing.finally(tier2Stream.abandon)
+    if (tail === null) {
+      state = { phase: 'closed' }
+      tier2Stream.abandon()
+    } else state = { phase: 'reviewing', tail: tail.finally(tier2Stream.abandon) }
   }
   const session: RunSession = {
     graph,
@@ -589,7 +600,7 @@ export function openRunSession(
       return tier2Stream
     },
     get closed() {
-      return closed
+      return state.phase !== 'open'
     },
     close,
     digest: () => digestSession(session),
@@ -603,7 +614,17 @@ export function openRunSession(
         threatModel: null,
         sweep: null,
       })
-      if (closing !== null) await closing
+      switch (state.phase) {
+        case 'reviewing':
+          await state.tail
+          break
+        case 'open': // never: the close above left it
+        case 'closing':
+        case 'closed':
+          break
+        default:
+          assertNever(state)
+      }
       return disposeRunForksThenDrain(forkTeardown, run.id, () => graph.scope.drainAndDispose())
     },
   }
