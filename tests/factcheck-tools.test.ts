@@ -285,6 +285,7 @@ const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput => ({
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
+  kind: 'conviction',
   effectDataClass: 'metadata',
   citedSpans: [
     { path: 'src/keys.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: 'rotate' },
