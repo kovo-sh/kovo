@@ -17,8 +17,7 @@
 // No message repeats a password or the address of the database.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { CHECK_ACCOUNTS, CHECK_ORGANIZATION } from '../assets/lab-neon/check.mjs'
-import { parseSettings } from '../assets/lab-neon/settings.mjs'
+import { CHECK_ACCOUNTS, CHECK_ORGANIZATION, parseSettings } from '../assets/lab-neon/settings.mjs'
 import { readOverride } from './lab-egress.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'

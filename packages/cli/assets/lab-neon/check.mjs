@@ -12,11 +12,8 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { bootCheck, NotWorking, throughGate } from '../lab-sign-in/boot-check.mjs'
 import { readJwt } from '../lab-sign-in/jwt.mjs'
-import { readSettings } from './settings.mjs'
+import { CHECK_ACCOUNTS, CHECK_ORGANIZATION, readSettings } from './settings.mjs'
 
-/** What Kovo makes for the check; no lab file may name it. */
-export const CHECK_ACCOUNTS = Object.freeze(['check@kovo-lab.invalid', 'other-check@kovo-lab.invalid'])
-export const CHECK_ORGANIZATION = 'kovo-lab-check'
 /** The path of `BASE_PATH` in `auth.mjs`, which needs the packages. */
 const BASE_PATH = '/neondb/auth'
 const SESSION_COOKIE = '__Secure-neon-auth.session_token='

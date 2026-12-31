@@ -26,6 +26,10 @@ import { isObject } from '../lab-sign-in/jwt.mjs'
  *   appOrigins: string[], trustedOrigins: string[], accounts: Account[], organizations: Organization[] }} Settings
  */
 
+/** What Kovo makes for its check at every boot (`check.mjs`, a program, which the CLI must not load); no lab file may name it. */
+export const CHECK_ACCOUNTS = Object.freeze(['check@kovo-lab.invalid', 'other-check@kovo-lab.invalid'])
+export const CHECK_ORGANIZATION = 'kovo-lab-check'
+
 const text = value => typeof value === 'string' && value !== ''
 const flag = value => typeof value === 'boolean'
 const port = value => Number.isInteger(value) && value >= 0 && value < 65536
