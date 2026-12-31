@@ -63,8 +63,8 @@ export function guardedPoolWrite(stderr, tag, what, job, fn) {
   }
 }
 
-/** The wait of a run-batch job across its picks (its board file is the admission board's own). */
-export const jobWaitOf = job => (job.wait ??= newJobWait(job.kind, false))
+/** The wait of a run-batch job, which has no machine, across its picks (its board file is the admission board's own). */
+export const jobWaitOf = job => (job.wait ??= newJobWait(job.kind, false, 'first'))
 
 /**
  * Floor decision: `selectNode`'s capacity wait (CAPACITY_WAIT_REASONS) turned into a place on its best node. A
