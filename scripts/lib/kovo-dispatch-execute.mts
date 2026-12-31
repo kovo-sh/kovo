@@ -274,6 +274,7 @@ export async function executePlan(
         self: SELF,
         env,
         stderr,
+        stop: deps.stopSignal,
       })
     let registry: PoolNodeConfig[] | undefined
     const landingGate = { say, env, touchedFiles: deps.leaseTouchedFiles, overrun: deps.overrun }
@@ -444,6 +445,7 @@ export async function executePlan(
       self: SELF,
       env,
       stderr,
+      stop: deps.stopSignal,
       settleRow: async (bj: ResumeBatchJob) => (await settleRows([bj as BatchRow]))[0], // a DAG deliverable-fault retry reruns this chain
       // ...plus the integration-branch landing executeDispatch runs after executePlan (target jobs never deferMerge)
       landRow: async (row: ResumeSettledRow) =>

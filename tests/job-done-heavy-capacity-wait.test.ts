@@ -4,7 +4,7 @@
  * `pick: pool_saturated` miss straight into DELIVERABLE_CHECK_FAILED:
  *  (a) pool_saturated or priority_yield, then a place: the check runs remotely and its exit is the verdict (pass and fail twins);
  *  (b) a non-capacity unplaced reason fails closed at once (one pick, no wait);
- *  (c) a capacity wait that spends the deliverable budget fails closed (never a pass, never a local run).
+ *  (c) a pool full for longer than the deliverable budget is still waited out: the budget bounds the run, not the wait.
  *
  * Real git fixture + real scratch worktree; the pool scheduler and the wait clock are injected (no ssh, no sleep).
  * The fixture borrows this checkout's objects (alternates) so it holds the pool genesis commit (`poolServesRepo`).
@@ -177,19 +177,15 @@ test('(b) a non-capacity unplaced reason fails closed at once (no wait)', () => 
   assert.match(r.verdict.why, /deliverable-exit-cmd not run \(pick: no_capacity\); failing closed/)
 })
 
-test('(c) a capacity wait that spends the deliverable budget fails closed, never run', () => {
-  const r = gate(['pool_saturated'])
-  assert.equal(r.verdict.ok, false, JSON.stringify(r))
-  assert.equal(r.execs, 0)
-  assert.ok(r.picks > 1, `waited before giving up: ${r.picks} picks`)
-  assert.equal(
-    r.clock.slept.reduce((a, b) => a + b, 0),
-    BUDGET_MS,
-  )
-  assert.match(
-    r.verdict.why,
-    new RegExp(`capacity wait spent \\(waited_ms=${BUDGET_MS} budget_ms=${BUDGET_MS}\\)`),
-  )
-  // Never run = no verdict: the typed infra fault (never a pass), not a branch FAIL.
-  assert.match(r.log, /DELIVERABLE_CHECK_INFRA_FAULT job=feat branch=agents\/feat/)
+test('(c) a pool full for longer than the deliverable budget: the check still runs once, and its exit is the verdict', () => {
+  const full = Array.from({ length: 10 }, () => 'pool_saturated')
+  const r = gate([...full, 'place'], 1)
+  assert.ok(r.clock.slept.reduce((a, b) => a + b, 0) > 3 * BUDGET_MS, `${r.clock.slept}`)
+  assert.deepEqual([r.picks, r.execs], [11, 1])
+  assert.match(r.verdict.why, /^exit=1 .*remote-check exit=1/)
+  assert.doesNotMatch(r.log, /JOB_DONE_OFFLOAD_UNPLACED|DELIVERABLE_CHECK_INFRA_FAULT/)
+  // A wait that ends without a machine still names no verdict: the typed infra fault, never a pass or a branch FAIL.
+  const never = gate([...full, 'no_eligible_node'])
+  assert.deepEqual([never.verdict.ok, never.execs], [false, 0])
+  assert.match(never.log, /DELIVERABLE_CHECK_INFRA_FAULT job=feat branch=agents\/feat/)
 })

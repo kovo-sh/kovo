@@ -9,8 +9,8 @@
  * (with-scratch-worktree.mts links the installed dependencies). The branch never supplies its own checker; only the
  * manifest's exit_commands (the deliverable under test) run the branch's code. A manifest with `exit_commands` on a
  * host whose registry parks `local` runs through the job-done heavy placement (job-done-offload.mts
- * `deliverableExitCmd`; a saturated pool is waited out within the deliverable budget, unplaced = status null = an
- * infra fault, never a pass); everything else runs locally. Every run is bounded by `deliverableTimeoutMs` (the
+ * `deliverableExitCmd`; a saturated pool is waited out until a machine takes the check, unplaced = status null = an
+ * infra fault, never a pass); everything else runs locally. Every run, once placed, is bounded by `deliverableTimeoutMs` (the
  * registered pre-enqueue remote budget): the checker bounds each exit command itself (a stuck one is its exit-1
  * verdict); a checker the outer bound kills named no verdict (an infra fault, never a pass).
  * The worker-side `--allow-override` receipt is never honoured here: the override settles earlier (gate-override.mts).

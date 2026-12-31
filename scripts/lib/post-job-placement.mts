@@ -34,7 +34,8 @@
  * A registry that parks `local` (post-job-remote-offload `isLocalNodeDisabled`: `disabled: true` / no `local` entry;
  * never under KOVO_POOL_OFF=1) overrides every local rule above except the `isolated` skips (no pool to place
  * on): the remote-only pick is re-run every POST_JOB_WAIT_PROBE_MS whatever its reason until it places or
- * KOVO_POST_JOB_REMOTE_WAIT_MAX_MS runs out, and every local placement (pins, deadlines, an unreachable remote's
+ * KOVO_POST_JOB_REMOTE_WAIT_MAX_MS runs out (the preflight gate waits out a full pool without that limit:
+ * post-job-wait-limit.mts), and every local placement (pins, deadlines, an unreachable remote's
  * fallback, the local gate slot) becomes `unplaced` (LOCAL_DISABLED): the caller fails closed (inconclusive).
  */
 
@@ -84,6 +85,9 @@ const { holdLeaseForWork } = (await import(
 const { isLocalNodeDisabled } = (await import(
   new URL('./post-job-remote-offload.mts', import.meta.url).href
 )) as { isLocalNodeDisabled: (poolConfigFile: string | undefined, env: Env) => boolean }
+const { waitLimitOf } = (await import(
+  new URL('./post-job-wait-limit.mts', import.meta.url).href
+)) as typeof import('./post-job-wait-limit.mts')
 const { joinPickLine } = (await import(
   new URL('./post-job-pick-turn.mts', import.meta.url).href
 )) as typeof import('./post-job-pick-turn.mts')
@@ -592,8 +596,8 @@ function placeOrWait(
 }
 
 /**
- * `local` disabled: whatever the pick's reason (capacity or not), re-run the remote-only pick every
- * POST_JOB_WAIT_PROBE_MS until it places or KOVO_POST_JOB_REMOTE_WAIT_MAX_MS runs out, then `unplaced`. Never local.
+ * `local` disabled: re-run the remote-only pick every POST_JOB_WAIT_PROBE_MS until it places or the kind's wait limit
+ * (post-job-wait-limit.mts) ends it, then `unplaced`. Never local.
  */
 function awaitRemote(
   wait: JobWait,
@@ -604,16 +608,16 @@ function awaitRemote(
   first: PickResult,
 ): Placed {
   const start = c.clock.now()
-  const deadline = start + remoteWaitMaxMs(c.env)
+  const limit = waitLimitOf(kind, start, remoteWaitMaxMs(c.env))
   const again = () => remoteOnlyPick(wait, kind, c)
   let { r, d, mark } = first
   for (;;) {
     if (c.settled()) return unplaced(SETTLED_WITHOUT_NODE, c.clock.now() - start)
     const why = `${LOCAL_DISABLED} (pick: ${pickReason(r, d)})`
-    if (c.clock.now() >= deadline)
-      return unplaced(`${why}; remote wait deadline`, c.clock.now() - start)
+    const stop = limit(d, c.clock.now())
+    if (stop.kind === 'end') return unplaced(`${why}; ${stop.why}`, c.clock.now() - start)
     c.say(waitLine(job, kind, c.clock.now() - start, why))
-    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, POST_JOB_WAIT_PROBE_MS, deadline, again))
+    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, POST_JOB_WAIT_PROBE_MS, stop.at, again))
     const p = remoteOf(d)
     if (p !== null) return remote(p, why, c.clock.now() - start)
   }
