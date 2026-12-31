@@ -148,8 +148,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
           if ('unanswered' in page.answer) return page.answer
           const over = Date.now() >= mintedAt + app.lifeMs
           const renews = app.serverRenews && !page.providerDown && page.answer.status < 400
-          if (renews && over && !ended.has(page.subject))
-            renew(Date.now())
+          if (renews && over && !ended.has(page.subject)) renew(Date.now())
           return page.answer
         },
         closed: () => void (page.open = false),
@@ -296,7 +295,10 @@ test('a page that renews only in the last five seconds is asked again when the t
 })
 
 for (const [name, tells] of [
-  ['the provider answered it', (page: OpenPage) => page.tell(`${PROVIDER}/tokens`, { status: 200 })],
+  [
+    'the provider answered it',
+    (page: OpenPage) => page.tell(`${PROVIDER}/tokens`, { status: 200 }),
+  ],
   [
     'the app set a cookie',
     (page: OpenPage, origin: string) =>
@@ -397,7 +399,8 @@ for (const [name, breaks] of [
   ],
   [
     'a provider that never answered the page, not even at its sign-in',
-    (page: OpenPage) => page.lose('https://idp.example.test/x', 'net::ERR_TUNNEL_CONNECTION_FAILED'),
+    (page: OpenPage) =>
+      page.lose('https://idp.example.test/x', 'net::ERR_TUNNEL_CONNECTION_FAILED'),
   ],
   [
     'a provider that answered one request, while Kovo refused another',

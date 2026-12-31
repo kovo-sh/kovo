@@ -231,8 +231,13 @@ test('while nobody answers at the provider or the app, the page is opened again 
     () => req => {
       if (home === 'no_answer') req.socket.destroy()
       return home === 'to_provider'
-        ? { status: 302, headers: { location: `${provider.origin}/authorize?state=in-the-address` } }
-        : { body: `<p>home</p><script src="${provider.origin}/lib.js?key=in-the-address"></script>` }
+        ? {
+            status: 302,
+            headers: { location: `${provider.origin}/authorize?state=in-the-address` },
+          }
+        : {
+            body: `<p>home</p><script src="${provider.origin}/lib.js?key=in-the-address"></script>`,
+          }
     },
     undefined,
     {
