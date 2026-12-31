@@ -20,6 +20,8 @@
  *            rest of such a request is searched like any other.
  *   moment   a request is let go once, in `exchangeThroughGate`: judged again when its connection stands, right before its
  *            bytes go. Until its answer is here, `end` of the session or the caller's signal ends that connection.
+ *   changes  what a sign-in page changed at Firestore is made there although the page is gone. `endChanges` lets none leave from then
+ *            on, once each has its answer; when nobody listens for one any more, the session asks for it itself.
  *
  * A vendor hop is navigation only: it never enters the broker, the exchange recorder or the evidence log, so a vendor
  * page is never a scan target and never yields a finding.
@@ -32,7 +34,7 @@ import type { LabVendorEndpoint, LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CREDENTIAL_HEADERS, RFC_CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { CONNECTION_SPECIFIC, HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
-import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
+import { asRawCallerHeaders, toLosslessHeaderList } from '../../core/http/header-planes.ts'
 import type { LosslessHeaderList, RawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
@@ -47,7 +49,12 @@ import {
   type Leaving,
 } from './lab-firebase-service.ts'
 import type { FirestoreListening } from './lab-firestore-listening.ts'
-import { asksFirestore, LabFirestoreCustody, type FirestoreCall } from './lab-firestore-service.ts'
+import {
+  asksFirestore,
+  LabFirestoreCustody,
+  type ChangesUnderWay,
+  type FirestoreCall,
+} from './lab-firestore-service.ts'
 import { searchSecrets, type SentBody } from './secret-search.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
@@ -183,6 +190,10 @@ export class LabVendorSession {
   readonly #firebase: LabFirebaseCustody
   readonly #firestore: LabFirestoreCustody
   readonly #ended = new AbortController()
+  /** Where this browser's Firestore is, since it asked something there. */
+  #data: { readonly match: VendorMatch; readonly headers: RawCallerHeaders } | null = null
+  /** Resolved, and replaced, whenever a request to Firestore has ended. */
+  #dataChanged = Promise.withResolvers<void>()
 
   constructor(browser: FirebaseBrowser = NO_ACCOUNT) {
     this.#firebase = new LabFirebaseCustody(browser)
@@ -202,6 +213,52 @@ export class LabVendorSession {
   }
 
   /**
+   * Lets no page change data at Firestore from now on, once every change that left has its answer. Anything but `none`: they did not
+   * all get one until `signal` ended the waiting, and one may still be made.
+   */
+  async endChanges(signal: AbortSignal): Promise<ChangesUnderWay> {
+    for (;;) {
+      const changes = await this.#changesAnswered(signal)
+      // One may have left since that was read. What is read here and the end are one turn.
+      if (this.#firestore.changes() !== changes) continue
+      this.#firestore.endChanges()
+      return changes
+    }
+  }
+
+  async #changesAnswered(signal: AbortSignal): Promise<ChangesUnderWay> {
+    const ended = AbortSignal.any([signal, this.#ended.signal])
+    const over = new Promise<void>(resolve =>
+      ended.addEventListener('abort', () => resolve(), { once: true }),
+    )
+    while (this.#firestore.changes() === 'under_way' && !ended.aborted) {
+      const { promise } = this.#dataChanged
+      for (const url of this.#firestore.unheard()) void this.#hear(url, ended)
+      await Promise.race([promise, over])
+    }
+    return this.#firestore.changes()
+  }
+
+  /** Asks for the answer to a change that no page waits for. */
+  async #hear(url: URL, signal: AbortSignal): Promise<void> {
+    if (this.#data === null) return
+    const { match, headers } = this.#data
+    const outcome = await this.exchange(
+      match,
+      { method: 'GET', url, headers, body: null },
+      [],
+      signal,
+    )
+    if (outcome.kind === 'refused' && !signal.aborted) this.#firestore.cannotHear()
+  }
+
+  #dataEnded(): void {
+    const { resolve } = this.#dataChanged
+    this.#dataChanged = Promise.withResolvers<void>()
+    resolve()
+  }
+
+  /**
    * Send one browser request to its vendor host through the lab gate (`match` from {@link matchLabVendorHost}),
    * refusing it when its URL, headers or body hold any of the context's persona `secrets`, or a token the lab's Firebase
    * sign-in service gave this browser. That service and the lab's Firestore get a credential in the one place their files name.
@@ -215,18 +272,33 @@ export class LabVendorSession {
     const judged = this.#judge(match, req, secrets, 'first')
     if (judged.kind === 'refused') return judged
     const { own } = judged
+    if (own?.at === 'firestore') {
+      this.#data ??= { match, headers: originOf(req.headers) }
+      if (this.#firestore.isTooEarly(own.call) && (await this.#changesAnswered(signal)) !== 'none')
+        return cancelled(match.host)
+      this.#firestore.leaves(own.call)
+    }
     if (own?.at === 'sign_in') this.#firebase.leaves(own.call)
-    if (own?.at === 'firestore') this.#firestore.leaves(own.call)
+    let left = false
     const outcome = await exchangeThroughGate(
       match,
       req,
-      () => this.#judge(match, req, secrets, 'again'),
+      () => {
+        const again = this.#judge(match, req, secrets, 'again')
+        left = again.kind === 'let_go'
+        return again
+      },
       AbortSignal.any([signal, this.#ended.signal]),
     )
+    const answer = outcome.kind === 'answered' ? outcome.response : null
+    if (own?.at === 'firestore') {
+      if (answer === null) this.#firestore.unanswered(own.call, left)
+      else this.#firestore.answered(own.call, answer.status, answer.body)
+      this.#dataEnded()
+    }
     if (outcome.kind === 'refused') return outcome
     const { status, body } = outcome.response
     if (own?.at === 'sign_in') this.#firebase.answered(own.call, status, body)
-    if (own?.at === 'firestore') this.#firestore.answered(own.call, status, body)
     this.#remember(match.host, outcome.setCookies)
     return { kind: 'answered', response: outcome.response }
   }
@@ -240,7 +312,11 @@ export class LabVendorSession {
   ): { readonly own: OwnCall; readonly leaving: Leaving } | Refused | null {
     if (!asksLabFirebase(match, req.url)) return null
     if (asksFirestore(req.url)) {
-      const asked = this.#firestore.admit(req)
+      const hidden = [...secrets, ...this.#firebase.issued()]
+      const asked = this.#firestore.admit(
+        req,
+        text => searchSecrets(text, new Map(), { kind: 'none' }, hidden) !== 'clean',
+      )
       if (asked.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
       return { own: { at: 'firestore', call: asked.call }, leaving: asked.leaving }
     }
@@ -323,6 +399,12 @@ export class LabVendorSession {
     }
   }
 }
+
+/** Chromium wrote it, and Firestore's answer names it. */
+const originOf = (headers: RawCallerHeaders): RawCallerHeaders =>
+  asRawCallerHeaders(
+    Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() === 'origin')),
+  )
 
 type GateExchange =
   | {

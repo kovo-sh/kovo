@@ -416,6 +416,32 @@ describe('the order of the causes', () => {
       assert.equal(kindOf({ step, stop }), 'unexplained')
   })
 
+  test("a change in the lab's Firestore: one held back needs the seed, one without an answer is the reason by itself", () => {
+    const url =
+      'https://firestore.googleapis.com/v1/projects/app-a-lab/databases/(default)/documents:commit'
+    const reason = 'this was for another document in teams; the page may be waiting for it'
+    const held = blocked({ url, reason, refusedBy: 'write_gate' })
+    const facts = signInFacts({ ...STAYED, accepted: ACCEPTED, blockedRequests: [held] })
+    // The app got the token and refused it: that is told, whatever became of the change.
+    assert.equal(kindOf({ ...facts }), 'app_did_not_finish')
+    const waiting = signInFacts({ ...STAYED, blockedRequests: [held] })
+    const said = serverSays(waiting)
+    assert.equal(said.cause.kind, 'write_refused')
+    assert.match(said.message, /likely reason why the sign-in did not finish: .* in teams;/)
+    assert.match(said.message, /let the lab's seed make it\.$/)
+    const [fix, ...more] = advised(waiting, said.cause).fixes
+    assert.deepEqual([fix.command, more], ['kovo lab boot --force --json', []])
+    assert.match(
+      fix.text,
+      /^Do not change the app, --login-url or the secret\. .*let the lab's seed/,
+    )
+
+    const stop = { kind: 'change_unanswered', message: 'The answer never came.' } as const
+    const unanswered = serverSays(signInFacts({ ...STAYED, stop, accepted: ACCEPTED }))
+    assert.deepEqual([unanswered.cause.kind, unanswered.code], ['unexplained', 'AUTH_FAILED'])
+    assert.match(unanswered.message, /The answer never came\.$/)
+  })
+
   test('a service that took the password goes before every word on the credentials', () => {
     const answer = (over: Partial<SignInResponderError>) => ({
       accepted: { ...ACCEPTED, answer: { ...ACCEPTED.answer, ...over } },

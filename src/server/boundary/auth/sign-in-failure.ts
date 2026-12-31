@@ -32,7 +32,7 @@ import {
   type SignInBlockRecorder,
 } from './sign-in-blocked-requests.ts'
 import { acceptedSecret } from './sign-in-accepted.ts'
-import { NoSessionError, otherFolderNote } from './sign-in-proof.ts'
+import { NoSessionError, otherFolderNote, UnansweredChangeError } from './sign-in-proof.ts'
 import { MailNotRequestedError, type Typing } from './sign-in-mail-form.ts'
 import { signInCause, subtleMissedAt, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
@@ -218,6 +218,8 @@ function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
     return { kind: 'headers_unproven', message: error.message }
   if (error instanceof MailNotRequestedError)
     return { kind: 'mail_not_requested', message: error.message }
+  if (error instanceof UnansweredChangeError)
+    return { kind: 'change_unanswered', message: error.message }
   if (error instanceof CoveredFormError) return { kind: 'covered', message: error.message }
   if (error instanceof FormNotSentError) return { kind: error.why, message: error.message }
   if (error instanceof PersonaAuthError)

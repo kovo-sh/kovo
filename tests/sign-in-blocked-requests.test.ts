@@ -16,6 +16,32 @@ function pageAnnouncing(
   } as unknown as AuthBrowserPage
 }
 
+test('of refused changes in Firestore each place is told, and one tried again after the sign-in is not told anew', () => {
+  const recorder = createSignInBlockRecorder()
+  const url =
+    'https://firestore.googleapis.com/v1/projects/app-a/databases/(default)/documents:commit'
+  const refuse = (reason: string, during: boolean): void =>
+    recorder.onRefusedWrite({
+      ...{ kind: 'write', method: 'POST', url, origin: new URL(url).origin, reason },
+      ...{ code: 'scope_denied', lostSignIn: during, makesNothing: false },
+    })
+  refuse('it was for another document in teams', true)
+  refuse('it was for another document in teams', true)
+  refuse('it was for another document in logs', true)
+  refuse('the sign-in was over', false)
+  assert.deepEqual(
+    recorder.blockedRequests([]).map(({ reason }) => reason),
+    ['it was for another document in teams', 'it was for another document in logs'],
+  )
+  const later = createSignInBlockRecorder()
+  later.onRefusedWrite({
+    ...{ kind: 'write', method: 'POST', url, origin: new URL(url).origin },
+    ...{ reason: 'the sign-in was over', code: 'scope_denied' },
+    ...{ lostSignIn: false, makesNothing: false },
+  })
+  assert.equal(later.blockedRequests([]).length, 1, 'alone it is told')
+})
+
 test('a refused HTTPS tunnel to a font host is presentational, never a Kovo-caused sign-in failure', () => {
   const recorder = createSignInBlockRecorder()
   recorder.attach(

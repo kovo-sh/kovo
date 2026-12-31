@@ -40,6 +40,7 @@ export async function startFakeEmulator(t: TestContext) {
   let rules: Said = { status: 200, body: {} }
   let next: Said | 'nothing' | null = null
   let times = 0
+  const slow = { changeMs: 0 }
   const time = () => new Date().toISOString().replace('Z', '000Z')
 
   /** The user's id, `null` for a visitor, `owner` for the administrator. */
@@ -65,11 +66,16 @@ export async function startFakeEmulator(t: TestContext) {
     if (!isAllowed) throw new Refused(denied)
   }
   const write = (uid: string | null, one: Json): Json => {
-    const name = one.update?.name ?? one.delete
+    const name = one.update?.name ?? one.transform?.document ?? one.delete
     mayUse(uid, name)
+    // Every value that the server puts in is the time here.
+    const byServer = (one.updateTransforms ?? []).map(({ fieldPath }: Json) => [
+      fieldPath,
+      { timestampValue: time() },
+    ])
     if (one.delete) documents.delete(name)
     else {
-      const fields = one.update.fields ?? {}
+      const fields = one.update?.fields ?? {}
       const tooLong = Object.entries<Json>(fields).find(([, v]) => v.stringValue?.length > 1048487)
       if (tooLong)
         throw new Refused(
@@ -80,12 +86,13 @@ export async function startFakeEmulator(t: TestContext) {
       const createTime = old?.createTime ?? time()
       documents.set(name, {
         name,
-        fields: { ...kept, ...fields },
+        fields: { ...kept, ...fields, ...Object.fromEntries(byServer) },
         createTime,
         updateTime: time(),
       })
     }
-    return { updateTime: time() }
+    const transformResults = byServer.map(([, value]: [string, Json]) => value)
+    return { updateTime: time(), ...(byServer.length > 0 ? { transformResults } : {}) }
   }
   const query = (uid: string | null, { from, where }: Json): Json => {
     const { collectionId, allDescendants } = from[0]
@@ -129,6 +136,11 @@ export async function startFakeEmulator(t: TestContext) {
           return { ...(found ? { found } : { missing: one }), readTime: time() }
         }),
       }
+    const id = new URLSearchParams(path.split('?')[1]).get('documentId')
+    if (method === 'POST' && id !== null) {
+      write(uid, { update: { name: `${name}/${id}`, fields: body.fields } })
+      return { status: 200, body: documents.get(`${name}/${id}`) }
+    }
     if (method === 'DELETE') {
       write(uid, { delete: name })
       return { status: 200, body: {} }
@@ -164,6 +176,7 @@ export async function startFakeEmulator(t: TestContext) {
       body: text === '' ? null : JSON.parse(text),
     }
     received.push(got)
+    if (method !== 'GET') await new Promise(done => setTimeout(done, slow.changeMs))
     let said: Said | 'nothing'
     try {
       said = answer(got)
@@ -189,6 +202,11 @@ export async function startFakeEmulator(t: TestContext) {
     received: () => received.filter(({ path }) => !path.endsWith(':securityRules')),
     all: received,
     channels,
+    /** How long the emulator takes for whatever is not a `GET`, before it does it. */
+    slow,
+    /** The fields of a document as they are now; `path`: below `documents`. */
+    fieldsOf: (path: string) =>
+      [...documents].find(([name]) => name.endsWith(`/documents/${path}`))?.[1].fields ?? null,
     /** What the next `PUT` of rules gets. */
     onRules: (said: Said) => void (rules = said),
     /** What the next call gets, whatever it asks. */
