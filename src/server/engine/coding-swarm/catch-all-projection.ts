@@ -47,7 +47,7 @@ function isSettled({ phase, verdict }: SurfaceProof): boolean {
 }
 
 /**
- * Whether a template ends in a catch-all below some literal segment. `/*` and `/:id/*path` take nearly every path of the
+ * Whether a template ends in its one catch-all, below some literal segment. `/*` and `/:id/*path` take nearly every path of the
  * site, so one answer elsewhere says nothing of them.
  */
 export function isMatchableCatchAllTemplate(template: string): boolean {
@@ -56,6 +56,7 @@ export function isMatchableCatchAllTemplate(template: string): boolean {
   return (
     tail !== undefined &&
     routeSegmentOf(tail).kind === 'catch_all' &&
+    segments.every(s => routeSegmentOf(s).kind !== 'catch_all') &&
     segments.some(s => routeSegmentOf(s).kind === 'literal')
   )
 }

@@ -5,13 +5,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { isExactOperation } from '../src/server/core/url/exact-operation.ts'
 import {
   confirmedOperationKeyCovers,
   leadOperationKeyCovers,
 } from '../src/server/core/url/lead-operation-key.ts'
 import { observedNumericMountOf } from '../src/server/core/url/mount-prefix.ts'
 import { normalizeRouteTemplate, routeSegmentOf } from '../src/server/core/url/route-template.ts'
+import { isMatchableCatchAllTemplate } from '../src/server/engine/coding-swarm/catch-all-projection.ts'
 import { MethodSiblingFrontier } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import {
@@ -141,15 +141,14 @@ describe('a catch-all', () => {
       assert.equal(normalizeRouteTemplate(`/sd/${tail}`), '/sd/:id', tail)
   })
 
-  it('TP: is one endpoint a lead may name, below a literal segment', () => {
+  it('TP: is matchable below a literal segment', () => {
     for (const path of ['/openai/v1/*', '/sd/:id/*', '/dav/*path'])
-      assert.equal(isExactOperation('POST', path), true, path)
+      assert.equal(isMatchableCatchAllTemplate(path), true, path)
   })
 
-  it('clean: a site-wide or inner wildcard, or no HTTP method, is none', () => {
-    for (const path of ['/*', '*', '/*path', '/:id/*', '/api/*/x', '/*/x', ''])
-      assert.equal(isExactOperation('GET', path), false, path)
-    for (const method of ['*', 'ANY']) assert.equal(isExactOperation(method, '/dav/*'), false)
+  it('clean: a site-wide or inner wildcard is not', () => {
+    for (const path of ['/*', '*', '/*path', '/:id/*', '/api/*/x', '/api/*/x/*', ''])
+      assert.equal(isMatchableCatchAllTemplate(path), false, path)
   })
 
   it('TP: stays open until a path beneath it shows a route', () => {

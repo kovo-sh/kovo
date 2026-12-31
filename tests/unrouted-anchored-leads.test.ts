@@ -250,7 +250,7 @@ describe('kovo-board attach', () => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     h.refused('w2', /missing --route/, 'attach', '1')
-    h.refused('w2', /not one endpoint/, 'attach', '1', '--route', 'GET /*')
+    h.refused('w2', /not one endpoint/, 'attach', '1', '--route', 'GET /api/*')
     h.refused('w2', /takes only --route and --oracle/, 'attach', '1', ...ATTACH, 'more')
     h.refused('w2', /#9 is not a lead/, 'attach', '9', ...ATTACH)
     h.refused('w2', /name one lead number/, 'attach', 'first', ...ATTACH)

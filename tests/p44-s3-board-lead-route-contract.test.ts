@@ -73,7 +73,7 @@ describe('kovo-board lead --route is one exact endpoint', () => {
       // A flag after the text is text: the hint says where --route goes.
       ['lead', '--at', 'src/a.ts:10', 'no owner check', '--route', 'GET /api/items'],
       ['lead', 'src', 'no owner check', '--route', 'GET /api/items'],
-      ...['* /api/items', 'ANY /api/items', 'GET /*', 'GET /*rest', 'GET /api/*/x'].map(route => [
+      ...['* /api/items', 'ANY /api/items', 'GET /*', 'GET /api/*', 'GET /api/*rest'].map(route => [
         'lead',
         'src',
         '--route',
@@ -95,8 +95,13 @@ describe('kovo-board lead --route is one exact endpoint', () => {
     assert.equal(h.board.head, 0)
   })
 
-  it('a catch-all below a literal is one declared route: posted, and registered from its anchor', t => {
+  it('a catch-all below a literal is one declared route once anchored: posted and registered', t => {
     const h = harness(t)
+    for (const route of ['GET /*', 'GET /*rest', 'GET /api/*/x', 'GET /api/*/x/*', 'ANY /api/*']) {
+      const out = h.run('lead', '--route', route, '--at', 'src/a.ts:10', 'flaw')
+      assert.equal(out.exitCode, 2, route)
+    }
+    assert.equal(h.board.head, 0)
     for (const route of ['GET /api/*', 'GET /api/*rest']) {
       const out = h.run('lead', '--route', route, '--at', 'src/a.ts:10', `flaw on ${route}`)
       assert.equal(out.exitCode, 0, out.text)
