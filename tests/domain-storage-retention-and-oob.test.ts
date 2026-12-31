@@ -94,6 +94,7 @@ describe('store scale and data integrity (formerly v6-store-scale)', () => {
       reqHeaders: { accept: 'application/json' },
       respHeaders: { 'content-type': 'application/json' },
       body,
+      extent: 'whole' as const,
       durationMs: 3,
     }
   }
@@ -394,6 +395,7 @@ describe('bounded FTS and exchange retention (formerly v6-fts-retention)', () =>
       reqHeaders: { accept: 'application/json' },
       respHeaders: { 'content-type': 'application/json' },
       body,
+      extent: 'whole' as const,
       durationMs: 2,
     }
   }

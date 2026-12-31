@@ -148,7 +148,7 @@ test('store S6: request bodies persist as redacted, capped artifacts linked from
     const ex = store.recordExchange({
       runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision, origin: STORE_ORIGIN, finalOrigin: STORE_ORIGIN, redirectOrigins: [],
       method: 'POST', pathAndQuery: '/api/login', personaHandle: 'alice', status: 200, mediaType: 'application/json',
-      reqHeaders: {}, respHeaders: {}, body: '{"ok":true}', durationMs: 3,
+      reqHeaders: {}, respHeaders: {}, body: '{"ok":true}', extent: 'whole', durationMs: 3,
     })
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZS1raXMtdGVzdCJ9.c2lnbmF0dXJlLWtpcy10ZXN0'
     const named = 'Hunter2-NamedPersonaSecret'

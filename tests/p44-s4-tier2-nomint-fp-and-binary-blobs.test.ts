@@ -229,6 +229,7 @@ describe('timestamped export twins over the wire', { concurrency: true }, () => 
         pathAndQuery: EXPORT_PATH,
         status: 200,
         body: bytes.toString('utf8'),
+        bodyTruncated: false,
         rawResponseBodyBase64: bytes.toString('base64'),
       },
       secrets: [{ value: secret, placeholder: '[run-secret]' }],

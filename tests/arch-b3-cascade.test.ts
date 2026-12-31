@@ -150,6 +150,7 @@ function seedFullRunGraph(
     bodyPreview: '{"ok":true}',
     bodyArtifactId,
     bodySha256: 'deadbeef',
+    extent: 'whole',
     secretMatches: [],
     durationMs: 12,
     createdAt: now,

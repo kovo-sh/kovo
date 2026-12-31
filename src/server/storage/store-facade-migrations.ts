@@ -347,6 +347,22 @@ const DROP_DEAD_ARTIFACT_TABLES_MIGRATION: MigrationStep = {
 }
 
 /**
+ * Migration v17: a stored exchange says whether the host kept the whole response. SQLite fills existing rows from the
+ * column's `DEFAULT`, which is why the DDL has one; `schema.ts` declares none, so every product insert names the value.
+ */
+const EXCHANGE_RESPONSE_EXTENT_MIGRATION: MigrationStep = {
+  version: 17,
+  name: 'v17_exchange_response_extent',
+  up(ctx) {
+    ctx.ensureColumn(
+      'broker_exchanges',
+      'extent',
+      "TEXT NOT NULL DEFAULT 'unrecorded' CHECK (extent IN ('whole', 'cut', 'unrecorded'))",
+    )
+  },
+}
+
+/**
  * Additive, idempotent tables / columns / triggers (`IF NOT EXISTS`) that every store open re-applies after the ordered
  * steps, so data dirs already stamped at the current `user_version` gain them without a version bump.
  */
@@ -396,5 +412,6 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     DROP_DEAD_ARTIFACT_TABLES_MIGRATION,
     MODEL_PROVIDERS_MIGRATION,
     FINDING_FINGERPRINT_WORDS_MIGRATION,
+    EXCHANGE_RESPONSE_EXTENT_MIGRATION,
   ]
 }

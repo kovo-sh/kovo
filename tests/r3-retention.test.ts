@@ -144,6 +144,7 @@ function recordEx(
     reqHeaders: { accept: 'application/json' },
     respHeaders: { 'content-type': 'application/json' },
     body,
+    extent: 'whole',
     durationMs: 5,
   })
 }

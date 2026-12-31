@@ -38,7 +38,7 @@ async function twoAttempts(t: TestContext) {
       ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
       ...{ origin: APP, finalOrigin: APP, redirectOrigins: [], method: 'PUT' },
       ...{ pathAndQuery: `/notes/${note}`, personaHandle: as, status, durationMs: 5 },
-      ...{ mediaType: 'application/json', body: '{"ok":true}', respHeaders: {}, secrets: [] },
+      ...{ mediaType: 'application/json', body: '{"ok":true}', extent: 'whole', respHeaders: {}, secrets: [] },
       ...{ reqHeaders: { 'content-type': 'application/json' }, reqBody: SENT },
       attribution: { forkId },
     }).id

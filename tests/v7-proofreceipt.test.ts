@@ -537,6 +537,7 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
     reqHeaders: { 'content-type': 'application/json' },
     respHeaders: { 'content-type': 'application/json' },
     body: JSON.stringify({ status: 'queued', note: 'queued for integration tester' }),
+    extent: 'whole',
     durationMs: 7,
   })
   const recorded = canaryBroker.recordCallback({
@@ -570,6 +571,7 @@ test('M0: a late blind pending_oob callback for an SSRF canary never becomes a c
     reqHeaders: { 'content-type': 'application/xml' },
     respHeaders: { 'content-type': 'application/json' },
     body: JSON.stringify({ status: 'queued' }),
+    extent: 'whole',
     durationMs: 9,
   })
   assert.equal(canaryBroker.recordCallback({
@@ -634,6 +636,7 @@ test('M0: a promotion without a carrying exchange or for a non-probe canary neve
     reqHeaders: {},
     respHeaders: {},
     body: JSON.stringify({ keys: [] }),
+    extent: 'whole',
     durationMs: 3,
   })
   canaryBroker.recordCallback({ token: jku.token, callbackId: `cb-${randomUUID().slice(0, 8)}`, protocol: 'http', sourceIp: '127.0.0.1', method: 'GET', path: `/c/${jku.token}`, runId, assignmentId: worker.id, canaryId: jku.id })

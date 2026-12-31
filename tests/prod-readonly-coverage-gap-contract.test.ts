@@ -249,6 +249,7 @@ test('a declared GraphQL operation with no known transport is covered by its dec
     reqHeaders: { 'content-type': 'application/json' },
     respHeaders: {},
     body: '{}',
+    extent: 'whole',
     durationMs: 1,
   })
   storage.recordExchangeRequestBody(runId, id, JSON.stringify({ query: '{ me { id } }' }))

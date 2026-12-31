@@ -172,6 +172,7 @@ function seedCompositeFinding(params: {
     reqHeaders: {},
     status: 403,
     body: JSON.stringify({ error: 'forbidden' }),
+    extent: 'whole',
   })
   const ex1 = storage.recordExchange({
     ...exBase,
@@ -181,6 +182,7 @@ function seedCompositeFinding(params: {
     reqHeaders: {},
     status: 200,
     body: JSON.stringify({ tenant: 'org-b', directoryToken: origDirTok }),
+    extent: 'whole',
   })
   const ex2 = storage.recordExchange({
     ...exBase,
@@ -190,6 +192,7 @@ function seedCompositeFinding(params: {
     reqHeaders: { 'content-type': 'application/json', 'content-length': String(ex2RawBody.length) },
     status: 200,
     body: JSON.stringify({ exportToken: origExpTok }),
+    extent: 'whole',
   })
   const ex3 = storage.recordExchange({
     ...exBase,
@@ -199,6 +202,7 @@ function seedCompositeFinding(params: {
     reqHeaders: ex3Headers,
     status: 200,
     body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }),
+    extent: 'whole',
   })
 
   const cap1 = 'cap:hop-1:directory_token'

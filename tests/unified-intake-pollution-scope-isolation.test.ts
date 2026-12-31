@@ -280,7 +280,7 @@ describe('3. what the run already knew before the round (real store)', () => {
           ...{ origin: ORIGIN, method, pathAndQuery, personaHandle: who, status },
           reqHeaders: brokerHeaderFields(JSON_TYPE),
           respHeaders: brokerHeaderFields(JSON_TYPE),
-          ...{ mediaType: 'application/json', body: JSON.stringify(answer) },
+          ...{ mediaType: 'application/json', body: JSON.stringify(answer), bodyTruncated: false },
           reqBody:
             text === null ? null : { text, truncated: false, wireBytes: Buffer.byteLength(text) },
         },

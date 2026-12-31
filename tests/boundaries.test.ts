@@ -424,6 +424,7 @@ test('isolates persona secrets at 0600, strips auth on cross-origin redirect, an
     reqHeaders: redirEx.reqHeaders,
     respHeaders: redirEx.respHeaders,
     body: redirEx.body,
+    extent: 'whole',
     durationMs: redirEx.durationMs,
     secrets,
   })

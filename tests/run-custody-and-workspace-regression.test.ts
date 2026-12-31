@@ -447,6 +447,7 @@ describe('run-id vault threading and batched flush', () => {
       reqHeaders: {},
       respHeaders: { 'content-type': 'application/json' },
       body: `{"path":"${pathAndQuery}"}`,
+      extent: 'whole' as const,
       durationMs: 4,
     })
 
@@ -532,6 +533,7 @@ describe('run-id vault threading and batched flush', () => {
       reqHeaders: {},
       respHeaders: {},
       body: 'ok',
+      extent: 'whole',
       durationMs: 1,
     })
 

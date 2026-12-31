@@ -499,6 +499,7 @@ test('F20: a sealed exchange is never a recorded row for a later pass over the s
       reqHeaders: {},
       respHeaders: {},
       body: '{}',
+      extent: 'whole',
       durationMs: 1,
     }).id
   const scanned = rowOf(200)
