@@ -307,7 +307,8 @@ export const knownProviders: readonly KnownProvider[] = [
   },
 ]
 
-const bareEndpoint = (endpoint: string): string => endpoint.trim().replace(/\/+$/, '')
+/** `endpoint` as addresses are compared: without outer spaces or trailing slashes. */
+export const bareEndpoint = (endpoint: string): string => endpoint.trim().replace(/\/+$/, '')
 
 /** The address of a provider's hosts in the United States, where it has one of its own. */
 const usAddressOf = ({ serving }: KnownProvider) => (serving.kind === 'own' ? serving.us : null)

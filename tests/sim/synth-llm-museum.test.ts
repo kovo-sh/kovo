@@ -122,7 +122,7 @@ const EXHIBITS: readonly Exhibit[] = [
     id: 'dropped durable transcript commit',
     patch: {
       file: TRANSCRIPT,
-      anchor: '    if (disabled || closed) return\n    let model:',
+      anchor: '    let model: Array<Record<string, unknown>> | null\n    try',
       side: 'before',
       plant: 'return',
     },

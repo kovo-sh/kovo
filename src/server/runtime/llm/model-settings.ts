@@ -426,6 +426,8 @@ function prepareModelSave(
 ): PreparedModelSave {
   const plan = planModelProvider(storage, modelProviderRefOf(input), existing)
   const target = plan.kind === 'create' ? plan : plan.provider
+  // Where the model ran until now: its stored prices hold only there.
+  const from = existing && storage.modelProviderRows.find(existing.providerId)
   const normalizedInput = preserveExistingContextWindow(
     normalizeModelProfilePricingInput(
       {
@@ -437,7 +439,7 @@ function prepareModelSave(
         protocol: target.protocol,
         key: plan.key,
       },
-      { existing, requireExplicitPricing },
+      { existing: from && { ...existing, endpoint: from.endpoint }, requireExplicitPricing },
     ),
     existing,
   )
