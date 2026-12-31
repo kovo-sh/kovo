@@ -24,7 +24,7 @@
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
-import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
+import { isTransparentExpressionWrapper, unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 export type InternalMockKind =
   | 'mock-module'
@@ -257,8 +257,8 @@ class ForcedFakes {
     for (let cur = from, p = from.parent; ; cur = p, p = p.parent) {
       if (seen.has(p)) return false
       seen.add(p)
-      if (ts.isAsExpression(p) || ts.isSatisfiesExpression(p) || ts.isTypeAssertionExpression(p)) {
-        if (this.#isOurType(p.type)) return true
+      if (isTransparentExpressionWrapper(p)) {
+        if ('type' in p && this.#isOurType(p.type)) return true
       } else if (ts.isCallExpression(p) || ts.isNewExpression(p)) {
         if (p.expression === cur) return false
         if (internal(p.expression)) return true
@@ -280,8 +280,6 @@ class ForcedFakes {
         return p.type !== undefined && this.#isOurType(p.type)
       else if (
         !(
-          ts.isParenthesizedExpression(p) ||
-          ts.isNonNullExpression(p) ||
           ts.isObjectLiteralExpression(p) ||
           ts.isArrayLiteralExpression(p) ||
           (ts.isPropertyAssignment(p) && p.initializer === cur) ||
