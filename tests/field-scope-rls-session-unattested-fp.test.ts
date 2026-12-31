@@ -200,6 +200,30 @@ test('the negative controls keep their own code beside an unattested hop', () =>
   }
 })
 
+test('a round another check already rejects keeps that code beside an unattested hop', () => {
+  const base = round('same_tenant_field_mask')
+  const refused = (status: number, error: string): Partial<Ex> => {
+    const responseJson = { error }
+    return { status, responseBody: JSON.stringify(responseJson), responseJson }
+  }
+  for (const tags of [{}, STALE, DOUBT]) {
+    const denied = patch(base, 'afterRead', { ...refused(401, 'unauthorized'), ...tags })
+    assertRejected(denied, 'mask_record_denied_ambiguous', 'same-tenant 401')
+    const failed = patch(base, 'afterRead', { ...refused(500, 'boom'), ...tags })
+    assertRejected(failed, 'mask_not_policy', '500')
+  }
+})
+
+test('a bypass that shows no canary refutes only on an attested session', () => {
+  const hidden = [{ id: OBJ, title: null }]
+  const empty = { responseBody: JSON.stringify(hidden), responseJson: hidden }
+  for (const kind of KINDS) {
+    assertRejected(patch(round(kind), 'low', empty), 'witness_no_canary', kind)
+    for (const tags of [STALE, DOUBT])
+      assertRejected(patch(round(kind), 'low', { ...empty, ...tags }), UNATTESTED, kind)
+  }
+})
+
 interface Pin {
   readonly id: string
   readonly side: 'tp' | 'fp'
