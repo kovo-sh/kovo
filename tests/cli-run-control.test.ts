@@ -235,7 +235,9 @@ test('the first scan of a project asks for its budget, and starts nothing before
   )
 })
 
-const NO_SIGNALS = { skip: process.platform === 'win32' && 'Windows ends a process without a signal' }
+const NO_SIGNALS = {
+  skip: process.platform === 'win32' && 'Windows ends a process without a signal',
+}
 test('a wait that is cut off says that the scan goes on and what ends it', NO_SIGNALS, async t => {
   const { repo, home } = labHome(t)
   const fake = await fakeKovo(t, { run: AT_WORK, approvals: [] })
