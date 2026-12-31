@@ -11,6 +11,7 @@ import type {
   AuthBrowserPage,
 } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import type { CaptureCdpSession } from '../../src/server/boundary/auth/browser-session-auth-capture-input.ts'
+import { cdpSessionStandIn, type StandInEvents } from './sign-in-browser-stand-in.ts'
 
 export type AuthBrowserPageFake = Partial<AuthBrowserPage>
 
@@ -29,22 +30,15 @@ export interface AuthBrowserDriverFake {
 export const asAuthBrowserDriver = (fake: AuthBrowserDriverFake): AuthBrowserDriver =>
   fake as unknown as AuthBrowserDriver
 
-type BrowserCdp = NonNullable<ReturnType<NonNullable<AuthBrowserContext['browser']>>>
-type BrowserCdpSession = Awaited<ReturnType<BrowserCdp['newBrowserCDPSession']>>
-
 /** `context.browser` of a fake: its CDP session answers through `send`, and hands what listens on it to `listen`. */
 export const browserCdpOf =
   (script: {
     send: (method: string, params: unknown) => void
-    listen: (event: string, listener: (value: never) => void) => void
+    listen: StandInEvents['on']
   }): NonNullable<AuthBrowserContext['browser']> =>
   () => ({
     newBrowserCDPSession: async () =>
-      ({
-        send: async (method: string, params: unknown) => script.send(method, params),
-        on: script.listen,
-        detach: async () => {},
-      }) as unknown as BrowserCdpSession,
+      cdpSessionStandIn({ send: script.send, on: script.listen, detach: async () => {} }),
   })
 
 /** The CDP of a fake that pauses no request; an unattended browser session opens no page without one. */

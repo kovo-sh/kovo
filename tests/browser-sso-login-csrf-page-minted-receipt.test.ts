@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -20,7 +20,6 @@ import {
 } from '../src/server/boundary/browser/launch.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   bindHostReceiptPersistence,
   hostReceiptTargetOf,
@@ -31,6 +30,9 @@ import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prov
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { realGrant } from './helpers/real-grant.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const SESSION = 'principal-a-session-0123456789abcdef'
 const PRINCIPAL_A = 'principal_a'
@@ -126,7 +128,7 @@ async function startApp(stateBoundToBrowser: boolean): Promise<App> {
   }
 }
 
-function hostFor(app: App) {
+function hostFor(t: TestContext, app: App) {
   const cookie: PersonaCookieRecord = {
     name: 'sid',
     value: SESSION,
@@ -137,20 +139,10 @@ function hostFor(app: App) {
     sameSite: 'Lax',
     issuedSameSite: 'Lax',
   }
-  const session = {
-    headerType: 'cookie',
-    value: '',
-    adapterUsed: 'test',
-    bundle: { cookies: [cookie] },
-  }
-  const grant = {
-    tier: 1,
-    canRead: (o: string) => o === app.origin,
-    audit: () => undefined,
-    personas: new Map([
-      [PRINCIPAL_A, { authKind: 'login', secret: '', originAllowlist: [], session }],
-    ]),
-  } as unknown as Grant
+  const { grant, broker, run } = realGrant(t, {
+    origins: [app.origin],
+    personas: [{ handle: PRINCIPAL_A, authKind: 'login', signedIn: { cookies: [cookie] } }],
+  })
   const unused = async () => {
     throw new Error('unused')
   }
@@ -160,13 +152,12 @@ function hostFor(app: App) {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req =>
-        openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, new RequestBroker()),
+      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, broker),
     },
   }
   return createCodingProveHost({
     ...proveHostTestPorts(),
-    runId: 'sso-page-minted-receipt',
+    runId: run.id,
     targetOrigin: app.origin,
     browserPort,
     personas: attestedPersonas([
@@ -316,10 +307,10 @@ describe('browser_sso 3B confirmed receipt persistence (real Chromium)', () => {
   after(async () => {
     for (const app of apps) await app.close()
   })
-  async function run(stateBound: boolean, script: string) {
+  async function run(t: TestContext, stateBound: boolean, script: string) {
     const app = await startApp(stateBound)
     apps.push(app)
-    const result = await hostFor(app).runProofScript({ oracle: 'sso_login_csrf', script })
+    const result = await hostFor(t, app).runProofScript({ oracle: 'sso_login_csrf', script })
     return { app, result }
   }
 
@@ -334,7 +325,7 @@ describe('browser_sso 3B confirmed receipt persistence (real Chromium)', () => {
   ] as const) {
     test(`TP twin: ${name} confirms, cites a recorded exchange and persists`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
-      const { app, result } = await run(false, script)
+      const { app, result } = await run(t, false, script)
       assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
       assert.match(JSON.stringify(result.receipt), /"vulnClass":"sso_login_csrf"/)
       const { cited, ref, confirms } = persistSettled(
@@ -356,7 +347,7 @@ describe('browser_sso 3B confirmed receipt persistence (real Chromium)', () => {
 
   test('TP twin: a canary planted by a Post-Redirect-Get form write is cited and persists', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, result } = await run(false, PAGE_MINTED_PRG)
+    const { app, result } = await run(t, false, PAGE_MINTED_PRG)
     assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
     const { cited, ref, confirms } = persistSettled(app, result.receipt as Record<string, unknown>)
     assert.equal(
@@ -374,7 +365,7 @@ describe('browser_sso 3B confirmed receipt persistence (real Chromium)', () => {
   test('clean twin: state bound to the initiating browser never confirms the page-seen callback (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     for (const script of [HTTP_MINTED_PAGE_SEEN, PAGE_MINTED, PAGE_MINTED_PRG]) {
-      const { result } = await run(true, script)
+      const { result } = await run(t, true, script)
       assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
       assert.notEqual(result.reasonCode, 'script_error', JSON.stringify(result, null, 2))
     }

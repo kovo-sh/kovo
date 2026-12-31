@@ -258,7 +258,8 @@ describe('(c) finish facts name every unproved served write', () => {
     }
     return { adapter, judge }
   }
-  const NAMED = '\n[host facts] unproved_served_writes=2 [PATCH /orders/:id; POST /notes]'
+  const ALL = '(authz,input_execution,header_contract)'
+  const NAMED = `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${ALL}; POST /notes ${ALL}]`
 
   it('on a call held by a running sub-worker, until each write is judged', async () => {
     const { adapter, judge } = served()
@@ -271,11 +272,11 @@ describe('(c) finish facts name every unproved served write', () => {
     judge('PATCH', '/orders/7', 'alice')
     const next = await h.finish()
     assert.ok(next.kind === 'output')
-    assert.ok(next.text.includes(' unproved_served_writes=1 [POST /notes]'), next.text)
+    assert.ok(next.text.includes(` unproved_served_claims=1 [POST /notes ${ALL}]`), next.text)
     for (const persona of ['alice', 'bob']) judge('POST', '/notes', persona)
     const last = await h.finish()
     assert.ok(last.kind === 'output')
-    assert.doesNotMatch(last.text, /unproved_served_writes/)
+    assert.doesNotMatch(last.text, /unproved_served_claims/)
   })
 
   it('on a call paired with an unread tool result; the next call is accepted with both open', async () => {

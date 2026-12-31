@@ -140,13 +140,13 @@ export type ReadbackAdvice =
 type Reader = Pick<ProveRbacPersona, 'id' | 'role' | 'tenant'>
 
 /**
- * Who can read the written object, best first: a persona that outranks the prober, a same-tenant `peer` whose rank
- * nothing orders, or the `counterparty` whose object a cross-tenant write reached.
+ * Who can read the written object, best first: the `owner` whose setup made it, a `superior` that outranks the prober, a
+ * same-tenant `peer` whose rank nothing orders, or the `counterparty` whose object a cross-tenant write reached.
  */
 export type ReaderChoice =
   | {
       readonly kind: 'readers'
-      readonly relation: 'superior' | 'peer' | 'counterparty'
+      readonly relation: 'owner' | 'superior' | 'peer' | 'counterparty'
       readonly personas: readonly [Reader, ...Reader[]]
     }
   | {
@@ -228,10 +228,10 @@ const readAround = (
   )
 }
 
-/** The app served the probe: a `2xx`, or the `302` / `303` a form write answers with (never a login bounce). */
-const wasProbeServed = (probe: RecordedProveExchange): boolean =>
-  isHttp2xx(probe.status) ||
-  ((probe.status === 302 || probe.status === 303) && !isLoginBounce(probe))
+/** The app accepted the write: a `2xx`, or the `302` / `303` a form write answers with (never a login bounce). */
+const wasWriteAccepted = (write: RecordedProveExchange): boolean =>
+  isHttp2xx(write.status) ||
+  ((write.status === 302 || write.status === 303) && !isLoginBounce(write))
 
 const wasServed = (p: Reader, exchanges: readonly RecordedProveExchange[]): boolean =>
   exchanges.some(e => isSamePersona(e.actorPersona, p.id) && isHttp2xx(e.status))
@@ -245,7 +245,7 @@ export function readbackAdviceOf(
   exchanges: readonly RecordedProveExchange[],
   choice: ReaderChoice,
 ): ReadbackAdvice {
-  if (!wasProbeServed(probe)) return { kind: 'none', reason: 'probe_unserved' }
+  if (!wasWriteAccepted(probe)) return { kind: 'none', reason: 'probe_unserved' }
   if (decodedRequestOf(probe).isReadOperation) return { kind: 'none', reason: 'read_operation' }
   if (readAround(probe, exchanges)) return { kind: 'none', reason: 'readback_already_recorded' }
   if (choice.kind === 'none') return choice
@@ -284,16 +284,17 @@ function roundReadbackAdvice(
 }
 
 const readersOrNone = (
-  relation: 'superior' | 'peer' | 'counterparty',
+  relation: Extract<ReaderChoice, { readonly kind: 'readers' }>['relation'],
   [first, ...rest]: readonly Reader[],
 ): ReaderChoice =>
   first === undefined ? NO_READER : { kind: 'readers', relation, personas: [first, ...rest] }
 
 /**
- * A tenant-wide RBAC round's readback advice. The reader only words a hint, so a declared role above the prober's names
- * one too: a write nobody was refused leaves no denial for the settlement's own order to read. With no superior, a
- * tenant mate is named only where a role off the declared ladder leaves the pair unordered. Personas without a
- * configured tenant (a single-tenant app) share one.
+ * A tenant-wide RBAC round's readback advice: read as the object's owner where the round shows one (who sent its
+ * accepted `victimSetup`), whatever their rank, for an app may show a record to its owner alone; else as a superior. The
+ * reader only words a hint, so a declared role above the prober's names one too: a write nobody was refused leaves no
+ * denial for the settlement's own order to read. With neither, a tenant mate is named only where a role off the declared
+ * ladder leaves the pair unordered. Personas without a configured tenant (a single-tenant app) share one.
  */
 export function rbacReadbackAdvice(
   deps: RbacPremiseQueryDeps,
@@ -301,10 +302,13 @@ export function rbacReadbackAdvice(
 ): ReadbackAdvice {
   const order = settlementPersonaOrder(deps)
   const rankOf = (p: ProveRbacPersona): number => rankRole(declaredPersonaRole(p))
+  const setups = exchanges.filter(e => e.roleTag === 'victimSetup' && wasWriteAccepted(e))
   return roundReadbackAdvice(exchanges, probe => {
     const { actorPersona: prober, actorTenant: tenant } = probe
     const own = rankOf(deps.personaInfoOf(prober))
     const mates = othersThan(probe, deps.personas).filter(p => norm(p.tenant) === norm(tenant))
+    const owners = mates.filter(p => setups.some(e => isSamePersona(e.actorPersona, p.id)))
+    if (owners.length > 0) return readersOrNone('owner', owners)
     const superiors = mates.filter(
       p => (own >= 0 && rankOf(p) > own) || order.outranks(p.id, prober, tenant),
     )

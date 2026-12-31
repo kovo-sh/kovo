@@ -598,6 +598,7 @@ export async function startTier2JudgedPass(
         requirementBasis: verdict.requirementBasis,
         effect: verdict.effect,
         effectDataClass: verdict.effectDataClass,
+        verifiedCitedDefectClass: verdict.verifiedCitedDefectClass ?? null,
         ciExitPolicy: verdict.ciExitPolicy,
       })
     }

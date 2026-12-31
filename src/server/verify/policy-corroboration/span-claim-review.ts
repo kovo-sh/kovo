@@ -139,6 +139,7 @@ export function checkSpanClaims(
     restrictionBasis: reply.restrictionBasis,
     requirementBasis: reply.requirementBasis,
     effectDataClass: reply.effectDataClass,
+    ...(reply.citedDefectClass === undefined ? {} : { citedDefectClass: reply.citedDefectClass }),
     citedSpans: verified.map((span, i) => ({
       ...cited[i]!,
       text: maskedSpanText(pass.liveness, pass.repo, span),

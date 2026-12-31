@@ -29,6 +29,7 @@ import {
   stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
+import { olderFiles } from './lab-standing.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
@@ -219,9 +220,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     const answer = { ...data, complete: false, live, next }
     return emit(isAsked ? 'needs_human' : 'ok', message, answer, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
   }
+  const older = bootUnread ? olderFiles(ctx, home, appRepo(state)) : null
+  const started = [...(bootUnread ? [LAB_STARTED] : []), ...(older === null ? [] : [older])].map(text => `${text} `).join('')
   const message = data.complete
     ? 'Kovo setup is complete.'
-    : `${bootUnread ? `${LAB_STARTED} ` : ''}${
+    : `${started}${
       data.next.reason ?? (data.next.step === 'lab_boot' && lab === 'restore' ? KEPT_LAB : `Next setup step: ${data.next.step}.`)}`
   if (state.restartPending) {
     // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.

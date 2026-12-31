@@ -31,8 +31,9 @@
 - Lab data resets on `kovo lab down`: memberships and roles come from the seed or migrations. «`kovo lab down` deletes all lab data» «never by hand in the app»
 - The app's own public URL: name the service and port before the first boot and set the URL in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to `${KOVO_APP_URL}`»
 - Kovo's variables in place of written addresses, so that `.kovo/` fits every folder. «With them `.kovo/` fits every folder» «`KOVO_HOST_<SERVICE>`» «A boot that finds the address of a lab in another folder»
-- When to set `secureAddress`, and that the lab stays plain HTTP. «Set `"secureAddress": true` in `.kovo/lab.json` when one of these is true» «names that start with `__Secure-` or `__Host-`» «**Turn off the app's own redirect to HTTPS**»
+- When to set `secureAddress`, and that the lab stays plain HTTP. «Set `"secureAddress": true` in `.kovo/lab.json` when one of these is true» «names that start with `__Secure-` or `__Host-`» «sets a cookie with the attribute `Secure`» «a `Content-Security-Policy` with `upgrade-insecure-requests`» «**Turn off the app's own redirect to HTTPS**»
 - With it, calls between containers take the plain service name. «**Between containers, use the plain service name.**» «`extra_hosts` does not help» «cannot use `secureAddress`»
+- Where Kovo's own browser needs it too. «but not when a script or a `<meta>` in the page sets it»
 - Switching it gives the lab another project. «**Decide before the first boot.**» «`lab_project_changed` in `warnings`»
 - `--plan` in another repository than the chosen app gives no address, only the command for this folder. «`--plan` gave no address: run the command in `remediation`»
 
@@ -60,6 +61,7 @@
 
 - What Kovo refuses in a lab file. «any mount of the Docker socket (`docker.sock`)» «bind mounts, build contexts and env files outside the repo»
 - Published ports only on `127.0.0.1`; forwarded ports. «write `"127.0.0.1:3000:3000"`, not `"3000:3000"`» «`data.hostPorts`»
+- A boot answers for the app as it is now, also when nobody waited for its end. «when the app's files changed since, `kovo lab boot --json` starts it again with them» «the lab runs the app as it was before»
 - What a boot does (name, project, code copy, local-lab consent). «`KOVO_ALLOW_LOCAL_LAB=1`» «never `.git` or ignored build output»
 - A healthy, unchanged lab is not started again without `--force`. «only answers that it is healthy» «add `--force` to start it again anyway»
 - What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»

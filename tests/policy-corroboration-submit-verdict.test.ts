@@ -67,7 +67,7 @@ test('decodeSubmitVerdict: violationCase is required and non-blank; a full symme
   }
 })
 
-test('submitVerdictTool: violationCase, steelmanDefense, then the facts precede label; five are optional', () => {
+test('submitVerdictTool: violationCase, steelmanDefense, then the facts precede label; six are optional', () => {
   const params = submitVerdictTool(offerOf(OFFERED)).parameters as {
     properties: Record<string, { enum?: readonly string[] }>
     required: string[]
@@ -86,7 +86,7 @@ test('submitVerdictTool: violationCase, steelmanDefense, then the facts precede 
   assert.deepEqual(Object.keys(params.properties), [
     ...keys.toSpliced(
       ...([keys.indexOf('citations'), 0] as const),
-      ...['missingFact', 'acquittalGrant', 'primaryEntity', 'effectDataClass'],
+      ...['missingFact', 'acquittalGrant', 'primaryEntity', 'effectDataClass', 'citedDefectClass'],
     ),
     'policyDisclaimerCitations',
   ])

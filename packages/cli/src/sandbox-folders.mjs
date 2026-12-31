@@ -10,7 +10,7 @@ import { PROJECT_LABEL } from './lab-network.mjs'
 import { labProjectOf } from './lab-scope.mjs'
 import { runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
 import { askFirst } from './lab-without-record.mjs'
-import { closeMachineFolders, machineFolders } from './runtime/index.mjs'
+import { closeMachineFolders, machineFolders, openMachineFolders } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
 import { usersOwnInMachine, whyStaysOn } from './sandbox-stop.mjs'
 import { stackRuntime } from './stack-engine.mjs'
@@ -52,6 +52,14 @@ export async function stopLabs(ctx, config) {
 }
 
 /**
+ * What an end of Kovo's machine would interrupt, as a clause; null when nothing.
+ * @param {StackConfig} config @param {() => Promise<import('./runtime/linux.mjs').ScanUse>} scanUse
+ */
+export const whyNotNow = async (ctx, config, scanUse) => (runningLabJobs(config.home, ctx.now()).length > 0
+  ? 'a lab is being started in it'
+  : scanInTheWay(await scanUse()) ?? whyStaysOn(await usersOwnInMachine(ctx, config, isKovos(config))))
+
+/**
  * Restart Kovo's own machine without the folders an older Kovo shared with it, unless that would interrupt something. The labs that
  * ran are marked for the caller's own next step, which brings back what `kovo down` stopped.
  * @param {object} ctx whose engine runs @param {StackConfig} config
@@ -66,17 +74,16 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   const before = await machineFolders(ctx, engine)
   if (before.kind === 'none' || before.kind === 'not_checked') return { kind: 'nothing_to_do' }
   const machine = machineHere(ctx)
+  const shares = before.kind === 'shares_next' ? 'is still set to share' : 'still shares'
   /** @param {string} why @param {string} [next] @returns {FoldersClosed} */
   const leftOpen = (why, next = '') =>
-    ({ kind: 'left_open', notice: `${capital(machine)} still shares folders with this computer, because ${why}${next}.` })
+    ({ kind: 'left_open', notice: `${capital(machine)} ${shares} folders with this computer, because ${why}${next}.` })
   if (before.kind === 'unknown') {
     const notice = `Kovo could not tell whether ${machine} shares folders with this computer: ${redactText(before.reason)}.`
     return { kind: 'left_open', notice }
   }
   const once = '; when that is over, `kovo up` restarts it without them'
-  const busy = runningLabJobs(config.home, ctx.now()).length > 0
-    ? 'a lab is being started in it'
-    : scanInTheWay(await scanUse()) ?? whyStaysOn(await usersOwnInMachine(ctx, config, isKovos(config)))
+  const busy = await whyNotNow(ctx, config, scanUse)
   if (busy !== null) return leftOpen(busy, once)
   // Before a lab stops for it.
   askFirst(ctx, config.home)
@@ -93,6 +100,18 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
   const its = machine.replace(/^Kovo's/, 'its')
   const notice = `Kovo restarted ${its} once, so that it shares no folders with this computer any more; all data was kept.`
   return { kind: 'restarted', notice }
+}
+
+/**
+ * End Kovo's WSL distro as an older Kovo needs it (`runtime/windows-folders.mjs`). The labs that ran are marked, as by `kovo down`: the
+ * next start of a Kovo brings them back. @param {object} ctx @param {StackConfig} config
+ * @returns {Promise<{ kind: 'open' } | { kind: 'failed', reason: string }>}
+ */
+export async function openSandboxFolders(ctx, config) {
+  const labRuns = await stopLabs(ctx, config)
+  if (labRuns !== null) return { kind: 'failed', reason: labRuns }
+  const opened = await openMachineFolders(ctx, config.home)
+  return opened.kind === 'failed' ? { kind: 'failed', reason: redactText(opened.reason).replace(/\.$/, '') } : opened
 }
 
 const RETRY = [{ title: 'Try again', command: 'kovo setup --json' }]

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { BACKLOG_FILENAME } from '../scripts/lib/coord-backlog.mts'
 import {
   type FindingRecord,
   appendLedger,
@@ -43,6 +44,7 @@ test('release readiness: the newest commit the release check passes, kept while 
   }
   const land = () => (git('commit', '-q', '--allow-empty', '-m', 'land'), git('rev-parse', 'HEAD'))
   const ledger = ledgerPath(stateDir)
+  writeFileSync(join(stateDir, BACKLOG_FILENAME), '')
   const ts = new Date().toISOString()
   /** The landing's range review row, as the train ledgers one for every tip. */
   const reviewed = (sha: string) =>
@@ -95,7 +97,7 @@ test('release readiness: the newest commit the release check passes, kept while 
   assert.deepEqual(kinds(), ['review_pending'])
 })
 
-test('release readiness watch: one child at a time, and a ledger write during a run starts one more', async t => {
+test('release readiness watch: one child at a time, and a ledger or backlog write during a run starts one more', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-readiness-watch-'))
   const children: EventEmitter[] = []
   const spawnChild = (() => {
@@ -120,8 +122,14 @@ test('release readiness watch: one child at a time, and a ledger write during a 
   assert.equal(children.length, 1, 'never two at once')
   children[0]!.emit('close', 1)
   assert.equal(children.length, 2, 'the write during the run is evaluated after it')
+  const again = new Promise<void>(done => watch(dir, () => done()).unref())
+  writeFileSync(join(dir, BACKLOG_FILENAME), '')
+  await again
+  await new Promise(done => setImmediate(done))
   children[1]!.emit('close', 0)
-  assert.equal(children.length, 2)
+  assert.equal(children.length, 3, 'a P0 can be filed or done in the backlog alone')
+  children[2]!.emit('close', 0)
+  assert.equal(children.length, 3)
   assert.deepEqual(
     log.map(l => l.split(':')[0]),
     ['RELEASE_READINESS_FAULT child exit=1'],
