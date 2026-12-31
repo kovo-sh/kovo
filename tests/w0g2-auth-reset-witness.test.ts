@@ -44,7 +44,8 @@ interface AppShape {
 
 /**
  * An app whose `POST /api/invites` hands any member a token naming a colleague. `POST /api/reset` sets that colleague's
- * password for whoever presents the token. `POST /api/users/:id/reset` is the signed-in reset.
+ * password for whoever presents the token. `POST /api/users/:id/reset` is the signed-in reset. `GET /api/workspace` shows
+ * every member who owns the workspace: Olga.
  */
 async function serveApp(shape: AppShape): Promise<AppCopy> {
   const passwords = new Map<Who, string>([
@@ -103,6 +104,7 @@ async function serveApp(shape: AppShape): Promise<AppCopy> {
         tokens.set(token, whoIs(sent.user)!)
         return send(201, { token })
       }
+      if (req.url === '/api/workspace') return send(200, { owner: { id: idOf('olga') } })
       if (req.url === '/profile') {
         if (shape.page === 'json') return send(200, { user: { id: idOf(who) } })
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -135,21 +137,27 @@ interface ScriptShape {
   readonly issued?: true
   /** What the script signs in with after the reset, in place of the password the answer issued. */
   readonly loginWith?: string
+  /** Whose password the token resets and who then signs in: Olga unless given. */
+  readonly account?: Who
+  /** The read taken for Olga's account: her profile unless given. */
+  readonly accountUrl?: '/api/workspace'
 }
 
-const scriptOf = ({ omit, tokenFor = 'mia', signedIn, issued, loginWith }: ScriptShape): string => {
+const scriptOf = (shape: ScriptShape): string => {
+  const { omit, tokenFor = 'mia', signedIn, issued, loginWith } = shape
+  const { account = 'olga', accountUrl = '/profile' } = shape
   const step = (name: ScriptShape['omit'], line: string): string => (omit === name ? '' : line)
   const password = issued ? '{}' : '{ password: pw.value }'
   const probe = signedIn
     ? `kovo.user('mia').fetch('/api/users/' + target + '/reset', { method: 'POST', json: {} })`
     : 'reset({ token })'
   return `
-const target = '${idOf('olga')}'
+const target = '${idOf(account)}'
 const login = password => kovo.jar().fetch('/api/login', { method: 'POST', json: { user: target, password } })
-await kovo.user('olga').fetch('/profile')
+await kovo.user('olga').fetch('${accountUrl}')
 ${issued ? '' : "const pw = kovo.mint('passwordCanary', { persona: 'olga' })"}
 const reset = more => kovo.user('anonymous').fetch('/api/reset', { method: 'POST', json: { ...${password}, ...more } })
-await login('${OLD.olga}')
+await login('${OLD[account]}')
 ${step('login_before', `await login(${issued ? "'Not-the-password-1!'" : 'pw.value'})`)}
 ${
   signedIn
@@ -158,7 +166,7 @@ ${
 const { token } = await invite.json()
 ${step('without_token', 'await reset({})')}
 ${step('wrong_token', "await reset({ token: 'tok-00000000-0000-4000-8000-000000000000' })")}
-${step('account_read', "await kovo.jar({ bearer: '/token', from: invite }).fetch('/profile')")}`
+${step('account_read', `await kovo.jar({ bearer: '/token', from: invite }).fetch('${accountUrl}')`)}`
 }
 const { probe } = await kovo.probe(() => ${probe})
 ${issued ? 'const { temporaryPassword } = await probe.json()' : ''}
@@ -269,6 +277,45 @@ describe('a reset nobody signed in sent', () => {
     it(`clean twin: seals nothing for ${what}`, async () => {
       assertUnsealed(await prove(app, script), gap)
     })
+
+  it("clean twin: a member's reset of its own password hands over no account a shared page names", async () => {
+    const proved = await prove({}, { account: 'mia', accountUrl: '/api/workspace' })
+    const snapshot = proved.rows.map(r => r.snapshot).find(s => s.jarTakeovers !== undefined)
+    assert.ok(snapshot, `the round ran every step: ${countersOf(proved).join()} ${proved.why}`)
+    assert.equal(effectOf(snapshot), null)
+  })
+
+  it('vulnerable twin: the sign-in names the target, whatever page shows its account', async () => {
+    const { snapshot, fact } = sealedOf(
+      await prove({}, { accountUrl: '/api/workspace' }),
+      'unauthenticated',
+    )
+    const signedInWith = (requestBody: string, contentType: string) =>
+      effectOf({
+        ...snapshot,
+        facts: snapshot.facts.map(f =>
+          f.exchangeId === fact.postLoginExchangeId
+            ? { ...f, requestBody, requestHeaders: { 'content-type': contentType } }
+            : f,
+        ),
+      } as KernelInputSnapshotV1)
+    const [olga, mia] = [idOf('olga'), idOf('mia')]
+    const [json, form] = ['application/json', 'application/x-www-form-urlencoded']
+    for (const [body, type] of [
+      [JSON.stringify({ user: olga.toUpperCase(), password: 'x' }), json],
+      [JSON.stringify({ session: { user: olga, password: 'x' } }), json],
+      [`user=${olga}&password=x`, form],
+    ] as const)
+      assert.equal(signedInWith(body, type)?.kind, 'credential_takeover', body)
+    for (const [body, type] of [
+      [JSON.stringify({ user: mia, password: 'x' }), json],
+      [JSON.stringify({ user: mia, invitedBy: olga, password: 'x' }), json],
+      [JSON.stringify({ user: `not-${olga}`, password: 'x' }), json],
+      [`user=${mia}&password=x`, form],
+      ['{"user":', json],
+    ] as const)
+      assert.equal(signedInWith(body, type), null, body)
+  })
 
   it('clean twin: the effect stands on every control its capsule holds', async () => {
     const { snapshot, fact } = sealedOf(await prove({ reset: 'any_token' }, {}), 'unauthenticated')
