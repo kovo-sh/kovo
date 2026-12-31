@@ -192,9 +192,11 @@ function run() {
     assert.equal(res.status, status)
     return res.headers[EXCHANGE_ID_HEADER]!
   }
-  /** Settle every family on the exchange a probe of its own drew. */
-  const prove = async (path: string): Promise<void> => {
+  /** Settle every family on the exchange a probe of its own drew, `control` (another path of the operation) sent before it. */
+  const prove = async (path: string, control?: string): Promise<void> => {
+    const controls = control === undefined ? [] : [await get(control)]
     const exchangeId = await get(path)
+    const receipt = { round1: { exchangeIds: [...controls, exchangeId] }, round2: null }
     declareClosedSchema(ledger, origin, `GET ${path.split('?', 1)[0]}`)
     for (const [oracle, reasonCode] of REFUTED) {
       const bumps: string[] = []
@@ -202,7 +204,7 @@ function run() {
         { ledger, factLog, servedIdParamsOf, bump: name => void bumps.push(name) },
         {
           ...({ confirmed: false, round: 1, failedStage: 'kernel_prove' } as const),
-          ...{ oracle, reasonCode },
+          ...{ oracle, reasonCode, receipt },
           decisive: {
             probe: {
               ...{ probeMethod: 'GET', dispatch: '', wireRoute: path.split('?', 1)[0]! },
@@ -270,6 +272,11 @@ describe('the open work of one route', () => {
     const three = 'GET /api/items?alpha=:id&beta=:id&gamma=:id'
     assert.deepEqual(s.open(), [ALPHA, BOTH, three])
     await s.prove(`/api/items?alpha=${FIRST}&beta=${SECOND}`)
+    assert.deepEqual(s.open(), [ALPHA, BOTH, three], 'one round that names neither id covers one')
+    await s.prove(
+      `/api/items?alpha=${FIRST}&beta=${SECOND}`,
+      `/api/items?alpha=${SLUG}&beta=${SECOND}`,
+    )
     assert.deepEqual(s.open(), [ALPHA, three])
     await s.prove(`/api/items?alpha=${FIRST}`)
     assert.deepEqual(s.open(), [three])

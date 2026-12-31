@@ -244,7 +244,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "proberOwnerPairs: who sent a prove probe or an explored request there and which persona's object the host recorded " +
       'in it, whatever the verdict; ' +
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
-      'access-control prove as that persona settles; unattested (? in kovo-board open): the host cannot tell, so find the ' +
+      'access-control prove as that persona settles (a row with several wireObservedServedIdParams: one for each, with the ' +
+      'other ids unchanged); unattested (? in kovo-board open): the host cannot tell, so find the ' +
       'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
       'coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
