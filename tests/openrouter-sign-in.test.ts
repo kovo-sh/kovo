@@ -10,14 +10,16 @@ import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { openRouterReturnOrigin, type SignedInKey } from '../src/domain.ts'
-import type { ActionContext } from '../src/server/app/action-context.ts'
+import { actionContext, type ActionContext } from '../src/server/app/action-context.ts'
 import { saveSignedInKey } from '../src/server/app/rpc/models.ts'
+import { activateLicense } from '../src/server/license.ts'
 import { listModelProviders, saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import {
   createOpenRouterSignIn,
   type SaveSignedInKey,
 } from '../src/server/runtime/llm/openrouter-sign-in.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
+import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
 import { startOpenRouterStandIn, type OpenRouterStandIn } from './helpers/openrouter-stand-in.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
@@ -49,7 +51,8 @@ function signInAtStandIn(save?: SaveSignedInKey) {
   }
   return {
     keys,
-    start: () => signIn.start(DASHBOARD, ADD),
+    start: (dashboard = DASHBOARD) => signIn.start(dashboard, ADD),
+    finish: signIn.finish,
     progress: signIn.progress,
     comeBack: async (url: string) => {
       const { pathname, searchParams } = new URL(url)
@@ -222,4 +225,56 @@ test('without a session the server lets in the page OpenRouter returns to, and n
   assert.equal(await statusOf(page, 'POST'), 403)
   assert.equal(await statusOf(page, 'POST', 'same-origin'), 401)
   assert.deepEqual(asked, [page])
+})
+
+test('in a team workspace the return finishes without the team cookie, and only the return', async t => {
+  const { dir, store } = primedStore(t)
+  const now = Date.now()
+  const license = mintLicense(Math.floor(now / 1000))
+  activateLicense(store, license, { publicKeys: licensePublicKeys })
+  store.teamAuth.signIn({ githubUserId: 1, githubLogin: 'acme-owner' }, now)
+  const { start, finish, progress } = signInAtStandIn()
+  const save: SaveSignedInKey = async (_target, key) => {
+    const endpoint = 'https://openrouter.ai/api/v1'
+    const provider = { name: 'OpenRouter', endpoint, protocol: 'responses', key } as const
+    saveModelProvider(provider, actionContext().store())
+    return SAVED
+  }
+  const asked: string[] = []
+  const app = {
+    fetch(request: Request) {
+      const { pathname, searchParams } = new URL(request.url)
+      asked.push(pathname)
+      return finish(pathname.split('/').at(-1)!, searchParams, save)
+    },
+  }
+  const { local, origin } = await listenOnFreePort(port =>
+    createKovoLocalServer({ app, directory: dir, port, store, teamAuth: { licensePublicKeys } }),
+  )
+  t.after(async () => {
+    local.server.closeAllConnections()
+    await new Promise<void>(done => local.server.close(() => done()))
+  })
+  const { signInId, url } = start(origin)
+  const back = new URL(openRouter.approve(url))
+  const forged = new URL(back)
+  forged.searchParams.set('state', 'someone-elses')
+  const headers = { 'sec-fetch-site': 'cross-site' }
+  assert.equal((await fetch(forged, { headers })).status, 400)
+  assert.equal(listModelProviders(store).length, 0)
+
+  const page = await fetch(back, { headers })
+  assert.equal(page.status, 200)
+  assert.match(await page.text(), /Kovo has your OpenRouter key/)
+  assert.deepEqual(progress(signInId), { kind: 'saved', saved: SAVED })
+  assert.equal(listModelProviders(store).length, 1)
+
+  // With the local session but no team cookie, everything else still asks for the GitHub sign-in.
+  const cookie = `kovo_local=${local.token}`
+  for (const path of ['/', '/settings', `${back.pathname}/x`]) {
+    const refused = await fetch(origin + path, { headers: { cookie } })
+    assert.equal(refused.status, 401, path)
+    assert.match(await refused.text(), /Sign in with GitHub/)
+  }
+  assert.deepEqual(asked, [back.pathname, back.pathname])
 })

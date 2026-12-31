@@ -13,7 +13,7 @@ import { configureGlobalKillSwitch } from '../src/server/kill-switch.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isQaAnomaliesEnabled, recordQaAnomaly } from '../src/server/qa-anomalies.ts'
 import { runInRequestScope } from '../src/server/app/action-context.ts'
-import type { TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
+import { openTeamRequest, type TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
 import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
 import {
@@ -348,9 +348,12 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     if (Number(req.headers['content-length'] ?? 0) > bodyLimit) return reject(res, 413, 'Request body is too large.')
 
     // Kovo Pro: identify the team member and check their role before any route runs. Open-source mode allows everything.
-    const team = storeHandle
-      ? await admitTeamRequest({ req, res, path, method, origin, store: storeHandle, options: options.teamAuth ?? {} })
-      : null
+    // OpenRouter's return carries no team cookie either: the admin who started that sign-in was checked then. It still
+    // needs the request's scope, without which no handler runs in a team workspace.
+    const teamInput = storeHandle ? { method, origin, store: storeHandle, options: options.teamAuth ?? {} } : null
+    const team = !teamInput ? null : signInReturn
+      ? { kind: 'admitted' as const, request: openTeamRequest({ ...teamInput, pathname: path.pathname, cookieHeader: req.headers.cookie }) }
+      : await admitTeamRequest({ ...teamInput, req, res, path })
     if (team?.kind === 'handled') return
 
     const routeCtx: ServeRouteContext = { req, res, path, method, origin, now, killSwitch, storeHandle, captureManager }
