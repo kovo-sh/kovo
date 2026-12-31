@@ -31,7 +31,7 @@ import type {
   OriginQuiesceLeaseSnapshot,
   QuiesceHoldKind,
 } from './origin-quiesce-barrier.ts'
-import type { PersonaAuthCounters, QuiesceHopGrant } from './broker-origin-quiesce.ts'
+import { type PersonaAuthCounters, type QuiesceHopGrant, quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
   type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
@@ -353,7 +353,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   ): Promise<QuiesceHopGrant> {
     const admitted = await super.enterOriginQuiesceHop(req, grant, hop, method, signal)
     if (admitted.stamp.leaseMode !== 'exclusive') return admitted
-    const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), hop.url.origin)
+    const lane = quiesceLaneOf({ origin: hop.url.origin, forkDial: req.forkDial ?? null })
+    const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), lane)
     return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
   }
 
@@ -395,8 +396,11 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       admissionBudgetMs?: number
       /** Rate-limit probe hop (`BrokerHttpRequest.rawRateLimitProbe`): admitted without waiting out a Retry-After. */
       rawRateLimitProbe?: boolean
+      /** Whose pacing and breaker state admits the hop (`ForkAdmissionLanes`): a fork's own lane, else the origin. */
+      lane?: string
     },
   ): Promise<() => void> {
+    const lane = slotOptions?.lane ?? origin
     const targetClassOverride = slotOptions?.targetClassOverride ?? this.options.targetClassOverride
     const targetClass = classifyTargetClass(origin, {
       allowLocalLab: localLab,
@@ -425,15 +429,15 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const readIpInFlightCap = () => resolveExternalIpConcurrencyCap(process.env, this.options.externalIpMaxInFlight)
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const groupRunKey = normalizeRunKey(runKey)
-    const state = this.health(origin, readConfiguredRps())
+    const state = this.health(lane, readConfiguredRps())
     this.assertOriginAdmissible(origin, state)
     if (!state.openReason) state.openUntil = undefined
-    if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
+    if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
 
     for (;;) {
       signal.throwIfAborted()
       this.assertOriginAdmissible(origin, state)
-      if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
+      if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
       const now = this.now()
       const configuredRps = readConfiguredRps()
       const rps = Math.max(1, Math.min(configuredRps, state.adaptiveRps ?? configuredRps))
@@ -446,7 +450,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const ipBucket = ipKey ? this.acquireAggregateBucket('ip', ipKey, ipRps, now, runKey) : undefined
 
       const retryAfterWait =
-        slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(origin, state, routeTemplate, now)
+        slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(lane, state, routeTemplate, now)
       if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) throw new BrokerThrottled(origin, retryAfterWait, 'Retry-After exceeds the admission budget')
       const concurrencyOk = bypassConcurrency || state.inFlight < inFlightCap
       const apexTokensOk = !apexBucket || apexBucket.tokens >= 1
@@ -454,7 +458,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const ipConcurrencyOk = bypassConcurrency || !ipBucket || ipBucket.inFlight < ipInFlightCap
       const admissible = retryAfterWait <= 0 && concurrencyOk && apexTokensOk && ipTokensOk && ipConcurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
-      if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, origin, state.tokens, inFlightCap))) {
+      if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, lane, state.tokens, inFlightCap))) {
         const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass)
         const wire = acquireOriginWirePermit(
           telemetryRunId, requireCanonicalOrigin(origin), this.options.originBudgetBreaker, emitBudget, this.runtime,
@@ -528,7 +532,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
         const timer = this.runtime.schedule(waitMs, () => (settle(), resolve()), 'ref')
         const onAbort = () => (settle(), reject(signal.reason))
         // A holder burst forming on this origin wakes the waiter at once (its first arm may have arrived alone).
-        const unpark = this.parkForHolderBurst(groupRunKey, origin, () => (settle(), resolve()))
+        const unpark = this.parkForHolderBurst(groupRunKey, lane, () => (settle(), resolve()))
         signal.addEventListener('abort', onAbort, { once: true })
       })
     }

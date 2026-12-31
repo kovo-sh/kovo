@@ -131,6 +131,8 @@ export interface ExchangeHopState {
   hopRouteTemplate: RouteScope
   telemetryRunId: string | null
   hopTargetClass: TargetClass
+  /** Whose pacing and breaker state this hop feeds: its fork's own lane, else its origin (`ForkAdmissionLanes`). */
+  admissionLane: string
   response: RawHttpResponse
   obs: PublicObservation
   rawBody: string
