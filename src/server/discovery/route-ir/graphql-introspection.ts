@@ -44,13 +44,17 @@ function rootFieldsOf(result: Readonly<Record<string, unknown>>): GraphqlRootFie
   const { data } = result
   const schema = isRecord(data) ? data['__schema'] : null
   if (!isRecord(schema)) return []
-  const types = recordsOf(schema['types'])
+  const types = [...recordsOf(schema['types'])]
   const roots = new Map<unknown, GraphqlOpType>()
   for (const type of ['Query', 'Mutation', 'Subscription'] as const) {
     const opType = graphqlOpTypeOf(type)
     const root = schema[`${opType}Type`]
     if (root === undefined) roots.set(type, opType)
-    else if (isRecord(root) && typeof root['name'] === 'string') roots.set(root['name'], opType)
+    else if (isRecord(root) && typeof root['name'] === 'string') {
+      roots.set(root['name'], opType)
+      // A query for the roots alone reads their fields right here.
+      if (Array.isArray(root['fields'])) types.push(root)
+    }
   }
   const inputs = new Map(
     types.flatMap(({ kind, name, inputFields }) =>
