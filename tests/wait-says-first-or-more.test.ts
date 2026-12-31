@@ -176,7 +176,7 @@ test('run-batch keeps its own board entry, yet its waiting job has no machine: f
   )
 })
 
-test('through the pool daemon, which posts no file of its own, the answer is still the caller\'s', async t => {
+test("through the pool daemon, which posts no file of its own, the answer is still the caller's", async t => {
   const pool = rig(t)
   const program = `
     const { acquireLease, createPoolDaemonServer } = await import(${url('scripts/pool-daemon.mjs')})
