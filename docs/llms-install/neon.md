@@ -49,14 +49,11 @@ Kovo runs it in the lab: Better Auth, which is what Neon runs, with Neon's setti
 `neon_auth`. The app keeps its library as it is. This is for apps whose own server talks to Neon Auth, as Next.js apps with
 `@neon/auth/next/server` do.
 
-**Kovo's own browser cannot sign in to such an app yet.** The app's cookies start with `__Secure-`, and a browser takes those only over
-HTTPS, which a lab does not have. Do not change the app for it. Tell the user: "Kovo cannot sign in to this app yet. The scan covers only
-what a visitor without an account reaches. Whether one user can reach the data of another stays untested."
-
-Turn it on with `auth` in `.kovo/lab.json`:
+Turn it on with `auth` in `.kovo/lab.json`, always together with `secureAddress`:
 
 ```json
 {
+  "secureAddress": true,
   "neon": {
     "database": "postgres://app:lab@db:5432/app",
     "auth": {
@@ -84,6 +81,9 @@ services:
       NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}
 ```
 
+- **`secureAddress` is part of it.** The app's cookies start with `__Secure-`, and a browser takes those only at a secure address. A page
+  with Neon's browser library does not even load at another one. Without the setting the lab boots, but Kovo cannot sign in, and the
+  ready message says so. Read what it changes for the app in `kovo guide lab-file`, "When the app needs a secure address".
 - `database` is the lab's Postgres: the name of its service as the host, with the user, password and database of the lab file. With this
   block, Neon's own driver works too (above).
 - Kovo makes `KOVO_NEON_COOKIE_SECRET` once, in `.kovo/.env`. `next build` wants a `NEON_AUTH_COOKIE_SECRET` too: give the image build any
