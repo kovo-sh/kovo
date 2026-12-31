@@ -71,7 +71,6 @@ its server**: with Google's libraries (`firebase-admin`, `@google-cloud/firestor
   refuses them with `UNIMPLEMENTED`;
 - pages that use `firebase/firestore`: it listens for changes, also for a single `getDoc`;
 - a query whose index is missing: the lab answers it, and production refuses it;
-- data after a stop: the emulator keeps nothing. Kovo says so when the lab starts again; `kovo lab boot --force --json` runs the seed again;
 - Kovo's own browser, which is refused every call there.
 
 For such an app leave the block out and run the emulator yourself ("Firebase" in `kovo guide external-services`), or tell the user what
@@ -99,6 +98,11 @@ stays untested.
   `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, unless the lab file does.
 - An access token that the app's server asks for with the scope `https://www.googleapis.com/auth/datastore` alone opens Firestore and no
   accounts, as in production.
+- **The data stays when the lab stops.** Kovo saves it when a boot is done and when the lab stops, so a crash or a power cut loses what
+  changed since the last of the two. After a stop every document has the time of the new start as its `createTime` and `updateTime`. When
+  Kovo says that the lab's Firestore started empty, `kovo lab boot --force --json` runs the lab's seed again.
+- Another `projectId` starts empty, without documents and with the `accounts` of the lab file. A changed rules file keeps the data.
+  `kovo lab down --json` deletes it with the rest of the lab's data.
 - `kovo lab logs kovo-firestore --json` shows every call and its answer, without tokens or documents.
 
 At every boot Kovo proves from the lab's networks that nothing but its own server reaches the emulator.

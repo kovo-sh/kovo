@@ -9,6 +9,7 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { forgottenUsersNote } from './lab-clerk-events.mjs'
+import { keptText, lostByStop } from './lab-stop-loses.mjs'
 import {
   clearStoppedByUser, hasNoStartRecord, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser, mayLeadAway,
   neverLooked, wasStarted, yesTo,
@@ -20,9 +21,10 @@ import { otherPlace, settleBefore, whyAsk } from './nested-labs.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
+import { readLabRecord } from './lab-record.mjs'
 import { standingLab } from './lab-standing.mjs'
 import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
-import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, labScopedEmit, passedOverFolder, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
@@ -118,9 +120,10 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     let missedFlags = ''
     /** Of a lab that they said belongs to this app, and that starts now. */
     let goesOn = ''
+    // The command for the current folder has what was typed, and not the flags that Kovo kept for the lab of this app.
+    const call = /** @type {const} */ ({ command: 'boot', flags: given, positionals: [], folderFlag: '--repo' })
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
-      // The command for the current folder has what was typed, and not the flags that Kovo kept for the lab of this app.
-      labCommandEmit(plainEmit, { ...lab, labFile }, { command: 'boot', flags: given, positionals: [], folderFlag: '--repo' })(
+      labCommandEmit(plainEmit, { ...lab, labFile }, call)(
         status, `${message}${status === 'ok' ? goesOn : ''}${missedFlags}`, data, fixes, [
           ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
         ])
@@ -181,6 +184,12 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     }
     if (flags.plan) {
       const plan = planLab(repo, flags.service, port)
+      // The address of the other app would end up in the lab file of this folder's.
+      const here = passedOverFolder(lab, call)
+      if (here !== null)
+        return labScopedEmit(plainEmit, lab)('ok', `${here.says} So Kovo gives no address and saved nothing.`, {}, [
+          remediation('Ask for the address of the app in the current folder', here.command),
+        ])
       saveLabEntry(home, labProjectName(repo), plan)
       const message = `Kovo will open the lab at ${plan.origin}. Nothing was started; later boots test this service and port. ` +
         "Set the app's own public URL variables to it in the lab file, then boot."
@@ -308,6 +317,8 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
     const ctx = { ...caller, takesDown: repo }
     const emit = labCommandEmit(plainEmit, lab, { command: 'stop', flags, positionals: [], folderFlag: '--app-folder' })
     const project = labProjectName(repo)
+    const lost = lostByStop(readLabRecord(home, project))
+    if (lost.length > 0) ctx.err(`Stopping the lab of ${repo} loses ${lost.join(' and ')}.`)
     const { result, offAgain, warnings } = await leavingMachineAsFound(ctx, home, async () => {
       if (wasStarted(home, project)) markStoppedByUser(home, project)
       const stop = await restLab(ctx, deps.labEngine(ctx, home), home, project, 'end')
@@ -324,7 +335,7 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
     dropQuestion(ctx, home, repo)
     const stays = isStoppedByUser(home, project) ? ' Nothing starts it by itself. `kovo lab boot --json` starts it again.' : ''
     const message = result.kind === 'stopped'
-      ? `Stopped the lab. Its containers and data were kept.${stays}`
+      ? `Stopped the lab. ${keptText(lost)}${stays}`
       : `No lab was running for this app.${stays}`
     return emit('ok', `${message}${offAgain}`, { lab: { kind: result.kind } }, [], warnings)
   })

@@ -62,6 +62,7 @@ import {
   type StepWait,
 } from './sign-in-fields.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
+import { accountAnswers } from './account-answers.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
@@ -308,11 +309,12 @@ export async function browserLoginStrategy(
     const { everywhere, asWords } = hiddenValues(secretsIn([]), typed)
     return hideValues(text, everywhere, asWords)
   }
+  const isApp = (origin: string): boolean => responderOf(origin) === 'app'
   // The mailed link works once and is itself a credential: neither it nor what its token went to is a page to ask for again.
-  const signedInGets = (exchanges: readonly CapturedExchange[]): string[] => {
-    const once = mailed?.kind === 'link' ? mailedSecrets(mailed) : []
-    return signedInPageGets(exchanges, typed).filter(url => !once.some(part => url.includes(part)))
-  }
+  const isForOnce = (url: string): boolean =>
+    mailed?.kind === 'link' && mailedSecrets(mailed).some(part => url.includes(part))
+  const signedInGets = (exchanges: readonly CapturedExchange[]): string[] =>
+    signedInPageGets(exchanges, typed).filter(url => !isForOnce(url))
   // The account belongs to the lab's sign-in provider: a password form on the same page is never filled in.
   const provider = isMailSignIn(config.signInVia) ? undefined : config.signInVia
   const viaProvider = provider !== undefined
@@ -754,6 +756,9 @@ export async function browserLoginStrategy(
         ...cookieRecords.map(c => c.value),
       ]),
       pageGets: signedInGets(capture.exchanges),
+      accountAnswers: accountAnswers(capture.exchanges, typed, email, isApp).filter(
+        ({ url }) => !isForOnce(url),
+      ),
       heldBack: blocks.heldBack(
         hiddenNow(capture.exchanges),
         origin => responderOf(origin) !== null,

@@ -158,17 +158,18 @@ export function labScopedEmit(emit, lab) {
  */
 
 /**
- * What an answer about the chosen app says first when the current folder is in another git repo, with the same command for that one.
- * @param {LabRepo} lab @param {LabCall} call
+ * Set when an answer is about the chosen app and the current folder is in another git repo: `says` tells so, and `command` is the same
+ * command for that folder. @param {LabRepo} lab @param {LabCall} call @returns {{ says: string, command: string } | null}
  */
-function passedOverText(lab, { command, flags, positionals, folderFlag }) {
-  if (lab.passedOver === null) return ''
+export function passedOverFolder(lab, { command, flags, positionals, folderFlag }) {
+  if (lab.passedOver === null) return null
   const { repo, named } = lab.passedOver
   const typed = Object.entries(flags).flatMap(([name, value]) =>
     typeof value === 'string' ? [`--${name}`, value] : value === true && name !== 'json' ? [`--${name}`] : [])
   const args = ['lab', command, ...positionals, ...typed, folderFlag, named, ...(flags.json ? ['--json'] : [])]
-  return `This is about ${lab.repo}, the app chosen in setup, and not about the current folder, which is in another git repository ` +
-    `(${repo}). For that one, run \`${kovoCommand(args, lab)}\`. `
+  const says = `This is about ${lab.repo}, the app chosen in setup, and not about the current folder, which is in another git repository ` +
+    `(${repo}).`
+  return { says, command: kovoCommand(args, lab) }
 }
 
 /**
@@ -176,6 +177,7 @@ function passedOverText(lab, { command, flags, positionals, folderFlag }) {
  * @param {Parameters<typeof labScopedEmit>[0]} emit @param {LabRepo} lab @param {LabCall} call @returns {ReturnType<typeof labScopedEmit>}
  */
 export function labCommandEmit(emit, lab, call) {
-  const first = passedOverText(lab, call)
+  const folder = passedOverFolder(lab, call)
+  const first = folder === null ? '' : `${folder.says} For that one, run \`${folder.command}\`. `
   return labScopedEmit((status, message, ...rest) => emit(status, `${first}${message}`, ...rest), lab)
 }

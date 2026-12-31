@@ -326,13 +326,24 @@ test("Firestore's server is hardened like the sign-in service, and only it share
   assert.equal(emulator.entrypoint[emulator.entrypoint.indexOf('--host') + 1], '127.0.0.1')
   assert.match(emulator.image, /^eclipse-temurin:25\.0\.5_8-jre-noble@sha256:[0-9a-f]{64}$/)
   assert.deepEqual(Object.keys(server.networks), ['default'])
-  assert.ok(emulator.volumes.every(volume => volume.read_only))
+  // Only the emulator's container has the folder with the saved data, and the server has nothing it can write.
+  const writes = Object.entries(services).flatMap(([name, { volumes: mounts = [] }]) =>
+    mounts.filter(({ source }) => source === 'kovo-firestore-data').map(() => name),
+  )
+  assert.deepEqual(writes, ['kovo-firestore-emulator'])
+  assert.deepEqual(volumes['kovo-firestore-data'], {}, "the lab's own, so `kovo lab down` finds it")
+  assert.deepEqual(
+    emulator.volumes.filter(volume => !volume.read_only).map(({ source }) => source),
+    ['kovo-firestore-data'],
+  )
   assert.ok(server.volumes.every(volume => volume.read_only))
   assert.deepEqual(volumes['kovo-firestore-emulator'], {
     external: true,
     name: 'kovo-firestore-emulator',
   })
   assert.deepEqual(services.web.depends_on['kovo-firestore'], { condition: 'service_healthy' })
+  // So the app stops before the emulator saves.
+  assert.ok('kovo-firestore-emulator' in services.web.depends_on)
 
   const dir = tempDir(t)
   const copies = JSON.parse(
@@ -379,7 +390,7 @@ test("no lab file may take the service's name or the name of its volume", () => 
       problems({ services: { [name]: {} } })[0],
       new RegExp(`answers as ${name}, a name`),
     )
-  for (const name of ['kovo-firebase-data', 'kovo-firestore-emulator']) {
+  for (const name of ['kovo-firebase-data', 'kovo-firestore-emulator', 'kovo-firestore-data']) {
     const [problem] = problems({ services: {}, volumes: { [name]: {} } })
     assert.match(problem, new RegExp(`uses the volume name ${name}`))
   }
@@ -436,9 +447,9 @@ test('the ready message names the hosts, the path of the key and what is not cov
     /onSnapshot and BulkWriter on a server/,
     /listen/,
     /indexes/,
-    /after a stop/,
     /Kovo's own browser/,
   ])
     assert.ok(data.untested.some(what => says.test(what)) && says.test(data.note), String(says))
+  assert.match(data.note, /saves its data when a boot is done and when the lab stops/)
   assert.ok(data.routes.includes("firestore.googleapis.com -> Kovo's Firestore"))
 })

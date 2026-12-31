@@ -6,13 +6,14 @@
  */
 import { createHash } from 'node:crypto'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
+import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { readRecord } from '../transport/persona-self-principal.ts'
 import { bearerCredentialValue, isTokenLike, percentDecoded } from './credential-values.ts'
 import type { AppFact, AppSays } from './app-fact.ts'
 import type { AnswersSeen, CheckAnswer } from './signed-out-differential.ts'
 
-/** An entry of a list that is not about the account. */
+/** An entry of a list, or a row of a page's table, that is not about the account. */
 interface Stranger {
   /** It has an address, so it is somebody and not something. */
   readonly isPerson: boolean
@@ -115,28 +116,105 @@ function jsonValues(
   })
 }
 
-/** What a page holds beside its text. */
-// @syntactic-regex: wire-grammar WHATWG HTML comments, and raw-text and template elements with their content
-const NO_TEXT = /<!--[\s\S]*?-->|<(script|style|template|noscript|textarea)\b[\s\S]*?<\/\1\s*>/gi
-// @syntactic-regex: wire-grammar WHATWG HTML tags, with quoted attribute values
-const TAG = /<[/!a-z](?:"[^"]*"|'[^']*'|[^'">])*>/gi
+/** A text of a page, or a table or list in it: what each row or item holds. */
+type PageNode = string | { readonly entries: PageNode[][] }
 
-const pageValues = (html: string): Value[] =>
-  html
-    .replace(NO_TEXT, '\n')
-    .replace(TAG, '\n')
-    .split('\n')
-    .map(part => ({ path: null, text: decodeHtmlCharRefs(part, 'text').trim(), of: null }))
+/** HTML's elements with entries, and their entries: `true` for those of a table, `false` for those of a list. */
+// @syntactic-regex: lexer HTML Standard 4.9 and 4.4 — the table and list elements
+const LISTS: ReadonlyMap<string, boolean> = new Map([
+  ['table', true],
+  ['ul', false],
+  ['ol', false],
+  ['menu', false],
+])
+// @syntactic-regex: lexer HTML Standard 4.9.8 and 4.4.8 — the row and list item elements
+const ENTRIES: ReadonlyMap<string, boolean> = new Map([
+  ['tr', true],
+  ['li', false],
+])
+
+/**
+ * The texts of a page, with its tables and lists. An entry ends where the next one starts, as HTML has it: its end tag may be
+ * left out. A tag of the other kind than the innermost open list says nothing.
+ */
+function pageNodes(html: string): PageNode[] {
+  const page: PageNode[] = []
+  const open: {
+    readonly isTable: boolean
+    readonly entries: PageNode[][]
+    readonly around: PageNode[]
+  }[] = []
+  let into = page
+  const add = (raw: string) => {
+    for (const part of raw.split('\n')) {
+      const text = decodeHtmlCharRefs(part, 'text').trim()
+      if (text !== '') into.push(text)
+    }
+  }
+  for (const token of htmlDomTokens(html).tokens) {
+    if (token.inTemplate || token.kind === 'comment') continue
+    if (token.kind === 'text') add(token.raw)
+    else if (token.kind === 'rawText') {
+      if (token.name === 'title') add(token.text)
+    } else {
+      const isStart = token.kind === 'startTag'
+      const list = LISTS.get(token.name)
+      if (list !== undefined && isStart) {
+        const entries: PageNode[][] = []
+        into.push({ entries })
+        open.push({ isTable: list, entries, around: into })
+        continue
+      }
+      const inner = open.at(-1)
+      if (inner === undefined || inner.isTable !== (list ?? ENTRIES.get(token.name))) continue
+      into = inner.around
+      if (list !== undefined) open.pop()
+      else if (isStart) inner.entries.push((into = []))
+    }
+  }
+  return page
+}
+
+const textsOf = (nodes: readonly PageNode[]): string[] =>
+  nodes.flatMap(node => (typeof node === 'string' ? [node] : node.entries.flatMap(textsOf)))
+
+/**
+ * Every text of a page. Where one row or item of a table or list names the account, the others are strangers; where none does,
+ * all of them are once two have an address. In a table of labels ("Email", then the account's address) a row without the
+ * account is still about it, unless it has an address of its own.
+ */
+function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | null = null): Value[] {
+  return nodes.flatMap(node => {
+    if (typeof node === 'string') return [{ path: null, text: node, of }]
+    const { entries } = node
+    if (of !== null) return entries.flatMap(entry => pageValues(entry, names, of))
+    const texts = entries.map(textsOf)
+    const named = texts.map(entry => entry.some(names))
+    const people = texts.map(
+      (entry, at) => !named[at] && entry.some(text => oneLine(text).split(' ').some(isAddress)),
+    )
+    const isLabelled = texts.every(
+      ([label = '', ...rest], at) => !named[at] || (rest.length === 1 && !names(label)),
+    )
+    const hasOwn = named.includes(true)
+    const othersAreStrangers = hasOwn ? !isLabelled : people.filter(Boolean).length > 1
+    return entries.flatMap((entry, at) => {
+      const isPerson = people[at] === true
+      const isStranger = !named[at] && (othersAreStrangers || (hasOwn && isPerson))
+      return pageValues(entry, names, isStranger ? { isPerson } : null)
+    })
+  })
+}
 
 /** `byId`: the fields of the record that has the user's id, which is the account's where no record names the account. */
 function valuesOf(text: string, names: Names, byId: OwnFields): Value[] {
   const start = text.trimStart()[0]
-  if (start !== '{' && start !== '[') return pageValues(text)
+  if (start !== '{' && start !== '[') return pageValues(pageNodes(text), names)
   try {
     const json: unknown = JSON.parse(text)
     return jsonValues(json, [], names, ownFields(json, names) ?? byId)
   } catch {
-    return pageValues(text)
+    return pageValues(pageNodes(text), names)
   }
 }
 

@@ -57,7 +57,8 @@ import {
 import { HELPER_HEALTH_TIMING, LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
 import {
-  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE,
+  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME,
+  FIRESTORE_SERVICE,
 } from './lab-firebase-names.mjs'
 import { standInVolumeNames } from './lab-stand-in-data.mjs'
 import { labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
@@ -261,6 +262,7 @@ export function egressViolations(model, text) {
     [LAB_EXT_VOLUME, 'the records of its mail catcher and sign-in provider'],
     [FIREBASE_VOLUME, 'the accounts of its Firebase sign-in service'],
     [FIRESTORE_EMULATOR_VOLUME, "Google's Firestore emulator"],
+    [FIRESTORE_DATA_VOLUME, 'the saved data of its Firestore'],
   ]) {
     if (!Object.hasOwn(model?.volumes ?? {}, key)) continue
     out.push({

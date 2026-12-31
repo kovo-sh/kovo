@@ -44,6 +44,8 @@ async function spa(
     readonly api: (path: string, headers: IncomingHttpHeaders) => Answer
     readonly page: PageScript
     readonly verifyPath?: string
+    /** Answers the page's own `POST`s under `/api/`. */
+    readonly post?: Answer
   },
 ) {
   const asked: string[] = []
@@ -51,6 +53,11 @@ async function spa(
   const { origin } = await listenDisposable(t, async (req, res) => {
     for await (const _chunk of req);
     const path = req.url!
+    if (req.method === 'POST' && path.startsWith('/api/')) {
+      const { status, body } = app.post!
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+      return
+    }
     if (req.method === 'POST') {
       signIns += 1
       const issued = { 'x-session-token': tokenOf(signIns) }
@@ -208,6 +215,45 @@ test('a GET the app refuses the replayed session too proves nothing', async t =>
   })
   const { outcome, path } = await app.check()
   assert.deepEqual([outcome, path, app.saved()], ['inconclusive', '/', undefined])
+})
+
+test('an undecided check names the request of the page that named the account', async t => {
+  const api = (path: string, headers: IncomingHttpHeaders): Answer =>
+    headers.cookie === COOKIE
+      ? { status: 200, body: path === '/api/me' ? { user: { email: EMAIL } } : { id: 4 } }
+      : { status: 401 }
+  const posts = (body: string): PageScript => ({
+    signedIn: async send => {
+      const headers = { cookie: COOKIE, 'content-type': 'application/json' }
+      await send('POST', '/api/session', headers, body)
+      for (const path of ['/api/config', '/api/me']) await send('GET', path, headers)
+    },
+    cookies,
+  })
+  // A page that somebody named is the only one checked, so the page's own read is still to be named.
+  const named = await spa(t, { api, page: posts('{}'), post: { status: 200, body: { ok: true } } })
+  const byGet = await named.check('/account')
+  assert.deepEqual(
+    [byGet.outcome, byGet.accountRead],
+    ['inconclusive', { kind: 'page', path: '/api/me' }],
+  )
+  assert.equal((await named.check('/api/me')).outcome, 'ok')
+
+  // Every read is public, and the app answered the page's `POST` with the user id of the token in it.
+  const claims = Buffer.from(JSON.stringify({ sub: 'Uq81fZ' })).toString('base64url')
+  const idToken = `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${claims}.c2lnbmF0dXJl`
+  const open = () => ({ status: 200, body: { id: 4 } })
+  for (const [uid, expected] of [
+    ['Uq81fZ', '/api/session'],
+    ['somebody-else', null],
+  ] as const) {
+    const post = { status: 200, body: { uid } }
+    const app = await spa(t, { api: open, page: posts(JSON.stringify({ idToken })), post })
+    const { outcome, origin, accountRead } = await app.check()
+    assert.equal(outcome, 'inconclusive')
+    const address = { kind: 'address', method: 'POST', url: `${origin}${expected}` }
+    assert.deepEqual(accountRead, expected === null ? null : address)
+  }
 })
 
 test('a check page somebody named is never replaced, and only paths the page asked for are requested', async t => {
