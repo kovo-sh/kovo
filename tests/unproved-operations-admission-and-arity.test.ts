@@ -171,8 +171,8 @@ describe('an operation answered only by a redirect', () => {
     s.send('GET /go', 'anonymous', 302, { location: AWAY })
     s.send('GET /go', 'anonymous', 302, { location: '/login?next=/go' })
     const facts = [
-      { relation: 'cross_origin', bounce: 'none' },
-      { relation: 'same_origin', bounce: 'sign_in' },
+      { relation: 'cross_origin', effect: 'none' },
+      { relation: 'same_origin', effect: 'sign_in_bounce' },
     ]
     const { operations } = reloaded(s.ledger)
     assert.deepEqual(

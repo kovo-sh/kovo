@@ -45,7 +45,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_children: 'running sub-workers',
   open_leads:
     'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: those with a verified --at whose route ' +
-    'answered 2xx',
+    'answered 2xx, or a write by a 302 / 303 that is no sign-in',
   unsent_mutating_ops:
     'discovered state-changing operations no request has reached; ' +
     'sibling_2xx: the path answered some persona 2xx',

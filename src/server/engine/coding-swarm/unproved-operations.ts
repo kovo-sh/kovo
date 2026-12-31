@@ -19,6 +19,7 @@ import {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isAuthRedirectTarget } from '../../core/http/next-flight.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
@@ -117,6 +118,8 @@ export interface OpenOperationRow {
    * persona's that tells nothing (`isTellingRedirect`). Left out: any other row.
    */
   readonly noWriteCarriedOut?: true
+  /** A write some `302` / `303` shows carried out, off a `Location` the host read (`isAttestedPrgWrite`). Left out: any other row. */
+  readonly attestedPrgWrite?: true
   /** The distinct routes its redirects pointed at, whoever drew them (`[]`: none, or no `Location`). */
   readonly redirectLocations: readonly string[]
   /** Settled prove rounds of this run on it, whatever each verdict. */
@@ -318,13 +321,14 @@ function settledCoverageOf(
   const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(
     p => !judged.has(canonicalPersonaId(p)),
   )
-  // A write answered by Post/Redirect/Get reached its persona too, so it owes the same verdict as one answered `2xx`.
+  // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
+  // owes the same verdict as an answer of `2xx`.
   const isAccessOwed =
     unjudgedPersonas.length > 0 ||
     o.answers.some(
       a =>
         operation !== null &&
-        isAttestedPrgWrite(a, operation) &&
+        (isAttestedPrgWrite(a, operation) || isIssuingRedirect(a, operation.template)) &&
         !judged.has(canonicalPersonaId(a.persona)),
     )
   const outstanding = OPEN_ON_EVERY_OPERATION.filter(
@@ -357,9 +361,9 @@ const idCountOf = (template: string): number =>
 
 /**
  * Whether a redirect says more than "sign in first" about the operation at `template`. A signed-in persona's always does.
- * A signed-out one does when it leaves the origin or hands over a value (a query or fragment, or an id or token segment
- * the request did not have), unless it points back at the same path or the host read its full target as a sign-in
- * (`RedirectTargetFact.bounce`). A value handed to another origin always tells, an identity provider's included.
+ * A signed-out one does when it leaves the origin, hands over a value (a query or fragment, or an id or token segment the
+ * request did not have) or stored a cookie, unless it points back at the same path or at a sign-in: many apps store a
+ * visitor cookie on that bounce too. A value handed to another origin always tells, an identity provider's included.
  */
 function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   if (!isRedirect(a.status)) return false
@@ -369,9 +373,23 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   const carriesValue = a.locationCarriesValue === true
   const target = a.redirectTarget
   if (target?.relation === 'cross_origin' && carriesValue) return true
-  if (target?.bounce === 'sign_in') return false
-  return to.includes('://') || carriesValue || idCountOf(to) > idCountOf(template)
+  const handsOver = to.includes('://') || carriesValue || idCountOf(to) > idCountOf(template)
+  switch (target?.effect) {
+    case 'sign_in_bounce':
+      return false
+    case 'session_cookie_issued':
+      return handsOver || !isAuthRedirectTarget(to)
+    case 'none':
+    case undefined:
+      return handsOver
+    default:
+      return assertNever(target?.effect, 'RedirectEffect')
+  }
 }
+
+/** A telling redirect whose answer stored a cookie: a sign-in callback that issued its session. */
+const isIssuingRedirect = (a: SurfaceAnswer, template: string): boolean =>
+  a.redirectTarget?.effect === 'session_cookie_issued' && isTellingRedirect(a, template)
 
 /** Whether a `302` / `303` is Post/Redirect/Get: the answer of a write the app carried out, never a bounce to a sign-in. */
 const isCarriedOutWrite = (
@@ -380,14 +398,14 @@ const isCarriedOutWrite = (
 ): boolean =>
   isStateChangingMethod(method) &&
   isSeeOther(a.status) &&
-  a.redirectTarget?.bounce !== 'sign_in' &&
+  a.redirectTarget?.effect !== 'sign_in_bounce' &&
   isTellingRedirect(a, template)
 
 /** A carried-out Post/Redirect/Get write whose redirect the host read as no sign-in (an older row holds no reading). */
 export const isAttestedPrgWrite = (
   a: SurfaceAnswer,
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
-): boolean => a.redirectTarget?.bounce === 'none' && isCarriedOutWrite(a, operation)
+): boolean => a.redirectTarget !== undefined && isCarriedOutWrite(a, operation)
 
 /** The redirects that answer a write (a `307` / `308` only moves the request on). */
 const isSeeOther = (status: number): boolean => status === 302 || status === 303
@@ -449,6 +467,9 @@ function openRowOf(
     personaCoverage: personaCoverageOf(answers, template),
     ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
     ...(isBouncedWrite ? { noWriteCarriedOut: true as const } : {}),
+    ...(answers.some(a => isAttestedPrgWrite(a, { method, template }))
+      ? { attestedPrgWrite: true as const }
+      : {}),
     redirectLocations: locationsOf(answers),
     proveAttempts: proofs.reduce((sum, p) => sum + p.attempts, 0),
     proberOwnerPairs: proberOwnerPairsOf([...proofs, ...answers]),

@@ -116,7 +116,7 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
-    a.redirectTarget?.bounce ?? null,
+    a.redirectTarget?.effect ?? null,
     a.graphqlErrors?.kind ?? null,
     a.graphqlErrors?.erroredFields.toSorted() ?? null,
     a.wireObservedServedIdParams,

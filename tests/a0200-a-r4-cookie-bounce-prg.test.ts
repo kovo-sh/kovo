@@ -31,23 +31,23 @@ const APP = 'http://app-a.test'
 const COOKIE = 'sid=issued-1; Path=/; HttpOnly'
 
 describe('a 3xx that sets a cookie', () => {
-  const bounceOf = (location: string, headers: Record<string, string>, status = 302) => {
+  const effectOf = (location: string, headers: Record<string, string>, status = 302) => {
     const to = redirectTargetOf(
       { status, headers: { location, ...headers }, requestUrl: `${APP}/auth/callback` },
       part => part,
     )
     assert.ok(to?.kind === 'route')
-    return to.bounce
+    return to.effect
   }
 
   test('is no bounce to a sign-in, whatever page it leads to', () => {
-    assert.equal(bounceOf('/login', { 'Set-Cookie': COOKIE }), 'none')
-    assert.equal(bounceOf('/app', { 'set-cookie': COOKIE }), 'none')
+    assert.equal(effectOf('/login', { 'Set-Cookie': COOKIE }), 'session_cookie_issued')
+    assert.equal(effectOf('/app', { 'set-cookie': COOKIE }), 'session_cookie_issued')
   })
 
   test('clean twin: without a cookie, a redirect to the sign-in page stays a bounce', () => {
-    for (const status of [302, 303, 307]) assert.equal(bounceOf('/login', {}, status), 'sign_in')
-    assert.equal(bounceOf('/app', {}), 'none')
+    for (const status of [302, 303, 307]) assert.equal(effectOf('/login', {}, status), 'sign_in_bounce')
+    assert.equal(effectOf('/app', {}), 'none')
   })
 })
 
@@ -215,6 +215,6 @@ await kovo.user('bob').fetch('/private')`
   })
   const ledgerRow = (path: string) =>
     seen.split('\n').find(l => l.startsWith('{"workerId"') && l.includes(`"${path}"`)) ?? ''
-  assert.match(ledgerRow('/auth/callback'), /"bounce":"none"/)
-  assert.match(ledgerRow('/private'), /"bounce":"sign_in"/)
+  assert.match(ledgerRow('/auth/callback'), /"effect":"session_cookie_issued"/)
+  assert.match(ledgerRow('/private'), /"effect":"sign_in_bounce"/)
 })

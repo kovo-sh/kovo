@@ -53,13 +53,13 @@ describe('F5: redirects stay visible', () => {
       ...{ kind: 'route', status: 302, relation: 'same_origin', origin: TARGET },
       ...{ pathTemplate: '/index.php', dispatch: '?action=view' },
       queryKeys: ['action', 'filter[owner_id]', 'id', 'state'],
-      ...{ carriesValue: true, bounce: 'none' },
+      ...{ carriesValue: true, effect: 'none' },
     })
     assert.equal(at('?action=edit', 'POST').dispatch, '?action=edit')
     assert.equal(at('/index.php?action=slug-9f').dispatch, '')
     assert.deepEqual(at('/x?slug-9f=1').queryKeys, [':id'])
     const login = at('/login?next=/secret')
-    assert.deepEqual([login.dispatch, login.queryKeys, login.bounce], ['', ['next'], 'sign_in'])
+    assert.deepEqual([login.dispatch, login.queryKeys, login.effect], ['', ['next'], 'sign_in_bounce'])
     const away = at('https://other.test/index.php?action=view')
     assert.deepEqual([away.relation, away.dispatch], ['cross_origin', ''])
     assert.equal(locationTemplateOf(away), 'https://other.test/index.php')
@@ -141,7 +141,7 @@ await kovo.user('bob').fetch('/index.php?action=save', { method: 'POST' })`
     assert.match(seen, /"redirectLocationTemplate":"\/login"/)
     assert.match(seen, /action=save -> 302 \(0 B\) Location: \/index\.php\?action=view$/m)
     assert.match(seen, /"redirectTarget":\{"kind":"route",[^}]*"dispatch":"\?action=view"/)
-    assert.match(seen, /"pathTemplate":"\/login",[^}]*"bounce":"sign_in"/)
+    assert.match(seen, /"pathTemplate":"\/login",[^}]*"effect":"sign_in_bounce"/)
     assert.match(
       seen,
       /"op": "POST \/notes\/:id\/title",[^{]*"authEvidence": \[[^\]]*"locationTemplate": "\/login"/,

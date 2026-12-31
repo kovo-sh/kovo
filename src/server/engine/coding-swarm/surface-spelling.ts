@@ -74,7 +74,7 @@ function redirectFactsOf(
   return {
     ...(to.carriesValue ? { locationCarriesValue: true } : {}),
     ...(to.kind === 'route'
-      ? { redirectTarget: { relation: to.relation, bounce: to.bounce } }
+      ? { redirectTarget: { relation: to.relation, effect: to.effect } }
       : {}),
   }
 }

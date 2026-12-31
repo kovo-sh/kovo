@@ -7,12 +7,50 @@
 import { schemaParamNameOf } from '../../protocol/param-name.ts'
 import { normalizePathTemplate } from '../url/path-shape.ts'
 import { type HeaderBag, headerCI } from './header-read.ts'
+import {
+  setCookieAttributes,
+  setCookieDomain,
+  setCookieExpiresAt,
+  setCookieLines,
+  setCookiePrefixAdmits,
+} from './html-wire-codec.ts'
 import { isAuthRedirectTarget } from './next-flight.ts'
-import type { RedirectTargetFact } from './redirect-target-types.ts'
+import type { RedirectEffect, RedirectTargetFact } from './redirect-target-types.ts'
 import { dispatchPairsOf } from './request-dispatch-identity.ts'
 
 /** A `Location` no URL parser reads: the redirect stays visible, its target is never guessed. */
 export const UNPARSABLE_LOCATION = '(unparsable)'
+
+/**
+ * Whether the answer leaves a cookie stored in a user agent (RFC 6265 §5.3). A deletion (empty value, `Max-Age<=0`, past
+ * `Expires`) stores none, nor does a line a user agent rejects; the last line of one name, domain and path wins.
+ */
+function storesCookie(headers: HeaderBag): boolean {
+  const answeredAt = Date.parse(headerCI(headers, 'date'))
+  const nowMs = Number.isFinite(answeredAt) ? answeredAt : Date.now()
+  const stored = new Map<string, boolean>()
+  for (const line of setCookieLines(headerCI(headers, 'set-cookie'))) {
+    const cookie = setCookieAttributes(line)
+    if (cookie === null) continue
+    const domain = setCookieDomain(cookie)
+    if (domain.kind === 'invalid' || !setCookiePrefixAdmits(cookie)) continue
+    const isEmpty = cookie.value === '' || cookie.value === '""'
+    const isExpired = (setCookieExpiresAt(cookie, nowMs) ?? Infinity) <= nowMs
+    const slot = JSON.stringify([cookie.name, domain, cookie.attributes.get('path') ?? null])
+    stored.set(slot, !isEmpty && !isExpired)
+  }
+  return [...stored.values()].includes(true)
+}
+
+/** An answer that stores a cookie did more than turn the client away (a sign-in callback issues its session this way). */
+function redirectEffectOf(
+  headers: HeaderBag,
+  location: string,
+  requestOrigin: string | null,
+): RedirectEffect {
+  if (storesCookie(headers)) return 'session_cookie_issued'
+  return isAuthRedirectTarget(location, requestOrigin) ? 'sign_in_bounce' : 'none'
+}
 
 /**
  * The target of one answer; `null` when it is no `3xx` or names no `Location`. `scrub` folds every host-owned value of one
@@ -46,11 +84,7 @@ export function redirectTargetOf(
     dispatch: pairs.length === 0 ? '' : `?${pairs.join('&')}`,
     queryKeys: [...new Set(queryKeys)].sort(),
     carriesValue,
-    // An answer that sets a cookie did more than turn the client away (a sign-in callback issues its session this way).
-    bounce:
-      headerCI(r.headers, 'set-cookie') === '' && isAuthRedirectTarget(location, requestOrigin)
-        ? 'sign_in'
-        : 'none',
+    effect: redirectEffectOf(r.headers, location, requestOrigin),
   }
 }
 
