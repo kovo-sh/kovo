@@ -133,7 +133,8 @@ class PartClock {
         return
       case 'scope.approved':
         // A change of the scope during the main part goes on with it, and a paused run stays paused.
-        if (at === 'judging' || at === 'discovery' || this.took.main === undefined) this.beginMain(now)
+        if (at === 'judging' || at === 'discovery' || this.took.main === undefined)
+          this.beginMain(now)
         return
       case 'run.session.superseded':
         if (at !== undefined) this.beginMain(now)
@@ -272,7 +273,8 @@ export function readRunProgress(
     .orderBy(asc(events.id))
     .all()
   // The query asks for these kinds only.
-  for (const { kind, ...event } of recorded) clock.read({ ...event, kind: kind as ProgressEvent['kind'] })
+  for (const { kind, ...event } of recorded)
+    clock.read({ ...event, kind: kind as ProgressEvent['kind'] })
   const { at } = clock
   // The session's own worker is the first one of the main part; the others are written at its close.
   const opened = assignments.flatMap(({ phase, createdAt }) =>
