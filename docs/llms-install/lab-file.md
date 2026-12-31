@@ -70,11 +70,11 @@ services:
       CORS_ALLOWED_ORIGINS: ${KOVO_APP_URL},http://${KOVO_HOST_API}:4000
 ```
 
-| Variable              | What it is                                                                                                  |
-| --------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `KOVO_APP_URL`        | the address Kovo opens the app at, such as `http://shop-0123abcd-web:3000`, without a `/` at the end        |
+| Variable              | What it is                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `KOVO_APP_URL`        | the address Kovo opens the app at, such as `http://shop-0123abcd-web:3000`, without a `/` at the end             |
 | `KOVO_HOST_<SERVICE>` | the name of a service's container, in capitals with `_` for any other character: `KOVO_HOST_MY_API` for `my-api` |
-| `KOVO_SUPABASE_URL`   | the address of the lab's Supabase, when `.kovo/lab.json` turns it on                                        |
+| `KOVO_SUPABASE_URL`   | the address of the lab's Supabase, when `.kovo/lab.json` turns it on                                             |
 
 With them `.kovo/` fits every folder: a teammate's clone boots the same files and gets its own addresses. They work wherever the lab file
 or an env file takes a `${...}`, in `build.args` too. Do not set them yourself: Kovo uses its own value and says so.
