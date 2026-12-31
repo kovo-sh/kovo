@@ -1899,6 +1899,16 @@ test('a malformed signIn.auth0 is refused, naming the field', t => {
     refused(tenant({ clients: [{ ...clients[0], webOrigins }] }), /clients\[0\]\.webOrigins must/)
   for (const loginUri of ['', 'login', '//elsewhere.test', ['/login'], 'https://*.app-a.test/'])
     refused(tenant({ clients: [{ ...clients[0], loginUri }] }), /clients\[0\]\.loginUri must/)
+  const url = '${KOVO_APP_URL}/x'
+  for (const list of ['redirectUris', 'logoutUris', 'webOrigins'])
+    refused(
+      tenant({ clients: [{ ...clients[0], [list]: ['/', url] }] }),
+      new RegExp(`signIn\\.auth0\\.clients\\[0\\]\\.${list}\\[1\\] has \\$\\{KOVO_APP_URL\\}`),
+    )
+  refused(
+    tenant({ clients: [{ ...clients[0], loginUri: url }] }),
+    /clients\[0\]\.loginUri has \$\{KOVO_APP_URL\}, .*Only \$\{KOVO_HOST_<SERVICE>\} may/,
+  )
   refused(tenant({ clients: [{ name: 'web' }] }), /clients\[0\]\.redirectUris/)
   refused(tenant({ apis: [{ audience: MANAGEMENT }] }), /Management API are its `management`/)
   const [first] = clients

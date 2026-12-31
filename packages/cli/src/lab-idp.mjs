@@ -26,12 +26,14 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
 import {
-  AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0EnvNames, auth0ForeignSignOuts, auth0ManagementChecks, auth0Note, auth0Spec,
-  losesRoles, parseAuth0, parseAuth0Account, planAuth0,
+  AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0Addresses, auth0EnvNames, auth0ForeignSignOuts, auth0ManagementChecks, auth0Note,
+  auth0Spec, losesRoles, parseAuth0, parseAuth0Account, planAuth0,
 } from './lab-idp-auth0.mjs'
 import { lastLine } from './lab-network.mjs'
 import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
-import { atOrigins, readLabSecrets, readManifestObject, webOriginsAt } from './lab-repo-config.mjs'
+import {
+  anyHost, atOrigins, hostIn, readLabSecrets, readManifestObject, webOriginsAt, withHosts, wrongVariable,
+} from './lab-repo-config.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
 /**
@@ -145,9 +147,11 @@ const isTextList = v => Array.isArray(v) && v.every(isText)
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 /** One right of a `scope` value (RFC 6749 section 3.3): no space, quote or backslash. */
 const isScope = v => typeof v === 'string' && /^[\x21\x23-\x5B\x5D-\x7E]+$/.test(v)
-/** A path on the lab app, or an absolute http(s) URL. */
-const isRedirect = v =>
-  isText(v) && ((v.startsWith('/') && !v.startsWith('//')) || (URL.canParse(v) && /^https?:$/.test(new URL(v).protocol)))
+/** A path on the lab app, or an absolute http(s) URL, as the lab file has it. */
+const isRedirect = v => {
+  const uri = isText(v) ? withHosts(v, anyHost) : ''
+  return (uri.startsWith('/') && !uri.startsWith('//')) || (URL.canParse(uri) && /^https?:$/.test(new URL(uri).protocol))
+}
 
 /** The providers this fake serves to the lab's Supabase Auth, by Supabase's name for each (`supabase.auth.external`). */
 export const SUPABASE_PROVIDERS = Object.freeze(/** @type {const} */ ({ google: 'google', azure: 'microsoft' }))
@@ -232,6 +236,8 @@ export function readLabSignIn(repo) {
     // An app that signs in through the lab's Supabase has no callback of its own: boot adds the gateway's.
     const viaSupabase = signsInThrough(supabase, kind)
     const { redirectUris = viaSupabase ? [] : null } = signIn[kind] ?? {}
+    const variable = wrongVariable({ [`.${kind}.redirectUris`]: redirectUris }, null)
+    if (variable !== null) return invalid(variable)
     if (!Array.isArray(redirectUris) || (redirectUris.length === 0 && !viaSupabase) || !redirectUris.every(isRedirect))
       return invalid(`.${kind}.redirectUris must list the app's callback paths (such as /auth/${kind}/callback) or full URLs`)
     const api = parseApiAccess(kind, signIn[kind])
@@ -289,6 +295,18 @@ export function readLabSignIn(repo) {
   return { kind: 'on', providers, accounts, claimNames }
 }
 
+/**
+ * Why the lab cannot start with an address of `signIn` that names a service the lab file does not have; null: it can.
+ * @param {LabSignIn} signIn @param {any} model the lab file's normalized model
+ */
+export function signInAddressProblem(signIn, model) {
+  if (signIn.kind !== 'on') return null
+  const addresses = signIn.providers.map(provider =>
+    (provider.kind === 'auth0' ? auth0Addresses(provider) : { [`.${provider.kind}.redirectUris`]: provider.redirectUris }))
+  const variable = wrongVariable(Object.assign({}, ...addresses), Object.keys(model.services).sort())
+  return variable === null ? null : `.kovo/lab.json signIn${variable}. Fix it, then retry.`
+}
+
 /** @param {OneClientKind} kind */
 const envNames = kind => {
   const { env } = SIGN_IN_PROVIDERS[kind]
@@ -327,9 +345,11 @@ export function mintSignInClients(repo, signIn) {
 /**
  * The clients and accounts the lab's `kovo-ext` serves, each callback path resolved on the lab app's possible origins.
  * @param {string} repo @param {Extract<LabSignIn, { kind: 'on' }>} signIn @param {string[]} origins
+ * @param {Record<string, string>} [names] the variables Kovo gives the lab file; an address with one that is not there throws
  * @returns {LabIdpConfig}
  */
-export function planLabIdp(repo, signIn, origins) {
+export function planLabIdp(repo, signIn, origins, names = {}) {
+  const hostOf = hostIn(names)
   const env = new Map(readLabSecrets(repo).map(s => [s.name, s.value]))
   const read = name => {
     const value = env.get(name)
@@ -342,12 +362,12 @@ export function planLabIdp(repo, signIn, origins) {
       return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, management, ...at }) => ({
         clientId: clientId ?? read(auth0EnvNames(name).clientId),
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
-        redirectUris: atOrigins(at.redirectUris, origins),
-        ...(at.logoutUris.length > 0 && { logoutUris: atOrigins(at.logoutUris, origins) }),
+        redirectUris: atOrigins(at.redirectUris, origins, hostOf),
+        ...(at.logoutUris.length > 0 && { logoutUris: atOrigins(at.logoutUris, origins, hostOf) }),
         // A callback's address counts by itself (https://auth0.com/docs/get-started/applications/set-up-cors, read on 2026-12-31). One in
         // an app's own scheme (com.app-a://) has none: its origin is the text "null", which every sandboxed page sends.
-        webOrigins: webOriginsAt([...at.webOrigins, ...at.redirectUris.filter(isRedirect)], origins),
-        ...(at.loginUri !== null && { loginUri: atOrigins([at.loginUri], origins)[0] }),
+        webOrigins: webOriginsAt([...at.webOrigins, ...at.redirectUris.filter(isRedirect)], origins, hostOf),
+        ...(at.loginUri !== null && { loginUri: atOrigins([at.loginUri], origins, hostOf)[0] }),
         ...(management !== null && { management }),
       }))
     }
@@ -356,7 +376,7 @@ export function planLabIdp(repo, signIn, origins) {
     const client = {
       clientId: read(names.clientId),
       clientSecret: read(names.clientSecret),
-      redirectUris: atOrigins(redirectUris, origins),
+      redirectUris: atOrigins(redirectUris, origins, hostOf),
     }
     switch (kind) {
       case 'microsoft':

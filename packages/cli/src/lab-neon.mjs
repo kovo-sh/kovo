@@ -26,7 +26,7 @@ import {
 import { readOverride } from './lab-egress.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { accountsAsWritten, parsePersonaLabels } from './lab-persona-labels.mjs'
-import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import { anyHost, hostIn, readLabSecrets, readManifestObject, withHosts, wrongVariable } from './lab-repo-config.mjs'
 import { getSharedDownload, SHARED_FOLDER } from './lab-shared-downloads.mjs'
 import { ref } from './lab-supabase-names.mjs'
 import { saveLabSecret } from './lab-vendor-keys.mjs'
@@ -63,6 +63,8 @@ const AUTH_NOT_COVERED = Object.freeze([
 
 const KEYS = ['database', 'auth']
 const AUTH_KEYS = ['accounts', 'organizations', 'signUp', 'confirmAddress', 'trustedOrigins']
+/** Where the block has addresses. */
+const TRUSTED_AT = '.auth.trustedOrigins'
 const ACCOUNT_KEYS = ['email', 'password', 'id', 'name', 'role', 'emailVerified', 'persona']
 /** The addresses Better Auth takes (`z.email()` of its `zod`). */
 const EMAIL = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/
@@ -108,6 +110,9 @@ export function readLabNeon(repo) {
   if (signUp !== true)
     return invalid('.auth.signUp can only be true yet. Leave it out and tell the user that this is not as in production')
   if (!Array.isArray(listed)) return invalid('.auth.accounts must be a list of test accounts')
+  if (!Array.isArray(trustedOrigins) || !trustedOrigins.every(isText)) return invalid('.auth.trustedOrigins must be a list of addresses')
+  const variable = wrongVariable({ [TRUSTED_AT]: trustedOrigins }, null)
+  if (variable !== null) return invalid(variable)
 
   /** @type {NeonAccount[]} */
   const accounts = []
@@ -139,7 +144,7 @@ export function readLabNeon(repo) {
   const block = { database, accounts, organizations: [...organizations.values()], trustedOrigins, confirmAddress }
   try {
     // The service's own rules, so that it never stops at its start over the block.
-    parseSettings(written(block, { host: '0.0.0.0', port: 443, certFile: 'cert', keyFile: 'key' }, []))
+    parseSettings(written(block, { host: '0.0.0.0', port: 443, certFile: 'cert', keyFile: 'key' }, [], anyHost))
   } catch (error) {
     return invalid(`.auth is not valid: ${error?.message}. An \`id\` is a UUID in small letters, \`role\` is user or admin, and a ` +
       'trusted origin is an address without a path, such as https://app-a.test or https://*.app-a.test')
@@ -148,8 +153,11 @@ export function readLabNeon(repo) {
   return { kind: 'on', block, written: { ...neon, auth: asWritten } }
 }
 
-/** The settings file of the service. @param {NeonBlock} block @param {Settings['listen']} listen @param {string[]} appOrigins */
-const written = (block, listen, appOrigins) =>
+/**
+ * The settings file of the service. @param {NeonBlock} block @param {Settings['listen']} listen @param {string[]} appOrigins
+ * @param {(variable: string) => string} hostOf
+ */
+const written = (block, listen, appOrigins, hostOf) =>
   block.accounts === null ? { origin: null, listen, postgresPort: POSTGRES_PORT, database: block.database } : {
     origin: ORIGIN,
     listen,
@@ -157,6 +165,7 @@ const written = (block, listen, appOrigins) =>
     smtp: { host: LAB_EXT_SERVICE, port: LAB_EXT_PIPES.find(({ socket }) => socket === 'smtp.sock')?.port },
     appOrigins,
     ...block,
+    trustedOrigins: block.trustedOrigins.map(uri => withHosts(uri, hostOf)),
   }
 
 /**
@@ -190,10 +199,14 @@ const saysWhenReady = ({ healthcheck }) =>
   healthcheck != null && healthcheck.disable !== true && ![healthcheck.test].flat().includes('NONE')
 
 /** @param {NeonOn} neon @param {any} model the lab file's @returns {import('./lab-sign-in-services.mjs').LabFit} */
-function refuses({ block: { database: { host }, accounts } }, model) {
+function refuses({ block }, model) {
+  const { database: { host }, accounts } = block
   /** @param {string[]} names @param {string} hint */
   const refused = (names, hint) =>
     ({ kind: /** @type {const} */ ('refused'), services: names.map(name => ({ name, healthy: false, logTail: [] })), hint })
+  const variable = block.accounts === null ? null
+    : wrongVariable({ [TRUSTED_AT]: block.trustedOrigins }, Object.keys(model.services).sort())
+  if (variable !== null) return refused([], `.kovo/lab.json neon${variable}. Fix it, then retry.`)
   const elsewhere = accounts === null ? [] : Object.keys(model.services).filter(name => {
     const { environment, build } = model.services[name]
     return [environment, build?.args].some(given => given?.[URL_VARIABLE] != null && given[URL_VARIABLE] !== BASE_URL)
@@ -340,7 +353,7 @@ export const NEON = Object.freeze({
   container,
   mistake: databaseMistake,
   program: ['lab-neon', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],
-  settings: ({ block }, { appOrigins, listen }) => written(block, listen, appOrigins),
+  settings: ({ block }, { appOrigins, listen, names }) => written(block, listen, appOrigins, hostIn(names)),
   // The server tells a run about Neon Auth by the vendor `neon` (`src/server/boundary/custody/lab-vendor-routes.ts`).
   routes: ({ block }) => [
     ...(block.accounts === null ? [] : [{ vendor: 'neon', label: AUTH_LABEL, host: HOST, composeService: SERVICE }]),

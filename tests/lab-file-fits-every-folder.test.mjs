@@ -15,6 +15,7 @@ import yaml from 'js-yaml'
 import { parseDotenv } from '../packages/cli/src/dotenv-read.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { hostVariable, labAlias } from '../packages/cli/src/lab-engine.mjs'
+import { IDP_PROBE_SCRIPT } from '../packages/cli/src/lab-idp.mjs'
 import { foreignAddresses, isOtherLabs } from '../packages/cli/src/lab-own-names.mjs'
 import { planLab } from '../packages/cli/src/lab-plan.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
@@ -111,8 +112,14 @@ function computer(t, files) {
             : '',
         )
       },
-      docker: async args => {
+      docker: async (args, options) => {
         const cmd = args.join(' ')
+        // The check of the lab's sign-in provider, which `cli-lab-emulate-bogus-credential-probe.test.ts` has.
+        if (args.at(-1) === IDP_PROBE_SCRIPT) {
+          const { checks } = JSON.parse(options.input.toString('utf8'))
+          const to = { app_error: 'http://web:3000/?error=x', sign_in_page: '/kovo/sign-in' }
+          return ok(JSON.stringify(checks.map(c => c.expects ?? (c.leadsTo ? [302, to[c.leadsTo]] : 400))))
+        }
         // The check of Kovo's WorkOS service, which `lab-workos-check.test.mjs` has.
         if (cmd.startsWith('ps') && cmd.includes('service=kovo-workos')) return ok('workos\n')
         if (args[0] === 'exec' && args[2] === 'workos')
@@ -308,6 +315,46 @@ test('WorkOS leads back to the address the app is opened at, with `secureAddress
     )
     assert.deepEqual([redirectUris, signOutUris], [[`${app}/callback`], [`${app}/`, app]])
   }
+})
+
+test("a sign-in address with a service's variable has the name of each folder, and an unknown one starts nothing", async t => {
+  const pages = 'http://${KOVO_HOST_PAGES}:5173'
+  const accounts = [{ email: 'ada@app-a.test', password: 'lab-ada' }]
+  const client = {
+    ...{ name: 'web', redirectUris: ['/callback', `${pages}/callback`], webOrigins: [pages] },
+    ...{ logoutUris: [`${pages}/bye`], loginUri: `${pages}/login` },
+  }
+  const google = { redirectUris: [`${pages}/google`] }
+  const signIn = { google, auth0: { domain: 'app-a.eu.auth0.com', clients: [client] }, accounts }
+  const workos = { redirectUris: [`${pages}/workos`], accounts }
+  const { calls, mia, copyTo } = computer(t, {
+    [LAB_COMPOSE_FILE]: lab(['URL: x'], "  pages: { image: a, expose: ['5173'] }\n"),
+    '.kovo/lab.json': JSON.stringify({ signIn, workos }),
+  })
+  const web = { service: 'web', port: 3000 }
+  const apps = [mia, copyTo('tom/shop')]
+  assert.notEqual(apps[0].at('pages'), apps[1].at('pages'))
+  for (const app of apps) {
+    calls.length = 0
+    isReady(await app.boot(web))
+    const up = calls.find(({ args }) => args.includes('up') && args.includes('--wait'))
+    const text = up.input.toString('utf8')
+    const at = `http://${app.at('pages')}:5173`
+    for (const path of ['/callback', '/bye', '/login', '/google', '/workos'])
+      assert.ok(text.includes(`${at}${path}`), `${app.project} ${path}`)
+    assert.ok(!text.includes('KOVO_HOST_PAGES'))
+  }
+
+  mia.lab.up = null
+  const typo = { ...client, loginUri: 'http://${KOVO_HOST_PAGE}:5173/login' }
+  const wrong = { ...signIn, auth0: { ...signIn.auth0, clients: [typo] } }
+  mia.write('.kovo/lab.json', JSON.stringify({ signIn: wrong }))
+  const refused = await mia.boot(web)
+  assert.deepEqual([refused.kind, refused.stage, mia.lab.up], ['failed', 'validate', null])
+  assert.match(
+    refused.hint,
+    /signIn\.auth0\.clients\[0\]\.loginUri has \$\{KOVO_HOST_PAGE\}, .*It has \$\{KOVO_HOST_PAGES\}, \$\{KOVO_HOST_WEB\}/,
+  )
 })
 
 test('an address from while `secureAddress` was on starts nothing, and neither does a setting that is no yes or no', async t => {

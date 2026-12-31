@@ -32,6 +32,7 @@ import { lostMount, refusedContainer, refusedPort } from './lab-boot-diagnostics
 import { valueMask } from './lab-build-progress.mjs'
 import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { generatedEmulateFiles } from './lab-emulate-layer.mjs'
+import { hostVariable } from './lab-engine.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { LAB_ENV_FILE, listCommittable, listIgnored, unlessGone } from './lab-repo-copy.mjs'
 import { labSecretScrub, secretLines } from './lab-secret-scrub.mjs'
@@ -346,31 +347,76 @@ export function readAddressForm(repo) {
   return read.kind === 'invalid' ? read : addressFormIn(read.value)
 }
 
+/** The name of a service's container in an address of `.kovo/lab.json`, as the lab file has it (`lab-own-names.mjs`). */
+const HOST_VARIABLE = /\$\{(KOVO_HOST_[A-Z0-9_]+)\}/g
+/**
+ * An address of `.kovo/lab.json` with the names of the lab's services filled in.
+ * @param {string} uri @param {(variable: string) => string} hostOf {@link hostIn}, or {@link anyHost}
+ */
+export const withHosts = (uri, hostOf) => uri.replace(HOST_VARIABLE, (_, variable) => hostOf(variable))
+/** Stands in for every such name while only the form of an address is checked. */
+export const anyHost = () => 'app-a'
+/** The names of this lab. @param {Record<string, string>} names the variables Kovo gives the lab file */
+export const hostIn = names => (/** @type {string} */ variable) => {
+  if (names[variable] === undefined) throw new Error(`the lab has no ${variable}`)
+  return names[variable]
+}
+
+/**
+ * The first variable in these addresses that {@link withHosts} does not fill in, as the end of a sentence that begins with the block's
+ * name; null: none. An address with one could never be met, so no lab starts with it.
+ * @param {Record<string, unknown>} addresses by their place in the block: a list or one address, not checked yet
+ * @param {string[] | null} services those of the lab file; null while nobody has read it, so that every name of the right form is fine
+ */
+export function wrongVariable(addresses, services) {
+  const own = services?.map(hostVariable)
+  // A name that two services would have is none.
+  const known = own?.filter(name => own.indexOf(name) === own.lastIndexOf(name)).map(name => `\${${name}}`)
+  for (const [place, given] of Object.entries(addresses)) {
+    for (const [i, uri] of [given].flat().entries()) {
+      if (typeof uri !== 'string') continue
+      const wrong = (known === undefined ? withHosts(uri, anyHost) : uri).match(/\$\{[^}]*\}?/g)?.find(name => !known?.includes(name))
+      if (wrong === undefined) continue
+      const has = `${place}${Array.isArray(given) ? `[${i}]` : ''} has ${wrong}, which`
+      return known === undefined
+        ? `${has} Kovo does not fill in there. Only \${KOVO_HOST_<SERVICE>} may stand there, the name of a service of the lab file, as in ` +
+            'http://${KOVO_HOST_WEB}:3000'
+        : `${has} names no one service of the lab file. It has ${known.join(', ')}`
+    }
+  }
+  return null
+}
+
 /**
  * The addresses that a sign-in service of the lab takes, from a list of `.kovo/lab.json`: a path is one on each address of the app, any
- * other text stays as it is. The front page has two texts, with its last slash and without: apps send both, and a provider compares them
+ * other text stays as it is, but for the names of services ({@link withHosts}). The front page has two texts, with its last slash and without: apps send both, and a provider compares them
  * to the letter.
- * @param {string[]} uris @param {string[]} origins the app's own @returns {string[]}
+ * @param {string[]} uris @param {string[]} origins the app's own @param {(variable: string) => string} hostOf @returns {string[]}
  */
-export const atOrigins = (uris, origins) => [
-  ...new Set(uris.flatMap(uri => (uri.startsWith('/') ? origins.flatMap(at => (uri === '/' ? [`${at}/`, at] : [`${at}${uri}`])) : [uri]))),
+export const atOrigins = (uris, origins, hostOf) => [
+  ...new Set(uris.map(uri => withHosts(uri, hostOf)).flatMap(uri =>
+    (uri.startsWith('/') ? origins.flatMap(at => (uri === '/' ? [`${at}/`, at] : [`${at}${uri}`])) : [uri]))),
 ]
 
 /**
  * Whether `v` stands for an address whose pages may read a sign-in service's answers: `/` for the app's own, or scheme, host and port. A
- * browser names a page so, never with a path. @param {unknown} v
+ * browser names a page so, never with a path. @param {unknown} v as the file has it
  */
 export function isWebOrigin(v) {
   if (v === '/') return true
-  if (typeof v !== 'string' || !/^https?:\/\/[^*${}]+$/i.test(v) || !URL.canParse(v)) return false
-  const { href, origin } = new URL(v)
+  const uri = typeof v === 'string' ? withHosts(v, anyHost) : ''
+  if (!/^https?:\/\/[^*${}]+$/i.test(uri) || !URL.canParse(uri)) return false
+  const { href, origin } = new URL(uri)
   return href === `${origin}/`
 }
 export const WEB_ORIGINS_RULE = 'must list whose pages may read the answers: "/" for the app\'s own address, or scheme, host and port ' +
   'such as http://localhost:5173, without a path or *'
 
-/** Such a list as a browser writes them. @param {string[]} listed @param {string[]} origins the app's own @returns {string[]} */
-export const webOriginsAt = (listed, origins) => [...new Set(atOrigins(listed, origins).map(uri => new URL(uri).origin))]
+/**
+ * Such a list as a browser writes them. @param {string[]} listed @param {string[]} origins the app's own
+ * @param {(variable: string) => string} hostOf @returns {string[]}
+ */
+export const webOriginsAt = (listed, origins, hostOf) => [...new Set(atOrigins(listed, origins, hostOf).map(uri => new URL(uri).origin))]
 
 /**
  * The services the lab leaves out, as the ready message lists them beside the lab's fakes.

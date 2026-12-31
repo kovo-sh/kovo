@@ -172,7 +172,7 @@ test('a wrong block is refused with words that say what is possible, and without
       /setting redirectUris\[0\] must be a full address/,
     ],
     [{ signOutUris: ['bye'] }, /signOutUris\[0\] must have a path/],
-    ...[['/callback'], ['*'], ['https://*.app-a.test'], ['http://${KOVO_APP_URL}'], '/'].map(
+    ...[['/callback'], ['*'], ['https://*.app-a.test'], '/'].map(
       webOrigins => [{ webOrigins }, /workos\.webOrigins must (be a )?list/],
     ),
     [
@@ -215,9 +215,15 @@ test('a wrong block is refused with words that say what is possible, and without
       account({ role: 'admin', persona: undefined }),
       /accounts\[0\]\.role is a role in an organization/,
     ],
+    ...['redirectUris', 'signOutUris', 'webOrigins'].map(list => [
+      { [list]: ['/', '${KOVO_APP_URL}'] },
+      new RegExp(
+        `workos\\.${list}\\[1\\] has \\$\\{KOVO_APP_URL\\}, .*Only \\$\\{KOVO_HOST_<SERVICE>\\} may`,
+      ),
+    ]),
     [
-      { redirectUris: ['http://${KOVO_APP_URL}/callback'] },
-      /redirectUris\[0\] must have a path of the app/,
+      { passwordResetUrl: 'http://${KOVO_HOST_web}/reset' },
+      /workos\.passwordResetUrl has \$\{KOVO_HOST_web\}, which Kovo does not fill in/,
     ],
     [{ events: {} }, /events\.url must be the address of the app's webhook handler/],
     [{ events: { ...EVENTS, secret: 'x' } }, /events has "secret"; it takes url, types, secretEnv/],
