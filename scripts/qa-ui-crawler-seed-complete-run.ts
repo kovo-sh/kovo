@@ -77,6 +77,7 @@ export function seedCompleteRun(
     reqHeaders: { accept: 'application/json' },
     respHeaders: { 'content-type': 'application/json' },
     body: JSON.stringify({ invoiceId: 'inv-9001', orgId: 'org-beta', totalUsd: 1420 }),
+    extent: 'whole',
     durationMs: 38,
   })
 

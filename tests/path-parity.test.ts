@@ -1678,7 +1678,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
         origin: res.origin, finalOrigin: res.finalOrigin, redirectOrigins: res.redirectOrigins,
         method: res.method, pathAndQuery: res.pathAndQuery, personaHandle: res.personaHandle ?? ex.persona ?? null,
         status: res.status, mediaType: res.mediaType, reqHeaders: res.reqHeaders, respHeaders: res.respHeaders,
-        body: res.body, durationMs: res.durationMs, secrets: [],
+        body: res.body, extent: res.bodyTruncated ? 'cut' : 'whole', durationMs: res.durationMs, secrets: [],
       })
       let respJson: unknown
       if (rawBody.trim().startsWith('{')) { try { respJson = JSON.parse(rawBody) } catch { /* ignore */ } }

@@ -169,7 +169,7 @@ describe('C7-B PersonaAuthManager refresh on "/" with multi-origin run writes', 
         id: randomUUID(), runId: run.id, assignmentId, scopeRevision: run.scopeRevision,
         origin, finalOrigin, redirectOrigins: finalOrigin === origin ? [] : [finalOrigin],
         method, pathAndQuery, personaHandle: 'user-a', status, mediaType: 'application/json',
-        reqHeaders: {}, respHeaders: {}, bodyPreview: '{}', bodySha256: '0'.repeat(64),
+        reqHeaders: {}, respHeaders: {}, bodyPreview: '{}', bodySha256: '0'.repeat(64), extent: 'whole',
         secretMatches: [], durationMs: 5, createdAt: Date.now(),
       }).run()
     }

@@ -110,7 +110,7 @@ async function judge(
       run,
       assignmentId,
       secrets: [],
-      exchange: { ...r, body: '' },
+      exchange: { ...r, body: '', bodyTruncated: false },
     })
   for (const r of persisted)
     store.upsertEndpoint({ runId, scopeRevision: 0, origin: ORIGIN, source: 'surface_probe', ...r })

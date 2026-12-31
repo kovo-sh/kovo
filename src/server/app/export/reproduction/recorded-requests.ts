@@ -1,5 +1,6 @@
 /** The recorded requests a finding cites, in the order they were sent, reduced to one round of its proof. */
 import { hasMediaType } from '../../../core/http/header-read.ts'
+import type { SealedStoredBody } from '../../../core/http/sealed-stored-body.ts'
 import { CANONICAL_UNIVERSE } from '../../../core/ids/exchange-universe.ts'
 import { type JsonPlace, placeNumbers } from '../../../core/json/json-walk.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
@@ -96,6 +97,12 @@ function bodyValuesOf(headers: Readonly<Record<string, string>>, text: string): 
   }
 }
 
+/** The answer as a reader can look it up. A row from before v17 may be cut, but what it holds the app did send. */
+function answerOf(body: SealedStoredBody): string | null {
+  if (body.kind === 'complete') return body.text
+  return body.reason === 'wire_unrecorded' ? body.preview.clippedText : null
+}
+
 /** Loads the cited exchanges; `unreadable` when one of them, or the body it sent, is no longer on record. */
 export function loadRequests(
   store: Store,
@@ -126,7 +133,7 @@ export function loadRequests(
         status: x.status,
         location: headerOf(x.respHeaders, 'location'),
         mediaType: x.mediaType,
-        answer: x.sealedBody.kind === 'complete' ? x.sealedBody.text : null,
+        answer: answerOf(x.sealedBody),
         answerSha: x.bodySha256,
         startedAt: x.createdAt - x.durationMs,
         endedAt: x.createdAt,

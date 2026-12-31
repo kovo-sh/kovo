@@ -1091,8 +1091,8 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
         INSERT INTO broker_exchanges (
           id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins,
           method, path_and_query, persona_handle, status, media_type, req_headers, resp_headers,
-          body_preview, body_sha256, secret_matches, duration_ms, created_at
-        ) VALUES (?, ?, ?, 0, ?, ?, '[]', 'GET', '/api/me', 'user-a', 200, 'application/json', '{}', '{}', ?, ?, '[]', 14, ?)
+          body_preview, body_sha256, secret_matches, duration_ms, created_at, extent
+        ) VALUES (?, ?, ?, 0, ?, ?, '[]', 'GET', '/api/me', 'user-a', 200, 'application/json', '{}', '{}', ?, ?, '[]', 14, ?, 'whole')
       `).run(
         exchangeId,
         runId,

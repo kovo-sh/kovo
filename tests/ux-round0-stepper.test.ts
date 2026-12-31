@@ -553,8 +553,8 @@ describe('Round-0 stage stepper, live telemetry, and collapsed traffic drawer', 
           `INSERT INTO broker_exchanges (
              id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins,
              method, path_and_query, persona_handle, status, media_type, req_headers, resp_headers,
-             body_preview, body_sha256, secret_matches, duration_ms, created_at
-           ) VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, NULL, ?, 'application/json', '{}', '{}', '{}', ?, '[]', 42, ?)`,
+             body_preview, body_sha256, secret_matches, duration_ms, created_at, extent
+           ) VALUES (?, ?, ?, 1, ?, ?, '[]', ?, ?, NULL, ?, 'application/json', '{}', '{}', '{}', ?, '[]', 42, ?, 'whole')`,
         )
         for (let i = 0; i < 28; i += 1) {
           const origin = SAMPLE_27_ORIGINS[i % 10]!

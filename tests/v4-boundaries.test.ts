@@ -504,6 +504,7 @@ test('V4-B1 session-jar isolation: regex BVA, origin/jar cookie scoping, control
         reqHeaders: ex.reqHeaders,
         respHeaders: ex.respHeaders,
         body: ex.body,
+        extent: 'whole',
         durationMs: ex.durationMs,
       })
       assert.ok(!JSON.stringify(ex).includes(secretCookie), 'BrokerExchangeResult must never expose raw jar cookie')
@@ -750,6 +751,7 @@ test('V4-B2 authMutation redaction: all 7 kinds mutate on the wire, reject missi
         reqHeaders: ex.reqHeaders,
         respHeaders: ex.respHeaders,
         body: ex.body,
+        extent: 'whole',
         durationMs: ex.durationMs,
       })
       const serializedEx = JSON.stringify(ex)

@@ -104,6 +104,7 @@ function exchange(
     reqHeaders: { 'content-type': 'application/json' },
     respHeaders: { 'content-type': 'application/json' },
     body,
+    extent: 'whole',
     durationMs: 3,
   })
   const req = reqBody ? store.recordExchangeRequestBody(ctx.run.id, ex.id, reqBody) : null
@@ -284,6 +285,7 @@ test('broker write exchanges persist a redacted request-body blob at insert; bod
     pathAndQuery: '/x',
     status: 200,
     body: '{}',
+    bodyTruncated: false,
   })
   assert.equal(synthesized.reqBodyArtifactId, null)
 })

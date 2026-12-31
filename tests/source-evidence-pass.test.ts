@@ -703,6 +703,7 @@ describe('Wave-0 falsification cases through the production close', () => {
             reqHeaders: {},
             respHeaders: {},
             body: '{"id":7}',
+            extent: 'whole',
             durationMs: 1,
           })
         get('/api/invoices/7', 'member_a', 200)

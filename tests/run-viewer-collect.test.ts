@@ -744,8 +744,8 @@ test('known credential shapes are cleaned from chat, tool output, exchanges and 
   db.prepare(
     `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin,
        redirect_origins, method, path_and_query, status, media_type, req_headers, resp_headers,
-       body_preview, body_sha256, duration_ms, created_at)
-     VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', '/', 200, 'text/plain', ?, ?, ?, '', 1, 0)`,
+       body_preview, body_sha256, duration_ms, created_at, extent)
+     VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', '/', 200, 'text/plain', ?, ?, ?, '', 1, 0, 'whole')`,
   ).run(
     ...[randomUUID(), f.runId, assignment, ORIGIN, ORIGIN],
     ...[JSON.stringify(HEADER_PAIRS), JSON.stringify({ location: text }), text],
@@ -864,8 +864,8 @@ test('cookie lists, cut JSON and percent-encoded queries are cleaned on every su
   const exchange = db.prepare(
     `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin,
        redirect_origins, method, path_and_query, status, media_type, req_headers, resp_headers,
-       body_preview, body_sha256, duration_ms, created_at)
-     VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', ?, 200, 'text/plain', ?, ?, ?, '', 1, 0)`,
+       body_preview, body_sha256, duration_ms, created_at, extent)
+     VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', ?, 200, 'text/plain', ?, ?, ?, '', 1, 0, 'whole')`,
   )
   for (const text of texts)
     exchange.run(

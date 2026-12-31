@@ -17,6 +17,7 @@ import {
   VERIFICATION_LEADS_DDL,
 } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
+import { EXCHANGE_RESPONSE_EXTENT_MIGRATION } from './store-facade-migrations-exchange-extent.ts'
 import { FINDING_FINGERPRINT_WORDS_MIGRATION } from './store-facade-migrations-fingerprints.ts'
 import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
 import { installTeamAuthTables } from './store-facade-migrations-team.ts'
@@ -396,5 +397,6 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     DROP_DEAD_ARTIFACT_TABLES_MIGRATION,
     MODEL_PROVIDERS_MIGRATION,
     FINDING_FINGERPRINT_WORDS_MIGRATION,
+    EXCHANGE_RESPONSE_EXTENT_MIGRATION,
   ]
 }

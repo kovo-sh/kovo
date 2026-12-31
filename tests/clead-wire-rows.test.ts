@@ -126,6 +126,7 @@ async function recordedRun(t: TestContext, hits: readonly Hit[]) {
         respHeaders: brokerHeaderFields(JSON_TYPE),
         mediaType: 'application/json',
         body: h.response,
+        bodyTruncated: false,
         reqBody:
           h.request === undefined
             ? null

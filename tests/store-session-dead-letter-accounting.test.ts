@@ -86,6 +86,7 @@ test('repeated poison exchange is dead-lettered with a budget charge and a run e
       reqHeaders: {},
       respHeaders: {},
       body: 'ok',
+      extent: 'whole',
       durationMs: 1,
     })
   const spentBefore = store.run(runId).spentRequests

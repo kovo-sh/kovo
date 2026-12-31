@@ -395,6 +395,7 @@ test('the page of a call that sent requests opens, with how long each took', asy
       id: exchangeId,
       run_id: runId,
       duration_ms: 42,
+      extent: 'whole',
     }
     const needed = columns.filter(
       c => String(c.name) in known || (c.notnull && c.dflt_value === null),

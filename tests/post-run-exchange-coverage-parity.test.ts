@@ -44,6 +44,7 @@ async function openRun(t: TestContext) {
       reqHeaders: {},
       respHeaders: {},
       body: '{}',
+      extent: 'whole',
       durationMs: 1,
     }).id
   const read = () => ({
