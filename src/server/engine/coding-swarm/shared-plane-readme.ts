@@ -96,7 +96,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'valid rows are registered and each refused one is named with its reason (resend only those); exit 2 means no row ' +
       'was valid. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`; " +
-      '`kovo-board claim --next-lead` takes the oldest lead nobody holds, in one step',
+      'repeat --at and --route when it spans several places; `kovo-board leads --open` lists the leads nobody holds and ' +
+      '`kovo-board claim <lead#>` takes one',
     schema: '{workerId, method, pathTemplate, at, note}',
     oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
   },

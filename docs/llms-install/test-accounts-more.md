@@ -60,6 +60,10 @@ A tenant or role comes from the app's own data: its seed (give the account a fix
 `appMetadata`. An app that offers only an emailed link or code has no password to add: see "Accounts that sign in by mailed
 link or code" below.
 
+An app that signs in with WorkOS gets its accounts from `workos.accounts` in `.kovo/lab.json` (see `kovo guide workos`). Add them all at
+once with `--all-lab-accounts`, or one by one with no other flag than their email and password: they sign in on the lab's own sign-in
+page. Here `persona.tenant` and `persona.privilege` also decide the account's organization and role in the lab.
+
 An app that runs Better Auth itself keeps its accounts in its own database: create them in the seed. In production it takes three
 sign-ins or sign-ups in 10 seconds, so a seed that signs people up through the app has to wait (`kovo guide better-auth`).
 

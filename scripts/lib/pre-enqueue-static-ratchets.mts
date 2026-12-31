@@ -103,7 +103,7 @@ const preEnqueueStaticRatchetsEnabled = (env: Env): boolean => env[OPT_OUT_ENV] 
 const LOCAL_HEAVY_TAG = 'LOCAL_DISABLED_FORBID_HEAVY'
 
 /**
- * Why `what` (a static-ratchet / fast-guard / pre-R3-05 run) must not start on this host, or null when it may: the
+ * Why `what` (a static-ratchet / fast-guard run) must not start on this host, or null when it may: the
  * compute-pool registry parks `local` and this process is no placed pool node (kovo-paths `remotePrelude` exports
  * `KOVO_POOL_REMOTE=1`). The registry is read with the pool-off override stripped (as dispatch-local-lock.mts):
  * `KOVO_POOL_OFF=1` never re-opens a parked `local` for heavy checks. `KOVO_ALLOW_LOCAL_HEAVY=1` is the
@@ -468,7 +468,21 @@ type SpawnText = (
   args: string[],
   opts: SpawnSyncOptionsWithStringEncoding,
 ) => SpawnSyncReturns<string>
-type KernelGuardReason = 'static' | 'provider-secret' | 'fast-test'
+/** The reasons of a red guard, the one that names the failure first. */
+export const KERNEL_GUARD_REASONS = [
+  'provider-secret',
+  'contract-change',
+  'verdict-flip',
+  'static',
+  'fast-test',
+] as const
+type KernelGuardReason = (typeof KERNEL_GUARD_REASONS)[number]
+/** The checks whose failure has a reason of its own; every other one is `static`. */
+const GUARD_CHECK_REASONS: ReadonlyMap<string, KernelGuardReason> = new Map([
+  ['check-provider-secrets', 'provider-secret'],
+  ['check-contract-change', 'contract-change'],
+  ['check-verdict-flip', 'verdict-flip'],
+])
 export type KernelFastGuardVerdict =
   /** No gate registry, or neither a guard check nor a guard suite in the tree (fixture repos): nothing to run. */
   | { readonly kind: 'not-applicable' }
@@ -515,7 +529,8 @@ function runTogether(
 /**
  * The kernel fast guard on the checkout `wt`: the KERNEL_GUARD_CHECK_IDS of the gate registry (args exactly as
  * the gate runs them, `base` = its `KOVO_GATE_BASE_REF`) + one `node --test` process per KERNEL_GUARD_SUITES file, all
- * side by side: it takes as long as its longest one (`kernel-parity-pin`, which grows with the corpus).
+ * side by side: it takes as long as its longest one (`kernel-parity-pin`, which grows with the corpus). A step without a
+ * verdict makes the run a `fault`, unless another step failed: that failure is a verdict of its own.
  * Shared by the R3-05 pre-review guard (kovo-dispatch-kernel-overlap) and the post-review reviewer check.
  */
 export function runKernelFastGuard(
@@ -545,10 +560,17 @@ export function runKernelFastGuard(
   if (specs.length === 0 && suites.length === 0) return { kind: 'not-applicable' }
   const failed: Array<{ label: string; reason: KernelGuardReason; file?: string; output: string }> =
     []
+  let fault: string | null = null
   const steps = [
-    ...specs.map(s => ({ label: s.label, argv: [s.script, ...s.args], timeout: CHECK_TIMEOUT_MS })),
+    ...specs.map(s => ({
+      label: s.label,
+      reason: GUARD_CHECK_REASONS.get(specId(s)) ?? ('static' as const),
+      argv: [s.script, ...s.args],
+      timeout: CHECK_TIMEOUT_MS,
+    })),
     ...suites.map(t => ({
       label: t,
+      reason: 'fast-test' as const,
       argv: ['--test', '--test-reporter=tap', t],
       timeout: KERNEL_GUARD_SUITE_TIMEOUT_MS,
     })),
@@ -560,20 +582,22 @@ export function runKernelFastGuard(
     const label = `kernel fast guard: ${step.label}`
     // Static checks and `node --test` suites alike: 0 pass, 1 fail; any other exit names no verdict.
     const verdict = syncGateVerdict(r, label, STATIC_CHECK_EXITS)
-    if (verdict.kind === 'inconclusive') return { kind: 'fault', detail: verdict.detail }
     const output = `${r.stdout}\n${r.stderr}`
-    const suite = step.argv[0] === '--test' ? step.label : undefined
+    if (verdict.kind === 'inconclusive') {
+      const last = tail(output).pop()?.trim()
+      fault ??= last ? `${verdict.detail}: ${last}` : verdict.detail
+      continue
+    }
+    const suite = step.reason === 'fast-test' ? step.label : undefined
     // A suite exiting 0 after running no test is no evidence (e.g. an inherited test-runner context).
     if (verdict.value === 'pass' && suite && guardSuiteTestCount(output, suite) === 0)
-      return { kind: 'fault', detail: `${label}: exit 0 with no test run` }
+      fault ??= `${label}: exit 0 with no test run`
     if (verdict.value === 'pass') continue
-    const secret = step.argv[0]?.endsWith('check-provider-secrets.mts')
-    const reason = suite ? 'fast-test' : secret ? 'provider-secret' : 'static'
-    failed.push({ label: step.label, reason, file: suite, output })
+    failed.push({ label: step.label, reason: step.reason, file: suite, output })
   }
+  if (failed.length === 0 && fault !== null) return { kind: 'fault', detail: fault }
   if (failed.length === 0) return { kind: 'pass', checks: specs.length, suites: suites.length }
-  const reasons: readonly KernelGuardReason[] = ['provider-secret', 'static', 'fast-test']
-  const first = reasons.flatMap(r => failed.filter(f => f.reason === r))[0]!
+  const first = KERNEL_GUARD_REASONS.flatMap(r => failed.filter(f => f.reason === r))[0]!
   const headline = (f: (typeof failed)[number]) =>
     tail(f.output).find(l => /\bfail|✖|not ok|error/i.test(l)) ?? tail(f.output).pop() ?? 'failed'
   return {

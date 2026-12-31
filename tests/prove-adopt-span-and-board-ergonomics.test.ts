@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { boardLeadHost } from './helpers/swarm-board-test-factory.ts'
+import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { SwarmBoard, renderSwarmBoardEvent } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
@@ -36,14 +36,14 @@ describe('secondary_fk_write declares fkLeafPath for --dry-run', () => {
 })
 
 describe('kovo-board: standalone - reads piped stdin', () => {
-  it('note / fact / lead take stdin for a sole - word; - without stdin is a usage error', () => {
-    const b = new SwarmBoard(() => undefined)
+  it('fact / lead take stdin for a sole - word; - without stdin is a usage error', () => {
+    const { board: b } = factBoundBoard()
     assert.equal(
       runKovoBoardCommand(
         b,
         'w1',
-        ['note', '-'],
-        'piped note\n',
+        ['fact', '-'],
+        'piped fact\n',
         new SourceRouteSink(),
         boardLeadHost(),
       ).exitCode,
@@ -61,7 +61,7 @@ describe('kovo-board: standalone - reads piped stdin', () => {
       0,
     )
     assert.equal(
-      runKovoBoardCommand(b, 'w1', ['note', '-'], undefined, new SourceRouteSink(), boardLeadHost())
+      runKovoBoardCommand(b, 'w1', ['fact', '-'], undefined, new SourceRouteSink(), boardLeadHost())
         .exitCode,
       2,
     )
@@ -69,7 +69,7 @@ describe('kovo-board: standalone - reads piped stdin', () => {
       runKovoBoardCommand(
         b,
         'w1',
-        ['note', 'a', '-'],
+        ['fact', 'a', '-'],
         'ignored',
         new SourceRouteSink(),
         boardLeadHost(),
@@ -77,9 +77,9 @@ describe('kovo-board: standalone - reads piped stdin', () => {
       0,
     )
     assert.deepEqual(b.readDeltaSince(0).events.map(renderSwarmBoardEvent), [
-      '#1 note (w1) piped note',
+      '#1 fact (w1) piped fact',
       '#2 lead (w1) -> orders [GET /orders]: piped lead',
-      '#3 note (w1) a -',
+      '#3 fact (w1) a -',
     ])
   })
 })

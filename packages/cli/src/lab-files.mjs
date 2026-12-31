@@ -15,7 +15,7 @@ import { LAB_COMPOSE_FILE, labHosts, labProjectName } from './lab-engine.mjs'
 import { labFilePlace, rememberLabFolder } from './lab-folders.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
 import { labEnvProblem, labSecretsToHide, prepareLabRepo, readAddressForm } from './lab-repo-config.mjs'
-import { readSignInServices } from './lab-sign-in-services.mjs'
+import { makeServiceKeys, readSignInServices } from './lab-sign-in-services.mjs'
 import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
@@ -121,6 +121,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   const naming = { project, form: address.form }
   beforeLabWrites(input.home, project, repoDir)
   mintSignInClients(repoDir, signInFile)
+  makeServiceKeys(signInServices)
   const supabase = readLabSupabase(repoDir, signInFile, labHosts(naming, SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused('compose_file', supabase.reason)
   mintLabSupabase(repoDir, supabase, ctx.now())

@@ -10,7 +10,8 @@
  *     (`sourceSpellsRoute`): the anchor alone proves a line, not the route a worker says is there.
  *     A row may name another in-scope origin (`METHOD http://svc-b/path`, or `--origin`); any other origin is refused.
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
- *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
+ *   - `followLead` keeps a posted lead's anchors; `leadPackets` reads the lines around each for the worker that claims it,
+ *     `leadPacket` those around the first for the worker spawned on it.
  *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
  *   - `frontier` is the run's open work (`kovo-board open`).
  *   - `areaOfRoute` names the handler file of a registered route, which scopes a wire-fact lead's delivery.
@@ -60,11 +61,13 @@ export interface LeadSourcePacket extends SourceAnchorPacket {
   readonly text: string
 }
 
-/** A lead's source lines: `unanchored` (it named no `--at`), or `refused` when its file no longer reads. */
-export type LeadPacketRead =
+/** The source lines around one anchor, or `refused` when its file no longer reads. */
+type AnchoredLinesRead =
   | { readonly kind: 'read'; readonly packet: LeadSourcePacket }
-  | { readonly kind: 'unanchored' }
   | { readonly kind: 'refused'; readonly reason: string }
+
+/** A lead's source lines: `unanchored` when it named no `--at`. */
+export type LeadPacketRead = AnchoredLinesRead | { readonly kind: 'unanchored' }
 
 type AnchorRead =
   | { readonly kind: 'verified'; readonly packet: SourceAnchorPacket }
@@ -299,8 +302,8 @@ export class SourceRouteSink {
   private readonly rows = new Set<string>()
   /** Exact operation shape (`shapeKeyOf`) -> the handler file its first registration named. */
   private readonly handlers = new Map<string, string>()
-  /** Board lead seq -> its verified anchor. */
-  private readonly leadAnchors = new Map<number, SourceAnchorPacket>()
+  /** Board lead seq -> its verified anchors, in the order they were given (never `[]`). */
+  private readonly leadAnchors = new Map<number, readonly SourceAnchorPacket[]>()
   /** Directories of every kept anchor: the registered handlers and the followed leads. */
   private readonly dirs = new Set<string>()
 
@@ -400,10 +403,16 @@ export class SourceRouteSink {
     return this.handlers.get(exact) ?? this.handlers.get(bare) ?? null
   }
 
-  /** Keep a posted lead's verified anchor for the worker that follows it up. */
-  followLead(leadSeq: number, anchor: SourceAnchorPacket): void {
-    this.leadAnchors.set(leadSeq, anchor)
-    this.dirs.add(dirOf(anchor.path))
+  /** Keep a posted lead's verified anchors for the worker that follows it up. */
+  followLead(leadSeq: number, anchors: readonly SourceAnchorPacket[]): void {
+    if (anchors.length === 0) return
+    this.leadAnchors.set(leadSeq, anchors)
+    for (const { path } of anchors) this.dirs.add(dirOf(path))
+  }
+
+  /** The verified anchors a posted lead kept (reads no source). */
+  anchorsOf(leadSeq: number): readonly SourceAnchorPacket[] {
+    return this.leadAnchors.get(leadSeq) ?? []
   }
 
   /** The run's open work, claimed rows included; refused while no run is bound. */
@@ -425,12 +434,20 @@ export class SourceRouteSink {
     return [...this.dirs].sort()
   }
 
-  /** Read the source lines around a posted lead's anchor. */
+  /** The source lines around a posted lead's first anchor. */
   leadPacket(leadSeq: number): LeadPacketRead {
-    const anchor = this.leadAnchors.get(leadSeq)
-    if (anchor === undefined) return { kind: 'unanchored' }
+    return this.leadPackets(leadSeq)[0] ?? { kind: 'unanchored' }
+  }
+
+  /** The source lines around each anchor of a posted lead (`[]`: it named none). */
+  leadPackets(leadSeq: number): readonly AnchoredLinesRead[] {
     const load = this.loader()
-    if (typeof load === 'string') return refused(load)
+    return this.anchorsOf(leadSeq).map(anchor =>
+      typeof load === 'string' ? refused(load) : this.linesAround(load, anchor),
+    )
+  }
+
+  private linesAround(load: SourceLoader, anchor: SourceAnchorPacket): AnchoredLinesRead {
     const read = anchoredFileOf(load, anchor)
     if (read.kind === 'refused') return read
     const { path, line } = anchor

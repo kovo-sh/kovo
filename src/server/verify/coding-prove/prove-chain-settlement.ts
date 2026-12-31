@@ -628,7 +628,8 @@ function judgeChainUnder(
  * confirmed composite; every other composite outcome (refusal, rejection, or a confirmation of another class) only
  * annotates a rejected round's hint and is counted, never confirming or un-confirming the caller's oracle. A universal
  * round (`kovo-run --prove`, no oracle) is judged under its settled / candidate underlying oracles' classes (never the
- * literal `universal`) and settles only when exactly ONE class confirms (reported as that oracle's witness).
+ * literal `universal`) and settles only when exactly ONE class confirms (reported as that oracle's witness, with every
+ * single-hop confirmation of the round kept beside it under its own receipt).
  */
 export function settleChainReceipt(
   core: ProveHostCore,
@@ -651,17 +652,23 @@ export function settleChainReceipt(
       const settled = judged.filter(x => x.j.kind === 'settled')
       const only = settled.length === 1 ? settled[0]! : null
       if (only !== null && only.j.kind === 'settled') {
+        const { oracle } = only.c
+        const single = singleHop.witness?.kind === 'settled' ? singleHop.witness : null
+        // The composite leads; every single-hop confirmation, the first one included, stands beside it.
+        const alsoConfirmed =
+          single === null
+            ? []
+            : [{ oracle: single.oracle, result: singleHop }, ...single.alsoConfirmed]
+        const own = alsoConfirmed.find(c => c.oracle === oracle)?.result ?? singleHop
         const witness = {
           kind: 'settled',
-          oracle: only.c.oracle,
-          alsoConfirmed:
-            singleHop.witness?.kind === 'settled' ? singleHop.witness.alsoConfirmed : [],
-          markedProbeId:
-            singleHop.witness?.kind === 'settled' ? singleHop.witness.markedProbeId : null,
+          oracle,
+          alsoConfirmed,
+          markedProbeId: single?.markedProbeId ?? null,
           candidates: classes.candidates,
           unsettled: unsettledCandidatesOf(singleHop.witness),
         } as const
-        return { ...compositeRoundResult(singleHop, only.j.settlement), witness }
+        return { ...compositeRoundResult(own, only.j.settlement), witness }
       }
       if (settled.length > 1)
         core.onCounter?.(`${CHAIN_RECEIPT_SETTLED_COUNTER}.universal_ambiguous`, 1)

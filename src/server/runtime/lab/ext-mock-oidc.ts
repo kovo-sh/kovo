@@ -56,6 +56,7 @@ import {
   verifyOidcToken,
 } from './ext-oidc-tokens.ts'
 import type {
+  OidcAdmission,
   OidcGranted,
   OidcOrganizationAsk,
   OidcRules,
@@ -88,7 +89,8 @@ export interface OidcPublicJwk {
 const clientSchema = z.strictObject({
   clientId: z.string().min(1),
   clientSecret: z.string().min(1).nullable(),
-  redirectUris: z.array(z.url()).min(1),
+  /** Empty for an app's server that signs nobody in. */
+  redirectUris: z.array(z.url()),
 })
 const grantSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -151,7 +153,19 @@ export type OidcProviderState = z.infer<typeof oidcStateSchema>
 
 /** One of a provider's own live tokens, with its subject's registered claims. */
 export interface OidcCheckedToken extends OidcVerifiedToken {
-  readonly subject: OidcClaims
+  readonly subject: Readonly<Record<string, unknown>>
+}
+
+/** What the app is told when the account may not sign in. */
+const NOT_ADMITTED: Readonly<
+  Record<Exclude<OidcAdmission['kind'], 'admitted'>, { error: string; error_description: string }>
+> = {
+  no_member: {
+    error: 'access_denied',
+    error_description: 'the account is not a member of the organization',
+  },
+  // Auth0's own words (https://auth0.com/docs/manage-users/user-accounts/block-and-unblock-users).
+  blocked: { error: 'unauthorized', error_description: 'user is blocked' },
 }
 
 /** What the ledger says of a token beside its claims: whom it is for, and how it was asked for. */
@@ -203,7 +217,7 @@ function rsaThumbprint(n: string, e: string): string {
 }
 
 export class MockOidcProvider {
-  readonly #state: OidcProviderState
+  #state: OidcProviderState
   readonly #privateKey: KeyObject
   readonly #publicKey: KeyObject
   readonly #publicJwk: OidcPublicJwk
@@ -296,6 +310,17 @@ export class MockOidcProvider {
     this.#rules = rules
   }
 
+  /**
+   * Host-only: this same provider, with its keys, clients, codes, renewal tokens and ledger, under other rules: a lab clone's, whose
+   * accounts are its own. What either gives out the other takes, as far as its rules have the account.
+   */
+  withRules(rules: OidcRules): MockOidcProvider {
+    const view = new MockOidcProvider(this.#state, this.#nowMs, this.#ledgerOwner)
+    view.#state = this.#state
+    view.#rules = rules
+    return view
+  }
+
   /** Whether it answers a sign-in in a form that posts itself (`response_mode=form_post`). */
   get takesForms(): boolean {
     return this.#rules.takesForms
@@ -346,6 +371,16 @@ export class MockOidcProvider {
       { ticketSha256: sha256Hex(ticket), persona: handle, sub },
     ]
     return ticket
+  }
+
+  /**
+   * Host-only: frees `persona` and `sub` of every other binding, where an app may give an address to another account: it changed one, or
+   * deleted a user and made a new one.
+   */
+  releaseConsent(persona: string, sub: string): void {
+    this.#state.consentBindings = this.#state.consentBindings.filter(
+      ([p, s]) => (p === persona) === (s === sub),
+    )
   }
 
   /** Host-only immutable copy of the append-only issuance ledger (secret-free digests). */
@@ -468,9 +503,9 @@ export class MockOidcProvider {
     }
   }
 
-  #claimsOf(sub: string): OidcClaims | null {
+  #claimsOf(sub: string): Readonly<Record<string, unknown>> | null {
     const hit = this.#state.subjects.find(([existing]) => existing === sub)
-    return hit === undefined ? null : hit[1]
+    return this.#rules.account(sub, hit === undefined ? null : hit[1])
   }
 
   #authorize(params: URLSearchParams, code: string): ExtHttpReply {
@@ -500,11 +535,7 @@ export class MockOidcProvider {
       return back({ error: 'invalid_request', error_description: 'public clients require PKCE' })
     // Only now: before the account has proved itself, the answer would tell a stranger who is a member.
     const admission = this.#rules.admission(sub, asks.organization)
-    if (admission.kind === 'no_member')
-      return back({
-        error: 'access_denied',
-        error_description: 'the account is not a member of the organization',
-      })
+    if (admission.kind !== 'admitted') return back(NOT_ADMITTED[admission.kind])
     const { organization } = admission
     const { ticketSha256 } = consent
     if (ticketSha256 !== null)
@@ -739,11 +770,35 @@ export class MockOidcProvider {
         { kind: 'reuse', token: grant.token },
       )
     }
+    if (grantType === 'client_credentials') return this.#issueToServer(client.clientId, form)
     return oauthError(
       400,
       'unsupported_grant_type',
       `grant_type ${grantType ?? '(missing)'} is not supported`,
     )
+  }
+
+  /** A token of the client's own server: no account, no ID token and nothing to renew. */
+  #issueToServer(clientId: string, form: URLSearchParams): ExtHttpReply {
+    const grant = this.#rules.serverGrant(clientId, form)
+    if (grant.kind === 'refused') return oauthError(grant.status, grant.error, grant.description)
+    const { sub, scope, lifetimeSec } = grant
+    const iat = Math.floor(this.#nowMs() / 1000)
+    const claims = { ...grant.claims, iss: this.#state.issuer, sub, iat, exp: iat + lifetimeSec }
+    const token = this.#signJwt(claims)
+    this.#record({
+      kind: 'access_token',
+      sub,
+      clientId,
+      claims,
+      redirectUri: null,
+      hasPkce: null,
+      consent: { kind: 'unattributed', persona: null },
+      artifact: token,
+      signature: token.substring(token.lastIndexOf('.') + 1),
+    })
+    const body = { access_token: token, token_type: 'Bearer', expires_in: lifetimeSec, scope }
+    return json(200, body, [['pragma', 'no-cache']])
   }
 
   #issue(
@@ -766,8 +821,9 @@ export class MockOidcProvider {
       return oauthError(400, 'invalid_grant', 'subject is no longer registered')
     const asked: OidcOrganizationAsk =
       organization === null ? { kind: 'none' } : { kind: 'named', named: organization }
-    if (this.#rules.admission(sub, asked).kind === 'no_member')
-      return oauthError(400, 'invalid_grant', 'the account is no longer a member')
+    const admission = this.#rules.admission(sub, asked)
+    if (admission.kind !== 'admitted')
+      return oauthError(400, 'invalid_grant', NOT_ADMITTED[admission.kind].error_description)
     const iat = Math.floor(this.#nowMs() / 1000)
     const plan = this.#plan({ clientId, sub, audience, organization, scope: grant.scope }, iat)
     if (plan === null) return oauthError(400, 'invalid_grant', 'the audience is no longer served')
@@ -902,6 +958,11 @@ export class MockOidcProvider {
     const verified = this.#verifyToken(token)
     const subject = verified === null ? null : this.#claimsOf(verified.payload.sub)
     return verified === null || subject === null ? null : { ...verified, subject }
+  }
+
+  /** Host-only: one of this provider's own live tokens, whether or not it was given to an account; null for any other text. */
+  readToken(token: string): OidcVerifiedToken | null {
+    return this.#verifyToken(token)
   }
 
   /** Host-only: the client one of this provider's own ID tokens was given to, an expired one's too; null for any other text. */

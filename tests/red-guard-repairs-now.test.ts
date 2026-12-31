@@ -27,6 +27,9 @@ const RED = { exit: 1 }
 const say = () => {}
 type Rig = ReturnType<typeof kernelStepsRig>
 
+/** The check ends after the guard's own retry. */
+const guardRetried = (_n: number, said: (line: RegExp) => Promise<void>) =>
+  said(/PRE_GUARD_RECHECK/)
 const suiteRuns = (events: readonly string[]) =>
   events.filter(e => e.startsWith('suite:start')).length
 const until = async (done: () => boolean) => {
@@ -49,18 +52,6 @@ const verdictRows = (rig: Rig) => {
     ? readdirSync(dir).map(f => JSON.parse(readFileSync(join(dir, f), 'utf8')))
     : []
 }
-const assertNothingLeft = (rig: Rig) => {
-  assert.deepEqual(rig.alive(), [], 'no scripted child runs any more')
-  assert.equal(rig.git('worktree', 'list').split('\n').length, 1, rig.git('worktree', 'list'))
-  const tmp = readdirSync(rig.env.KOVO_TMPDIR!)
-  assert.deepEqual(
-    tmp.filter(f => f.endsWith('.lock') || f.startsWith('kovo-pinned-grader')),
-    [],
-  )
-  const { leases } = JSON.parse(readFileSync(rig.env.KOVO_POOL_LEASES_PATH!, 'utf8'))
-  assert.deepEqual(leases, [])
-}
-
 test('a guard whose suite fails again cancels the review and the hanging check', async t => {
   const rig = kernelStepsRig(t, {
     suite: [{ ...RED, after: ['session:start:1', 'check:start:1'] }, RED],
@@ -81,7 +72,7 @@ test('a guard whose suite fails again cancels the review and the hanging check',
   assert.equal(suiteRuns(events), 2)
   assert.ok(!events.some(e => /^(check|session|fuzz):end/.test(e)), events.join(','))
   assert.deepEqual([rig.tip(), rig.git('status', '--porcelain')], [head, ''])
-  assertNothingLeft(rig)
+  rig.assertNothingLeft()
   // The one row of the head is the guard's failure, on the heads its retry ran on.
   const [row, ...more] = verdictRows(rig)
   assert.deepEqual(more, [])
@@ -107,7 +98,7 @@ test('a cancelled check leaves no process, checkout, lease or verdict row', asyn
   assert.equal(JSON.parse(ledger).leases.length, 1)
   await check.cancel('test')
   assert.equal(await ended, 'none')
-  assertNothingLeft(rig)
+  rig.assertNothingLeft()
   assert.deepEqual(verdictRows(rig), [])
 })
 
@@ -151,7 +142,7 @@ test('the check’s failure of the same suite takes the retry’s answer while n
 
 test('a check that fails elsewhere after a passing retry is the job failure', async t => {
   const rig = kernelStepsRig(t, { suite: [RED, {}], session: [{ after: FOREVER }] })
-  const { result, log } = await rig.jobDone({ real: 'rechecks', preFails: true })
+  const { result, log } = await rig.jobDone({ real: 'rechecks', preFails: true, pre: guardRetried })
   assert.equal(result.detail, 'merge-failed', log)
   assert.match(log, /KERNEL_REVIEW_CANCELLED job=feat why=guard/)
 })
@@ -173,7 +164,12 @@ for (const preFails of [false, true])
     const rig = kernelStepsRig(t, { suite: [RED], session: [session] })
     const guardRecheck = { kind: 'open', why: 'capacity-timeout' } as const
     const recheck = 'capacity-timeout'
-    const { result, log } = await rig.jobDone({ preFails, guardRecheck, recheck })
+    const { result, log } = await rig.jobDone({
+      preFails,
+      guardRecheck,
+      recheck,
+      pre: guardRetried,
+    })
     assert.match(log, /result=open why=capacity-timeout/)
     if (preFails) assert.equal(result.detail, 'merge-failed', log)
     else assert.equal(result.mergePending, true, log)

@@ -2,7 +2,7 @@
  * Physical accounting of a swarm run (Rung 1, no network, no Docker), each case on the real component:
  *   - the agent ceiling counts the slots free in live `MemAvailable`, so a run out of memory stops spawning (and resumes);
  *   - an agent's fork-checkout wait, through the production seam bridge and prove host, is no productive agent time;
- *   - `kovo-board claim --next-lead` never hands one lead to two workers, and an empty queue is a clean answer;
+ *   - two workers never both win one lead, whichever of the listed open ones they pick;
  *   - a lead wakes a parked Root only while no running worker has reached the wire.
  */
 import assert from 'node:assert/strict'
@@ -176,7 +176,7 @@ describe('fork-checkout waits and the burn meter', () => {
   })
 })
 
-describe('kovo-board claim --next-lead', () => {
+describe('kovo-board claim of a listed open lead', () => {
   const boardWith = (...routes: string[]) => {
     const board = newBoard()
     const seqs = routes.map(r => postLead(board, 'w9', r))
@@ -186,30 +186,36 @@ describe('kovo-board claim --next-lead', () => {
     return { board, seqs, run }
   }
 
-  it('hands two concurrent workers different leads, oldest first, then says the queue is empty', async () => {
+  it('gives a lead two concurrent workers pick to one of them; the other takes the next listed one', async () => {
     const { seqs, run } = boardWith('GET /a', 'GET /b')
     const claims = await Promise.all(
       ['w1', 'w2'].map(async w => {
         await settle()
-        return run(w, 'claim', '--next-lead')
+        return run(w, 'claim', String(seqs[0]))
       }),
     )
     assert.deepEqual(
-      claims.map(c => [c.exitCode, /^claimed #(\d+) /.exec(c.text)?.[1]]),
-      seqs.map(seq => [0, String(seq)]),
+      claims.map(c => c.exitCode),
+      [0, 2],
     )
     assert.match(claims[0]!.text, /flaw on GET \/a/)
-    const empty = run('w3', 'claim', '--next-lead')
-    assert.deepEqual(empty, { exitCode: 0, text: 'no open leads: nothing was claimed' })
+    const listed = run('w2', 'leads', '--open').text
+    assert.match(listed, new RegExp(`^\\[open\\] #${seqs[1]} [^\\n]*$`))
+    assert.match(run('w2', 'claim', String(seqs[1])).text, new RegExp(`^claimed #${seqs[1]} `))
+    assert.deepEqual(run('w3', 'leads', '--open'), { exitCode: 0, text: 'no open leads' })
   })
 
-  it('skips a lead claimed by number, takes back one whose holder stopped, and refuses arguments', () => {
+  it('lists again a lead whose holder stopped, and refuses the retired --next-lead', () => {
     const { board, seqs, run } = boardWith('GET /a', 'GET /b')
     assert.equal(run('w1', 'claim', String(seqs[0])).exitCode, 0)
-    assert.match(run('w2', 'claim', '--next-lead', '3').text, /--next-lead takes no arguments/)
-    assert.match(run('w2', 'claim', '--next-lead').text, new RegExp(`^claimed #${seqs[1]} `))
+    for (const args of [['--next-lead'], ['--next-lead', '3']]) {
+      const out = run('w2', 'claim', ...args)
+      assert.equal(out.exitCode, 2)
+      assert.match(out.text, /--next-lead is retired; nothing was claimed/)
+    }
+    assert.equal(run('w2', 'claim', String(seqs[1])).exitCode, 0)
     board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
-    assert.match(run('w2', 'claim', '--next-lead').text, new RegExp(`^claimed #${seqs[0]} `))
+    assert.match(run('w2', 'claim', String(seqs[0])).text, new RegExp(`^claimed #${seqs[0]} `))
   })
 })
 
