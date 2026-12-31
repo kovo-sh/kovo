@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { createBatchDispatch } from '../scripts/lib/gate-batch-dispatch.mts'
+import { requestSelection } from '../scripts/lib/merge-batch-shard-request.mts'
+import { type GateSelection, gateSelectionOf } from '../scripts/lib/remote-sharded-gate.mts'
 import { paysNow } from '../scripts/lib/tests-only-work.mts'
 import { type FakeGate, fakeClockGate } from './helpers/fake-clock-gate.ts'
 import { type GateNodeScript, macGateRig } from './helpers/mac-gate-rig.ts'
@@ -207,4 +209,21 @@ describe('a real gate that plans itself', { concurrency: 4 }, () => {
       assert.deepEqual(g.macs, [])
     }
   })
+})
+
+test('a kernel gate: the answer about its tests survives the trip from the planning node and a residual list', () => {
+  const [a = '', b = '', outside = ''] = ['a', 'b', 'c'].map(n => `tests/${n}.test.ts`)
+  const plan = {
+    ...{ kind: 'selected', lane: 'graph', reason: 'r', files: [a, b], total: 9 },
+    buildConsumers: [],
+  }
+  const kernelClear = { kind: 'read', files: [a] }
+  const clearIn = (s: GateSelection) => (s.kind === 'selected' ? s.kernelClear : null)
+  const got = gateSelectionOf(JSON.parse(JSON.stringify({ ...plan, kernelClear })))
+  assert.deepEqual(clearIn(got), kernelClear)
+  // A file the plan did not select is not in the answer, so it stays on Linux.
+  const residual = requestSelection(got, { kind: 'residual', files: [a, outside] })
+  assert.deepEqual(clearIn(residual), kernelClear)
+  for (const bad of [undefined, { kind: 'read', files: [1] }, 'none'])
+    assert.equal(clearIn(gateSelectionOf({ ...plan, kernelClear: bad }))?.kind, 'unread')
 })

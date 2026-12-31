@@ -4,6 +4,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { LOCAL_SHARD_HOST } from '../../scripts/lib/gate-batch-dispatch.mts'
+import { kernelClearOf } from '../../scripts/lib/gate-kernel-clear.mts'
 import { DEFAULT_SHARD_REQUEST } from '../../scripts/lib/merge-batch-shard-request.mts'
 import {
   defaultShardedGateDeps,
@@ -21,6 +22,8 @@ export interface DriverRequest {
   readonly batches: readonly (readonly string[])[]
   /** The gate's own planner cuts `heads` and `batches`; what it planned is written to `<logPath>.plan.json`. */
   readonly ownPlan: boolean
+  /** `read`: the real selection says which tests are clear of the kernel; `missing`: the plan has no such answer. */
+  readonly kernelReach: 'read' | 'missing'
   /** Checkout of the coordinator's own shard 1, for a gate that starts without a pool node; null: it has none. */
   readonly local: string | null
 }
@@ -60,6 +63,10 @@ const result = await runShardedRemoteGate(
       files,
       total: files.length,
       buildConsumers: [],
+      // The rig's checkout is the tip.
+      ...(o.kernelReach === 'missing'
+        ? {}
+        : { kernelClear: await kernelClearOf(o.repo, o.base, files) }),
     }),
     planShards: async (req, capacities, selection, free) => {
       if (o.ownPlan) {

@@ -18,8 +18,9 @@
  *     proved, or two did, leaves the gate without a verdict.
  *
  * Never handed out (`openTestsOnlySide`): files with a recorded second run (`filesKeptOff`), files that read build/, UI
- * suites, and files that name Docker's or KVM's own switches or the kernel corpus (`POOL_ONLY_RE`). A gate whose diff
- * touches the kernel lane takes no such machine, nor does one with an entry marked `gateDisabled` (that entry only).
+ * suites, and files that name Docker's or KVM's own switches or the kernel corpus (`POOL_ONLY_RE`). In a gate whose diff
+ * touches the kernel lane also every test that reaches a touched kernel file, or may (gate-kernel-clear.mts); when that
+ * is not known at all, the gate takes no such machine. An entry marked `gateDisabled` never joins a gate.
  *
  * What a machine printed stays in its own file beside the gate log. The gate log gets our words only (`shareLines`): the
  * readers of a gate log (blame, machine health, flake ledger, timings) must find nothing of it there.
@@ -37,11 +38,10 @@ import {
 } from './gate-batch-dispatch.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
 import type { FreeMachines } from './gate-shard-balance.mts'
-import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
+import { gitOut, type KernelClear, kernelFilesOf } from './gate-kernel-clear.mts'
 import { newJobWait } from './pool-critical-waiter.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
-import { execFilePromise } from './pool-remote-run.mts'
 import type { ShardHandle } from './remote-sharded-gate.mts'
 import { shardPickCapacity } from './pool-shard-floor-foreign.mts'
 import { shellQuote } from './shell-quote.mts'
@@ -384,26 +384,6 @@ function passedFiles(output: string): ReadonlySet<string> {
 const POOL_ONLY_RE = `KOVO_REQUIRE_DOCKER_TESTS|@landing-docker-images|/dev/kvm|parity/|'parity'`
 const UI_SUITES = 'tests/ui/'
 
-async function git(repo: string, args: readonly string[], ok: readonly number[] = [0]) {
-  const r = await execFilePromise('git', ['-C', repo, ...args], {
-    maxBuffer: Number.POSITIVE_INFINITY,
-  })
-  if (r.code === null || !ok.includes(r.code))
-    throw new Error(`git ${args[0]}: ${r.stderr.trim() || r.error || `exit ${r.code}`}`)
-  return r.stdout
-}
-
-/** The kernel-lane files of the gate's own diff, by the manifest it would land (a change of the manifest is one). */
-async function kernelFiles(repo: string, base: string, tip: string): Promise<string[]> {
-  const [diff, manifest] = await Promise.all([
-    git(repo, ['diff', '--name-only', '--no-renames', '-z', base, tip]),
-    git(repo, ['show', `${tip}:${KERNEL_MANIFEST_REL}`]),
-  ])
-  const { files } = JSON.parse(manifest) as { files?: unknown }
-  if (!Array.isArray(files)) throw new Error(`${KERNEL_MANIFEST_REL} at ${tip} lists no files`)
-  return kernelLaneFilesTouched(diff.split('\0'), new Set(files.map(String)))
-}
-
 const gateMachines = () =>
   loadPoolConfig({ includeTestsOnlyNodes: true, warn: () => {} }).filter(
     n => n.testsOnly === true && n.gateDisabled !== true,
@@ -442,7 +422,7 @@ export async function planFor(
 
 /**
  * The tests-only machines of this gate, or null: none is registered for gates, the lease ledger is off (a test run), or
- * the diff touches the kernel lane. Throws when a fact it needs cannot be read; the gate then goes on without them.
+ * the diff touches the kernel lane and `kernelClear` does not say which tests are clear of it. Throws when a fact it needs cannot be read; the gate then goes on without them.
  */
 export async function openTestsOnlySide(
   req: {
@@ -451,19 +431,29 @@ export async function openTestsOnlySide(
     readonly tipSha: string
     readonly baseRef: string
   },
-  selection: { readonly files: readonly string[]; readonly buildConsumers?: readonly string[] },
+  selection: {
+    readonly files: readonly string[]
+    readonly buildConsumers?: readonly string[]
+    readonly kernelClear?: KernelClear
+  },
   say: Say,
 ): Promise<TestsOnlySide | null> {
   if (leasesDisabled()) return null
   const entries = gateMachines()
   if (entries.length === 0) return null
   const { repo, baseSha: main, tipSha: tip, baseRef } = req
-  const kernel = await kernelFiles(repo, main, tip)
-  if (kernel.length > 0) {
-    say(`TESTS_ONLY_GATE_SKIPPED reason=kernel_branch files=${kernel.join(',')}`)
+  const kernel = await kernelFilesOf(repo, main, tip)
+  const { kernelClear } = selection
+  if (kernel.length > 0 && kernelClear?.kind !== 'read') {
+    const why = kernelClear?.kind === 'unread' ? kernelClear.reason : 'the plan does not say'
+    say(`TESTS_ONLY_GATE_SKIPPED reason=kernel_reach_unknown files=${kernel.join(',')} (${why})`)
     return null
   }
-  const poolOnly = await git(
+  const clear =
+    kernel.length > 0 && kernelClear?.kind === 'read' ? new Set(kernelClear.files) : null
+  if (clear)
+    say(`TESTS_ONLY_KERNEL_GATE clear=${clear.size}/${selection.files.length} files=${kernel.join(',')}`)
+  const poolOnly = await gitOut(
     repo,
     ['grep', '-lzE', '--full-name', POOL_ONLY_RE, tip, '--', 'tests'],
     [0, 1],
@@ -482,7 +472,7 @@ export async function openTestsOnlySide(
   const hostOf = (n: { readonly name: string; readonly host?: string }) => n.host ?? n.name
   return {
     machines: entries.length,
-    may: f => !barred.has(f) && !f.startsWith(UI_SUITES),
+    may: f => !barred.has(f) && !f.startsWith(UI_SUITES) && (clear === null || clear.has(f)),
     async place(taken) {
       const rest = entries.filter(n => !taken.includes(n.name))
       const online = (await lib.probePool({ nodes: rowsOf(rest) })).nodes.filter(n => n.online === true)

@@ -83,6 +83,7 @@ export function requestSelection(sel: GateSelection, r: ShardRequest): GateSelec
     files: [...outside, ...sel.files.filter(f => keep.has(f))],
     total: sel.total,
     buildConsumers: [...outside, ...(sel.buildConsumers ?? []).filter(f => keep.has(f))],
+    ...(sel.kernelClear ? { kernelClear: sel.kernelClear } : {}),
   }
 }
 
