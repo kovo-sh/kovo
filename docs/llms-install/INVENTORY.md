@@ -346,9 +346,10 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-03 [ref:auth0] The app stays as it is; never the real tenant or its secret. «it goes on calling its tenant's host» «never use the user's real tenant, client secret or accounts»
 - AU-04 [ref:auth0] The block: domain, clients, APIs, and who says whether role-based access is on. «`domain` is the bare host the app calls» «**every account gets every right of that API it asks for**» «ask the user»
 - AU-05 [ref:auth0] Roles arrive only in a claim that an Action of the tenant sets. «**Do not invent a name** the app does not read.» «`auth0_sends_no_roles`»
-- AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `data.origin`»
+- AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is the app's address in the lab: write `${KOVO_APP_URL}`»
 - AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
 - AU-12 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
+- AU-13 [ref:auth0] The Management API: a client's rights and where they come from, what its calls do, and that accounts are then made at the first start only. «**ask the user when neither says, and do not add rights to make a call work**» «Without `management` a client gets no token for the Management API.» «**With `management`, `accounts` are made at the lab's first start only.**» «403 `insufficient_scope` names the right that is missing.»
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»

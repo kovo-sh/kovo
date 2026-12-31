@@ -55,6 +55,7 @@ const PKCE = {
 }
 const DAY_SEC = 86_400
 type Query = Record<string, string>
+type Who = { email: string; password: string }
 type Tokens = Record<string, any>
 type Headers = Array<[string, string]>
 
@@ -99,7 +100,7 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
       })}`,
     )
   /** Where the browser is sent after the account signed in on Kovo's page. */
-  const signIn_ = (query: Query = {}, who: { email: string; password: string } = ADA): URL => {
+  const signIn_ = (query: Query = {}, who: Who = ADA): URL => {
     const page = locationOf(authorize(query))
     assert.equal(page.pathname, LAB_IDP_SIGN_IN_PATH, page.href)
     const request = page.searchParams.get('request') ?? ''
@@ -110,7 +111,7 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
       }),
     )
   }
-  const codeFor = (query?: Query, who?: typeof BOB | typeof ADA): string =>
+  const codeFor = (query?: Query, who?: Who): string =>
     signIn_(query, who).searchParams.get('code') ?? assert.fail('no code')
   const exchange = (code: string) => ({
     ...{ grant_type: 'authorization_code', code, redirect_uri: CALLBACK, code_verifier: VERIFIER },
@@ -121,7 +122,7 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
   }
   return {
     ...{ config, tenant, client, log, send, post, authorize, signIn: signIn_, codeFor, exchange },
-    tokens: (query?: Query, who?: typeof BOB | typeof ADA) =>
+    tokens: (query?: Query, who?: Who) =>
       tokensOf(post('/oauth/token', { ...client, ...exchange(codeFor(query, who)) })),
     renew: (refresh_token: string, more: Query = {}) =>
       post('/oauth/token', { ...client, grant_type: 'refresh_token', refresh_token, ...more }),
@@ -132,6 +133,19 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
     advance: (sec: number) => void (now += sec * 1000),
     nowSec: () => Math.floor(now / 1000),
     issued: () => primary.snapshotIssuanceLedger().records,
+    /** A clone of the lab: what `run` asks, the clone's app asks. */
+    clone: () => {
+      const own = idp.forClone()
+      return <T>(run: () => T): T => {
+        const ofTheLab = idp
+        idp = own
+        try {
+          return run()
+        } finally {
+          idp = ofTheLab
+        }
+      }
+    },
     /** The service starts again: from its saved state, and with the settings of the boot, or of another one. */
     restart: (settings: LabIdpConfig = config) => {
       const saved = JSON.parse(JSON.stringify([primary.snapshot(), idp.snapshot()]))
@@ -253,7 +267,7 @@ test('an app of an Auth0 tenant signs in', async t => {
     const wrong = { ...lab.exchange(lab.codeFor()), code_verifier: 'another' }
     refused({ ...lab.client, ...wrong }, 400, 'invalid_grant')
     refused({ client_id: SPA_ID, ...lab.exchange(lab.codeFor()) }, 400, 'invalid_grant')
-    refused({ ...lab.client, grant_type: 'client_credentials' }, 400, 'unsupported_grant_type')
+    refused({ ...lab.client, grant_type: 'password' }, 400, 'unsupported_grant_type')
   })
 
   await t.test(
@@ -452,7 +466,7 @@ test('an app of an Auth0 tenant signs in', async t => {
     for (const path of [
       '/logout',
       '/samlp/logout',
-      '/api/v2/users',
+      '/api/v2/clients',
       '/oauth/device/code',
       '/token',
     ])
@@ -627,6 +641,421 @@ test('a tenant with numbers of its own, and names in the tokens', t => {
   assert.equal(searchParams.get('error'), 'access_denied', 'his tenant is not in the list')
 })
 
+const MANAGEMENT = `${ORIGIN}/api/v2/`
+/** The app's own server may do everything; `reader` signs nobody in and reads roles. */
+const MANAGED = {
+  ...SIGN_IN,
+  auth0: {
+    ...TENANT,
+    clients: [
+      {
+        ...web,
+        management: [
+          ...['read:users', 'create:users', 'update:users', 'delete:users'],
+          ...['read:roles', 'read:role_members'],
+        ],
+      },
+      spa,
+      { name: 'reader', clientId: 'reader', management: ['read:roles'] },
+    ],
+  },
+  accounts: [ADA, { ...BOB, roles: ['viewer'] }],
+}
+const ALL_SCOPES = 'openid profile email offline_access'
+type Lab = ReturnType<typeof auth0Lab>
+
+const serverAnswer = (lab: Lab, form: Query = {}) =>
+  lab.post('/oauth/token', {
+    ...{ ...lab.client, grant_type: 'client_credentials', audience: MANAGEMENT, ...form },
+  })
+/** The Management API as the app's server calls it. */
+function managementOf(lab: Lab, token: string = parse(serverAnswer(lab))['access_token']) {
+  return (method: string, path: string, body?: unknown) => {
+    const headers: Headers = [['Authorization', `Bearer ${token}`]]
+    if (body !== undefined) headers.push(['Content-Type', 'application/json'])
+    const sent = body === undefined ? '' : JSON.stringify(body)
+    const { status, body: said } = lab.send(method, `/api/v2/${path}`, headers, sent)
+    return { status, said: said === '' ? null : JSON.parse(said) }
+  }
+}
+const idTokenOf = (lab: Lab, who?: Who) =>
+  lab.read(lab.tokens({ scope: ALL_SCOPES }, who)['id_token'])
+
+test('the server of an app gets a token for itself', t => {
+  const lab = auth0Lab(t, MANAGED)
+  const id = lab.client.client_id
+  const got = parse(serverAnswer(lab))
+  const iat = lab.nowSec()
+  const own = { iss: `${ORIGIN}/`, sub: `${id}@clients`, azp: id, iat, exp: iat + DAY_SEC }
+  const scope = lab.tenant.clients[0]!.management!.join(' ')
+  const server = { ...own, gty: 'client-credentials' }
+  assert.deepEqual(lab.read(got['access_token']), { ...server, aud: MANAGEMENT, scope })
+  const { access_token: token, ...rest } = got
+  assert.deepEqual(rest, { token_type: 'Bearer', expires_in: DAY_SEC, scope })
+  assert.equal(lab.userinfo(token).status, 401, 'it is no account')
+  const [record] = lab.issued().slice(-1)
+  assert.deepEqual([record?.sub, record?.consent], [`${id}@clients`, 'unattributed'])
+
+  const forApi = parse(serverAnswer(lab, { audience: REPORTS, scope: 'read:reports made:up' }))
+  const rights = { scope: 'read:reports', permissions: ['read:reports'] }
+  assert.deepEqual(lab.read(forApi['access_token']), { ...server, aud: REPORTS, ...rights })
+  assert.equal(parse(serverAnswer(lab, { audience: ORDERS }))['scope'], 'read:orders')
+
+  const refused = (form: Query) => {
+    const answer = serverAnswer(lab, form)
+    return [answer.status, parse(answer)['error']]
+  }
+  assert.deepEqual(refused({ client_id: SPA_ID }), [403, 'unauthorized_client'])
+  assert.deepEqual(refused({ client_secret: 'wrong' }), [401, 'invalid_client'])
+  assert.deepEqual(refused({ audience: '' }), [400, 'invalid_request'])
+  assert.deepEqual(refused({ audience: 'https://other.test' }), [403, 'access_denied'])
+  assert.deepEqual(refused({ audience: MANAGEMENT.slice(0, -1) }), [403, 'access_denied'])
+  assert.deepEqual(refused({ organization: 'org_1' }), [400, 'invalid_request'])
+  const without = auth0Lab(t)
+  assert.equal(parse(serverAnswer(without))['error'], 'unauthorized_client', 'no `management`')
+  const back = locationOf(lab.authorize({ audience: MANAGEMENT }))
+  assert.equal(back.searchParams.get('error'), 'access_denied', 'no user gets such a token')
+})
+
+test('every call of the Management API wants a good token and the right', t => {
+  const lab = auth0Lab(t, MANAGED)
+  const role = { roles: [lab.tenant.roles[0]!.id] }
+  const calls: Array<[string, string, string, unknown?]> = [
+    ['GET', 'users', 'any of: read:users'],
+    ['POST', 'users', 'any of: create:users', {}],
+    ['GET', 'users/auth0%7Cbob', 'any of: read:users'],
+    ['PATCH', 'users/auth0%7Cbob', 'any of: update:users', { blocked: true }],
+    ['DELETE', 'users/auth0%7Cbob', 'any of: delete:users'],
+    ['GET', 'users-by-email?email=x', 'any of: read:users'],
+    ['GET', 'users/auth0%7Cbob/roles', 'all of: read:users, read:roles, read:role_members'],
+    ['POST', 'users/auth0%7Cbob/roles', 'any of: update:users, create:role_members', role],
+    ['DELETE', 'users/auth0%7Cbob/roles', 'any of: update:users, delete:role_members', role],
+    ['GET', 'roles', 'any of: read:roles'],
+    ['GET', `roles/${role.roles[0]}`, 'any of: read:roles'],
+    ['GET', 'users/auth0%7Cbob/permissions', 'any of: read:users'],
+  ]
+  const before = lab.issued().length
+  const good: string = parse(serverAnswer(lab))['access_token']
+  const user = lab.tokens({ audience: REPORTS, scope: 'openid read:reports read:users' })
+  const [head, body, signature = ''] = good.split('.')
+  const bad = {
+    none: '',
+    altered: `${head}.${body}.${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`,
+    'for another API': parse(serverAnswer(lab, { audience: REPORTS }))['access_token'],
+    "a user's": user['access_token'],
+    "a user's ID token": user['id_token'],
+    "a user's for no API": lab.tokens()['access_token'],
+  }
+  const rightless = managementOf(lab, parse(serverAnswer(lab, { scope: 'x' }))['access_token'])
+  lab.log.length = 0
+  for (const [method, path, wants, sent] of calls) {
+    for (const [name, token] of Object.entries(bad)) {
+      const { status, said } = managementOf(lab, token)(method, path, sent)
+      const error = { statusCode: 401, error: 'Unauthorized', message: 'Invalid token.' }
+      assert.deepEqual([status, said], [401, error], `${method} ${path} ${name}`)
+    }
+    assert.deepEqual(rightless(method, path, sent), {
+      status: 403,
+      said: {
+        ...{ statusCode: 403, error: 'Forbidden', errorCode: 'insufficient_scope' },
+        message: `Insufficient scope, expected ${wants}`,
+      },
+    })
+  }
+  assert.equal(lab.log.length, calls.length * 7)
+  assert.deepEqual(lab.log.slice(5, 7), [
+    'Auth0 stand-in: GET /api/v2/users refused (401 Unauthorized)',
+    'Auth0 stand-in: GET /api/v2/users refused (403 insufficient_scope)',
+  ])
+  const issued = [good, ...Object.values(bad)].filter(token => token !== '')
+  assert.ok(!issued.some(token => lab.log.join().includes(token)))
+  assert.ok(lab.issued().length > before)
+  assert.equal(managementOf(lab, good)('GET', 'users/auth0%7Cbob').said.blocked, false)
+  // One of the three rights is not enough to read the roles of a user.
+  const some = parse(serverAnswer(lab, { scope: 'read:users read:roles' }))['access_token']
+  assert.equal(managementOf(lab, some)('GET', 'users/auth0%7Cbob/roles').status, 403)
+
+  lab.log.length = 0
+  const api = managementOf(lab, good)
+  for (const [method, path] of [
+    ...[
+      ['GET', 'clients'],
+      ['PUT', 'users'],
+      ['GET', 'users/'],
+      ['POST', 'roles'],
+    ],
+    ...[
+      ['GET', 'users/a/logs'],
+      ['GET', 'users/%'],
+    ],
+  ] as Array<[string, string]>) {
+    const { status, said } = api(method, path)
+    assert.deepEqual([status, said.statusCode, said.error], [404, 404, 'Not Found'], path)
+  }
+  assert.equal(lab.log.length, 6)
+  assert.equal(lab.log[0], 'Auth0 stand-in: GET /api/v2/clients is not in the lab (404)')
+  lab.advance(DAY_SEC)
+  assert.equal(api('GET', 'users').status, 401, 'good for a day')
+})
+
+test('the Management API lists users, and refuses what it does not know', t => {
+  const lab = auth0Lab(t, MANAGED)
+  const api = managementOf(lab)
+  const at = new Date(lab.nowSec() * 1000).toISOString()
+  const bob = api('GET', 'users/auth0%7Cbob').said
+  assert.match(bob.picture, /^https:\/\/s\.gravatar\.com\/avatar\//)
+  assert.deepEqual(bob, {
+    ...{ user_id: 'auth0|bob', email: BOB.email, email_verified: false, blocked: false },
+    ...{ name: 'bob', nickname: 'bob', picture: bob.picture, created_at: at, updated_at: at },
+    identities: [
+      {
+        ...{ connection: 'Username-Password-Authentication', provider: 'auth0' },
+        ...{ user_id: 'bob', isSocial: false },
+      },
+    ],
+  })
+  const everybody = api('GET', 'users').said
+  assert.deepEqual([everybody.length, everybody[1]], [2, bob])
+  const second = api('GET', 'users?page=1&per_page=1&include_totals=true').said
+  assert.deepEqual(second, { start: 1, limit: 1, length: 1, total: 2, users: [bob] })
+  const by = (q: string) => api('GET', `users?q=${encodeURIComponent(q)}`)
+  assert.deepEqual(by(`email:"${BOB.email.toUpperCase()}"`).said, [bob])
+  assert.deepEqual(by('email:"nobody@app-b.test"').said, [])
+  const byEmail = (email: string) => api('GET', `users-by-email?email=${email}`).said
+  assert.deepEqual([byEmail(BOB.email), byEmail(BOB.email.toUpperCase())], [[bob], []])
+
+  const queries = ['', 'email:*', 'email:"*@app-b.test"', 'email:bob@app-b.test', 'name:"bob"']
+  for (const q of [...queries, `email:"${BOB.email}" OR name:"x"`])
+    assert.equal(by(q).status, 400, q)
+  for (const path of [
+    ...['users?sort=email:1', 'users?fields=email', 'users?connection=x', 'users?per_page=101'],
+    ...['users?page=-1', 'users?include_totals=yes', 'users?page=0&page=1', 'users-by-email'],
+    ...['users/auth0%7Cbob?fields=email', 'roles?name_filter=admin', 'users-by-email?mail=x'],
+  ]) {
+    const { status, said } = api('GET', path)
+    assert.deepEqual([status, said.errorCode], [400, 'invalid_query_string'], path)
+  }
+  const missing = { statusCode: 404, error: 'Not Found', errorCode: 'inexistent_user' }
+  for (const path of ['users/auth0%7Cnobody', 'users/x/roles', 'users/x/permissions'])
+    assert.deepEqual(api('GET', path), {
+      status: 404,
+      said: { ...missing, message: 'The user does not exist.' },
+    })
+  assert.ok(lab.log.at(-1)?.endsWith('users/x/permissions refused (404 inexistent_user)'))
+})
+
+test('what the app changes is in the next token', async t => {
+  const lab = auth0Lab(t, MANAGED)
+  const api = managementOf(lab)
+  const ada = `users/${encodeURIComponent(String(idTokenOf(lab)['sub']))}`
+
+  await t.test('a name, in the ID token, the renewed one and userinfo', () => {
+    const open = lab.tokens({ scope: ALL_SCOPES })
+    const change = { name: 'Ada Lovelace', given_name: 'Ada' }
+    const { status, said } = api('PATCH', ada, change)
+    assert.deepEqual([status, said.name], [200, change.name])
+    const [name, given] = [change.name, change.given_name]
+    for (const claims of [
+      idTokenOf(lab),
+      lab.read(parse(lab.renew(open['refresh_token']))['id_token']),
+      parse(lab.userinfo(open['access_token'])),
+    ])
+      assert.deepEqual([claims['name'], claims['given_name']], [name, given])
+    const bare = lab.tokens({ audience: REPORTS, scope: 'openid' })
+    assert.ok(!JSON.stringify(lab.read(bare['access_token'])).includes('Ada'), 'only by the scope')
+    api('PATCH', ada, { given_name: null })
+    assert.equal('given_name' in idTokenOf(lab), false)
+  })
+
+  await t.test('metadata is merged at the first level', () => {
+    const user_metadata = { theme: 'dark', address: { city: 'Rome' } }
+    api('PATCH', ada, { user_metadata, app_metadata: { plan: 'pro' } })
+    const next = { user_metadata: { theme: null, address: { street: 'A 1' } } }
+    const { said } = api('PATCH', ada, next)
+    assert.deepEqual(said.user_metadata, { address: { street: 'A 1' } })
+    assert.deepEqual(said.app_metadata, { plan: 'pro' })
+    assert.equal('user_metadata' in api('PATCH', ada, { user_metadata: {} }).said, false)
+  })
+
+  await t.test('a role, taken and given', () => {
+    const [admin, viewer] = lab.tenant.roles
+    assert.deepEqual([admin?.name, viewer?.name], ['admin', 'viewer'])
+    const shown = { ...admin, description: '' }
+    assert.deepEqual(api('GET', 'roles').said, [shown, { ...viewer, description: '' }])
+    assert.deepEqual(api('GET', `roles/${admin!.id}`).said, shown)
+    assert.equal(api('GET', 'roles/rol_0').status, 404)
+    assert.deepEqual(api('GET', `${ada}/roles?include_totals=true`).said, {
+      ...{ start: 0, limit: 50, total: 1, roles: [shown] },
+    })
+    const open = lab.tokens({ scope: ALL_SCOPES })
+    assert.equal(api('POST', `${ada}/roles`, { roles: [viewer!.id, 'rol_0'] }).status, 404)
+    assert.deepEqual(idTokenOf(lab)[ROLES], ['admin'], 'all or none')
+    assert.deepEqual(api('POST', `${ada}/roles`, { roles: [viewer!.id] }), {
+      ...{ status: 204, said: null },
+    })
+    const renewed = lab.read(parse(lab.renew(open['refresh_token']))['id_token'])
+    assert.deepEqual(renewed[ROLES], ['admin', 'viewer'])
+    assert.equal(api('DELETE', `${ada}/roles`, { roles: [admin!.id] }).status, 204)
+    assert.deepEqual(idTokenOf(lab)[ROLES], ['viewer'])
+    const [right, ...more] = api('GET', `${ada}/permissions`).said
+    assert.deepEqual(
+      [right.permission_name, right.resource_server_identifier, more],
+      ['read:reports', REPORTS, []],
+    )
+  })
+
+  await t.test('a blocked account signs in no more and renews no more, until it may again', () => {
+    const open = lab.tokens({ scope: ALL_SCOPES }, BOB)
+    const code = lab.codeFor({}, BOB)
+    api('PATCH', 'users/auth0%7Cbob', { blocked: true })
+    const back = lab.signIn({}, BOB).searchParams
+    const said = [back.get('error'), back.get('error_description'), back.get('code')]
+    assert.deepEqual(said, ['unauthorized', 'user is blocked', null])
+    for (const answer of [
+      lab.renew(open['refresh_token']),
+      lab.post('/oauth/token', { ...lab.client, ...lab.exchange(code) }),
+    ])
+      assert.deepEqual([answer.status, parse(answer)['error']], [400, 'invalid_grant'])
+    api('PATCH', 'users/auth0%7Cbob', { blocked: false })
+    assert.equal(lab.renew(open['refresh_token']).status, 200)
+  })
+
+  await t.test('a new user signs in, and moves to another address and password', () => {
+    const cleo = { email: 'Cleo@App-C.test', password: 'made-up-1' }
+    const connection = 'Username-Password-Authentication'
+    const made = api('POST', 'users', { ...cleo, connection, user_id: 'cleo' })
+    assert.equal(made.status, 201)
+    assert.ok(!JSON.stringify(made.said).includes(cleo.password))
+    const { sub, name, email, email_verified } = idTokenOf(lab, cleo)
+    assert.deepEqual([sub, name, email], ['auth0|cleo', 'cleo@app-c.test', 'cleo@app-c.test'])
+    assert.equal(email_verified, false)
+    assert.equal(api('POST', 'users', { ...cleo, connection }).status, 409)
+    const taken = api('PATCH', 'users/auth0%7Ccleo', { email: ADA.email })
+    assert.equal(taken.status, 400)
+    api('PATCH', 'users/auth0%7Ccleo', { email_verified: true })
+    const moved = { email: 'cleo@new.test', password: 'made-up-2' }
+    assert.equal(api('PATCH', 'users/auth0%7Ccleo', moved).said.email_verified, false)
+    const claims = idTokenOf(lab, moved)
+    assert.deepEqual([claims['sub'], claims['email']], ['auth0|cleo', moved.email])
+    assert.throws(() => idTokenOf(lab, cleo), /no code|403/, 'the old address is nobody’s')
+    // Another user may take the old address.
+    const id = api('POST', 'users', { ...cleo, connection }).said.user_id
+    assert.match(id, /^auth0\|[0-9a-f]{24}$/)
+    assert.equal(idTokenOf(lab, cleo)['sub'], id)
+  })
+
+  await t.test('a deleted user signs in no more, renews no more, and its id is used up', () => {
+    const open = lab.tokens({ scope: ALL_SCOPES }, BOB)
+    const connection = 'Username-Password-Authentication'
+    assert.deepEqual(api('DELETE', 'users/auth0%7Cbob'), { status: 204, said: null })
+    assert.equal(api('DELETE', 'users/auth0%7Cbob').status, 204)
+    assert.throws(() => lab.tokens({}, BOB), /403/)
+    assert.equal(parse(lab.renew(open['refresh_token']))['error'], 'invalid_grant')
+    assert.equal(lab.userinfo(open['access_token']).status, 401)
+    const again = { email: BOB.email, password: BOB.password, connection }
+    assert.equal(api('POST', 'users', { ...again, user_id: 'bob' }).status, 409)
+    const { user_id } = api('POST', 'users', again).said
+    assert.equal(idTokenOf(lab, BOB)['sub'], user_id)
+    assert.equal(parse(lab.renew(open['refresh_token']))['error'], 'invalid_grant')
+  })
+
+  await t.test('what the lab cannot do is refused, and nothing is changed', () => {
+    const before = api('GET', 'users').said
+    const connection = 'Username-Password-Authentication'
+    const someone = { email: 'dan@app-d.test', password: 'made-up-1', connection }
+    for (const body of [
+      ...[
+        { ...someone, connection: 'sms' },
+        { ...someone, verify_email: true },
+      ],
+      ...[{ ...someone, phone_number: '+15550100' }, { email: someone.email, connection }, []],
+    ])
+      assert.equal(api('POST', 'users', body).said.errorCode, 'invalid_body')
+    for (const body of [
+      {},
+      { roles: ['admin'] },
+      { user_id: 'x' },
+      { email: null },
+      { blocked: 1 },
+    ])
+      assert.equal(api('PATCH', ada, body).said.errorCode, 'invalid_body', JSON.stringify(body))
+    for (const body of [{ roles: [] }, { roles: 'admin' }, undefined])
+      assert.equal(api('POST', `${ada}/roles`, body).said.errorCode, 'invalid_body')
+    assert.deepEqual(api('GET', 'users').said, before)
+    for (const secret of ['made-up-1', 'made-up-2', ADA.password])
+      assert.ok(!lab.log.join().includes(secret))
+  })
+})
+
+test('changes stay over a restart, and a clone has its own', async t => {
+  const rename = (lab: Lab, name: string) =>
+    assert.equal(managementOf(lab)('PATCH', 'users/auth0%7Cbob', { name }).status, 200)
+
+  await t.test('accounts are made at the first start only', () => {
+    const lab = auth0Lab(t, MANAGED)
+    const [, viewer] = lab.tenant.roles
+    rename(lab, 'Bobby')
+    managementOf(lab)('DELETE', 'users/auth0%7Cbob/roles', { roles: [viewer!.id] })
+    const accounts = lab.config.accounts.map(a => ({ ...a, name: 'Another', password: 'other-1' }))
+    lab.restart({ ...lab.config, accounts })
+    const claims = idTokenOf(lab, BOB)
+    assert.deepEqual([claims['name'], ROLES in claims], ['Bobby', false])
+    managementOf(lab)('DELETE', 'users/auth0%7Cbob')
+    lab.restart()
+    assert.throws(() => lab.tokens({}, BOB), /403/, 'a deleted one is not made again')
+    // The state of a tenant whose users nobody can change is as it was, and the accounts follow the file.
+    const plain = auth0Lab(t)
+    const renamed = plain.config.accounts.map(a => ({ ...a, name: 'Another' }))
+    plain.restart({ ...plain.config, accounts: renamed })
+    assert.equal(idTokenOf(plain)['name'], 'Another')
+  })
+
+  await t.test('two clones change one user: neither sees the other, and the lab sees none', () => {
+    const lab = auth0Lab(t, MANAGED)
+    rename(lab, 'Bob of the lab')
+    const [first, second] = [lab.clone(), lab.clone()]
+    const open = lab.tokens({ scope: ALL_SCOPES }, BOB)
+    const code = lab.codeFor({ scope: ALL_SCOPES }, BOB)
+    first(() => rename(lab, 'Bob of the first'))
+    second(() => rename(lab, 'Bob of the second'))
+    second(() => managementOf(lab)('PATCH', 'users/auth0%7Cbob', { blocked: true }))
+    const nameNow = () => idTokenOf(lab, BOB)['name']
+    assert.deepEqual([first(nameNow), nameNow()], ['Bob of the first', 'Bob of the lab'])
+    assert.equal(second(() => lab.signIn({}, BOB)).searchParams.get('error'), 'unauthorized')
+    // One provider: what the lab gave out is good in a clone, with the clone's own data.
+    const form = { ...lab.client, ...lab.exchange(code) }
+    const viaCode = first(() => parse(lab.post('/oauth/token', form)))
+    assert.equal(lab.read(viaCode['id_token'])['name'], 'Bob of the first')
+    assert.equal(parse(lab.post('/oauth/token', form))['error'], 'invalid_grant', 'used in a clone')
+    assert.equal(second(() => lab.renew(open['refresh_token'])).status, 400)
+    first(() => managementOf(lab)('DELETE', 'users/auth0%7Cbob'))
+    lab.restart()
+    assert.equal(nameNow(), 'Bob of the lab')
+    assert.equal(lab.renew(open['refresh_token']).status, 200)
+  })
+})
+
+test('the lab file: `management` numbers the roles, and a server needs no return address', t => {
+  const read = (signIn: object) => {
+    const repo = labRepo(t, { signIn })
+    const file = labIdpCli.readLabSignIn(repo)
+    labIdpCli.mintSignInClients(repo, file)
+    const [provider] = labIdpCli.planLabIdp(repo, file, [APP]).providers
+    const codes = labIdpCli.signInWarnings(file).map((w: { code: string }) => w.code)
+    return { provider, codes, note: labIdpCli.signInReports(file)[0].note }
+  }
+  const { provider, note } = read(MANAGED)
+  const [admin, viewer] = provider.roles
+  assert.match(admin.id, /^rol_[0-9a-f]{16}$/)
+  assert.ok(note.includes(`its roles: admin is ${admin.id}, viewer is ${viewer.id}.`), note)
+  assert.doesNotMatch(note, /Management API|client_credentials/)
+  assert.deepEqual(provider.clients[2].redirectUris, [])
+  const { claimNames: _none, ...unnamed } = MANAGED
+  assert.deepEqual(read(unnamed).codes, [], 'the app can ask for the roles')
+  // A service from before the Management API refuses a setting it does not know.
+  assert.doesNotMatch(JSON.stringify(read(SIGN_IN).provider), /"roles":\[|management/)
+})
+
 test('the lab file: made-up organizations are the same at every boot, and the message has them', t => {
   const read = (signIn: object) => {
     const repo = labRepo(t, { signIn })
@@ -711,7 +1140,16 @@ test('a malformed signIn.auth0 is refused, naming the field', t => {
   for (const logoutUris of ['/', ['bye'], ['//elsewhere.test'], ['https://*.app-a.test']])
     refused(tenant({ clients: [{ ...clients[0], logoutUris }] }), /clients\[0\]\.logoutUris must/)
   refused(tenant({ clients: [{ name: 'web' }] }), /clients\[0\]\.redirectUris/)
-  refused(tenant({ apis: [{ audience: `${ORIGIN}/api/v2/` }] }), /Management API is not in the lab/)
+  refused(tenant({ apis: [{ audience: MANAGEMENT }] }), /Management API are its `management`/)
+  const [first] = clients
+  for (const management of [[], 'read:users', ['read users']])
+    refused(tenant({ clients: [{ ...first, management }] }), /clients\[0\]\.management must list/)
+  refused(
+    tenant({ clients: [{ ...first, public: true, management: ['read:users'] }] }),
+    /clients\[0\] is public/,
+  )
+  refused(tenant({ clients: [{ ...first, public: true, redirectUris: [] }] }), /redirectUris must/)
+  refused(tenant({ clients: [{ name: 'm2m', management: ['read:users'] }] }), /none that signs any/)
   refused(tenant({ apis: [...apis, { audience: ORDERS }] }), /one audience twice/)
   refused(tenant({ defaultAudience: 'other' }), /defaultAudience must be/)
   for (const name of ['roles', 'permissions', 'org_id', 'email', 'https://app-a.auth0.com/roles'])
