@@ -174,6 +174,53 @@ test('an update that left the database alone is taken back too, while it holds a
   assert.doesNotMatch(envelope.data.message, /newer database/)
 })
 
+/** This version starts after an update that left the database alone, and its server does not become healthy. */
+async function sickUpdate(t) {
+  const pc = await computer(t, 'macOS', 7)
+  writeState(pc.home, { formerServers: { from: 7, byForm: { 7: OLDER } } })
+  return { ...pc, up: () => pc.cli('up', '--timeout', '1', '--json') }
+}
+
+test('when Docker does not list the labs, neither --back nor a failed update says that the version before is enough', async t => {
+  const pc = await sickUpdate(t)
+  const { runner } = pc.world
+  let isBroken = true
+  pc.world.runner = async (cmd, args, options) =>
+    isBroken && / volume ls .*label=/.test([cmd, ...args].join(' '))
+      ? { code: 1, stdout: '', stderr: 'the volumes are locked' }
+      : runner(cmd, args, options)
+  for (const run of [pc.up, () => back(pc)]) {
+    const { envelope, said } = await run()
+    assert.equal(envelope.status, 'error', said)
+    const { message } = envelope.data
+    assert.match(
+      message,
+      /could not check whether the version before can start the labs: .*the volumes are locked/,
+    )
+    assert.doesNotMatch(message, /needs no more|as it is|To install/)
+    assert.match(said, /kovo upgrade --back/)
+  }
+  assert.deepEqual(stands(pc, pc.rest.project), HELD)
+  isBroken = false
+  const { envelope, said } = await back(pc)
+  assert.equal(envelope.status, 'ok', said)
+  readyForOlder(pc, said)
+})
+
+test('a failed update names the labs that stay held, also when --back has nothing to do', async t => {
+  const pc = await sickUpdate(t)
+  for (const project of [pc.shopProject, pc.rest.project]) pc.labs.remove(project)
+  const { envelope, said } = await pc.up()
+  assert.equal(envelope.status, 'error', said)
+  const { message } = envelope.data
+  assert.match(
+    message,
+    /did not change Kovo's database, so the version before can open it as it is\. To install/,
+  )
+  assert.doesNotMatch(message, /needs no more/)
+  namesHeld(pc, message)
+})
+
 test('a lab that the version before started goes on when this one comes back, and one that Docker started by itself stops', async t => {
   for (const isOlderBack of [true, false]) {
     const pc = await computer(t, 'macOS')
