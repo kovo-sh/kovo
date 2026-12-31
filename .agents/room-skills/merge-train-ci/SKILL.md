@@ -97,7 +97,7 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
 
 1. Find the current bottleneck from data (queue wait, gate time, repair rounds, conflicts, flakes, red minutes).
 2. Propose the top 3–5 levers as one card; every option cites a live-checked premise (node count, headroom, lease
-   owner, measured cause) in its `<evidence>`, and an option whose check fails is dropped, not caveated. Ship each as
+   owner, measured cause) in the context block, and an option whose check fails is dropped, not caveated. Ship each as
    its own stream with a `<5 s` worker-gate guard test.
 3. Measure before/after on the SLO table; revert or iterate if the delta is not there.
 4. Before proposing a lever, check `scripts/lib/merge-train-*`, `merge-batch-*` and `gate-unit-cache*`: most classic levers already ship, so tune those first.

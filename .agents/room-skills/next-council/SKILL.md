@@ -79,18 +79,20 @@ node scripts/next-council-gate.mjs --mark-sweep '{"lastSweepSha":"<sha>","appsCo
 
 ## Step 3 — Deliver report & card(s)
 
-When an auto-seated council finishes [`council-plan`](../council-plan/SKILL.md) Step 4b, deliver its report per [Step 5](../council-plan/reference.md#step-5--deliver-the-council-report) with tag `NEXT-COUNCIL-<N>` (split `-CORE` / `-SIGNOFF` when a cited `#1`–`#5` item applies), then set the ledger entry to `"status":"proposed"`. Each option states the full path (blueprint → Wave 0 → Exit Gate) and quotes the evidence, `leaseStatus`, and `antiFpNote`.
+When an auto-seated council finishes [`council-plan`](../council-plan/SKILL.md) Step 4b, deliver its report per [Step 5](../council-plan/reference.md#step-5--deliver-the-council-report) with tag `NEXT-COUNCIL-<N>` (split `-CORE` / `-SIGNOFF` when a cited `#1`–`#5` item applies), then set the ledger entry to `"status":"proposed"`. The execute option states the full path (blueprint → Wave 0 → Exit Gate); the context block quotes the evidence, `leaseStatus`, and `antiFpNote`.
 
 ```bash
 node scripts/next-council-gate.mjs --record-proposal '{"id":"C<N>","topic":"<candidate.topic>","status":"proposed","triggerReasons":["FUNNEL_CLIFF"]}'
 ```
 
 ```xml
-<pino-action tag="NEXT-COUNCIL-<N>" context="<trigger + the number that fired it>" question="Execute the falsification-audited C<N> blueprint?">
-  <evidence><trigger evidence from the gate JSON>; leaseStatus=<…>; <antiFpNote>
-  BL check (Neon High <short-id>): cut …; kept …</evidence>
-  <option key="a" title="Execute C<N> blueprint all at once" recommended>Execute C<N> <title> all at once (Wave 0 disjoint DAG → cutover → Exit Gate C<N> + autonomous $0 falsifiers & active-objective Flash verification)</option>
-  <option key="b" title="Snooze <topic> for 24h">Snooze <topic> for 24h</option>
+<pino-context for="NEXT-COUNCIL-<N>" title="<trigger + the number that fired it>">
+<trigger evidence from the gate JSON>; leaseStatus=<…>; <antiFpNote>
+BL check (Neon High <short-id>): cut …; kept …
+</pino-context>
+<pino-action tag="NEXT-COUNCIL-<N>" question="Execute the falsification-audited C<N> blueprint?">
+  <option key="a" title="Execute C<N> blueprint all at once" recommended>C<N> <title>: Wave 0 disjoint DAG → cutover → Exit Gate C<N>, plus autonomous $0 falsifiers and active-objective Flash verification.</option>
+  <option key="b" title="Snooze <topic> for 24h">Nothing launches for 24 hours.</option>
 </pino-action>
 ```
 
