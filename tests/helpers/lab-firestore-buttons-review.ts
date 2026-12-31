@@ -3,6 +3,7 @@
  * that do what the address tells them. Used by `tests/lab-firestore-buttons-review.test.ts` and the file of that name in `tests/ui`.
  */
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import net, { type AddressInfo } from 'node:net'
 import type { TestContext } from 'node:test'
 import type { LabVendorRoutes } from '../../src/domain.ts'
@@ -38,8 +39,12 @@ export async function cuttable(t: TestContext, routes: LabVendorRoutes): Promise
   const { host, port } = routes.proxy
   const open = new Set<net.Socket>()
   const cut = (): void => open.forEach(one => one.destroy())
-  const line = net.createServer(socket => {
+  const line = http.createServer()
+  line.on('connect', (asked: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
     const on = net.connect(port, host)
+    const headers = asked.rawHeaders.map((said, i) => said + (i % 2 ? '\r\n' : ': ')).join('')
+    on.write(`CONNECT ${asked.url} HTTP/1.1\r\n${headers}\r\n`)
+    on.write(head)
     for (const [one, other] of [
       [socket, on],
       [on, socket],
@@ -51,7 +56,7 @@ export async function cuttable(t: TestContext, routes: LabVendorRoutes): Promise
     }
   })
   await new Promise<void>(done => line.listen(0, '127.0.0.1', done))
-  t.after(() => (cut(), line.close()))
+  t.after(() => (cut(), line.closeAllConnections(), line.close()))
   Object.assign(routes, { proxy: { host, port: (line.address() as AddressInfo).port } })
   return cut
 }
