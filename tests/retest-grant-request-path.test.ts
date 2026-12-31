@@ -244,17 +244,17 @@ const DELETES = proofScript(
   "afterEach(() => kovo.user('alice').fetch('/api/notes/' + created.id, { method: 'DELETE' }));",
 )
 
-/**
- * A search whose `id` runs as part of the app's query. All that the proof changes is the note it deletes on the way, with a
- * method that the script does not write out; it goes on when that fails.
- */
-const SEARCHES = `
-  const scrap = { method: ['DEL', 'ETE'].join('') };
-  await kovo.user('alice').fetch('/api/notes/1', scrap).catch(() => null);
+/** A request whose method, in two `halves`, the script does not write out; the script goes on when it fails. */
+const sends = (halves: readonly [string, string], path: string, more = '') => `
+  await kovo.user('alice').fetch('${path}', { method: ${JSON.stringify(halves)}.join('')${more} }).catch(() => null);`
+/** A search whose `id` runs as part of the app's query. All that the proof changes is what is `sent` before it. */
+const searchesAfter = (sent: string) => `${sent}
   const pair = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
   for (const [role, id] of [['baseline', pair.base], ['trueArm', pair.trueArm], ['falseArm', pair.falseArm]])
     await kovo.control(role, () => kovo.users.anon.fetch('/api/search', { query: { id } }));
 `
+const SEARCHES = searchesAfter(sends(['DEL', 'ETE'], '/api/notes/1'))
+const SEARCH_CLAIM = { oracle: 'query_differential', mode: 'sqli_boolean' }
 
 /** Bob may not read a note that Alice uploaded as a file, and a signed-out visitor does. */
 const UPLOADS = `
@@ -362,8 +362,7 @@ describe('kovo retest of a proof that deletes or uploads', () => {
 
   test('a delete that shows only on the way is not sent, and gives no verdict', async t => {
     const { origin, shop } = await publicApps(t, 'broken')
-    const claim = { oracle: 'query_differential', mode: 'sqli_boolean' }
-    const args = retestArgs(t, origin, SEARCHES, claim)
+    const args = retestArgs(t, origin, SEARCHES, SEARCH_CLAIM)
     const held = await callCommand(t, args)
     assert.ok(shop.arrived.length > 0, 'the proof ran')
     assert.equal(shop.arrived.join().includes('DELETE'), false, shop.arrived.join('\n'))
@@ -376,12 +375,26 @@ describe('kovo retest of a proof that deletes or uploads', () => {
 
   test('nor does it when the app is fixed', async t => {
     const { origin } = await publicApps(t, 'fixed')
-    const claim = { oracle: 'query_differential', mode: 'sqli_boolean' }
-    const args = retestArgs(t, origin, SEARCHES, claim)
+    const args = retestArgs(t, origin, SEARCHES, SEARCH_CLAIM)
     const held = await callCommand(t, args)
     assert.deepEqual({ ...held.said, ...NEEDS_YES }, held.said)
     const allowed = await callCommand(t, [...args, '--yes'])
     assert.equal(allowed.said.status, 'fixed', JSON.stringify(allowed.said))
+  })
+
+  test('an upload and a PUT that show only on the way are held back like a delete', async t => {
+    const { origin, shop } = await publicApps(t, 'broken')
+    const file = `, multipart: [{ name: 'body', filename: 'a.txt', contentType: 'text/plain', value: 'a' }]`
+    const upload = sends(['PO', 'ST'], '/api/notes', file)
+    const put = sends(['PU', 'T'], '/api/notes/1', `, json: { body: 'a' }`)
+    const args = retestArgs(t, origin, searchesAfter(upload + put), SEARCH_CLAIM)
+    const { exit, said, stderr } = await callCommand(t, args)
+    assert.ok(shop.arrived.length > 0, 'the proof ran')
+    const others = shop.arrived.filter(line => !line.startsWith('nobody GET /api/search?'))
+    assert.deepEqual(others, [], 'only the searches reached the app')
+    assert.deepEqual({ ...said, ...NEEDS_YES }, said)
+    assert.match(stderr, /: POST with a file upload, PUT\. They were not sent\. .*--yes/)
+    assert.equal(exit, 2)
   })
 
   test('with --yes a redirect to another origin and a destructive request stay refused', async t => {
@@ -418,6 +431,50 @@ describe('kovo retest of a proof that deletes or uploads', () => {
       const args = [...retestArgs(t, origin, proof), '--local-lab']
       const { exit, said, stderr } = await callCommand(t, args)
       assert.deepEqual([exit, said.status], [1, 'reproduced'], `${JSON.stringify(said)} ${stderr}`)
+    }
+  })
+
+  test('with --local-lab it does not ask for this computer, however its address is written', async t => {
+    using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+    t.after(givePublicAddresses({ 'app.localhost': '127.0.0.1' }))
+    const { origin } = await listenDisposable(t, notesListener('broken').listener)
+    const { port } = new URL(origin)
+    const six = await listenDisposable(t, notesListener('broken').listener, { host: '::1' })
+    const names = ['127.1', 'localhost', 'app.localhost'].map(name => `http://${name}:${port}`)
+    for (const lab of [...names, `http://[::1]:${six.port}`]) {
+      const args = [...retestArgs(t, lab, DELETES), '--local-lab']
+      const { exit, said, stderr } = await callCommand(t, args)
+      assert.deepEqual([exit, said.status], [1, 'reproduced'], `${lab} ${stderr}`)
+    }
+  })
+
+  test('with --local-lab it asks for every app that is not on this computer', async t => {
+    let connections = 0
+    const proxy = await listenDisposable(t, (_req, res) => res.destroy())
+    proxy.server.on('connection', () => connections++)
+    using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_EGRESS_PROXY: proxy.origin })
+    t.after(givePublicAddresses({}))
+    const retestAt = (origin: string) =>
+      callCommand(t, [...retestArgs(t, origin, DELETES), '--local-lab'])
+    // The last one is a container of a lab: Docker looks its name up.
+    const elsewhere = [
+      ...['10.0.0.5', '172.16.0.5', '192.168.1.20', 'host.docker.internal'],
+      ...['127.0.0.1.example', 'localhost.example', 'staging', 'web.shop-1a2b3c4d.localhost'],
+    ]
+    for (const host of elsewhere) {
+      const { exit, said, stderr } = await retestAt(`http://${host}:3000`)
+      assert.equal(connections, 0, `${host}: nothing was sent`)
+      assert.deepEqual({ ...said, ...NEEDS_YES, exchangeCount: 0 }, said, host)
+      assert.ok(stderr.includes(`http://${host}:3000 that can change or delete data`), stderr)
+      assert.match(stderr, /: POST, DELETE\. Nothing was sent\. .*--yes/)
+      assert.equal(exit, 2, host)
+    }
+    // The command takes no such address as a lab, so it ends before it could ask.
+    for (const host of ['[fd00::5]', '[fe80::1]']) {
+      const { exit, said, stderr } = await retestAt(`http://${host}:3000`)
+      assert.equal(connections, 0, `${host}: nothing was sent`)
+      assert.deepEqual([exit, said.reasonCode], [2, 'retest_setup_error'], host)
+      assert.match(stderr, /Enter an allowed local-lab HTTP\/HTTPS origin/)
     }
   })
 })
