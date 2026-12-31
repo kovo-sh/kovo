@@ -190,11 +190,7 @@ test('a boot tells the server the places it names itself, for the facts of a sca
 test('an app without a database gets no such sentence, also when it keeps other files', async t => {
   // The same start says that the app's own sign-in library is old, and is ready all the same.
   const files = { 'yarn.lock': 'better-auth@^1.7.0:\n  version "1.7.12"\n' }
-  const { said, report, data, warnings } = await bootOf(
-    t,
-    { web: web(['/uploads']) },
-    { files },
-  )
+  const { said, report, data, warnings } = await bootOf(t, { web: web(['/uploads']) }, { files })
   assert.deepEqual(
     warnings.filter(w => w.code === 'old_better_auth').map(w => w.message),
     [
