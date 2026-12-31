@@ -29,8 +29,21 @@ export type KisIntern = (value: string | object, encode: () => unknown) => unkno
 const NO_INTERN: KisIntern = (_value, encode) => encode()
 
 /**
+ * A recorded header map with each `undefined` value spelled `null`. The kernel reads both as an unrecorded value (the
+ * plane is partly recorded), but JSON drops an `undefined` key, which would replay as a fully recorded plane.
+ */
+function withUnrecordedHeaders(field: string, v: unknown): unknown {
+  if ((field !== 'requestHeaders' && field !== 'responseHeaders') || !isRec(v)) return v
+  const entries = Object.entries(v)
+  return entries.some(([, x]) => x === undefined)
+    ? Object.fromEntries(entries.map(([k, x]) => [k, x ?? null]))
+    : v
+}
+
+/**
  * Encode a kernel-call value as plain JSON: `Map` / `Set` / byte arrays become `$kis`-tagged records (nested at any depth),
- * a plain object that itself carries a `$kis` key is escaped, `undefined` fields drop (JSON semantics). Cycles throw.
+ * a plain object that itself carries a `$kis` key is escaped, `undefined` fields drop (JSON semantics; a header
+ * value never does: {@link withUnrecordedHeaders}). Cycles throw.
  */
 export function recordKernelCall(value: unknown, intern: KisIntern = NO_INTERN): unknown {
   const open = new Set<object>()
@@ -57,7 +70,7 @@ export function recordKernelCall(value: unknown, intern: KisIntern = NO_INTERN):
       const out: Record<string, unknown> = Object.fromEntries(
         Object.entries(v)
           .filter(([, x]) => x !== undefined && typeof x !== 'function')
-          .map(([k, x]) => [k, enc(x)]),
+          .map(([k, x]) => [k, enc(withUnrecordedHeaders(k, x))]),
       )
       return KIS_TAG in out ? tagged('object', { value: out }) : out
     } finally {
