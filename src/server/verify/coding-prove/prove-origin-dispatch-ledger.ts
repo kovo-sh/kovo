@@ -33,8 +33,9 @@
  * have written content ({@link OriginDispatchLedger.unansweredRequestsInWindow}: requests only).
  *
  * c111 W0-A: abandoned spans of either kind are a registered physical ceiling (`ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES`),
- * so sign-ins never push a request out. Past it the oldest span of the kind is evicted into its universe's one conservative overflow span (earliest dispatch, latest settle); a window that span may
- * overlap reports `abandonedOverflowed` so its quiesce witness fails closed instead of losing an in-flight mutation.
+ * so sign-ins never push a request out. Past it the oldest span of the kind is evicted into its universe's one conservative
+ * overflow span (earliest dispatch, latest settle); a window that span may overlap reports `abandonedOverflowed`,
+ * so its quiesce witness fails closed instead of losing an in-flight mutation.
  */
 import {
   CANONICAL_UNIVERSE,

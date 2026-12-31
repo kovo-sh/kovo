@@ -7,7 +7,8 @@ import type {
   SettledProofClaim,
 } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { sealedRoundFactOf } from './prove-handshake-ledger.ts'
+import { confirmedChainCompositeOf } from './prove-chain-settlement.ts'
+import { HANDSHAKE_HOP_ROLE, sealedRoundFactOf } from './prove-handshake-ledger.ts'
 import { attestedOwnersOf } from './prove-probe-owners.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import type { RejectedRoundRecord } from './prove-rejection-diagnostics.ts'
@@ -47,17 +48,22 @@ function confirmationsOf(result: RoundExecutionResult): readonly Confirmation[] 
 
 /**
  * The receipt as it is persisted: a hop of the round's own sign-in (`user.loginAs`), which the round holds under a ledger
- * id, is cited by the id of its sealed fact. One without a fact keeps its ledger id, which the sink refuses.
+ * id, is cited by the id of its sealed fact. One without a fact keeps its ledger id, which the sink refuses. Every other
+ * receipt stays the object it is; a composite chain's always does, since the object is what binds it to its chain.
  */
 function receiptOnFactLog(
   { result: { receipt }, attempt }: ConfirmedRound,
   factLog: HostFactLog | undefined,
 ): RoundExecutionResult['receipt'] | null {
   if (receipt === undefined) return null
+  if (factLog === undefined || confirmedChainCompositeOf(receipt) !== null) return receipt
   const cited = receiptExchangeIdsOf(receipt)
-  if (factLog === undefined || cited.size === 0) return receipt
+  const signInHops = attempt.exchanges.filter(
+    e => e.roleTag === HANDSHAKE_HOP_ROLE && cited.has(e.exchangeId),
+  )
+  if (signInHops.length === 0) return receipt
   const facts = new Map(
-    attempt.exchanges.map(e => [e.exchangeId, sealedRoundFactOf(e, factLog)?.exchangeId]),
+    signInHops.map(e => [e.exchangeId, sealedRoundFactOf(e, factLog)?.exchangeId]),
   )
   return { ...receipt, exchangeIds: [...cited].map(id => facts.get(id) ?? id) }
 }

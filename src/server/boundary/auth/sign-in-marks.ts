@@ -5,8 +5,9 @@
  * overlaps it is not confirmed on it. The sign-in itself waits for nobody, since a proof may be waiting for its session.
  *
  * Which run a sign-in names plays no part: a check of an account names none, and another run's sign-in writes to the same
- * app. Who asked for it does ({@link SignInAsker}), and each mark says so. A scan that starts while a sign-in is under way gets its mark then. One list serves the whole server process, which
- * holds this module twice (`module-copy-brand.ts`).
+ * app. Who asked for it does ({@link SignInAsker}): a round's own finished sign-in may count as that round's own write.
+ * A scan that starts while a sign-in is under way gets its mark then. One list serves the whole server process, which holds
+ * this module twice (`module-copy-brand.ts`).
  */
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 
