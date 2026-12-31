@@ -360,6 +360,14 @@ test('an inconclusive test names the request of the page that Kovo saw name the 
   const [again] = byDocument.commands
   assert.ok(again?.includes(` --origin ${data} --verify-path `) && again.includes('users/Uq81fZ'))
 
+  // The account has no token for that address: the check says so once, whether or not it could tell the rest.
+  const notAtGateway = `No request of a scan goes to ${data} as this account, because x.`
+  for (const outcome of ['ok', 'inconclusive']) {
+    const answer = { outcome, session: 'signed_in', notAtGateway, authHint: notAtGateway }
+    const { env } = await kovo(t, withData, ['test', 'ada'], answer)
+    assert.equal(env.data.message.split(notAtGateway).length, 2, env.data.message)
+  }
+
   const url = 'http://app-a-web:3000/api/session'
   const post = { ...undecided, accountRead: { kind: 'address', method: 'POST', url } }
   const byPost = await kovo(t, people, ['test', 'ada'], post)

@@ -34,8 +34,8 @@ import { WORKOS } from './lab-workos.mjs'
  *   `home`: where the volume is in the service
  * @typedef {{ networks: string[], aliasOf: (name: string) => string }} LabNames `networks`: the keys of the lab's networks; `aliasOf`: a
  *   name that only this lab has, the one in its addresses (`labHost`)
- * @typedef {'none' | 'supabase'} LabGatewayOf which other service of the lab has the one address beside the app's that a scan tests
- *   (`lab-register.mjs`), if any
+ * @typedef {'none' | 'supabase' | 'server_too_old'} LabGatewayOf which other service of the lab has the one address beside the app's
+ *   that a scan tests (`lab-register.mjs`), if any; `server_too_old`: nobody has it, because Kovo's server cannot guard it yet
  * @typedef {{ service: string, files: (leaf: { cert: string, key: string }) => ServiceFile[],
  *   waitedFor: Record<string, { condition: string }>,
  *   containers: (labels: Record<string, string>, lab: LabNames) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside

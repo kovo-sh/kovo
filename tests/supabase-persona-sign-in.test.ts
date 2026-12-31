@@ -140,8 +140,8 @@ describe("the lab's public keys", () => {
     }
     assert.ok(publicHeaders.length > 0 && publicHeaders.every(h => h.origin === GATEWAY))
     const again = await registerLabProject(rpc, projectId, APP, 'app-a', { kind: 'none' })
-    const oldGateway = { kind: 'removed', origin: GATEWAY }
-    assert.deepEqual(again, { kind: 'registered', projectId, oldGateway })
+    const oldGateway = { kind: 'removed', origins: [GATEWAY] }
+    assert.deepEqual(again, { kind: 'registered', projectId, oldGateway, taken: 'whole' })
     assert.deepEqual(store().boundaryRows.projectLabGateway(projectId), { kind: 'none' })
   })
 

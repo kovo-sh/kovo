@@ -17,12 +17,13 @@ export interface LabHeaderLine {
 }
 
 /**
- * Which of an account's tokens go to a gateway. `as_sent`: those a page was seen to send there. `audience`: those issued for this
- * audience (RFC 7519 §4.1.3) and no other, wherever the page sent them; a token that names no audience is not one of them.
+ * Which of an account's tokens go to a gateway. `as_sent`: those a page was seen to send there. `audience`: those that `issuer`
+ * (RFC 7519 §4.1.1) issued to this account's user for `audience` alone (§4.1.3), wherever the page sent them. Both are compared to the
+ * letter: a session cookie of the same project has another issuer, and a list of audiences is not this one.
  */
 export type LabGatewayTokens =
   | { readonly kind: 'as_sent' }
-  | { readonly kind: 'audience'; readonly audience: string }
+  | { readonly kind: 'audience'; readonly audience: string; readonly issuer: string }
 
 /**
  * Under which address the app's pages call a gateway. `other`: under this origin, a public one that is never the project's own and
@@ -91,7 +92,11 @@ export const registerLabGatewaySchema = z.object({
       tokens: z
         .discriminatedUnion('kind', [
           z.object({ kind: z.literal('as_sent') }),
-          z.object({ kind: z.literal('audience'), audience: z.string().min(1) }),
+          z.object({
+            kind: z.literal('audience'),
+            audience: z.string().min(1),
+            issuer: z.string().min(1),
+          }),
         ])
         .default(AS_SENT),
       calledAs: z

@@ -87,20 +87,17 @@ describe('what the rule sends', () => {
 })
 
 describe('tokens that are not of exactly this audience, or no token of a user', () => {
-  const ANY =
-    '`isIssuedFor` (custody/lab-gateway.ts) reads the audience alone, and finds it in a list too'
-  const LONGEST =
-    '`gatewayTokenOf` (custody/lab-gateway.ts) takes the token that lasts longest of all with this audience, whatever it is'
-  const cases: [string, string, string][] = [
+  /** The last: whether a page may hold it beside the account's own. */
+  const cases: [string, string, boolean][] = [
     [
       'one with other audiences beside it in a list',
       jwt({ aud: [AUDIENCE, 'https://other.example.test'], sub: 'ada' }),
-      ANY,
+      false,
     ],
     [
       'one of an OpenID provider whose client has the name of the project',
       jwt({ iss: 'https://idp.example.test/', aud: AUDIENCE, sub: 'ada', nonce: 'n-1' }),
-      ANY,
+      false,
     ],
     [
       'a session cookie of Firebase',
@@ -108,64 +105,51 @@ describe('tokens that are not of exactly this audience, or no token of a user', 
         ...{ iss: `https://session.firebase.google.com/${AUDIENCE}`, aud: AUDIENCE, sub: 'ada' },
         exp: inAnHour() + 5 * DAYS,
       }),
-      LONGEST,
+      true,
     ],
     [
       'a renewal token',
       jwt({ aud: AUDIENCE, sub: 'ada', typ: 'Refresh', exp: inAnHour() + 30 * DAYS }),
-      LONGEST,
+      true,
     ],
   ]
-  for (const [what, token, reason] of cases) {
-    test(
-      `${what} does not arrive when it was pasted`,
-      todayFails(reason, 'it arrived'),
-      async t => {
-        const lab = await dataAddressLab(t)
-        lab.byHand('ada', 'bearer', token)
-        await lab.ask('ada', lab.data.origin).catch(() => null)
-        const arrived = askedWith(lab.data.got).some(({ authorization }) => authorization !== null)
-        assert.ok(!arrived, 'it arrived')
-      },
-    )
+  for (const [what, token, isInPage] of cases) {
+    test(`${what} does not arrive when it was pasted`, async t => {
+      const lab = await dataAddressLab(t)
+      lab.byHand('ada', 'bearer', token)
+      await lab.ask('ada', lab.data.origin).catch(() => null)
+      const arrived = askedWith(lab.data.got).some(({ authorization }) => authorization !== null)
+      assert.ok(!arrived, 'it arrived')
+    })
     // What a scan loses: the account asks with a token that Firestore refuses, though the page holds the right one.
-    if (reason === LONGEST)
-      test(
-        `${what} in the page does not take the place of the account's ID token`,
-        todayFails(reason, 'the other one arrived'),
-        async t => {
-          const lab = await dataAddressLab(t)
-          const own = idToken('ada')
-          await lab.byPage('ada', { stored: { auth: JSON.stringify({ own, more: token }) } })
-          await lab.ask('ada', lab.data.origin)
-          assert.deepEqual(askedWith(lab.data.got), [bearer(own)], 'the other one arrived')
-        },
-      )
+    if (isInPage)
+      test(`${what} in the page does not take the place of the account's ID token`, async t => {
+        const lab = await dataAddressLab(t)
+        const own = idToken('ada')
+        await lab.byPage('ada', { stored: { auth: JSON.stringify({ own, more: token }) } })
+        await lab.ask('ada', lab.data.origin)
+        assert.deepEqual(askedWith(lab.data.got), [bearer(own)], 'the other one arrived')
+      })
   }
 })
 
 describe('whose token it is', () => {
-  test(
-    "the token of somebody else that the page also holds does not go out as the account's",
-    todayFails(
-      '`gatewayTokenOf` (custody/lab-gateway.ts) never compares the `sub` with that of the token the account signs in with',
-      "the guest's arrived",
-    ),
-    async t => {
-      const lab = await dataAddressLab(t)
-      const own = idToken('ada')
-      const guest = idToken('guest', { exp: inAnHour() + 60 })
-      await lab.byPage('ada', { stored: { auth: own, preview: guest }, sends: [own] })
-      await lab.ask('ada', lab.data.origin)
-      await lab.ask('ada', lab.app.origin)
-      assert.deepEqual(askedWith(lab.app.got), [bearer(own)], 'the app gets the right one')
-      assert.deepEqual(askedWith(lab.data.got), [bearer(own)], "the guest's arrived")
-    },
-  )
+  test("the token of somebody else that the page also holds does not go out as the account's", async t => {
+    const lab = await dataAddressLab(t)
+    const own = idToken('ada')
+    const guest = idToken('guest', { exp: inAnHour() + 60 })
+    await lab.byPage('ada', { stored: { auth: own, preview: guest }, sends: [own] })
+    await lab.ask('ada', lab.data.origin)
+    await lab.ask('ada', lab.app.origin)
+    assert.deepEqual(askedWith(lab.app.got), [bearer(own)], 'the app gets the right one')
+    assert.deepEqual(askedWith(lab.data.got), [bearer(own)], "the guest's arrived")
+  })
 
   const gateway: LabGateway = gatewayAt('http://app-a-firestore:8080')
   const picked = (...seen: string[]) => {
-    const found = gatewayTokenOf(gateway, ['http://app-a-firestore:8080'], seen)
+    const as = { issuer: `https://securetoken.google.com/${AUDIENCE}`, subject: 'ada' }
+    const account = { kind: 'signed_in', as } as const
+    const found = gatewayTokenOf(gateway, ['http://app-a-firestore:8080'], account, seen)
     return found.kind === 'bound' ? found.token : assert.fail(found.kind)
   }
   test('after a renewal the new token goes, also when both end in the same second', () => {
@@ -179,17 +163,10 @@ describe('whose token it is', () => {
     assert.equal(picked(old, later), later)
     assert.equal(picked(later, old), later, 'an old one that is still in the storage')
   })
-  test(
-    'after a renewal the new token goes, also when it ends before the old one',
-    todayFails(
-      '`gatewayTokenOf` compares ends, not `iat`; the tokens the page ever sent stay in `interceptedBearers`',
-      'the old one goes on',
-    ),
-    () => {
-      const now = inAnHour() - 3600
-      const old = idToken('ada', { iat: now, exp: now + 7200 })
-      const renewed = idToken('ada', { iat: now + 600, exp: now + 4200 })
-      assert.equal(picked(old, renewed), renewed, 'the old one goes on')
-    },
-  )
+  test('after a renewal the new token goes, also when it ends before the old one', () => {
+    const now = inAnHour() - 3600
+    const old = idToken('ada', { iat: now, exp: now + 7200 })
+    const renewed = idToken('ada', { iat: now + 600, exp: now + 4200 })
+    assert.equal(picked(old, renewed), renewed, 'the old one goes on')
+  })
 })

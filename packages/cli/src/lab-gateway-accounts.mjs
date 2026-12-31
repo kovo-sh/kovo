@@ -6,32 +6,43 @@ import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./lab-register.mjs').LabGateway} LabGateway
- * @typedef {{ code: 'accounts_without_gateway' | 'old_gateway_removed', message: string }} GatewayWarning
+ * @typedef {{ code: 'accounts_without_gateway' | 'old_gateway_removed' | 'gateway_needs_newer_server', message: string }} GatewayWarning
  */
 
 /**
  * An account keeps the addresses it was added with, and Kovo cannot add one: it signs in again only with a password that it does not
  * show. So the boot names those that lack the gateway, with the commands. Supabase's is as old as the accounts of such a lab.
  * @param {{ platform: string }} ctx @param {import('./lab-register.mjs').LabRpc} rpc
- * @param {{ repo: string, projectId: string, origin: string, gateway: LabGateway, oldGateway: import('./lab-register.mjs').OldGateway }} lab
+ * @param {{ repo: string, projectId: string, origin: string, gateway: LabGateway, oldGateway: import('./lab-register.mjs').OldGateway,
+ *   taken: import('./lab-register.mjs').GatewayTaken }} lab
  *   `origin`: the app's @returns {Promise<GatewayWarning[]>}
  */
-export async function gatewayWarnings(ctx, rpc, { repo, projectId, origin, gateway, oldGateway }) {
-  const isForSome = gateway.kind === 'gateway' && gateway.tokens.kind === 'audience'
-  if (!isForSome && oldGateway.kind === 'none') return []
+export async function gatewayWarnings(ctx, rpc, { repo, projectId, origin, gateway, oldGateway, taken }) {
+  const isForSome = taken === 'whole' && gateway.kind === 'gateway' && gateway.tokens.kind === 'audience'
+  if (!isForSome && oldGateway.kind === 'none' && taken === 'whole') return []
   const detail = await rpc('projectData', { projectId })
   const personas = personaViews(detail)
   /** @type {GatewayWarning[]} */
   const warnings = []
   if (oldGateway.kind === 'removed') {
-    const naming = personas.filter(p => p.originAllowlist.includes(oldGateway.origin)).map(p => p.handle)
+    const { origins } = oldGateway
+    const names = (/** @type {typeof personas[number]} */ p) => p.originAllowlist.some(o => origins.includes(o))
+    const naming = personas.filter(p => names(p) && p.originAllowlist.some(o => !origins.includes(o))).map(p => p.handle)
+    const [it, there] = origins.length === 1 ? ['it', 'this one'] : ['them', 'these']
     warnings.push({
       code: 'old_gateway_removed',
-      message: `Kovo took ${oldGateway.origin} out of the project: an earlier boot had put it there, and this lab does not answer there ` +
-        `any more.${naming.length === 0 ? '' : ` The accounts ${naming.join(', ')} still name it, which does no harm: they sign in and ` +
-          'are tested at their other addresses, and no scan asks this one.'}`,
+      message: `Kovo took ${origins.join(', ')} out of the project: an earlier boot had put ${it} there, and this lab does not answer ` +
+        `there any more.${naming.length === 0 ? '' : ` The accounts ${naming.join(', ')} still name ${it}, which does no harm: they sign ` +
+          `in and are tested at their other addresses, and no scan asks ${there}.`}`,
     })
   }
+  if (taken === 'server_too_old')
+    warnings.push({
+      code: 'gateway_needs_newer_server',
+      message: 'Firestore is not tested by requests until Kovo\'s server is updated: this server does not know the rule that keeps other ' +
+        `tokens away from its address, so Kovo did not add it to the project. Run \`${kovoCommand(['upgrade'], ctx)}\`, then ` +
+        `\`${kovoCommand(['lab', 'boot', '--json'], ctx)}\`.`,
+    })
   if (!isForSome) return warnings
   // An account that signs in nowhere itself has no token of the lab's.
   const without = personas.filter(p =>

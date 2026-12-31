@@ -10,8 +10,8 @@ import { connect } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { connect as connectTls } from 'node:tls'
 import { startFakeEmulator } from './helpers/fake-firestore-emulator.ts'
+import { madeUpAccountValue } from '../src/server/boundary/auth/made-up-credential.ts'
 import { FIRESTORE, PROJECT, startFirestoreLab } from './helpers/firestore-lab.ts'
-import { todayFails } from './helpers/lab-data-address-review.ts'
 
 const RULES = readFileSync(new URL('./fixtures/firestore-questions.rules', import.meta.url), 'utf8')
 const DATABASE = `projects/${PROJECT}/databases/(default)`
@@ -156,28 +156,29 @@ test('the port for plain calls speaks no HTTP/2, opens no channel, and an open c
   assert.ok(!lab.log.join('\n').includes('eyJ'), 'the log holds no token')
 })
 
-test(
-  'two made-up tokens of the same account are refused alike, as the check of a script login needs it',
-  todayFails(
-    'Kovo ends a made-up token with random characters (`madeUpJwt`, made-up-credential.ts). One end in 16 is whole base64url, and the ' +
-      "lab's Firestore calls that one forged (403) and the others no token of Firebase (401). The check of a login takes two that " +
-      'differ for an unsteady app (`sameControl`, persona-token-discovery.ts), so about one login in nine that is checked at ' +
-      'this address fails',
-    'refused in two ways',
-  ),
-  async t => {
-    const { both, user } = await startLab(t)
-    const [header, payload] = user.slice('Bearer '.length).split('.')
-    const whole = randomBytes(256).toString('base64url')
-    // The last character of 256 bytes holds two bits of them and four that a whole text leaves at zero.
-    const cut = `${whole.slice(0, -1)}${whole.endsWith('B') ? 'C' : 'B'}`
-    const statuses = []
-    for (const signature of [whole, cut]) {
-      const authorization = `authorization: Bearer ${header}.${payload}.${signature}`
-      const { plain } = await both(`GET ${DOCUMENTS}/kc_open/a`, [authorization])
-      assert.deepEqual(plain.asked, [], 'neither goes on')
-      statuses.push(plain.status)
-    }
-    assert.equal(statuses[0], statuses[1], 'refused in two ways')
-  },
-)
+test('two made-up tokens of the same account are refused alike, as the check of a script login needs it', async t => {
+  const { both, user, lab } = await startLab(t)
+  const [header, payload] = user.slice('Bearer '.length).split('.')
+  const whole = randomBytes(256).toString('base64url')
+  // The last character of 256 bytes holds two bits of them and four that a whole text leaves at zero.
+  const cut = `${whole.slice(0, -1)}${whole.endsWith('B') ? 'C' : 'B'}`
+  const statuses = []
+  for (const signature of [whole, cut]) {
+    const authorization = `authorization: Bearer ${header}.${payload}.${signature}`
+    const { plain } = await both(`GET ${DOCUMENTS}/kc_open/a`, [authorization])
+    assert.deepEqual(plain.asked, [], 'neither goes on')
+    statuses.push(plain.status)
+  }
+  assert.equal(statuses[0], statuses[1], 'refused in two ways')
+  // What Kovo sends itself: one answer for all of them, the recorded one for a token that nobody signed.
+  const own = { path: `${DOCUMENTS}/kc_open/a`, port: lab.started.plainPort }
+  const answers = new Map<number, number>()
+  for (let sent = 0; sent < 400; sent += 1) {
+    const authorization = `Bearer ${madeUpAccountValue(user.slice('Bearer '.length))}`
+    const { status } = await fetch(`http://127.0.0.1:${own.port}${own.path}`, {
+      headers: { authorization },
+    })
+    answers.set(status, (answers.get(status) ?? 0) + 1)
+  }
+  assert.deepEqual([...answers], [[403, 400]])
+})

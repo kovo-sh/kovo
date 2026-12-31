@@ -11,7 +11,9 @@ import { join } from 'node:path'
 import { mock, test, type TestContext } from 'node:test'
 import { setImmediate as turn } from 'node:timers/promises'
 import type { AuthenticateResult } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { registerLabVendorRoutesSchema } from '../src/domain.ts'
 import { registerLabGateway } from '../src/server/boundary/custody/lab-gateway.ts'
+import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import {
   buildPersonaHeader,
   createProjectPersona,
@@ -23,6 +25,7 @@ import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { expiredAt } from './helpers/refresh-trigger.ts'
 import { recordWrite } from './helpers/refresher-inputs-store.ts'
+import { scriptedFirebase } from './helpers/scripted-firebase-service.ts'
 import { ScriptedSignInManager, type PageScript } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -42,7 +45,7 @@ interface App {
   readonly serverRenews: boolean
   /** Where the page keeps the token: a cookie, or its storage, from where it sends it as a bearer once. */
   readonly keeps?: 'cookie' | 'storage'
-  /** The lab's gateway, which takes the tokens for this audience: the app's own. */
+  /** The lab's gateway, which takes the provider's tokens for this audience: the app's own. */
   readonly gateway?: { readonly origin: string; readonly audience: string }
 }
 
@@ -136,6 +139,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     }
     const inStorage = app.keeps === 'storage'
     return {
+      ...(app.gateway ? { asksFirebase: true as const } : {}),
       signedIn: async (send, { body }) => {
         const given = JSON.parse(body) as { email: string; token: string }
         Object.assign(page, { account: given.email, subject: given.email })
@@ -202,10 +206,15 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     const { origin: at, audience } = app.gateway
     const gateway = {
       kind: 'gateway' as const,
-      ...{ origin: at, publicHeaders: [], tokens: { kind: 'audience' as const, audience } },
+      ...{ origin: at, publicHeaders: [] },
+      tokens: { kind: 'audience' as const, audience, issuer: PROVIDER },
       calledAs: { kind: 'itself' as const },
     }
     registerLabGateway(store, { requestId: randomUUID(), projectId, gateway })
+    // The lab's sign-in service names whoever signs in.
+    const routes = await scriptedFirebase(t, email => mint(email, Date.now()))
+    const asked = { requestId: randomUUID(), projectId, routes }
+    registerLabVendorRoutes(store, registerLabVendorRoutesSchema.parse(asked))
   }
   const personaIds = handles.map(
     handle =>

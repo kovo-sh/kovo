@@ -41,7 +41,7 @@ import {
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
-import { addNamedAddresses } from './lab-address.mjs'
+import { addNamedAddresses, namedOrigins } from './lab-address.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
@@ -667,7 +667,8 @@ async function bootLab(ctx, input, secrets, egress) {
   // A project has one gateway, and Supabase's comes first.
   const gateway = supabase.kind === 'off' && firestore.kind === 'on'
     ? firestoreGateway(firestore.projectId, hostOf) : supabaseGateway(repoDir, supabase)
-  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), gateway)
+  const lent = { model, root: labRoot, project, form: naming.form, entry: { service, network: network.name, alias, origin } }
+  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), gateway, namedOrigins(lent))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
   const forgot = await forgetEndedSessions(input.rpc, input.home, project, registered.projectId)
   if (forgot.kind === 'failed') return failed('register', 'kovo', [], redactText(forgot.reason))
@@ -708,11 +709,10 @@ async function bootLab(ctx, input, secrets, egress) {
   writeLabRecord(input.home, project, record)
 
   const services = readyServices(await serviceStates(lab))
-  const lent = { model, root: labRoot, project, form: naming.form, entry: { service, network: network.name, alias, origin } }
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
-  const { projectId, oldGateway } = registered
-  const ofGateway = await gatewayWarnings(ctx, input.rpc, { repo: repoDir, projectId, origin, gateway, oldGateway })
+  const { projectId, oldGateway, taken } = registered
+  const ofGateway = await gatewayWarnings(ctx, input.rpc, { repo: repoDir, projectId, origin, gateway, oldGateway, taken })
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
   const emptied = await firestoreEmptied(engine, { project, override, attempt: 'boot', before })
   const unsaved = firestore.kind === 'on' ? await saveFirestore(engine, project, firestore.projectId, EMULATOR_ADDRESS) : []
@@ -727,7 +727,7 @@ async function bootLab(ctx, input, secrets, egress) {
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
       ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
-      ...serviceReports(signInServices, signInRoutes(signInFile), supabase.kind === 'on' ? 'supabase' : 'none'),
+      ...serviceReports(signInServices, signInRoutes(signInFile), supabase.kind === 'on' ? 'supabase' : taken === 'server_too_old' ? 'server_too_old' : 'none'),
       ...notCoveredReports(prepared.notCovered),
     ],
     database,

@@ -5,6 +5,7 @@
 // A lab that turns `secureAddress` on or off gets other addresses, and what a project holds (sign-ins, findings, approvals) is of the
 // old ones. So it gets another project: the one it had at these addresses before, else a new one.
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { redactText } from './fix-prompt.mjs'
 import { isOtherForm } from './lab-engine.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -12,15 +13,17 @@ import { kovoCommand } from './user-command.mjs'
 /**
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
  * @typedef {{ kind: 'none' } | { kind: 'gateway', origin: string, publicHeaders: { name: string, value: string }[],
- *     tokens: { kind: 'as_sent' } | { kind: 'audience', audience: string },
+ *     tokens: { kind: 'as_sent' } | { kind: 'audience', audience: string, issuer: string },
  *     calledAs: { kind: 'itself' } | { kind: 'other', origin: string, dataPath: string } }} LabGateway
  *   the lab's second first-party origin (its Supabase gateway, or its Firestore), which serves the app's API and no page, the header
  *   lines every signed-out visitor sends it, whose tokens go there, and under which address the pages call it
  *   (`src/domain/lab-gateway.ts`)
- * @typedef {{ kind: 'none' } | { kind: 'removed', origin: string }} OldGateway the address an earlier boot had put into the project
- *   and this one took out
- * @typedef {{ kind: 'registered', projectId: string, oldGateway: OldGateway }
- *   | { kind: 'changed', projectId: string, before: string, isNew: boolean, oldGateway: OldGateway }
+ * @typedef {{ kind: 'none' } | { kind: 'removed', origins: string[] }} OldGateway the addresses that earlier boots had put into the
+ *   project and this one took out
+ * @typedef {'whole' | 'server_too_old'} GatewayTaken `server_too_old`: the server knows no rule about tokens, so the project has neither
+ *   the gateway nor its address
+ * @typedef {{ kind: 'registered', projectId: string, oldGateway: OldGateway, taken: GatewayTaken }
+ *   | { kind: 'changed', projectId: string, before: string, isNew: boolean, oldGateway: OldGateway, taken: GatewayTaken }
  *   | { kind: 'failed', reason: string }} LabRegistration `changed`: another project than `before`, because the lab has other addresses
  *   now; `isNew`: it had none at these
  * @typedef {{ code: typeof PROJECT_CHANGED, message: string }} ProjectChangedWarning
@@ -76,13 +79,13 @@ export function changedProjectWarnings(ctx, registered) {
  * approved in its default scope).
  * @param {LabRpc} rpc @param {string | null} knownId the lab record's (or setup's) project, null when none
  * @param {string} origin the app's @param {string} repoName @param {LabGateway} gateway approved like the app's origin, and
- *   registered as what it is, so no account is ever signed in or checked there @returns {Promise<LabRegistration>}
+ *   registered as what it is, so no account is ever signed in or checked there
+ * @param {string[]} [named] the other addresses that this boot stands for: they stay, and are added elsewhere (`lab-address.mjs`)
+ * @returns {Promise<LabRegistration>}
  */
-export async function registerLabProject(rpc, knownId, origin, repoName, gateway) {
-  const alsoOwn = gateway.kind === 'gateway' ? [gateway.origin] : []
+export async function registerLabProject(rpc, knownId, origin, repoName, gateway, named = []) {
   const own = (projectId, asset) =>
     rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: BY_BOOT, thirdParty: false })
-  const registerGateway = projectId => rpc('registerLabGateway', { requestId: randomUUID(), projectId, gateway })
   try {
     const ws = await rpc('workspaceData', undefined)
     const projects = Array.isArray(ws?.projects) ? ws.projects : []
@@ -94,21 +97,19 @@ export async function registerLabProject(rpc, knownId, origin, repoName, gateway
     const known = knownId !== null && projects.some(p => p?.id === knownId) ? await read(knownId) : null
     const knownOrigins = known === null ? [] : originsOf(known.detail?.project, known.assets)
     const left = known !== null && !knownOrigins.includes(origin) && isOfOtherForm(knownOrigins) ? known.projectId : null
-    /** @param {string} projectId @param {string | null} before @param {boolean} isNew @param {OldGateway} oldGateway
+    /** @param {string} projectId @param {string | null} before @param {boolean} isNew @param {{ oldGateway: OldGateway, taken: GatewayTaken }} of
      * @returns {LabRegistration} */
-    const registered = (projectId, before, isNew, oldGateway) =>
-      before === null ? { kind: 'registered', projectId, oldGateway } : { kind: 'changed', projectId, before, isNew, oldGateway }
+    const registered = (projectId, before, isNew, of) =>
+      before === null ? { kind: 'registered', projectId, ...of } : { kind: 'changed', projectId, before, isNew, ...of }
     const seeded = known === null || left !== null ? seededLabProject(projects, origin) : null
     const existing = seeded !== null ? await read(seeded) : left === null ? known : null
     if (existing !== null) {
       const { projectId, detail } = existing
       const has = existing.assets.map(a => a?.origin)
-      for (const asset of [origin, ...alsoOwn].filter(o => !has.includes(o))) await own(projectId, asset)
-      // The address goes first: a boot that breaks off between the two finds it again by what is still registered.
-      const oldGateway = await withoutOldGateway(rpc, projectId, detail, [origin, ...alsoOwn])
-      // A lab that no longer runs a gateway forgets the last boot's.
-      if (gateway.kind === 'gateway' || detail?.project?.labGateway?.kind === 'gateway') await registerGateway(projectId)
-      return registered(projectId, left, false, oldGateway)
+      if (!has.includes(origin)) await own(projectId, origin)
+      const { taken, assets } = await registerGateway(rpc, own, { ...existing, gateway, before: detail?.project?.labGateway })
+      const stands = [origin, ...named, ...(gateway.kind === 'gateway' ? [gateway.origin] : [])]
+      return registered(projectId, left, false, { oldGateway: await withoutOldAddresses(rpc, projectId, assets, stands), taken })
     }
     const project = await rpc('createProject', {
       requestId: randomUUID(),
@@ -117,11 +118,10 @@ export async function registerLabProject(rpc, knownId, origin, repoName, gateway
       environment: 'local-lab',
     })
     if (!isProjectId(project?.id)) return { kind: 'failed', reason: 'The Kovo server returned no usable project id.' }
-    for (const asset of alsoOwn) await own(project.id, asset)
-    if (gateway.kind === 'gateway') await registerGateway(project.id)
+    const { taken } = await registerGateway(rpc, own, { projectId: project.id, assets: [], gateway, before: undefined })
     // Without a record of the lab only its old address says that there is one from before.
     const before = left ?? projects.find(p => p?.environment === 'local-lab' && isProjectId(p.id) && isOfOtherForm(originsOf(p, [])))?.id
-    return registered(project.id, before ?? null, true, { kind: 'none' })
+    return registered(project.id, before ?? null, true, { oldGateway: { kind: 'none' }, taken })
   } catch (error) {
     const line =
       String(error?.message ?? error)
@@ -135,16 +135,37 @@ export async function registerLabProject(rpc, knownId, origin, repoName, gateway
 }
 
 /**
- * Take the address of the gateway before out of the project when the lab has another one now, or none: nothing answers there any more.
- * One that somebody else put into the project stays.
- * @param {LabRpc} rpc @param {string} projectId @param {any} detail `projectData` @param {string[]} own the lab's addresses now
+ * Give the project the lab's gateway, or take the last boot's from it. A server drops what it does not know of a registration without a
+ * word, and a gateway without its rule about tokens would get any of them. So the boot reads back what the server took of that rule;
+ * when that is not all of it, the project has neither the gateway nor the address that a boot added for it.
+ * @param {LabRpc} rpc @param {(projectId: string, asset: string) => Promise<any>} own adds an address
+ * @param {{ projectId: string, assets: any[], gateway: LabGateway, before: any }} project `before`: the gateway it has
+ * @returns {Promise<{ taken: GatewayTaken, assets: any[] }>} `assets`: those of before, and none that this took out
+ */
+async function registerGateway(rpc, own, { projectId, assets, gateway, before }) {
+  const register = (/** @type {LabGateway} */ now) => rpc('registerLabGateway', { requestId: randomUUID(), projectId, gateway: now })
+  if (gateway.kind === 'none') {
+    if (before?.kind === 'gateway') await register(gateway)
+    return { taken: 'whole', assets }
+  }
+  if (!assets.some(a => a?.origin === gateway.origin)) await own(projectId, gateway.origin)
+  await register(gateway)
+  if (gateway.tokens.kind === 'as_sent') return { taken: 'whole', assets }
+  const detail = await rpc('projectData', { projectId })
+  if (isDeepStrictEqual(detail?.project?.labGateway?.tokens, gateway.tokens)) return { taken: 'whole', assets }
+  await register({ kind: 'none' })
+  await withoutOldAddresses(rpc, projectId, (detail?.assets ?? []).filter(a => a?.origin === gateway.origin), [])
+  return { taken: 'server_too_old', assets: assets.filter(a => a?.origin !== gateway.origin) }
+}
+
+/**
+ * Take every address out that an earlier boot had put into the project and that this one does not stand for: nothing answers there any
+ * more. The project says of each address who added it, so one that a boot left when it broke off goes too, and a person's stays.
+ * @param {LabRpc} rpc @param {string} projectId @param {any[]} assets the project's @param {string[]} stands the lab's addresses now
  * @returns {Promise<OldGateway>}
  */
-async function withoutOldGateway(rpc, projectId, detail, own) {
-  const old = detail?.project?.labGateway
-  if (old?.kind !== 'gateway' || own.includes(old.origin)) return { kind: 'none' }
-  const asset = (detail.assets ?? []).find(a => a?.origin === old.origin && a.source === BY_BOOT)
-  if (asset === undefined) return { kind: 'none' }
-  await rpc('removeProjectAsset', { requestId: randomUUID(), projectId, assetId: asset.id })
-  return { kind: 'removed', origin: old.origin }
+async function withoutOldAddresses(rpc, projectId, assets, stands) {
+  const old = assets.filter(a => a?.source === BY_BOOT && !stands.includes(a.origin))
+  for (const { id } of old) await rpc('removeProjectAsset', { requestId: randomUUID(), projectId, assetId: id })
+  return old.length === 0 ? { kind: 'none' } : { kind: 'removed', origins: old.map(({ origin }) => String(origin)) }
 }

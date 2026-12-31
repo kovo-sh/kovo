@@ -42,7 +42,7 @@ const notCovered = ({ firestore }, gatewayOf) =>
   firestore.kind === 'on'
     ? [
         ...NOT_COVERED.filter(what => what !== 'Firestore'), ...FIRESTORE_NOT_COVERED,
-        ...(gatewayOf === 'supabase' ? ['Firestore: by requests of a scan'] : []),
+        ...(gatewayOf === 'none' ? [] : ['Firestore: by requests of a scan']),
       ]
     : [...NOT_COVERED]
 const EMULATOR_VARIABLE = 'FIREBASE_AUTH_EMULATOR_HOST'

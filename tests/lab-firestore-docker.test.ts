@@ -259,6 +259,7 @@ async function startLab(t: TestContext) {
   }
   /** The address of Firestore that each boot gave the project. */
   const registered: string[] = []
+  let labGateway: object = { kind: 'none' }
   /** The stages of a start, each with the second it began in. */
   const stages: string[] = []
   let last = ''
@@ -267,7 +268,11 @@ async function startLab(t: TestContext) {
     ...{ repo, home, engine, fetch, knownProjectId: null, learnBuildHosts: false, force: false },
     ...{ sameApp: null, labSource: async () => ({ kind: 'host', path: repo }) },
     rpc: async (name: string, data: any) => {
-      if (name === 'registerLabGateway') registered.push(data.gateway.origin)
+      if (name === 'registerLabGateway') {
+        registered.push(data.gateway.origin)
+        labGateway = data.gateway
+      }
+      if (name === 'projectData') return { project: { labGateway }, assets: [] }
       return answers[name] ?? { hosts: [] }
     },
     onProgress: ({ label }: { label: string }) => {

@@ -1,7 +1,7 @@
 import { toCanonicalOrigin } from './core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import type { LabGateway } from '../domain.ts'
-import { frameForGateway } from './boundary/custody/lab-gateway.ts'
+import { accountOfSession, frameForGateway } from './boundary/custody/lab-gateway.ts'
 import { frameForSessionOrigin } from './boundary/custody/vault.ts'
 import type { MintedPersonaSession } from './boundary/custody/vault.ts'
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
@@ -191,7 +191,7 @@ export function mintedSessionToIsolatedResult(
 ): IsolatedPersonaSession | null {
   const target = toCanonicalOrigin(origin)
   const own = target && frameForSessionOrigin(session, allowlist, target, headerName)
-  const frame = own && frameForGateway(own, gateway, target)
+  const frame = own && frameForGateway(own, gateway, target, accountOfSession(session))
   if (!frame || Object.keys(frame.headers).length === 0) return null
   const cookies = new Map<string, string>()
   // Most specific path first: the first record of a name is the one a server reads.

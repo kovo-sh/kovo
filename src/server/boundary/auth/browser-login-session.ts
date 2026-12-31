@@ -8,7 +8,7 @@ import {
   whenCanonicalOrigin,
 } from '../../core/ports/floor-and-load.ts'
 import type { LabGateway, PersonaLoginConfig } from '../../../domain.ts'
-import { isIssuedFor, tokensAt } from '../custody/lab-gateway.ts'
+import { tokensAt } from '../custody/lab-gateway.ts'
 import {
   type MintedPersonaSession,
   normalizePersonaBundle,
@@ -51,8 +51,8 @@ const canonicalOriginsOf = (allowlist: readonly string[]): CanonicalOrigin[] =>
 /**
  * Whether a sign-in's one bearer is for `origin` too, though the page did not send it there yet. A token that names no
  * audience is the account's on every allowlisted origin. One that does (RFC 7519 §4.1.3 `aud`) is only for an origin it
- * names or one whose own answer issued it: another app of the same sign-in never gets it. A gateway of the lab that takes the
- * tokens of one audience gets those and no other, also none that names no audience.
+ * names or one whose own answer issued it: another app of the same sign-in never gets it. For a gateway of the lab that takes the
+ * tokens of one user it is never picked here (`gatewayTokenOf`).
  */
 function bearerServesOrigin(
   bearer: string,
@@ -60,8 +60,7 @@ function bearerServesOrigin(
   exchanges: readonly CapturedExchange[],
   gateway: LabGateway,
 ): boolean {
-  const tokens = tokensAt(gateway, origin)
-  if (tokens.kind === 'audience') return isIssuedFor(bearer, tokens.audience)
+  if (tokensAt(gateway, origin).kind === 'audience') return false
   const audience = decodeJwtClaims(bearer)?.aud
   if (audience === undefined) return true
   const names: readonly unknown[] = Array.isArray(audience) ? audience : [audience]
@@ -126,7 +125,7 @@ export function browserLoginSession(input: {
   const servesStorage = [...storageByOrigin.keys()].some(
     whenCanonicalOrigin(origin => isExactAllowlistedOrigin(origin, allowlist)),
   )
-  // A gateway for the tokens of one audience has a bearer of its own or none, and only a bundle tells it from the other origins.
+  // A gateway for the tokens of one user has a bearer of its own or none, and only a bundle tells it from the other origins.
   const gatewayOrigin = canonicalOriginsOf(allowlist).find(
     origin => tokensAt(gateway, origin).kind === 'audience',
   )

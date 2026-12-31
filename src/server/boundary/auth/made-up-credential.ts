@@ -128,8 +128,10 @@ function madeUpJwt(token: string, size: Size): string {
   while (size === 'same_length' && made.length > payload.length && claims.pop())
     made = payloadOf(claims)
   const least = signature === '' || size === 'same_length' ? 0 : UNGUESSABLE_CHARS
-  const length = Math.max(least, signature.length)
-  const signed = randomBytes(length).toString('base64url').slice(0, length)
+  // Whole bytes, never a text cut to a length: the unused bits of a cut one's last character are no base64url (RFC 4648 §3.5), and a
+  // server may refuse that in another way than an unknown signature.
+  const bytes = Math.floor((Math.max(least, signature.length) * 3) / 4)
+  const signed = randomBytes(bytes).toString('base64url')
   return `${header}.${made}.${signed}`
 }
 

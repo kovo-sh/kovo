@@ -2,7 +2,7 @@
  * recall-49e4d54c02: a bearer-only sign-in on an app whose API is another allowlisted origin. The app keeps something in
  * web storage and calls no API while it signs in, so the wire never shows the bearer going there; the session must still
  * carry it to the API. A token whose `aud` is another app's stays away from it. A gateway of the lab that takes the tokens of
- * one audience gets that one of an account, also beside cookies, and nothing else.
+ * one user gets that one of the account that signed in, also beside cookies, and nothing else.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -10,15 +10,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { labGatewayOf } from '../src/domain.ts'
-import { frameForGateway } from '../src/server/boundary/custody/lab-gateway.ts'
+import { accountOfSession, frameForGateway } from '../src/server/boundary/custody/lab-gateway.ts'
 import { frameForSessionOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import { commitPersonaSessionSnapshot } from '../src/server/boundary/custody/session-snapshot-store.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
+import { scriptedFirebase } from './helpers/scripted-firebase-service.ts'
 import { type PageScript, scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
 import { heldSessionOf } from './helpers/session-file-state.ts'
 
+const AUDIENCE = 'app-a'
+const ISSUER = 'https://issuer.test/app-a'
 const OPAQUE = 'pX7vQ2mKz9RbT4wLc8NdY1sHf6JgA3eU'
 const jwt = (claims: Record<string, unknown>): string => {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -53,21 +56,28 @@ async function signIn(
     readonly stored: string
     readonly signedIn?: PageScript['signedIn']
     readonly cookies?: PageScript['cookies']
-    /** The API takes the tokens for this audience alone. */
+    /** The API takes the ID tokens for this audience alone. */
     readonly audience?: string
+    /** The ID token that the lab's sign-in service answers the page with; without one the page never asks it. */
+    readonly given?: string
   },
 ) {
   const storage = [{ origin: app, localStorage: [{ name: 'auth', value: script.stored }] }]
   const signedIn = script.signedIn ?? (async () => {})
   const gateway = labGatewayOf({
     ...{ kind: 'gateway', origin: api, publicHeaders: [] },
-    ...(script.audience ? { tokens: { kind: 'audience', audience: script.audience } } : {}),
+    ...(script.audience
+      ? { tokens: { kind: 'audience', audience: script.audience, issuer: ISSUER } }
+      : {}),
   })
+  const { given } = script
   assert.ok(gateway.kind === 'gateway')
   const session = await signInAt(app, {
     gateway,
+    ...(given === undefined ? {} : { vendorRoutes: await scriptedFirebase(t, () => given) }),
     launchBrowser: scriptedSignInBrowser(app, {
       ...{ signedIn, cookies: script.cookies ?? [], storage },
+      ...(given === undefined ? {} : { asksFirebase: true }),
     }),
   })
   if (session instanceof Error) throw session
@@ -80,11 +90,11 @@ async function signIn(
   const frame = (at: string) => {
     const origin = requireCanonicalOrigin(at)
     const own = frameForSessionOrigin(held, [app, api], origin)
-    return own === null ? null : frameForGateway(own, gateway, origin)
+    return own === null ? null : frameForGateway(own, gateway, origin, accountOfSession(held))
   }
   const get = async (route: string) =>
     (await fetch(api + route, { headers: frame(api)?.headers ?? {} })).status
-  return { frame, get }
+  return { frame, get, held }
 }
 
 for (const [name, token] of [
@@ -133,17 +143,17 @@ test('an API origin that was sent its own bearer keeps it', async t => {
   assert.equal(await get('/orders/1'), 200)
 })
 
-// --- An API that is a gateway for the tokens of one audience ---
+// --- An API that is a gateway for the tokens of one user ---
 
-const AUDIENCE = 'app-a'
-const issuedTo = (sub: string) => jwt({ iss: 'https://issuer.test/app-a', aud: AUDIENCE, sub })
+const issuedTo = (sub: string, more: Record<string, unknown> = {}) =>
+  jwt({ iss: ISSUER, aud: AUDIENCE, sub, ...more })
 const SESSION_COOKIE = [{ name: 'sid', value: 'Tk7qVx7Lm2Rz9Wb4Yc' }]
 
 test('each account asks the gateway with its own token, and nobody signed in with none', async t => {
   const apps = await split(t, () => issuedTo('ada'))
   const [ada, bob] = [issuedTo('ada'), issuedTo('bob')]
   const signedIn = await Promise.all(
-    [ada, bob].map(stored => signIn(t, apps, { stored, audience: AUDIENCE })),
+    [ada, bob].map(token => signIn(t, apps, { stored: token, given: token, audience: AUDIENCE })),
   )
   for (const [at, token] of [ada, bob].entries()) {
     const { frame } = signedIn[at]!
@@ -162,7 +172,7 @@ test('an account with cookies has its token at the gateway, and at the app what 
   const apps = await split(t, () => token)
   const account = { stored: token, cookies: SESSION_COOKIE }
   const [{ frame, get }, without] = await Promise.all([
-    signIn(t, apps, { ...account, audience: AUDIENCE }),
+    signIn(t, apps, { ...account, given: token, audience: AUDIENCE }),
     signIn(t, apps, account),
   ])
   assert.equal(await get('/orders/1'), 200)
@@ -188,7 +198,7 @@ for (const [name, token] of [
     const signIns = [[], SESSION_COOKIE].map(async cookies => {
       const options = { stored: token, signedIn: send, cookies }
       const [gated, open] = await Promise.all([
-        signIn(t, apps, { ...options, audience: AUDIENCE }),
+        signIn(t, apps, { ...options, given: token, audience: AUDIENCE }),
         signIn(t, apps, options),
       ])
       assert.equal(gated.frame(apps.api), null)
@@ -203,9 +213,30 @@ test('beside a token for another service, the gateway gets the one issued for it
   const token = issuedTo('ada')
   const apps = await split(t, () => token)
   const { frame } = await signIn(t, apps, {
-    ...{ stored: token, audience: AUDIENCE },
+    ...{ stored: token, given: token, audience: AUDIENCE },
     signedIn: send => send('GET', '/me', { authorization: `Bearer ${OPAQUE}` }),
   })
   assert.equal(frame(apps.api)?.headers.Authorization, `Bearer ${token}`)
   assert.equal(frame(apps.app)?.headers.Authorization, `Bearer ${OPAQUE}`)
+})
+
+test('of all that a page holds the gateway gets the last token of whoever its sign-in named, and nothing when it named nobody', async t => {
+  const now = Math.floor(Date.now() / 1000)
+  const [given, renewed] = [issuedTo('ada', { iat: now }), issuedTo('ada', { iat: now + 60 })]
+  const apps = await split(t, () => renewed)
+  // A guest's of the same project, issued after both, and one of the same user from another issuer.
+  const guest = issuedTo('guest', { iat: now + 120 })
+  const cookie = issuedTo('ada', { iss: 'https://session.issuer.test/app-a', iat: now + 120 })
+  const page = {
+    stored: JSON.stringify({ guest, cookie, renewed }),
+    audience: AUDIENCE,
+    signedIn: (send =>
+      send('GET', '/me', { authorization: `Bearer ${guest}` })) as PageScript['signedIn'],
+  }
+  const named = await signIn(t, apps, { ...page, given })
+  assert.equal(named.frame(apps.api)?.headers.Authorization, `Bearer ${renewed}`)
+  assert.deepEqual(named.held.signedInAs, { issuer: ISSUER, subject: 'ada' })
+  const unnamed = await signIn(t, apps, page)
+  assert.equal(unnamed.frame(apps.api), null)
+  assert.ok(unnamed.frame(apps.app), 'the account is still signed in at the app')
 })

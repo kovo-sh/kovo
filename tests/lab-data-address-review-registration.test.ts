@@ -20,7 +20,6 @@ import {
   rpc,
   store,
   supabaseAt,
-  todayFails,
 } from './helpers/lab-data-address-review.ts'
 import { projectLabGateway } from '../src/server/boundary/custody/lab-gateway.ts'
 import { resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
@@ -104,18 +103,10 @@ describe('the addresses of the project', () => {
     assert.deepEqual(wrong, [])
   })
 
-  test(
-    'a boot that broke off anywhere is made good by whichever boot comes next',
-    todayFails(
-      'the address is added before it is registered as the gateway (`registerLabProject`, lab-register.mjs), and only what is ' +
-        'registered is ever taken out: after a break between the two, a boot without it leaves it in the project',
-      'an address that nothing answers stays',
-    ),
-    async () => {
-      const { wrong } = await brokenBoots((then, to) => then !== to)
-      assert.deepEqual(wrong, [], 'an address that nothing answers stays')
-    },
-  )
+  test('a boot that broke off anywhere is made good by whichever boot comes next', async () => {
+    const { wrong } = await brokenBoots((then, to) => then !== to)
+    assert.deepEqual(wrong, [], 'an address that nothing answers stays')
+  })
 
   test('after `kovo lab down`, which forgets the lab but not the project, the next boot finds and cleans it', async () => {
     const one = lab()
@@ -223,21 +214,13 @@ describe('an older Kovo on one side', () => {
     }
   })
 
-  test(
-    'with an older server the data address of a lab is not registered without its rule about tokens',
-    todayFails(
-      'the CLI does not notice that the server dropped `tokens` (lab-register.mjs reads nothing back), so the boot says that a scan ' +
-        'tests Firestore as each account',
-      'registered without its rule',
-    ),
-    async () => {
-      const one = lab()
-      const { kind } = await one.boot('firestore', olderServer)
-      const has = projectLabGateway(store(), one.id())
-      const isBare = has.kind === 'gateway' && has.tokens.kind === 'as_sent'
-      assert.ok(kind === 'failed' || !isBare, 'registered without its rule')
-    },
-  )
+  test('with an older server the data address of a lab is not registered without its rule about tokens', async () => {
+    const one = lab()
+    const { kind } = await one.boot('firestore', olderServer)
+    const has = projectLabGateway(store(), one.id())
+    const isBare = has.kind === 'gateway' && has.tokens.kind === 'as_sent'
+    assert.ok(kind === 'failed' || !isBare, 'registered without its rule')
+  })
 
   test('what an older server then lets out: a token that says nothing of its audience, and no ID token', async t => {
     const bare = await dataAddressLab(t, data => {

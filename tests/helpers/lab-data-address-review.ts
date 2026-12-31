@@ -14,6 +14,7 @@ import { after, type TestContext } from 'node:test'
 import type { LabGateway } from '../../src/domain.ts'
 import { listenDisposable } from './disposable.ts'
 import { labBootRpc } from './lab-boot-rpc.ts'
+import { scriptedFirebase } from './scripted-firebase-service.ts'
 import type { PageScript } from './scripted-sign-in-browser.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-data-address-review-'))
@@ -25,6 +26,9 @@ const { store } = await import('../../src/server/store.ts')
 const { createProjectPersona, personaSecrets, resolveRunPersonas } =
   await import('../../src/server/boundary/custody/vault.ts')
 const { RequestBroker } = await import('../../src/server/boundary/transport/broker.ts')
+const { registerLabVendorRoutesSchema } = await import('../../src/domain.ts')
+const { registerLabVendorRoutes } =
+  await import('../../src/server/boundary/custody/lab-vendor-routes.ts')
 const { ScriptedSignInManager } = await import('./scripted-sign-in-browser.ts')
 const { registerLabProject }: any = await import(
   '../../packages/cli/src/lab-register.mjs' as string
@@ -35,6 +39,7 @@ export { registerLabProject, store }
 
 /** The Firebase project of the labs here. */
 export const AUDIENCE = 'app-a'
+const ID_TOKEN_ISSUER = `https://securetoken.google.com/${AUDIENCE}`
 export const NONE: LabGateway = { kind: 'none' }
 
 export const inAnHour = (): number => Math.floor(Date.now() / 1000) + 3600
@@ -45,7 +50,7 @@ export function jwt(claims: Record<string, unknown>): string {
 }
 /** The token that the lab's Firebase sign-in service gives a user. */
 export const idToken = (sub: string, more: Record<string, unknown> = {}): string =>
-  jwt({ iss: `https://securetoken.google.com/${AUDIENCE}`, aud: AUDIENCE, sub, ...more })
+  jwt({ iss: ID_TOKEN_ISSUER, aud: AUDIENCE, sub, ...more })
 
 /** The registration that a boot with Firestore sends, for an address of this test. */
 export const gatewayAt = (origin: string, audience = AUDIENCE): LabGateway => ({
@@ -94,7 +99,19 @@ async function receiver(t: TestContext, answer: (path: string) => object = () =>
   return { origin, got }
 }
 
-/** What the page of an account holds after its sign-in. */
+/** The ID token of the project in `texts` that names `sub`, wherever it stands. */
+const ownTokenIn = (sub: string, texts: readonly string[]): string | null =>
+  texts
+    .flatMap(text => text.match(/[\w-]+\.[\w-]+\.[\w-]+/g) ?? [])
+    .find(token => {
+      const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString())
+      return claims.iss === ID_TOKEN_ISSUER && claims.sub === sub
+    }) ?? null
+
+/**
+ * What the page of an account holds after its sign-in. The lab's sign-in service gave it the first ID token there that names the
+ * account's handle; when it holds none, the page never asked that service.
+ */
 export interface PageHolds {
   readonly stored?: Readonly<Record<string, string>>
   readonly cookies?: PageScript['cookies']
@@ -114,6 +131,12 @@ export async function dataAddressLab(
   )
   assert.equal(registered.kind, 'registered', JSON.stringify(registered))
   const projectId: string = registered.projectId
+  const givenTo = new Map<string, string>()
+  const routes = await scriptedFirebase(t, email => givenTo.get(email) ?? null)
+  registerLabVendorRoutes(
+    store(),
+    registerLabVendorRoutesSchema.parse({ requestId: randomUUID(), projectId, routes }),
+  )
   const ids = new Map<string, string>()
   const add = (handle: string, at: readonly string[], more: object): string => {
     const { id } = createProjectPersona(store(), {
@@ -145,7 +168,13 @@ export async function dataAddressLab(
       const localStorage = Object.entries(holds.stored ?? {}).map(([name, value]) => ({
         ...{ name, value },
       }))
+      const given = ownTokenIn(handle, [
+        ...Object.values(holds.stored ?? {}),
+        ...(holds.sends ?? []),
+      ])
+      if (given !== null) givenTo.set(`${handle}@app-a.test`, given)
       const script: PageScript = {
+        ...(given === null ? {} : { asksFirebase: true as const }),
         signedIn: async send => {
           for (const token of holds.sends ?? [])
             await send('GET', '/me', { authorization: `Bearer ${token}` })

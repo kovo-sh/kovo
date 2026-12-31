@@ -149,6 +149,8 @@ function firebaseLab(t, block = BLOCK) {
     rpc: async (name, data) => {
       state.rpc[name] = data
       if (name === 'createProject') return { id: '00000000-0000-4000-8000-0000000000ef' }
+      if (name === 'registerLabGateway') state.labGateway = data.gateway
+      if (name === 'projectData') return { project: { labGateway: state.labGateway }, assets: [] }
       return name === 'workspaceData' ? { projects: [] } : { hosts: [] }
     },
     onProgress: ({ label, step, total }) => state.progress.push({ label, step, total }),
@@ -518,7 +520,8 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
   const { gateway } = state.rpc.registerLabGateway
   assert.equal(state.rpc.addProjectAsset.origin, gateway.origin)
   assert.match(gateway.origin, /^http:\/\/app-a-[0-9a-f]{8}-firestore:8080$/)
-  assert.deepEqual(gateway.tokens, { kind: 'audience', audience: 'app-a' })
+  const issuer = 'https://securetoken.google.com/app-a'
+  assert.deepEqual(gateway.tokens, { kind: 'audience', audience: 'app-a', issuer })
   const { hosts } = state.rpc.registerLabVendorRoutes.routes
   assert.equal(hosts.find(({ host }) => host === 'firestore.googleapis.com').vendor, 'firebase')
 

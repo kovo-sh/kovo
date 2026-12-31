@@ -153,14 +153,15 @@ function server(...given) {
 test('a lab that switches gets a new project, and its old one when it switches back', async () => {
   const plain = ['old', PLAIN, 'http://shop-0123abcd-api:4000']
   const oldGateway = { kind: 'none' }
-  const made = { kind: 'changed', projectId: 'made', before: 'old', isNew: true, oldGateway }
+  const of = { oldGateway, taken: 'whole' }
+  const made = { kind: 'changed', projectId: 'made', before: 'old', isNew: true, ...of }
   assert.deepEqual(await server(plain).register('old', SECURE), made)
   // After `kovo lab down` nothing on this computer names the project.
   assert.deepEqual(await server(plain).register(null, SECURE), made)
-  const back = { kind: 'changed', projectId: 'old', before: 'new', isNew: false, oldGateway }
+  const back = { kind: 'changed', projectId: 'old', before: 'new', isNew: false, ...of }
   assert.deepEqual(await server(plain, ['new', SECURE]).register('new', PLAIN), back)
 
-  const same = projectId => ({ kind: 'registered', projectId, oldGateway })
+  const same = projectId => ({ kind: 'registered', projectId, ...of })
   assert.deepEqual(await server(plain, ['new', SECURE]).register('new', SECURE), same('new'))
   // Another port or service is no other form: the project stays, and gets the address.
   const moved = server(plain)

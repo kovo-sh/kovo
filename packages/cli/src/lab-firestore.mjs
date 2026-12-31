@@ -12,6 +12,7 @@
 // has a `restart` policy, like everything else that Kovo adds: Docker would give the server a network space without the emulator.
 // A rules file with a mistake is a server that does not start ({@link rulesRefusal}).
 import { posix } from 'node:path'
+import { ID_TOKEN_ISSUERS } from '../assets/lab-firebase/keys.mjs'
 import { FIRESTORE_HOST, RULES_REFUSED } from '../assets/lab-firestore/names.mjs'
 import { ranThrough } from './lab-boot-diagnostics.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
@@ -97,18 +98,25 @@ export const firestoreServices = ({ projectId }, labels, { networks, aliasOf }) 
 })
 
 /**
- * The lab's Firestore as an address that a scan tests: with the tokens of the app's own Firebase project alone, and with none of
- * Kovo's own headers. @param {string} projectId the app's, in Firebase @param {(name: string) => string} aliasOf
+ * The lab's Firestore as an address that a scan tests: with the ID tokens that Firebase gives a user of the app's own project alone,
+ * and with none of Kovo's own headers. @param {string} projectId the app's, in Firebase @param {(name: string) => string} aliasOf
  * @returns {import('./lab-register.mjs').LabGateway}
  */
 export const firestoreGateway = (projectId, aliasOf) => ({
   kind: 'gateway',
   origin: entryOrigin(aliasOf(FIRESTORE_NAME), FIRESTORE_PLAIN_PORT),
   publicHeaders: [],
-  tokens: { kind: 'audience', audience: projectId },
+  tokens: { kind: 'audience', audience: projectId, issuer: ID_TOKEN_ISSUERS + projectId },
   calledAs: {
     kind: 'other', origin: `https://${FIRESTORE_HOST}`, dataPath: `/v1/projects/${projectId}/databases/(default)/documents`,
   },
+})
+
+/** Whether a scan asks it, by what has the lab's one address for that. */
+const TESTED = Object.freeze({
+  none: 'A scan tests it by requests, as each test account',
+  supabase: 'Firestore is not tested by requests: a scan asks one such address of a lab, and here that is Supabase',
+  server_too_old: "Firestore is not tested by requests until Kovo's server is updated",
 })
 
 /** What the ready message says of it. @param {FirebaseOn} firebase @param {import('./lab-sign-in-services.mjs').LabGatewayOf} gatewayOf */
@@ -120,9 +128,7 @@ export const firestoreNote = ({ firestore }, gatewayOf) =>
       "(firebase/firestore/lite, REST), and so do the app's pages (firebase/firestore), in a browser or built on the server. " +
       'Listening (onSnapshot) works in a browser and on a server. ' +
       'Kovo saves its data when a boot is done and when the lab stops. ' +
-      (gatewayOf === 'supabase'
-        ? 'Firestore is not tested by requests: a scan asks one such address of a lab, and here that is Supabase'
-        : 'A scan tests it by requests, as each test account')
+      TESTED[gatewayOf]
     : ''
 
 /** The mistake in the app's rules, from the log of the server; null when it did not end over that. @param {string[]} logTail */

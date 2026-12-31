@@ -24,6 +24,11 @@ const { store } = await import('../src/server/store.ts')
 const { buildPersonaHeader, createProjectPersona, resolveRunPersonas } =
   await import('../src/server/boundary/custody/vault.ts')
 const { PersonaAuthManager } = await import('../src/server/boundary/auth/persona-auth.ts')
+const { notAtGateway } = await import('../src/server/boundary/auth/gateway-account-note.ts')
+const { testPersonaAuth } = await import('../src/server/boundary/auth/persona-auth-probe.ts')
+const { PersonaSessionPool } = await import('../src/server/boundary/auth/persona-auth-pool.ts')
+const { RequestBroker } = await import('../src/server/boundary/transport/broker.ts')
+const { cloneWorkerPersona } = await import('../src/server/session-isolation.ts')
 const { CANONICAL_LOGIN, mintedSessionToIsolatedResult } =
   await import('../src/server/broker-session-isolation.ts')
 const { requireCanonicalOrigin } = await import('../src/server/core/ports/floor-and-load.ts')
@@ -47,13 +52,14 @@ function lab() {
     service => `http://${name}-${service}:${service === 'web' ? 3000 : 8080}`,
   ) as [string, string, string]
   let projectId: string | null = null
-  const boot = async (gateway: LabGateway) => {
-    const registered = await registerLabProject(rpc, projectId, app, name, gateway)
+  const boot = async (gateway: LabGateway, over = rpc, at = app, named: string[] = []) => {
+    const registered = await registerLabProject(over, projectId, at, name, gateway, named)
     assert.equal(registered.kind, 'registered', JSON.stringify(registered))
     projectId = registered.projectId as string
     return { ...registered, gateway } as {
       readonly projectId: string
-      readonly oldGateway: { readonly kind: string; readonly origin?: string }
+      readonly oldGateway: { readonly kind: string; readonly origins?: readonly string[] }
+      readonly taken: string
       readonly gateway: LabGateway
     }
   }
@@ -85,6 +91,10 @@ function lab() {
   }
 }
 
+const issuerOf = (project: string) => `https://securetoken.google.com/${project}`
+/** The ID token that Firebase gives a user of the project. */
+const idToken = (project: string, sub: string, more: object = {}): string =>
+  jwt({ iss: issuerOf(project), aud: project, sub, ...more })
 const jwt = (claims: Record<string, unknown>): string => {
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const exp = Math.floor(Date.now() / 1000) + 3600
@@ -98,7 +108,7 @@ test("the project's addresses after each boot: with Firestore, without, with Sup
   assert.deepEqual([one.addresses(), first.oldGateway], [both, { kind: 'none' }])
   assert.deepEqual(one.registered(), {
     ...{ kind: 'gateway', origin: one.data, publicHeaders: [] },
-    tokens: { kind: 'audience', audience: 'app-a' },
+    tokens: { kind: 'audience', audience: 'app-a', issuer: issuerOf('app-a') },
     calledAs: { kind: 'other', origin: GOOGLE, dataPath: dataPathOf('app-a') },
   })
   const steps: [LabGateway, string[], string | null][] = [
@@ -114,7 +124,7 @@ test("the project's addresses after each boot: with Firestore, without, with Sup
     const { projectId, oldGateway } = await one.boot(gateway)
     assert.equal(projectId, first.projectId)
     assert.deepEqual(one.addresses(), addresses, `step ${at}`)
-    const old = removed === null ? { kind: 'none' } : { kind: 'removed', origin: removed }
+    const old = removed === null ? { kind: 'none' } : { kind: 'removed', origins: [removed] }
     assert.deepEqual([oldGateway, one.registered()], [old, gateway], `step ${at}`)
   }
 
@@ -155,7 +165,7 @@ test('the other address and its path are taken only as the URL standard writes t
       ...{ requestId: randomUUID(), projectId: randomUUID() },
       gateway: {
         ...{ kind: 'gateway', origin: 'http://app-a-firestore:8080', publicHeaders: [] },
-        ...{ tokens: { kind: 'audience', audience: 'app-a' } },
+        tokens: { kind: 'audience', audience: 'app-a', issuer: issuerOf('app-a') },
         calledAs: { kind: 'other', origin: GOOGLE, dataPath: dataPathOf('app-a'), ...calledAs },
       },
     }).success
@@ -171,8 +181,8 @@ test('a boot names the accounts without the address, and the commands that add t
   const repo = mkdtempSync(join(tmpdir(), 'kovo-firestore-address-repo-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   const told = async (gateway: LabGateway) => {
-    const { projectId, oldGateway } = await one.boot(gateway)
-    const input = { repo, projectId, origin: one.app, gateway, oldGateway }
+    const { projectId, oldGateway, taken } = await one.boot(gateway)
+    const input = { repo, projectId, origin: one.app, gateway, oldGateway, taken }
     return (await gatewayWarnings({ platform: 'linux' }, rpc, input)) as {
       code: string
       message: string
@@ -180,7 +190,7 @@ test('a boot names the accounts without the address, and the commands that add t
   }
   assert.deepEqual(await told(NONE), [])
   one.account('ada', 'lab-ada-pass-1', 'login', [one.app])
-  one.account('robot', jwt({ aud: 'app-a' }), 'bearer', [one.app])
+  one.account('robot', idToken('app-a', 'robot'), 'bearer', [one.app])
   assert.deepEqual(await told(NONE), [], 'a lab without Firestore says nothing')
   assert.deepEqual(await told(one.kong), [], "nor does one with Supabase's gateway")
 
@@ -205,7 +215,7 @@ test('a boot names the accounts without the address, and the commands that add t
 test('an account that still names an address that is gone signs in and asks as before', async () => {
   const one = lab()
   await one.boot(one.firestore())
-  const token = jwt({ aud: 'app-a' })
+  const token = idToken('app-a', 'ada')
   const id = one.account('ada', token, 'bearer', [one.app, one.data])
   const ofAda = (origin: string) => {
     const ada = resolveRunPersonas(store(), one.id(), [id]).get('ada') ?? assert.fail()
@@ -220,14 +230,23 @@ test('an account that still names an address that is gone signs in and asks as b
   assert.ok(![...project.seeds, ...project.defaultScope, ...one.addresses()].includes(one.data))
 })
 
-test('whichever way an account was added, only a token issued for the project leaves for its Firestore', async () => {
+test('whichever way an account was added, only an ID token of the project leaves for its Firestore', async () => {
   const one = lab()
   await one.boot(one.firestore())
   const at = [one.app, one.data]
   const cases = {
-    own: [jwt({ aud: 'app-a', sub: 'ada' }), 'bearer', true],
-    among: [jwt({ aud: ['app-a', 'app-c'] }), 'bearer', true],
+    own: [idToken('app-a', 'ada'), 'bearer', true],
+    other: [idToken('app-c', 'ada'), 'bearer', false],
+    among: [idToken('app-a', 'ada', { aud: ['app-a', 'app-c'] }), 'bearer', false],
     project: [jwt({ aud: 'app-b' }), 'bearer', false],
+    session: [
+      jwt({ iss: 'https://session.firebase.google.com/app-a', aud: 'app-a', sub: 'ada' }),
+      'bearer',
+      false,
+    ],
+    issuer: [idToken('app-a', 'ada', { iss: `${issuerOf('app-a')}/` }), 'bearer', false],
+    renewal: [jwt({ aud: 'app-a', sub: 'ada', typ: 'Refresh' }), 'bearer', false],
+    nobody: [idToken('app-a', ''), 'bearer', false],
     google: [
       jwt({ iss: 'https://accounts.google.com', aud: '1.apps.googleusercontent.com' }),
       'bearer',
@@ -260,7 +279,7 @@ test('whichever way an account was added, only a token issued for the project le
   assert.deepEqual(sent(one.app), Object.keys(cases), 'the app itself gets what it always got')
   // The lab signs in for another project now: the same tokens stay away.
   await one.boot(one.firestore('app-c'))
-  assert.deepEqual(sent(one.data), ['among'])
+  assert.deepEqual(sent(one.data), ['other'])
 })
 
 test('an account that a script signs in sends its token there, or none, also in the login of one round', async () => {
@@ -270,7 +289,7 @@ test('an account that a script signs in sends its token there, or none, also in 
   ] as const) {
     const one = lab()
     await one.boot(one.firestore())
-    const token = jwt({ aud: audience, sub: 'ada' })
+    const token = idToken(audience, 'ada')
     const { id: personaId } = createProjectPersona(store(), {
       ...{ requestId: randomUUID(), projectId: one.id(), handle: 'ada', roleLabel: 'Member' },
       ...{ originAllowlist: [one.app, one.data], authKind: 'login', secret: 'lab-ada-pass-1' },
@@ -309,7 +328,8 @@ test('an account that a script signs in sends its token there, or none, also in 
 
   // Signed in and checked at the app, the login of one round has nothing for the other address.
   const session = (aud: string) => ({
-    ...{ headerType: 'bearer' as const, value: jwt({ aud }), adapterUsed: 'json' },
+    ...{ headerType: 'bearer' as const, value: idToken(aud, 'ada'), adapterUsed: 'json' },
+    signedInAs: { issuer: issuerOf(aud), subject: 'ada' },
   })
   const one = lab()
   const both = [one.app, one.data]
@@ -317,6 +337,123 @@ test('an account that a script signs in sends its token there, or none, also in 
     mintedSessionToIsolatedResult(session(aud), both, at, one.firestore())
   assert.equal(of('app-b', one.data), null)
   assert.ok(of('app-b', one.app) && of('app-a', one.data))
+})
+
+test('of the addresses that boots put there, a project keeps those of the last one: the app, its other services, its data', async () => {
+  const one = lab()
+  await one.boot(NONE)
+  const [moved, api, own] = ['web:4000', 'api:3001', 'by-hand:3002'].map(
+    at => `http://${one.name}-${at}`,
+  ) as [string, string, string]
+  const add = (origin: string, source: string) =>
+    rpc('addProjectAsset', {
+      ...{ requestId: randomUUID(), projectId: one.id(), origin, source, thirdParty: false },
+    })
+  // What `addNamedAddresses` and a person add.
+  await add(api, 'kovo lab boot')
+  await add(own, 'operator')
+  await one.boot(one.firestore(), rpc, moved, [api])
+  assert.deepEqual(one.addresses(), [one.app, moved, api, own, one.data].sort())
+  const { oldGateway } = await one.boot(NONE)
+  assert.deepEqual([...(oldGateway.origins ?? [])].sort(), [moved, api, one.data].sort())
+  assert.deepEqual(one.addresses(), [one.app, own].sort())
+})
+
+test('a server that drops the rule about tokens: no gateway and no address, and the boot says what is not tested', async t => {
+  const olderServer: typeof rpc = (name, data) => {
+    if (name !== 'registerLabGateway') return rpc(name, data)
+    const { gateway, ...rest } = data as { gateway: Record<string, unknown> }
+    const { tokens: _tokens, calledAs: _calledAs, ...known } = gateway
+    return rpc(name, { ...rest, gateway: known })
+  }
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-firestore-older-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const one = lab()
+  // The first boot makes the project, the second one finds it.
+  for (const _boot of [1, 2]) {
+    const gateway = one.firestore()
+    const { projectId, oldGateway, taken } = await one.boot(gateway, olderServer)
+    assert.deepEqual(
+      [taken, one.registered(), one.addresses()],
+      ['server_too_old', NONE, [one.app]],
+    )
+    const input = { repo, projectId, origin: one.app, gateway, oldGateway, taken }
+    const said = await gatewayWarnings({ platform: 'linux' }, olderServer, input)
+    assert.deepEqual(
+      said.map(({ code }: { code: string }) => code),
+      ['gateway_needs_newer_server'],
+    )
+    assert.match(
+      said[0].message,
+      /^Firestore is not tested by requests until Kovo's server is updated: .*`kovo upgrade`/,
+    )
+  }
+  // The updated server takes it.
+  assert.equal((await one.boot(one.firestore())).taken, 'whole')
+  assert.deepEqual(one.addresses(), [one.app, one.data].sort())
+})
+
+test('a renewal that answers with the token of somebody else sends none there, and the check says so', async t => {
+  const one = lab()
+  await one.boot(one.firestore())
+  let answer = idToken('app-a', 'ada')
+  const { id } = createProjectPersona(store(), {
+    ...{ requestId: randomUUID(), projectId: one.id(), handle: 'ada', roleLabel: 'Member' },
+    ...{ originAllowlist: [one.app, one.data], authKind: 'login', secret: 'lab-ada-pass-1' },
+    canaryMarkers: [],
+    loginConfig: {
+      ...{ adapter: 'json', email: 'ada@app-a.test', loginUrl: `${one.app}/login` },
+      ...{ refreshUrl: `${one.app}/renew`, tokenJsonPath: 'access_token' },
+    },
+  })
+  const manager = new PersonaAuthManager({
+    resolveHost: async () => ['127.0.0.1'],
+    fetchImpl: async () => Response.json({ access_token: answer, refresh_token: 'renewal-1' }),
+  })
+  t.after(() => manager.stopAll())
+  const signIn = () => manager.authenticatePersona(store(), one.id(), id)
+  const ada = () => resolveRunPersonas(store(), one.id(), [id]).get('ada') ?? assert.fail()
+  const goes = (persona = ada()) =>
+    buildPersonaHeader(persona, requireCanonicalOrigin(one.data))?.Authorization ?? null
+  const { refresh } = await signIn()
+  assert.deepEqual([goes(), notAtGateway(ada())], [`Bearer ${answer}`, null])
+  // A worker of a scan asks with a copy of the session.
+  const persona = ada()
+  const pool = new PersonaSessionPool()
+  const session = persona.session ?? assert.fail()
+  const allowlist = persona.originAllowlist
+  pool.register('ada', { session, allowlist, refresh: async () => session })
+  const copy = cloneWorkerPersona(persona, 'w1', (handle, worker) => pool.clone(handle, worker))
+  assert.equal(goes(copy?.persona), `Bearer ${answer}`)
+
+  answer = idToken('app-a', 'ada', { jti: 'second' })
+  await refresh?.()
+  assert.equal(goes(), `Bearer ${answer}`)
+  answer = idToken('app-a', 'guest')
+  await refresh?.()
+  assert.equal(goes(), null)
+  const app = buildPersonaHeader(ada(), requireCanonicalOrigin(one.app))
+  assert.equal(app?.Authorization, `Bearer ${answer}`, 'the app gets what it always got')
+  const said = notAtGateway(ada()) ?? assert.fail('it says nothing')
+  assert.match(
+    said,
+    /^No request of a scan goes to http:\S+ as this account, because it has no token .* for app-a\.$/,
+  )
+  assert.ok(!said.includes(answer))
+  // A sign-in whose answer names nobody of that project.
+  answer = idToken('app-b', 'ada')
+  await signIn()
+  assert.equal(goes(), null)
+  assert.match(
+    notAtGateway(ada()) ?? '',
+    /named no single user of https:\/\/securetoken\.google\.com\/app-a, /,
+  )
+  // Asked at that very address, the check sends nothing and says why.
+  const asked = { projectId: one.id(), personaId: id, origin: one.data, path: '/v1/ada' }
+  const checked = await testPersonaAuth(store(), new RequestBroker(), asked, manager)
+  assert.deepEqual([checked.outcome, checked.status], ['refused', null])
+  assert.equal(checked.authHint, checked.notAtGateway)
+  assert.match(checked.authHint, /named no single user/)
 })
 
 test('a recorded request to the lab names the address of production, and one to the app does not', async () => {

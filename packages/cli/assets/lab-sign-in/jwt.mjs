@@ -28,6 +28,15 @@ function jsonPart(part) {
   }
 }
 
+/**
+ * What a token says of itself, whatever its header and its signature are worth. @param {string} token
+ * @returns {Record<string, unknown> | null} null: not three parts in the letters of base64url, or the middle one is no object
+ */
+export function saidClaims(token) {
+  const claims = /^[\w-]+\.([\w-]+)\.[\w-]*$/.exec(token)?.[1]
+  return claims === undefined ? null : jsonPart(claims)
+}
+
 /** Read a token without trusting it. @param {string} token @returns {Jwt | null} null: not a token */
 export function readJwt(token) {
   const parts = token.split('.')

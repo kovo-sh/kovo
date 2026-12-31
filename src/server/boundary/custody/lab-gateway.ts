@@ -16,7 +16,7 @@ import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.t
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
-import type { PersonaCredentialFrame } from './vault-bundle.ts'
+import type { MintedPersonaSession, PersonaCredentialFrame, TokenHolder } from './vault-bundle.ts'
 
 /** `kovo lab boot`: replace the project's gateway. */
 export function registerLabGateway(
@@ -67,51 +67,102 @@ export function tokensAt(gateway: LabGateway, origin: CanonicalOrigin): LabGatew
     : { kind: 'as_sent' }
 }
 
-/** Whether a token names `audience` as its own, alone or among others (RFC 7519 §4.1.3). */
-export function isIssuedFor(token: string, audience: string): boolean {
-  const named = decodeJwtClaims(token)?.aud
-  return Array.isArray(named) ? named.includes(audience) : named === audience
+type OneAudience = Extract<LabGatewayTokens, { kind: 'audience' }>
+
+/** The user whom `token` names, when it is one that the gateway takes; null for every other token. */
+function holderOf(token: string, { issuer, audience }: OneAudience): TokenHolder | null {
+  const { iss, aud, sub } = decodeJwtClaims(token) ?? {}
+  const isUsers = iss === issuer && aud === audience && typeof sub === 'string' && sub !== ''
+  return isUsers ? { issuer, subject: sub } : null
 }
 
 /**
- * The one token of an account that goes to a gateway which takes those of one audience: of all `tokens`, in the order Kovo saw
- * them, the one that lasts longest. `none`: the gateway has no such rule, or the account may not go there.
+ * Who an account is, from the tokens that its sign-in service, or the answer to its login, gave in this very sign-in. Undefined when
+ * they name nobody or more than one user, and for a gateway that does not ask.
+ */
+export function namedBySignIn(
+  gateway: LabGateway,
+  tokens: readonly string[],
+): TokenHolder | undefined {
+  if (gateway.kind === 'none' || gateway.tokens.kind !== 'audience') return undefined
+  const { tokens: rule } = gateway
+  const named = tokens.flatMap(token => holderOf(token, rule) ?? [])
+  return new Set(named.map(({ subject }) => subject)).size === 1 ? named[0] : undefined
+}
+
+/**
+ * Whose tokens an account may show at the gateway. `signed_in`: those of the user whom its sign-in named, and none without one.
+ * `as_given`: whomever the token names, for one that a person gave the account, or that a login still tries.
+ */
+export type GatewayAccount =
+  | { readonly kind: 'signed_in'; readonly as: TokenHolder | undefined }
+  | { readonly kind: 'as_given' }
+
+/** The account of a session. */
+export const accountOfSession = (
+  session: Pick<MintedPersonaSession, 'signedInAs'> | null,
+): GatewayAccount => ({ kind: 'signed_in', as: session?.signedInAs })
+
+/** Of `tokens`, in the order Kovo saw them, the one of `account` that was issued last. */
+function lastIssued(
+  tokens: readonly string[],
+  rule: OneAudience,
+  account: GatewayAccount,
+): string | null {
+  const isAccounts = (token: string): boolean => {
+    const holder = holderOf(token, rule)
+    if (holder === null || account.kind === 'as_given') return holder !== null
+    return holder.issuer === account.as?.issuer && holder.subject === account.as.subject
+  }
+  // An issuer counts in whole seconds: of two tokens of the same one, the later end and then the later sight say which is newer.
+  const timesOf = (token: string): readonly [number, number] => {
+    const { iat, exp } = decodeJwtClaims(token) ?? {}
+    return [Number(iat ?? 0), Number(exp ?? 0)]
+  }
+  const isOlder = (one: string, than: string): boolean => {
+    const [[issued, ends], [thanIssued, thanEnds]] = [timesOf(one), timesOf(than)]
+    return issued < thanIssued || (issued === thanIssued && ends < thanEnds)
+  }
+  return tokens
+    .filter(isAccounts)
+    .reduce<string | null>((last, one) => (last !== null && isOlder(one, last) ? last : one), null)
+}
+
+/**
+ * The one token of an account that goes to a gateway for the tokens of one user, of all `tokens` that Kovo saw. `none`: the gateway
+ * has no such rule, or the account may not go there.
  */
 export function gatewayTokenOf(
   gateway: LabGateway,
   allowlist: readonly string[],
-  tokens: Iterable<string>,
+  account: GatewayAccount,
+  tokens: readonly string[],
 ):
   | { readonly kind: 'none' }
   | { readonly kind: 'bound'; readonly origin: string; readonly token: string | null } {
   if (gateway.kind === 'none' || gateway.tokens.kind !== 'audience') return { kind: 'none' }
   const { origin, tokens: rule } = gateway
   if (!allowlist.includes(origin)) return { kind: 'none' }
-  const endOf = (token: string): number => Number(decodeJwtClaims(token)?.exp ?? 0)
-  const token = [...tokens]
-    .filter(one => isIssuedFor(one, rule.audience))
-    .reduce<string | null>(
-      (best, one) => (best !== null && endOf(best) > endOf(one) ? best : one),
-      null,
-    )
-  return { kind: 'bound', origin, token }
+  return { kind: 'bound', origin, token: lastIssued(tokens, rule, account) }
 }
 
 /**
- * What of a credential leaves for `origin`: at a gateway that takes the tokens of one audience a bearer token of that audience
- * and nothing beside it, whichever way the account was added; everywhere else all of it. Null when nothing is left.
+ * What of a credential leaves for `origin`: at a gateway for the tokens of one user, a bearer token of `account` and nothing beside
+ * it, whichever way the account was added; everywhere else all of it. Null when nothing is left.
  */
 export function frameForGateway(
   frame: PersonaCredentialFrame,
   gateway: LabGateway,
   origin: CanonicalOrigin,
+  account: GatewayAccount,
 ): PersonaCredentialFrame | null {
-  const tokens = tokensAt(gateway, origin)
-  if (tokens.kind === 'as_sent') return frame
+  if (tokensAt(gateway, origin).kind === 'as_sent') return frame
   const header = Object.entries(frame.headers).find(
     ([name]) => name.toLowerCase() === 'authorization',
   )
   const token = header === undefined ? null : bearerToken68(header[1])
-  if (header === undefined || token === null || !isIssuedFor(token, tokens.audience)) return null
+  if (header === undefined || token === null) return null
+  const found = gatewayTokenOf(gateway, [origin], account, [token])
+  if (found.kind === 'none' || found.token === null) return null
   return { headers: { [header[0]]: header[1] }, cookies: [], storage: null }
 }

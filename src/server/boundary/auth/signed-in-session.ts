@@ -4,8 +4,9 @@
  * (`signed-in-page.ts`).
  */
 import type { LabGateway } from '../../../domain.ts'
-import { gatewayTokenOf } from '../custody/lab-gateway.ts'
+import { accountOfSession, gatewayTokenOf, namedBySignIn } from '../custody/lab-gateway.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
+import type { TokenHolder } from '../custody/vault-bundle.ts'
 import type { ObservedCustodyManifest, PlaywrightStorageState } from '../custody/vault-types.ts'
 import { bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
@@ -40,20 +41,30 @@ export interface SignedInBrowser {
 
 type Bearers = ReturnType<typeof selectLoginWireTruthBearers>
 
+/** Whom the lab's own sign-in service named: it signs in the one account that Kovo typed, and its page renews no other session. */
+const signedInAs = ({ gateway, writes }: SignedInBrowser): TokenHolder | undefined =>
+  namedBySignIn(gateway, writes.serviceTokens())
+
 /**
- * `bearers` with the one that goes to a gateway for the tokens of one audience: of all that the pages sent, keep now, or got from
+ * `bearers` with the one that goes to a gateway for the tokens of one user: of all that the pages sent, keep now, or got from
  * the app's own sign-in service. The app may have made cookies of it, and then no page ever sends it.
  */
 function withGatewayBearer(
-  { gateway, allowlist, observer, writes }: SignedInBrowser,
+  from: SignedInBrowser,
   bearers: Bearers,
   stored: StoredByPages,
 ): Bearers {
-  const found = gatewayTokenOf(gateway, allowlist, [
-    ...observer.snapshot().interceptedBearers,
-    ...writes.serviceTokens(),
-    ...stored.tokens.map(({ value }) => value),
-  ])
+  const { gateway, allowlist, observer, writes } = from
+  const found = gatewayTokenOf(
+    gateway,
+    allowlist,
+    accountOfSession({ signedInAs: signedInAs(from) }),
+    [
+      ...observer.snapshot().interceptedBearers,
+      ...writes.serviceTokens(),
+      ...stored.tokens.map(({ value }) => value),
+    ],
+  )
   if (found.kind === 'none') return bearers
   const byOrigin = new Map(bearers.byOrigin)
   if (found.token === null) byOrigin.delete(found.origin)
@@ -139,7 +150,7 @@ export function heldAfter(
 export function sessionHeld(from: SignedInBrowser, held: HeldSession): MintedPersonaSession {
   const { settled, stored, bearers, cookies, exchanges, custodyManifest } = held
   const { allowlist, gateway, fallbackOrigin } = from
-  return browserLoginSession({
+  const session = browserLoginSession({
     // The bearers are bound into the headers, and the next reading starts from the headers without them.
     settled: { ...settled, headersByOrigin: structuredClone(settled.headersByOrigin) },
     ...{ bearers, cookies, exchanges, custodyManifest, allowlist, gateway, fallbackOrigin },
@@ -148,6 +159,8 @@ export function sessionHeld(from: SignedInBrowser, held: HeldSession): MintedPer
     interceptedBearers: from.observer.snapshot().interceptedBearers,
     serviceTokens: from.writes.serviceTokens(),
   })
+  const as = signedInAs(from)
+  return as === undefined ? session : { ...session, signedInAs: as }
 }
 
 /** One token the session sends, and where it stands there: the same place holds its successor after a renewal. */
