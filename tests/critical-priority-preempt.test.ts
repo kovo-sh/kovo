@@ -25,7 +25,7 @@ import { admit } from '../scripts/lib/merge-train-pressure.mts'
 import { inflightWeight, leaseInflight } from '../scripts/lib/pool-headroom-cost.mts'
 import { LAUNCH_CPU_DECAY_MS } from '../scripts/lib/pool-headroom-limits.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
-import type { GatePriorityLane } from '../scripts/lib/gate-priority-lane.mts'
+import { mergeGateLaneCmd, type GatePriorityLane } from '../scripts/lib/gate-priority-lane.mts'
 import {
   gatePickPriority,
   memoryBoard,
@@ -315,8 +315,16 @@ describe('pool-scheduler P0 placement', () => {
         ['wait', 'priority_yield', 'merge-train-check:critical'],
       )
       assert.equal(gate('landing').action, 'place')
+      assert.equal(gate('speculative_critical').action, 'place', "a critical ticket's gate")
       assert.equal(landing([node()]).action, 'place')
       assert.equal(gate('speculative').action, 'place', 'the suite has its worker')
+    })
+
+    it("a critical ticket's speculative gate still runs in the speculative CPU lane", () => {
+      const cmd = 'bash scripts/worker-gate.sh'
+      const speculative = mergeGateLaneCmd('speculative', cmd)
+      assert.match(speculative, /KOVO_GATE_PRIORITY_LANE=speculative;/)
+      assert.equal(mergeGateLaneCmd('speculative_critical', cmd), speculative)
     })
 
     it('a speculative merge gate does not wait for a critical job of another kind', () => {

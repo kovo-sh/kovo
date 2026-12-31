@@ -1,7 +1,8 @@
 /**
  * A landing's Docker suite that waits for a worker (`critical` `merge-train-check` on the admission board) gets it before
  * the next batch's speculative gate, by every way a gate takes a node: the single-node pick, the headless rescue, a
- * sharded gate's start and late join, and the gate's plan run. The landing gate takes the same nodes past that waiter.
+ * sharded gate's start and late join, and the gate's plan run. The landing gate and the
+ * speculative gate of a critical ticket take the same nodes past that waiter.
  * Real processes over a fixed pool, a temp lease ledger and a temp board; no ssh.
  */
 import assert from 'node:assert/strict'
@@ -105,12 +106,16 @@ test('it takes the workers the suite cannot use, and keeps one it already holds'
   assert.deepEqual([got.start, got.late, got.again], [[B, C], null, true])
 })
 
-test('a landing gate takes every worker past the same waiter', async t => {
-  const got = await taken(t, 'landing', NODES)
-  assert.ok(NODES.includes(got.single), got.single)
-  assert.ok(NODES.includes(got.rescue), got.rescue)
-  assert.deepEqual([got.plan, got.start], ['ran', NODES])
-})
+for (const [who, lane] of [
+  ['a landing gate', 'landing'],
+  ["a critical ticket's speculative gate", 'speculative_critical'],
+] as const)
+  test(`${who} takes every worker past the same waiter`, async t => {
+    const got = await taken(t, lane, NODES)
+    assert.ok(NODES.includes(got.single), got.single)
+    assert.ok(NODES.includes(got.rescue), got.rescue)
+    assert.deepEqual([got.plan, got.start], ['ran', NODES])
+  })
 
 test('a speculative gate takes every worker while no suite waits', async t => {
   const got = await taken(t, 'speculative', [])

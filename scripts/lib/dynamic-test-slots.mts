@@ -59,7 +59,7 @@ import { pathToFileURL } from 'node:url'
 import { isShardChild } from './flake-ledger-sink.mts'
 import { hostSystem, macCpuTimes } from './host-counters.mts'
 import { assertNever } from './merge-infra-verdict.mts'
-import type { GatePriorityLane } from './gate-priority-lane.mts'
+import type { GateCpuLane } from './gate-priority-lane.mts'
 import { readLivePidLockHolder } from './pid-claim.mts'
 import { procTreeTicks } from './proc-tree-cpu.mts'
 import {
@@ -206,7 +206,7 @@ export function gateShardReservedCores(env: NodeJS.ProcessEnv): number {
 }
 
 /** The lanes whose merge gates run in kovo-gates.slice. */
-export type GateLane = Exclude<GatePriorityLane, 'advisory'>
+export type GateLane = Exclude<GateCpuLane, 'advisory'>
 /** cpu.weight of a gate's scope by lane (gate-priority-lane.sh; tests/host-slot-capacity.test.ts pins both). */
 export const GATE_SCOPE_CPU_WEIGHT: Readonly<Record<GateLane, number>> = {
   landing: 1000,

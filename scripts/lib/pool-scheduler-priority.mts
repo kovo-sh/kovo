@@ -18,7 +18,8 @@
  *    `critical` waiter of its own kind: the landing's suite, or a kernel check of a `critical` job, which asks as the same
  *    kind. The merge train's row tools, which ask as that kind in `normal`, yield to nobody.
  *    A speculative merge gate (`gatePickPriority`: `low`) yields to the same waiters: the landing holds the merge lock,
- *    and its suites once lost every worker to the next batch's gate (2026-12-30). A landing gate asks in `normal`.
+ *    and its suites once lost every worker to the next batch's gate (2026-12-30). A landing gate asks in `normal`,
+ *    and so does the speculative gate of a batch with a `critical` ticket (`speculative_critical`).
  *    A waiter whose pid is gone is pruned by readers, so a crashed P0 never holds the pool.
  */
 import {
@@ -32,7 +33,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
-import type { GatePriorityLane } from './gate-priority-lane.mts'
+import type { GateCpuLane, GatePriorityLane } from './gate-priority-lane.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   TICKET_PRIORITIES,
@@ -135,12 +136,12 @@ export function withPlacementLane<E extends Readonly<Record<string, string | und
  * node stretched the re-check of a repaired branch from 4 to 25 minutes. A `critical` job (`repairLanes`, an urgent fix)
  * runs in the speculative gates' lane instead: ahead of workers, behind the landing gate.
  */
-export const preEnqueueCpuLane = (env: NodeJS.ProcessEnv): GatePriorityLane =>
+export const preEnqueueCpuLane = (env: NodeJS.ProcessEnv): GateCpuLane =>
   placementLane(undefined, env) === 'critical' ? 'speculative' : 'advisory'
 
 /**
  * The fleet lane of a merge gate's picks, stated so an inherited `KOVO_JOB_PRIORITY` never decides it: a speculative gate
- * yields to a landing's waiting suite, the landing gate to nobody.
+ * yields to a landing's waiting suite; the landing gate and a critical ticket's speculative gate yield to nobody.
  */
 export const gatePickPriority = (lane: GatePriorityLane): TicketPriority =>
   lane === 'speculative' ? 'low' : 'normal'
