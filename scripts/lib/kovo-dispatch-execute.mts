@@ -125,7 +125,7 @@ export async function executePlan(
   if (parts.length > 1 || parts[0] !== plan) return executePlanParts(plan, parts, opts, deps)
   const probe =
     deps.probePool ??
-    ((nodes: PoolNodeConfig[]) => probePool({ nodes }) as Promise<unknown> as ReturnType<PoolProbe>) // agy quota ties: live headroom at job start
+    ((nodes: PoolNodeConfig[]) => probePool({ nodes }) as Promise<unknown> as ReturnType<PoolProbe>) // agy: are its nodes up at job start
   const registry = () => poolRegistry(deps, env) // (the settle loop below keeps its own lazily loaded copy)
   const agyBatch = await startAgyBatch(plan.jobs, {
     env,
@@ -143,7 +143,7 @@ export async function executePlan(
       rows: plan.jobs.map(j => ({ ...unplacedRow(j), exit, detail: 'agy-session-start' })),
     }
   }
-  // remote agy / codex: own node(s) only, plus a remote codex job's spill nodes (its `nodes` scope holds it until it spills)
+  // remote agy / codex: candidate nodes only, plus a remote codex job's spill nodes (its `nodes` scope holds it until it spills)
   const cliNodes = withSpillPoolNodes(
     plan.jobs,
     codexBatchPoolNodes(plan.jobs, agyBatch.poolNodes, registry),
@@ -245,6 +245,7 @@ export async function executePlan(
       inflightLedger,
       poolProbeCache,
       poolNodes,
+      onNodeTaken: agyBatch.onNodeTaken, // a new agy session is pinned to the node that takes it
       signalTarget,
     }
     let jobs

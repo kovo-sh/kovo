@@ -419,26 +419,33 @@ describe('the places that rank by themselves', () => {
     )
   })
 
-  test('a new agy session: the first tier with room, then headroom; a pinned one never moves', async () => {
-    const start = async (room: Record<string, number>, pinned = false) => {
-      const names = Object.keys(room)
+  test('a new agy session: the first tier with room, then the spend order; a pinned one never moves', async () => {
+    const pool = (extra: Record<string, object>) =>
+      [...tier2(), slow()].map(n => ({ ...n, ...extra[n.name] }))
+    const start = async (spend: Record<string, number>, full: string[] = [], pinned = false) => {
+      const names = Object.keys(spend)
       const placement = {
         ...{ kind: 'remote', code: 'test', key: 'k', pinned, movedFrom: null, quotaPct: 50 },
-        ...{ reason: 'test', candidates: names.map(node => ({ node, account: node })) },
+        ...{ reason: 'test' },
+        candidates: names.map(node => ({ node, account: node, spendRank: spend[node] })),
       }
       const o = {
         store: { writePin: (pin: object) => pin },
-        headroom: async () => new Map(Object.entries(room)),
+        headroom: async () => new Map(names.map(n => [n, 0.5])),
         refreshOffline: async () => {},
         say: () => {},
-        registry: () => [...tier2(), slow()],
-      } as unknown as Parameters<typeof startAgySession>[1]
-      return startAgySession({ stream: 's', placement: { agy: placement } }, o)
+        registry: () => pool(Object.fromEntries(full.map(n => [n, NO_RAM]))),
+      } as unknown as Parameters<typeof startAgySession<Node>>[1]
+      const s = await startAgySession({ stream: 's', placement: { agy: placement } }, o)
+      assert.ok(s.kind === 'remote')
+      return selectNode(s.nodes, 'codex-worker')
     }
-    assert.equal(await start({ slow: 0.9, a: 0.3, b: 0.4 }), 'b')
-    assert.equal(await start({ slow: 0.9, a: 0.1 }), 'slow') // tier 2 has no room for a job
-    assert.equal(await start({ slow: 0.05, a: 0.1 }), 'a') // nobody has: the most headroom
-    assert.equal(await start({ slow: 0.9 }, true), 'slow')
+    takes(await start({ slow: 0, a: 1, b: 2 }), 'a')
+    takes(await start({ slow: 0, b: 1, a: 2 }), 'b')
+    takes(await start({ slow: 0, a: 1, b: 2 }, ['a']), 'b')
+    takes(await start({ a: 0, slow: 1 }, ['a']), 'slow') // tier 2 has no room for a job
+    assert.equal((await start({ a: 0, slow: 1 }, ['a', 'slow'])).action, 'wait')
+    takes(await start({ slow: 0 }, [], true), 'slow')
   })
 
   test('the remote of a two-machine test run: the first tier with enough headroom', async () => {

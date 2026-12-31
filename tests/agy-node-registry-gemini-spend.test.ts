@@ -392,7 +392,7 @@ test('accountGroup siblings share readings; non-Gemini groups never bind', () =>
   const cOnly = [records[2]!, record('d', 50)]
   assert.deepEqual(
     candidatesOf(place(fakeStore(cOnly, history))),
-    ['c'],
+    ['c', 'd'],
     'c ranks on its Gemini rows only',
   )
 })
@@ -414,7 +414,8 @@ test('graceful fallback: absent or malformed pino-quota-history.json ranks by re
   const store = openAgyNodeStore({ env, stateDir: dir })
   const expectFallback = (label: string) => {
     const p = place(store)
-    assert.deepEqual(candidatesOf(p), ['n2', 'n3'], label)
+    assert.deepEqual(candidatesOf(p), ['n2', 'n3', 'n1', 'n4'], label)
+    assert.deepEqual(p.kind === 'remote' && p.candidates.map(c => c.spendRank), [0, 0, 2, 3], label)
     assert.equal(p.reason, 'Gemini spend: 70% left', label)
   }
   assert.equal(store.quotaHistory(), null, 'absent')
