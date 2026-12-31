@@ -239,16 +239,14 @@ function runWindowGap(
   )
   const reject = quiesceWindowReject(window, 'read')
   if (reject === null) return null
-  if (reject === 'foreign_mutations_in_window') {
-    return {
-      reasonCode: 'step_up_bypass_run_window_policy_write',
-      gap: 'another round sent a state-changing request that overlaps the step-up proof window',
-      subGap: null,
-    }
-  }
   return {
-    reasonCode: 'step_up_bypass_run_window_unattested',
-    gap: `the host could not attest a quiet step-up proof window (${reject})`,
+    reasonCode:
+      reject === 'foreign_mutations_in_window'
+        ? 'step_up_bypass_run_window_policy_write'
+        : 'step_up_bypass_run_window_unattested',
+    gap:
+      `the host cannot show that no other round changed the target while this proof ran (${reject}), and such a change ` +
+      'could explain the accepted probe',
     subGap: null,
   }
 }
