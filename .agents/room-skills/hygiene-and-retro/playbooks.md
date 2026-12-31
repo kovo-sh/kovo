@@ -130,12 +130,19 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 3. **Surface exactly one morning card** (unfenced in the real message; set `supersedes` to yesterday's open retro card) and append the 6-line log entry (`ANOMALY` + `<letter>=RED`):
 
    ```xml
-   <pino-action tag="RETRO-2026-12-04" question="06:00 retro: 3 test files flaking now, 3.7% of coding jobs over 30 min, exit42 5%. Apply?" supersedes="RETRO-2026-12-03">
-     <evidence>test files flaking now 3 (target 0) · coding jobs over 30 min 3.7% (target < 2%) · exit42 5% (target < 5%)
-     2 flake fixes ready on agents/fix-gate-flake-* · 1 pacing rule proposed by the coord lens</evidence>
-     <option key="a" title="Merge flake fixes + adopt pacing rule" recommended>Merge the 2 flake fixes + adopt the 1 proposed pacing rule</option>
-     <option key="b" title="Merge flake fixes only">Merge the flake fixes only</option>
-     <option key="c" title="Hold until the P0 wave lands">Hold everything until the P0 wave lands</option>
+   <pino-context for="RETRO-2026-12-04" title="06:00 retro: three numbers are over target">
+   | Measure | Now | Target |
+   | --- | --- | --- |
+   | Test files flaking | 3 | 0 |
+   | Coding jobs over 30 min | 3.7% | < 2% |
+   | exit42 | 5% | < 5% |
+
+   2 flake fixes are ready on agents/fix-gate-flake-*. The coord lens proposes 1 pacing rule.
+   </pino-context>
+   <pino-action tag="RETRO-2026-12-04" question="Apply the 06:00 retro fixes?" supersedes="RETRO-2026-12-03">
+     <option key="a" title="Merge flake fixes + adopt pacing rule" recommended>Merge the 2 flake fixes and adopt the 1 proposed pacing rule.</option>
+     <option key="b" title="Merge flake fixes only">Merge the 2 flake fixes; no new rule.</option>
+     <option key="c" title="Hold until the P0 wave lands">Change nothing until the P0 wave lands.</option>
    </pino-action>
    ```
 
@@ -247,7 +254,7 @@ Runs daily at **06:37 local** in `@qa-bug-hunt-hygiene-ops`.
 - **Step 1 — `$0` gate:** run `node scripts/test-speed-gate.mts --json` (first run: `--init <sha>`; ledger: `~/.config/kovo/test-speed-audit-ledger.json`). On `GREEN`, run `node scripts/test-speed-gate.mts --mark-audited <headSha>` and stay silent.
 - **Step 2 — Audit:** on `RUN_AUDIT`, run up to **4 read-only Opus lenses** (`--mode research --pool remote`), each scoped strictly to the gate's signals: `newSlowTests`, `grownTests`, `addedSleepFiles`, `addedSpawnFiles`, `gatePhaseRegressions`.
 - **Step 3 — Track A (zero-tradeoff speedups):** no deleted assertions, no fidelity loss, no confirmation-kernel (`kernel-manifest.json`) or Harness Design Law edits. Auto-dispatch disjoint Opus streams of `<= 5` files on `--pool remote` after a lease check. Edits inside the `@merge-ops` lease ([`merge-train-ci` §5](../merge-train-ci/SKILL.md#5-ownership--leases)) route to `@merge-ops`; lease overlaps route to `@coordinator`.
-- **Step 4 — Track B (tradeoffs, human-only):** lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card per [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) (timeouts and seed counts are numeric caps) with **no `recommended` option**, a `Lean:` evidence line, and per-option `lean=`, stating measured seconds saved and the exact fidelity tradeoff. Retiring superseded tests and slow-test diets are not human-only: they follow the `tests/**`-only exemption in [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (diets go to `@perf-velocity-ops`).
+- **Step 4 — Track B (tradeoffs, human-only):** lowering seed/fuzz counts, moving tests out of the merge gate, shortening drain/timeout windows, or narrowing gate scope are **never** auto-fixed — emit ONE human-only `<pino-action>` card per [`human-only-decisions.md#3`](../room-manager/rules/human-only-decisions.md) (timeouts and seed counts are numeric caps) with **no `recommended` option**, a `Lean:` line in the context block, and per-option `lean=`, stating measured seconds saved and the exact fidelity tradeoff. Retiring superseded tests and slow-test diets are not human-only: they follow the `tests/**`-only exemption in [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) (diets go to `@perf-velocity-ops`).
 - **Step 5 — Close:** run `node scripts/test-speed-gate.mts --mark-audited <headSha>`, then post one concise report only if something was dispatched or carded.
 
 ## Exit checklist
