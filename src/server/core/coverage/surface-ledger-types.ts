@@ -1,6 +1,6 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
-import type { EgressUniverse } from '../ids/exchange-universe.ts'
+import { s0EpochOf, type S0Epoch } from '../ids/state-plane.ts'
 import type { RecordedCredentialIssuance } from '../http/credential-response-types.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
@@ -28,10 +28,27 @@ export interface SurfaceDiscovery extends OperationSpelling {
 }
 
 /**
- * The state universe an answer was drawn from: the live target, one lab fork of it, or `unattested` (no tapped hop shows
- * which, or the row predates the field). An unattested answer is comparable with no other.
+ * The universe a tapped hop reached: the live target or one lab fork of it. A fork names both what it alone holds
+ * (`forkId`: every record created there) and the start it shares with its sibling forks (`baselineEpoch`), so each
+ * comparison picks one: `answersByUniverse` or `answersByBaseline`.
  */
-export type SightingUniverse = EgressUniverse | { readonly kind: 'unattested' }
+export type AttestedSightingUniverse =
+  | { readonly kind: 'canonical' }
+  | { readonly kind: 'fork'; readonly forkId: string; readonly baselineEpoch: S0Epoch }
+
+/**
+ * The state universe an answer was drawn from, or `unattested` (no tapped hop shows which, or the row predates the field).
+ * An unattested answer is comparable with no other.
+ */
+export type SightingUniverse = AttestedSightingUniverse | { readonly kind: 'unattested' }
+
+/** The universe a hop reached, off its host-stamped fork dial (none: the live target). */
+export const sightingUniverseOf = (
+  fork: { readonly forkId: string; readonly s0Epoch: string | null } | null | undefined,
+): AttestedSightingUniverse =>
+  fork
+    ? { kind: 'fork', forkId: fork.forkId, baselineEpoch: s0EpochOf(fork.s0Epoch) }
+    : { kind: 'canonical' }
 
 /** What the host read off the full `Location` of a redirect to a route, which its template alone no longer tells. */
 export type RedirectReading = Pick<

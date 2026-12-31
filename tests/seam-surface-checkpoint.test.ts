@@ -30,7 +30,7 @@ function recorded(): RunSurfaceLedger {
     method: 'GET',
     path: '/orgs/42/members',
     exchangeId: 'ex-1',
-    universe: { kind: 'fork', forkId: 'fork-1' },
+    universe: { kind: 'fork', forkId: 'fork-1', baselineEpoch: { kind: 'unread' } },
     persona: 'bob',
     authenticated: true,
     status: 403,

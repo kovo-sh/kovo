@@ -17,6 +17,7 @@ import {
   type SurfaceOperationRecord,
   type ProofSettlementState,
 } from '../../core/coverage/surface-ledger-types.ts'
+import { s0EpochOf } from '../../core/ids/state-plane.ts'
 import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { wasSent } from './method-sibling-frontier.ts'
 import { schemaParamNameOf } from '../../protocol/param-name.ts'
@@ -71,9 +72,17 @@ const legacyAnswerFields = {
   wireObservedServedIdParams,
   attestedOwners,
 }
+/** A fork saved before it named its `S_0` shares its start with no other. */
+const baselineEpoch = z
+  .discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('attested'), id: text }),
+    z.strictObject({ kind: z.literal('unread') }),
+  ])
+  .default({ kind: 'unread' })
+  .transform(e => s0EpochOf(e.kind === 'attested' ? e.id : null))
 const universeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('canonical') }),
-  z.strictObject({ kind: z.literal('fork'), forkId: text }),
+  z.strictObject({ kind: z.literal('fork'), forkId: text, baselineEpoch }),
   z.strictObject({ kind: z.literal('unattested') }),
 ])
 const answerSchema = z.strictObject({ ...legacyAnswerFields, universe: universeSchema })

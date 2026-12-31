@@ -116,7 +116,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
           forkId: 'f1',
           loopbackOrigin: 'http://127.0.0.1:9',
           canonicalOrigin: APP,
-          s0Epoch: null,
+          s0Epoch: 's0-1',
           templateId: null,
         },
       },
@@ -124,7 +124,8 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
     assert.deepEqual(hop, {
       lane: { kind: 'settled', workerId: 'root', roundId: 'prove-r1' },
       isProveRound: true,
-      ...{ origin: APP, fork: { kind: 'fork', forkId: 'f1' }, method: 'GET' },
+      ...{ origin: APP, method: 'GET' },
+      fork: { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'attested', id: 's0-1' } },
       wireRoute: '/api/notes/:id',
       surfacePath: '/api/notes/:id?q', // the parameter's name, never its value
       formPairs: [],

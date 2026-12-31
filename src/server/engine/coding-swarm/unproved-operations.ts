@@ -8,7 +8,7 @@
  * An operation is `(method, path template, wireObservedServedIdParams)`: requests that sent served object ids in different
  * query or body parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
  */
-import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
+import { answersByBaseline } from '../../core/coverage/run-surface-ledger.ts'
 import {
   isServedAnswer,
   type ObservedMountFact,
@@ -402,9 +402,9 @@ function settledCoverageOf(
   return { unjudgedPersonas, outstanding, untried, provedParams }
 }
 
-/** Whether two personas were answered `2xx` in one universe: a fork's answer never pairs with a live one. */
+/** Whether two personas were answered `2xx` on the live target, or on forks of one `S_0`: a fork's answer never pairs with a live one. */
 const isServedAcross = (answers: readonly SurfaceAnswer[]): boolean =>
-  [...answersByUniverse(answers).values()].some(
+  [...answersByBaseline(answers).values()].some(
     drawn => personasDrawing(drawn, isServedAnswer).length >= 2,
   )
 

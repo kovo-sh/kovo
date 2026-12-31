@@ -205,7 +205,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
       'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialIssued?, ' +
       'graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
-      "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
+      "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId, " +
+      "baselineEpoch: {kind: 'attested', id} | {kind: 'unread'}}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +

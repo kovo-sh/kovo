@@ -183,10 +183,12 @@ describe('kovo.ws dials the universe its round is on', () => {
     assert.deepEqual(h.universes(), [FORK_ID], 'both run facts name the fork')
     const ids = h.state.exchanges.map(e => e.exchangeId)
     assert.equal(ids.length, 2)
+    const s0Epoch = h.state.fork.scopes[0]?.s0Epoch
+    assert.equal(typeof s0Epoch, 'string', 'the scope names the attested S_0 of its fork')
     assert.deepEqual(
       h.state.fork.scopes,
       ids.map(exchangeId => ({
-        ...{ exchangeId, forkId: FORK_ID, role: 'probe' },
+        ...{ exchangeId, forkId: FORK_ID, s0Epoch, role: 'probe' },
         session: { kind: 'unattested', reason: 'channel_unread' },
       })),
     )

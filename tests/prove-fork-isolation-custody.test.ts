@@ -274,7 +274,8 @@ function roundOf(
     fork: {
       ...{ universe, boot: 'by_need' },
       scopes: ids.map((exchangeId, i) => ({
-        ...{ exchangeId, forkId: FORK, role: 'probe', session: sessions[i]! },
+        ...{ exchangeId, forkId: FORK, s0Epoch: null },
+        ...{ role: 'probe', session: sessions[i]! },
       })),
     },
     exchanges: ids.map(exchangeId => ({ exchangeId })),

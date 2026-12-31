@@ -139,6 +139,7 @@ export type RoundUniverseState =
 export interface ForkScopedExchange {
   readonly exchangeId: string
   readonly forkId: string
+  readonly s0Epoch: RuntimeForkDial['s0Epoch']
   readonly role: ForkScopeRole
   /** The session the broker says it rode. */
   readonly session: ForkHopSession

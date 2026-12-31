@@ -30,7 +30,7 @@ import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const LIVE: SightingUniverse = { kind: 'canonical' }
-const fork = (forkId: string): SightingUniverse => ({ kind: 'fork', forkId })
+const fork = (forkId: string): SightingUniverse => ({ kind: 'fork', forkId, baselineEpoch: { kind: 'unread' } })
 const NO_WIRE = { readWire: (cursor: number) => ({ rows: [], cursor }) }
 
 /** Letters only: a digit-bearing segment could template to `:id`. */

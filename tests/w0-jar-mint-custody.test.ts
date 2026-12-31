@@ -459,7 +459,7 @@ describe('custody on one round', () => {
     const { state, open, mint, seen } = await openRound(t)
     const { recorded, response } = await mint()
     state.fork.scopes.push({
-      ...{ exchangeId: recorded.exchangeId, forkId: 'fork-1', role: 'probe' },
+      ...{ exchangeId: recorded.exchangeId, forkId: 'fork-1', s0Epoch: null, role: 'probe' },
       session: { kind: 'anonymous', forkId: 'fork-1' },
     })
     const sent = seen.length

@@ -458,7 +458,8 @@ export function recordForkScope(
   session: ForkHopSession,
 ): void {
   if (dial.kind === 'canonical') return
-  state.fork.scopes.push({ exchangeId, forkId: dial.fork.forkId, role: dial.role, session })
+  const { forkId, s0Epoch } = dial.fork
+  state.fork.scopes.push({ exchangeId, forkId, s0Epoch, role: dial.role, session })
 }
 
 const ROUND_FORK_SPLIT =
