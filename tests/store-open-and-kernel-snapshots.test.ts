@@ -383,6 +383,75 @@ test('a copy that is out of date or damaged is made anew, in the room that it ta
   assert.deepEqual(contentOf(store.copy), { form: OLD_FORM, projects: ['later'] })
 })
 
+/** What another process sees of the locks that this one has on the database file and on the index of its log. */
+function locksOn(path: string): { database: boolean; index: boolean } {
+  const { stdout, status } = spawnSync('cat', ['/proc/locks'], { encoding: 'utf8' })
+  assert.equal(status, 0)
+  // "1: POSIX  ADVISORY  READ 4711 00:39:163688775 128 128": the process, then the device and the file.
+  const own = stdout
+    .split('\n')
+    .map(line => line.trim().split(/\s+/))
+    .filter(([, kind, , , pid]) => kind === 'POSIX' && pid === String(process.pid))
+    .map(fields => fields[5]?.split(':').at(-1))
+  const has = (file: string) => own.includes(String(statSync(file).ino))
+  return { database: has(path), index: has(`${path}-shm`) }
+}
+
+test(
+  "a look, the copy and a failed change leave SQLite's locks on the database and on the index of its log",
+  { skip: process.platform === 'linux' ? false : 'only Linux lists the locks of a process' },
+  t => {
+    const { dir, path, steps } = heavyStore(t)
+    const { size } = statSync(path)
+    const kept = { database: true, index: true }
+    let asked = 0
+    // Kovo asks for the free room in the middle of its work, right after it asked about the log.
+    const free = () => {
+      asked += 1
+      assert.deepEqual(locksOn(path), kept, `the ${asked}. time that Kovo asks for the room`)
+      return size * 1.5
+    }
+    const stillThere = (after: string) => {
+      assert.ok(asked > 0, `${after}: Kovo asked for the room`)
+      asked = 0
+      assert.deepEqual(locksOn(path), kept, after)
+    }
+
+    const client = openSqliteDatabase(path)
+    client.exec("PRAGMA cache_size = 10; UPDATE projects SET name = 'in the log'")
+    // What a killed server leaves: a look there has only the locks of its own connection. `cpSync` would drop the locks here.
+    const killed = scratch(t)
+    assert.equal(spawnSync('cp', ['-R', `${dir}/.`, killed]).status, 0)
+    assert.deepEqual(locksOn(path), kept, 'before anything is done')
+
+    lookAtStore(dir, STORE_SCHEMA_VERSION, free)
+    stillThere('a look')
+    const cutOff = steps(() => {
+      throw new Error('cut off')
+    })
+    assert.throws(() => changeStoreForm(client, path, cutOff, free), /cut off/)
+    assert.ok(existsSync(join(dir, oldCopy)))
+    stillThere('the copy, and a change that was cut off')
+    const pages = Number(client.prepare('PRAGMA page_count').get()?.page_count)
+    client.exec(`PRAGMA max_page_count = ${pages + 100}`)
+    assert.throws(() => changeStoreForm(client, path, steps(), free), {
+      code: 'NO_ROOM_FOR_CHANGE',
+    })
+    assert.ok(statSync(`${path}-wal`).size > 0, 'the change was in the log')
+    stillThere('a change that met a full disk')
+    client.close()
+
+    const left = join(killed, STORE_DB_FILE)
+    let looked = 0
+    lookAtStore(killed, STORE_SCHEMA_VERSION, () => {
+      looked += 1
+      assert.deepEqual(locksOn(left), kept, 'a look at what a killed server left')
+      return size * 3
+    })
+    assert.equal(looked, 1)
+  },
+)
+
 /** Fills a real file system of its own; `room` is a file whose removal makes room. */
 const ON_SMALL_DISK = `
   import { copyFileSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs'
