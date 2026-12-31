@@ -566,6 +566,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration, universe: egressUniverseOf(scope.forkDial) })
   const lifetime = pageHopLifetime({
     method, runId: scope.runId, pageEnd: site.signal, settle: () => hop.settle(),
+    scrub: text => redact(text, site.secrets),
     recordLate: exchange => { // for the run's recorder alone: of no resource type or admission, so of no page and no round
       hop.bind(exchange)
       site.onRecord({ ...base, resourceType: 'other', url: redact(url.href, site.secrets), status: exchange.status }, {

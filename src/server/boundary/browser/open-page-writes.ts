@@ -22,6 +22,8 @@ interface PageHopEnds {
   readonly settle: () => void
   /** Hands the run's recorder an answer that came after the page ended. */
   readonly recordLate: (exchange: BrokerExchangeResult) => void
+  /** Takes the visit's secrets out of a text. */
+  readonly scrub: (text: string) => string
 }
 
 interface PageHopLifetime {
@@ -49,11 +51,9 @@ export function pageHopLifetime(hop: PageHopEnds): PageHopLifetime {
         const onPageEnd = (): void => {
           underWay = true
           reject(pageEnd.reason)
-          // Without an answer there is nothing to record: the page's own record already says so.
-          void sent
-            .then(hop.recordLate, () => undefined)
-            .catch(reportCustodyFailure('late_write'))
-            .finally(settle)
+          // Without an answer there is no fact: its time limit, a broken connection, or the end of the scan.
+          const report = reportCustodyFailure('late_write', hop.scrub)
+          void sent.then(hop.recordLate).catch(report).finally(settle)
         }
         if (pageEnd.aborted) return onPageEnd()
         pageEnd.addEventListener('abort', onPageEnd, { once: true })
