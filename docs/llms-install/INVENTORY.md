@@ -49,6 +49,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-05 [ref:troubleshooting] A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
 - S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<commit>`» «`kovo up --pull --json`»
 - S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer it came from. «re-run the installer this Kovo came from»
+- S1-25 [ref:troubleshooting] An update that does not work is taken back with one command, after the user's yes. «`kovo upgrade --back --json`» «ask the user, and only after a yes run its `remediation[].command`»
 - S1-08 [start] A failed install changes nothing and never switches source. «Nothing was changed then» «never switches to another source by itself»
 - S1-09 [start] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»
 - S1-10 [start] If the installer fails, show the user its error. «If the installer fails, show the user its error»

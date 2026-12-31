@@ -33,6 +33,11 @@ line, or the `npx` or `npm` line with `@latest` (`@next` for a prerelease). Its 
 An install made with `KOVO_INSTALL_REF` set to one commit has no update; install a branch or the newest release instead.
 When Kovo itself says to update, it prints the exact command for this install.
 
+If an update does not work, its error says whether the version before can still open Kovo's database; when it cannot,
+`remediation[].command` is `kovo upgrade --back --json`, which puts back the copy that Kovo saved before it changed the
+database. What was done in Kovo since the update is lost to the older version, so it answers `needs_human` first: ask the
+user, and only after a yes run its `remediation[].command`. Then run the commands it returns, which install and start the version before.
+
 ## Setting up on a remote machine (SSH)
 
 Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
