@@ -444,7 +444,13 @@ export function reviewerFactsOf(
     ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
-    ...(mintedReach === null ? [] : [mintedReach.read, mintedReach.control.exchangeId, mintedReach.ownAccountRead ?? []].flat()),
+    ...(mintedReach === null
+      ? []
+      : [
+          mintedReach.read,
+          mintedReach.control.exchangeId,
+          mintedReach.ownAccountRead ?? [],
+        ].flat()),
     ...(signedIn === null
       ? []
       : [

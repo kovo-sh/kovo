@@ -26,16 +26,14 @@ import {
   objectArgsOf,
 } from './wire-facts.ts'
 
-/** Judged by its body, or by the custody of its credentials (`senderOf`), never as a value of its own. */
-const JUDGED_ELSEWHERE: ReadonlySet<string> = new Set(['content-type', 'cookie'])
-
 /** Every value `f` sent beside its path, by the place it stood in; `null`: not recorded or not readable in full. */
 function sentValuesOf(f: KisFact): ReadonlyMap<string, string> | null {
   const headers = comparableHeadersOf(f)
   const args = jsonPathLeaves(objectArgsOf(f, decodedRequestOf(f)))
   if (headers === null || args === null) return null
   const placed: readonly (readonly [place: string, value: string])[] = [
-    ...[...headers].filter(([name]) => !JUDGED_ELSEWHERE.has(name)),
+    // The media type is judged by the body it frames, a cookie by its custody (`senderOf`).
+    ...[...headers].filter(([name]) => name !== 'content-type' && name !== 'cookie'),
     ...args,
     // The decoded arguments keep one copy of a repeated query name; the pairs keep each.
     ...kisQueryPairsOf(f).map(([name, value]) => [`.${name}`, value] as const),
