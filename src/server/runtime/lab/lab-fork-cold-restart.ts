@@ -47,7 +47,7 @@ async function readForkBoot(docker: DockerRunner, containerId: string, signal: A
 
 /** Preserve Docker's sub-millisecond precision when comparing two start times. */
 function startTimeNs(startedAt: string): bigint {
-  // @syntactic-regex: wire-grammar (fractional seconds in the validated engine timestamp)
+  // @syntactic-regex: wire-grammar RFC 3339 §5.6 — fractional seconds in the validated engine timestamp
   const fraction = startedAt.match(/\.(\d+)/u)?.[1] ?? ''
   if (fraction.length > 9) throw new Error('engine start time exceeds nanosecond precision')
   const seconds = Math.floor(Date.parse(startedAt) / 1_000)
