@@ -409,6 +409,20 @@ function withNextMove(
   return { ...result, hint: hint === '' ? missing : `${hint}\n${missing}` }
 }
 
+/** Names the refusal the run already recorded beside an open effect, where no AuthZ core worded the round's standing. */
+function withRecordedRefusal(
+  core: ProveHostCore,
+  result: RoundExecutionResult,
+  intake: LiveIntake,
+): RoundExecutionResult {
+  if (intake.kind !== 'live_effect' || intake.recordedRefusal === null) return result
+  core.onCounter?.('coding_prove.host_gap.recorded_refusal_named')
+  const { hint = '' } = result
+  if (namesReviewStanding(hint)) return result
+  const named = liveIntakeHintOf(intake)
+  return { ...result, hint: hint === '' ? named : `${hint}\n${named}` }
+}
+
 /**
  * Tells the round's author what the Tier 2 review makes of its capsule, read by the review's own predicate
  * (`liveIntakeOf`): a refused one names its next move ({@link withNextMove}), and an open policy it admits says so in the
@@ -434,8 +448,10 @@ function withReviewStanding(
   )
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
   const intake = intakes.find(i => i.kind === 'live_effect') ?? intakes[0]!
-  const result = withNextMove(settled, shownIntakeOf(intake, state), isOwnCreate)
-  if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
+  const shown = shownIntakeOf(intake, state)
+  const moved = withNextMove(settled, shown, isOwnCreate)
+  if (moved.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return moved
+  const result = withRecordedRefusal(core, moved, shown)
   const { facts } = result
   switch (facts?.kind) {
     case 'role_premise_gap':

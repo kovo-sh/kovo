@@ -23,6 +23,8 @@ import type {
   RefusedThenDoneVerdict,
   WitnessedAuthzOutcome,
 } from '../../../kernel/index.ts'
+import { foldHostMarkers } from '../../../core/url/host-marker-path.ts'
+import { redact } from '../../../redact.ts'
 import { assertNever } from '../../../run-status.ts'
 import {
   captureAuthzEffectSnapshot,
@@ -59,6 +61,10 @@ import {
   type ThinWireSettlement,
   type SealedEffectSource,
 } from '../../policy-corroboration/thin-wire-effect.ts'
+import {
+  recordedRefusalOf,
+  type RecordedRefusal,
+} from '../../policy-corroboration/recorded-refusal.ts'
 import { NO_RUN_AUTHORITY, type PollutionFact } from '../../policy-corroboration/state-pollution.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { sealAttestedRound, type AttestedRound, type AuthzCoreBuild } from './attested-round.ts'
@@ -154,9 +160,17 @@ interface PollutedIntake extends RefusedIntake {
   readonly pollution: PollutionFact
 }
 
+type LiveEffectSettlement = Extract<ThinWireSettlement, { readonly kind: 'live_effect' }>
+
+/** An effect the review admits, and the refusal the run already recorded beside it (`null`: none bears on the probe). */
+interface LiveEffectIntake extends LiveEffectSettlement {
+  readonly recordedRefusal: RecordedRefusal | null
+}
+
 /** How the Tier 2 review would read the round's own wire; `unread`: no capsule of the round to read it off. */
 export type LiveIntake =
-  | ThinWireSettlement
+  | Exclude<ThinWireSettlement, LiveEffectSettlement>
+  | LiveEffectIntake
   | PollutedIntake
   | { readonly kind: 'unread' }
   /** No effect: the round attests an account takeover, but not whose account the fresh sign-in opened. */
@@ -171,7 +185,8 @@ export function liveIntakeOf(
   try {
     const capsule = capture()
     const { wire, pollution } = settleWitnessEffect(capsule, { runId, port }, NO_RUN_AUTHORITY)
-    if (wire.kind !== 'live_effect' && isTakeoverOpen(capsule)) return { kind: 'takeover_open' }
+    if (wire.kind === 'live_effect') return { ...wire, recordedRefusal: recordedRefusalOf(capsule) }
+    if (isTakeoverOpen(capsule)) return { kind: 'takeover_open' }
     if (wire.kind !== 'refused' || pollution === null) return wire
     const { reason } = wire
     return reason === 'intervening_state_pollution' ? { ...wire, reason, pollution } : wire
@@ -184,8 +199,25 @@ export function liveIntakeOf(
   }
 }
 
-/** `intake` as the script's author may read it: a mint in a polluting event's path is its handle, never its plaintext. */
+/**
+ * The refused read as the script's author may read it: the round's own request in the script's spelling (handles, never
+ * what the host put in their place), an earlier one as sent, without any host marker or credential.
+ */
+function shownRefusalOf(refusal: RecordedRefusal, state: RoundState): RecordedRefusal {
+  const own = state.exchanges.find(e => e.exchangeId === refusal.refusedExchangeId)
+  const spelled = own === undefined ? null : URL.parse(own.rawRequestUrl, own.origin)
+  const path = spelled === null ? refusal.path : `${spelled.pathname}${spelled.search}`
+  return { ...refusal, path: redact(foldHostMarkers(scrubMintedSecretsFromBody(path, state))) }
+}
+
+/** `intake` as the script's author may read it: a mint in a recorded path is its handle, never its plaintext. */
 export function shownIntakeOf(intake: LiveIntake, state: RoundState): LiveIntake {
+  if (intake.kind === 'live_effect') {
+    const { recordedRefusal: refusal } = intake
+    return refusal === null
+      ? intake
+      : { ...intake, recordedRefusal: shownRefusalOf(refusal, state) }
+  }
   if (!('pollution' in intake)) return intake
   const events = intake.pollution.events.map(e => scrubMintedSecretsFromBody(e, state))
   return { ...intake, pollution: { ...intake.pollution, events } }
@@ -281,10 +313,18 @@ const REVIEW_STANDING = 'for Tier 2 policy review'
 /** Whether `hint` already says how the review reads the round: a second reading would repeat or contradict it. */
 export const namesReviewStanding = (hint: string): boolean => hint.includes(REVIEW_STANDING)
 
+/** A sealed effect whose Tier 1 control is already on the run's wire: one round may pair the two. */
+const refusedReadHintOf = (r: RecordedRefusal): string =>
+  `On this round's recorded wire the live effect qualifies ${REVIEW_STANDING}. The run already recorded ${r.actor} ` +
+  `getting ${r.status} on ${r.method} ${r.path} (while ${r.servedTo} got ${r.servedStatus}): you may include that ` +
+  `refused read in one follow-up round to confirm at Tier 1; otherwise leave it ${REVIEW_STANDING} and move on to ` +
+  'untested sibling parameters or routes.'
+
 /** What the prover is told of the round's standing with the Tier 2 review. */
 export function liveIntakeHintOf(intake: LiveIntake): string {
   switch (intake.kind) {
     case 'live_effect':
+      if (intake.recordedRefusal !== null) return refusedReadHintOf(intake.recordedRefusal)
       return (
         `On this round's recorded wire the live effect qualifies ${REVIEW_STANDING}: do not hunt for a 403 or ` +
         're-prove this same operation; move on to untested sibling parameters or routes.'
