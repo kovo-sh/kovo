@@ -774,8 +774,8 @@ const CASES = {
     mode: null,
     fixture: commentsFixture,
     personas: {
-      alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer alice-floor-2' } },
-      bob: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer bob-floor-2' } },
+      alice: { tenant: 't1', role: 'member', cookies: { sid: 'alice-floor-2' } },
+      bob: { tenant: 't1', role: 'member', cookies: { sid: 'bob-floor-2' } },
     },
     // The clean twin visit is the SAME page rendered by the viewer BEFORE the write.
     script: `

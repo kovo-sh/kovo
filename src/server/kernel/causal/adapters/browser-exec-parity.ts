@@ -15,9 +15,12 @@
  *    `undeclared`); the sealed write's request carries the witnessed sink nonce verbatim (`c60-79499b0bb3`);
  *  - load binding: each navigation's host-recorded document load is the sealed arm cited for it (probe: the executing
  *    frame load, twin: the clean-twin load), so the Playwright custody and the sealed arms describe one page visit;
+ *  - document credentials: the executing frame load carried no credential header but `Cookie`: a browser attaches no
+ *    bearer token or API key to a document it loads, so a page served only for one never runs in a victim's browser;
  *  - cross-origin message (DJ-CBR-1a): the veto-only `messageGate` (`browser-message-parity.ts`) over the host's sealed
  *    `postMessage` receipts of the probe and its clean twin.
  */
+import { RFC_REQUEST_CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import { sinkNoncePlaneMayCarry } from '../../../core/http/sink-nonce-plane.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { pageOfHttpUrl, pageRoute } from '../../support/browser-page-route.ts'
@@ -166,6 +169,20 @@ function contextGate(nav: BrowserNavigation, frameLoad: FactExchange): BrowserPa
   return onPage ? null : unwitnessed('executing_frame_off_page')
 }
 
+/**
+ * The sealed document load carried a credential header a browser never attaches to a navigation: one the broker attests
+ * (whatever its name), one in its wire-auth custody, or a raw `Authorization` whose custody was never recorded.
+ */
+function carriesNonCookieAuth(load: FactExchange): boolean {
+  const sent = Object.keys(load.requestHeaders).map(name => name.toLowerCase())
+  const atoms = load.wireAuthCustody?.wireCredentialAtoms ?? []
+  return [
+    ...load.attestedAuthHeaders,
+    ...atoms.filter(a => a.carrier === 'header').map(a => a.name),
+    ...RFC_REQUEST_CREDENTIAL_HEADERS.filter(name => sent.includes(name)),
+  ].some(name => name.trim().toLowerCase() !== 'cookie')
+}
+
 /** The sealed stored write and its sealed request planes' verbatim host-token test (target, header value, raw body). */
 export interface SealedSinkWrite {
   readonly fact: FactExchange
@@ -266,6 +283,7 @@ export function browserSinkGate(
   if (!navShapeOk(probe) || !navShapeOk(twin) || origin === null || typeof c.execution !== 'object')
     return unwitnessed('sink_custody_malformed')
   if (probe.frameLoad !== frameLoad.exchangeId) return unwitnessed('probe_frame_load_unbound')
+  if (carriesNonCookieAuth(frameLoad)) return unwitnessed('browser_doc_non_cookie_auth_header')
   if (!probe.bindingInstalled) return unwitnessed('probe_binding_absent')
   if (!probe.bindingInvoked || probe.witnesses.length === 0)
     return unwitnessed('binding_not_invoked')

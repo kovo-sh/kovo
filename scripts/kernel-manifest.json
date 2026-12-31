@@ -65,6 +65,7 @@
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
     "src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts",
     "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts",
+    "src/server/kernel/causal/adapters/auth-bypass-minted-reach.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
@@ -1888,6 +1889,16 @@
     },
     {
       "file": "src/server/kernel/causal/adapters/auth-bypass-content-witness.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/auth-bypass-minted-reach.ts",
       "reasons": [
         "call_graph_reachable"
       ],
