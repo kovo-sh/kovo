@@ -141,12 +141,18 @@ export class PersonaSessionWindows {
     record.isOver = true
   }
 
-  /** The persona's login was replaced: the new one is not the one that ended. */
+  /** The persona's login was replaced on every origin: the new one is not the one that ended. */
   renewed(personaKey: string): void {
-    for (const record of this.#records.get(personaKey)?.values() ?? []) {
-      record.aliveAfter = this.tick()
-      record.isOver = false
-    }
+    for (const origin of this.#records.get(personaKey)?.keys() ?? [])
+      this.renewedOn(personaKey, origin)
+  }
+
+  /** The login of `origin` alone was replaced (an isolated login is per origin): what ended elsewhere stays over. */
+  renewedOn(personaKey: string, origin: string): void {
+    const record = this.#records.get(personaKey)?.get(origin)
+    if (record === undefined) return
+    record.aliveAfter = this.tick()
+    record.isOver = false
   }
 
   /** Stamp one persona hop answered at `answeredAt`, once every question its answer raised was asked. */

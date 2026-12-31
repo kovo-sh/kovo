@@ -303,6 +303,14 @@ describe('when a persona session was last known to live', () => {
     assert.ok(gap && isInSessionGap(served, gap))
     assert.equal(isOver, false)
   })
+  it('a login minted for one origin renews that origin alone', () => {
+    const windows = new PersonaSessionWindows()
+    windows.noteAnswer(hopOf({ status: 401 }), windows.tick())
+    windows.renewedOn(KEY, 'http://app-b.example')
+    assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'ended')
+    windows.renewedOn(KEY, ORIGIN)
+    assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'open')
+  })
   it('a refusal beside a token, in a declared round or on a fork ends nothing', () => {
     const declared: Partial<BrokerHttpRequest>[] = [
       { allowSessionDestructive: true },

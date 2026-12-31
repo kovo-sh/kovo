@@ -709,8 +709,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
               urlOrigin: s.url.origin,
             })
             // A re-login minted the next jar generation: a session end's dead generation is healed from now on.
-            if (settled.kind === 'recovered' && settled.credential === 'rotated')
+            if (settled.kind === 'recovered' && settled.credential === 'rotated') {
               this.sessionEnds.heal(runKey, loginKey, this.now())
+              // The custody renews a shared login itself; an isolated one is minted for this origin only.
+              if (!shared) sessionWindows.renewedOn(exchange.personaKey, s.initialOrigin)
+            }
             return settled
           },
       initialOrigin: s.initialOrigin,
