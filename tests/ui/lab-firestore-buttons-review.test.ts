@@ -173,37 +173,33 @@ test('a page of a scan saves, whatever it does with itself meanwhile', async t =
       {},
     ],
   ] as const)
-    await t.test(
-      `a change on the way ${what} is marked until it is made`,
-      more,
-      async t => {
-        const path = `kc_signed/${what.split(' ').at(-1)}`
-        const stop = new AbortController()
-        const session = await run.runtime.openLivePage('ada', {
-          ...PLAIN_LIVE_PAGE,
-          ...{ signal: stop.signal, universe: CANONICAL_LOGIN, dialogNonces: () => [] },
-          ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS },
-          ...{ entry: { kind: 'navigate' }, jar: { jar: 'lease' } },
-        })
-        t.after(() => (stop.abort(), (emulator.slow.changeMs = 0)))
-        await session.goto(on(`await commits([says('${path}', 'x')])`))
-        emulator.slow.changeMs = 600
-        const count = changes().length
-        await session.locator('#go').click()
-        await until(() => changes().length > count)
-        await breaks(review, stop)
-        await pause(100)
-        emulator.slow.changeMs = 0
-        assert.ok(!isMade(path))
-        // A proof that begins now, and in whose time the change is made.
-        const verdict = await run.proves(() => until(() => isMade(path)))
-        assert.ok(isMade(path))
-        t.diagnostic(`the proof in whose time it was made: ${verdict}`)
-        assert.equal(verdict, 'foreign_mutations_in_window')
-        assert.ok((await until(isOver)) !== null)
-        assert.equal(await run.proves(async () => {}), 'confirmed', 'the next one stands')
-      },
-    )
+    await t.test(`a change on the way ${what} is marked until it is made`, more, async t => {
+      const path = `kc_signed/${what.split(' ').at(-1)}`
+      const stop = new AbortController()
+      const session = await run.runtime.openLivePage('ada', {
+        ...PLAIN_LIVE_PAGE,
+        ...{ signal: stop.signal, universe: CANONICAL_LOGIN, dialogNonces: () => [] },
+        ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS },
+        ...{ entry: { kind: 'navigate' }, jar: { jar: 'lease' } },
+      })
+      t.after(() => (stop.abort(), (emulator.slow.changeMs = 0)))
+      await session.goto(on(`await commits([says('${path}', 'x')])`))
+      emulator.slow.changeMs = 600
+      const count = changes().length
+      await session.locator('#go').click()
+      await until(() => changes().length > count)
+      await breaks(review, stop)
+      await pause(100)
+      emulator.slow.changeMs = 0
+      assert.ok(!isMade(path))
+      // A proof that begins now, and in whose time the change is made.
+      const verdict = await run.proves(() => until(() => isMade(path)))
+      assert.ok(isMade(path))
+      t.diagnostic(`the proof in whose time it was made: ${verdict}`)
+      assert.equal(verdict, 'foreign_mutations_in_window')
+      assert.ok((await until(isOver)) !== null)
+      assert.equal(await run.proves(async () => {}), 'confirmed', 'the next one stands')
+    })
 
   await t.test(
     'a page that leaves its channel with a change in it does not keep the data from a proof',

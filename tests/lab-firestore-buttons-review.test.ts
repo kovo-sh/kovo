@@ -17,9 +17,6 @@ import {
 } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { personaSessionKeeperKey } from '../src/server/boundary/auth/broker-session-keys.ts'
 import { routeCircuitKey, routeScopeForHop } from '../src/server/boundary/transport/broker-types.ts'
-import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
-import type { PersonaAuthLifecycle } from '../src/server/boundary/transport/persona-auth-lifecycle.ts'
-import type { PersonaDeathAttribution } from '../src/server/boundary/transport/persona-death-attribution.ts'
 import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -298,7 +295,7 @@ async function startBroker(
       calledAs: { kind: 'other', origin: HOST, dataPath: `/v1/${DATABASE}/documents` },
     },
   }
-  const broker = new RequestBroker(more)
+  const broker = new OpenBroker(more)
   t.after(() => broker.closeTransport())
   broker.bindRunEgressSeal(RUN, {
     ...{ authority: 'run_session', approvedOrigins: [origin], forkability },
@@ -348,25 +345,24 @@ async function startBroker(
       () => 'sent',
       error => (isBrokerDenied(error) ? String(error.reasonCode) : String(error)),
     )
-  return { broker, seen, turnOf, begins, ordinary, origin, rate }
+  return { broker, grant, seen, turnOf, begins, ordinary, origin, rate }
 }
 type BrokerOptions = NonNullable<ConstructorParameters<typeof RequestBroker>[0]>
 const NOTE = ['kc_notes', '1']
 const OTHER = ['kc_other', '1']
-/** What the broker keeps of the accounts of its runs, which only its own layers may touch. */
-const custodyOf = (broker: RequestBroker) =>
-  (
-    broker as unknown as {
-      readonly authCustody: {
-        readonly attribution: PersonaDeathAttribution
-        readonly lifecycle: PersonaAuthLifecycle
-      }
+/** The real broker, whose book of the accounts a test may write in. */
+class OpenBroker extends RequestBroker {
+  readonly attribution = this.authCustody['attribution']
+  readonly lifecycle = this.authCustody['lifecycle']
+  custodyHost(origin: string, grant: Grant, handle: string) {
+    const read: BrokerHttpRequest = {
+      ...{ origin, method: 'GET', pathAndQuery: '/api/me', runId: RUN, persona: handle },
+      hopCustody: 'isolated_prove',
+      egress: { plane: 'auth_handshake', roundId: null },
     }
-  ).authCustody
-const UNTOLD = {
-  event: () => undefined,
-  now: () => Date.now(),
-} as unknown as CustodyHost
+    return this.brokerCustodyHost(read, grant, handle, undefined, AbortSignal.timeout(5_000))
+  }
+}
 
 describe("what the scan's guards refuse", () => {
   test('one document in a batch is enough, wherever it stands and however its name is written', async t => {
@@ -487,18 +483,18 @@ describe("what the scan's guards refuse", () => {
   })
 
   test('a change like the one that ended a session of the scan before', async t => {
-    const { broker, begins, ordinary, origin } = await startBroker(t, forkableAtS0)
+    const { broker, grant, begins, ordinary, origin } = await startBroker(t, forkableAtS0)
     const { pathname } = new URL(`${origin}/v1/${DATABASE}/documents/${NOTE.join('/')}`)
     const route = routeScopeForHop('PATCH', pathname, { 'content-type': 'application/json' })
     const template = routeCircuitKey(requireCanonicalOrigin(origin), route)
-    custodyOf(broker).attribution.quarantineSharedRoute(
+    broker.attribution.quarantineSharedRoute(
       RUN,
       'bob',
       {
         ...{ personaKey: 'bob', handle: 'bob', method: 'PATCH', template, at: Date.now() },
         ...{ effect: 'cleared', pathAndQuery: pathname },
       },
-      UNTOLD,
+      broker.custodyHost(origin, grant, 'bob'),
     )
     assert.equal(await ordinary('eve', NOTE.join('/')), 'shared_route_quarantined')
     assert.equal(await begins('eve', [OTHER, NOTE]), 'ended_session')
@@ -507,11 +503,17 @@ describe("what the scan's guards refuse", () => {
   })
 
   test('an account that cannot sign in any more, but for the one try that every write of it has', async t => {
-    const { broker, begins, ordinary } = await startBroker(t, forkableAtS0)
-    const { lifecycle } = custodyOf(broker)
+    const { broker, grant, begins, ordinary, origin } = await startBroker(t, forkableAtS0)
+    const { lifecycle } = broker
     const personaKey = personaSessionKeeperKey(RUN, 'eve', null)
     const why = { source: 'shared_session', reason: 'relogin_failed' } as const
-    lifecycle.degrade({ runKey: RUN, personaKey, handle: 'eve' }, why, null, {}, UNTOLD)
+    lifecycle.degrade(
+      { runKey: RUN, personaKey, handle: 'eve' },
+      why,
+      null,
+      {},
+      broker.custodyHost(origin, grant, 'eve'),
+    )
     assert.equal(await ordinary('eve', NOTE.join('/')), 'persona_degraded')
     assert.equal(await begins('eve', [NOTE]), 'signed_out')
     assert.equal(await begins('bob', [NOTE]), 'begun')

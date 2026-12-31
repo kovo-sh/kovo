@@ -736,10 +736,6 @@ async function exchangeThroughGate(
             'vendor_unreachable',
             `The faked vendor host ${match.host} broke off (${errorCode(error)}).`,
           )
-        if (hears !== null) {
-          let soFar = Buffer.alloc(0)
-          res.on('data', (part: Buffer) => hears((soFar = Buffer.concat([soFar, part])).toString()))
-        }
         readWireBody({
           wire: res,
           exchange: { method: req.method, status },
@@ -747,6 +743,7 @@ async function exchangeThroughGate(
           cap: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
           wholeBodyMaxBytes: null,
           label: 'Lab vendor response',
+          hears,
           isDone: () => phase === 'over',
           wireComplete: () => res.complete,
           cancelWire: () => res.destroy(),
