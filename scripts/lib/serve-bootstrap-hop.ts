@@ -1,6 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { bootstrapParam } from './serve-local-session.ts'
-import { isAllowedSecFetchSite, rejectSession, runOfPath, type SignedOutPage } from './serve-http-guards.ts'
+import {
+  isAllowedSecFetchSite,
+  rejectSession,
+  runOfPath,
+  type SignedOutPage,
+} from './serve-http-guards.ts'
 
 /**
  * Content-Security-Policy of the bootstrap hop page: no scripts, styles, subresources, forms, frames or `<base>`.
@@ -56,7 +61,8 @@ export function sendBootstrapHandoff(
   cookie: string,
 ): void {
   res.setHeader('set-cookie', cookie)
-  if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)) return openWithoutToken(res, requested)
+  if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true))
+    return openWithoutToken(res, requested)
   sendHopPage(res, 200, origin, bootstrapHandoffPath(requested))
 }
 

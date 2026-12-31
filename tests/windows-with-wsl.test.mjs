@@ -421,7 +421,11 @@ test('the signed-out dashboard names `kovo login`, and the Docker command only w
 
 test('`kovo login --run` against a real server: the link opens the run once, and used it still leads there', async t => {
   const before = process.env.KOVO_STARTED_BY
-  t.after(() => (before === undefined ? delete process.env.KOVO_STARTED_BY : (process.env.KOVO_STARTED_BY = before)))
+  t.after(() =>
+    before === undefined
+      ? delete process.env.KOVO_STARTED_BY
+      : (process.env.KOVO_STARTED_BY = before),
+  )
   process.env.KOVO_STARTED_BY = 'kovo-cli'
   const [run, old, unknown] = ['1', '2', '3'].map(n => `${n.repeat(8)}-1111-4111-8111-111111111111`)
   const recent = { id: run, status: 'complete', projectName: 'app-a' }
@@ -439,7 +443,9 @@ test('`kovo login --run` against a real server: the link opens the run once, and
   }
   const directory = mkdtempSync(join(tmpdir(), 'kovo-run-link-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const { local, origin } = await listenOnFreePort(port => createKovoLocalServer({ app, directory, port }))
+  const { local, origin } = await listenOnFreePort(port =>
+    createKovoLocalServer({ app, directory, port }),
+  )
   t.after(() => {
     local.server.closeAllConnections()
     local.server.close()
@@ -453,7 +459,11 @@ test('`kovo login --run` against a real server: the link opens the run once, and
   const { url, expiresAt } = told.data.dashboardLink
   assert.ok(Date.parse(expiresAt) > Date.now())
   assert.ok(told.data.message.includes(url))
-  assert.deepEqual([...new Set(told.stdout.match(new RegExp(`${origin}[^\\s"]*`, 'g')))], [url], 'no second address')
+  assert.deepEqual(
+    [...new Set(told.stdout.match(new RegExp(`${origin}[^\\s"]*`, 'g')))],
+    [url],
+    'no second address',
+  )
   assert.equal((await login(old)).code, 0, 'an older run than the newest ones')
 
   const missing = await login(unknown)
@@ -484,7 +494,8 @@ test('`kovo login --run` against a real server: the link opens the run once, and
 
   // Opened from a chat in the browser, which sends no cookie along: Kovo's own page asks again, for a run or the start page only.
   const elsewhere = { 'sec-fetch-site': 'cross-site' }
-  const hop = async path => (await open(`${origin}${path}bootstrap=${'0'.repeat(64)}`, elsewhere)).text()
+  const hop = async path =>
+    (await open(`${origin}${path}bootstrap=${'0'.repeat(64)}`, elsewhere)).text()
   assert.ok((await hop(`${page}?x=1&`)).includes(`content="0;url=${origin}${page}"`))
   assert.ok((await hop('/?')).includes(`content="0;url=${origin}/"`))
   assert.doesNotMatch(await hop('/settings?'), /http-equiv="refresh"/)

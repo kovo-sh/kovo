@@ -55,7 +55,12 @@ const FAILURES = {
 }
 
 /** `list(runId)` answers for the second level; `runData` is what a run says of itself. */
-function kovo({ list, runData = { findings: [], reviewedLeads: { judged: 1 } }, runs = [RUN], link = 'made' }) {
+function kovo({
+  list,
+  runData = { findings: [], reviewedLeads: { judged: 1 } },
+  runs = [RUN],
+  link = 'made',
+}) {
   const handlers = {
     workspaceData: () => ({ result: { projects: [], recentRuns: runs.map(id => ({ id })) } }),
     runData: ({ runId }) => ({
