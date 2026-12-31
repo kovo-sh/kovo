@@ -99,7 +99,8 @@ async function provider(t: TestContext, answer: string) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const messages = req.url?.includes('/messages')
     res.end(messages ? messagesAnswer(answer, body.model ?? '') : responsesAnswer(answer))
-  }).listen(0, '127.0.0.1')
+  })
+  server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
     server.closeAllConnections()
