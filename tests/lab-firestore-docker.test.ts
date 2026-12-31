@@ -703,11 +703,11 @@ test(
       assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 200, 'the save is back')
     }
 
-    const cut = `truncate -s 100 ${folder}/save-*/data/all_namespaces/all_kinds/output-0`
-    await did('exec', emulator, 'bash', '-c', cut)
+    // Inside the first document: the emulator takes a file that ends between two of them for a whole one.
+    const file = `${folder}/save-*/data/all_namespaces/all_kinds/output-0`
+    const damage = `printf kovo | dd of=$(echo ${file}) bs=1 seek=10 conv=notrunc`
+    await did('exec', emulator, 'bash', '-c', damage)
     await did('kill', emulator)
-    // Else Kovo may still see it run, and then takes it for one that ran through.
-    await did('wait', emulator)
     const [told] = await startAgain()
     assert.match(told.message, /could not read the data that Kovo saved/)
     assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 404, 'it is empty')
