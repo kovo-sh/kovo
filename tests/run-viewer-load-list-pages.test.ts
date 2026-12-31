@@ -241,7 +241,13 @@ test('a refresh looks at no finished run again, and still finds new and changed 
   let paths = pathsRead(() => assert.equal(index.refresh(), first))
   assert.deepEqual(finished(paths), [])
   assert.ok(paths.some(path => path.includes('live')))
-  assert.ok(finished(pathsRead(() => index.list())).length >= 45, 'a full look is seen here')
+  paths = finished(pathsRead(() => index.list()))
+  for (let i = 0; i < 5; i += 1)
+    assert.ok(
+      paths.some(path => path.includes(`done-${i}`)),
+      'a full look is seen here',
+    )
+  assert.ok(!paths.some(path => ids.some(id => path.includes(id))), 'listed copies are not')
 
   const resultOf = (id: string) => index.refresh().runs.find(run => run.runId === id)?.result
   setStatus(join(cells, 'live'), 'stopped')

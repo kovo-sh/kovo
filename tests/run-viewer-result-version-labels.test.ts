@@ -13,6 +13,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
 import { Store } from '../src/server/store.ts'
+import { reindexRuns } from '../tools/run-viewer/collect/collect-run.ts'
 import { checkDiskReserve } from '../tools/run-viewer/collect/destination.ts'
 import {
   type ManifestEntry,
@@ -20,7 +21,7 @@ import {
   recordRun,
 } from '../tools/run-viewer/collect/manifest.ts'
 import { sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
-import { RunIndex } from '../tools/run-viewer/server/run-index.ts'
+import { readRecordedFacts, RunIndex, withFacts } from '../tools/run-viewer/server/run-index.ts'
 import {
   filterRuns,
   resultText,
@@ -119,6 +120,16 @@ function openIndex(t: TestContext, dest: string) {
   }
 }
 
+/** A copy's line with its gaps filled from the copy itself, as `--reindex` and the run's own page read it. */
+function openCopies(t: TestContext, dest: string) {
+  const workRoot = tempDir(t)
+  return (runId: string) => {
+    const entry = readManifest(dest).runs[runId]
+    assert.ok(entry)
+    return withFacts(entry, readRecordedFacts(join(dest, 'runs', runId), runId, workRoot))
+  }
+}
+
 function cli(t: TestContext, args: readonly string[], env: NodeJS.ProcessEnv = {}) {
   const home = tempDir(t)
   const own = { HOME: home, KOVO_TMPDIR: join(home, 'work'), KOVO_DATA_DIR: join(home, 'kovo') }
@@ -128,7 +139,7 @@ function cli(t: TestContext, args: readonly string[], env: NodeJS.ProcessEnv = {
   })
 }
 
-test('a copy listed without a result shows what its database and summary recorded', t => {
+test('a copy listed without a result gets what its database and summary recorded', t => {
   const dest = tempDir(t)
   const cases = [
     ['complete', 0, 'complete · 0 confirmed'],
@@ -138,7 +149,7 @@ test('a copy listed without a result shows what its database and summary recorde
   ] as const
   const made = cases.map(([status, confirmed]) => addCopy(dest, status, confirmed))
   const before = readFileSync(join(dest, 'manifest.json'), 'utf8')
-  const rowOf = openIndex(t, dest)
+  const rowOf = openCopies(t, dest)
   made.forEach(({ runId }, i) => assert.equal(rowOf(runId).result, cases[i]![2]))
 
   const { runId, dir } = made[1]!
@@ -168,22 +179,21 @@ test('a copy listed without a result shows what its database and summary recorde
   assert.equal(readFileSync(join(dest, 'manifest.json'), 'utf8'), before)
 })
 
-test('a copy is read once until its files change, and not at all when its line is whole', t => {
+test('the runs list shows what the list of copies says, and reads no copy to fill its gaps', t => {
   const dest = tempDir(t)
   const { runId, dir } = addCopy(dest)
   const rowOf = openIndex(t, dest)
   const prepare = t.mock.method(DatabaseSync.prototype, 'prepare')
-  rowOf(runId)
-  const first = prepare.mock.callCount()
-  assert.ok(first > 0)
-  rowOf(runId)
-  assert.equal(prepare.mock.callCount(), first)
+  assert.deepEqual([rowOf(runId).result, rowOf(runId).kovoVersion], [null, null])
+  assert.equal(prepare.mock.callCount(), 0)
 
   addFindings(dir, runId, 1)
+  reindexRuns(dest, tempDir(t))
+  const reads = prepare.mock.callCount()
+  assert.ok(reads > 0)
   assert.equal(rowOf(runId).result, 'complete · 1 confirmed')
 
   recordRun(dest, listed(runId, { result: '2 of 3', kovoVersion: 'f226b2e' }))
-  const reads = prepare.mock.callCount()
   assert.deepEqual([rowOf(runId).result, rowOf(runId).kovoVersion], ['2 of 3', 'f226b2e'])
   assert.equal(prepare.mock.callCount(), reads)
 })
@@ -191,7 +201,7 @@ test('a copy is read once until its files change, and not at all when its line i
 test('a version is shown only when recorded, never read from a folder name', t => {
   const dest = tempDir(t)
   const { runId, dir } = addCopy(dest)
-  const rowOf = openIndex(t, dest)
+  const rowOf = openCopies(t, dest)
   assert.equal(rowOf(runId).benchmark, HEX_FOLDER)
   assert.equal(rowOf(runId).kovoVersion, null)
   writeSummary(dir, { runId, kovoVersion: '0123abc' })
@@ -217,7 +227,7 @@ test('a version is shown only when recorded, never read from a folder name', t =
 test('the version Kovo recorded for the run comes before other records and after a given label', t => {
   const dest = tempDir(t)
   const { runId, dir } = addCopy(dest)
-  const rowOf = openIndex(t, dest)
+  const rowOf = openCopies(t, dest)
   const record = (detail: string, ofRun = runId) =>
     edit(dir, db => {
       db.prepare("DELETE FROM events WHERE kind = 'run.effective_config'").run()
@@ -424,6 +434,7 @@ test('short columns stay on one line; long names are cut with the full name on h
 test('the result and app filters pick runs by the values the list shows', t => {
   const dest = tempDir(t)
   const [none, two] = [addCopy(dest), addCopy(dest, 'complete', 2)]
+  reindexRuns(dest, tempDir(t))
   const { runs } = new RunIndex([dest], tempDir(t)).list()
   assert.deepEqual(runs.map(resultText).sort(), [
     'complete · 0 confirmed',

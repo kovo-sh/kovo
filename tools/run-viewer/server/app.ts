@@ -519,7 +519,7 @@ export class RunViewer {
       ...{ kind: 'open', runId, app: row.app, status, running: status === 'running' },
       name: goal === null ? `Run ${runId.slice(0, 8)}` : redact(goal, [...secrets]),
       startedAt: row.startedAt,
-      // The list looks into a database only for a copy's version.
+      // The list never looks into a copy, so a version missing there may still be recorded in it.
       kovoVersion:
         row.kovoVersion ?? readRecordedFacts(dataDir, runId, this.workRoot).kovoVersion,
       folder: { machine: hostname(), path: folderText(dataDir) },
