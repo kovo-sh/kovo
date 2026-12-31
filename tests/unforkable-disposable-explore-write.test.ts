@@ -213,6 +213,52 @@ describe('RunDisposableObjectLedger binds only host-attested run-created objects
     assert.equal(odd.lookup(LAB, '/api/orders/thanks').kind, 'not_disposable')
   })
 
+  it('reading back its own object never costs the run the same ID in the next collection', () => {
+    const ledger = new RunDisposableObjectLedger()
+    const read = (pathAndQuery: string) =>
+      ledger.recordReadExchange({
+        ...{ origin: LAB, method: 'GET', pathAndQuery, status: 200 },
+        response: decodedIdReading({ title: 't' }),
+      })
+    create(ledger, '/api/boards', { id: 7 })
+    read('/api/boards/7')
+    read('/boards/7')
+    create(ledger, '/api/cards', { id: 7 })
+    for (const at of ['/api/boards/7', '/api/cards/7']) {
+      const target = ledger.lookup(LAB, at)
+      assert.equal(target.kind, 'disposable_run_created', at)
+      assert.equal(exploreWrite('DELETE', at, target).approved, true, at)
+    }
+
+    // A row that already stood at the address is not the run's, whatever it created under that ID elsewhere.
+    read('/api/labels/7')
+    create(ledger, '/api/labels', { id: 7 }, { status: 200 })
+    const seeded = ledger.lookup(LAB, '/api/labels/7')
+    assert.equal(seeded.kind, 'not_disposable')
+    assert.equal(exploreWrite('DELETE', '/api/labels/7', seeded).approved, false)
+  })
+
+  it('one created object may name itself twice, but a uid beside another ID may be its owner', () => {
+    const uuid = '3f2b8c1e-5d4a-4c6b-9e8f-7a6b5c4d3e2f'
+    const bound = (json: unknown, id: string) => {
+      const ledger = new RunDisposableObjectLedger()
+      create(ledger, '/api/items', json)
+      return ledger.lookup(LAB, `/api/items/${id}`).kind === 'disposable_run_created'
+    }
+    assert.equal(bound({ id: 9876, uid: 'x7Kq2' }, '9876'), true)
+    assert.equal(bound({ data: { id: 9876, uid: 'my-item' } }, '9876'), true)
+    assert.equal(bound({ id: 'x7Kq2', uuid }, uuid), true)
+    assert.equal(bound({ id: 'x7Kq2', uuid }, 'x7Kq2'), true)
+    assert.equal(bound({ uid: 'x7Kq2' }, 'x7Kq2'), true)
+
+    assert.equal(bound({ id: 9876, uid: 3 }, '3'), false)
+    assert.equal(bound({ id: 'my-item', uid: 3 }, '3'), false)
+    // Two objects at one depth: either could be the created one.
+    const pair = { item: { id: 'my-item' }, owner: { id: 3 } }
+    assert.equal(bound(pair, '3'), false)
+    assert.equal(bound(pair, 'my-item'), false)
+  })
+
   it('fails closed on globs, nested concrete IDs and parent IDs named by the POST route', () => {
     const ledger = new RunDisposableObjectLedger()
     create(ledger, '/api/items', { id: 9876 })

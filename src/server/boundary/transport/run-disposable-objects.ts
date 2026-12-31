@@ -80,8 +80,13 @@ interface CreatedObject {
 
 interface OriginCustody {
   readonly baselineIds: Set<string>
-  /** Every segment of a path that was read, of any shape (monotone): the last may be a row's ID, or only a word. */
+  /**
+   * Every segment of a path that was read, of any shape (monotone): the last may be a row's ID, or only a word. Not the
+   * ID of an object the run had created: tables count alike, so the next collection may hand out the same number.
+   */
   readonly readSegments: Set<string>
+  /** Every path that was read, and each path above it (monotone): what stood there before a create is not the run's. */
+  readonly readPaths: Set<string>
   /** Collection paths read without seeing every ID (monotone). */
   readonly taintedCollections: Set<string>
   /** Keyed by `<collectionPath>/<resourceId>`. */
@@ -205,18 +210,31 @@ function observedIds(response: ResponseIdReading): { ids: string[]; complete: bo
 }
 
 /**
- * The created object's ID: the self-IDs at the SHALLOWEST object depth holding any; the walk stops there. Fails closed
- * (`null`) unless that depth holds exactly one distinct ID (`{ item: {id}, owner: {id} }` is ambiguous). A rounded ID
- * counts as an ID the host cannot name: it stops the walk at its depth, and says nothing about a shallower one.
+ * Every name `obj` gives itself: one object may hold a row number and a public ID side by side. `uid` is often the
+ * owner's user ID, so it names the object only when no other key does.
  */
-function shallowestSelfId(root: unknown): string | null {
+function ownNames(obj: Record<string, unknown>): string[] {
+  const { uid, ...rest } = obj
+  const names = ownSelfIds(rest)
+  return names.length > 0 ? names : ownSelfIds({ uid })
+}
+
+/**
+ * The created object's names: the self-IDs at the SHALLOWEST object depth holding any; the walk stops there. Fails
+ * closed (none) when several objects at that depth hold different IDs (`{ item: {id}, owner: {id} }` is ambiguous). A
+ * rounded ID counts as an ID the host cannot name: it stops the walk at its depth, and says nothing about a shallower
+ * one.
+ */
+function shallowestSelfIds(root: unknown): string[] {
   for (const layer of objectLayers(root)) {
-    if (layer.some(holdsInexactSelfId)) return null
-    const ids = new Set(layer.flatMap(ownSelfIds))
-    if (ids.size === 0) continue
-    return ids.size === 1 ? [...ids][0]! : null
+    if (layer.some(holdsInexactSelfId)) return []
+    const holders = layer.filter(obj => ownSelfIds(obj).length > 0)
+    if (holders.length === 0) continue
+    if (holders.length === 1) return ownNames(holders[0]!)
+    const ids = new Set(holders.flatMap(ownSelfIds))
+    return ids.size === 1 ? [...ids] : []
   }
-  return null
+  return []
 }
 
 function pathnameSegments(pathAndQuery: string): string[] | null {
@@ -258,7 +276,7 @@ export class RunDisposableObjectLedger {
     let custody = this.#origins.get(key)
     if (!custody) {
       custody = {
-        ...{ baselineIds: new Set(), readSegments: new Set() },
+        ...{ baselineIds: new Set(), readSegments: new Set(), readPaths: new Set() },
         ...{ taintedCollections: new Set(), created: new Map() },
       }
       this.#origins.set(key, custody)
@@ -290,12 +308,15 @@ export class RunDisposableObjectLedger {
     for (const id of [...segments.filter(isConcreteApprovalIdSegment), ...observed.ids]) {
       if (!createdIds.has(id)) custody.baselineIds.add(id)
     }
-    for (const segment of segments) custody.readSegments.add(segment)
+    segments.forEach((segment, i) => {
+      if (!createdIds.has(segment)) custody.readSegments.add(segment)
+      custody.readPaths.add(joinPath(segments.slice(0, i + 1)))
+    })
   }
 
   /**
    * Binds the object a `POST` created: a same-origin `Location` `<collection>/<id>` under the `POST` path, the
-   * shallowest unambiguous response self-ID, and any round mint echoed as a response self-ID. Never binds a
+   * shallowest unambiguous response self-IDs, and any round mint echoed as a response self-ID. Never binds a
    * baseline-tainted ID, nor (round mints aside) a `200` / `202` answer in a tainted collection.
    */
   recordCreateExchange(exchange: DisposableCreateExchange): void {
@@ -310,6 +331,7 @@ export class RunDisposableObjectLedger {
       if (custody.baselineIds.has(resourceId) || postSegments.includes(resourceId)) return
       if (custody.readSegments.has(resourceId)) return
       const collectionPath = joinPath(collectionSegments)
+      if (custody.readPaths.has(`${collectionPath}/${resourceId}`)) return
       const unseen =
         mayNameExistingRow(exchange.status) && custody.taintedCollections.has(collectionPath)
       if (unseen && !exchange.roundMints.includes(resourceId)) return
@@ -323,8 +345,7 @@ export class RunDisposableObjectLedger {
     if (located) bind(located.collection, located.resourceId)
     if (!jsonStatus || exchange.response.kind !== 'decoded') return
     const { json } = exchange.response
-    const selfId = shallowestSelfId(json)
-    if (selfId !== null) bind(postSegments, selfId)
+    for (const selfId of shallowestSelfIds(json)) bind(postSegments, selfId)
     if (exchange.roundMints.length === 0) return
     const echoed = new Set(allSelfIds(json))
     for (const mint of exchange.roundMints) {
