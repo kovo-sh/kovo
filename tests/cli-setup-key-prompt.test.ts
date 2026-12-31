@@ -179,16 +179,3 @@ test('the remote envelope leads with the keys page and the key-prompt line, with
     assert.equal(outcome.fixes[0].command, command)
   }
 })
-
-test('a rejected OPENROUTER_API_KEY over SSH on Windows names the PowerShell key-prompt line', async () => {
-  const ctx = util.createContext({
-    env: { SSH_TTY: '/dev/pts/1', OPENROUTER_API_KEY: 'sk-or-v1-rejected-key' },
-    homedir: '/nonexistent',
-    platform: 'win32',
-    request: async () => ({ status: 401, headers: {}, text: '{}' }),
-  })
-  const result = await auth.prepareOpenRouter(ctx, {})
-  assert.equal(result.kind, 'remote')
-  assert.equal(result.command, '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt')
-  assert.match(result.reason, /set an OPENROUTER_API_KEY user environment variable/)
-})

@@ -95,6 +95,10 @@ case not listed here.
   `data.signInUrl` in it. A last paragraph that starts with "Agent:" is for you: leave it out. Kovo opens no browser; never
   open the link for the user unless they ask. Then wait (next point). If a later run returns a fresh `data.signInUrl`, write
   that new link out in full again.
+- **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY` or an earlier install without a
+  question: tell the user the sentence in `data.message` that says which one, with its command for another key. When Kovo
+  asks whether it may use a key that another tool saved, ask the user exactly that, and run the command in `remediation`
+  that fits their answer; never answer for them.
 - **Waiting for the key.** First write the link (or the line of a remote session) out in your reply; only then run
   `kovo wait --json`. It ends by itself when the key is there, when it was refused, or when the link has ended, so the
   user does not have to tell you. If the same answer also asks the user about the app or a restart, do not wait: they reply in

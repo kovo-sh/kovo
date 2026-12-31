@@ -4,7 +4,6 @@
  * - the ready envelope carries a fresh sign-in link when the browser did not open; over SSH it opens nothing and
  *   points at the first scan, keeping the port forward in data.forwardCommand;
  * - a rejected OPENROUTER_API_KEY over SSH leads with the new-key/key-prompt route and never a localhost link;
- * - `--app-url` is checked from this computer, registered as a project, and another one later changes the app.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,7 +15,6 @@ import { harness, pairing } from './helpers/cli-setup-harness.ts'
 
 const PKG_DIR = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
-const auth = await load('src/openrouter-auth.mjs')
 const recovery = await load('src/setup-recovery.mjs')
 const util = await load('src/util.mjs')
 const SSH = { SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }
@@ -100,42 +98,6 @@ function signInHome(t: TestContext) {
   t.after(() => rmSync(dir, { force: true, recursive: true }))
   return dir
 }
-
-test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the key-prompt line', async () => {
-  const ctx = util.createContext({
-    env: { ...SSH, OPENROUTER_API_KEY: 'sk-or-v1-rejected-key' },
-    homedir: '/nonexistent',
-    platform: 'linux',
-    request: async () => ({ status: 401, headers: {}, text: '{}' }),
-  })
-  const result = await auth.prepareOpenRouter(ctx, {})
-  assert.equal(result.kind, 'remote')
-  assert.match(result.reason, /rejected the key in OPENROUTER_API_KEY/)
-  assert.ok(result.reason.includes(auth.OPENROUTER_KEYS_URL))
-  assert.ok(
-    result.reason.includes(
-      'run this in your own terminal (not through the agent):\n  ~/.kovo/bin/kovo setup --key-prompt\nIt asks',
-    ),
-  )
-  assert.equal(result.command, '~/.kovo/bin/kovo setup --key-prompt')
-  assert.ok(!result.reason.includes('sk-or-v1-rejected-key'))
-  const outcome = recovery.modelOutcome(result, null)
-  const { next, ...data } = outcome.data
-  assert.deepEqual(data, { signInUrl: null, remote: true })
-  assert.equal(next.command, 'kovo wait --json')
-  assert.ok(!outcome.fixes.some((f: { command: string }) => f.command.includes('--key-stdin')))
-})
-
-test('a rejected OPENROUTER_API_KEY on the desktop keeps the unset-and-retry route', async () => {
-  const ctx = util.createContext({
-    env: { OPENROUTER_API_KEY: 'sk-or-v1-rejected-key' },
-    homedir: '/nonexistent',
-    request: async () => ({ status: 401, headers: {}, text: '{}' }),
-  })
-  const result = await auth.prepareOpenRouter(ctx, {})
-  assert.equal(result.kind, 'needs_human')
-  assert.match(result.action, /Unset OPENROUTER_API_KEY/)
-})
 
 test('over SSH a still-waiting localhost sign-in link is never offered unless --browser-signin', async t => {
   const home = signInHome(t)
