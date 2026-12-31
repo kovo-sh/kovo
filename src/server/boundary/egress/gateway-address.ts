@@ -287,7 +287,11 @@ async function hitsDockerControlEndpoint(
     try {
       endpointAddrs = await dockerControlAddresses(endpoint.host, policy)
     } catch (err) {
-      return { kind: 'undecided', endpoint, cause: err instanceof Error ? err.message : String(err) }
+      return {
+        kind: 'undecided',
+        endpoint,
+        cause: err instanceof Error ? err.message : String(err),
+      }
     }
     const loopbackEndpoint = isLoopbackLiteral(endpoint.host)
     for (const entry of pinned) {
