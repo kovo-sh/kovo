@@ -25,7 +25,7 @@ import { readTier2AttorneyConfig } from '../core/config/index.ts'
 import { withoutObjectSelector } from '../core/url/lead-operation-key.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
-import { judgingAccount } from '../engine/llm-spend-ledger.ts'
+import { judgingAccount, type JudgingAccount } from '../engine/llm-spend-ledger.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import {
   TIER2_JUDGED_DRAIN_HOLD_MS,
@@ -55,11 +55,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-li
 import { prepare } from '../verify/policy-corroboration/prepared-pass.ts'
 import type { SettledChoice } from '../verify/policy-corroboration/unified-intake.ts'
 import { judgingPricesOf, judgingRequestBytes, seriousnessOf } from './judging-money.ts'
-import {
-  reviewEvent,
-  type ReviewerProviderHealth,
-  type ReviewWall,
-} from './pinned-repo-reviewer.ts'
+import { reviewEvent, type ReviewerProviderHealth } from './pinned-repo-reviewer.ts'
 import { reviewChoicesByOperation } from './review-choices-by-operation.ts'
 import {
   createRunEvidenceHistory,
@@ -84,6 +80,7 @@ import {
 } from './run-session-judged.ts'
 import { reconcileOpenLeads } from './run-session-leads.ts'
 import type { RunSession } from './run-session.ts'
+import { assertNever } from '../../shared/run-status.ts'
 
 /** A step of the stream failed; the close reviews whatever it left. `{ step, errorName }`. */
 export const TIER2_STREAM_FAULT_EVENT = 'policy.tier2_stream.fault'
@@ -122,10 +119,8 @@ interface StreamedReview {
   readonly sealed: BriefedCase
   readonly cut: AbortController
   readonly ended: Promise<AnsweredFirstReview | null>
-  /** `void`: cut, failed or superseded, so it answers nothing. */
-  state: 'open' | 'answered' | 'void'
-  /** It answered with a conviction. */
-  convicted: boolean
+  /** `void`: cut, failed or superseded, so it answers nothing. `convicted`: it answered, with a conviction. */
+  state: 'open' | 'answered' | 'convicted' | 'void'
   /** The close pass uses it, and records how its case ended. */
   claimed: boolean
 }
@@ -170,6 +165,126 @@ const isConfirmed = (
   return confirmed.some(c => confirmationCovers(c, operation, oracle))
 }
 
+/** When the next pass is due; each value outranks the ones before it. */
+type NextPass =
+  | 'unneeded'
+  /** A lead was left whose operation is under review, or that the money was short for. */
+  | 'once_a_review_ends'
+  /** Something was recorded that the pass under way does not read. */
+  | 'at_once'
+
+type PassState =
+  /** What is recorded meanwhile is read by the first pass, once the intake is pinned. */
+  | { readonly kind: 'unpinned' }
+  | {
+      readonly kind: 'idle'
+      readonly repo: PinnedRepo
+      readonly next: Exclude<NextPass, 'at_once'>
+    }
+  | { readonly kind: 'scheduled'; readonly repo: PinnedRepo; readonly timer: HostTimer }
+  | {
+      readonly kind: 'passing'
+      readonly repo: PinnedRepo
+      readonly next: NextPass
+      readonly ended: Promise<void>
+    }
+  /** Stopped in the middle of a pass: it ends at the step it is in. */
+  | { readonly kind: 'ending'; readonly ended: Promise<void> }
+  /** No further early review opens: the close took over, or none can run. */
+  | { readonly kind: 'stopped' }
+
+/** When the scan's passes over the open leads run: one at a time, until `stop`. `passOver` never rejects. */
+function createPasses(
+  { runtime }: Pick<RunSession['graph'], 'runtime'>,
+  money: JudgingAccount,
+  passOver: (pinned: PinnedRepo) => Promise<void>,
+) {
+  let state: PassState = { kind: 'unpinned' }
+
+  const schedule = (repo: PinnedRepo): void => {
+    money.setOpening(true)
+    state = { kind: 'scheduled', repo, timer: runtime.schedule(0, () => begin(repo), 'unref') }
+  }
+  const begin = (repo: PinnedRepo): void => {
+    // Held before its first step runs, so nothing recorded in that step starts a second pass.
+    const ended = Promise.resolve()
+      .then(() => passOver(repo))
+      .then(passEnded)
+    state = { kind: 'passing', repo, next: 'unneeded', ended }
+  }
+  const passEnded = (): void => {
+    if (state.kind !== 'passing') state = { kind: 'stopped' }
+    else if (state.next === 'at_once') return schedule(state.repo)
+    else state = { kind: 'idle', repo: state.repo, next: state.next }
+    money.setOpening(false)
+  }
+  /** Coalesces the seals of one turn, or of one pass; the read happens after the sealing transaction committed. */
+  const readSoon = (): void => {
+    switch (state.kind) {
+      case 'idle':
+        return schedule(state.repo)
+      case 'passing':
+        state = { ...state, next: 'at_once' }
+        return
+      case 'unpinned':
+      case 'scheduled':
+      case 'ending':
+      case 'stopped':
+        return
+      default:
+        return assertNever(state)
+    }
+  }
+
+  return {
+    readSoon,
+    /** The intake is pinned: the first pass reads what is there, as a resumed run may already hold open leads. */
+    pinned: (repo: PinnedRepo): void => {
+      if (state.kind === 'unpinned') schedule(repo)
+    },
+    /** The pass under way leaves a lead that the end of a review may make room for. */
+    leadWaits: (): void => {
+      if (state.kind === 'passing' && state.next === 'unneeded')
+        state = { ...state, next: 'once_a_review_ends' }
+    },
+    /** A review ended, or will never open: a lead that waits for it gets the next pass. */
+    reviewEnded: (): void => {
+      if ((state.kind === 'idle' || state.kind === 'passing') && state.next !== 'unneeded')
+        readSoon()
+    },
+    isStopped: (): boolean => state.kind === 'ending' || state.kind === 'stopped',
+    /** No pass starts any more. Returns the end of the one under way, `null` when there is none. */
+    stop: (): Promise<void> | null => {
+      if (state.kind === 'passing') state = { kind: 'ending', ended: state.ended }
+      if (state.kind === 'ending') return state.ended
+      if (state.kind === 'scheduled') state.timer.dispose()
+      state = { kind: 'stopped' }
+      money.setOpening(false)
+      return null
+    },
+  }
+}
+
+/** The reviewer of the whole run, and how many of its early conversations are open at once. */
+interface Reviewer {
+  readonly attorney: BoundAttorney
+  readonly lanes: AttorneyBurstPacer
+}
+
+/** What the stream must still release. The close takes the pin first, then the attorney; the early reviews keep their lanes. */
+type Held =
+  | { readonly kind: 'nothing' }
+  | { readonly kind: 'pin'; readonly pin: Promise<RepoIntakePin> }
+  | ({ readonly kind: 'pin_and_reviewer'; readonly pin: Promise<RepoIntakePin> } & Reviewer)
+  | ({ readonly kind: 'reviewer' } & Reviewer)
+  | { readonly kind: 'lanes'; readonly lanes: AttorneyBurstPacer }
+
+type Life =
+  | { readonly kind: 'scanning'; readonly held: Held }
+  /** The close's one review began: it ends the stream itself. */
+  | { readonly kind: 'draining'; readonly held: Held }
+  | { readonly kind: 'releasing'; readonly held: Held; readonly released: Promise<void> }
+
 export function createStreamingTier2Coordinator(
   session: RunSession,
   binder: StreamingAttorneyBinder,
@@ -183,25 +298,21 @@ export function createStreamingTier2Coordinator(
   /** The money of the cases: kept back while they wait, theirs while they are open. */
   const money = judgingAccount(storage, run.id)
   const detach: (() => void)[] = []
-  let pin: Promise<RepoIntakePin> | null = null
-  let repo: PinnedRepo | null = null
-  let binding: BoundAttorney | null = null
-  let pacer: AttorneyBurstPacer | null = null
-  let closeWall: { readonly wall: ReviewWall; readonly maxWallMs: number } | null = null
-  /** No further early review opens: the close took over, or none can run. */
-  let stopped = false
-  let draining = false
-  /** Something was recorded that no pass has read yet. */
-  let unread = false
-  /** The last pass left a lead whose operation was under review: the end of a review asks for the next one. */
-  let isLeadWaiting = false
-  /** The one pass under way (never rejects). */
-  let passing: Promise<void> | null = null
+  let life: Life = { kind: 'scanning', held: { kind: 'nothing' } }
+  const hold = (held: Held): void => {
+    life = { ...life, held }
+  }
+  /** What bounds a conversation: until the close opens the pass wall, the latest moment it could end at. */
+  let limits: Pick<Tier2AttorneyBindInput, 'deadlineMs' | 'maxWallMs' | 'expireWallIfDue'> = {
+    get deadlineMs() {
+      return session.deadlineMs + TIER2_JUDGED_DRAIN_HOLD_MS
+    },
+    maxWallMs: TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs,
+    expireWallIfDue: () => undefined,
+  }
   /** What every reading of the scan took in, until the close takes it over. */
   let history = createRunEvidenceHistory()
-  let wake: HostTimer | null = null
   let queued = 0
-  let disposing: Promise<void> | null = null
 
   const fault = (step: string, error: unknown): void =>
     reviewEvent(session, TIER2_STREAM_FAULT_EVENT, `Streaming Tier 2 review: ${step} failed.`, {
@@ -215,75 +326,69 @@ export function createStreamingTier2Coordinator(
     try {
       for (const _step of reviewOpenLeads(pinned)) {
         await new Promise<void>(resolve => setImmediate(resolve))
-        if (stopped) break
+        if (passes.isStopped()) break
       }
     } catch (error) {
       fault('review_open_leads', error)
     }
   }
 
-  /** Coalesces the seals of one turn, or of one pass; the read happens after the sealing transaction committed. */
-  const readSoon = (): void => {
-    unread = true
-    if (stopped || repo === null || wake !== null || passing !== null) return
-    money.setOpening(true)
-    wake = runtime.schedule(
-      0,
-      () => {
-        wake = null
-        if (stopped || repo === null) return
-        unread = false
-        isLeadWaiting = false
-        const pinned = repo
-        // Held before its first step runs, so nothing recorded in that step starts a second pass.
-        passing = Promise.resolve()
-          .then(() => passOver(pinned))
-          .then(() => {
-            passing = null
-            if (unread && !stopped) readSoon()
-            else money.setOpening(false)
-          })
-      },
-      'unref',
-    )
-  }
+  const passes = createPasses(graph, money, passOver)
 
-  /** The reviewer of the whole run, bound by the first case. `null`: none can run, and the close records why. */
-  const attorneyOver = (pinned: PinnedRepo): BoundAttorney | null => {
-    if (binding !== null) return binding
+  /** The reviewer, bound by the first case. `null`: none can run, and the close records why. */
+  const reviewerOver = (repo: PinnedRepo): Reviewer | null => {
+    const { held } = life
+    switch (held.kind) {
+      case 'pin_and_reviewer':
+      case 'reviewer':
+        return held
+      case 'nothing':
+      case 'lanes':
+        return null // the close has the pin, and its pass binds its own
+      case 'pin':
+        break
+      default:
+        return assertNever(held)
+    }
+    // Read first: once bound, nothing may fail before the reviewer is held.
+    const affordable = attorneyLanesOf({
+      caseCount: Number.MAX_SAFE_INTEGER,
+      remainingUsd: remainingUsd(),
+    })
     const input: Tier2AttorneyBindInput = {
       session,
       config: readTier2AttorneyConfig(),
-      repo: pinned,
+      repo,
       // Unknown until the close: the live sandbox capacity alone sizes the pool.
       leadCount: Number.MAX_SAFE_INTEGER,
       signal: brandPhase2AbortSignal(stream.signal), // outlives a deadline stop: only a cancel or the close ends it
-      // Until the close opens the pass wall, the latest moment it could end at.
       get deadlineMs() {
-        return closeWall?.wall.deadlineMs ?? session.deadlineMs + TIER2_JUDGED_DRAIN_HOLD_MS
+        return limits.deadlineMs
       },
       get maxWallMs() {
-        return closeWall?.maxWallMs ?? TIER2_JUDGED_WALL_HARD_CEILINGS.maxWallMs
+        return limits.maxWallMs
       },
-      expireWallIfDue: () => closeWall?.wall.expireIfDue(),
+      expireWallIfDue: () => limits.expireWallIfDue(),
       timeline,
     }
-    const bound = binder(input, 'shared_with_scan')
-    if (bound.kind === 'unavailable') {
-      stopped = true
+    const attorney = binder(input, 'shared_with_scan')
+    if (attorney.kind === 'unavailable') {
+      passes.stop()
       money.stop()
       return null
     }
-    binding = bound
-    return bound
+    const lanes = createAttorneyBurstPacer({
+      ...{ affordable, onProviderStrain: providerStrainOf(session), signal: stream.signal },
+    })
+    hold({ kind: 'pin_and_reviewer', pin: held.pin, attorney, lanes })
+    return { attorney, lanes }
   }
 
   const argue = async (
     sealed: BriefedCase,
     signal: AbortSignal,
     repoOfRun: PinnedRepo,
-    { port }: BoundAttorney,
-    lanes: AttorneyBurstPacer,
+    { attorney: { port }, lanes }: Reviewer,
   ): Promise<AnsweredFirstReview | null> => {
     if (!(await lanes.admit(queued++))) return null
     let answered: AnsweredFirstReview | null = null
@@ -301,36 +406,29 @@ export function createStreamingTier2Coordinator(
     }
   }
 
-  const open = (
-    sealed: BriefedCase,
-    pinned: PinnedRepo,
-    attorney: BoundAttorney,
-    lanes: AttorneyBurstPacer,
-  ): void => {
+  const open = (sealed: BriefedCase, pinned: PinnedRepo, reviewer: Reviewer): void => {
     const cut = new AbortController()
     const signal = AbortSignal.any([stream.signal, cut.signal])
-    const ended = argue(sealed, signal, pinned, attorney, lanes)
+    const ended = argue(sealed, signal, pinned, reviewer)
       .catch((error: unknown) => {
         timeline.threw(sealed, error)
         fault('review', error)
         return null
       })
       .then(answered => {
-        if (review.state === 'open') review.state = answered === null ? 'void' : 'answered'
-        review.convicted = answered?.review.verdict.tier === 'judged'
+        const isJudged = answered?.review.verdict.tier === 'judged'
+        if (review.state === 'open')
+          review.state = answered === null ? 'void' : isJudged ? 'convicted' : 'answered'
         if (review.state === 'void' && !review.claimed)
           timeline.settled(
             sealed,
             signal.aborted ? { kind: 'aborted', reason: signal.reason } : { kind: 'faulted' },
           )
-        if (isLeadWaiting) readSoon() // first: the main part waits for the case this one makes room for
+        passes.reviewEnded() // first: the main part waits for the case this one makes room for
         money.ended(sealed.leadId)
         return answered
       })
-    const review: StreamedReview = {
-      ...{ sealed, cut, ended, state: 'open' },
-      ...{ convicted: false, claimed: false },
-    }
+    const review: StreamedReview = { sealed, cut, ended, state: 'open', claimed: false }
     reviews.set(sealed.leadId, review)
   }
 
@@ -403,25 +501,17 @@ export function createStreamingTier2Coordinator(
         if (isConfirmed(lead, session.confirmedOperations.operations())) {
           money.ended(sealed.leadId)
           // Another question about the operation may have waited for this review.
-          if (isLeadWaiting) readSoon()
+          passes.reviewEnded()
           continue
         }
         // Short beside the scan's own calls: the end of a review, or the close, asks again.
         if (!money.tryOpen(sealed.leadId, sizeOf(sealed))) {
-          isLeadWaiting = true
+          passes.leadWaits()
           continue
         }
-        const attorney = attorneyOver(pinned)
-        if (attorney === null) return
-        pacer ??= createAttorneyBurstPacer({
-          affordable: attorneyLanesOf({
-            caseCount: Number.MAX_SAFE_INTEGER,
-            remainingUsd: remainingUsd(),
-          }),
-          onProviderStrain: providerStrainOf(session),
-          signal: stream.signal,
-        })
-        open(sealed, pinned, attorney, pacer)
+        const reviewer = reviewerOver(pinned)
+        if (reviewer === null) return
+        open(sealed, pinned, reviewer)
       }
     } finally {
       evidence.release()
@@ -458,7 +548,7 @@ export function createStreamingTier2Coordinator(
       if (isConfirmed(lead, confirmed)) return false
       const operation = operationIdOf(lead)
       if (taken.has(operation)) {
-        isLeadWaiting = true
+        passes.leadWaits()
         busy.push(lead)
         return false
       }
@@ -477,14 +567,6 @@ export function createStreamingTier2Coordinator(
     )
   }
 
-  /** The pass under way ends at the step it is in. */
-  const stopReading = (): void => {
-    stopped = true
-    wake?.dispose()
-    wake = null
-    if (passing === null) money.setOpening(false)
-  }
-
   /** What the scan read, for one owner: the stream holds none of it any more. */
   const takeHistory = (): RunEvidenceHistory => {
     const taken = history
@@ -492,9 +574,11 @@ export function createStreamingTier2Coordinator(
     return taken
   }
 
-  const stopListening = (): void => {
-    stopReading()
+  /** Returns the end of the pass under way, if there is one. */
+  const stopListening = (): Promise<void> | null => {
+    const passing = passes.stop()
     for (const undo of detach.splice(0)) undo()
+    return passing
   }
 
   const firstReviews: FirstReviews = {
@@ -517,29 +601,49 @@ export function createStreamingTier2Coordinator(
   }
 
   const release = async (): Promise<void> => {
-    stopListening()
+    const passing = stopListening()
     money.stop()
     stream.abort(new Error('Streaming Tier 2 review ended'))
     await passing // it opens nothing more, and lets go of the store
     takeHistory()
     await Promise.all([...reviews.values()].map(r => r.ended))
     reviews.clear()
-    pacer?.dispose()
-    const [bound, pinned] = [binding, pin]
-    binding = null
-    pin = null
+    const { held } = life
+    hold({ kind: 'nothing' })
+    if ('lanes' in held) held.lanes.dispose()
     try {
-      await bound?.close()
+      if ('attorney' in held) await held.attorney.close()
     } catch (error) {
       fault('close_reviewer', error)
     }
     try {
-      if (pinned !== null) releaseRepoIntake(await pinned)
+      if ('pin' in held) releaseRepoIntake(await held.pin)
     } catch (error) {
       fault('release_pin', error)
     }
   }
-  const dispose = (): Promise<void> => (disposing ??= release())
+  const dispose = (): Promise<void> => {
+    if (life.kind === 'releasing') return life.released
+    const released = release()
+    life = { kind: 'releasing', held: life.held, released }
+    return released
+  }
+
+  /** The pin for the close, which then releases it. `null`: the stream has none. */
+  const takePin = (): Promise<RepoIntakePin> | null => {
+    const { held } = life
+    if (!('pin' in held)) return null
+    const { pin, ...rest } = held
+    hold(rest.kind === 'pin' ? { kind: 'nothing' } : { ...rest, kind: 'reviewer' })
+    return pin
+  }
+  /** The scan's reviewer for the close, which then closes it. `null`: no case bound one. */
+  const takeAttorney = (): BoundAttorney | null => {
+    const { held } = life
+    if (held.kind !== 'reviewer') return null // the close took the pin before its pass began
+    hold({ kind: 'lanes', lanes: held.lanes })
+    return held.attorney
+  }
 
   /** Before the first call of the scan; the first pass adds what an earlier session of the run left open. */
   const keepMoneyFromStart = (): void => {
@@ -555,12 +659,12 @@ export function createStreamingTier2Coordinator(
     start: () => {
       const { repoDir } = session
       if (repoDir === null || session.turnSource === 'null' || graph.backend === null) return
-      if (pin !== null || stopped) return
+      if (life.held.kind !== 'nothing' || passes.isStopped()) return
       graph.scope.defer('streaming-tier2', dispose)
       keepMoneyFromStart()
       detach.push(
         storage.observeKernelSnapshots(run.id, ({ outcome, opId }) => {
-          if (outcome === 'rejected' && !isReviewed(opId)) readSoon()
+          if (outcome === 'rejected' && !isReviewed(opId)) passes.readSoon()
         }),
       )
       // Before the deadline an abort is a cancel; after it the close decides whether its review still has a mandate.
@@ -572,20 +676,16 @@ export function createStreamingTier2Coordinator(
       if (graph.signal.aborted) return onRunAbort()
       graph.signal.addEventListener('abort', onRunAbort, { once: true })
       detach.push(() => graph.signal.removeEventListener('abort', onRunAbort))
-      const pinning = pinRepoIntake(
+      const pin = pinRepoIntake(
         repoDir,
         session.intakeSnapshotParent,
         brandPhase2AbortSignal(stream.signal), // the pin outlives a deadline stop with the reviews on it
       )
-      pin = pinning
-      void pinning.then(intake => {
-        if (intake.kind === 'pinned') {
-          repo = intake.repo
-          readSoon() // a resumed run may already hold open leads
-          return
-        }
+      hold({ kind: 'pin', pin })
+      void pin.then(intake => {
+        if (intake.kind === 'pinned') return passes.pinned(intake.repo)
         fault('pin_intake', new Error(intake.detail))
-        if (!draining) pin = null // the close pins for itself
+        if (life.held.kind === 'pin') hold({ kind: 'nothing' }) // the close pins for itself
       })
     },
     onConfirmedOperation: () => {
@@ -598,11 +698,11 @@ export function createStreamingTier2Coordinator(
       }
     },
     handOverHistory: () => {
-      stopReading()
+      const passing = passes.stop()
       return passing === null ? takeHistory() : passing.then(takeHistory)
     },
     drainAndFinalize: (reviewed, parent, targetsReleased) => {
-      draining = true
+      if (life.kind === 'scanning') life = { kind: 'draining', held: life.held }
       stopListening()
       takeHistory()
       const unlinkParent = abortWith(parent, stream)
@@ -610,15 +710,17 @@ export function createStreamingTier2Coordinator(
         session,
         reviewed,
         async (s, plan, intake, wall) => {
-          closeWall = { wall, maxWallMs: plan.maxWallMs }
+          limits = {
+            ...{ deadlineMs: wall.deadlineMs, maxWallMs: plan.maxWallMs },
+            expireWallIfDue: wall.expireIfDue,
+          }
           const unlinkWall = abortWith(wall.signal, stream)
           /** The scan's reviewer goes on under the close wall, on a circuit that inherits none of Phase 1's cooldowns. */
           const handOver: Tier2AttorneyBinder = input => {
-            if (binding === null) return binder(input, 'fresh')
+            const attorney = takeAttorney()
+            if (attorney === null) return binder(input, 'fresh')
             releaseRunProviderCircuit(run.id)
-            const bound = binding
-            binding = null
-            return bound
+            return attorney
           }
           try {
             await startTier2JudgedPass(s, plan, intake, wall, handOver, firstReviews)
@@ -628,13 +730,9 @@ export function createStreamingTier2Coordinator(
         },
         parent,
         targetsReleased,
-        repoDir => {
-          const pinned = pin ?? pinRepoIntake(repoDir, session.intakeSnapshotParent, parent)
-          pin = null
-          return pinned
-        },
+        repoDir => takePin() ?? pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
         // A cut close still records these; its aborted wall opens no conversation.
-        () => [...reviews.values()].some(r => r.state === 'answered' && r.convicted),
+        () => [...reviews.values()].some(r => r.state === 'convicted'),
       )
       const end = (): Promise<void> => {
         unlinkParent()
@@ -647,7 +745,7 @@ export function createStreamingTier2Coordinator(
       return review.finally(end)
     },
     abandon: () => {
-      if (!draining) void dispose()
+      if (life.kind !== 'draining') void dispose()
     },
     dispose,
   }
