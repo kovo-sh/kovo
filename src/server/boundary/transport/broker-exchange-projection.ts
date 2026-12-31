@@ -44,7 +44,6 @@ import {
   normalizeRunKey,
 } from './broker-types.ts'
 import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
-import { headerCI } from '../../core/http/header-read.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import {
   captureJarCookiesAndCsrf,
@@ -87,14 +86,15 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     // DJ-RCP S2 (CE-22): the persona's `principalEpoch` already moved at this hop's wire settle on ANY `Set-Cookie`
     // (`stampHopJarLineage`), jar-less and `frozen_jar` hops included; a cut raw line leaves the jar state unattested.
     if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
-    if (s.includePersona && s.personaHandle) {
+    const holder = s.replaceableLogin?.persona
+    if (holder) {
       const issued = parseSetCookieHeaderEntries(s.response.headers, s.url).map(i => ({
         name: i.entry.cookie.name,
         value: i.action === 'delete' ? '' : i.entry.cookie.value,
         sameSite: i.entry.cookie.sameSite,
       }))
-      const records = grant.personas?.get(s.personaHandle)?.session?.bundle?.cookies
-      this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', s.personaHandle, records, issued)
+      const records = holder.session?.bundle?.cookies
+      this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', holder.handle, records, issued)
     }
     if (s.discardResponseCookies) {
       s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
@@ -120,7 +120,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       const { stored, refused } = splitResponseCookies(s.crossSite, s.response.headers, url)
       s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
       const response = { ...s.response, headers: stored }
-      const vaultAt = personaVaultCookiesAtPath(s, grant)
+      const login = s.replaceableLogin
+      const vaultAt = (cookiePath: string): ReadonlyMap<string, string> =>
+        login === null ? new Map() : vaultCookiesAt(login, cookiePath).cookies
       captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, vaultAt, opts)
       s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
     }
@@ -423,23 +425,6 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
 function asksOwnVerifyPage(s: ExchangeHopState, req: BrokerHttpRequest, grant: Grant): boolean {
   const persona = s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined
   return personaVerifyPathOn(persona, s.initialOrigin) === req.pathAndQuery
-}
-
-/**
- * The vault cookies the exchange's persona presents to a path of the current origin; none once a redirect left the
- * initial origin (the vault credential never rides there, so no write there rotates it).
- */
-function personaVaultCookiesAtPath(
-  s: ExchangeHopState,
-  grant: Grant,
-): (cookiePath: string) => ReadonlyMap<string, string> {
-  if (!s.includePersona || s.url.origin !== s.initialOrigin) return () => new Map()
-  const credential = {
-    personaCookieRaw: headerCI(s.personaHeaders ?? {}, 'cookie'),
-    persona: s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined,
-    login: s.effectivePersona,
-  }
-  return cookiePath => vaultCookiesAt(credential, cookiePath).cookies
 }
 
 /** DJ-AFL S3b: the `onRawResponse` raw `Cookie` field, captured before `scrubOutboundRequestPlane` (`{}`: none). */
