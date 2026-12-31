@@ -1,0 +1,4 @@
+{
+  "id": "r305-field-scope-large-list-unmasked-and-foreign-fp",
+  "signature": "surviving_evaluator/field_scope_rls:mask_not_policy+witness_is_canonical+witness_no_canary"
+}
