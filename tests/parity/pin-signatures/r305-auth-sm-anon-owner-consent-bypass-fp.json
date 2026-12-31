@@ -1,0 +1,4 @@
+{
+  "id": "r305-auth-sm-anon-owner-consent-bypass-fp",
+  "signature": "surviving_evaluator/auth_state_machine:actor_not_attacker+foreign_activity_in_window+victim_consent_present"
+}

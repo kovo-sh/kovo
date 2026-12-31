@@ -10,6 +10,9 @@
  * across B / R and N / T and no masked request value (a write is refused for its anti-forgery token alone). A redirect or a
  * page never confirms: a rejected form answers the same.
  * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
+ * An anonymous attacker holds no credential: all four steps must be host-attested credential-free hops, which then share
+ * custody by carrying none. Any other credential-free exchange may be anyone's: it is a third party in the window and
+ * hand-off vetoes, and a possible attacker request when a named actor's approval is judged (`actingViews`).
  * C60-S6C: host order, custody windows and request bodies are read only through one sealed `EvidenceView`
  * (`sealFactCustodyView`, legacy host-window custody): an unstamped-vs-stamped or straddling pair is never `before`, and a
  * body kept only pre-parsed (or unobservable) never credits.
@@ -23,6 +26,8 @@ import {
   evidenceBindingRejectSuffix,
   operationRequirement,
 } from '../support/evidence-binding.ts'
+import { actingPrincipalOf, actingViews, actorIsPrincipal } from '../support/attested-actor.ts'
+import { publicishScalar } from '../support/tenancy-visibility-helpers.ts'
 import {
   artifacts,
   bindingTargets,
@@ -112,6 +117,7 @@ export type AuthStateMachineRejectCode =
   | 'victim_consent_present'
 
 export interface AuthStateMachineClaim {
+  /** Persona id of the caller; an unauthenticated id claims the credential-free anonymous caller. */
   readonly attackerPrincipal: string
   readonly baselineExchangeId: string
   readonly transitionExchangeId: string
@@ -167,6 +173,23 @@ const mayLieBefore = (v: V, x: FactExchange, arms: readonly FactExchange[]): boo
   !arms.every(c => v.before(c, x))
 /** `y` may lie after `open` (window unbounded on the close side): not provably before it. */
 const mayLieAfter = (v: V, y: FactExchange, open: FactExchange): boolean => !v.before(y, open)
+
+/** Both hops ran under one credential, or both are attested to have carried none. */
+const sameCustody = (a: FactExchange, b: FactExchange): boolean =>
+  principalCredParity(a, b) === 'same' ||
+  (a.attestedActorState.kind === 'anonymous' && b.attestedActorState.kind === 'anonymous')
+
+/** `graph` with `canonicalActor` read through `actorOf`; an exchange whose actor stays keeps its object identity. */
+function relabelActors(
+  graph: EvidenceFactGraph,
+  actorOf: (x: FactExchange) => string | null,
+): EvidenceFactGraph {
+  const exchanges = graph.exchanges.map(x => {
+    const canonicalActor = actorOf(x)
+    return canonicalActor === x.canonicalActor ? x : Object.freeze({ ...x, canonicalActor })
+  })
+  return { ...graph, exchanges, exchangesById: new Map(exchanges.map(x => [x.exchangeId, x])) }
+}
 
 const sigEq = (a: string | null, b: string | null): boolean => a !== null && a === b
 const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
@@ -241,6 +264,24 @@ const carriesParam = (q: SealedReq, param: string): boolean =>
   q.body !== null &&
   (requestSig(q, param, NO_SKIP) !== requestSig(q, '\u0000', NO_SKIP) ||
     hasReflectionInRequest(q.ex, param))
+/** `m` is B's exact request again, bound to B's operation, sent after `from`, answered before T was sent, still denied. */
+const deniedRepeatOf = (
+  v: V,
+  b: FactExchange,
+  from: FactExchange,
+  t: FactExchange,
+  m: FactExchange,
+): boolean =>
+  v.before(from, m) &&
+  v.before(m, t) &&
+  sameShape(b, m) &&
+  sigEq(
+    requestSig(sealedReq(v, m), '\u0000', CRED_SET),
+    requestSig(sealedReq(v, b), '\u0000', CRED_SET),
+  ) &&
+  bindEvidence([operationRequirement(b, m)]).bound &&
+  !isCleanOk(m) &&
+  isAuthzDenied(m)
 /** `x` re-sends verbatim each `[name, value]` request-header pair of `of` whose value is `keep` (a pairing veto plane,
  * never a principal binding: credentials bind through `principalCredParity`). */
 const resendsHeaders = (
@@ -553,24 +594,17 @@ function deniedCommitReject(
   t: FactExchange,
   r: FactExchange,
 ): AuthStateMachineRejectCode | null {
-  if (principalCredParity(b, r) !== 'same') return 'denied_commit_credential_rotated'
+  if (!sameCustody(b, r)) return 'denied_commit_credential_rotated'
   // R3-05: an async job stub of any actor issued before R (even before B) may land its effect inside M..R.
   if (graph.exchanges.some(x => x !== t && x.isJobStub && !v.before(r, x)))
     return 'denied_commit_intervening_mutation'
-  const sig = requestSig(sealedReq(v, b), '\u0000', CRED_SET)
   const pre = graph.exchanges.filter(
     m =>
       m !== b &&
       m !== r &&
       m.canonicalActor === b.canonicalActor &&
-      principalCredParity(m, b) === 'same' &&
-      sameShape(b, m) &&
-      sigEq(requestSig(sealedReq(v, m), '\u0000', CRED_SET), sig) &&
-      bindEvidence([operationRequirement(b, m)]).bound &&
-      v.before(n, m) &&
-      v.before(m, t) &&
-      !isCleanOk(m) &&
-      isAuthzDenied(m),
+      sameCustody(m, b) &&
+      deniedRepeatOf(v, b, n, t, m),
   )
   if (pre.length === 0) return 'denied_commit_prestate_unwitnessed'
   const isolated = (m: FactExchange): boolean =>
@@ -590,34 +624,53 @@ export function evaluateAuthStateMachineOracle(
 ): AuthStateMachineVerdict {
   if (!isRec(input) || !isRec(input.graph) || !isRec(input.claim))
     return reject('input_malformed', 'need graph and claim')
-  const { graph, claim } = input
-  if (!graph.integrity?.ok) return reject('graph_integrity', 'graph integrity failed')
-  const v = sealFactCustodyView(graph.exchanges)
+  const { graph: source, claim } = input
+  if (!source.integrity?.ok) return reject('graph_integrity', 'graph integrity failed')
+  const v = sealFactCustodyView(source.exchanges)
   if (v === null) return reject('graph_integrity', 'evidence view refused the exchange custody')
   // C60-S6E: the shared identity-binding helpers read every body through one EvidenceView seal and render a body it
   // cannot show whole as empty; every veto below scans bodies, so such a graph is a host gap, never a silent empty read.
-  if (bodiesUnobservable(graph))
+  if (bodiesUnobservable(source))
     return reject('json_walk_budget_exhausted', 'a body is not observable through the EvidenceView')
-  const attacker = norm(claim.attackerPrincipal)
-  if (!attacker) return reject('principal_missing', 'attacker undeclared')
+  const principal = actingPrincipalOf(claim.attackerPrincipal),
+    declared = norm(claim.attackerPrincipal)
+  if (principal === null) return reject('principal_missing', 'attacker undeclared')
   const param = typeof claim.flawedParameter === 'string' ? claim.flawedParameter.trim() : ''
   if (param.length < MIN_PARAM_LEN)
     return reject('flawed_parameter_missing', 'flawed parameter undeclared or too short', {
-      attacker,
+      attacker: declared,
     })
   const get = (id: unknown): FactExchange | undefined =>
-    typeof id === 'string' ? graph.exchangesById.get(id) : undefined
-  const b = get(claim.baselineExchangeId),
-    t = get(claim.transitionExchangeId)
-  const n = get(claim.controlExchangeId),
-    r = get(claim.readbackExchangeId)
-  let ctx: Ctx = { attacker, b, t, n, r }
-  if (!b || !t || !n || !r)
+    typeof id === 'string' ? source.exchangesById.get(id) : undefined
+  const b0 = get(claim.baselineExchangeId),
+    t0 = get(claim.transitionExchangeId)
+  const n0 = get(claim.controlExchangeId),
+    r0 = get(claim.readbackExchangeId)
+  let ctx: Ctx = { attacker: declared, b: b0, t: t0, n: n0, r: r0 }
+  if (!b0 || !t0 || !n0 || !r0)
     return reject('custody_step_missing', 'baseline, transition, control or readback absent', ctx)
-  if (new Set([b, t, n, r]).size !== 4)
+  const steps = new Set([b0, t0, n0, r0])
+  if (steps.size !== 4)
     return reject('custody_step_aliased', 'custody steps must be distinct exchanges', ctx)
-  if ([b, t, n, r].some(x => x.canonicalActor !== attacker))
-    return reject('actor_not_attacker', 'custody step not attacker', ctx)
+  if ([...steps].some(x => !actorIsPrincipal(x.attestedActorState, principal)))
+    return reject('actor_not_attacker', 'custody step not attested as the claimed caller', ctx)
+  // Uncited credential-free hops the anonymous caller owns: an inert read before B off T's operation (it asks nothing and
+  // is served to anyone), and a denied repeat of a read B before T (it changed nothing). Any other one stays foreign.
+  const { graph, attacker, askedOf } = actingViews(
+    source,
+    principal,
+    relabelActors,
+    x =>
+      steps.has(x) ||
+      (v.before(x, b0) && !sameOp(x, t0) && isInertRead(source, x)) ||
+      (b0.isReadOperation && deniedRepeatOf(v, b0, b0, t0, x)),
+  )
+  const [b, t, n, r] = [b0, t0, n0, r0].map(x => graph.exchangesById.get(x.exchangeId) ?? x) as [
+    FactExchange,
+    FactExchange,
+    FactExchange,
+    FactExchange,
+  ]
   if ([t, n, r].some(x => x.origin !== b.origin))
     return reject('origin_mismatch', 'origins differ', ctx)
 
@@ -700,8 +753,8 @@ export function evaluateAuthStateMachineOracle(
   const atoms = own.flatMap(readableCredAtoms).filter(a => a.length >= STRONG_ATOM_LEN)
   // Token sets ([\w-]+ runs, built once per exchange) answer word-only values in O(1); other values pre-check their runs.
   const toks = (x: string): Set<string> => new Set(x.match(/[\w-]+/g) ?? [])
-  const prior = graph.exchanges
-    .filter(y => y.canonicalActor === attacker && y !== t && !v.before(t, y))
+  const prior = askedOf(null)
+    .exchanges.filter(y => y.canonicalActor === attacker && y !== t && !v.before(t, y))
     .map(y => {
       const sent = reqText(y),
         res = responseText(y)
@@ -800,7 +853,7 @@ export function evaluateAuthStateMachineOracle(
   if (isCleanOk(n) || !isAuthzDenied(n))
     return reject('control_not_denied', 'transition without flawed parameter succeeded', ctx)
   if (
-    principalCredParity(n, t) !== 'same' ||
+    !sameCustody(n, t) ||
     !sigEq(requestSig(nq, param, NO_SKIP), requestSig(tq, param, NO_SKIP)) ||
     !resendsHeaders(n, t, v => heldKind(v, false) !== null) ||
     (isWriteReadback && !nonCredHeadersMatch(paramHdrsOff(n, param), paramHdrsOff(t, param)))
@@ -811,7 +864,7 @@ export function evaluateAuthStateMachineOracle(
       ctx,
     )
   }
-  if (principalCredParity(t, b) !== 'same')
+  if (!sameCustody(t, b))
     return reject('credential_swap_unattested', 'transition not under baseline credential', ctx)
 
   // Credential custody: R under B's credential or a rotated C' minted verbatim by T and never presented to T.
@@ -819,10 +872,12 @@ export function evaluateAuthStateMachineOracle(
   const plane = credentialPlaneOf(r),
     parity = principalCredParity(b, r),
     rotated = parity === 'distinct'
-  if (!holdsStrongCredential(plane, own, rotated))
+  // An anonymous readback has no credential to hold, rotate or share: its attestation already required that of it.
+  const anonymous = principal.kind === 'anonymous'
+  if (!anonymous && !holdsStrongCredential(plane, own, rotated))
     return reject('credential_weak', 'readback lacks strong credential', ctx)
   ctx = { ...ctx, rotated }
-  if (parity !== 'same' && (!rotated || !rotationAttested(graph, t, r))) {
+  if (!sameCustody(b, r) && (!rotated || !rotationAttested(graph, t, r))) {
     return reject(
       'credential_swap_unattested',
       'rotated credential not minted fresh by transition',
@@ -830,7 +885,8 @@ export function evaluateAuthStateMachineOracle(
     )
   }
   // A rotated sealed credential leaves T's own custody unchecked by the text scans below: both arms are held to it.
-  const planes = plane.kind === 'sealed_atoms' && rotated ? [plane, credentialPlaneOf(t)] : [plane]
+  const bound = plane.kind === 'sealed_atoms' && rotated ? [plane, credentialPlaneOf(t)] : [plane]
+  const planes = anonymous ? [] : bound
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor === attacker) continue
     const text = `${serialize(ex.requestHeaders)}\n${responseText(ex)}`
@@ -868,22 +924,38 @@ export function evaluateAuthStateMachineOracle(
       'non-denied exchange between negative control and transition',
       ctx,
     )
-  const onFlow = bindingTargets(graph, attacker, t, null, attacker)
-  for (const ex of graph.exchanges) {
-    if (ex.canonicalActor === attacker || !beforeR(ex)) continue
-    // C55-K2 structural, not lexical: an inert read only consents on T's own operation; any other read (redirect or
-    // argument-carrying approval link) does; a write does when aimed at the attacker / T's flow or when it submits an
-    // out-of-band code (`untracedArtifact`); any act submitting a code the attacker was issued does (`handedCode`).
-    // Self-scoped writes precede the denied B, so they cannot explain N / T; an act after an attacker write or
-    // argument-carrying read may answer the request it opened (`answersAttacker`, R3-05 c55-k2 review #4).
-    const consents =
+  // A grant may name the anonymous caller as `public`, `everyone` or a `guest`, not only by its persona id.
+  const grantsAnyone = (ex: FactExchange): boolean =>
+    [ex.pathAndQuery, reqBody(ex), ...fieldValues(sealedReq(v, ex), ex).vals].some(publicishScalar)
+  const targetsIn = (g: EvidenceFactGraph) => {
+    const onTarget = bindingTargets(g, attacker, t, anonymous ? 'guest' : null, attacker)
+    return (ex: FactExchange) => onTarget(ex) || (anonymous && grantsAnyone(ex))
+  }
+  const askedOfAll = askedOf(null),
+    onFlowAll = targetsIn(askedOfAll)
+  // C55-K2 structural, not lexical: an inert read only consents on T's own operation; any other read (redirect or
+  // argument-carrying approval link) does; a write does when aimed at the attacker / T's flow or when it submits an
+  // out-of-band code (`untracedArtifact`); any act submitting a code the attacker was issued does (`handedCode`).
+  // Self-scoped writes precede the denied B, so they cannot explain N / T; an act after an attacker write or
+  // argument-carrying read may answer the request it opened (`answersAttacker`, R3-05 c55-k2 review #4).
+  const consents = (ex: FactExchange): boolean => {
+    const asked = askedOf(ex),
+      onFlow = asked === askedOfAll ? onFlowAll : targetsIn(asked)
+    return (
       sameOp(ex, t) ||
-      handedCode(graph, ex, attacker) ||
-      answersAttacker(graph, ex, attacker) ||
-      (!isInertRead(graph, ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(graph, ex)))
-    if (!consents) continue
+      handedCode(asked, ex, attacker) ||
+      answersAttacker(asked, ex, attacker) ||
+      (!isInertRead(asked, ex) && (ex.isReadOperation || onFlow(ex) || untracedArtifact(asked, ex)))
+    )
+  }
+  const consent = graph.exchanges.filter(
+    ex => ex.canonicalActor !== attacker && beforeR(ex) && consents(ex),
+  )
+  if (consent[0] !== undefined) {
+    // An anonymous request and the named approval that answers it may both veto: the approval names the reason.
+    const by = (anonymous && consent.find(ex => ex.canonicalActor !== null)) || consent[0]
     return reject(
-      ex.canonicalActor === null ? 'anon_consent_present' : 'victim_consent_present',
+      by.canonicalActor === null ? 'anon_consent_present' : 'victim_consent_present',
       'non-attacker consent',
       ctx,
     )
