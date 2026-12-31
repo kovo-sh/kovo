@@ -145,6 +145,7 @@ import {
   bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
 } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
+import { wrongNames, wrongNamesText } from './lab-wrong-names.mjs'
 import { mayRunHere, placeToStart, startApart, stopLedElsewhere } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
@@ -218,7 +219,8 @@ async function bootAndReport(ctx, input) {
   /** @type {LabBootSecrets} */
   const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
   /** @type {BootSink} */
-  const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' }, begun: false }
+  const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' }, begun: false,
+    wrongNames: async () => '' }
   const repo = resolve(ctx.cwd, input.repo)
   const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start'), sameApp: input.sameApp }
   const { result, stopped } = await blamingDeadEngine(input.engine, engine =>
@@ -231,7 +233,8 @@ async function bootAndReport(ctx, input) {
   const elsewhere = asks ? await stopLedElsewhere(ctx, input.engine, input.home, repo, said) : ''
   const left = asks && egress.runtime !== null ? elsewhere + (await leftRunning(ctx, egress.runtime.lab, repo)) : ''
   const note = left + buildHostsNote(buildHosts)
-  if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
+  const wrong = stopped ? '' : await egress.wrongNames()
+  if (result.kind === 'needs_human') return { ...result, reason: result.reason + note + (wrong && ` ${wrong}`), buildHosts }
   if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
   if (egress.runtime !== null && !stopped) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
   const { attempts, askers, warnings } = mergeEgressReports(egress.reports)
@@ -243,10 +246,15 @@ async function bootAndReport(ctx, input) {
   const egressed = { blockedHosts, baseImageRegistries: registries, credentialChecks, buildHosts }
   const reported =
     result.kind === 'ready'
-      ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings] }
+      ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings, ...(wrong === '' ? [] : [wrongNameWarning(wrong)])] }
       : { ...result, ...egressed, hint: result.hint + note }
-  return scrubLabSecrets(scrubLabSecrets(reported, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
+  const scrubbed = scrubLabSecrets(scrubLabSecrets(reported, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
+  // Not scrubbed: it holds the lab's own names alone, and `.kovo/.env` can have the wrong one as a value.
+  return scrubbed.kind === 'failed' && wrong !== '' ? { ...scrubbed, hint: `${scrubbed.hint} ${wrong}` } : scrubbed
 }
+
+/** @param {string} message @returns {import('./lab-wrong-names.mjs').WrongNameWarning} */
+const wrongNameWarning = message => ({ code: 'secure_name_between_containers', message })
 
 /**
  * @param {LabCtx} ctx @param {LabBootInput} input
@@ -497,6 +505,12 @@ async function bootLab(ctx, input, secrets, egress) {
   if (stopped.kind === 'failed') return failed('start', 'kovo', [], stopped.reason)
   // After that stop: what the old containers said last is not of this start.
   const boot = { project, before, since: await engineTime(engine) }
+  if (naming.form === 'secure')
+    egress.wrongNames = async () => {
+      const tailOf = await logsOfStart(engine, boot, lab)
+      const logs = Object.keys(model.services).map(async service => ({ service, lines: await tailOf(service) }))
+      return wrongNamesText(wrongNames(project, Object.keys(full.model.services), await Promise.all(logs)))
+    }
   const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
   if (again.kind !== 'none') input.onProgress(starting)
   await stopHalfFirestore(engine, project, override)

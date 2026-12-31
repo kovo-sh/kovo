@@ -17,6 +17,7 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { recordNonceRelease, settleNonceReleases, type NonceRelease } from './prove-handle-subst.ts'
+import { assertPasswordCanaryOnFork } from './prove-host-mints-nonauthz.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -130,6 +131,7 @@ export async function runProveWebsocket(
   // An explore hop on the shared live target re-checks its persona on the recon lane (`kovo.http` parity).
   if (state.explore && dial.kind === 'canonical')
     wsPersonaOf(core, state, persona, 'canonical_only')
+  assertPasswordCanaryOnFork(state, usedHandles, dial)
   let res: Awaited<ReturnType<CodingProveWsSend>>
   let sentOrder = 0
   let releases: readonly NonceRelease[] = []
