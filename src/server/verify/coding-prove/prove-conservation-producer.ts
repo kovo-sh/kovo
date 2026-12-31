@@ -36,6 +36,7 @@ import {
 } from '../../kernel/wire-leaves.ts'
 import { ECON_CONTROL_READBACK_ROLES, ECON_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 import { mintEvaluationId, tapsOfEvaluation } from './prove-evaluation-identity.ts'
+import { reachedSecondOrigin } from './prove-auto-fork.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { requestTargetsOf } from './prove-request-targets.ts'
@@ -79,7 +80,7 @@ export type ConservationShape =
     }
   | ConservationGap
 
-/** Why the twins could not attest `zeroInterveningMutations` (`none`: no twin ran on the live target). */
+/** Why the twins could not attest `zeroInterveningMutations` (`none`: the twins shared no live state). */
 type ForkLoss = { readonly kind: 'none' } | { readonly kind: 'live_twins'; readonly detail: string }
 
 type SettledTwin = LiveEconomicConservationInput['serialTwin']
@@ -158,7 +159,7 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
   }
   const input: LiveEconomicConservationInput = {
     leafPath: leaves[0]!,
-    zeroInterveningMutations: isolationOf(burst, serial),
+    zeroInterveningMutations: isolationOf(core, state, burst, serial),
     serialTwin: s,
     concurrentBurst: { ...b, concurrency: burst.arms.length },
     transcript: state.exchanges.map(e => sealRoundExchange(core, state, e)),
@@ -169,7 +170,7 @@ export function liveConservationInputOf(core: ProveHostCore, state: RoundState):
     input,
     cited: ids.map(exOf),
     probe: exOf(burst.arms[0]!),
-    forkLoss: forkLossOf(twins),
+    forkLoss: forkLossOf(core, state, twins),
   }
 }
 
@@ -183,9 +184,21 @@ const ECON_ROLE_TAGS: ReadonlySet<string> = new Set([
 const bracketed = (state: Pick<RoundState, 'exchanges'>): boolean =>
   ['beforeRead', 'afterRead'].every(tag => state.exchanges.some(e => e.roleTag === tag))
 
-/** The twins' fork custody (a live fresh-state twin attests no isolation from other clients). */
-function isolationOf(burst: ProveTwinRun, serial: ProveTwinRun): RaceIsolationCustody {
+const SHARED_SECOND_ORIGIN = 'the twins shared a live second origin, which no fork copies'
+
+/**
+ * The twins' fork custody (a live fresh-state twin attests no isolation from other clients, nor do twins whose passes
+ * reached a live second origin: what it served one twin may be worth more than what it served the other).
+ */
+function isolationOf(
+  core: ProveHostCore,
+  state: RoundState,
+  burst: ProveTwinRun,
+  serial: ProveTwinRun,
+): RaceIsolationCustody {
   const [b, s] = [burst.universe, serial.universe]
+  if (b.kind === 'fork' && s.kind === 'fork' && reachedSecondOrigin(core, state))
+    return { kind: 'unisolated', reason: SHARED_SECOND_ORIGIN }
   if (b.kind === 'fork' && s.kind === 'fork')
     return { kind: 'own_forks', ...attestedTwinForkIds(b, s) }
   const live = [b, s].flatMap(u => (u.kind === 'live_fresh_state' ? [u.forkUnavailable] : []))
@@ -221,9 +234,12 @@ function twinBindingsOf(
  * The host-recorded reason the twins ran on the live target instead of their own forks; on a target attested as never
  * forkable no script change helps.
  */
-function forkLossOf(twins: RoundTwins): ForkLoss {
+function forkLossOf(core: ProveHostCore, state: RoundState, twins: RoundTwins): ForkLoss {
   const live = twins.runs.flatMap(r => (r.universe.kind === 'live_fresh_state' ? [r.universe] : []))
-  if (live.length === 0) return { kind: 'none' }
+  if (live.length === 0)
+    return reachedSecondOrigin(core, state)
+      ? { kind: 'live_twins', detail: SHARED_SECOND_ORIGIN }
+      : { kind: 'none' }
   const reasons = [...new Set(live.map(u => u.forkUnavailable))].join(', ')
   const standing = live.every(u => u.attestation === 'permanently_unforkable')
     ? '; this target cannot be forked, so no script change gives the twins their own forks'
