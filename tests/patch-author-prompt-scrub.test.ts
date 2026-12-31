@@ -30,6 +30,8 @@ function profileFor(origin: string): ResolvedModelProfile {
     inputCostPerMtok: 0.1,
     cachedInputCostPerMtok: 0.01,
     outputCostPerMtok: 0.2,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,

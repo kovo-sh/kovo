@@ -1,5 +1,5 @@
 import type { runData } from '../actions.ts'
-import type { ApprovalPolicy, BoardMemberState, CapabilityTier, Phase, RunStatus } from '../domain.ts'
+import type { ApprovalPolicy, CapabilityTier, Phase, RunStatus } from '../domain.ts'
 import { toCanonicalRunStatus } from '../shared/run-status.ts'
 import type { IconName } from './run/icons.tsx'
 
@@ -10,9 +10,9 @@ export const phaseNames: Record<Phase, string> = {
   consent: 'Discovery consent',
   discovery: 'Discovery',
   review: 'Awaiting scope approval',
-  threat_model: 'Threat model',
-  investigation: 'Investigation',
-  verification: 'Verification',
+  threat_model: 'Mapping',
+  investigation: 'Testing',
+  verification: 'Review',
   complete: 'Complete',
 }
 
@@ -157,9 +157,9 @@ export function lifecycleBreakdown(
 /** One canonical phase track: consent stepper, header KPI strip and workflow summary all use it. */
 export const RUN_PHASES = [
   { key: 'scope', label: 'Scope', summary: 'Approve hosts, mode, and budget.' },
-  { key: 'threat_model', label: 'Threat model', summary: 'Rank hosts by attack surface.' },
-  { key: 'investigation', label: 'Investigation', summary: 'Workers test through the safety proxy.' },
-  { key: 'verification', label: 'Verification', summary: 'Automated replay confirms every finding.' },
+  { key: 'threat_model', label: 'Mapping', summary: 'List hosts and declared routes.' },
+  { key: 'investigation', label: 'Testing', summary: 'Agents test and prove findings live.' },
+  { key: 'verification', label: 'Review', summary: 'A model reviews unproven leads.' },
   { key: 'report', label: 'Report', summary: 'Findings, coverage, and gaps.' },
 ] as const
 export type RunPhaseKey = typeof RUN_PHASES[number]['key']
@@ -180,7 +180,7 @@ export interface RunPhaseInfo {
   done: boolean
 }
 
-/** Position of a run (or worker) phase on the canonical track: "Phase 2 of 5: Threat model". */
+/** Position of a run (or worker) phase on the canonical track: "Phase 2 of 5: Mapping". */
 export function runPhaseOf(phase: Phase | string | null | undefined): RunPhaseInfo {
   const key = PHASE_STEP[String(phase ?? '')] ?? 'scope'
   const i = RUN_PHASES.findIndex(p => p.key === key)
@@ -227,19 +227,4 @@ export function formatUsd(amount: number) {
 /** Grouped integer counts for run metadata ("999,999"). Non-finite values read as 0. */
 export function formatCount(n: number) {
   return countFormatter.format(Number.isFinite(n) ? n : 0)
-}
-
-export const boardStateMeta: Record<BoardMemberState, { label: string; symbol: string; className: string }> = {
-  working: { label: 'working', symbol: '●', className: 'state-working' },
-  waiting: { label: 'waiting', symbol: '○', className: 'state-waiting' },
-  paused: { label: 'paused', symbol: '⏸', className: 'state-paused' },
-  retired: { label: 'retired', symbol: '✓', className: 'state-retired' },
-}
-
-export const boardRoleLabels: Record<string, string> = {
-  operator: 'Operator',
-  coordinator: 'Coordinator',
-  specialist: 'Specialist',
-  verifier: 'Verifier',
-  system: 'System',
 }

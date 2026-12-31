@@ -67,7 +67,7 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   ...over,
 })
 
-test('(a) an unchanged count is stated once, a zero included; open_work and the coverage file pointer ride every delta', () => {
+test('(a) an unchanged count is stated once, a zero included; the coverage file pointer rides every delta', () => {
   let state = FRESH_ROOT_FOOTER
   const delta = (over: Partial<RootFooterFacts>): string => {
     const next = renderRootFooterDelta(rootFooterSegments(facts(over)), state)
@@ -78,8 +78,7 @@ test('(a) an unchanged count is stated once, a zero included; open_work and the 
   const open = { openLeads: { authz: 1, nonAuthz: 2, untagged: 3 } }
   const lead = 'open_leads=6 (authz=1 non_authz=2 untagged=3)'
   assert.ok(delta(open).includes(` ${lead} idle_worker_slots=2 `))
-  for (let turn = 0; turn < 3; turn += 1)
-    assert.equal(delta(open), `${left} open_work(open_leads=6)`)
+  for (let turn = 0; turn < 3; turn += 1) assert.equal(delta(open), left)
   const busy = { activeChildren: 2, idleSlots: 0 }
   assert.equal(
     delta(busy),

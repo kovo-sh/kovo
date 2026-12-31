@@ -20,6 +20,7 @@ import { startLayer } from '../packages/cli/assets/emulate-compat/layer.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { failed } from '../packages/cli/src/lab-boot-result.mjs'
 import { readSeed } from '../packages/cli/src/lab-emulate.mjs'
+import { emulatorService } from '../packages/cli/src/lab-firestore-emulator.mjs'
 import { isStoppedByUser, markStoppedByDown } from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { readLabManifest, writeLabManifest } from '../packages/cli/src/lab-repo-config.mjs'
@@ -278,6 +279,46 @@ test('in a terminal setup asks, and starts the lab only after a yes', async t =>
   assert.doesNotMatch(await inTerminal('y'), /stopped on purpose/)
   assert.deepEqual([pc.lab.running, pc.world.restores], [true, 1])
   assert.equal((await pc.cli('status')).data.complete, true)
+})
+
+test('a stop says before and after it what it loses, and only then', async t => {
+  const pc = await finished(t)
+  const kept = record(pc.repo, LAB_COMPOSE_FILE)
+  // Before Kovo saved the emulator's data, its service had the volume of the program alone.
+  const unsaved = { volumes: [{ source: 'kovo-firestore-emulator' }] }
+  const saved = emulatorService({}, 'demo-app')
+  const cache = { service: 'cache', keeps: 'memory', refill: 'none' }
+  const db = { service: 'db', keeps: 'unsure', refill: 'by_command' }
+  const forgetful = { kind: 'forgetful', places: [], copies: 'unknown', stores: [cache, db] }
+  const withFirestore = emulator => ({
+    ...kept,
+    restore: {
+      ...kept.restore,
+      override: JSON.stringify({ services: { 'kovo-firestore-emulator': emulator } }),
+    },
+  })
+  for (const [lab, lost] of [
+    [withFirestore(unsaved), /Firestore \(Google's emulator keeps nothing/],
+    [{ ...kept, database: forgetful }, /the data of cache \(it is in memory only\)/],
+    [withFirestore(saved), null],
+    [kept, null],
+  ]) {
+    pc.lab.running = true
+    writeLabRecord(pc.home, pc.project, lab)
+    const { data, stderr } = await pc.cli('lab', 'stop')
+    assert.equal(data.lab.kind, 'stopped')
+    if (lost === null) {
+      assert.match(data.message, /^Stopped the lab\. Its containers and data were kept\./)
+      assert.doesNotMatch(stderr, /loses/)
+      continue
+    }
+    assert.match(stderr, new RegExp(`^Stopping the lab of .* loses .*${lost.source}`, 'm'))
+    assert.match(
+      data.message,
+      new RegExp(`other data were kept, but this is lost: .*${lost.source}`),
+    )
+    assert.doesNotMatch(data.message, /containers and data were kept|data of db/)
+  }
 })
 
 test('a lab that was down when the user stopped it does not come back either', async t => {

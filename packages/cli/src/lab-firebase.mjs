@@ -19,7 +19,9 @@ import { parseSettings } from '../assets/lab-firebase/settings.mjs'
 import { FIRESTORE_HOST } from '../assets/lab-firestore/names.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
 import { HARDENED, LAB_EXT_PIPES, LAB_EXT_SERVICE, listensOn } from './lab-ext.mjs'
-import { FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_SERVICE, SERVICE_ACCOUNT_PATH } from './lab-firebase-names.mjs'
+import {
+  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE, SERVICE_ACCOUNT_PATH,
+} from './lab-firebase-names.mjs'
 import {
   FIRESTORE_EMULATOR_VARIABLE, FIRESTORE_NOT_COVERED, firestoreFiles, firestoreNote, firestoreServices,
 } from './lab-firestore.mjs'
@@ -133,10 +135,13 @@ export function withLabFirebase(aliases, model, firebase, transparent) {
     type: 'volume', source: FIREBASE_VOLUME, target: posix.dirname(SERVICE_ACCOUNT_PATH), read_only: true,
     volume: { subpath: APP_FOLDER, nocopy: true },
   }
-  const waitedFor = [FIREBASE_SERVICE, ...(firebase.firestore.kind === 'on' ? [FIRESTORE_SERVICE] : [])]
+  const healthy = { condition: 'service_healthy' }
+  // The emulator is there to be stopped after the app: it saves its data when it stops, and the app may write until it ends.
+  const firestore = { [FIRESTORE_SERVICE]: healthy, [FIRESTORE_EMULATOR_SERVICE]: { condition: 'service_started' } }
+  const waitedFor = { [FIREBASE_SERVICE]: healthy, ...(firebase.firestore.kind === 'on' ? firestore : {}) }
   for (const name of Object.keys(model.services)) {
     const own = (services[name] ??= {})
-    own.depends_on = { ...own.depends_on, ...Object.fromEntries(waitedFor.map(one => [one, { condition: 'service_healthy' }])) }
+    own.depends_on = { ...own.depends_on, ...waitedFor }
     own.volumes = [...(own.volumes ?? []), key]
   }
   /** What a service of Kovo's runs from: its container is made anew when that changes. @param {string} service */

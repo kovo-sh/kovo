@@ -12,6 +12,8 @@ import { BrowserCaptureManager } from '../src/server/boundary/auth/browser-sessi
 import { configureGlobalKillSwitch } from '../src/server/kill-switch.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isQaAnomaliesEnabled, recordQaAnomaly } from '../src/server/qa-anomalies.ts'
+import { runInRequestScope } from '../src/server/app/action-context.ts'
+import type { TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
 import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
 import {
@@ -26,6 +28,7 @@ import {
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
+import { admitTeamRequest } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
 import { sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
 import { parseDockerEngineEndpoint, sendServeHealth } from './lib/serve-docker-health.ts'
@@ -83,6 +86,8 @@ export interface LocalSessionOptions {
   maxBodyBytes?: number
   /** Optional callback invoked (throttled) when an unauthenticated visit arrives before bootstrap is consumed. */
   onBootstrapRemind?: (origin: string) => void
+  /** Kovo Pro sign-in: license signing keys, GitHub base URLs and clock (tests replace them). */
+  teamAuth?: TeamAuthOptions
 }
 
 export interface KovoLocalServer {
@@ -338,6 +343,12 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     }
     if (Number(req.headers['content-length'] ?? 0) > bodyLimit) return reject(res, 413, 'Request body is too large.')
 
+    // Kovo Pro: identify the team member and check their role before any route runs. Open-source mode allows everything.
+    const team = storeHandle
+      ? await admitTeamRequest({ req, res, path, method, origin, store: storeHandle, options: options.teamAuth ?? {} })
+      : null
+    if (team?.kind === 'handled') return
+
     const routeCtx: ServeRouteContext = { req, res, path, method, origin, now, killSwitch, storeHandle, captureManager }
 
     // v7 M4 Production Ops: global < 2s kill-switch control endpoint.
@@ -504,7 +515,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     } as RequestInit)
     let response: Response
     try {
-      response = await app.fetch(request)
+      response = await (team ? runInRequestScope(team.request.scope, () => app.fetch(request)) : app.fetch(request))
     } catch (err) {
       if (bodyTooLarge || isBodyTooLargeError(err)) {
         if (!res.headersSent) return reject(res, 413, 'Request body is too large.')
@@ -531,7 +542,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     for (const [name, value] of response.headers) {
       if (name !== 'set-cookie') res.setHeader(name, value)
     }
-    const cookies = response.headers.getSetCookie()
+    const cookies = [...response.headers.getSetCookie(), ...(team?.request.cookies ?? [])]
     if (cookies.length) res.setHeader('set-cookie', cookies)
     res.writeHead(response.status)
     if (!response.body || method === 'HEAD') return res.end()

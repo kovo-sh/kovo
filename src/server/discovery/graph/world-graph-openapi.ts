@@ -279,6 +279,12 @@ function declaredSecurityOf(security: unknown): DeclaredSecurity {
   return allowsAnonymous ? { kind: 'anonymous_only' } : { kind: 'undeclared' }
 }
 
+/**
+ * Whether every parameter and body an operation declares was read into a name. `partial`: a `$ref` resolves to nothing, an
+ * entry has no usable name or location, or a body names no key or may declare more, so an input may be missing.
+ */
+export type DeclaredParamRead = 'whole' | 'partial'
+
 /** One operation a repo-declared OpenAPI / Swagger document declares (origin-free; raw `paths` key kept). */
 export interface DeclaredSpecDocumentOperation {
   readonly rawPath: string
@@ -291,6 +297,8 @@ export interface DeclaredSpecDocumentOperation {
   readonly params: readonly DeclaredSpecParam[]
   /** Declared request bodies: one entry per media type and shape (`[]` when the operation declares none). */
   readonly bodies: readonly DeclaredOperationBodyMedia[]
+  /** Whether `params` and `bodies` name every input it declares. */
+  readonly paramRead: DeclaredParamRead
   /** Declared security (the operation's own `security` when it has one, else the document's). */
   readonly security: DeclaredSecurity
 }
@@ -334,11 +342,14 @@ function parameterIdentity({ node }: Located): string | null {
 
 /**
  * The ONE parameter list of an operation: its path item's, minus those the operation declares itself, then its own. Each
- * is resolved and keeps the document that declares it, so a schema `$ref` inside it reads against the right file.
+ * is resolved and keeps the document that declares it, so a schema `$ref` inside it reads against the right file. An entry
+ * that is no parameter object stays in the list as an empty one: the operation declares something there nobody read.
  */
 function effectiveParameters(refs: RefResolver, pathItem: Located, operation: Located): readonly Located[] {
-  const declaredBy = ({ doc, node }: Located): Located[] =>
-    (Array.isArray(node.parameters) ? node.parameters : []).flatMap((entry: unknown) => refs.resolve(doc, entry) ?? [])
+  const declaredBy = ({ doc, node }: Located): Located[] => {
+    const entries: readonly unknown[] = Array.isArray(node.parameters) ? node.parameters : [node.parameters ?? []].flat()
+    return entries.map(entry => refs.resolve(doc, entry) ?? { doc, node: {} })
+  }
   const own = declaredBy(operation)
   const replaced = new Set(own.map(parameterIdentity))
   const inherited = declaredBy(pathItem).filter(p => {
@@ -346,6 +357,30 @@ function effectiveParameters(refs: RefResolver, pathItem: Located, operation: Lo
     return identity === null || !replaced.has(identity)
   })
   return [...inherited, ...own]
+}
+
+/** The slot of one resolved non-body parameter; `null` when it has no usable name or location (an unresolved `$ref` has neither). */
+function specParamOf({ node }: Located): DeclaredSpecParam | null {
+  const name = typeof node.name === 'string' ? wireName(node.name) : ''
+  const location = typeof node.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, node.in)
+    ? DECLARED_PARAM_LOCATIONS[node.in] : undefined
+  return name && location ? { name, location } : null
+}
+
+/** {@link DeclaredParamRead} of the operation at `at`, whose path item is `item`. */
+function paramReadOf(
+  item: Located,
+  at: Located,
+  parameters: readonly Located[],
+  bodies: readonly DeclaredOperationBodyMedia[],
+): DeclaredParamRead {
+  // The resolver hands back the referencing object itself when its target does not exist.
+  const isUnresolved = [item, at].some(({ node }) => typeof node.$ref === 'string')
+  const isParamUnread = parameters.some(p => p.node.in !== 'body' && specParamOf(p) === null)
+  const isBodyUnread =
+    (bodies.length === 0 && at.node.requestBody != null) ||
+    bodies.some(({ shape, fieldPaths }) => fieldPaths.length === 0 || bodyMayMissKeys(shape))
+  return isUnresolved || isParamUnread || isBodyUnread ? 'partial' : 'whole'
 }
 
 /** Read one OpenAPI / Swagger document, following the local and relative-file `$ref`s `source` can resolve. */
@@ -379,16 +414,12 @@ export function readDeclaredSpecDocument(
       for (const gap of gaps) serverMountGaps.add(gap)
       const routePath = declaredRoutePath(mounts[0]?.basePrefix ?? '', rawPath)
       const parameters = effectiveParameters(refs, item, at)
-      const params = parameters.flatMap(({ node }): DeclaredSpecParam[] => {
-        const name = typeof node.name === 'string' ? wireName(node.name) : ''
-        const location = typeof node.in === 'string' && Object.hasOwn(DECLARED_PARAM_LOCATIONS, node.in)
-          ? DECLARED_PARAM_LOCATIONS[node.in] : undefined
-        return name && location ? [{ name, location }] : []
-      })
+      const params = parameters.flatMap(p => specParamOf(p) ?? [])
       const security = declaredSecurityOf(op.security !== undefined ? op.security : root.security)
       const bodies = declaredOperationBodies(refs, root, at, parameters)
       if (bodies.some(body => bodyMayMissKeys(body.shape))) incompleteBodies += 1
-      out.push({ rawPath, routePath, mounts, method, params, bodies, security })
+      const paramRead = paramReadOf(item, at, parameters, bodies)
+      out.push({ rawPath, routePath, mounts, method, params, bodies, paramRead, security })
     }
   }
   return { operations: out, unresolvedPathRefs: refs.unresolved.size, incompleteBodies, serverMountGaps: [...serverMountGaps] }

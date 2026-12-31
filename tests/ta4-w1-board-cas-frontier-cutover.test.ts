@@ -1,5 +1,5 @@
 /**
- * One lease table over leads, operations and source directories, raw directory counts, a Root delta without repeats, and
+ * One lease table over leads, operations and GraphQL root fields, a Root delta without repeats, and
  * the coalesced coverage spill (Rung 1, hermetic, `$0`): the real board, command, surface adapter, source sink, Tree-sitter
  * graph and engine; only the LLM and the target's answers are stood in for.
  */
@@ -10,7 +10,6 @@ import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
-import { namedSourcePathsOf } from '../src/server/engine/coding-swarm/named-source-paths.ts'
 import type { RouteCoverageFacts } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   openingBoardEvents,
@@ -25,14 +24,13 @@ import { stoppedWorkerHoldsNoClaim } from '../src/server/engine/coding-swarm/swa
 import type { WorkerStopCause } from '../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
-import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { EMPTY_COVERAGE, surfaceRow } from './helpers/root-surface-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { boardLeadHost, factBoundBoard, FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 const A = 'http://app-a.test'
-const FILES = ['src/api/a.ts', 'src/api/b.ts', 'src/api/c.ts', 'src/db/d.ts']
 const OP = 'DELETE /orders/:id'
+const [PAY, REFUND] = ['mutation pay', 'mutation refund'] as const
 const WORKERS = Array.from({ length: 16 }, (_, i) => `w${i + 1}`)
 
 const tmp = (t: TestContext): string => {
@@ -51,7 +49,12 @@ function harness(t: TestContext) {
     onAnomaly: () => {},
   })
   adapter.bindAllowedOrigins([A, A.replace('app-a', 'app-b')])
-  adapter.bindCodeGraph(() => readyCodeGraph(FILES))
+  adapter.seedDeclaredGraphql(
+    [PAY, REFUND].map((name, i) => ({
+      ...{ opType: 'mutation', field: name.split(' ')[1]!, args: [], line: i + 1 },
+      ...{ declaringFile: 'schema.graphql' as never, schemaGroup: 'sdl-1' as never },
+    })),
+  )
   const sources = new SourceRouteSink()
   sources.bind({
     repoRoot: tmp(t),
@@ -87,10 +90,10 @@ function harness(t: TestContext) {
 }
 
 describe('one lease table', () => {
-  it('16 workers racing for one operation and one directory: one winner each', async t => {
+  it('16 workers racing for one operation and one GraphQL field: one winner each', async t => {
     const h = harness(t)
     h.declare(OP, 'GET /orders')
-    for (const name of [OP, 'src/api/']) {
+    for (const name of [OP, PAY]) {
       const outs = await Promise.all(
         WORKERS.map(async w => {
           await Promise.resolve()
@@ -108,7 +111,7 @@ describe('one lease table', () => {
       assert.equal(h.run(winner, 'claim', name).exitCode, 0, "the holder's re-claim is a no-op")
     }
     assert.equal(h.counters.get('board.frontier_claimed_operation'), 1)
-    assert.equal(h.counters.get('board.frontier_claimed_source_dir'), 1)
+    assert.equal(h.counters.get('board.frontier_claimed_unplaced_graphql'), 1)
     assert.equal(h.counters.get('board.frontier_claim_contended'), 30)
   })
 
@@ -126,9 +129,9 @@ describe('one lease table', () => {
       h.declare(OP, 'GET /orders')
       const anchor = { ...UNANCHORED_LEAD, route: null }
       const { event } = h.board.postLead('w9', 'src', 'x', { kind: 'model_authored' }, anchor)
-      for (const name of [OP, 'src/api/', String(event.seq)])
+      for (const name of [OP, PAY, String(event.seq)])
         assert.equal(h.run('w1', 'claim', name).exitCode, 0, name)
-      assert.equal(h.run('w2', 'claim', 'src/db/').exitCode, 0)
+      assert.equal(h.run('w2', 'claim', REFUND).exitCode, 0)
       assert.throws(() => stoppedWorkerHoldsNoClaim(h.board.leads, 'w1'))
       h.board.recordWorkerLifecycle('w1', { phase: 'stopped', cause })
       stoppedWorkerHoldsNoClaim(h.board.leads, 'w1')
@@ -136,9 +139,9 @@ describe('one lease table', () => {
         h.board.leads.frontierLeases().map(l => l.workerId),
         ['w2'],
       )
-      for (const name of [OP, 'src/api/', String(event.seq)])
+      for (const name of [OP, PAY, String(event.seq)])
         assert.equal(h.run('w3', 'claim', name).exitCode, 0, `${name} is open again`)
-      assert.equal(h.run('w3', 'claim', 'src/db/').exitCode, 2)
+      assert.equal(h.run('w3', 'claim', REFUND).exitCode, 2)
     })
 
   it('a claimed lead holds its operation, in the same table', t => {
@@ -152,35 +155,25 @@ describe('one lease table', () => {
     assert.equal(h.run('w1', 'claim', OP).exitCode, 0)
   })
 
-  it('claims only a row the list holds: no bare text, unknown route or unindexed directory', t => {
+  it('claims only a row the list holds: no bare text, unknown route or directory', t => {
     const h = harness(t)
     h.declare(OP, `GET ${A.replace('app-a', 'app-b')}/orders`, 'GET /orders')
     for (const name of ['first', 'src/none/', '../etc', 'GET /nothing'])
       assert.match(h.run('w1', 'claim', name).text, /no row of kovo-board open/, name)
     assert.match(h.run('w1', 'claim', 'GET /orders').text, /names several rows, name one: /)
     assert.equal(h.run('w1', 'claim', `GET /orders @${A}`).exitCode, 0)
-    assert.equal(h.run('w1', 'claim', '/repos/src/api').exitCode, 0)
     assert.equal(h.run('w1', 'claim', 'DELETE /orders/{id}').exitCode, 0)
   })
 })
 
 describe('kovo-board open', () => {
-  it('prints OP and DIR rows with raw counts, and never says a directory is done', t => {
+  it('prints OP and GQL rows alone, and never says a row is done', t => {
     const h = harness(t)
     h.declare(OP)
     h.hop('OPTIONS', '/orders', 204, { allow: 'GET, POST' })
-    h.sources.followLead(1, { path: 'src/api/a.ts' as never, line: 1 })
-    h.sources.noteShellCommand(['sed', '-n', '1,9p', '/repos/src/api/a.ts', '/repos/src/api/b.ts'])
-    h.sources.noteShellCommand(['cat', '/repos/src/api/a.ts', '/repos/src/api/none.ts'])
     const text = h.run('w1', 'open').text
     assert.doesNotMatch(text, /audited|clean|done|reviewed/)
-    assert.deepEqual(
-      h.rows('w1').filter(([kind]) => kind === 'DIR'),
-      [
-        ['DIR', 'src/db/', 'open', 'readFiles=0/1', 'anchoredFiles=0'],
-        ['DIR', 'src/api/', 'open', 'readFiles=2/3', 'anchoredFiles=1'],
-      ],
-    )
+    assert.deepEqual([...new Set(h.rows('w1').map(([kind]) => kind))], ['OP', 'GQL'])
     const ops = h.rows('w1').filter(([kind]) => kind === 'OP')
     assert.ok(
       ops.some(([, name, state]) => name === `${OP} @${A}` && state === 'open'),
@@ -192,51 +185,10 @@ describe('kovo-board open', () => {
       ),
     )
     // The coverage file carries the same facts.
-    assert.deepEqual(h.adapter.coverage().source_dirs, [
-      { dir: 'src/api/', readFiles: 2, indexedFiles: 3, anchoredFiles: 1 },
-      { dir: 'src/db/', readFiles: 0, indexedFiles: 1, anchoredFiles: 0 },
-    ])
     assert.deepEqual(
       h.adapter.coverage().open_operations.map(r => `${r.method} ${r.pathTemplate}`),
       [OP, 'OPTIONS /orders'],
     )
-  })
-
-  it('a directory read and anchored in full stays listed', t => {
-    const h = harness(t)
-    h.sources.noteShellCommand(['cat', '/repos/src/db/d.ts'])
-    h.sources.followLead(1, { path: 'src/db/d.ts' as never, line: 1 })
-    const row = h.rows('w1').find(([, name]) => name === 'src/db/')
-    assert.deepEqual(row, ['DIR', 'src/db/', 'open', 'readFiles=1/1', 'anchoredFiles=1'])
-  })
-
-  it('a command names files by absolute path, or relative to the checkout or a cd into it', () => {
-    const words = 'cd /repos/src && cat api/a.ts ; cd /tmp ; cat api/b.ts /repos/src/db/d.ts'
-    const named = namedSourcePathsOf(words.split(' ')).filter(p => FILES.includes(p))
-    assert.deepEqual(named, ['src/api/a.ts', 'src/db/d.ts'])
-    // Raw words: `cat` is no indexed file, so it is never counted.
-    const noCd = namedSourcePathsOf(['cat', 'src/api/a.ts', '/etc/passwd'])
-    assert.deepEqual(noCd, ['cat', 'src/api/a.ts'])
-  })
-
-  it('the production Root lists real graph directories and counts what its shell named', async t => {
-    const repo = writeCodeGraphCorpus()
-    t.after(() => rmSync(repo, { recursive: true, force: true }))
-    const { seen, coverage } = await runRootOverCorpus(
-      repo,
-      [
-        bash('sed -n 1,20p /repos/app/base.py'),
-        bash('kovo-board claim app/'),
-        bash('kovo-board open'),
-        ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
-      ],
-      undefined,
-      { explicitOverride: 1 },
-    )
-    const listed = seen.at(-1)!.findLast(m => m.role === 'tool')?.content ?? ''
-    assert.match(listed, /^DIR\tapp\/\theld_by_you\treadFiles=1\/2\tanchoredFiles=0$/m)
-    assert.match(listed, /^DIR\tgo\/\topen\treadFiles=0\/1\tanchoredFiles=0$/m)
-    assert.equal(coverage[0]!.source_dirs?.length, 5)
   })
 })
 

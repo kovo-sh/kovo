@@ -191,7 +191,7 @@ export function prettyBody(body: unknown, mediaType = ''): string {
 
 // ---------------------------------------------------------------- Round-0 Recon Pipeline derivation (browser-safe)
 
-export type Round0StageKey = 'fingerprint' | 'crawl' | 'templates' | 'auth' | 'ranking'
+export type Round0StageKey = 'sources' | 'hosts' | 'routes'
 export type Round0StepStatus = 'done' | 'active' | 'pending'
 
 export interface Round0PipelineStep {
@@ -232,8 +232,6 @@ export interface Round0PipelineState {
     authGated: number
     privileged: number
     requests: number
-    rankedHosts: number
-    seededSteps: number
   }
   frameworks: string[]
   hosts: Round0HostSignal[]
@@ -278,7 +276,6 @@ export interface Round0DerivationInput {
     threatModel?: {
       entries?: readonly { origin: string; riskTier?: string }[]
     } | null
-    chainSteps?: readonly { id: string }[]
     projection?: {
       totals?: {
         endpoints?: number
@@ -296,13 +293,10 @@ export interface Round0DerivationInput {
 }
 
 const ROUND0_PRIV_RE = /(?:^|\/)(?:admin|internal|staff|superuser|console|manage|rbac|audit|moderator|ops)(?:\/|$)/i
-const ROUND0_API_RE = /^\/(?:api|rest|graphql|trpc|v\d+)(?:\/|$)/i
 const ROUND0_STEP_DEFS: readonly { id: Round0StageKey; label: string; shortLabel: string }[] = [
-  { id: 'fingerprint', label: 'Reachability & host fingerprint', shortLabel: 'Fingerprint' },
-  { id: 'crawl', label: 'Crawl & state graph', shortLabel: 'Crawl' },
-  { id: 'templates', label: 'API template & method probing', shortLabel: 'API probes' },
-  { id: 'auth', label: 'Auth & privileged surface detection', shortLabel: 'Auth surface' },
-  { id: 'ranking', label: 'Surface ranking & Round-1 worker plan', shortLabel: 'Ranking' },
+  { id: 'sources', label: 'Read declared API specs and the repository', shortLabel: 'Specs' },
+  { id: 'hosts', label: 'Check that each host answers', shortLabel: 'Hosts' },
+  { id: 'routes', label: 'Save the route list', shortLabel: 'Routes' },
 ]
 
 /**
@@ -318,12 +312,11 @@ function asNonNegInt(v: unknown): number {
 }
 
 /**
- * Pure browser-safe derivation of the Round-0 5-step recon stepper, discovery counters,
- * frameworks, and per-host signal table. Works seamlessly for both live runs emitting
- * `phase0.stage` telemetry AND historical/in-flight runs without `phase0.stage`.
- * Phase-0 (`phase0-recon.ts`) emits exactly two live stages — `static_ast` (step 1) and
- * `host_fingerprint` (steps 1–2); the API-template and auth steps are summary metrics
- * that settle with `phase0.discovery` / `phase0CompletedAt`, which advance to ranking.
+ * Pure browser-safe derivation of the first stage's stepper, discovery counters, frameworks and
+ * per-host signal table. The three steps are the ones `phase0-recon.ts` runs: it reads the declared
+ * specs and the repository (`phase0.stage` `static_ast`), sends one root request per
+ * host (`host_fingerprint`, one event per host), then saves the route list (`phase0.discovery`,
+ * `phase0CompletedAt`). Runs without `phase0.stage` events fall back to what they recorded.
  */
 export function deriveRound0PipelineState(input: Round0DerivationInput): Round0PipelineState {
   const { assignment: a, detail, events = [] } = input
@@ -332,7 +325,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
   const allExchanges = detail.exchangesSummary ?? []
   const workerExchanges = allExchanges.filter(e => e.assignmentId === a.id)
   const threatEntries = detail.threatModel?.entries ?? []
-  const chainStepsList = detail.chainSteps ?? []
 
   // Scan phase0.* and threat_model.saved events
   let latestStage: string | null = null
@@ -412,7 +404,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
   for (const entry of threatEntries) if (entry.origin) ensureHost(entry.origin)
   for (const origin of eventMappedOrigins) if (origin) ensureHost(origin)
 
-  let apiEndpoints = 0
   for (const ep of endpointsList) {
     if (!ep.origin) continue
     const acc = ensureHost(ep.origin)
@@ -420,9 +411,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
     noteFramework(ep.framework)
     const method = (ep.method || 'GET').toUpperCase()
     const path = ep.pathTemplate || '/'
-    if (ROUND0_API_RE.test(path) || ep.source === 'openapi' || ep.source === 'graphql' || ep.source === 'surface_probe') {
-      apiEndpoints += 1
-    }
     const authReq = (ep.authRequirement ?? '').toLowerCase()
     if (ROUND0_PRIV_RE.test(path) || authReq.includes('admin') || authReq.includes('persona:')) {
       const k = `${method} ${path}`
@@ -488,7 +476,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
   )
   const privileged = privilegedKeys.size
   const rankedHosts = threatEntries.length
-  const seededSteps = chainStepsList.length
 
   const observedMappedOrigins = new Set<string>(eventMappedOrigins)
   for (const h of hosts) {
@@ -507,62 +494,24 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
     mappedHosts = Math.min(totalHosts, rankedHosts)
   }
 
-  let activeStepIndex = 0
-  if (isComplete) {
-    activeStepIndex = 4
-  } else if (phase0Done) {
-    activeStepIndex = 4
-  } else if (latestStage) {
-    switch (latestStage) {
-      case 'static_ast':
-        activeStepIndex = 0
-        break
-      case 'host_fingerprint':
-        activeStepIndex = totalHosts > 1 && (mappedHosts > 0 || endpoints > 0) ? 1 : 0
-        break
-      default:
-        activeStepIndex = endpoints > 0 ? 1 : 0
-        break
-    }
-  } else {
-    // Fallback for historical / already-running runs without phase0.stage telemetry
-    activeStepIndex = endpoints > 0 || mappedHosts >= 2 || requests >= 5 ? 1 : 0
-  }
+  // `static_ast` reports on step 1 itself, whatever it found; without a known stage, what the run recorded decides.
+  const hostsStarted = latestStage === 'host_fingerprint'
+    || (latestStage !== 'static_ast' && (endpoints > 0 || mappedHosts > 0 || requests > 0))
+  const activeStepIndex = isComplete || phase0Done ? 2 : hostsStarted ? 1 : 0
 
   const frameworks = [...frameworksSet].sort((x, y) => x.localeCompare(y))
 
   const stepMetric = (id: Round0StageKey, status: Round0StepStatus): string | null => {
+    if (status === 'pending') return null
     switch (id) {
-      case 'fingerprint': {
-        if (frameworks.length > 0) {
-          return frameworks.slice(0, 2).join(', ') + (frameworks.length > 2 ? ` +${frameworks.length - 2}` : '')
-        }
-        if (totalHosts > 0) return status === 'done' ? `${totalHosts} ${totalHosts === 1 ? 'host' : 'hosts'}` : `${mappedHosts}/${totalHosts} hosts`
-        return requests > 0 ? `${fmtN(requests)} req` : null
-      }
-      case 'crawl': {
-        const parts: string[] = []
-        if (totalHosts > 0 && (mappedHosts > 0 || status !== 'pending')) parts.push(`${mappedHosts}/${totalHosts} hosts`)
-        if (endpoints > 0 || status !== 'pending') parts.push(`${fmtN(endpoints)} ${endpoints === 1 ? 'endpoint' : 'endpoints'}`)
-        return parts.length ? parts.join(' · ') : null
-      }
-      case 'templates': {
-        if (params > 0) return `${fmtN(params)} ${params === 1 ? 'param' : 'params'}`
-        if (apiEndpoints > 0) return `${fmtN(apiEndpoints)} API ${apiEndpoints === 1 ? 'route' : 'routes'}`
-        return status === 'done' ? 'Checked' : null
-      }
-      case 'auth': {
-        if (privileged > 0 && authGated > 0) return `${fmtN(privileged)} priv · ${fmtN(authGated)} 401/403`
-        if (privileged > 0) return `${fmtN(privileged)} privileged`
-        if (authGated > 0) return `${fmtN(authGated)} 401/403`
-        return status === 'done' ? '0 gated' : null
-      }
-      case 'ranking': {
-        const parts: string[] = []
-        if (rankedHosts > 0) parts.push(`${fmtN(rankedHosts)} ranked`)
-        if (seededSteps > 0) parts.push(`${fmtN(seededSteps)} ${seededSteps === 1 ? 'step' : 'steps'}`)
-        return parts.length ? parts.join(' · ') : null
-      }
+      case 'sources':
+        return frameworks.length > 0
+          ? frameworks.slice(0, 2).join(', ') + (frameworks.length > 2 ? ` +${frameworks.length - 2}` : '')
+          : null
+      case 'hosts':
+        return totalHosts > 0 ? `${mappedHosts}/${totalHosts} hosts` : null
+      case 'routes':
+        return `${plural(endpoints, 'endpoint')} · ${plural(params, 'param')}`
     }
   }
 
@@ -589,15 +538,15 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
   const doneSteps = steps.filter(s => s.status === 'done').length
   const activeStep = steps[activeStepIndex] ?? steps[0]!
   const stageBadge = isComplete
-    ? '5/5 · Ranked'
+    ? `${steps.length}/${steps.length} · Done`
     : workerStopped
-      ? `Stopped · ${activeStepIndex + 1}/5`
-      : `Stage ${activeStepIndex + 1}/5 · ${activeStep.shortLabel}`
+      ? `Stopped · ${activeStepIndex + 1}/${steps.length}`
+      : `Stage ${activeStepIndex + 1}/${steps.length} · ${activeStep.shortLabel}`
   const stageShort = isComplete
-    ? '5/5 Ranked'
+    ? `${steps.length}/${steps.length} Done`
     : workerStopped
-      ? `${activeStepIndex + 1}/5 Stopped`
-      : `${activeStepIndex + 1}/5 ${activeStep.shortLabel}`
+      ? `${activeStepIndex + 1}/${steps.length} Stopped`
+      : `${activeStepIndex + 1}/${steps.length} ${activeStep.shortLabel}`
 
   return {
     steps,
@@ -616,8 +565,6 @@ export function deriveRound0PipelineState(input: Round0DerivationInput): Round0P
       authGated,
       privileged,
       requests,
-      rankedHosts,
-      seededSteps,
     },
     frameworks,
     hosts,

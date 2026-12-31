@@ -125,7 +125,8 @@ import {
 import { checkFirebaseLab, firebaseReports, withFirebaseFiles, withFirebaseRoutes, withLabFirebase } from './lab-firebase.mjs'
 import { probeLabFirebase } from './lab-firebase-checks.mjs'
 import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
-import { getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
+import { saveFirestore } from './lab-firestore-save.mjs'
+import { EMULATOR_ADDRESS, getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
@@ -674,10 +675,11 @@ async function bootLab(ctx, input, secrets, egress) {
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
   const emptied = await firestoreEmptied(engine, { project, override, attempt: 'boot', before })
+  const unsaved = hasFirestore ? await saveFirestore(engine, project, firebase.projectId, EMULATOR_ADDRESS) : []
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost, ...emptied,
-    ...noCopies, ...clerkWarnings, ...forgotten.warnings,
+    ...unsaved, ...noCopies, ...clerkWarnings, ...forgotten.warnings,
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],

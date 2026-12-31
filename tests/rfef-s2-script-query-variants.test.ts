@@ -17,10 +17,8 @@ import {
   sentSpellingOf,
   surfaceOperationOf,
 } from '../src/server/core/url/lead-operation-key.ts'
-import {
-  frontierItemNamed,
-  leadNamesOperation,
-} from '../src/server/engine/coding-swarm/board-frontier.ts'
+import { frontierItemNamed } from '../src/server/engine/coding-swarm/board-frontier.ts'
+import { leadNamesOperation } from '../src/server/engine/coding-swarm/board-claim-names.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   parseSurfaceCheckpoint,
@@ -252,7 +250,7 @@ describe('open work named by a script URL', () => {
       })
       const origin = toCanonicalOrigin(A)
       assert.ok(origin)
-      return leadNamesOperation({ origin, route: lead!, routePath }, { origin, route: route! })
+      return leadNamesOperation({ origin, route: lead!, routePath }, { origin, key: route! })
     }
     assert.equal(names('/Modules.php?sort=name', BARE), true)
     assert.equal(names('/Modules.php?modname=Billing/View.php&sort=name', BILLING), true)

@@ -297,8 +297,8 @@ describe('Root and worker doctrine', () => {
       SESSION_OPENING_TAIL.root,
       'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
         'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
-        '(one disjoint area each: one cohesive module or directory, or one controller family, from the DIR and OP rows of ' +
-        'kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
+        '(one disjoint area each: one cohesive module or directory, or one controller family, from the source tree and the OP ' +
+        'rows of kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
         'Each worker proves its own leads and pulls its next row itself.',
     )
   })

@@ -496,7 +496,8 @@ export function ReadApproval({ it, now = Date.now(), duplicateCount = 1 }: { it:
     </Section>
     {asg && <Section title="Requested by">
       <LinkRow glyph={<StatusGlyph status={asg.status} />} onClick={() => links.worker(asg.id)}
-        sub={<>{stLabel(asg.status)} · <TurnsText used={asg.turnsUsed} max={asg.maxTurns} /> · {fmtN(asg.requestsUsed)} requests.{asg.objective ? ' ' + asg.objective : ''}</>}>{asg.title}</LinkRow>
+        sub={<>{stLabel(asg.status)} · {fmtTurns(asg.turnsUsed)} · {fmtN(asg.requestsUsed)} requests.
+          {asg.objective ? ' ' + asg.objective : ''}</>}>{asg.title}</LinkRow>
     </Section>}
     <Section title="Coordinator context" right="What the run knows">
       <CoordinatorContext origins={[a.origin]} />
@@ -531,12 +532,6 @@ export function ReadFollow({ it }: { it: FollowItem }) {
     <FoundBy workers={x.assignmentId && model.workerById.has(x.assignmentId) ? [x.assignmentId] : []} title="Recorded by" />
     <OnSurface origin={x.origin} category={x.category} />
   </>
-}
-
-/** Turn budget copy that flags an over-budget worker in the warning tone. */
-function TurnsText({ used, max }: { used: number; max: number }) {
-  const t = fmtTurns(used, max)
-  return <span className={cn('tabular-nums', t.over && 'font-medium text-warn')} data-over={t.over ? '' : undefined}>{t.text}</span>
 }
 
 export function ReadConsent() {

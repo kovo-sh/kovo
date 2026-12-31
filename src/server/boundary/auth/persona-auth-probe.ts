@@ -61,6 +61,9 @@ import { calibrationForRequest, detectSessionExpiry } from './session-liveness.t
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { HeldBackRequest, SignInObservation } from './sign-in-seen.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
+import { accountReadOf } from './account-answers.ts'
+import type { AccountAnswer } from './account-answers.ts'
+import type { AccountRead } from './account-read.ts'
 import type { AppSays } from './app-fact.ts'
 import { appSays } from './what-the-app-says.ts'
 import {
@@ -113,6 +116,8 @@ interface PersonaAuthTestResult {
   madeUp: Exclude<MadeUpDifferential['kind'], 'unreadable'> | null
   /** What the check page of a good check says of whoever is signed in; null for every other check. */
   appSays: AppSays | null
+  /** A request of the page of this check's own sign-in that named the account, when the check could not tell; else null. */
+  accountRead: AccountRead | null
   /** What the app itself said when it refused the check page (401 or 403); null when it said nothing quotable. */
   refusal: string | null
   /** The page of the last good check, when it still answers a session the named page refused for its role; else null. */
@@ -136,13 +141,15 @@ type FreshSignIn =
   | (Extract<CheckedSession, { kind: 'signed_in' }> & {
       /** `AuthenticateResult.pageGets` */
       readonly pageGets: readonly string[]
+      /** `AuthenticateResult.accountAnswers` */
+      readonly accountAnswers: readonly AccountAnswer[]
     })
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
 
 /** What a check that never opened its page says of a session and the signed-out answers. */
 const NOTHING_CHECKED = {
   ...{ session: null, signedOut: null, madeUp: null, appSays: null, stillGoodAt: null },
-  ...{ heldBack: [], refusal: null, unanswered: null },
+  ...{ heldBack: [], accountRead: null, refusal: null, unanswered: null },
 } as const
 
 /**
@@ -304,9 +311,15 @@ async function probePersonaAuth(
     )
     if (signIn.kind === 'verdict') return signIn.result
     const result = await checkSession(scope, signIn)
-    return result.outcome === 'inconclusive' && scope.checkPage === 'default'
-      ? ((await checkOnPageGet(scope, signIn, result)) ?? result)
-      : await judged(result, signIn)
+    if (result.outcome !== 'inconclusive') return await judged(result, signIn)
+    const triedGets = scope.checkPage === 'default'
+    const onPageGet = triedGets ? await checkOnPageGet(scope, signIn, result) : null
+    if (onPageGet !== null) return onPageGet
+    const { secrets } = checkGrant(scope)
+    const asked = { checkedPath: request.path, triedGets }
+    const isSecretFree = (text: string) => redact(text, secrets) === text
+    const accountRead = accountReadOf(signIn.accountAnswers, origin, asked, isSecretFree)
+    return { ...result, accountRead }
   } finally {
     ksBound.release()
   }
@@ -391,10 +404,11 @@ async function signInAgain(
       authManager.custodyTelemetry(),
     )
     const secrets = personaSecrets(resolved)
-    const heldBack = authRes.heldBack.map(({ method, url, reason }) => ({
-      ...{ method, url: redact(url, secrets), reason: redact(reason, secrets) },
+    const heldBack = authRes.heldBack.map(({ method, url, reason, makesNothing }) => ({
+      ...{ method, makesNothing, url: redact(url, secrets), reason: redact(reason, secrets) },
     }))
-    return { kind: 'signed_in', hint, pageGets: authRes.pageGets, heldBack }
+    const { pageGets, accountAnswers } = authRes
+    return { kind: 'signed_in', hint, pageGets, accountAnswers, heldBack }
   } catch (err) {
     if (err instanceof KillSwitchTrippedError) throw err
     if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
@@ -712,7 +726,7 @@ async function checkSession(
     session: session.kind === 'stored' ? null : session.kind,
     signedOut,
     madeUp,
-    appSays: says,
+    ...{ appSays: says, accountRead: null },
     refusal,
     stillGoodAt: null,
     unanswered: check.unanswered,

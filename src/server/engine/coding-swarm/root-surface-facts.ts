@@ -11,7 +11,6 @@ import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
   boardLeadRows,
   openLeadSplitOf,
-  unprovedServedReadsOf,
   type ForbiddenShare,
   type OracleClassSplit,
   type RejectSplit,
@@ -26,14 +25,14 @@ import type { RefusedWriteRow } from './refused-write-lead.ts'
 import { openOperationOf, tracedSinksOn } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
-import { isLastWorkerSettled, type PendingWorkerEventBatch } from './root-worker-events.ts'
-import { renderOpenWorkCounts, type UnreadSiblingDir } from './surface-rows.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import {
+  namedOpenRowsOf,
   type OpenOperationRow,
-  openOpOf,
+  openRedirectedOf,
   openServedOf,
   opNamesOf,
+  unprovedServedOf,
   untriedWritesOf,
 } from './unproved-operations.ts'
 
@@ -49,15 +48,11 @@ export interface RootFrontier {
    * `PATCH /a/:id (input_execution,header_contract)`.
    */
   readonly untriedFamilyWrites: readonly string[]
-  /** The route directories still holding unread source files, in path order. */
-  readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
-  /** Every read answered `2xx` with no settled access prove (`unprovedServedReadsOf`). */
+  /** Every read answered `2xx` whose access claim is still open (`unprovedServedOf`). */
   readonly unprovedServedReads: readonly string[]
-  /** The unproved operations, reads and writes, never answered `2xx` to two personas in one state universe (`SinglePersonaRow`). */
-  readonly singlePersonaServedOps: readonly string[]
   /** Every state-changing operation something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingOps: readonly string[]
-  /** The unproved operations answered by a redirect and never `2xx` (`UnprovedOperations.redirectOnly`). */
+  /** The operations answered by a redirect and never `2xx` whose access claim is still open. */
   readonly unprovedRedirectOps: readonly string[]
   /** `<kind> <field> (<file>:<line>)` of every declared GraphQL root field no answered request has shown a path for. */
   readonly unplacedGraphqlOps: readonly string[]
@@ -165,10 +160,9 @@ const nonAuthzFamiliesOf = (r: OpenOperationRow): readonly string[] =>
 
 /** {@link RootFrontier.unprovedNonAuthzOps}. The ledger already dropped each family a verdict settled, so no code is read here. */
 function unprovedNonAuthzOf({
-  unproved,
+  open,
   tracedSinks,
-}: Pick<RouteLedgerTally, 'unproved' | 'tracedSinks'>): string[] {
-  const { open } = unproved.rows
+}: Pick<RouteLedgerTally, 'open' | 'tracedSinks'>): string[] {
   const servedReads = new Set(openServedOf(open).filter(r => !isStateChangingMethod(r.method)))
   const isTraced = (r: OpenOperationRow): boolean => {
     const named = openOperationOf(r)
@@ -183,52 +177,40 @@ function unprovedNonAuthzOf({
         isTraced(r) ||
         (isSent(r) && r.unsentParams.names.length > 0)),
   )
-  return opNamesOf(rows.map(r => ({ ...r, op: openOpOf(r) }))).map(
+  return opNamesOf(namedOpenRowsOf(rows)).map(
     (name, i) => `${name} (${nonAuthzFamiliesOf(rows[i]!).join(',')})`,
   )
 }
 
 /** The named lists of one surface tally, unclipped. */
 export function rootFrontierOf({
-  unproved,
-  unreadSiblingDirs,
+  open,
   siblings,
   unplacedGraphql,
   tracedSinks,
 }: RouteLedgerTally): RootFrontier {
-  const untried = untriedWritesOf(unproved.rows.open).map(r => ({ ...r, op: openOpOf(r) }))
-  const isAccessUntried = (r: (typeof untried)[number]): boolean =>
-    r.untriedProofFamilies.includes('authz')
+  const untried = namedOpenRowsOf(untriedWritesOf(open))
+  const isAccessUntried = (r: OpenOperationRow): boolean => r.untriedProofFamilies.includes('authz')
   const otherwiseUntried = untried.filter(r => !isAccessUntried(r))
   return {
     untriedServedWrites: opNamesOf(untried.filter(isAccessUntried)),
     untriedFamilyWrites: opNamesOf(otherwiseUntried).map(
       (name, i) => `${name} (${otherwiseUntried[i]!.untriedProofFamilies.join(',')})`,
     ),
-    unreadSiblingDirs,
-    unprovedServedReads: opNamesOf(unprovedServedReadsOf(unproved)),
-    singlePersonaServedOps: opNamesOf(unproved.rows.singlePersona2xx),
+    unprovedServedReads: opNamesOf(
+      namedOpenRowsOf(unprovedServedOf(open).filter(r => !isStateChangingMethod(r.method))),
+    ),
     unsentMutatingOps: opNamesOf(
       siblings.unsentMutating.map(row => ({ ...row, wireObservedServedIdParams: [] })),
     ),
-    unprovedRedirectOps: opNamesOf(unproved.rows.redirectOnly),
+    unprovedRedirectOps: opNamesOf(
+      namedOpenRowsOf(
+        openRedirectedOf(open).filter(r => r.outstandingProofFamilies.includes('authz')),
+      ),
+    ),
     unplacedGraphqlOps: unplacedGraphql.map(
       ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,
     ),
-    unprovedNonAuthzOps: unprovedNonAuthzOf({ unproved, tracedSinks }),
+    unprovedNonAuthzOps: unprovedNonAuthzOf({ open, tracedSinks }),
   }
-}
-
-/**
- * The `[surface gap digest]` line a push closes with once its last running worker settled and something is still open;
- * `null` otherwise. A fact for the Root to read, never a hold: no control tool reads it.
- */
-export function surfaceGapDigestOf(
-  batch: PendingWorkerEventBatch,
-  tally: RouteLedgerTally,
-  openLeadsCount: number,
-): string | null {
-  if (!isLastWorkerSettled(batch)) return null
-  const work = renderOpenWorkCounts({ ...tally.openWork, openLeadsCount })
-  return work === null ? null : `[surface gap digest] active_children=0 open_work(${work})`
 }

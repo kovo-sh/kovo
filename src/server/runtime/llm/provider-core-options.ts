@@ -5,7 +5,6 @@
 import { createHash } from 'node:crypto'
 import type {
   ProviderProtocol,
-  ProviderRouting,
   ProviderSettings,
   RoleAffinity,
   ThinkingLevel,
@@ -37,6 +36,7 @@ import type { ProviderCircuitBreakerRouter } from './provider-circuit.ts'
 import { ProviderFailureError, type LlmCallOverBudgetError } from './provider-core-errors.ts'
 import type { EventLoopDelayMonitor } from './provider-core-telemetry.ts'
 import type { SseToolCallArgTracker } from './provider-core-tool-args.ts'
+import type { CallRoute } from './provider-routing.ts'
 import type { ProviderStreamTelemetry, SecretSource } from './provider-stream.ts'
 import { redactProviderText } from './provider-stream-scrub.ts'
 import type { SseUsageAccumulator } from './provider-stream-usage.ts'
@@ -84,14 +84,7 @@ export type CallRecorder = (call: ProviderCall) => void
 export type TelemetryCallback = (event: ProviderUsageTelemetryInput) => void
 
 export type ProviderConfig = Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key'> &
-  Partial<Omit<ProviderSettings, 'providerRouting'>> & {
-    /** The stored routing; `max_price` is added per call (`provider-routing.ts#cappedAt`), never stored. */
-    readonly providerRouting?:
-      | (ProviderRouting & {
-          readonly max_price?: { readonly prompt: number; readonly completion: number }
-        })
-      | null
-  }
+  Partial<ProviderSettings>
 
 /** A reasoning adaptation and the model and wire protocol it happened on. */
 export type ReasoningAdaptationEvent = ReasoningAdaptation & {
@@ -318,7 +311,7 @@ export function estimateCostUsd(
 /**
  * The dearest rates one call may be charged at, cache writes included. `listed`: the dearest upstream a router may fail over
  * to (`null`: not known, so the profile's own prices). Money is set aside at these rates, and OpenRouter is told to go no
- * dearer (`provider-routing.ts#cappedAt`).
+ * dearer (`provider-routing.ts#openRouterProvider`).
  */
 export function callCeilingRates(
   profile: ProviderConfig,
@@ -501,6 +494,8 @@ export interface MakeFetchInternalOptions {
   /** Session affinity: merged hook headers + compacted session id. */
   readonly affinity: ResolvedSessionAffinity
   readonly candidatePolicy: ProviderRuntimePolicy
+  /** Which hosts may serve the attempt. */
+  readonly route: CallRoute
   /** Test/embedder transport seams (`noProviderTestSeams` in production). */
   readonly testSeams: ProviderTestSeams
 }

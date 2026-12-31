@@ -25,6 +25,7 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
+  isServedAnswer,
   surfaceOutcomeOf,
   type DeclaredParamSlot,
   type MountObservation,
@@ -116,6 +117,8 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.locationTemplate,
     a.locationCarriesValue === true,
     a.redirectTarget?.bounce ?? null,
+    a.graphqlErrors?.kind ?? null,
+    a.graphqlErrors?.erroredFields.toSorted() ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -158,10 +161,12 @@ export class RunSurfaceLedger {
   /** Id-shaped literal templates per origin, which a concrete request is read against (`identityOf`). */
   private readonly templates = new Map<CanonicalOrigin, OperationTemplateIndex>()
   private readonly mounts = new Map<string, ObservedMountFact>()
+  /** The operations a spec or schema read this session declares no parameter on. */
+  private readonly inputless = new Set<ScopedOperationKey>()
+  /** The operations some spec read this session declares an input on that the host could not read. */
+  private readonly unreadParams = new Set<ScopedOperationKey>()
   /** Repo-relative files holding at least one registered route. */
   private readonly routeFiles = new Set<string>()
-  /** The lines a followed lead's verified anchor names, by repo-relative file. */
-  private readonly leadLines = new Map<string, Set<number>>()
   /** Every file (repo-relative) of each directory a route file sits in, listed once. */
   private readonly routeDirs = new Map<string, readonly string[]>()
   private readonly rejected: Record<SurfaceRejection, number> = {
@@ -198,6 +203,26 @@ export class RunSurfaceLedger {
   recordParamSlots(key: ScopedOperationKey, slots: readonly DeclaredParamSlot[]): void {
     const held = this.operations.get(key)?.paramSlots
     for (const { name, location } of slots) held?.set(`${location}:${name}`, { name, location })
+  }
+
+  /** A spec or schema read this session declares that the operation takes no parameter at all. */
+  recordNoInput(key: ScopedOperationKey): void {
+    this.inputless.add(key)
+  }
+
+  /** `false` for an operation nothing declares: an empty parameter list is no word that it takes none. */
+  declaresNoInput(key: ScopedOperationKey): boolean {
+    return this.inputless.has(key)
+  }
+
+  /** A spec read this session may declare an input on the operation that `recordParamSlots` was not given. */
+  recordUnreadParams(key: ScopedOperationKey): void {
+    this.unreadParams.add(key)
+  }
+
+  /** Whether what is declared on the operation is known to be incomplete, whatever another spec says of it. */
+  hasUnreadParams(key: ScopedOperationKey): boolean {
+    return this.unreadParams.has(key)
   }
 
   /** The parameters a GraphQL schema or a page's form declares on an operation, recorded or not. */
@@ -263,8 +288,9 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
-    const isServed = sighting.status >= 200 && sighting.status < 300
-    const action = isServed ? undeclaredActionOf(exchange, result.identity.operation) : null
+    const action = isServedAnswer(sighting)
+      ? undeclaredActionOf(exchange, result.identity.operation)
+      : null
     if (action !== null) entry.undeclared2xxActions.add(action)
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
     const slot = answerSlot(answer)
@@ -307,30 +333,6 @@ export class RunSurfaceLedger {
     this.routeFiles.add(file)
     const dir = posix.dirname(file)
     if (!this.routeDirs.has(dir)) this.routeDirs.set(dir, filesIn(dir))
-  }
-
-  /** A lead's verified anchor names `line` of `file` (repo-relative). */
-  recordLeadAnchor(file: string, line: number): void {
-    const lines = this.leadLines.get(file)
-    if (lines === undefined) this.leadLines.set(file, new Set([line]))
-    else lines.add(line)
-  }
-
-  /** Every file a verified anchor of this session names: the route handlers and the leads. */
-  anchoredFiles(): ReadonlySet<string> {
-    return new Set([...this.routeFiles, ...this.leadLines.keys()])
-  }
-
-  /** Each of {@link anchoredFiles} with the lines its anchors name. */
-  anchoredLines(): ReadonlyMap<string, ReadonlySet<number>> {
-    const lines = new Map<string, Set<number>>()
-    for (const file of this.anchoredFiles()) lines.set(file, new Set(this.leadLines.get(file)))
-    for (const { handlers } of this.operations.values())
-      for (const at of handlers) {
-        const colon = at.lastIndexOf(':')
-        lines.get(at.slice(0, colon))?.add(Number(at.slice(colon + 1)))
-      }
-    return lines
   }
 
   /** Read checkpointed facts back (`restoredPhaseOf`); their concrete paths are not carried over. */
@@ -399,7 +401,8 @@ export class RunSurfaceLedger {
     this.templates.clear()
     this.mounts.clear()
     this.routeFiles.clear()
-    this.leadLines.clear()
+    this.inputless.clear()
+    this.unreadParams.clear()
     this.routeDirs.clear()
   }
 

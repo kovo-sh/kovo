@@ -35,6 +35,8 @@ function profile(overrides: Partial<ResolvedModelProfile> = {}): ResolvedModelPr
     id: 'prof-hook', name: 'Hook Test', endpoint: ENDPOINT, model: 'test-model', protocol: 'chat-completions',
     key: 'sk-hook-fixture-secret-0000', priority: 100, enabled: true, contextWindow: 128_000, maxTokens: 4_096,
     thinkingLevel: 'medium', roleAffinity: 'any', inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed', cooldownUntil: null, lastError: null,
     ...overrides,
   }

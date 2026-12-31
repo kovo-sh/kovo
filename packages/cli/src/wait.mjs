@@ -1,82 +1,204 @@
-// `kovo wait`: for a coding agent that has given the user something to do. It ends as soon as it is the agent's turn again, with the
-// answer of `kovo status`. It starts nothing and has no time limit of its own: it only looks at files that Kovo writes anyway.
-import { startWait } from './agent-wait.mjs'
-import { KEY_RECEIVED, keyTurn } from './model-key-state.mjs'
+// `kovo wait`: for a coding agent that has nothing to do until Kovo or the user is done. It ends as soon as it is the agent's turn again,
+// with the answer of `kovo status`, or after a scan with that of `kovo scan`. It starts nothing and has no time limit of its own: it only
+// looks. What it looks at is in `wait-sources.mjs`.
+import { startWait, WAIT_COMMAND } from './agent-wait.mjs'
 import { signInNow } from './openrouter-signin.mjs'
 import { resolveHome } from './rpc.mjs'
+import { agentCommand, answerRun, connect, requireRunId, runUntilTurn } from './runs.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { personText } from './setup-person.mjs'
-import { FINISH_MODEL_KEY, remediation } from './setup-recovery.mjs'
-import { isPassed, loadSetupState } from './setup-state.mjs'
+import { FINISH_MODEL_KEY, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { shownSteps } from './setup-shown-steps.mjs'
+import { isPassed, loadSetupState, SETUP_STEPS } from './setup-state.mjs'
 import { answerStatus } from './setup-status.mjs'
-import { signInFailureMessage } from './signin-failure.mjs'
-import { assertNever } from './util.mjs'
+import { setupDeps } from './setup-deps.mjs'
+import { stepNumber } from './setup-windows.mjs'
+import { goesOnText } from './terminal-jobs.mjs'
+import { screenOf, stepLines } from './terminal-progress.mjs'
+import { kovoCommand } from './user-command.mjs'
+import { isQuestion } from './util.mjs'
+import { waitSources } from './wait-sources.mjs'
 
 /** How often it looks. */
 const LOOK_MS = 1_000
 
 /**
- * @typedef {import('./model-key-state.mjs').KeyTurn} KeyTurn
- * @typedef {{ for: 'model_key', turn: Exclude<KeyTurn, { kind: 'waiting' }>, waited: boolean }} WaitEnd how a wait ended, by what it was
- *   for (`WaitedFor`). `waited`: false when there was nothing to wait for
+ * @typedef {import('./wait-sources.mjs').Going} Going
+ * @typedef {import('./wait-sources.mjs').Over} Over
+ * @typedef {{ over: Over[], going: Going[], waited: boolean, warnings: { code: string, message: string }[] }} WaitEnd `over`: what ended
+ *   the wait, empty when there is nothing (any more) to wait for; `going`: what else goes on; `waited`: false when it ended at once
  */
 
-/** Wait while it is the user's turn with the model key. @param {string} home @param {() => void} onStart @returns {Promise<WaitEnd>} */
-async function waitForKey(ctx, home, onStart) {
-  let wait = null
+/** @param {(going: Going[]) => void} show hears at every look what goes on @returns {Promise<WaitEnd>} */
+async function waitForTurn(ctx, home, sources, show) {
+  /** The marks for the processes that bring what the user has to do. @type {Map<string, ReturnType<typeof startWait>>} */
+  const marks = new Map()
+  /** What this wait has seen going on. @type {Set<string>} */
+  const seen = new Set()
   try {
-    for (;;) {
-      const turn = keyTurn(ctx, home, wait !== null)
-      if (turn.kind !== 'waiting') {
-        if (turn.kind === 'received' || turn.kind === 'saved') wait?.came()
-        return { for: 'model_key', turn, waited: wait !== null }
+    for (let look = 0; ; look++) {
+      const found = (await Promise.all(sources.map(source => source.look(look, seen)))).flat()
+      const going = found.filter(one => one.kind === 'going')
+      const over = found.filter(one => one.kind === 'over')
+      const news = over.filter(one => (seen.has(one.id) ? one.said !== null : one.early === 'news'))
+      const ended = news.length > 0 || going.length > 0 ? news : over.filter(one => one.early === 'known')
+      if (ended.length > 0 || going.length === 0) {
+        for (const one of ended) if (one.came) marks.get(one.id)?.came()
+        return { over: ended, going, waited: look > 0, warnings: sources.flatMap(source => source.warnings()) }
       }
-      if (wait === null) {
-        wait = startWait(home, 'model_key')
-        onStart()
+      // What ended without a word is no longer waited for.
+      for (const { id } of over) seen.delete(id)
+      for (const { id, mark } of going) {
+        seen.add(id)
+        if (mark !== null && !marks.has(id)) marks.set(id, startWait(home, mark))
       }
+      show(going)
       await ctx.sleep(LOOK_MS)
     }
   } finally {
-    wait?.end()
+    for (const mark of marks.values()) mark.end()
   }
 }
 
-/** What happened, in one sentence. @param {WaitEnd} end */
-function saidOf({ turn, waited }) {
-  switch (turn.kind) {
-    case 'received':
-      return KEY_RECEIVED
-    case 'saved':
-      return waited ? 'Your OpenRouter key is saved.' : 'There is nothing to wait for: your OpenRouter key is saved.'
-    case 'failed':
-      return signInFailureMessage(turn.failure)
-    case 'nothing':
-      return 'There is nothing to wait for: no OpenRouter key is asked for now.'
-    default:
-      return assertNever(turn, 'end of a wait')
-  }
-}
-
-/** @param {object} overrides setup port overrides for hermetic tests */
-export const cmdWait = (ctx, flags, overrides = {}) =>
-  onboardingCommand(ctx, flags, 'wait', async emit => {
-    const home = resolveHome(ctx)
-    const end = await waitForKey(ctx, home, () => {
-      if (!flags.json) ctx.err('Kovo waits for your OpenRouter key. Ctrl+C ends only this wait.')
-    })
-    const said = saidOf(end)
-    // A sign-in after the key step has passed (an account without credit, a skipped key): a plain setup would not look for its key.
-    const passed = isPassed(loadSetupState(home, ctx.now()).steps.model_key)
-    const saved = end.turn.kind === 'saved' && signInNow(home, ctx.now())?.kind === 'saved'
-    const redo = passed && (saved || end.turn.kind === 'failed')
-    if (!flags.json) return emit('ok', personText(end.waited ? `${said} Next: ${redo ? FINISH_MODEL_KEY : 'kovo setup --json'}` : said))
-    return answerStatus(ctx, flags, overrides, (status, message, data = {}, fixes = [], ...rest) => {
-      const told = end.turn.kind === 'failed' ? message.includes(end.turn.failure.reason) : message.includes(said)
-      const text = told ? message : `${said} ${message}`
-      if (!redo) return emit(status, text, data, fixes, ...rest)
-      const next = { kind: 'run', step: 'model_key', command: FINISH_MODEL_KEY }
-      const steps = [remediation('Finish the key step', FINISH_MODEL_KEY), ...fixes.filter(fix => fix.command !== FINISH_MODEL_KEY)]
-      return emit(status, text, { ...data, complete: false, next }, steps, ...rest)
-    })
+/** What goes on, in a person's terminal: the lines that setup and a scan have, and one line for each thing they have to do themselves. */
+function progressLines(ctx, home, overrides) {
+  const lines = stepLines({
+    ...{ screen: overrides.screen ?? screenOf(process.stderr, ctx), print: ctx.err, margin: '', now: ctx.now, every: overrides.every },
+    goesOn: goesOnText('kovo wait'),
   })
+  const shown = shownSteps({
+    lines,
+    headOf: step => stepNumber(SETUP_STEPS, step),
+    keyTitle: () => 'Connecting OpenRouter',
+    plainLine: (_head, title) => `[kovo] ${title}`,
+    isOpen: step => !isPassed(loadSetupState(home, ctx.now()).steps[step]),
+    now: ctx.now,
+  })
+  /** @type {Map<string, string>} */
+  const told = new Map()
+  /** @type {string | null} */
+  let job = null
+  return {
+    /** @param {Going[]} going */
+    show(going) {
+      const jobs = going.filter(one => one.job !== null)
+      if (job !== null && !jobs.some(one => one.id === job)) {
+        shown.end('left')
+        job = null
+      }
+      for (const { id, line } of going) {
+        if (line === null || told.get(id) === line) continue
+        lines.note(personText(line))
+        told.set(id, line)
+      }
+      if (jobs.length === 0) return
+      job = jobs[0].id
+      shown.show(jobs[0].job.step)
+      shown.job(jobs[0].job.poll)
+    },
+    /** @param {Over[]} over */
+    end(over) {
+      if (job === null) return
+      const own = over.find(one => one.id === job)
+      shown.end(own === undefined ? 'running' : own.failed ? 'failed' : 'done')
+    },
+  }
+}
+
+/** @param {string[]} items */
+const listed = items => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
+
+/** @param {Going[]} going */
+const restText = going =>
+  going.length === 0 ? '' : ` Not over yet: ${listed(going.map(one => one.what))}. \`${WAIT_COMMAND}\` waits for that.`
+
+/** What an answer says of the rest. @param {Going[]} going */
+const goingData = going => going.map(({ id, onUser, job }) => {
+  const [kind, runId] = id.split(':')
+  return { kind, onUser, ...(kind === 'scan' ? { runId } : {}), ...(job === null ? {} : { step: job.step }) }
+})
+
+/** One scan. */
+const waitForRun = (ctx, flags, raw) =>
+  agentCommand(ctx, flags, 'wait', async emit => {
+    const runId = requireRunId(raw)
+    const [home, conn] = [resolveHome(ctx, flags.dir), connect(ctx, flags)]
+    let waited = false
+    const data = await runUntilTurn(ctx, conn, home, runId, flags.json ? () => {} : ctx.err, async () => void (waited = true))
+    return answerRun(ctx, flags, emit, 'wait', conn, data, waited ? new Date(ctx.now()).toISOString() : null)
+  })
+
+/** @param {object} overrides setup port overrides for hermetic tests @param {string[]} positionals a run to wait for */
+export function cmdWait(ctx, flags, overrides = {}, positionals = []) {
+  if (positionals.length > 0) return waitForRun(ctx, flags, positionals[0])
+  return onboardingCommand(ctx, flags, 'wait', async emit => {
+    const home = resolveHome(ctx, flags.dir)
+    const lines = flags.json ? { show: () => {}, end: () => {} } : progressLines(ctx, home, overrides)
+    const sources = waitSources(ctx, flags, { ...setupDeps, ...overrides }, home)
+    const end = await waitForTurn(ctx, home, sources, lines.show)
+    lines.end(end.over)
+    return answer(ctx, flags, overrides, emit, home, end)
+  })
+}
+
+/** @param {WaitEnd} end */
+async function answer(ctx, flags, overrides, emit, home, { over, going, waited, warnings }) {
+  const rest = restText(going)
+  const [first, ...others] = over
+  const scans = over.filter(one => one.runId !== null)
+  const waitForScan = ({ runId }) => remediation('The answer about that scan', kovoCommand(['wait', runId, '--json']))
+  if (first?.runData && scans.length === over.length) {
+    const conn = connect(ctx, flags)
+    const said = `${others.map(one => ` ${one.said}`).join('')}${rest}`
+    const say = (status, message, data, fixes = [], more = []) =>
+      emit(status, `${message}${said}`, { ...data, stillGoingOn: goingData(going) }, [
+        ...fixes, ...others.map(waitForScan), ...(going.length > 0 ? [WAIT_ON] : []),
+      ], [...more, ...warnings])
+    const endedAt = waited ? new Date(ctx.now()).toISOString() : null
+    const code = await answerRun(ctx, flags, flags.json ? say : null, 'wait', conn, first.runData, endedAt)
+    if (!flags.json && said !== '') ctx.out(personText(said.trim()))
+    return code
+  }
+  const nothing = waited ? 'What Kovo waited for is over.' : 'There is nothing to wait for now.'
+  const said = over.length > 0 ? over.map(one => one.said).join(' ') : nothing
+  // A sign-in after the key step has passed (an account without credit, a skipped key): a plain setup would not look for its key.
+  const key = over.find(one => one.id === 'model_key')
+  const passed = isPassed(loadSetupState(home, ctx.now()).steps.model_key)
+  const saved = key !== undefined && !key.failed && signInNow(home, ctx.now())?.kind === 'saved'
+  const redo = { step: 'model_key', text: 'Finish the key step', command: FINISH_MODEL_KEY }
+  const own = passed && (saved || key?.failed) ? redo : labToGoOn(over)
+  if (!flags.json) {
+    const next = over.length === 0 ? '' : ` Next: ${own?.command ?? STEP_COMMAND_RESUME}`
+    return emit('ok', personText(`${said}${rest}${next}`), {}, [], warnings)
+  }
+  const told = message => over.length > 0 && over.every(one => message.includes(one.core ?? one.said))
+  const whole = message => `${told(message) ? '' : `${said} `}${message}`
+  try {
+    return await answerStatus(ctx, flags, overrides, (status, message, data = {}, fixes = [], more = []) => {
+      // The answer itself is about the job that goes on.
+      const apart = data.next?.kind === 'running' ? going.filter(one => one.id !== 'setup') : going
+      const text = `${whole(message)}${restText(apart)}`
+      const all = { ...data, stillGoingOn: goingData(going) }
+      const isNamed = fixes.some(fix => fix.command === WAIT_COMMAND)
+      const steps = [...fixes, ...scans.map(waitForScan), ...(apart.length > 0 && !isNamed ? [WAIT_ON] : [])]
+      if (own === null) return emit(status, text, all, steps, [...more, ...warnings])
+      const next = { kind: 'run', step: own.step, command: own.command }
+      return emit(status, text, { ...all, complete: false, next }, [
+        remediation(own.text, own.command), ...steps.filter(fix => fix.command !== own.command),
+      ], [...more, ...warnings])
+    })
+  } catch (error) {
+    // `kovo status` asks what a job has left to ask.
+    if (isQuestion(error)) error.message = `${error.message}${rest}`
+    throw error
+  }
+}
+
+const WAIT_ON = remediation('Wait for the rest', WAIT_COMMAND)
+
+/** The command that goes on with a lab, where `kovo status` does not name it. @param {Over[]} over */
+function labToGoOn(over) {
+  const [lab] = over.flatMap(one => (one.lab === null ? [] : [one.lab]))
+  if (lab === undefined) return null
+  return { step: 'lab_boot', text: 'Go on with that lab', command: kovoCommand(['lab', 'boot', '--repo', lab, '--json']) }
+}

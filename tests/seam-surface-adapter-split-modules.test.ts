@@ -103,22 +103,13 @@ describe('surface readings', () => {
   const snapshot = ledger.snapshot()
   const params = new ParamFrontier(ledger)
   const siblings = new MethodSiblingFrontier().read(snapshot.operations, snapshot.mounts)
-  const graph = { indexedDirs: 3, indexedFiles: 5, dirs: ['src'], files: ['src/a.ts', 'src/b.ts'] }
-
-  test('the tally counts sent, unsent, named and live operations and the graph it was handed', () => {
+  test('the tally counts sent, unsent, named and live operations', () => {
     const verbsSent = new Map([['GET', 2]])
     const reading = {
       ...{ snapshot, params, siblings, personas: ['alice'] },
       ...{ unplaced: [], tracedSinks: [], verbsSent },
     }
-    const siblingDirs = [{ dir: 'src/', unreadCount: 2, sample: 'src/a.ts' }]
-    const unread = { siblingDirs, dirCount: 1, partlyReadDirs: [], handlers: [] }
-    const tally = surfaceTallyOf({ ...reading, graph, unread })
-    assert.deepEqual(
-      tally.unreadSiblingDirs,
-      siblingDirs.map(d => ({ ...d, served2xxRoutes: 0 })),
-      'the answered read has no handler there',
-    )
+    const tally = surfaceTallyOf(reading)
     assert.deepEqual(tally.openWork, {
       untriedWritesCount: 0,
       unsentMutatingCount: 1,
@@ -130,44 +121,36 @@ describe('surface readings', () => {
       untriedInputExecutionWritesCount: 0,
       untriedHeaderContractWritesCount: 0,
       unplacedGraphqlCount: 0,
-      unreadSiblingsTotal: 2,
-      unreadSiblingDirCount: 1,
-      unreadDirsCount: 1,
-      partlyReadDirsCount: 0,
-      unreadHandlersCount: 0,
     })
     assert.deepEqual(
       [tally.discovered, tally.wireSent, tally.unsent, tally.live, tally.declaredSpecOps],
       [1, 1, 1, 1, 1],
     )
     assert.deepEqual(tally.verbsSent, { GET: 2 })
-    assert.deepEqual(tally.codeGraph, {
-      unvisitedDirs: 1,
-      indexedDirs: 3,
-      unvisitedFiles: 2,
-      indexedFiles: 5,
-    })
-    assert.equal(surfaceTallyOf({ ...reading, graph: null, unread: null }).codeGraph, null)
+    assert.deepEqual(
+      tally.open.map(r => `${r.method} ${r.pathTemplate}`),
+      ['GET /api/docs/:id', 'POST /api/docs'],
+    )
   })
 
-  test('the coverage lists every operation and keeps an absent graph apart from an empty one', () => {
-    const reading = {
+  test('the coverage lists every operation, and the open ones once', () => {
+    const read = surfaceCoverageOf({
       ...{ snapshot, params, siblings, personas: ['alice'], unplaced: [] },
-      ...{ sourceDirs: null, unreadHandlers: null },
-    }
-    const none = surfaceCoverageOf({ ...reading, graph: null })
+    })
     assert.deepEqual(
-      none.operations.map(o => [o.op, o.state]),
+      read.operations.map(o => [o.op, o.state]),
       [
         ['GET /api/docs/:id', 'sent'],
         ['POST /api/docs', 'unsent'],
       ],
     )
     assert.deepEqual(
-      [none.unvisited_graph_dirs, none.unvisited_graph_files, none.source_dirs],
-      [null, null, null],
+      read.open_operations.map(r => [r.pathTemplate, r.personaCoverage]),
+      [
+        ['/api/docs/:id', 'single_persona_2xx'],
+        ['/api/docs', 'unserved'],
+      ],
     )
-    assert.deepEqual(surfaceCoverageOf({ ...reading, graph }).unvisited_graph_files, graph.files)
   })
 })
 

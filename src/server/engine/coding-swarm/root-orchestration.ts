@@ -67,7 +67,6 @@ import {
 import {
   rootFooterFactsOf,
   rootFrontierOf,
-  surfaceGapDigestOf,
   type RootFrontier,
   type RootSurface,
   type RootSurfaceHost,
@@ -146,8 +145,6 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 /** One batch of worker events as the Root is pushed it: with what is left to try, named, as of the push. */
 export interface RootEventPush extends PendingWorkerEventBatch {
   readonly frontier: RootFrontier
-  /** `surfaceGapDigestOf` (`null`: a worker still runs, or nothing is open). */
-  readonly gapDigest: string | null
 }
 
 /** The pool's events as the Root's session reads them. */
@@ -285,14 +282,11 @@ export class RootOrchestrator {
 
   /** Bind the events of the run's worker pool, before the Root's session starts. */
   bindWorkerEvents(events: RootWorkerEventsPort): void {
-    const { board, host } = this.o
+    const { host } = this.o
     this.events = {
       peekEvents: () => {
         const batch = events.peekEvents()
-        if (batch === null) return null
-        const tally = host.surfaceTally()
-        const gapDigest = surfaceGapDigestOf(batch, tally, board.leads.openRows().length)
-        return { ...batch, frontier: rootFrontierOf(tally), gapDigest }
+        return batch === null ? null : { ...batch, frontier: rootFrontierOf(host.surfaceTally()) }
       },
       ackEvents: batchId => events.ackEvents(batchId),
       parkUntilEvent: signal => events.parkUntilEvent(signal),
@@ -636,7 +630,7 @@ export class RootOrchestrator {
       repeatedRejectClasses: host.repeatedRejectClasses(),
       boardLeads: boardLeadRows(events),
       refusedWrites: host.refusedWrites(),
-      unprovedServedWrites: unprovedServedWritesOf(footer.surface.unproved),
+      unprovedServedWrites: unprovedServedWritesOf(footer.surface.open),
     })
     host.counter('root.finish.facts_spilled')
   }
@@ -731,7 +725,7 @@ export class RootOrchestrator {
 
   /** The unproved served writes a held `finish_scan` names (a raw fact: it holds nothing itself). */
   private unprovedServedWrites(): string {
-    return renderUnprovedServedWrites(this.o.host.surfaceTally().unproved)
+    return renderUnprovedServedWrites(this.o.host.surfaceTally().open)
   }
 
   /** Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. */

@@ -191,6 +191,8 @@ user's own Clerk instance, whose roles have theirs.
 Clerk's Next.js library ends a sign-in with a POST to the app. Kovo does not send it, as it sends no write of a signed-in page:
 it opens the app's first page again and, when that gives no session, the address of the sign-in page (`--login-url`). The library
 picks up the session on either one, so a `ClerkProvider` on the page that `--login-url` names is enough: change nothing in the app for this.
+`kovo persona test` does not warn of that POST. It is in `data.check.heldBack` with `makesNothing: true`: it calls a function of the app's
+server without any argument, before the page has the session, so the app cannot know whom it is about.
 
 **The app's own users table.** When the app fills it from Clerk's webhooks, set `webhookSecretEnv` and `webhookUrl` in `vendors.clerk` and
 boot before you add the accounts (see `kovo guide external-services`, "Clerk"). `kovo persona add --create-in-clerk` then also sends the
@@ -408,7 +410,8 @@ Without `--verify-path` or `--verify` it sends the saved request (from `kovo per
 named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
 itself and saves the first one the app answers differently signed in.
 `inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
-(`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. Find it in the app's code
+(`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. When the page itself sent one
+that named the account in that sign-in, `message` names it. Else find it in the app's code
 and replace `<path>` in the suggested command; ask the user for one if the code does not tell you.
 Kovo also tries the request with made-up credentials of the same form, because an app that takes any credential proves no account. One
 is enough when the app refuses it. When only the pages differ, a check takes up to 15 answers of the app, 6 of them to made-up ones.
@@ -429,7 +432,8 @@ to that address, so the secret is fine: do not remove the account. Status `rate_
 again, as often as the app asks; when that is null, no header named a wait and `message` quotes what the app said, which may
 name one. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
 `data.check.heldBack` lists what Kovo kept the page from sending while the account signed in all the same: the app may lack what such a
-request would have made, so let the lab's seed make it if the app needs it.
+request would have made, so let the lab's seed make it if the app needs it. One with `makesNothing: true` can have made nothing: do
+nothing about it.
 To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
 entry per account in `data.checks`. `message` starts with how many sign in, do not, or are not known yet ("Kovo cannot tell yet

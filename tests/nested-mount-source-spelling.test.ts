@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { accessOpenOps } from './helpers/open-rows.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
 const A = 'http://app-a.test'
@@ -49,10 +50,10 @@ function openWorkOf({ specs, loginUnder, liveItems }: App) {
   get('/api/items', 404)
   get('/api/items/7', 404)
   for (const path of liveItems) get(path, 200)
-  const { unsent_mutating_ops, unproved_source_routes } = adapter.coverage()
+  const { unsent_mutating_ops, open_operations } = adapter.coverage()
   return {
     unsent: unsent_mutating_ops.map(r => r.op),
-    unproved: unproved_source_routes.map(r => r.op),
+    unproved: accessOpenOps(open_operations).filter(op => op.startsWith('DELETE ')),
   }
 }
 

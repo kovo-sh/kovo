@@ -1,11 +1,19 @@
 /** Settings → model profile sheet: pure form-value helpers (no React) behind `ModelProfileSheet`. */
-import type { ProviderProtocol, PublicModelProfile } from '../../domain.ts'
+import type { ProviderProtocol, PublicModelProfile, RoleAffinity } from '../../domain.ts'
 
 /** Operator-facing name of each provider wire protocol (profile sheet + pool table). */
 export const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
   responses: 'OpenAI Responses',
   'chat-completions': 'OpenAI Chat Completions',
   messages: 'Anthropic Messages',
+}
+
+/** Operator-facing name of the work each role affinity does (profile sheet + pool table). */
+export const ROLE_LABEL: Record<RoleAffinity, string> = {
+  tactical: 'Scan and review',
+  reasoning: 'Patch writing',
+  fast: 'Chat and approval checks',
+  any: 'Any (all roles)',
 }
 
 /**
@@ -24,7 +32,15 @@ export type AutoLimitField = (typeof AUTO_LIMIT_FIELDS)[number]
 /** Prefilled sheet values; an `undefined` auto field renders blank so the server decides it. */
 export type ProfileFormDefaults = Omit<
   PublicModelProfile,
-  'id' | 'providerId' | 'healthState' | 'cooldownUntil' | 'lastError' | 'updatedAt' | AutoLimitField
+  | 'id'
+  | 'providerId'
+  | 'retention'
+  | 'region'
+  | 'healthState'
+  | 'cooldownUntil'
+  | 'lastError'
+  | 'updatedAt'
+  | AutoLimitField
 > &
   Partial<Pick<PublicModelProfile, AutoLimitField>>
 

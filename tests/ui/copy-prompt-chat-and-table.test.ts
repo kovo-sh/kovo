@@ -13,6 +13,7 @@ import { failedWith } from '../../src/server/observability/loop-call-facts.ts'
 import { type AgentStop, openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import type { Store } from '../../src/server/store.ts'
 import { openRunTimelineViewer } from '../helpers/run-timeline-viewer.ts'
+import { settleUi } from './_gates.ts'
 import { resolveSharedChromium } from './shared-browser-fixture.ts'
 
 /** Longer than any preview in the viewer, and than what a prompt keeps of other long texts. */
@@ -124,6 +125,88 @@ async function recordLoop(store: Store, dataDir: string, runId: string) {
   await transcript.close()
 }
 
+const LONG_TARGET = `src/routes/${'aVeryLongHandlerName'.repeat(6)}.ts`
+
+/**
+ * One turn of the Root: a command that fails after three Kovo tools (two failed, the first with a long name, and one that
+ * worked), then a command that works.
+ */
+async function recordFailedSteps(store: Store, dataDir: string, runId: string) {
+  let now = Date.now()
+  const clock = { wallNow: () => (now += 1), monotonicNow: () => now }
+  const file = randomUUID()
+  const loop = openLoopTimeline(store, runId, file, clock)
+  const transcript = createV9DurableTranscriptWriter({ directory: dataDir, sessionId: file })
+  const { signal } = new AbortController()
+  const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
+  const save = () => assert.fail('these calls save nothing')
+  const relayed = (target: string, fails: boolean) =>
+    root.relayed({ builtin: 'kovo-run', argv: ['--prove'], stdin: undefined, save }, async own => {
+      own.describe(() => ({
+        ...{ kind: 'proof', proofId: 'p1', script: null, oracle: 'bola', mode: null, target },
+        ...{ requests: { kind: 'proofs_overlapped' }, leads: [] },
+      }))
+      if (fails) own.settle(() => failedWith('HostError', `No field in ${target}`, 'script_error'))
+      return { exitCode: fails ? 3 : 0, text: '' }
+    })
+  root.beginTurn(1)
+  const toolCalls = ['fails', 'works'].map(id => ({ id, function: { name: 'bash' } }))
+  const usage = { inputTokens: 9, cachedInputTokens: 0, outputTokens: 8, costUsd: 0.001 }
+  await root.ask(1, async () => ({
+    ...{ model: 'mock-model', finishReason: 'tool_calls', toolCalls, usage },
+  }))
+  const failing = root.tool(toolCalls[0]!, async facts => {
+    facts.describe(() => ({ kind: 'shell' }))
+    await relayed(LONG_TARGET, true)
+    await relayed('app-a', true)
+    await relayed('app-a', false)
+    throw new Error('The shell went away.')
+  })
+  await failing.catch(() => {})
+  await root.tool(toolCalls[1]!, async facts => {
+    facts.describe(() => ({ kind: 'shell' }))
+    return { exitCode: 0, text: '' }
+  })
+  transcript.recordTurn({
+    ...{ assetId: 'root', branchId: 'root', turn: 1, turnsExecuted: 1 },
+    ...{ thinking: '', text: 'I will try both.' },
+    entries: toolCalls.map(({ id }) => ({
+      ...{ callId: id, tool: 'bash', arguments: { command: 'kovo-run --prove' }, result: 'x' },
+    })),
+  })
+  await transcript.close()
+}
+
+/** What a failed step's card looks like, and where its parts are. */
+const cardLook = (card: Locator) =>
+  card.evaluate(el => {
+    const boxOf = (node: Element) => {
+      const { left, right, top, bottom } = node.getBoundingClientRect()
+      return { left, right, top, bottom }
+    }
+    const [title, error, button] = ['a', '[data-error]', 'button'].map(part =>
+      el.querySelector(part)!,
+    )
+    const footer = button!.closest('.justify-between')!
+    const css = getComputedStyle(el)
+    const { padding, borderTopWidth, borderColor, borderRadius, backgroundColor } = css
+    const { rowGap, margin, boxShadow } = css
+    return {
+      box: boxOf(el),
+      parts: {
+        title: boxOf(title!.parentElement!),
+        error: boxOf(error!),
+        time: boxOf(footer.firstElementChild!),
+        button: boxOf(button!),
+      },
+      look: { padding, borderTopWidth, borderColor, borderRadius, backgroundColor, rowGap },
+      frame: { margin, boxShadow },
+      titleColor: getComputedStyle(title!).color,
+      overflows: el.scrollWidth > el.clientWidth,
+      buttonInLink: button!.closest('a') !== null,
+    }
+  })
+
 const buttons = (within: Page | Locator) => within.getByRole('button', { name: /^Copy prompt/ })
 /** The text as the prompt holds it: indented, and nowhere cut. */
 const holds = (prompt: string, text: string) =>
@@ -138,7 +221,9 @@ test('the button on what failed in the turns of an agent', async t => {
     async ({ store, dataDir, newRun }) => {
       const run = newRun('A run with failures')
       await recordLoop(store, dataDir, run)
-      return { run }
+      const failedSteps = newRun('A run with failed steps in one turn')
+      await recordFailedSteps(store, dataDir, failedSteps)
+      return { run, failedSteps }
     },
   )
   const { origin, page, pageErrors, chat, turns, turn, row, inUrl, checkLayout } = viewer
@@ -168,7 +253,7 @@ test('the button on what failed in the turns of an agent', async t => {
     assert.equal(await turn(2).locator('a button').count(), 0, 'no button inside a link')
     await checkLayout('copy-prompt-chat')
     const shell = await copied(() =>
-      buttons(turn(2).locator('div:has(> [data-step][data-failed])')).click(),
+      buttons(turn(2).locator('[data-step][data-failed]:not([data-relayed])')).click(),
     )
     assert.match(shell, /^What failed: a command failed \(Error\)$/m)
     assert.match(shell, /^Agent: Root.* · turn 2 of 4 · \d\d:\d\d:\d\d PT$/m)
@@ -187,6 +272,94 @@ test('the button on what failed in the turns of an agent', async t => {
     holds(inner, 'It was given:\nTHE SCRIPT')
     holds(inner, SCRIPT_ERROR)
     assert.match(inner, /THE LAST THOUGHT/)
+  })
+
+  await t.test('failed steps are cards that hold their button, at any panel width', async () => {
+    const { failedSteps } = viewer.runs
+    const url = `${origin}/runs/${failedSteps}?open=continuous_loop.root&agent=root&turn=1`
+    const failed = turn(1).locator('[data-step][data-failed]')
+    const plain = turn(1).locator('[data-relayed]:not([data-failed])')
+    const EDGE = 8
+    const panelWidth = async () => (await page.getByTestId('side-panel').boundingBox())!.width
+    const check = async (label: string, isNarrow: boolean) => {
+      assert.equal(await failed.count(), 3, label)
+      assert.equal(await turn(1).locator('a button').count(), 0, label)
+      const danger = await viewer.tokenColor('text-danger')
+      const cards = await Promise.all([0, 1, 2].map(index => cardLook(failed.nth(index))))
+      for (const [index, { box, parts, look, frame, ...card }] of cards.entries()) {
+        const at = `${label}, card ${index}`
+        assert.equal(look.padding, '8px 10px', at)
+        assert.equal(look.rowGap, '6px', at)
+        assert.deepEqual(look, cards[0]!.look, `${at}: a relayed step looks like a command`)
+        assert.equal(look.borderColor, danger, at)
+        assert.equal(card.titleColor, danger, at)
+        assert.equal(card.buttonInLink, false, at)
+        assert.equal(card.overflows, false, at)
+        assert.equal(frame.margin, '2px', at)
+        assert.match(frame.boxShadow, / 0px 0px 0px 2px$/, at)
+        for (const [name, part] of Object.entries(parts)) {
+          assert.ok(part.left >= box.left + EDGE && part.right <= box.right - EDGE, `${at} ${name}`)
+          assert.ok(part.top >= box.top + EDGE && part.bottom <= box.bottom - EDGE, `${at} ${name}`)
+        }
+        const { title, error, time, button } = parts
+        assert.ok(title.bottom <= error.top && error.bottom <= Math.min(time.top, button.top), at)
+        assert.ok(Math.abs(box.right - button.right - 11) < 1, `${at}: at the right`)
+        if (isNarrow) assert.ok(button.top >= time.bottom + EDGE, `${at}: on its own line`)
+        else assert.ok(button.left >= time.right + EDGE && button.top < time.bottom, at)
+      }
+      const [command, first, second] = cards.map(({ box }) => box)
+      const plainBox = (await plain.boundingBox())!
+      // The 8px between steps, and on both sides the 2px that a marked turn's frame takes.
+      const near = (gap: number, wanted: number) =>
+        assert.ok(Math.abs(gap - wanted) < 1, `${label}: ${gap} and not ${wanted}`)
+      near(first!.top - command!.bottom, 12)
+      near(second!.top - first!.bottom, 12)
+      near(plainBox.y - second!.bottom, 10)
+    }
+
+    for (const width of [600, 320]) {
+      await page.evaluate(
+        value => localStorage.setItem('kovo-run-viewer.panel-width', String(value)),
+        width,
+      )
+      await page.goto(url)
+      await failed.first().waitFor()
+      assert.equal(await panelWidth(), width)
+      const backgrounds = new Set<string>()
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme })
+        await settleUi(page)
+        await check(`${width}px ${colorScheme}`, width === 320)
+        backgrounds.add((await cardLook(failed.first())).look.backgroundColor)
+      }
+      assert.equal(backgrounds.size, 2, 'each mode has its own background')
+      await viewer.checkLayout(`copy-prompt-failed-steps-${width}`)
+    }
+    await failed.nth(1).getByText(`script_error: No field in ${LONG_TARGET}`).waitFor()
+    await failed.first().getByText('Error: The shell went away.').waitFor()
+
+    const look = await plain.evaluate(el => {
+      const { padding, borderTopWidth, backgroundColor, boxShadow } = getComputedStyle(el)
+      return { padding, borderTopWidth, backgroundColor, boxShadow }
+    })
+    assert.deepEqual(look, {
+      ...{ padding: '0px', borderTopWidth: '0px' },
+      ...{ backgroundColor: 'rgba(0, 0, 0, 0)', boxShadow: 'none' },
+    })
+    assert.equal(await buttons(plain).count(), 0)
+    assert.equal(
+      await viewer.colorOf(plain.locator('a')),
+      await viewer.tokenColor('text-accent-text'),
+    )
+
+    // A click beside the title opens the step too, and the way back leads to the title.
+    await failed.nth(2).click({ position: { x: 20, y: 40 } })
+    await viewer.step.waitFor()
+    await viewer.backToChat()
+    const link = failed.nth(2).locator('a')
+    await link.waitFor()
+    assert.equal(await link.evaluate(el => el === document.activeElement), true)
+    await page.evaluate(() => localStorage.removeItem('kovo-run-viewer.panel-width'))
   })
 
   await t.test('a failed model call: error, model, attempt and the turn before', async () => {

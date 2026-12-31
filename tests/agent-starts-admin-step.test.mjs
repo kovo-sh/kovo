@@ -275,6 +275,11 @@ test('the script can run twice: the user gets each id range once, and the last l
     assert.equal(ran.status, 0, `run ${run}: ${ran.stderr}`)
     assert.match(ran.stdout, /^Kovo: done\. [^\n]*\n$/, `run ${run}`)
   }
+  // What `kovo wait` reads: how each run ended, also one that failed.
+  assert.equal(readFileSync(p.enableEnded, 'utf8'), '0\n0\n')
+  const broken = spawnSync('/bin/sh', ['-c', script.replaceAll(etc, join(home, 'none'))])
+  assert.notEqual(broken.status, 0)
+  assert.equal(readFileSync(p.enableEnded, 'utf8'), `0\n0\n${broken.status}\n`)
   for (const file of ['subuid', 'subgid'])
     assert.equal(readFileSync(join(etc, file), 'utf8').match(/^ana:/gm).length, 1, file)
 })

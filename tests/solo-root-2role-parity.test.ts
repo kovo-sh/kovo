@@ -195,13 +195,8 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   assert.deepEqual([...new Set(facts)], ['anchored_dirs=1/3'], report)
   assert.match(progress[0] ?? '', / max_children=0 .* unsent_operations=[1-9]/, report)
   assert.match(progress[0] ?? '', / active_children=0 /, report)
-  // The shipped scan's Root opens beside the graph build; its lead anchored one of the three indexed files.
+  // The shipped scan's Root opens beside the graph build.
   assert.match(opening, /# code graph · 3 files|Code graph: still building; use rg/, report)
-  assert.match(
-    progress.join('\n'),
-    / unvisited_graph_dirs=2\/3 unvisited_graph_files=2\/3 /,
-    report,
-  )
   assert.equal(model.getTelemetry('default').kvPrefixDriftCount, 0, report)
 
   const { runId } = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8')) as { runId: string }

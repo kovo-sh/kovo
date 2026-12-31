@@ -37,7 +37,6 @@ import { REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
 import { PLAIN_STEP } from '../../observability/turn0-timeline.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import { redact } from '../../redact.ts'
-import { readCodeGraphIndex } from './code-graph-plane.ts'
 import { leadPacketReader } from './anchor-packet-attach.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
@@ -407,7 +406,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         const declared = planeOpenapiRoutesOf(scratch.shared.hostDir)
         routeLedger.seedDeclaredRoutes(declared) // raw coverage only
         routeLedger.seedDeclaredGraphql(planeDeclaredGraphqlOf(scratch.shared.hostDir))
-        routeLedger.bindCodeGraph(() => readCodeGraphIndex(scratch.shared.hostDir, counter))
         routeLedger.seedServedSpecDocuments(srt.phase0SpecDocuments)
         return declared.length
       },

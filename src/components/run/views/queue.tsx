@@ -40,6 +40,7 @@ import type { InspectorMap, InspectorProps } from '../pane.tsx'
 import { usePaletteCommands } from '../palette.tsx'
 import { cn, runBtn, runDec, runIconBtn, runStamp, RW } from '../tw.ts'
 import { LocalTime } from '../turn-format.ts'
+import { DoneRows } from './queue-policy-log.tsx'
 import { QGlyph, ReadApproval, ReadConsent, ReadFinding, ReadFollow, VState } from './queue-read.tsx'
 
 // ---------------------------------------------------------------- decision motion store
@@ -384,7 +385,8 @@ export function QueueView() {
           </div>
           {!col && (!items.length
             ? <div className="border-b border-line pb-3.5 pl-11 pr-[18px] pt-3 text-[12px] text-fg-subtle">{EMPTY[k]}</div>
-            : k === 'done' ? <DoneRows items={items} selKey={selKey} now={now} />
+            : k === 'done' ? <DoneRows items={items} render={it => <DoneRow key={it.key} it={it} cur={it.key === selKey}
+                entering={m.enter === it.key} now={now} onSelect={() => nav.select({ kind: 'queue', id: it.key })} />} />
               : k === 'decide' ? dedupedDecide.map(group => {
                   const it = group.primary
                   const cur = group.items.some(g => g.key === selKey)
@@ -547,28 +549,6 @@ function DoneRow({ it, cur, entering, now, onSelect }: { it: QueueItem; cur: boo
     <span className="flex min-w-0 flex-1 items-center gap-2"><QTitle it={it} done /></span>
     <span className={META_CLS}>{right}</span>
   </div>
-}
-
-function DoneRows({ items, selKey, now }: { items: QueueItem[]; selKey: string | null; now: number }) {
-  const q = useDecisions()
-  const nav = useNav()
-  const m = useMotion()
-  const auto = (it: QueueItem) => it.kind === 'approval' && !q.get(it.key) && (it.ap.decidedBy ?? '').startsWith('auto')
-  const main = items.filter(it => !auto(it))
-  const log = items.filter(auto)
-  const render = (it: QueueItem) => <DoneRow key={it.key} it={it} cur={it.key === selKey} entering={m.enter === it.key} now={now} onSelect={() => nav.select({ kind: 'queue', id: it.key })} />
-  return <>
-    {main.map(render)}
-    {log.length > 0 && <>
-      <div className="flex h-[30px] items-center gap-2 border-b border-line bg-[color-mix(in_srgb,var(--sunk)_55%,transparent)] pl-11 pr-[18px] text-[12px] font-medium text-fg-muted">
-        <Icon name="shield" className="text-fg-subtle" />
-        <span>Auto-approved by policy</span>
-        <span className="font-normal tabular-nums text-fg-subtle">{log.length}</span>
-        <span className="truncate font-normal text-fg-subtle">Audit log of active test requests the policy approved automatically</span>
-      </div>
-      {log.map(render)}
-    </>}
-  </>
 }
 
 // ---------------------------------------------------------------- inspector

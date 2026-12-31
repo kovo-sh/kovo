@@ -291,10 +291,11 @@ describe('kovo-board fact --prelude', () => {
 })
 
 describe('production wiring', () => {
-  it('the README documents all three forms', () => {
+  it('the README documents both forms, and no refused one', () => {
     const readme = renderSharedPlaneReadme()
-    for (const form of ['kovo-board route -', 'kovo-board fact --prelude', 'kovo-board lead --at'])
+    for (const form of ['kovo-board route -', 'kovo-board lead --at'])
       assert.ok(readme.includes(form), form)
+    assert.ok(!readme.includes('fact --prelude'))
   })
 
   it('a scripted Root registers a heredoc batch through the real engine and reads it back', async t => {

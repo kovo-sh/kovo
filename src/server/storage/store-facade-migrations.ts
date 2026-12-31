@@ -19,6 +19,7 @@ import {
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
 import { FINDING_FINGERPRINT_WORDS_MIGRATION } from './store-facade-migrations-fingerprints.ts'
 import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
+import { installTeamAuthTables } from './store-facade-migrations-team.ts'
 import { installRunSessionEpoch } from './store-run-session-epoch.ts'
 import { installRunPersonaKeyring } from './store-run-persona-keyring.ts'
 import { installPromotedFindingSyncTriggers } from './store-facade-schema.ts'
@@ -362,13 +363,17 @@ export function applyAdditiveStoreTables(
     ctx.client.exec(SOURCE_EVIDENCED_FINDINGS_DDL)
     widenSourceEvidenceIntake(ctx.client)
   }
-  if (ctx.tableExists('model_profiles'))
+  if (ctx.tableExists('model_profiles')) {
     ctx.ensureColumn('model_profiles', 'provider_routing', 'TEXT')
+    ctx.ensureColumn('model_profiles', 'retention', "TEXT NOT NULL DEFAULT 'none'")
+    ctx.ensureColumn('model_profiles', 'region', "TEXT NOT NULL DEFAULT 'any'")
+  }
   if (ctx.tableExists('board_messages'))
     for (const [column, definition] of BOARD_MESSAGE_SOURCE_LEAD_COLUMNS)
       ctx.ensureColumn('board_messages', column, definition)
   installRunSessionEpoch(ctx)
   installRunPersonaKeyring(ctx)
+  installTeamAuthTables(ctx)
 }
 
 /**

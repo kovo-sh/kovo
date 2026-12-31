@@ -7,6 +7,7 @@ import { JOB_SCHEMA, publishJob, readJob } from '../../packages/cli/src/backgrou
 import { LAB_COMPOSE_FILE, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
 import { beginStart } from '../../packages/cli/src/lab-stop.mjs'
 import { identityOf } from '../../packages/cli/src/process-identity.mjs'
+import { RUNTIME_JOB } from '../../packages/cli/src/setup-job-poll.mjs'
 import { labJobName, runJobTask } from '../../packages/cli/src/setup-jobs.mjs'
 import { startForTest } from './spawn-async.ts'
 
@@ -100,4 +101,17 @@ export async function atWork(t, pc, repo, code = '') {
     ...(readJob(pc.home, name) ?? jobOf(restoreOf(repo), RUNNING)),
     ...own,
   })
+}
+
+/** The process of the job that prepares the sandbox is at work from here on. */
+export async function sandboxJobAtWork(t, pc) {
+  const run = "setInterval(() => {}, 1000);console.log('on')"
+  const { child } = startForTest(t, process.execPath, ['-e', run], {
+    ...{ cwd: pc.homedir, env: process.env, detached: true },
+  })
+  const over = new Promise(resolve => child.once('exit', () => resolve(true)))
+  await new Promise(resolve => child.stdout.once('data', resolve))
+  const own = { pid: child.pid, identity: identityOf(child.pid) }
+  publishJob(pc.home, RUNTIME_JOB, { ...jobOf({ kind: 'runtime' }, RUNNING), ...own })
+  return { isOver: () => over }
 }

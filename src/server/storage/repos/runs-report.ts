@@ -202,16 +202,21 @@ export function buildReportCoverage(
     const derived = evList.findLast(
       item => item.assignmentId === analyzed?.id && item.kind === 'analysis',
     )
-    const status =
-      verified?.outcome ??
-      (analyzed ? 'Analysis complete. Verification pending.' : 'Pending review')
+    // Proof happens inside the investigation, so only a run that has a verification worker can still wait for one.
+    const analyzedStatus = verification
+      ? 'Analysis complete. Verification pending.'
+      : 'Analysis complete.'
+    const status = verified?.outcome ?? (analyzed ? analyzedStatus : 'Pending review')
     const checks = verified ? verified.checks : selection && untestedCoverage(asset, selection)
-    if (!verified || !artifact) {
-      gaps.push(asset.origin + ' · ' + status)
-    } else if (verified.checks) {
-      for (const r of inconclusiveReasons(verified.checks)) gaps.push(asset.origin + ' · ' + r)
-    } else if (status.startsWith('Inconclusive')) {
-      gaps.push(asset.origin + ' · ' + status)
+    const isSettled = analyzed !== undefined && verification === undefined
+    if (!isSettled) {
+      if (!verified || !artifact) {
+        gaps.push(asset.origin + ' · ' + status)
+      } else if (verified.checks) {
+        for (const r of inconclusiveReasons(verified.checks)) gaps.push(asset.origin + ' · ' + r)
+      } else if (status.startsWith('Inconclusive')) {
+        gaps.push(asset.origin + ' · ' + status)
+      }
     }
     return {
       origin: asset.origin,
