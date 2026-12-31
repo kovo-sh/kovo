@@ -210,7 +210,7 @@ async function runRoundScriptPhase(
 ): Promise<RoundExecutionResult | null> {
   const { roundAbort, timeoutMs, cancel } = opts
   const filename = `kovo-prove-r${round}.js`
-  let read: (() => RoundExecutionResult) | null = null
+  // Counted after the read: a read that fails, or runs out of time, past such a code still counts it.
   let unregisteredMisuse = false
   try {
     const { script } = compileProveScript(input.script, filename, false)
@@ -237,44 +237,53 @@ async function runRoundScriptPhase(
       cancel,
       onCounter: core.onCounter,
     })
-    const floating = scope.unhandled()
-    if (floating) {
-      read = () => ({
-        confirmed: false,
-        pathTemplate: inferPathTemplate(input, state),
-        failedStage: 'script_execution',
-        reasonCode: 'unhandled_script_rejection',
-        errorClass: 'script_error',
-        hint: `Unawaited promise rejected: ${describeRejection(floating.reason)}; await every kovo.* call`,
-      })
-    }
   } catch (err) {
-    read = () => scriptFailureOf(err)
-  } finally {
-    roundAbort.abort(new Error('verification script phase ended'))
+    return haltAndRead(() => scriptFailureOf(err))
   }
-  // T2/T3: a script write to the probed route after its probe (a `finally` restore) fails closed before settlement.
-  const laundered = read === null ? postProbeMutationOf(state) : null
-  if (laundered !== null) {
+  const floating = scope.unhandled()
+  if (floating) {
+    return haltAndRead(() => ({
+      confirmed: false,
+      pathTemplate: inferPathTemplate(input, state),
+      failedStage: 'script_execution',
+      reasonCode: 'unhandled_script_rejection',
+      errorClass: 'script_error',
+      hint: `Unawaited promise rejected: ${describeRejection(floating.reason)}; await every kovo.* call`,
+    }))
+  }
+  return haltAndRead(null)
+
+  /** Halt the script, then read the failure that counts: a refusal, else the script's own (`ran`), else a late write. */
+  async function haltAndRead(
+    ran: (() => RoundExecutionResult) | null,
+  ): Promise<RoundExecutionResult | null> {
+    roundAbort.abort(new Error('verification script phase ended'))
+    const own = ran ?? lateWriteFailure()
+    // C96 SC-1: a refused quiet window rejects the round whatever the script did with its failed hop. So does a page
+    // request the host withheld: every later read of the round would show a target that write never reached.
+    const refusal = quietWindowRefusalOf(core, state.session) ?? withheldPageWriteOf(state)
+    const read = refusal === null ? own : () => scriptFailureOf(refusal)
+    if (read === null) return null
+    const failure = await readRoundFailureInRealm(
+      scope,
+      state.clock,
+      timeoutMs,
+      read,
+      () => inferPathTemplate(input, state),
+      core.onCounter,
+    )
+    if (unregisteredMisuse) core.onCounter?.('coding_prove.misuse_code_unregistered')
+    return failure
+  }
+
+  /** T2/T3: a script write to the probed route after its probe (a `finally` restore) fails closed before settlement. */
+  function lateWriteFailure(): (() => RoundExecutionResult) | null {
+    const laundered = postProbeMutationOf(state)
+    if (laundered === null) return null
     core.onCounter?.(`coding_prove.round${round}.post_probe_mutation_before_settlement`)
     const err = postProbeMutationError(laundered)
-    read = () => scriptFailureOf(err)
+    return () => scriptFailureOf(err)
   }
-  // C96 SC-1: a refused quiet window rejects the round whatever the script did with its failed hop. So does a page
-  // request the host withheld: every later read of the round would show a target that write never reached.
-  const refusal = quietWindowRefusalOf(core, state.session) ?? withheldPageWriteOf(state)
-  if (refusal !== null) read = () => scriptFailureOf(refusal)
-  if (read === null) return null
-  const failure = await readRoundFailureInRealm(
-    scope,
-    state.clock,
-    timeoutMs,
-    read,
-    () => inferPathTemplate(input, state),
-    core.onCounter,
-  )
-  if (unregisteredMisuse) core.onCounter?.('coding_prove.misuse_code_unregistered')
-  return failure
 
   /** Classification of a thrown script-phase value (runs only as a realm job, see `readRoundFailureInRealm`). */
   function scriptFailureOf(err: unknown): RoundExecutionResult {
