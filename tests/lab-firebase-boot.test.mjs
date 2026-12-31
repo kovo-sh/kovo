@@ -515,7 +515,10 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
       assert.deepEqual(empties(older), [])
       const [{ message }, ...more] = older.warnings.filter(w => w.code === 'lab_firestore_older')
       assert.deepEqual(more, [])
-      assert.ok(message.includes(`since 2026-01-01T00:00:00.000Z is lost: ${why}. The lab`), message)
+      assert.ok(
+        message.includes(`since 2026-01-01T00:00:00.000Z is lost: ${why}. The lab`),
+        message,
+      )
     }
     state.emulatorStarted = ok('empty\n')
   }

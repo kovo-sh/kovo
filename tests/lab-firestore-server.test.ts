@@ -31,9 +31,7 @@ const { messageBytes, readMessage }: any = await import(
   '../packages/cli/assets/lab-firestore/protobuf.mjs' as string
 )
 
-const { messagesOf }: any = await import(
-  '../packages/cli/assets/lab-firestore/grpc.mjs' as string
-)
+const { messagesOf }: any = await import('../packages/cli/assets/lab-firestore/grpc.mjs' as string)
 const { REQUEST_BYTES }: any = await import(
   '../packages/cli/assets/lab-firestore/refusals.mjs' as string
 )
@@ -821,7 +819,10 @@ test(
       })
       assert.equal(status, 404)
     }
-    assert.equal(first.output().match(/the server crashed \(SIGKILL\), so it starts again/g)?.length, 2)
+    assert.equal(
+      first.output().match(/the server crashed \(SIGKILL\), so it starts again/g)?.length,
+      2,
+    )
     first.child.kill('SIGTERM')
     assert.deepEqual(await first.ended, [0, null], 'a stop is no crash')
 

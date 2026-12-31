@@ -508,7 +508,9 @@ async function oneRequest(t: TestContext, { inside }: Lab) {
     ['gRPC 3', 200, 400],
   )
   const took = said.map(([, ms]: [unknown, number]) => `${ms} ms`).join(', ')
-  t.diagnostic(`three requests without a token: ${took}; the slowest small call beside them took ${slowest} ms`)
+  t.diagnostic(
+    `three requests without a token: ${took}; the slowest small call beside them took ${slowest} ms`,
+  )
 }
 
 /** Pages of the browser library, in the same lab as everything else. The lab's clock has not been moved yet. */
@@ -726,10 +728,12 @@ test(
     const crashed = Date.now()
     await lab.inside('kovo-firestore', kill)
     const comesBack = async () => {
-      for (;;) {
-        const status = await noteOf(place, 'late').then(note => note.asAdministrator()).catch(() => 0)
+      for (let i = 0; ; i++) {
+        const late = await noteOf(place, 'late')
+        const status = await late.asAdministrator().catch(() => 0)
         if (status !== 0) return status
-        assert.ok(Date.now() - crashed < 30_000, 'it did not come back')
+        assert.ok(i < 600, 'it did not come back')
+        await new Promise(done => setTimeout(done, 100))
       }
     }
     assert.equal(await comesBack(), 200, 'what nobody has saved yet is there')
@@ -767,10 +771,7 @@ test(
         const [, since] = /since (\d{4}-\d\d-\d\dT[\d:]+\.000Z) is lost: /.exec(older.message) ?? []
         assert.ok(since !== undefined && older.message.includes(`${since} is lost: ${why}`))
       }
-      assert.match(
-        await did('exec', emulator, 'ls', folder),
-        /^current\nrunning\nsave-(?!cut)\w+$/,
-      )
+      assert.match(await did('exec', emulator, 'ls', folder), /^current\nrunning\nsave-(?!cut)\w+$/)
       assert.equal(await (await noteOf(place, 'late')).asAdministrator(), late, killed)
       assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 200, 'the save is back')
     }
