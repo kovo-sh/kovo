@@ -194,10 +194,19 @@ export interface ObservedMountFact {
 }
 
 /**
- * One distinct `(universe, persona, request credential carrier, status, redirect target, served-id parameters, attested
- * owners)` answer and the first exchange that showed it.
+ * The literal query a request sent to a REST write that its operation's key leaves out, because nothing had declared it
+ * (`undeclaredActionOf`). The ledger reads it off the request itself, never off a producer's word. Left out: it sent none,
+ * or the row predates the field.
  */
-export interface SurfaceAnswer extends SurfaceSighting {
+interface SentAction {
+  readonly undeclaredAction?: string | undefined
+}
+
+/**
+ * One distinct `(universe, persona, request credential carrier, status, redirect target, undeclared action, served-id
+ * parameters, attested owners)` answer and the first exchange that showed it.
+ */
+export interface SurfaceAnswer extends SurfaceSighting, SentAction {
   readonly phase: SurfacePhase
 }
 
@@ -206,7 +215,7 @@ export const isServedAnswer = (a: Pick<SurfaceSighting, 'status' | 'graphqlError
   a.status >= 200 && a.status < 300 && a.graphqlErrors?.kind !== 'refused'
 
 /** One distinct prove verdict and how many rounds ended on it. */
-export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling> {
+export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling>, SentAction {
   readonly phase: SurfacePhase
   readonly attempts: number
 }
@@ -256,12 +265,6 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly handlers: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
-  /**
-   * The literal queries its `2xx` writes sent to a REST path that its key leaves out, because nothing had
-   * declared them when the answer landed (`undeclaredActionOf`). Distinct, first-seen order; this
-   * session's only, as a checkpoint carries none over.
-   */
-  readonly undeclared2xxActions: readonly string[]
   /**
    * The distinct request parameters every spec that names it declares, first-seen order (`[]`: no spec declares one). This
    * session's only: a resumed run reads its specs again.
