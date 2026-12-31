@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { forkUniverseOf, json, listen, type Twin } from './helpers/coupon-fork-lab.ts'
+import { unequalSecondOriginOf } from '../src/server/verify/coding-prove/prove-race-second-origin-parity.ts'
 import { boundForkUniverse, independentForks } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { loopbackProveHost } from './helpers/universal-prove-loopback.ts'
@@ -188,5 +189,44 @@ describe('a race on the target with second-origin tickets that gain value as the
       scriptOf: witnessedRace,
     })
     assert.equal(out.confirmed, true, dump)
+  })
+})
+
+describe('what a second origin served two forked twins', () => {
+  type Args = Parameters<typeof unequalSecondOriginOf>
+  /** Whether twins served `serial` then `burst` compare. */
+  const comparable = (serial: string, burst: string, headers: Record<string, string> = {}) => {
+    const hop = (exchangeId: string, seq: number, origin: string, responseBody: string) => ({
+      ...{ exchangeId, seq, origin, responseBody, rawResponseBody: responseBody },
+      ...{ method: 'GET', status: 200, requestHeaders: {}, responseHeaders: headers },
+    })
+    const exchanges = [
+      hop('draw-1', 1, 'http://second.test', serial),
+      hop('end-1', 2, 'http://target.test', ''),
+      hop('draw-2', 3, 'http://second.test', burst),
+      hop('end-2', 4, 'http://target.test', ''),
+    ]
+    const runs = ['end-1', 'end-2'].map(id => ({
+      ...{ universe: { kind: 'fork', forkId: id }, after: id, afterConfirm: id },
+    }))
+    const twins = { kind: 'twins', of: 'race', runs } as unknown as Args[0]
+    const factLog = { getExchange: (id: string) => exchanges.find(e => e.exchangeId === id) }
+    const recorded = exchanges as unknown as Args[1]
+    const log = factLog as unknown as Args[3]
+    return unequalSecondOriginOf(twins, recorded, 'http://target.test', log) === null
+  }
+
+  it('compares them when only random UUIDs differ', () => {
+    assert.ok(comparable('same', 'same'))
+    assert.ok(comparable(`${randomUUID()}.1`, `${randomUUID()}.1`))
+  })
+  it('refuses any other difference, and a body the broker cut', () => {
+    const encoded = (uses: number) => Buffer.from(JSON.stringify({ uses })).toString('base64url')
+    assert.ok(!comparable(`${randomUUID()}.1`, `${randomUUID()}.2`))
+    assert.ok(!comparable(encoded(1), encoded(2)))
+    // A version 7 UUID holds a time, so it is not random.
+    const v7 = '01890a5d-ac96-774b-bcce-b302099a805'
+    assert.ok(!comparable(`${v7}7`, `${v7}8`))
+    assert.ok(!comparable('same', 'same', { 'x-kovo-truncated': '1' }))
   })
 })

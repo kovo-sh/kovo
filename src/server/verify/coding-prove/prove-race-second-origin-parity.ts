@@ -10,6 +10,7 @@
  * origin keeps to itself behind a bare UUID never crosses this wire, so no comparison here can see it.
  */
 import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
+import { isUuidSegment } from '../../core/url/id-segment-shape.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { isTransportResponseHeaderKey } from '../../kernel/fact-graph/transport-response-headers.ts'
 import { kernelBodySourceOf, kernelWireCoreOf } from './prove-exchange-views.ts'
@@ -17,9 +18,32 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveCallTwins, ProveTwinRun } from './prove-sealed-round-facts.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 
-// @syntactic-regex: wire-grammar RFC 9562 §5.4 — the version 4 (random) UUID text form
-const RANDOM_UUID_RE =
-  /(?<![0-9a-z])[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![0-9a-z])/gi
+const UUID_LENGTH = 36
+const isWordChar = (ch: string | undefined): boolean =>
+  ch !== undefined &&
+  ((ch >= '0' && ch <= '9') || (ch.toLowerCase() >= 'a' && ch.toLowerCase() <= 'z'))
+
+/** Whether a whole random UUID (RFC 9562 version 4, variant `10`) starts at `at`; any other version may encode a value. */
+const randomUuidAt = (text: string, at: number): boolean =>
+  text[at + 8] === '-' &&
+  text[at + 14] === '4' &&
+  '89abAB'.includes(text[at + 19] ?? ' ') &&
+  !isWordChar(text[at - 1]) &&
+  !isWordChar(text[at + UUID_LENGTH]) &&
+  isUuidSegment(text.slice(at, at + UUID_LENGTH))
+
+/** `text` with every random UUID spelled alike. */
+function withoutRandomUuids(text: string): string {
+  const kept: string[] = []
+  let from = 0
+  for (let at = 0; at + UUID_LENGTH <= text.length; at += 1) {
+    if (!randomUuidAt(text, at)) continue
+    kept.push(text.slice(from, at))
+    from = at + UUID_LENGTH
+    at = from - 1
+  }
+  return [...kept, text.slice(from)].join('<uuid>')
+}
 
 /** One served response as the twins compare it, or `null` when the host does not hold it whole. */
 function servedOf(
@@ -37,10 +61,7 @@ function servedOf(
     .filter(([name]) => !isTransportResponseHeaderKey(name) && !isVolatileTransportHeader(name))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const body = wire.responseBinary?.bodyBase64 ?? wire.responseBody
-  return JSON.stringify([wire.status, headers, ex.responseTrailers ?? {}, body]).replace(
-    RANDOM_UUID_RE,
-    'uuid',
-  )
+  return withoutRandomUuids(JSON.stringify([wire.status, headers, ex.responseTrailers ?? {}, body]))
 }
 
 /**
@@ -56,8 +77,7 @@ export function unequalSecondOriginOf(
 ): string | null {
   if (twins === null || !twins.runs.every(r => r.universe.kind === 'fork')) return null
   const target = new URL(targetOrigin).origin
-  const seqOf = (id: string): number =>
-    exchanges.find(e => e.exchangeId === id)?.seq ?? Number.NaN
+  const seqOf = (id: string): number => exchanges.find(e => e.exchangeId === id)?.seq ?? Number.NaN
   const endOf = (run: ProveTwinRun): number => seqOf(run.afterConfirm ?? run.after)
   const second = exchanges.filter(e => e.origin !== target).sort((a, b) => a.seq - b.seq)
   if (second.length === 0) return null
