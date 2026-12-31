@@ -50,7 +50,9 @@ export async function sealOnSettledVisit(
   page: BrowserAttestationRecord,
   tag: string,
   browser: InertControlBrowser,
-  sealOf: (judged: BrowserAttestationRecord) => SealedBrowserExecRound | Promise<SealedBrowserExecRound>,
+  sealOf: (
+    judged: BrowserAttestationRecord,
+  ) => SealedBrowserExecRound | Promise<SealedBrowserExecRound>,
 ): Promise<SealedBrowserExecRound> {
   const judged = await observedLiveRecordOf(state, page, tag, browser)
   const sealed = await sealOf(judged)
