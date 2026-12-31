@@ -14,6 +14,7 @@ import { DATABASE_HOST, readAddress } from './settings.mjs'
  * @typedef {{ query: string, params: (string | null)[] }} Query
  * @typedef {{ kind: 'one', login: Database, query: Query } | { kind: 'transaction', login: Database, begin: string, queries: Query[] }}
  *   Call
+ * @typedef {ReturnType<typeof connectionShortage>} Shortage
  */
 
 /** What the lab does not do. Its message is for the app's developer and the log. */
@@ -33,6 +34,37 @@ const ERROR_FIELDS = [
 ]
 /** What Postgres says when every connection it has is taken. */
 const NO_CONNECTION_FREE = '53300'
+
+/**
+ * Tells the log once when the database runs out of connections, however many queries that meets. It is over when a connection has
+ * ended and no query waits; a login that began before that still belongs to it.
+ * @param {(line: string) => void} log
+ */
+export function connectionShortage(log) {
+  let ended = 0
+  let toldAt = -1
+  let waiting = 0
+  return {
+    /** For `refused`: when a login begins. */
+    now: () => ended,
+    /** Whether the database refused a login because no connection was free. @param {string | undefined} code @param {number} began */
+    refused(code, began) {
+      if (code !== NO_CONNECTION_FREE) return false
+      if (began > toldAt) {
+        toldAt = ended
+        log(
+          'the database has no connection free: a query over HTTPS waits for one, and a WebSocket is refused. Start Postgres with ' +
+            'more: `command: postgres -c max_connections=300`',
+        )
+      }
+      return true
+    },
+    waits: () => void waiting++,
+    waitsNoMore: () => void waiting--,
+    /** A connection that was logged in has ended. */
+    ended: () => void (waiting === 0 && ended++),
+  }
+}
 /** The driver makes numbers and dates itself, from what Postgres wrote (DR `src/http/index.ts`, `Neon-Raw-Text-Output`). */
 const AS_TEXT = { getTypeParser: () => (/** @type {string} */ text) => text }
 
@@ -81,28 +113,35 @@ export function readCall(headers, text, database) {
 
 /**
  * Asks the database. Whatever ends early ends the connection, and with it the transaction.
- * @param {Call} call @param {AbortSignal} gone when nobody waits for the answer any more @param {(line: string) => void} log
+ * @param {Call} call @param {AbortSignal} gone when nobody waits for the answer any more @param {Shortage} shortage
  */
-async function ask(call, gone, log) {
+async function ask(call, gone, shortage) {
   const { default: pg } = await import('pg')
   /** @type {import('pg').Client} */
   let client
   gone.addEventListener('abort', () => void client?.end())
-  for (let isFirst = true; ; isFirst = false) {
-    gone.throwIfAborted()
-    client = new pg.Client(call.login)
-    // Without a listener a connection that breaks would end the process.
-    client.on('error', () => {})
-    try {
-      await client.connect()
-      break
-    } catch (error) {
-      await client.end()
-      if (error?.code !== NO_CONNECTION_FREE) throw error
+  let isWaiting = false
+  try {
+    for (;;) {
+      gone.throwIfAborted()
+      const began = shortage.now()
+      client = new pg.Client(call.login)
+      // Without a listener a connection that breaks would end the process.
+      client.on('error', () => {})
+      try {
+        await client.connect()
+        break
+      } catch (error) {
+        await client.end()
+        if (!shortage.refused(error?.code, began)) throw error
+      }
+      // At Neon such queries share connections (DR `CHANGELOG.md`, `fetchConnectionCache`), so an app may send many at once.
+      if (!isWaiting) shortage.waits()
+      isWaiting = true
+      await sleep(250, undefined, { signal: gone })
     }
-    // At Neon such queries share connections (DR `CHANGELOG.md`, `fetchConnectionCache`), so an app may send many at once.
-    if (isFirst) log('a query waits until the database has a connection free')
-    await sleep(250, undefined, { signal: gone })
+  } finally {
+    if (isWaiting) shortage.waitsNoMore()
   }
   /** `extended`: one query in each text, also without values. @param {Query} query */
   const run = async ({ query, params }) => {
@@ -119,22 +158,23 @@ async function ask(call, gone, log) {
     return { results }
   } finally {
     await client.end()
+    shortage.ended()
   }
 }
 
 /**
  * Answers `POST /sql`. Throws what is neither an answer of the database nor a refusal.
  * @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res
- * @param {{ database: Database, log: (line: string) => void }} lab
+ * @param {{ database: Database, log: (line: string) => void, shortage: Shortage }} lab
  */
-export async function answerSql(req, res, { database, log }) {
+export async function answerSql(req, res, { database, log, shortage }) {
   const gone = new AbortController()
   res.once('close', () => gone.abort())
   const send = (/** @type {number} */ status, /** @type {object} */ body) =>
     void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
   try {
     const call = readCall(req.headers, (await readMessageBody(req, null)).toString('utf8'), database)
-    send(200, await ask(call, gone.signal, log))
+    send(200, await ask(call, gone.signal, shortage))
   } catch (error) {
     if (gone.signal.aborted) return
     if (error instanceof Refused) {

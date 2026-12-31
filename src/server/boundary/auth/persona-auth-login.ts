@@ -653,7 +653,7 @@ export async function browserLoginStrategy(
       await openSignedInAtProvider(signInBrowser, opening)
     }
     // The page stays open while its session is read and proven: from here on it writes nothing.
-    writes.markSignedIn()
+    await signInBrowser.endSignIn(deps.timeoutMs)
     // A throttled sign-in request signs nobody in, whatever anonymous cookies (such as a CSRF one) the app set.
     const seen = await observer.settleCustody()
     const limited = signInRateLimit({

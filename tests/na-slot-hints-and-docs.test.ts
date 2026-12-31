@@ -51,7 +51,7 @@ const scriptIn = (section: string): string => {
 }
 
 describe('one state-changing request per block', () => {
-  it('several writes and a trailing read each name the block the request moves to', () => {
+  it('several writes name the block each request moves to', () => {
     const writes = causalSlotRefusalMessage('probe', {
       kind: 'ambiguous_writes',
       sent: 3,
@@ -65,11 +65,6 @@ describe('one state-changing request per block', () => {
       writes,
       /preparation into setup \(kovo\.setup\(fn\)\) and post-write reads into \{ observe: /,
     )
-    const trailing = causalSlotRefusalMessage('probe', {
-      kind: 'trailing_after_write',
-      trailing: 1,
-    })
-    assert.match(trailing, /must be the arm's last request: move the re-read into \{ observe: /)
   })
 
   it('a returned response beside another write reads as one sentence', async t => {

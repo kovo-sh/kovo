@@ -34,6 +34,7 @@ import {
   type ReviewLab,
 } from './helpers/firebase-sign-in-review-lab.ts'
 import { openSlowWire } from './helpers/firebase-sign-in-slow-wire.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const TYPED = { password: ADA.password, account: ADA.email }
 const RIGHT = JSON.stringify({ email: ADA.email, password: ADA.password, returnSecureToken: true })
@@ -131,10 +132,11 @@ const claimsFor = (project: string) => ({
 
 describe("the read's token field in a scan's browser", () => {
   const scan = (lab: Pick<ReviewLab, 'routes'>, more: readonly string[] = []) =>
-    vendorBrowser(lab, { kind: 'scan', passwords: () => [ADA.password] }, [
-      ...[ADA.password, ID_TOKEN, RENEWAL],
-      ...more,
-    ])
+    vendorBrowser(
+      lab,
+      scanBrowser(() => [ADA.password]),
+      [...[ADA.password, ID_TOKEN, RENEWAL], ...more],
+    )
 
   test('is one field with one text: no second one, no list, no other letter case', async t => {
     const lab = await startReviewLab(t)

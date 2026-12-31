@@ -25,6 +25,7 @@ import { allowedHostnames } from './persona-auth-cookies.ts'
 import type { CredentialAuthRequest, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { watchPageError } from './sign-in-page-error.ts'
+import { UnansweredChangeError } from './sign-in-proof.ts'
 import { watchSubtleAsks } from './sign-in-secure-context.ts'
 import type { DeclaredSignInHeaders } from './sign-in-write-surface.ts'
 
@@ -36,6 +37,11 @@ export interface SignInBrowser extends AuthBrowserSession {
   readonly isApp: (origin: string) => boolean
   /** The lab origin whose page asked for `crypto.subtle` and got none, or null. */
   readonly subtleAskedAt: () => string | null
+  /**
+   * The sign-in completed: from here on the page changes nothing new. Each change that it had made at the lab's Firestore by now gets
+   * its answer, for at most `timeoutMs`: one may be made late, and a scan would then meet it. Throws when one got none.
+   */
+  readonly endSignIn: (timeoutMs: number) => Promise<void>
   /** The first error that the page threw and nobody caught, as the page wrote it, or null. */
   readonly pageError: () => string | null
 }
@@ -152,7 +158,23 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       await relay.close()
     }
     const isApp = policy.isExactAllowlisted
-    return { ...session, close, policy, writes, observer, isApp, subtleAskedAt, pageError }
+    const endSignIn = async (timeoutMs: number): Promise<void> => {
+      const changes = await vendorSession.endChanges(AbortSignal.timeout(timeoutMs))
+      signal.throwIfAborted()
+      if (changes !== 'none') throw new UnansweredChangeError()
+      writes.markSignedIn()
+    }
+    return {
+      ...session,
+      close,
+      policy,
+      writes,
+      observer,
+      isApp,
+      subtleAskedAt,
+      pageError,
+      endSignIn,
+    }
   } catch (error) {
     await relay.close()
     throw error

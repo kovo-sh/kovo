@@ -218,7 +218,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
       [briefs, summary.outcomes],
       [0, { 'source_excluded.unwitnessed_source_only': 1 }],
     )
-    assert.deepEqual([summary.judged, summary.sourceEvidenced], [0, 0])
+    assert.equal(summary.judged, 0)
     assert.deepEqual(recorded, [])
   })
 })

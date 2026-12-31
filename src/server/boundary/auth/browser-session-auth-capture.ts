@@ -51,7 +51,7 @@ import type {
   ScreencastFrame,
 } from './browser-session-auth-types.ts'
 import { fingerprintLoginShell } from './session-liveness.ts'
-import { attestIssuedSameSite } from './issued-same-site.ts'
+import { attestIssuedSameSite, cookiesIssuedBy } from './issued-same-site.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import { withCredentialUses } from './session-wire-truth.ts'
@@ -613,7 +613,7 @@ async function runInteractiveLoginCapture(
         const jar = normalizePlaywrightStorageState(rawState)
         const storageState = {
           ...jar,
-          cookies: attestIssuedSameSite(jar.cookies, capture.exchanges, []),
+          cookies: attestIssuedSameSite(jar.cookies, cookiesIssuedBy(capture.exchanges), []),
         }
         const custodyManifest = withCredentialUses(
           captureCustodyManifest(capture),

@@ -16,7 +16,11 @@ import {
   parseSettings,
   SQL_HOST,
 } from '../packages/cli/assets/lab-neon/settings.mjs'
-import { readCall, Refused } from '../packages/cli/assets/lab-neon/sql-over-http.mjs'
+import {
+  connectionShortage,
+  readCall,
+  Refused,
+} from '../packages/cli/assets/lab-neon/sql-over-http.mjs'
 import { createLabCa, issueLeaf } from '../packages/cli/src/lab-ca.mjs'
 import {
   checkServicesLab,
@@ -122,6 +126,38 @@ test('what the driver never sends is refused, and the words repeat nothing of it
       },
     )
   assert.throws(() => readCall(headers(), `{"${secret}`, DATABASE), /^Error: the body is no JSON$/)
+})
+
+test('a full database is one line in the log each time it begins, whichever way the queries come', () => {
+  const lines = []
+  const shortage = connectionShortage(line => lines.push(line))
+  const refused = (began, code = '53300') => shortage.refused(code, began)
+  assert.equal(refused(shortage.now(), '28P01'), false)
+  assert.deepEqual(lines, [])
+
+  const burst = shortage.now()
+  for (let n = 0; n < 300; n++) {
+    assert.equal(refused(burst), true)
+    shortage.waits()
+  }
+  // Connections end and are taken again while others wait.
+  for (let n = 0; n < 300; n++) {
+    shortage.ended()
+    refused(shortage.now())
+    shortage.waitsNoMore()
+  }
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /no connection free.* `command: postgres -c max_connections=300`$/)
+
+  // A pool over WebSockets: some logins of the same moment are refused only after a connection has ended.
+  shortage.ended()
+  const pool = shortage.now()
+  refused(pool)
+  shortage.ended()
+  refused(pool)
+  assert.equal(lines.length, 2)
+  refused(shortage.now())
+  assert.equal(lines.length, 3)
 })
 
 /** `.kovo/lab.json` of an app that has the driver, and Neon Auth only with `auth`. */
@@ -285,6 +321,7 @@ const EXPECTED = {
   drizzle: Object.fromEntries(
     WAYS.map(way => [way, { asPg: true, written: true, missing: '42P01' }]),
   ),
+  withoutAddress: null,
   authToken: `${HTTP_REFUSED}the lab has no \`authToken\`, only the user and password of its database`,
   twoInOne: '42601',
   passwordWhenAsked: [{ is: 'in' }],
@@ -383,7 +420,10 @@ test(
     for (const [version, { 23: wrong, ...answers }] of Object.entries(asked.answers)) {
       for (const [question, expected] of Object.entries(EXPECTED))
         await t.test(`driver ${version}, question ${question}`, () => {
-          assert.deepEqual(answers[question], expected)
+          // As `docs/llms-install/neon.md` says of an image build without the address.
+          const needsAddress = question === 'withoutAddress' && version === '1.0'
+          if (needsAddress) assert.match(answers[question], /^No database connection string was/)
+          else assert.deepEqual(answers[question], expected)
         })
       await t.test(`driver ${version}, question 23`, () => {
         const said = 'password authentication failed for user "postgres"'
@@ -423,19 +463,34 @@ test(
         })
       },
     )
-    await t.test('the log has the path of each request and no secret, query or value', () => {
+    await t.test(
+      '400 queries at once, then a `Pool` of 120, each leave one line, which says why',
+      () => {
+        const { answered, refused, codes, https, socket, reserved } = asked.load
+        assert.equal(answered, 400)
+        assert.ok(refused > 0)
+        assert.deepEqual(codes, ['53300'])
+        for (const lines of [https, socket, reserved]) {
+          assert.equal(lines.length, 1, lines.join('\n'))
+          assert.match(lines[0], /no connection free: .*max_connections=300/)
+        }
+      },
+    )
+    await t.test('the log has a line for what did not work, and no secret, query or value', () => {
       assert.equal(asked.leaked, 0)
       const known =
-        /^lab-neon (ready at https:\/\/api\.\S+\/sql|request=N method=[A-Z]+ path="[^"?]*" status=(\d{3}|none)|refused a (query|database connection): .+|a query waits until the database has a connection free|a database connection failed: \w+)$/
+        /^lab-neon (ready at https:\/\/api\.\S+\/sql|request=N method=[A-Z]+ path="[^"?]*" status=(\d{3}|none)|refused a (query|database connection): .+|the database has no connection free: .+|the database refused a connection: \w{5}|a database connection failed: \w+)$/
       assert.deepEqual(
         asked.log.filter(line => !known.test(line)),
         [],
       )
-      assert.ok(asked.log.includes('lab-neon request=N method=GET path="/v2" status=101'))
-      // 150 at once, and Postgres has 100.
-      assert.ok(
-        asked.log.includes('lab-neon a query waits until the database has a connection free'),
+      assert.deepEqual(
+        asked.log.filter(line => /status=(200|101)$/.test(line)),
+        [],
       )
+      assert.ok(asked.log.includes('lab-neon request=N method=POST path="/sql" status=400'))
+      // A wrong password over a WebSocket.
+      assert.ok(asked.log.includes('lab-neon the database refused a connection: 28P01'))
       assert.ok(asked.log.includes('lab-neon request=N method=POST path="/v1/sql" status=404'))
     })
   },

@@ -3,14 +3,13 @@
  *
  * - `HostVerifiedPremise` is referenced only by its allowlisted minters (a counterfactual replay or any other module
  *   never handles one), and a premise's `hostVerified` flag is never written as a bare `true`.
- * - The lower verdict tiers (Tier 2 `PolicyCorroboratedVerdict`, Tier 3 `SourceEvidencedVerdict`, the kernel's Suspected
+ * - The lower verdict tiers (Tier 2 `PolicyCorroboratedVerdict`, the kernel's Suspected
  *   `WireHitUnboundCandidate`) never enter the Tier 1 confirmation persistence seam, whose only input is a
  *   `KernelConfirmedVerdict`.
- * - Tier 3 `SourceEvidencedVerdict` never enters the Tier 2 Judged verdict / thin wire / storage seam either, so a
- *   stored source-only row can never be persisted or exported as a Judged corroboration. The one review pass
- *   (`REVIEW_COORDINATOR_FILES`) names neither tier brand: it can only pass a minted verdict on.
- * Brand casts between tiers are already refused by `scripts/check-brand-casts.ts`; the import-graph half of the Tier 3
- * isolation is `scripts/static-invariants/tier3-source-evidence-isolation.mts`.
+ * - The one review pass (`REVIEW_COORDINATOR_FILES`) names no lower tier brand: it can only pass a minted verdict on.
+ * Brand casts between tiers are already refused by `scripts/check-brand-casts.ts`. Stored Tier 3 Source-Evidenced rows
+ * carry no brand: `scripts/static-invariants/tier3-source-evidence-isolation.mts` keeps their store out of the
+ * Tier 1 and Tier 2 (`JUDGED_SEAM_FILES`) seams.
  */
 import ts from 'typescript-v6'
 import { unwrapExpression } from './ts-unwrap-expression.mts'
@@ -27,10 +26,8 @@ const HOST_VERIFIED_PREMISE_MINTERS: ReadonlySet<string> = new Set([
 const HOST_VERIFIED_PREMISE_CONSUMERS: ReadonlySet<string> = new Set([
   `${SERVER}/kernel/oracles/self-grant/types.ts`,
 ])
-const SOURCE_EVIDENCED_BRAND = 'SourceEvidencedVerdict'
 const LOWER_TIER_BRANDS: ReadonlySet<string> = new Set([
   'PolicyCorroboratedVerdict',
-  SOURCE_EVIDENCED_BRAND,
   'WireHitUnboundCandidate',
 ])
 const CONFIRM_SEAM_FILES: ReadonlySet<string> = new Set([
@@ -59,8 +56,6 @@ export const TIER_FIREWALL_GUIDANCE = {
     'The confirmation seam persists KernelConfirmedVerdict (Tier 1) only; Tier 2/3 brands stay CI-exit-0 telemetry.',
   'coordinator-names-tier-brand':
     'The post-loop review only passes minted verdicts to their sink; settle in verdict.ts.',
-  'tier3-into-judged-crossing':
-    'The Tier 2 Judged seam handles PolicyCorroboratedVerdict only; Tier 3 SourceEvidencedVerdict persists to source_evidenced_findings.',
 } as const
 export type TierFirewallRule = keyof typeof TIER_FIREWALL_GUIDANCE
 
@@ -94,7 +89,5 @@ export function tierBrandRule(file: string, node: ts.Node): TierFirewallRule | n
     return 'lower-tier-verdict-crossing'
   if (REVIEW_COORDINATOR_FILES.has(file) && LOWER_TIER_BRANDS.has(node.text))
     return 'coordinator-names-tier-brand'
-  if (JUDGED_SEAM_FILES.has(file) && node.text === SOURCE_EVIDENCED_BRAND)
-    return 'tier3-into-judged-crossing'
   return null
 }

@@ -12,7 +12,9 @@ const mimicEntry = signInVia => ({
   product: 'Mimic',
   read: repo => {
     const mimic = blockOf(repo)
-    return mimic === undefined ? { kind: 'off' } : { kind: 'on', block: mimic, host: mimic.host }
+    return mimic === undefined
+      ? { kind: 'off' }
+      : { kind: 'on', block: mimic, written: mimic, host: mimic.host }
   },
   alsoReads: () => [],
   makeKeys: () => {},

@@ -3,7 +3,7 @@
  * tier separation over a real `Store`. One run persists every kind of row:
  *   - Tier 1 Proved: a host-receipt confirmation through the real FindingSink;
  *   - Tier 2 Live Verified: a real `settleTier2Assessment` verdict persisted over a sealed kernel-reject lead;
- *   - Tier 3 Source-Evidenced: a stored-shape `SourceEvidencedVerdict` over a kernel-reject lead;
+ *   - Tier 3 Source-Evidenced: a stored row over a kernel-reject lead;
  *   - internal: a sealed `KernelRejectLead`, an `UnprovedExploreLead` and a finding-backed `needs_review` draft.
  * `exportReportSarif`, `determineExitCodeFromSarif`, `buildCliTierSummary` and `formatReviewedLeadsJson` agree on every
  * count and never show an internal row; `confirmedCount` is Tier 1 only; a `complete` run whose only rows are Tier 2 / 3
@@ -42,7 +42,7 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
@@ -244,22 +244,14 @@ test('SARIF + CLI summary + leads.json: three user-facing tiers, internal leads 
     admitClass: 'safety_blocked_destructive',
     rejectCode: 'destructive_probe_refused',
   } as const
-  const source = h.storage.recordSourceEvidencedFinding(
-    h.runId,
-    {
-      sourceLeadRef: sourceRow.id,
-      origin: ORIGIN,
-      method: 'GET',
-      pathTemplate: '/api/admin/purge',
-      operationKey: 'GET /api/admin/purge',
-    },
-    mintSourceEvidence(
-      { intakeSource: 'kernel_reject_unreviewed', wireWitness },
-      'The purge handler checks no role.',
-    ),
-    'test-model',
-    () => false,
-  )
+  const source = insertSourceEvidencedRow(h.storage, h.runId, {
+    sourceLeadRef: sourceRow.id,
+    origin: ORIGIN,
+    method: 'GET',
+    pathTemplate: '/api/admin/purge',
+    vulnerabilityCase: 'The purge handler checks no role.',
+    wireWitness,
+  })
 
   const { log } = exportReportSarif(h.storage, h.runId)
   const expectedCounts = {

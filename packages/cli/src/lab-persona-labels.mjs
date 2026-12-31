@@ -29,6 +29,15 @@ export const SIGN_IN_VIA = Object.freeze(['sso', 'form', ...MAIL_SIGN_INS])
 const KEYS = Object.freeze(['handle', 'tenant', 'privilege', 'role'])
 
 /**
+ * A sign-in service's accounts as the lab file has them, but for what `persona` says to `kovo persona add` alone: a service puts an account
+ * in its place by `tenant` and `privilege`.
+ * @param {Record<string, any>[]} accounts checked ones
+ */
+export const accountsAsWritten = accounts =>
+  accounts.map(({ persona, ...account }) =>
+    persona === undefined ? account : { ...account, persona: { tenant: persona.tenant, privilege: persona.privilege } })
+
+/**
  * @param {unknown} raw an account's `persona`, undefined when it has none
  * @returns {{ kind: 'labels', labels: PersonaLabels } | { kind: 'wrong', why: string }}
  */

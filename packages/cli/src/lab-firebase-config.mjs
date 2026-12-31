@@ -24,9 +24,9 @@ import { isHostName, readManifestObject } from './lab-repo-config.mjs'
  * @typedef {import('../assets/lab-firebase/settings.mjs').FirstAccount} FirstAccount
  * @typedef {{ kind: 'off' } | { kind: 'on', rulesFile: string, rules: string }} LabFirestore `rulesFile`: as the block names it;
  *   `rules`: its text
- * @typedef {{ kind: 'on', block: Record<string, unknown>, projectId: string, webKey: string, authDomain: string,
+ * @typedef {{ kind: 'on', block: Record<string, unknown>, written: Record<string, unknown>, projectId: string, webKey: string, authDomain: string,
  *   signInMethods: ('password' | 'emailLink')[], hideAddresses: boolean, accounts: FirstAccount[], firestore: LabFirestore }} FirebaseOn
- *   `block`: as the
+ *   `block` and `written`: as the
  *   lab file has it, but for what it says of the accounts to Kovo alone: a change of that is none of the service
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | FirebaseOn} LabFirebase
  */
@@ -89,8 +89,8 @@ export function readLabFirebase(repo) {
     return invalid(` answers for ${both}, which externalServices also lists; Kovo never forwards such a host. Remove it there`)
   const ofService = accounts.accounts.length === 0 ? block : { ...block, accounts: listed.map(({ persona: _, ...account }) => account) }
   return {
-    kind: 'on', block: ofService, projectId, webKey, authDomain: domain, signInMethods: [...new Set(signInMethods)], hideAddresses,
-    accounts: accounts.accounts, firestore,
+    kind: 'on', block: ofService, written: ofService, projectId, webKey, authDomain: domain, signInMethods: [...new Set(signInMethods)],
+    hideAddresses, accounts: accounts.accounts, firestore,
   }
 }
 

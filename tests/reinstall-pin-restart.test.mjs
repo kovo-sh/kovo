@@ -33,12 +33,14 @@ const labFileMissing = async () => ({ kind: 'lab_file_missing', path: '.kovo/lab
 /** Setup got as far as writing the lab file with an older CLI, whose server still runs; then the CLI was reinstalled. */
 async function reinstalled(t) {
   const h = harness(t)
+  const labThatBoots = h.setup.labBoot
   h.setup.labBoot = labFileMissing
   const first = await h.cli(['setup', '--json', '--app-current'])
   assert.equal(first.envelope.status, 'lab_file_needed', first.stdout)
   const pinned = { kind: 'exact', tag: OLD_TAG, commit: OLD_REVISION }
   const running = { kind: 'labeled', version: null, revision: OLD_REVISION }
-  writeState(h.home, { tag: OLD_TAG, server: { pinned, running } })
+  const old = { tag: OLD_TAG, server: { pinned, running } }
+  writeState(h.home, old)
 
   const docker = { image: `${KOVO_IMAGE_REPOSITORY}:${OLD_TAG}`, ups: 0, mislabeled: false }
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -84,7 +86,7 @@ async function reinstalled(t) {
     ...createContext({ ...host, env: {}, homedir: h.home, platform: 'linux' }),
     request: host.request,
   })
-  return { ...h, docker, cli, ctx }
+  return { ...h, docker, cli, ctx, old, labThatBoots }
 }
 
 test("setup's start step moves a healthy server an older CLI started, before the lab boot and only once", async t => {
@@ -103,6 +105,17 @@ test("setup's start step moves a healthy server an older CLI started, before the
 
   await r.cli(['setup', '--json'], { labBoot })
   assert.equal(r.docker.ups, 1, 'a server on the pin is left alone')
+
+  // The same once setup is finished: "Kovo is ready" is said of the server this CLI pins.
+  const labBooted = { labBoot: r.labThatBoots }
+  const finished = await r.cli(['setup', '--json'], labBooted)
+  assert.match(finished.envelope.data.message, /^Kovo is ready/, finished.stdout)
+  assert.equal(r.docker.ups, 1)
+  r.docker.image = `${KOVO_IMAGE_REPOSITORY}:${OLD_TAG}`
+  writeState(r.home, r.old)
+  const ready = await r.cli(['setup', '--json'], labBooted)
+  assert.match(ready.envelope.data.message, /^Kovo is ready/, ready.stdout)
+  assert.deepEqual([r.docker.image, r.docker.ups], [DEFAULT_KOVO_IMAGE, 2])
 })
 
 test('a lab boot run first after the reinstall restarts Kovo on the pin, whatever tag was saved', async t => {

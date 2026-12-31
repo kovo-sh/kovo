@@ -508,6 +508,7 @@ export function openRoundSandbox(
     () => openLivePageWriteSeal(core, state),
   )
   // `user.newPage()` live pages: every page this round opened closes on round exit (host cleanup, beside sockets).
+  const toldHeldBack = new Set<string>()
   const userPages = roundUserPages({
     browser,
     custody: browserCustody,
@@ -517,6 +518,12 @@ export function openRoundSandbox(
     secrets: handshake.secretCustody,
     dialogNonces: () =>
       [...state.mints.values()].flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : [])),
+    // The script reads it beside its own output, once for each kind of change: a page may try the same one again and again.
+    onHeldBack: reason => {
+      if (toldHeldBack.has(reason)) return
+      toldHeldBack.add(reason)
+      state.console.append('warn', [reason])
+    },
     origin: core.targetOrigin,
     origins: [...core.allowedOrigins],
     uncoveredOrigins: core.uncoveredOrigins,

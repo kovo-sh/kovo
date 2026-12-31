@@ -6,7 +6,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
-import { attestIssuedSameSite } from '../src/server/boundary/auth/issued-same-site.ts'
+import {
+  attestIssuedSameSite,
+  cookiesIssuedBy,
+} from '../src/server/boundary/auth/issued-same-site.ts'
 import { scopeToPersona, decodeCapture } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault.ts'
 
@@ -29,7 +32,9 @@ describe('wire attestation fails closed', () => {
   const attested = (
     exchanges: CapturedExchange[],
     prior: Parameters<typeof attestIssuedSameSite>[2] = [],
-  ) => attestIssuedSameSite<PersonaCookieRecord>([jar], exchanges, prior)[0]?.issuedSameSite
+  ) =>
+    attestIssuedSameSite<PersonaCookieRecord>([jar], cookiesIssuedBy(exchanges), prior)[0]
+      ?.issuedSameSite
 
   test('only an exact, unanimous, jar-consistent issue attests', () => {
     assert.equal(attested([issuing('sid=v1; Path=/')]), 'omitted')

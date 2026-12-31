@@ -38,7 +38,7 @@ import { programFiles } from './lab-program-files.mjs'
 export const FIRESTORE_EMULATOR_VARIABLE = 'FIRESTORE_EMULATOR_HOST'
 /** What of Firestore the lab leaves out so far. */
 export const FIRESTORE_NOT_COVERED = Object.freeze([
-  'Firestore: BulkWriter on a server', 'Firestore: missing indexes', "Firestore in Kovo's own browser",
+  'Firestore: BulkWriter on a server', 'Firestore: missing indexes', 'Firestore: changes by the pages that a scan opens',
 ])
 
 const PROGRAM = ['lab-firestore', 'lab-sign-in', 'lab-firebase/keys.mjs']

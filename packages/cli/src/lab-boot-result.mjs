@@ -21,7 +21,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
  *       | import('./lab-sign-in-services.mjs').ServiceWarning
- *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
+ *       | import('./lab-restore.mjs').RefillWarning | import('./lab-restore.mjs').OtherKovoWarning
+ *       | import('./lab-stand-in-data.mjs').DataLostWarning
  *       | import('./lab-firestore.mjs').FirestoreEmptyWarning
  *       | import('./lab-firestore-save.mjs').NotSavedWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning

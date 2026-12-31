@@ -71,9 +71,10 @@ function pageMethods(path: string): 'GET' | 'POST' | null {
 }
 
 /**
- * The headers that let a page read the answer at `path`, when its address is on the list; null where no page reads. The list is Auth0's
- * "Allowed Web Origins" (https://auth0.com/docs/get-started/applications/application-settings, read on 2026-12-31). A browser that asks
- * first names no client, so the lists of all clients of the tenant count together.
+ * The headers that let a page read the answer at `path`, when its address is on the list; null where no page reads. The list stands for
+ * Auth0's "Allowed Origins (CORS)" and "Allowed Web Origins", and holds the addresses of the client's callbacks too
+ * (https://auth0.com/docs/get-started/applications/set-up-cors, read on 2026-12-31): the lab's planning makes it, `planLabIdp` in
+ * `packages/cli/src/lab-idp.mjs`. A browser that asks first names no client, so the lists of all clients of the tenant count together.
  */
 export function auth0PageHeaders(
   { clients }: LabIdpAuth0Config,

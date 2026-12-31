@@ -477,8 +477,8 @@ Point the app at the emulators with the settings it already has. The Admin SDKs 
 never `localhost`. Never set `FIREBASE_AUTH_EMULATOR_HOST`: the `auth` emulator accepts tokens that nobody issued, so a test with one
 proves nothing about the real app, and Kovo refuses a lab that has it beside the `firebase` block.
 
-**What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs Firestore or the Realtime Database. `kovo guide
-firebase` says what to tell the user then.
+**What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs the Realtime Database, or a Firestore that is
+not Kovo's. `kovo guide firebase` says what to tell the user then.
 
 ## WorkOS
 

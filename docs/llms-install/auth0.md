@@ -45,11 +45,12 @@ no session, so a page that is loaded anew may ask for the sign-in again.
 - `clients` has one entry per app of the tenant. `name` is yours, in lower case. `redirectUris` are the app's callback paths or full
   URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
   `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
-  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `webOrigins` is Auth0's
-  "Allowed Web Origins": whose pages may read the tenant's answers. Leave it out when only the app's own pages do. Else list every
-  address with scheme, host and port, and `/` for the app's own: `["/", "http://localhost:5173"]`. `management` is for a
-  client whose server calls the Management API ("Users and roles through the Management API" below), and `loginUri` for one that people
-  are invited to ("Organizations and invitations through the Management API").
+  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `webOrigins` stands
+  for Auth0's "Allowed Origins (CORS)" and "Allowed Web Origins": whose pages may read the tenant's answers. **The address of a callback
+  counts by itself, as at Auth0, and needs no line.** Leave `webOrigins` out when only the app's own pages and those at a callback's
+  address read. Else list every other address with scheme, host and port, and `/` for the app's own: `["/", "http://localhost:5173"]`.
+  `management` is for a client whose server calls the Management API ("Users and roles through the Management API" below), and
+  `loginUri` for one that people are invited to ("Organizations and invitations through the Management API").
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
   `"rbac": true` stands for "Enable RBAC" together with "Add Permissions in the Access Token" in Auth0's settings: then a token holds
   only the rights of its account. Without it, **every account gets every right of that API it asks for**, as at Auth0. The code does not
@@ -276,8 +277,8 @@ again. It asks nobody to confirm signing out, and `logout_hint` and `federated` 
 ## A page that the tenant does not answer
 
 The browser's console says "blocked by CORS policy", or the library says "Failed to fetch", and `kovo lab logs kovo-ext --json` has
-`refused (204 origin_not_listed)`: the page has an address that no client lists. If production allows it, add it to `webOrigins` of the
-client and boot again. A page may read `/oauth/token`, `/oauth/revoke`, `/userinfo` and what is under `/.well-known/`, without cookies
+`refused (204 origin_not_listed)`: the page has an address that no client has in its `redirectUris` or `webOrigins`.
+If production allows it, add it to `webOrigins` of the client and boot again. A page may read `/oauth/token`, `/oauth/revoke`, `/userinfo` and what is under `/.well-known/`, without cookies
 (`credentials: 'include'` reads nothing).
 
 ## What the lab does not have

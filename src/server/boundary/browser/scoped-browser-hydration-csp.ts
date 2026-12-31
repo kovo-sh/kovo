@@ -85,12 +85,12 @@ class CdpHydrationChannel {
     this.listening = listening
   }
 
-  /** One that waits for news counts while the page has no first answer yet to what it asked for there. */
+  /** One that waits for news counts like any other but while it only listens: an answer that passed the host is not yet in the page. */
   inflightRequests(): number {
-    const awaiting = [...this.waits.values()].filter(
-      ({ method, url }) => (this.listening.awaitedBy(method, url) ?? []).length > 0,
+    const brings = [...this.waits.values()].filter(
+      ({ method, url }) => !this.listening.onlyListens(method, url),
     )
-    return this.inflight.size + awaiting.length
+    return this.inflight.size + brings.length
   }
 
   observeRequest(params: unknown): void {

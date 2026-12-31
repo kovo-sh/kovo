@@ -264,6 +264,7 @@ describe('browser session and page C-8 options', () => {
           ...rendered,
           openLivePage: (persona, opts) => {
             opened.push({ dialogNonces: opts.dialogNonces(), viewport: opts.emulation.viewport })
+            for (const what of ['commit', 'commit', 'patch']) opts.onHeldBack(`held back: ${what}`)
             return rendered.openLivePage(persona, opts)
           },
         }),
@@ -311,6 +312,17 @@ describe('browser session and page C-8 options', () => {
     )
     assert.ok(opened[1]!.dialogNonces[0]!.length >= 32, 'the page holds the minted plaintext')
     assert.ok(!JSON.stringify(out).includes(opened[1]!.dialogNonces[0]!))
+  })
+
+  test('a script reads once what its pages wanted to change and Kovo held back', async () => {
+    const { out } = await pageRound(`await kovo.user('alice').newPage()
+      await kovo.user('alice').newPage()
+      console.log('done')`)
+    assert.deepEqual(out.consoleLines, [
+      '[warn] held back: commit',
+      '[warn] held back: patch',
+      'done',
+    ])
   })
 
   test('invalid options fail closed: a weak nonce or page option opens nothing', async () => {

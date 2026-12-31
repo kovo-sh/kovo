@@ -114,8 +114,6 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
         return `requests from ${r.jars.join(' and ')}`
       case 'ambiguous_writes':
         return `${r.writes} state-changing requests`
-      case 'trailing_after_write':
-        return `${r.trailing} request(s) after its state-changing request`
       case 'ambiguous_reads':
         return `${r.sent} requests`
       default:

@@ -22,7 +22,8 @@ on a branch whose commit has no image yet, it runs the nearest published one and
 server after every start and stops with an `error` envelope naming both versions if they differ; run its
 `remediation[].command` (`kovo up --pull --json`). After a reinstall, the next `kovo setup` or `kovo lab boot` moves
 a running server to the new CLI's image by itself; only a `--tag` you pass or `KOVO_IMAGE` overrides it.
-`kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` never swaps the server alone. It says when
+`kovo status --json` (`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install, `kovo upgrade` never swaps the server alone. While the server
+is still the one from before the reinstall, it is an `error` with that same command. It says when
 the install is already the newest commit of its ref (`ok`). Otherwise nothing has changed yet: it returns `env_missing` with
 `data.complete` `false`, and `remediation[].command` is the installer line for that same ref. Run it, then `kovo setup --json`.
 

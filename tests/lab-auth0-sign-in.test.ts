@@ -1831,7 +1831,7 @@ test("a page of the app's own address may read the tenant's answers, and one of 
     forPage(lab.send('GET', '/.well-known/jwks.json', [['Origin', origin]]))
   for (const origin of [APP, elsewhere])
     assert.deepEqual(keys(listed, origin), { ...mayRead, 'access-control-allow-origin': origin })
-  assert.deepEqual(keys(withOrigins([]), APP), {}, 'nobody, so the answer is the same for all')
+  assert.deepEqual(keys(withOrigins([]), APP), mayRead, 'the address of its callback')
 
   // A lab booted before the setting existed: its state has none, and then no page reads.
   lab.restart(lab.config, state => {
@@ -1840,6 +1840,31 @@ test("a page of the app's own address may read the tenant's answers, and one of 
     return old
   })
   assert.deepEqual(keys(lab, APP), mayRead, 'the boot brings it')
+  const older = structuredClone(lab.config)
+  for (const provider of older.providers)
+    if (provider.kind === 'auth0') for (const client of provider.clients) delete client.webOrigins
+  lab.restart(older)
+  assert.deepEqual(keys(lab, APP), {}, 'nobody, so the answer is the same for all')
+
+  // A callback's address counts without a line in `webOrigins`, and only that address.
+  const vite = { ...spa, redirectUris: [`${elsewhere}/callback`] }
+  const byCallback = auth0Lab(t, { ...SIGN_IN, auth0: { ...TENANT, clients: [web, vite] } })
+  assert.deepEqual(byCallback.tenant.clients[1]?.webOrigins, [APP, elsewhere])
+  assert.deepEqual(keys(byCallback, elsewhere), {
+    ...mayRead,
+    'access-control-allow-origin': elsewhere,
+  })
+  for (const third of ['http://localhost:5174', 'https://localhost:5173', 'null'])
+    assert.deepEqual(keys(byCallback, third), { vary: 'Origin' }, third)
+
+  // A callback in an app's own scheme has no such address.
+  const repo = labRepo(t, { signIn: SIGN_IN })
+  const file = labIdpCli.readLabSignIn(repo)
+  labIdpCli.mintSignInClients(repo, file)
+  file.providers[0].clients[1].redirectUris = ['com.app-a://callback']
+  assert.deepEqual(labIdpCli.planLabIdp(repo, file, [APP]).providers[0].clients[1].webOrigins, [
+    APP,
+  ])
 })
 
 test('a malformed signIn.auth0 is refused, naming the field', t => {

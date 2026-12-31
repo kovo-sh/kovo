@@ -48,8 +48,8 @@ function read(t, manifest) {
 
 test('the block gives what the service needs; what it leaves out is what a new Firebase project does', t => {
   assert.deepEqual(read(t, {}), { kind: 'off' })
-  const { block, ...firebase } = read(t, { firebase: BLOCK })
-  assert.deepEqual(block, BLOCK)
+  const { block, written, ...firebase } = read(t, { firebase: BLOCK })
+  assert.deepEqual([block, written], [BLOCK, BLOCK])
   assert.deepEqual(firebase, {
     kind: 'on',
     projectId: 'app-a',
@@ -387,6 +387,13 @@ test('a restart knows a block that changed since the boot, was added or was take
   assert.deepEqual(recordsSignInServices(data, servicesOf(withFirestore(t))), { kind: 'same' })
   const edited = recordsSignInServices(data, servicesOf(withFirestore(t, `${RULES}// a new line`)))
   assert.match(edited.what, /or its rules file config\/firestore\.rules, changed since/)
+  // An older Kovo made its hash of the block as written too, so another one proves a change.
+  const older = text.replace(
+    /"sh\.kovo\.lab-firebase-written":\s*"[0-9a-f]{64}"/g,
+    `"sh.kovo.lab-firebase-block":"${'0'.repeat(64)}"`,
+  )
+  assert.notEqual(older, text)
+  assert.equal(recordsSignInServices(older, servicesOf(firebase)).kind, 'changed')
 })
 
 test('no lab file may take a name of its services and volumes', t => {
@@ -502,7 +509,7 @@ test('the ready message names the hosts, the path of the key and what is not cov
   assert.ok(!data.untested.some(what => /by requests/.test(what)))
   assert.ok(!data.untested.includes('Firestore'))
   assert.ok(data.untested.includes('Realtime Database'))
-  for (const says of [/BulkWriter on a server/, /indexes/, /Kovo's own browser/])
+  for (const says of [/BulkWriter on a server/, /indexes/, /pages that a scan opens/])
     assert.ok(data.untested.some(what => says.test(what)) && says.test(data.note), String(says))
   assert.ok(!data.untested.some(what => /listen/.test(what)))
   assert.match(

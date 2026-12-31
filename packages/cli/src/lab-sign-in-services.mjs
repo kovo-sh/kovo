@@ -8,7 +8,8 @@
 //             or in the lab's own database: then it starts after that, and what that waits for does not wait for the service
 //   hosts     each leads to one service. An entry takes a host from the lab's own sign-in provider (`lab-idp.mjs`) when both have it.
 //             Two entries that share one cannot be in the same lab, and Kovo refuses that before anything is written or started
-//   change    a label on the service holds a hash of the block: a restart runs what the boot recorded, so a changed block needs a boot
+//   change    a label on the service holds a hash of the block as the user wrote it: a restart runs what the boot recorded, so a changed
+//             block needs a boot. What Kovo makes of the block does not count: an update may add a setting with a default
 //   check     `lab-sign-in-checks.mjs`, at every boot and restart
 //   names     no lab file may use those of an entry's containers and volumes, and Kovo knows its own by them ({@link signInContainers})
 //   accounts  of the block (`accountsAt`): `kovo persona add --all-lab-accounts` adds them (`persona-add-lab-accounts.mjs`)
@@ -90,7 +91,8 @@ import { WORKOS } from './lab-workos.mjs'
  *   `name`: of the block in `.kovo/lab.json`, and of the vendor in routes and reports;
  *   `label`: what the messages call it, before the word "service";
  *   `product`: "the app signs in with ...";
- *   `read`: the block, checked. `on.block` is what of it the service is started from;
+ *   `read`: the block, checked. `on.written` is the block as the lab file has it, without what it says to Kovo alone; `on.block`: what
+ *   an older Kovo made its fingerprint of ({@link olderFingerprint}), the same object when that was the block as written;
  *   `alsoReads`: files of the repo that count as a part of the block;
  *   `makeKeys`: puts what the app and the service share into `.kovo/.env` of the repo, once, before Compose reads that file;
  *   `volume`: with its data, null when it keeps none itself;
@@ -137,13 +139,22 @@ const HOME = '/home/node'
 const HEALTHY = Object.freeze({ condition: 'service_healthy' })
 
 const sha256 = text => createHash('sha256').update(text).digest('hex')
-/** @param {ServiceOn} service */
-const blockHash = ({ entry, on }) => {
-  const texts = entry.alsoReads(on).map(({ text }) => text)
-  return sha256(JSON.stringify(texts.length > 0 ? [on.block, ...texts] : on.block))
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+/** For `JSON.stringify`: the names of an object in one order, however the file has them. */
+const inOrder = (_, value) =>
+  isObject(value) ? Object.fromEntries(Object.keys(value).sort().map(name => [name, value[name]])) : value
+/** @param {ServiceOn} service @returns {string[]} */
+const textsOf = ({ entry, on }) => entry.alsoReads(on).map(({ text }) => text)
+/** Of what the user wrote: the block and the files that count as a part of it. @param {ServiceOn} service */
+const fingerprint = service => sha256(JSON.stringify([service.on.written, ...textsOf(service)], inOrder))
+/** What a Kovo before {@link fingerprint} recorded, of what it made of the block. @param {ServiceOn} service */
+const olderFingerprint = service => {
+  const texts = textsOf(service)
+  return sha256(JSON.stringify(texts.length > 0 ? [service.on.block, ...texts] : service.on.block))
 }
 /** On the service: a hash of the block, and one of its files, so that compose replaces the container when they change. */
-const blockLabel = ({ name }) => `sh.kovo.lab-${name}-block`
+const writtenLabel = ({ name }) => `sh.kovo.lab-${name}-written`
+const olderLabel = ({ name }) => `sh.kovo.lab-${name}-block`
 const filesLabel = ({ name }) => `sh.kovo.lab-${name}-files`
 const settingsFile = ({ name }) => `${name}/settings.json`
 /** A module of the service's program, with its settings. @param {SignInService<any>} entry @param {string} module */
@@ -255,7 +266,7 @@ export function withSignInServices(aliases, model, services, transparent, aliasO
     /** What a service of Kovo's runs from: its container is made anew when that changes. @param {string} name */
     const labelsOf = name => {
       const files = transparent.leaves.find(leaf => leaf.composeService === name)?.files
-      return { [blockLabel(entry)]: blockHash(service), [filesLabel(entry)]: sha256(JSON.stringify(files)) }
+      return { [writtenLabel(entry)]: fingerprint(service), [filesLabel(entry)]: sha256(JSON.stringify(files)) }
     }
     composed[entry.service] = {
       ...HARDENED,
@@ -283,18 +294,36 @@ export function withSignInServices(aliases, model, services, transparent, aliasO
 /**
  * Whether a recorded override runs the services that `.kovo/lab.json` asks for now: a restart runs the recorded ones.
  * @param {string} override the lab record's @param {ServiceOn[]} services
- * @returns {{ kind: 'same' } | { kind: 'changed', what: string }} `what`: a sentence
+ * @returns {{ kind: 'same' } | { kind: 'changed', what: string } | { kind: 'cannot_tell', what: string }} `what`: a sentence;
+ *   `cannot_tell`: an older Kovo recorded what it made of a block, and this one makes something else of it. The user may have changed nothing
  */
 export function recordsSignInServices(override, services) {
   const recorded = readOverride(override).services
+  /** @type {string[]} */
+  const unsure = []
   // Every entry is asked, for a block may have been taken out.
   for (const entry of SIGN_IN_SERVICES) {
     const now = services.find(service => service.entry === entry)
-    if (recorded?.[entry.service]?.labels?.[blockLabel(entry)] === (now && blockHash(now))) continue
+    const booted = recorded?.[entry.service]
+    if (booted === undefined && now === undefined) continue
+    if (booted !== undefined && now !== undefined) {
+      const written = booted.labels?.[writtenLabel(entry)]
+      if (written === fingerprint(now)) continue
+      if (written === undefined) {
+        if (booted.labels?.[olderLabel(entry)] === olderFingerprint(now)) continue
+        if (now.on.block !== now.on.written) {
+          unsure.push(`\`${entry.name}\``)
+          continue
+        }
+      }
+    }
     const orFiles = now === undefined ? '' : entry.alsoReads(now.on).map(({ what }) => `, or ${what},`).join('')
     return { kind: 'changed', what: `\`${entry.name}\` in .kovo/lab.json${orFiles} changed since this lab was booted.` }
   }
-  return { kind: 'same' }
+  if (unsure.length === 0) return { kind: 'same' }
+  const what = `Another version of Kovo booted this lab, so Kovo cannot tell whether it runs what ${unsure.join(' and ')} in .kovo/lab.json ` +
+    'says now.'
+  return { kind: 'cannot_tell', what }
 }
 
 /**
