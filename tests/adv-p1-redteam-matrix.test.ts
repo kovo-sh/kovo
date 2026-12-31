@@ -257,7 +257,10 @@ test('RT-10: the reproducer sends every scenario to the named origin and names n
     res.end('ok')
   })
   await new Promise<void>(resolve => app.listen(0, '127.0.0.1', resolve))
-  t.after(() => app.close())
+  t.after(() => {
+    app.closeAllConnections()
+    app.close()
+  })
   const origin = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
   const script = join(f.outDir, ids[0]!, 'reproducer.mjs')
   const dry = await run(process.execPath, [script])

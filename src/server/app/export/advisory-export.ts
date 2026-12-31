@@ -33,6 +33,7 @@ import { z } from 'zod'
 import { dynamicRetestVerdicts, patchProposalStatuses } from '../../../domain.ts'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
 import { cvssV31Severity } from '../../../shared/cvss-v31.ts'
+import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { isGate6CertifiedPatch, type Gate6AdvisoryExportResult } from '../../execution.ts'
 import { exportablePatchDiff, zdrAltersPatchCode } from '../../remediation/patch-code-redaction.ts'
 import type { PatchProposal, Store } from '../../store.ts'
@@ -286,8 +287,7 @@ function blindedDeep(run: AdvisoryRun, value: unknown): unknown {
 /** The neutral name of the account a step is sent as; `undefined`: nobody is signed in. */
 function accountOf({ blinding }: AdvisoryRun, handle: string | undefined): string | undefined {
   const name = handle?.trim() ?? ''
-  const anonymous = ['', 'anon', 'anonymous'].includes(name.toLowerCase())
-  if (anonymous) return undefined
+  if (isUnauthenticatedPersonaId(name)) return undefined
   return blinding.actors.find(a => a.handle === name)?.slot ?? 'ACTOR_UNLISTED'
 }
 
