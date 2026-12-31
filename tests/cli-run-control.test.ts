@@ -206,7 +206,8 @@ test('the first scan of a project asks for its budget, and starts nothing before
   assert.equal(env.status, 'needs_human')
   assert.deepEqual(env.data, {
     question,
-    message: `No scan has started. Ask the user this question word for word, and start nothing without a yes: ${question}`,
+    message:
+      'No scan has started. Ask the user the question in data.question word for word, and start nothing without a yes.',
   })
   const again = `kovo scan --project ${PROJECT_ID} --goal 'the user'\\''s notes' ${at.join(' ')}`
   assert.deepEqual(

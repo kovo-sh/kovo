@@ -38,13 +38,12 @@ function withBudget(ctx, flags, preset) {
  * @param {{ platform: string }} ctx @param {Record<string, unknown>} flags as they were typed @param {string} provider who is paid
  */
 export function budgetAnswer(ctx, flags, provider) {
-  const asked = question(provider)
   const token = flags.token === undefined ? '' : ', with your --token again, which Kovo does not print'
   const on = (/** @type {string} */ said, /** @type {keyof typeof BUDGET_PRESETS} */ preset) =>
     ({ text: `If the user says ${said} (at most $${BUDGET_PRESETS[preset]})${token}`, command: withBudget(ctx, flags, preset) })
   return {
-    message: `No scan has started. Ask the user this question word for word, and start nothing without a yes: ${asked}`,
-    data: { question: asked },
+    message: 'No scan has started. Ask the user the question in data.question word for word, and start nothing without a yes.',
+    data: { question: question(provider) },
     fixes: [on('yes', 'standard'), on('quick', 'quick'), on('deep', 'deep')],
   }
 }

@@ -150,7 +150,11 @@ async function fakeKovo(t: T, status = 'complete', body: ReportBody = undefined)
   )
   const handlers: Record<string, (data: any) => unknown> = {
     createProject: () => ({ id: PROJECT_ID }),
-    projectData: () => ({ assets: [{ origin: 'http://app.test', thirdParty: false }] }),
+    // Kovo has scanned it before: only a first scan asks for its budget.
+    projectData: () => ({
+      assets: [{ origin: 'http://app.test', thirdParty: false }],
+      runs: [{ id: RUN_ID }],
+    }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: () => ({ ok: true }),
     runData: () => runPayload(status, body),
