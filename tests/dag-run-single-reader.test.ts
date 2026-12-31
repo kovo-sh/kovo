@@ -13,9 +13,8 @@ import { test, type TestContext } from 'node:test'
 import { bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
 import { readDagRunDir, readDagRuns } from '../scripts/lib/dag-run-dir-reap.mts'
-import { planAttemptSalvage } from '../scripts/lib/kovo-dispatch-auto-salvage.mts'
 import { autoSalvageLogLine } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
-import { liveLeaseHolders } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import { liveLeaseHolders, planAttemptSalvage } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 
 const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
 const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }

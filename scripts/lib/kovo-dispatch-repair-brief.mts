@@ -18,7 +18,7 @@
  * Auto-salvage (`planAutoSalvage`): a near-miss bounce whose failed check (full merge-gate log, or the pre-queue check's
  * failing-file list) names ONLY 1..AUTO_SALVAGE_ADMIT_COUNT failing non-kernel `tests/**` files, none held by another live
  * stream, appends those files to the repair brief's authorized edit set (`buildRepairPrompt` salvage section) instead of
- * being abandoned. Planned anew for each attempt (kovo-dispatch-auto-salvage.mts). Anything else fails closed.
+ * being abandoned. Planned anew for each attempt (kovo-dispatch-repair-claim.mts). Anything else fails closed.
  */
 import type { SpawnSyncOptions } from 'node:child_process'
 import { createHash } from 'node:crypto'

@@ -22,7 +22,6 @@ import {
   type NamedDeletionRepair,
 } from './kovo-dispatch-gate-repair.mts'
 import { REPAIR_DEFERRED_RED_MAIN } from './kovo-dispatch-dag-red-main.mts'
-import { planAttemptSalvage } from './kovo-dispatch-auto-salvage.mts'
 import { classifyMergeResult, extractMergeErrorSummary } from './kovo-dispatch-merge-failure.mts'
 import { deferAutoRepairOnRedMain, type RedMainHold } from './kovo-dispatch-red-main.mts'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
@@ -31,6 +30,7 @@ import {
   buildRepairPrompt,
   type RepairTier,
 } from './kovo-dispatch-repair-brief.mts'
+import { planAttemptSalvage } from './kovo-dispatch-repair-claim.mts'
 import { preflightIndexLock, type GitRunner } from './kovo-dispatch-stale-index-lock.mts'
 import {
   MAX_UNRELATED_FLAKE_REMERGES,
