@@ -8,8 +8,11 @@ import {
   thinkingLevels,
 } from './swarm-board.ts'
 
+/** What the default model is called in the name of a new profile. */
+export const DEFAULT_MODEL_LABEL = 'DeepSeek V4.1 Flash'
+
 export const DEFAULT_PROVIDER = {
-  name: 'OpenRouter DeepSeek V4.1 Flash',
+  name: `OpenRouter ${DEFAULT_MODEL_LABEL}`,
   endpoint: 'https://openrouter.ai/api/v1',
   model: 'deepseek/deepseek-v4.1-flash-1017',
   protocol: 'responses' as const,
@@ -34,10 +37,11 @@ export const MIN_EXPLICIT_CONTEXT_WINDOW = 8_192
 
 /**
  * DeepSeek V4.1 Flash served under any provider's model alias, case-insensitive: vendor-prefixed or bare, any date
- * suffix (`deepseek/deepseek-v4.1-flash-1017`, `DeepSeek-V4.1-Flash-1017`, `deepseek-v4.1-flash`, `<vendor>-dsv41flash-1017`).
+ * suffix (`deepseek/deepseek-v4.1-flash-1017`, `DeepSeek-V4.1-Flash-1017`, `deepseek-v4.1-flash`, `<vendor>-dsv41flash-1017`),
+ * or with a `p` for the point (`accounts/<vendor>/models/deepseek-v4p1-flash-1017`).
  */
 const FLASH_FAMILY_MODEL_RE =
-  /(?:^|[/:_-])(?:deepseek[-_.]?v4[-_.]?1|dsv4[-_.]?1)[-_.]?flash(?:$|[-_.:@])/i
+  /(?:^|[/:_-])(?:deepseek[-_.]?v4[-_.p]?1|dsv4[-_.p]?1)[-_.]?flash(?:$|[-_.:@])/i
 export function isFlashFamilyModelId(model: string | undefined | null): boolean {
   if (typeof model !== 'string') return false
   const trimmed = model.trim()
@@ -185,7 +189,7 @@ export type ProviderRouting = z.output<typeof providerRoutingSchema>
 export const promptRetentions = ['none', 'allowed'] as const
 export type PromptRetention = (typeof promptRetentions)[number]
 
-/** Where the OpenRouter hosts that serve a model must be. */
+/** Where the hosts that serve a model must be: OpenRouter's, or those of a provider with its own US hosts (`regionsAt`). */
 export const hostRegions = ['any', 'us', 'eu'] as const
 export type HostRegion = (typeof hostRegions)[number]
 
