@@ -44,7 +44,11 @@ function gate(t: TestContext, packages: 'installed' | 'incomplete' | null) {
   const modules = join(worktree, 'node_modules')
   if (packages === 'installed') symlinkSync(realpathSync(join(ROOT, 'node_modules')), modules)
   if (packages === 'incomplete') mkdirSync(modules)
-  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_TMPDIR: root, KOVO_COMPUTE_POOL: PARKED }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...{ KOVO_TMPDIR: root, KOVO_COMPUTE_POOL: PARKED },
+    KOVO_WORKER_MEM_CAP: '0', // without NODE_TEST_CONTEXT the gate would create real scopes on this host
+  }
   delete env.NODE_TEST_CONTEXT
   const reproScript = (from: string) =>
     `const { confirms } = await import(process.argv[2] + '/${from}')\n` +

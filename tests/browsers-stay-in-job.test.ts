@@ -109,18 +109,28 @@ for (const [from, bus] of STARTS) {
         [codex.DBUS_SESSION_BUS_ADDRESS, codex.KOVO_SESSION_BUS_ADDRESS],
         [OFF, REAL],
       )
-      let agy: Readonly<Record<string, string | undefined>> = {}
-      await runAgyWorker({
+      // The whole path of an agy session: its scope calls have the bus, the agy they start has not.
+      const [agyBin, agySaid] = [join(dir, 'agy'), join(dir, 'agy-said')]
+      writeFileSync(agyBin, `#!/bin/bash\n${SAY_BUS} > '${agySaid}'\necho '{"result":"ok"}'\n`)
+      chmodSync(agyBin, 0o755)
+      const before = calls().length
+      const agyRun = await runAgyWorker({
         ...{ mode: 'research', model: 'neon', worktree: dir, prompt: 'p', localLease: null },
-        env: { ...baseEnv, KOVO_STATE_DIR: dir, KOVO_CACHE_DIR: dir, KOVO_TMPDIR: dir },
-        spawnImpl: (_bin, _argv, opts) => {
-          agy = opts.env ?? {}
-          throw new Error('scripted')
+        env: {
+          ...baseEnv,
+          ...{ KOVO_STATE_DIR: dir, KOVO_CACHE_DIR: dir, KOVO_TMPDIR: dir },
+          ...{ KOVO_DISPATCH_AGY_BIN: agyBin, KOVO_WORKER_MEM_CAP: '1' },
         },
       })
-      assert.deepEqual([agy.DBUS_SESSION_BUS_ADDRESS, agy.KOVO_SESSION_BUS_ADDRESS], [OFF, REAL])
+      assert.equal(agyRun.exitCode, 0, agyRun.reason ?? '')
+      assert.equal(readFileSync(agySaid, 'utf8').trim(), IN_JOB_SAID)
+      const agyCalls = calls().slice(before)
+      assert.deepEqual([...new Set(agyCalls)].sort(), [`systemctl ${REAL}`, `systemd-run ${REAL}`])
       makeSystemRunner(baseEnv)('systemctl', ['--user', 'show'])
-      assert.deepEqual(calls(), [`systemd-run ${REAL}`, `systemd-run ${REAL}`, `systemctl ${REAL}`])
+      assert.deepEqual(
+        [...calls().slice(0, before), ...calls().slice(before + agyCalls.length)],
+        [`systemd-run ${REAL}`, `systemd-run ${REAL}`, `systemctl ${REAL}`],
+      )
     },
   )
 
