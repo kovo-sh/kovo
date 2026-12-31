@@ -88,6 +88,15 @@ test('another region brings its listed price, and leaves every other price alone
   const us = { endpoint: defaults.endpoint, region: 'us' as const }
   assert.equal(autoLimitPrefill(defaults, 'outputCostPerMtok', defaults.model, us), '1.8')
   assert.equal(autoLimitPrefill(defaults, 'contextWindow', defaults.model, us), '1048576')
+  // One name for the model in both regions, and a smaller window than elsewhere.
+  const together = defaultModelSetup(knownProviders.find(({ id }) => id === 'together')!)
+  assert.equal(together.contextWindow, 1_000_000)
+  const atTogether = { ...editedProfile, ...together }
+  const togetherUs = { endpoint: together.endpoint, region: 'us' as const }
+  assert.equal(
+    autoLimitPrefill(atTogether, 'outputCostPerMtok', together.model, togetherUs),
+    '1.5',
+  )
   const inUs = { endpoint: editedProfile.endpoint, region: 'us' as const }
   assert.equal(autoLimitPrefill(editedProfile, 'outputCostPerMtok', 'vendor/model-a', inUs), '15')
 })

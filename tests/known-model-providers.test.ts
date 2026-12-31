@@ -1,5 +1,5 @@
 /**
- * DeepInfra and Fireworks as providers with a name: a key check, turns with tools, refusals, the US choice and the budget,
+ * DeepInfra, Fireworks and Together as providers with a name: a key check, turns with tools, refusals, the US choice and the budget,
  * over the real way out (`EgressGateway`) to a stand-in on this machine. No key and no call here is real.
  */
 import assert from 'node:assert/strict'
@@ -52,18 +52,24 @@ const refusal = (status: number, body: unknown, everywhere = false) => ({
   everywhere,
 })
 const REFUSALS = {
-  'fixture-key-refused': refusal(401, { detail: 'User is not authorized' }, true),
-  'fixture-key-no-money': refusal(402, { detail: { error: 'positive balance needed' } }),
+  'fixture-key-refused': refusal(401, { error: { code: 'invalid_api_key' } }, true),
+  'fixture-key-no-money': refusal(402, {
+    detail: { error: 'You need positive balance to do inference' },
+  }),
   'fixture-key-suspended': refusal(412, { error: { code: 'PRECONDITION_FAILED' } }),
   'fixture-key-too-many': refusal(429, { error: { code: 'engine_overloaded' } }),
-  'fixture-key-no-model': refusal(404, { error: { code: 'NOT_FOUND' } }),
+  'fixture-key-no-model': refusal(404, {
+    error: { code: 'NOT_FOUND', message: 'Model not found, inaccessible, and/or not deployed' },
+  }),
   'fixture-key-forbidden': refusal(403, { detail: { error: "no 'inference' scope" } }),
+  'fixture-key-forbidden-everywhere': refusal(403, { error: { message: 'Forbidden' } }, true),
 }
 type RefusedKey = keyof typeof REFUSALS
 
 const named = (id: string): KnownProvider => knownProviders.find(known => known.id === id)!
 const deepInfra = named('deepinfra')
 const fireworks = named('fireworks')
+const together = named('together')
 
 /** The profile the sheet makes of a name and a key. */
 const profileAt = (
@@ -138,7 +144,10 @@ function openStore(t: TestContext): Store {
 
 test('every name of the default model is the same model, with its window', () => {
   const names = knownProviders.map(defaultModelAt)
-  assert.equal(new Set(names).size, 3)
+  assert.deepEqual(
+    knownProviders.map(({ id }) => id),
+    ['openrouter', 'deepinfra', 'fireworks', 'together'],
+  )
   for (const name of [...names, 'accounts/fireworks/routers/deepseek-v4p1-flash-1017-us']) {
     assert.ok(isFlashFamilyModelId(name), name)
     assert.ok(sameModelFamily(name, names[0]), name)
@@ -148,7 +157,7 @@ test('every name of the default model is the same model, with its window', () =>
 })
 
 describe('turns', () => {
-  for (const known of [deepInfra, fireworks])
+  for (const known of [deepInfra, fireworks, together])
     test(`${known.name}: a stream with a tool call, then its result, in the body it documents`, async () => {
       const usage: UsageEvent[] = []
       const { events, result } = await turn(profileAt(known), [asked], usage)
@@ -179,6 +188,7 @@ describe('turns', () => {
         max_tokens: 32_768,
         parallel_tool_calls: true,
         reasoning_effort: 'high',
+        ...(known === together ? { reasoning: { enabled: true } } : {}),
       })
       assert.equal(typeof prompt_cache_key, 'string')
       assert.equal((tools as unknown[]).length, 1)
@@ -201,12 +211,14 @@ describe('turns', () => {
       assert.ok(Math.abs(usage.at(-1)!.costUsd! - cost) < 1e-12)
     })
 
-  test('Fireworks in the United States: its US address, its US name for the model', async () => {
+  test('in the United States: the US address, and the US name for the model where there is one', async () => {
+    await turn(profileAt(together, KEY, 'us'), [asked])
     await turn(profileAt(fireworks, KEY, 'us'), [asked])
     await turn({ ...profileAt(fireworks, KEY, 'us'), model: 'accounts/x/models/other' }, [asked])
     assert.deepEqual(
       standIn.calls.map(({ host, body }) => [host, body.model]),
       [
+        ['us-api.together.ai', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
         ['us.api.fireworks.ai', 'accounts/fireworks/routers/deepseek-v4p1-flash-1017-us'],
         ['us.api.fireworks.ai', 'accounts/x/models/other'],
       ],
@@ -225,10 +237,17 @@ describe('refusals in words', () => {
     [fireworks, 'fixture-key-no-money', 'any', 'quota', /Fireworks account has no credit left/],
     [fireworks, 'fixture-key-suspended', 'any', 'quota', /Fireworks account is suspended/],
     [fireworks, 'fixture-key-no-model', 'any', 'server', /no model with this ID that your account/],
+    [fireworks, 'fixture-key-no-model', 'any', 'server', /name may be wrong; .*nothing about the key/],
     [fireworks, 'fixture-key-too-many', 'any', 'rate_limited', /rate limit/],
     [fireworks, 'fixture-key-forbidden', 'any', 'auth', /rejected the API key/],
     // 403 at the US address is about the model there, never about the key.
     [fireworks, 'fixture-key-forbidden', 'us', 'no_allowed_host', /in the United States/],
+    [together, 'fixture-key-refused', 'any', 'auth', /rejected the API key/],
+    [together, 'fixture-key-no-money', 'any', 'quota', /first payment yet \(at least 15 dollars\)/],
+    [together, 'fixture-key-forbidden', 'any', 'server', /does not let your account use this model/],
+    [together, 'fixture-key-no-model', 'any', 'server', /model's name may be wrong/],
+    [together, 'fixture-key-no-model', 'us', 'no_allowed_host', /in the United States/],
+    [together, 'fixture-key-no-money', 'us', 'quota', /Together account has no credit left/],
   ]
   test('each answer is the failure it stands for, and says so', async () => {
     for (const [known, key, region, kind, says] of cases) {
@@ -244,7 +263,7 @@ describe('key check', () => {
     probeProviderKey({ endpoint: known.endpoint, protocol: known.protocol, key })
 
   test('asks for the model list, then makes one small call; a refused key gets no call', async () => {
-    for (const known of [deepInfra, fireworks]) {
+    for (const known of [deepInfra, fireworks, together]) {
       assert.deepEqual(await check(known, KEY), { kind: 'ok' })
       const { pathname } = new URL(known.endpoint)
       const routes = standIn.calls.splice(0).map(({ route }) => route)
@@ -262,6 +281,14 @@ describe('key check', () => {
     })
     assert.equal((await check(deepInfra, 'fixture-key-no-money')).kind, 'no_credit')
     assert.equal((await check(deepInfra, 'fixture-key-too-many')).kind, 'unchecked')
+    assert.equal((await check(together, 'fixture-key-no-money')).kind, 'no_credit')
+    // Together's 403 is about the account, also on the model list; DeepInfra's is about the key.
+    const everywhere = 'fixture-key-forbidden-everywhere'
+    assert.equal((await check(together, everywhere)).kind, 'unchecked')
+    assert.equal((await check(deepInfra, everywhere)).kind, 'rejected')
+    // An unknown model name comes before the key at Fireworks: the answer blames the name, not the key.
+    const noModel = await check(fireworks, 'fixture-key-no-model')
+    assert.ok(noModel.kind === 'unchecked' && /model's name may be wrong/.test(noModel.reason))
     // DeepInfra documents no 412, so it means nothing about money there.
     assert.equal((await check(deepInfra, 'fixture-key-suspended')).kind, 'unchecked')
   })
@@ -285,6 +312,12 @@ describe('prices and the budget', () => {
       endpoint: 'https://us.api.fireworks.ai/inference/v1',
     }
     assert.deepEqual(pricesOf(usAddress), us)
+    // Together has one name for the model in both places, so only the address tells the price.
+    assert.deepEqual(pricesOf(profileAt(together)), ['known_provider', 0.3, 0.006, 1.2])
+    const togetherUs = ['known_provider', 0.375, 0.0075, 1.5]
+    assert.deepEqual(pricesOf(profileAt(together, KEY, 'us')), togetherUs)
+    const togetherUsAddress = { ...profileAt(together), endpoint: 'https://us-api.together.ai/v1' }
+    assert.deepEqual(pricesOf(togetherUsAddress), togetherUs)
     const other = pricesOf({ ...profileAt(fireworks), model: 'accounts/fireworks/models/other' })
     assert.deepEqual(other, [
       'conservative_fallback',
@@ -330,6 +363,30 @@ describe('prices and the budget', () => {
     await saveModelProfile({ id, providerId, name: 'FW', model, ...typed }, storage)
     await saveModelProfile({ id, providerId, name: 'FW 2', model }, storage)
     assert.deepEqual(stored(), ['us', 0.2, 0.004, 1, 1_048_576])
+  })
+
+  test('one saved key serves both regions of a provider, which is listed once', async t => {
+    const storage = openStore(t)
+    const { name, endpoint, protocol } = together
+    const { providerId } = await saveProviderCheckingKey(
+      { name, endpoint, protocol, key: KEY },
+      storage,
+    )
+    const model = defaultModelAt(together)
+    await saveModelProfile({ providerId, name: 'Anywhere', model }, storage)
+    await saveModelProfile({ providerId, name: 'US', model, region: 'us' }, storage)
+    standIn.calls.splice(0)
+    for (const profile of privateModelProfiles(storage)) await turn(profile, [asked])
+    assert.deepEqual(standIn.calls.map(({ host }) => host).sort(), [
+      'api.together.ai',
+      'us-api.together.ai',
+    ])
+    for (const { headers } of standIn.calls) assert.equal(headers.authorization, `Bearer ${KEY}`)
+    const listed = listModelProviders(storage)
+    assert.deepEqual(
+      listed.map(row => [row.name, row.models.length]),
+      [['Together', 2]],
+    )
   })
 
   test('a region the provider does not offer is refused; a model that moves there loses it', async t => {
