@@ -249,7 +249,7 @@ function readView(ex: WireReadArm, t: H.Target): ReadView | null {
  * unsealable), its header plane (c60-fce987ea7f G5 / c60-cd586bcd7f: a `null` or absent header record is unobserved,
  * `null`, never an empty plane), and its recorded broker egress identity.
  */
-function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
+export function armPlanes(ex: ProtocolReadArm): SealedRequestPlanes {
   const s = sealArm(ex)
   const raw = s ? s.view.rawBodyText(s.ref, 'request') : null
   const body =

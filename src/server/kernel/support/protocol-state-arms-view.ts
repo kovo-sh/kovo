@@ -341,6 +341,8 @@ export interface ArmsView<X extends ProtocolStateSealExchange> {
   readonly sealedRequest: (x: X | null | undefined) => SealedRequestBody
   /** QA-03AAD72E4: `absent` (unrecorded, cut, lossy, contradicted, unsealable) is never an observed empty body. */
   readonly response: (x: X | null | undefined) => ObservedOrAbsentBaseline<SealedResponse>
+  /** The response set a cookie, or its `Set-Cookie` lines are unrecorded or cut (veto polarity). */
+  readonly maySetCookie: (x: X) => boolean
   /** The policy the view was sealed under (read by the sealed-acceptance readings below). */
   readonly policy: ArmsPolicy<X>
 }
@@ -462,7 +464,16 @@ export function sealArms<X extends ProtocolStateSealExchange>(
     const value = { text: view.read(raw), json: json.value }
     return { kind: 'observed', value: { ...value, isHtml: isHtmlResponse(view, r) } }
   }
-  return Object.freeze({ precedes, outside, requestPayload, sealedRequest, response, policy })
+  const maySetCookie = (x: X): boolean => {
+    // The seal reads an unrecorded header plane as an empty one.
+    const r = x.responseHeaders ? ref(x) : null
+    const lines = r ? view.wireHeaders(r, 'response', 'set-cookie') : null
+    return !lines || 'kind' in lines || lines.length > 0
+  }
+  return Object.freeze({
+    ...{ precedes, outside, requestPayload, sealedRequest, response },
+    ...{ maySetCookie, policy },
+  })
 }
 
 /**
