@@ -5,7 +5,7 @@
  *     script sends. Every other one stays the write of somebody else;
  *  2. what it is: it carries nothing the script wrote, so it never makes a document read after it a suspect.
  * A proof that says "nothing else wrote" still refuses its own sign-in inside its window: no record of it says what it did.
- * For a race that window is the time between the two readbacks of a twin; a finished sign-in outside both costs nothing.
+ * For a race that window runs from the first readback of its twins to the last; an answered sign-in outside costs nothing.
  *
  * The real path: the scan's broker with the production wiring of its sign-ins, a JSON login over loopback, the ordered list,
  * the prove host and the kernel. Defensive QA verification only: loopback apps, no model, no outside service.
@@ -71,15 +71,16 @@ interface AppHabits {
   readonly signInDropsNote?: boolean
   /**
    * How a one-use coupon takes two redeems at the same moment. `both_count`: the real race. `one_counts` (the default): the
-   * correct app, which gives a repeat of a redeem that is still under way the answer of that one.
+   * correct app, which gives a repeat of a redeem that is still under way the answer of that one. `allowance`: another
+   * correct app, whose coupons count any number of redeems while the account has some left; a sign-in fills it up to two.
    */
-  readonly coupons?: 'both_count' | 'one_counts'
+  readonly coupons?: 'both_count' | 'one_counts' | 'allowance'
   /** A sign-in uses the newest coupon once more, as an app that redeems what the session before had left open does. */
   readonly signInUsesCoupon?: boolean
 }
 
-/** A redeem of a coupon, or a read of it before or after it was used. */
-type CouponMoment = 'first_read' | 'redeem' | 'last_read'
+/** A coupon is created, redeemed, or read before or after it was used. */
+type CouponMoment = 'created' | 'first_read' | 'redeem' | 'last_read'
 
 /**
  * An app that bakes the role into the session a login begins. The stored sessions of the accounts are long-lived tokens,
@@ -93,6 +94,7 @@ async function teamApp(t: TestContext, habits: AppHabits) {
   const account = { name: 'first-name', plan: 'free' }
   const notes: { readonly id: string; readonly title: string }[] = []
   const coupons = new Map<string, number>()
+  let allowance = 0
   const held: (() => void)[] = []
   let holds: Account | null = null
   let logins = 0
@@ -102,6 +104,7 @@ async function teamApp(t: TestContext, habits: AppHabits) {
     if (!isAccount(who) || body['password'] !== PASSWORD) return [401, { error: 'bad credentials' }]
     logins += 1
     if (habits.signInDropsNote) notes.pop()
+    allowance = 2
     const newest = [...coupons.keys()].at(-1)
     if (habits.signInUsesCoupon && newest !== undefined)
       coupons.set(newest, (coupons.get(newest) ?? 0) + 1)
@@ -143,11 +146,6 @@ async function teamApp(t: TestContext, habits: AppHabits) {
       Object.assign(account, { name: 'first-name', plan: 'free' })
       return [200, { ok: true }]
     }
-    if (at === 'POST /api/coupons') {
-      const id = randomUUID()
-      coupons.set(id, 0)
-      return [201, { id }]
-    }
     if (at === 'POST /api/notes') {
       const note = { id: randomUUID(), title: String(body['title']) }
       notes.push(note)
@@ -164,6 +162,12 @@ async function teamApp(t: TestContext, habits: AppHabits) {
 
   const redeemsUnderWay = new Map<string, Promise<Answer>>()
   const redeem = async (id: string): Promise<Answer> => {
+    if (habits.coupons === 'allowance') {
+      if (allowance === 0) return [409, { error: 'nothing_left' }]
+      allowance -= 1
+      coupons.set(id, (coupons.get(id) ?? 0) + 1)
+      return [200, { id }]
+    }
     if ((coupons.get(id) ?? 1) > 0) return redeemsUnderWay.get(id) ?? [409, { error: 'used' }]
     const use = () => void coupons.set(id, (coupons.get(id) ?? 0) + 1)
     const isRacy = habits.coupons === 'both_count'
@@ -182,8 +186,15 @@ async function teamApp(t: TestContext, habits: AppHabits) {
 
   /** The answer to a redeem or a read of one coupon; `null` for every other request. */
   const couponAnswer = async (at: string, token: string): Promise<Answer | null> => {
+    if (!sessions.has(token)) return null
+    if (at === 'POST /api/coupons') {
+      const created = randomUUID()
+      coupons.set(created, 0)
+      await beforeCouponAnswer(coupons.size, 'created')
+      return [201, { id: created }]
+    }
     const [, method, id] = /^(GET|POST) \/api\/coupons\/([^/]+)$/.exec(at) ?? []
-    if (id === undefined || !sessions.has(token)) return null
+    if (id === undefined) return null
     const uses = coupons.get(id)
     const answer: Answer = method === 'POST' ? await redeem(id) : [200, { id, uses }]
     const read = uses === 0 ? 'first_read' : 'last_read'
@@ -216,6 +227,10 @@ async function teamApp(t: TestContext, habits: AppHabits) {
   return {
     origin,
     logins: () => logins,
+    /** The account has used up all but `left` of its allowance. */
+    leaves: (left: number) => {
+      allowance = left
+    },
     /** From now on the app does `work` before each answer about a coupon. */
     beforeCouponAnswer: (work: (nth: number, at: CouponMoment) => Promise<void>) => {
       beforeCouponAnswer = work
@@ -496,7 +511,7 @@ describe('a schema that is read first after a sign-in has ended', () => {
     assert.equal(ledger.unrecorded().length, 1)
     // What one sign-in leaves on the list, as often as a long run has it.
     for (let n = 0; n < ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES + 8; n++)
-      serverSignInMarks().begin([app.origin], egressUniverseOf(null), ASKED_BY_HOST)()
+      serverSignInMarks().begin([app.origin], egressUniverseOf(null), ASKED_BY_HOST)('answered')
     await signsIn('the run')
     assert.equal(ledger.unrecorded().length, ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES)
     for (const outcome of [await writesRestrictedField(rt), await raisesOwnRole(rt)])
@@ -526,40 +541,36 @@ const racesCoupon = (
       })`,
   })
 
-const SAYS_SIGN_IN = /a sign-in ran between .* call user\.loginAs before kovo\.setup or inside it/
+const SAYS_SIGN_IN =
+  /a sign-in ran between .* call user\.loginAs before kovo\.setup, never inside it/
 const SAYS_UNANSWERED = /a state-changing request of this run was still in flight/
 /** Which coupon of a round is whose: the script's own setup creates one, then that of each twin. */
 const NTH = { script: 1, serial: 2, burst: 3 } as const
 const COUPONS_PER_ROUND = 3
 
 describe('a race whose twins no sign-in overlaps', () => {
-  for (const [when, script] of [
-    ['between the setup and the burst', { between: SIGNS_IN }],
-    ['in the setup', { setup: `${SIGNS_IN}; ${CREATES}` }],
-  ] as const) {
-    test(`the real race with a sign-in ${when}: confirmed`, async t => {
-      const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
-      const { rt } = await scanOf(t, app)
-      const outcome = await racesCoupon(rt, script)
-      assert.ok(app.logins() > 0, 'the round signed in')
-      assert.equal(outcome.confirmed, true, told(outcome))
-    })
+  test('the real race with a sign-in between the setup and the burst: confirmed', async t => {
+    const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
+    const { rt } = await scanOf(t, app)
+    const outcome = await racesCoupon(rt, { between: SIGNS_IN })
+    assert.ok(app.logins() > 0, 'the round signed in')
+    assert.equal(outcome.confirmed, true, told(outcome))
+  })
 
-    test(`the correct app with a sign-in ${when}: not confirmed`, async t => {
-      const app = await teamApp(t, { overbinds: false, signInUsesCoupon: true })
-      const { rt } = await scanOf(t, app)
-      const outcome = await racesCoupon(rt, script)
-      assert.ok(app.logins() > 0, 'the round signed in')
-      assert.equal(outcome.confirmed, false, told(outcome))
-      assert.equal(outcome.reasonCode, 'serial_twin_race_parallel_delta_not_exceeding')
-    })
-  }
+  test('the correct app with a sign-in between the setup and the burst: not confirmed', async t => {
+    const app = await teamApp(t, { overbinds: false, signInUsesCoupon: true })
+    const { rt } = await scanOf(t, app)
+    const outcome = await racesCoupon(rt, { between: SIGNS_IN })
+    assert.ok(app.logins() > 0, 'the round signed in')
+    assert.equal(outcome.confirmed, false, told(outcome))
+    assert.equal(outcome.reasonCode, 'serial_twin_race_parallel_delta_not_exceeding')
+  })
 
   test('the real race after a finished renewal by the host: confirmed', async t => {
     const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
     const { rt, ledger, signsIn } = await scanOf(t, app)
-    app.beforeCouponAnswer(async nth => {
-      if (nth === NTH.script && app.logins() === 0) await signsIn('the run')
+    app.beforeCouponAnswer(async (nth, at) => {
+      if (nth === NTH.script && at !== 'created' && app.logins() === 0) await signsIn('the run')
     })
     const outcome = await racesCoupon(rt)
     const [mark, ...others] = ledger.unrecorded()
@@ -601,6 +612,45 @@ describe('a race that a sign-in or an unanswered request may have disturbed', ()
         assert.match(told(outcome), SAYS_SIGN_IN)
       })
 
+  test('the correct app whose limit a sign-in between the twins refills: not confirmed', async t => {
+    // The serial twin takes the last redeem that the account has left. After the sign-in the burst finds two.
+    const app = await teamApp(t, { overbinds: false, coupons: 'allowance' })
+    const { rt, signsIn } = await scanOf(t, app)
+    app.beforeCouponAnswer(async (nth, at) => {
+      if (at !== 'created') return
+      if (nth % COUPONS_PER_ROUND === NTH.serial) app.leaves(1)
+      if (nth % COUPONS_PER_ROUND === NTH.burst % COUPONS_PER_ROUND) await signsIn('the run')
+    })
+    const outcome = await racesCoupon(rt)
+    assert.ok(app.logins() > 0, 'the host renewed between the twins')
+    assert.equal(outcome.confirmed, false, told(outcome))
+    assert.match(told(outcome), SAYS_SIGN_IN)
+  })
+
+  test('the real race with a sign-in in the setup, which each twin runs again: not confirmed', async t => {
+    const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
+    const { rt } = await scanOf(t, app)
+    const outcome = await racesCoupon(rt, { setup: `${SIGNS_IN}; ${CREATES}` })
+    assert.equal(outcome.confirmed, false, told(outcome))
+    assert.match(told(outcome), SAYS_SIGN_IN)
+  })
+
+  test('the real race after a sign-in that ended without an answer: not confirmed', async t => {
+    const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
+    const { rt, ledger } = await scanOf(t, app)
+    let hasLost = false
+    app.beforeCouponAnswer(async (nth, at) => {
+      if (nth !== NTH.script || at === 'created' || hasLost) return
+      hasLost = true
+      serverSignInMarks().begin([app.origin], egressUniverseOf(null), ASKED_BY_HOST)('unknown')
+    })
+    const outcome = await racesCoupon(rt)
+    const [mark, ...others] = ledger.unrecorded()
+    assert.ok(mark !== undefined && others.length === 0 && mark.settledAfterSeq !== null)
+    assert.equal(outcome.confirmed, false, told(outcome))
+    assert.match(told(outcome), SAYS_SIGN_IN)
+  })
+
   test('the real race beside a sign-in that is still running: not confirmed', async t => {
     const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
     const { rt, signsIn } = await scanOf(t, app)
@@ -641,22 +691,24 @@ test('the list tells a sign-in that ended before a read was sent from one that e
     mark.admitted()
     return mark
   }
-  signIn().settle()
+  signIn().settle('answered')
+  signIn().settle('unknown')
   const [first, straddles] = [read(), signIn()]
-  straddles.settle()
+  straddles.settle('answered')
   first.recorded({ exchangeId: 'first', seq: 1 })
   read().recorded({ exchangeId: 'last', seq: 2 })
-  signIn().settle()
+  signIn().settle('answered')
   const running = signIn()
   const window = {
     first: { exchangeId: 'first', seq: 1 },
     last: { exchangeId: 'last', seq: 2 },
   }
   const spans = ledger.unrecorded()
-  // No answer landed around the first two: their marks on the axis of the answers are the same.
+  // No answer landed around the first three: their marks on the axis of the answers are the same.
   assert.deepEqual(
     spans.map(d => [d.dispatchedAfterSeq, d.settledAfterSeq]),
     [
+      [0, 0],
       [0, 0],
       [0, 0],
       [2, 2],
@@ -664,10 +716,10 @@ test('the list tells a sign-in that ended before a read was sent from one that e
     ],
   )
   assert.deepEqual(
-    spans.map(d => ledger.ranDuring(d, window)),
-    [false, true, false, false],
+    spans.map(d => ledger.placeOf(d, window)),
+    ['before', 'during', 'during', 'after', 'after'],
   )
   const unlisted = { ...window, first: { exchangeId: 'nobody-listed-it', seq: 1 } }
-  assert.equal(ledger.ranDuring(spans[0]!, unlisted), true, 'its send is unknown')
-  running.settle()
+  assert.equal(ledger.placeOf(spans[0]!, unlisted), 'during', 'its send is unknown')
+  running.settle('unknown')
 })

@@ -197,9 +197,10 @@ interface TwinReads {
  * `witness_unbound` gap): the
  * veto reads the same window the quiesce credit reads (`unrecordedInWindow`), in-flight dispatches included. A write on
  * a universe no round exchange reached (a sibling fork) is in no window of the round.
- * A sign-in of the host that has ended is the one exception to the round's window: whoever asked for it, it counts only if
- * it ran between the two readbacks of a twin, the window the veto reads for a recorded write. A twin that lacks a readback
- * has no window that could clear it.
+ * A sign-in of the host is the one exception to the round's window. Whoever asked for it, it does not count if the app had
+ * answered it before either twin's first readback was sent, or if it began after both twins' last: then both twins met the
+ * same app. One between the twins counts: it may give one twin what the other had used up. A twin that lacks a readback has
+ * no window that could clear it.
  */
 function raceTranscriptOf(
   core: ProveHostCore,
@@ -229,12 +230,13 @@ function raceTranscriptOf(
     const [first, last] = [t.before, t.after].map(ex => ex && factLog.getExchange(ex.exchangeId))
     return first && last ? { first, last } : null
   })
-  const isOutsideTwins = (d: UnrecordedDispatch): boolean =>
-    windows.every(w => w !== null && !dispatches.ranDuring(d, w))
+  const isOutsideTwins = (d: UnrecordedDispatch): boolean => {
+    const places = new Set(windows.map(w => (w === null ? 'during' : dispatches.placeOf(d, w))))
+    return places.size === 1 && !places.has('during')
+  }
   const blocking = unrecorded.spans.filter(d => {
     if (isReplaySafeReadMethod(d.method)) return false
-    const isEndedSignIn = d.sentBy.kind === 'sign_in' && d.settledAfterSeq !== null
-    return !(isEndedSignIn && isOutsideTwins(d))
+    return d.sentBy.kind === 'request' || !isOutsideTwins(d)
   })
   if (unrecorded.abandonedOverflowed || blocking.some(d => d.sentBy.kind === 'request'))
     return { kind: 'witness_unbound', gap: UNRECORDED_WRITE_GAP }
@@ -261,9 +263,9 @@ const UNRECORDED_WRITE_GAP =
   'request has answered (await it before the twins run)'
 
 const SIGN_IN_GAP =
-  "a sign-in ran between a race twin's before and after readbacks, or was still running when the race was judged, and no " +
-  'record says what it wrote: call user.loginAs before kovo.setup or inside it, and await it. If this script signs nobody ' +
-  'in, the host renewed a session meanwhile: run the proof again'
+  "a sign-in ran between the first and the last readback of the race's twins, or had no answer when the first was sent, and " +
+  'no record says what it wrote: call user.loginAs before kovo.setup, never inside it (each twin runs the setup again), and ' +
+  'await it. If this script signs nobody in, the host renewed a session meanwhile: run the proof again'
 
 /** Plaintext of every host-minted `mutationCanary` handle of the round. */
 export const mutationCanariesOf = (state: RoundState): ReadonlyMap<string, string> =>

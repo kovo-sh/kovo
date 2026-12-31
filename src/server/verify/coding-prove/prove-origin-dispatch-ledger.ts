@@ -45,6 +45,7 @@ import {
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
+import type { SignInEnd } from '../../boundary/auth/sign-in-marks.ts'
 import type { RoundDbUniverse } from './prove-fork-round-ledger.ts'
 
 type RecordedStamp = Pick<HostExchangeFact, 'exchangeId' | 'seq'>
@@ -144,7 +145,10 @@ export interface UnrecordedDispatch {
   readonly sentBy: DispatchSender
   readonly dispatchedAfterSeq: number
   readonly settledAfterSeq: number | null
-  /** Its end among the ledger's own steps ({@link OriginDispatchLedger.ranDuring}); `null` while still in flight. */
+  /**
+   * The ledger step since which it certainly writes nothing ({@link OriginDispatchLedger.placeOf}). `null` while still in
+   * flight, and for good once it ended without an answer: the app may apply it at any time after.
+   */
   readonly endedAtStep: number | null
 }
 
@@ -243,7 +247,8 @@ export class OriginDispatchLedger {
 
   /** A request is leaving the egress now, `queued` until its barrier admission (call immediately before the send). */
   dispatch(origin: string, method: string, universe: EgressUniverse): OriginDispatch {
-    return this.openDispatch(origin, method, universe, A_REQUEST)
+    const { admitted, recorded, close } = this.openDispatch(origin, method, universe, A_REQUEST)
+    return { admitted, recorded, settle: () => close('unknown') }
   }
 
   /** A sign-in of the host may write to `origin` from its admission until it settles; no fact ever records it. */
@@ -251,8 +256,12 @@ export class OriginDispatchLedger {
     origin: string,
     universe: EgressUniverse,
     owner: SignInOwner,
-  ): Omit<OriginDispatch, 'recorded'> {
-    return this.openDispatch(origin, SIGN_IN_METHOD, universe, { kind: 'sign_in', owner })
+  ): { admitted(): void; settle(end: SignInEnd): void } {
+    const { admitted, close } = this.openDispatch(origin, SIGN_IN_METHOD, universe, {
+      kind: 'sign_in',
+      owner,
+    })
+    return { admitted, settle: close }
   }
 
   private openDispatch(
@@ -260,7 +269,7 @@ export class OriginDispatchLedger {
     method: string,
     universe: EgressUniverse,
     sentBy: DispatchSender,
-  ): OriginDispatch {
+  ): Omit<OriginDispatch, 'settle'> & { close(end: SignInEnd): void } {
     const entry: OpenEntry = {
       universe: exchangeUniverseIdOf(universe),
       origin,
@@ -287,7 +296,7 @@ export class OriginDispatchLedger {
         this.observe(fact)
         return entry.admittedAfterSeq === null ? 'recorded_unadmitted' : 'recorded'
       },
-      settle: () => {
+      close: end => {
         // A `queued` dispatch refused / timed out / aborted at the barrier never reached the target: no trace.
         if (!this.open.delete(entry) || entry.admittedAfterSeq === null) return
         const { origin: o, method: m, admittedAfterSeq } = entry
@@ -298,7 +307,7 @@ export class OriginDispatchLedger {
           sentBy,
           dispatchedAfterSeq: admittedAfterSeq,
           settledAfterSeq: this.highWater,
-          endedAtStep: ++this.step,
+          endedAtStep: end === 'answered' ? ++this.step : null,
         })
       },
     }
@@ -389,13 +398,14 @@ export class OriginDispatchLedger {
   }
 
   /**
-   * Whether `d` may have written between the two reads of `window`: it had not ended when the first was sent, and it had
-   * begun before the last landed. A first read that no dispatch covered has no known send, so nothing ended before it.
+   * Where `d` wrote, seen from the two reads of `window`: `before` the first was sent, `after` the last landed, or perhaps
+   * `during`. A first read that no dispatch covered has no known send, so nothing is known to have ended before it.
    */
-  ranDuring(d: UnrecordedDispatch, { first, last }: ReadWindow): boolean {
+  placeOf(d: UnrecordedDispatch, { first, last }: ReadWindow): 'before' | 'during' | 'after' {
+    if (d.dispatchedAfterSeq >= last.seq) return 'after'
     const sent = this.dispatched.get(first.exchangeId)
     const endedBefore = sent !== undefined && d.endedAtStep !== null && d.endedAtStep < sent.atStep
-    return !endedBefore && d.dispatchedAfterSeq < last.seq
+    return endedBefore ? 'before' : 'during'
   }
 
   private spansInWindow(

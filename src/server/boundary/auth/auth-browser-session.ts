@@ -6,6 +6,7 @@
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { FirestoreListening } from '../egress/lab-firestore-listening.ts'
 import { LISTENS_NOWHERE } from '../egress/lab-firestore-service.ts'
+import type { EndSignInWrites, SignInEnd } from './sign-in-marks.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -105,7 +106,7 @@ export interface AuthBrowserPorts {
   readonly launch: (pins: PinnedHosts) => Promise<AuthBrowserDriver>
   readonly guard: (context: AuthBrowserContext, pins: PinnedHosts) => Promise<AuthContextGuard>
   /** Marks a time in which its pages may write to `origins`, until the returned (idempotent) call (`sign-in-marks.ts`). */
-  readonly beginWrites: (origins: Iterable<string>) => () => void
+  readonly beginWrites: (origins: Iterable<string>) => EndSignInWrites
 }
 
 export interface AuthBrowserSessionRequest extends AuthBrowserPorts {
@@ -126,7 +127,7 @@ export interface AuthBrowserSession {
   readonly activity: SignInPageActivity
   /** Its pages may write to the account's origins again. They may from the start; `close` ends that too. Idempotent. */
   readonly beginWrites: () => void
-  /** Its pages write nothing any more while they stay open. Idempotent. */
+  /** The app has answered every write of its pages, and they write nothing more while they stay open. Idempotent. */
   readonly endWrites: () => void
   /** Idempotent. */
   readonly close: () => Promise<void>
@@ -147,10 +148,10 @@ export async function openAuthBrowserSession(
   }))
   const onAbort = (): void => void teardown.close({ includeProxy: false })
   signal?.addEventListener('abort', onAbort, { once: true })
-  let marked: (() => void) | null = null
+  let marked: EndSignInWrites | null = null
   const beginWrites = (): void => void (marked ??= request.beginWrites(policy.personaOrigins))
-  const endWrites = (): void => {
-    marked?.()
+  const endMark = (end: SignInEnd): void => {
+    marked?.(end)
     marked = null
   }
   const close = async (): Promise<void> => {
@@ -158,9 +159,11 @@ export async function openAuthBrowserSession(
     try {
       await teardown.close({ includeProxy: true })
     } finally {
-      endWrites()
+      // Nobody waited for an answer: a write that the close cut off may still take effect.
+      endMark('unknown')
     }
   }
+  const endWrites = (): void => endMark('answered')
   try {
     const pins = await resolvePinnedHosts(request.resolveHost, policy, request.extraHosts)
     throwIfRefreshAborted(signal, 'while resolving hosts')
