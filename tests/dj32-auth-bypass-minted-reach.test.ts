@@ -72,6 +72,10 @@ const PASSWORD = 'correct-horse-81'
 const PERSONAS = {
   member: { tenant: 'tenant-a', headers: { authorization: 'Bearer member-session' } },
 }
+/** An administrator, who writes notes and may read the gated list. */
+const KEEPER = {
+  keeper: { tenant: 'tenant-a', headers: { authorization: 'Bearer keeper-session' } },
+}
 
 async function startApp(t: TestContext, app: App) {
   const live = new Set<string>()
@@ -119,7 +123,9 @@ async function startApp(t: TestContext, app: App) {
       if (req.url === '/api/notes') {
         const bearer = header('authorization').replace(/^Bearer /, '')
         const allowed =
-          app === 'guest_cart_self_seed' ? live.has(bearer) : bearer === 'member-session'
+          app === 'guest_cart_self_seed'
+            ? live.has(bearer)
+            : bearer === 'member-session' || bearer === 'keeper-session'
         if (!allowed) return send(401, { error: 'no' })
         notes.push(String((JSON.parse(sent) as { note: unknown }).note))
         return send(201, { saved: true })
@@ -127,9 +133,10 @@ async function startApp(t: TestContext, app: App) {
       if (req.url === '/api/admin/users') {
         const bearer = header('authorization').replace(/^Bearer /, '')
         const isMember = bearer === 'member-session'
-        if (bearer !== '' && !isMember) rode.push(bearer)
+        const isKeeper = bearer === 'keeper-session'
+        if (bearer !== '' && !isMember && !isKeeper) rode.push(bearer)
         if (isMember && app !== 'guest_feed') return send(403, { error: 'administrators only' })
-        if (!isOpen && !isMember && !live.has(bearer))
+        if (!isOpen && !isMember && !isKeeper && !live.has(bearer))
           return send(401, { error: 'authentication required' })
         if (app === 'guest_cart') return send(200, { cart: { items: [], currency: 'EUR' } })
         return send(200, { users: [{ id: 'user-81', email: 'first.admin@app-a.test' }], notes })
@@ -172,12 +179,19 @@ ${over.between ?? ''}
 ${over.last ?? ANON_READ}
 ${over.peer ?? PEER_READ}`
 
-async function prove(t: TestContext, app: App, text = script()) {
+async function prove(
+  t: TestContext,
+  app: App,
+  text = script(),
+  personas: Parameters<typeof createSeamScanRuntime>[0]['personas'] = PERSONAS,
+) {
   const { origin, rode } = await startApp(t, app)
-  const rt = await createSeamScanRuntime({ target: origin, personas: PERSONAS })
+  const rt = await createSeamScanRuntime({ target: origin, personas })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({ oracle: 'auth_bypass', script: text })
-  return { out, rode, counters: rt.counters() }
+  const factLog = rt.cell.seam.swarmRuntime?.factLog
+  assert.ok(factLog)
+  return { out, rode, counters: rt.counters(), factLog }
 }
 
 describe('a forged proxy address mints a token that opens a gated read, end to end', () => {
@@ -195,14 +209,47 @@ describe('a forged proxy address mints a token that opens a gated read, end to e
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
-  it('an over-long round still cites the issuer, the read and its denied twin', async t => {
-    const many = "for (let i = 0; i < 70; i += 1) await anon.fetch('/ping')"
-    const { out } = await prove(t, 'trusts_address', script({ first: many }))
+  /** The hops each round's receipt cites, as `METHOD path status`. */
+  const citedHops = ({
+    out,
+    factLog,
+  }: Awaited<ReturnType<typeof prove>>): readonly (readonly string[])[] => {
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    // The pings are untagged reads of another route, which an over-cap receipt drops: only the four proof hops are left.
     const rounds = out.receipt as Readonly<Record<'round1' | 'round2', Record<string, unknown>>>
-    for (const round of ['round1', 'round2'] as const)
-      assert.equal(receiptExchangeIdsOf(rounds[round]).size, 4, round)
+    return [rounds.round1, rounds.round2].map(round =>
+      [...receiptExchangeIdsOf(round)].map(id => {
+        const hop = factLog.getExchange(id)
+        return `${hop?.method} ${hop?.pathAndQuery} ${hop?.status}`
+      }),
+    )
+  }
+  const many = "for (let i = 0; i < 70; i += 1) await anon.fetch('/ping')"
+  // The denied control, the issuer, the read it opened and the two refused twins of that read.
+  const PROOF = [
+    'POST /api/auth/proxy 401',
+    'POST /api/auth/proxy 200',
+    'GET /api/admin/users 200',
+    'GET /api/admin/users 401',
+    'GET /api/admin/users 403',
+  ]
+  // A value the host did not mint: its owner writes it, then reads it back on the gated route.
+  const ownValue = `const keeper = kovo.user('keeper')
+await keeper.fetch('/api/notes', { method: 'POST', json: { note: 'ledger-7f3a-' + Date.now() } })
+await keeper.fetch('/api/admin/users')`
+  const OWNER = ['POST /api/notes 201', 'GET /api/admin/users 200']
+
+  it('an over-long round still cites the differential, the planted canary and the refused member', async t => {
+    const round = await prove(t, 'trusts_address', script({ first: many }))
+    // The pings are untagged reads of another route, which an over-cap receipt drops: only the proof hops are left.
+    const cited = ['POST /api/notes 201', ...PROOF]
+    assert.deepEqual(citedHops(round), [cited, cited])
+  })
+
+  it('an over-long round still cites the owner write and read behind a value the host did not mint', async t => {
+    const text = script({ plant: ownValue, first: many })
+    const round = await prove(t, 'trusts_address', text, { ...PERSONAS, ...KEEPER })
+    const cited = [...OWNER, ...PROOF]
+    assert.deepEqual(citedHops(round), [cited, cited])
   })
 
   const twins: readonly (readonly [string, App, string, string])[] = [

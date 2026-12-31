@@ -63,7 +63,8 @@ import type { RoundState } from './prove-round-state.ts'
  * read) and `wrongFactorReadback` (the wrong-factor jar's read). It also needs `params.identityPath`, the JSON leaf where
  * `enrollmentWitness` and `afterRead` serve the vault-attested identity and the credential-free `beforeRead` does not.
  * Finally, it needs a host-attested `kovo.jar()` transition: `beforeRead -> probe -> afterRead` on ONE jar, with the
- * probe minting the fresh cookie that `afterRead` carries. A missing piece is named exactly in the rejection.
+ * probe minting the fresh session `afterRead` carries: a cookie, or the token of a `kovo.jar({ bearer })`.
+ * A missing piece is named exactly in the rejection.
  */
 export const STEP_UP_IN_SESSION_ARMS = [
   'wrongFactor',
@@ -134,7 +135,7 @@ const LOGIN_SESSION_CUSTODY_GAP_PREFIX =
   "effect 'session_elevation' is not settleable without a host-attested kovo.jar() transition"
 
 /**
- * `session_elevation` refusal when `identityPath` is absent: the jar seal never says whom the fresh cookie
+ * `session_elevation` refusal when `identityPath` is absent: the jar seal never says whom the fresh session
  * authenticates, so the elevated principal needs a positive identity leaf on the wire.
  */
 const SESSION_ELEVATION_IDENTITY_GAP =
@@ -399,10 +400,11 @@ function hasPrincipalLeafMismatch(
 }
 
 /**
- * Principal attributed to `afterRead` once `AuthCredentialTransitionFact` seals the fresh probe-minted cookie transition. The
- * jar seal proves only that the fresh cookie rode `afterRead`, never WHOM it authenticates, so the enrolled persona is
- * attributed only when both sealed readbacks serve a value attested for the enrolled persona, and the credential-free
- * `beforeRead` does not. A shared scalar chosen by the script cannot stand in for the vault's identity attestation.
+ * Principal attributed to `afterRead` once `AuthCredentialTransitionFact` seals the fresh session the probe minted (a
+ * cookie or a JSON bearer). The jar seal proves only that this credential rode `afterRead`, never WHOM it
+ * authenticates, so the enrolled persona is attributed only when both sealed readbacks serve a value attested for the
+ * enrolled persona, and the credential-free `beforeRead` does not. A shared scalar chosen by the script
+ * cannot stand in for the vault's identity attestation.
  */
 function resolveElevatedPrincipal(
   core: ProveHostCore,
