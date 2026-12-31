@@ -202,7 +202,9 @@ const mayRunDispatch = (argv: readonly string[]) =>
  */
 function macProcessTable(ownQueue: string): ProcessRow[] {
   const table = readMacCommands()
-  const procs = new Map([...table].map(([pid, p]) => [pid, { ppid: p.ppid, argv: macWords(p.args) }]))
+  const procs = new Map(
+    [...table].map(([pid, p]) => [pid, { ppid: p.ppid, argv: macWords(p.args) }]),
+  )
   const serves = (pid: number, p: MacCommand): boolean => {
     const argv = procs.get(pid)!.argv
     if (!p.own || !isDispatch(argv) || isShellScript(argv)) return false

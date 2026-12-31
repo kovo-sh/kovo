@@ -161,10 +161,10 @@ export function parseMacEnviron(text: string, args: string): string | null {
 export const readMacEnviron = (pid: number, args: string): string | null =>
   parseMacEnviron(macRun('ps', ['-Eww', '-p', String(pid), '-o', 'command='], [0, 1]), args)
 
-/** lsof's answer to `MAC_CWD_ARGS`: pid -> working folder. Its source also ships in `MAC_PROCS_JS`: plain syntax only. */
+/** lsof's answer to `MAC_CWD_ARGS`: pid -> working folder. Its source, types stripped, also ships in `MAC_PROCS_JS`. */
 function parseMacCwds(text: string, self: number): Map<number, string> {
-  const cwds = new Map()
-  let pid = null
+  const cwds = new Map<number, string>()
+  let pid: number | null = null
   for (const line of text.split('\n')) {
     if (/^p\d+$/.test(line)) pid = Number(line.slice(1))
     else if (line[0] === 'n' && pid !== null) {
