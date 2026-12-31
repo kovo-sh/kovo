@@ -507,23 +507,21 @@ async function settleOnce(
     dbRowDiff,
   }
   const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
-  const held = buffer.hold(
-    (port): RoundExecutionResult => {
-      const verdict = evaluateCausalProofWithKis(port, request)
-      if (!verdict.ok) {
-        const miss = vetoCodeOf(verdict)
-        port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
-        return causalMissRejection(pathTemplate, verdict)
-      }
-      port.onCounter?.('coding_prove.db_row_read.confirmed')
-      const { verdict: witness, family } = verdict
-      const receipt = {
-        ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
-        exchangeIds,
-      }
-      return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
-    },
-  )
+  const held = buffer.hold((port): RoundExecutionResult => {
+    const verdict = evaluateCausalProofWithKis(port, request)
+    if (!verdict.ok) {
+      const miss = vetoCodeOf(verdict)
+      port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
+      return causalMissRejection(pathTemplate, verdict)
+    }
+    port.onCounter?.('coding_prove.db_row_read.confirmed')
+    const { verdict: witness, family } = verdict
+    const receipt = {
+      ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
+      exchangeIds,
+    }
+    return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
+  })
   const result = held.value
   steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, readRowsOf(sPre))
   return { outcome: { kind: result.confirmed ? 'confirmed' : 'refuted', result }, held }
