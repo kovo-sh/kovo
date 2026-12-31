@@ -28,7 +28,8 @@ export function kernelDifferential(control: ImpactStep, probe: ImpactStep) {
       keptAnswers: new Map(),
       keptRequests: new Map(),
       universes: new Map(),
-      canaries: [], mintedReach: [],
+      canaries: [],
+      mintedReach: [],
     },
     ledger: withOwnerEvidence([denied, served].map(step => ({ exchangeId: step.id, step }))).map(
       ({ exchangeId, step }, i) => ({

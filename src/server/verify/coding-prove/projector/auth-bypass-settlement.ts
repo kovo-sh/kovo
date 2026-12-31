@@ -21,7 +21,11 @@ import { proveCausalRunLedger, universeStampOf } from '../prove-prior-run-grants
 import { priorRunPersonasOf } from '../prove-prior-run-personas.ts'
 import { withSettledProbe } from '../prove-receipt-probe.ts'
 import type { ProofRoundEnvelope, SealedRoundFact } from '../prove-round-envelope.ts'
-import { inferPathTemplate, type RoundExecutionResult, type RoundState } from '../prove-round-state.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from '../prove-round-state.ts'
 import {
   collectTerminalEvidence,
   rejectedSettlement,
@@ -270,7 +274,8 @@ export function settleAuthBypassRound(
     )
   }
   const { controlExchangeId, probeExchangeId } = verdict
-  if (verdict.mintedReach !== null) core.onCounter?.('coding_prove.auth_bypass.minted_reach_confirmed')
+  if (verdict.mintedReach !== null)
+    core.onCounter?.('coding_prove.auth_bypass.minted_reach_confirmed')
   // The proof rests on each of these, so an over-long round still cites them all.
   const anchors = new Set([
     controlExchangeId,
@@ -286,11 +291,7 @@ export function settleAuthBypassRound(
     AUTH_BYPASS_ORACLE,
     recorded.map(({ exchangeId, roleTag }) => ({
       exchangeId,
-      rank: anchors.has(exchangeId)
-        ? 'anchor'
-        : roleTag !== undefined
-          ? 'tagged'
-          : 'exploration',
+      rank: anchors.has(exchangeId) ? 'anchor' : roleTag !== undefined ? 'tagged' : 'exploration',
     })),
   )
   const exchangeIds = cited.kind === 'over_cap' ? [...anchors] : [...cited.exchangeIds]

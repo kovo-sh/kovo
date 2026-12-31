@@ -22,7 +22,6 @@ import { isNonTransportRequestHeader } from '../../../core/http/rfc-transport-he
 import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../../core/json/wire-json.ts'
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
-import { readPath } from '../../oracles/protocol-state-helpers.ts'
 import { readStepJson } from '../../support/json-leaves.ts'
 import {
   isNetworkOriginHeader,
@@ -119,6 +118,16 @@ const addsOnlyAddresses = ({ added, probe }: ContentRound): boolean =>
   added.length > 0 &&
   added.every(c => c.plane === 'header' && isNetworkOriginHeader(c.name, c.value, probe.origin))
 
+/** The own-property value at `path` (`undefined`: a segment is absent). */
+const leafAt = (root: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>(
+    (at, key) =>
+      typeof at === 'object' && at !== null && Object.hasOwn(at, key)
+        ? (at as Readonly<Record<string, unknown>>)[key]
+        : undefined,
+    root,
+  )
+
 /** The read rode the minted token as its one credential, spelled as the issuer's answer serves it at `credentialPath`. */
 function ridesOnlyMinted(
   issuer: ArmEntry,
@@ -129,7 +138,7 @@ function ridesOnlyMinted(
   const [atom, ...otherAtoms] = custody?.wireCredentialAtoms ?? []
   const [header, ...otherHeaders] = carriers(read)
   const answer = readStepJson(issuer.step)
-  const leaf = answer.kind === 'parsed' ? readPath(answer.value, credentialPath).value : null
+  const leaf = answer.kind === 'parsed' ? leafAt(answer.value, credentialPath) : null
   if (typeof leaf !== 'string' || leaf.trim() === '' || header === undefined) return false
   return (
     custody?.hostPersonaBinding.kind === 'unbound' &&
@@ -252,7 +261,10 @@ export function bodyGap(control: ArmEntry, probe: ArmEntry): BodyGap | null {
   if (text.length < 12)
     return gap('auth_bypass_body_trivial', 'the served body is empty or trivially short')
   if (text === (control.servedText ?? '').trim())
-    return gap('auth_bypass_body_matches_denial', "the served body is the denied control's own body")
+    return gap(
+      'auth_bypass_body_matches_denial',
+      "the served body is the denied control's own body",
+    )
   const reading = readStepJson(probe.step)
   switch (reading.kind) {
     case 'unread':

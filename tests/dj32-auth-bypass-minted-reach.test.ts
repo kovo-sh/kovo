@@ -24,7 +24,10 @@ import {
 } from './helpers/auth-bypass-round.ts'
 import { receiptExchangeIdsOf } from '../src/server/verify/coding-prove/prove-receipt-probe.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { judgeRecordedAuthBypass, type AuthBypassPinCase } from './helpers/parity-auth-bypass-pin.ts'
+import {
+  judgeRecordedAuthBypass,
+  type AuthBypassPinCase,
+} from './helpers/parity-auth-bypass-pin.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -127,7 +130,7 @@ async function prove(t: TestContext, app: App, text = script()) {
 }
 
 describe('a forged proxy address mints a token that opens a gated read, end to end', () => {
-  it('confirms, and the host sent the token itself', async t => {
+  it('TP twin: the round confirms, and the host sent the token itself', async t => {
     const { out, rode, counters } = await prove(t, 'trusts_address')
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.ok(!JSON.stringify(out).includes('BROKER_DENIED'))
@@ -135,7 +138,7 @@ describe('a forged proxy address mints a token that opens a gated read, end to e
     assert.ok((counters['coding_prove.auth_bypass.minted_reach_confirmed'] ?? 0) > 0)
   })
 
-  it('confirms with the denied read sent before the token rides, right after the probe', async t => {
+  it('TP twin: confirms with the denied read sent before the token rides, right after the probe', async t => {
     const early = script({ last: '' }).replace("await jar.fetch('/api/admin", `${ANON_READ}\n$&`)
     const { out } = await prove(t, 'trusts_address', early)
     assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -268,12 +271,12 @@ const reach = (
 ): string => judge(hops, { mintedReach: [{ ...WITNESS, ...witness }], ...universes })
 
 describe('evaluateMintedCredentialReach', () => {
-  it('confirms the recorded round, whichever of the read and its denied twin came first', () => {
+  it('TP twin: the recorded round confirms, whichever of the read and its denied twin came first', () => {
     assert.equal(reach([denied(), issues(), opened(), refused()]), 'confirmed')
     assert.equal(reach([denied(), issues(), refused(), opened()]), 'confirmed')
   })
 
-  it('confirms beside unrelated traffic: a page before it, a denied write inside the window', () => {
+  it('TP twin: confirms beside unrelated traffic: a page before it, a denied write inside the window', () => {
     const page: Hop = { exchangeId: 'page', pathAndQuery: '/fixture-a/help', ...wire() }
     const write = refused({ exchangeId: 'w', method: 'POST', pathAndQuery: '/fixture-a/x' })
     assert.equal(reach([page, denied(), issues(), opened(), write, refused()]), 'confirmed')
@@ -288,7 +291,12 @@ describe('evaluateMintedCredentialReach', () => {
   const cookie: Atom = { carrier: 'cookie', name: 'sid', valueHmac: OTHER }
   const cut = { ...JSON_TYPE, 'x-kovo-truncated': '1' }
   const round = [denied(), issues(), opened(), refused()]
-  const write: Hop = { exchangeId: 'w', method: 'POST', pathAndQuery: '/fixture-a/grants', ...wire() }
+  const write: Hop = {
+    exchangeId: 'w',
+    method: 'POST',
+    pathAndQuery: '/fixture-a/grants',
+    ...wire(),
+  }
   const rows: readonly (readonly [string, readonly Hop[], string])[] = [
     [
       'an unlisted header',
@@ -346,8 +354,16 @@ describe('evaluateMintedCredentialReach', () => {
       [denied(), issues(), opened(wire(rides(OTHER))), refused()],
       UNPROVEN,
     ],
-    ['a read without broker custody', [denied(), issues(), opened({ wireAuthCustody: null }), refused()], UNPROVEN],
-    ['a read the target refused', [denied(), issues(), opened({ status: 401 }), refused()], UNPROVEN],
+    [
+      'a read without broker custody',
+      [denied(), issues(), opened({ wireAuthCustody: null }), refused()],
+      UNPROVEN,
+    ],
+    [
+      'a read the target refused',
+      [denied(), issues(), opened({ status: 401 }), refused()],
+      UNPROVEN,
+    ],
     ['an empty read', [denied(), issues(), opened({ responseBody: '[]' }), refused()], UNPROVEN],
     [
       'a token sent before it was issued',
@@ -356,7 +372,10 @@ describe('evaluateMintedCredentialReach', () => {
     ],
     [
       'an earlier cut answer that may have shown it',
-      [{ exchangeId: 'old', pathAndQuery: '/fixture-a/app.js', responseHeaders: cut, ...wire() }, ...round],
+      [
+        { exchangeId: 'old', pathAndQuery: '/fixture-a/app.js', responseHeaders: cut, ...wire() },
+        ...round,
+      ],
       NOT_FRESH,
     ],
     ['a grant before the read', [denied(), issues(), write, opened(), refused()], WINDOW_OPEN],
@@ -413,7 +432,7 @@ describe('the receipt and the pinned counterexample', () => {
     assert.equal(v.evidence?.['rejectedBy'], UNPROVEN, JSON.stringify(v))
   })
 
-  it('the pinned denial from before the token rejects; the same denial after it confirms', () => {
+  it('TP twin: the pinned round confirms once its denial is sent after the token, and rejects as pinned', () => {
     const file = new URL('./parity/corpus/dj32-auth-bypass-minted-reach-fp.json', import.meta.url)
     const pin = JSON.parse(readFileSync(file, 'utf8')) as AuthBypassPinCase
     const codeOf = (c: AuthBypassPinCase): string => {

@@ -91,7 +91,8 @@ export function judgeRecordedAuthBypass(
       priorRun.flatMap(f => (f.requestBody === null ? [] : [[f.exchangeId, f.requestBody]])),
     ),
     universes: new Map(c.exchanges.map(e => [e.id, e.stateUniverse ?? { kind: 'unattested' }])),
-    canaries: [], mintedReach: c.mintedReach ?? [],
+    canaries: [],
+    mintedReach: c.mintedReach ?? [],
     controls: idsOf('control'),
     probes: idsOf('probe'),
     ledger: facts.filter(f => !isPrior.has(f.exchangeId)),
@@ -120,7 +121,8 @@ export function authBypassPinVerdict(
   const v = judgeRecordedAuthBypass(c, origin)
   if (c.mintedReach === undefined) {
     const twin = twinOf(c, corpusDir)
-    if (twin === null || !judgeRecordedAuthBypass(twin, origin).confirmed || v.confirmed) return null
+    if (twin === null || !judgeRecordedAuthBypass(twin, origin).confirmed || v.confirmed)
+      return null
   }
   if (v.confirmed) return { confirmed: true, reason: 'auth_bypass', signature: 'confirmed' }
   return {

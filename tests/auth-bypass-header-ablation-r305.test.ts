@@ -183,7 +183,8 @@ test('FP: a bare denial outside the round (e.g. on another state universe) never
   const fork = { kind: 'fork' as const, forkId: 'fork-1' }
   const v = settleAuthBypassLedger({
     targetOrigin: ORIGIN,
-    canaries: [], mintedReach: [],
+    canaries: [],
+    mintedReach: [],
     ledger: [
       make('seed', 1, 1, 2, {
         ...OWNER,
