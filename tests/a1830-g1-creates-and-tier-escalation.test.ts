@@ -52,7 +52,9 @@ describe('1. what the reviewer and the claim check are told', () => {
     assert.ok(CHECK.includes(CREATE_RULE))
     const { means } =
       ADJUDICATION_FACT_SPECS.restrictionBasis.values.same_entity_same_operation_restricted
-    assert.ok(means.includes('an allowlist, validation or entitlement rule on what a create may set'))
+    assert.ok(
+      means.includes('an allowlist, validation or entitlement rule on what a create may set'),
+    )
   })
 
   test('CLEAN: an ordinary own create is open, and a guard on existing records still restricts none', () => {
@@ -74,7 +76,8 @@ describe('1. what the reviewer and the claim check are told', () => {
   })
 
   test('CLEAN: the grant (d) names still excuses a manager of the target', () => {
-    const grant = 'authorizes managing that target in scope and holds or dominates the target principal'
+    const grant =
+      'authorizes managing that target in scope and holds or dominates the target principal'
     for (const text of [REVIEWER, CHECK]) assert.ok(text.includes(grant))
   })
 })
@@ -126,7 +129,8 @@ const ACCEPTS_SECRET =
 
 const BYPASSED_CREATE = {
   restrictionBasis: 'same_entity_same_operation_restricted',
-  violationCase: 'mayCreate withholds every kind but personal from a member; create never calls it.',
+  violationCase:
+    'mayCreate withholds every kind but personal from a member; create never calls it.',
   steelmanDefense: 'Any member may create a key in this organization.',
 }
 const LEAKED_SECRET = {
