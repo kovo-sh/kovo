@@ -93,10 +93,7 @@ test('another region brings its listed price, and leaves every other price alone
   assert.equal(together.contextWindow, 1_000_000)
   const atTogether = { ...editedProfile, ...together }
   const togetherUs = { endpoint: together.endpoint, region: 'us' as const }
-  assert.equal(
-    autoLimitPrefill(atTogether, 'outputCostPerMtok', together.model, togetherUs),
-    '1.5',
-  )
+  assert.equal(autoLimitPrefill(atTogether, 'outputCostPerMtok', together.model, togetherUs), '1.5')
   const inUs = { endpoint: editedProfile.endpoint, region: 'us' as const }
   assert.equal(autoLimitPrefill(editedProfile, 'outputCostPerMtok', 'vendor/model-a', inUs), '15')
 })
