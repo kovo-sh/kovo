@@ -746,8 +746,7 @@ export const QUESTIONS = {
       const { user } = await lab.member('q34')
       await lab.manage(`DELETE ${USERS}/${user.id}`)
       const { body } = await lab.manage('POST /organizations', { name: 'Q34' })
-      const told = () =>
-        app.got.map(({ event }) => event).find(({ data }) => data.id === body.id)
+      const told = () => app.got.map(({ event }) => event).find(({ data }) => data.id === body.id)
       await app.until(told)
       const { event, data } = told()
       const same = event === 'organization.created' && isDeepStrictEqual(data, body)

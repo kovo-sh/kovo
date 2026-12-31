@@ -297,7 +297,10 @@ test('the events: a secret of the lab, made once and never shown, and a receiver
   const model = { services: { web: {}, 'my-api': {} } }
   assert.deepEqual(checkServicesLab(services, model), { kind: 'fine' })
   const elsewhere = checkServicesLab(services, { services: { api: {} } })
-  assert.match(elsewhere.hint, /workos\.events\.url names web, which is no service.*of the lab: api\./)
+  assert.match(
+    elsewhere.hint,
+    /workos\.events\.url names web, which is no service.*of the lab: api\./,
+  )
   write({ workos: { ...BLOCK, events: { ...EVENTS, types: ['user.created'] } } })
   assert.equal(recordsSignInServices(lab.text, read().services).kind, 'changed')
 })
@@ -405,10 +408,7 @@ test('the ready message says that the copy runs, names both variables, and says 
   )
   for (const what of report.untested) assert.ok(report.note.includes(what), what)
   // The guide has the same list, each with what else there is to say of it.
-  const guide = readFileSync(
-    new URL('../docs/llms-install/workos.md', import.meta.url),
-    'utf8',
-  )
+  const guide = readFileSync(new URL('../docs/llms-install/workos.md', import.meta.url), 'utf8')
   const [, section] = /\n## What the lab does not have\n([^]*?)\n## /.exec(guide)
   const [, ...points] = section.split(/\n\n(?!-)/)[0].split(/\n- /)
   assert.deepEqual(

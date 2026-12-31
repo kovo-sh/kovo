@@ -63,7 +63,8 @@ test('an app that fills its tables from events alone knows the lab accounts once
       ['ben@app-a.test', 'Beta', 'member', 'active'],
     ],
   )
-  for (const [id, row] of rows.user) assert.deepEqual((await lab.manage(`GET ${USERS}/${id}`)).body, row)
+  for (const [id, row] of rows.user)
+    assert.deepEqual((await lab.manage(`GET ${USERS}/${id}`)).body, row)
 
   // Told once: not after a restart, and an account that is new in the lab file is. Kovo's own is nobody's business.
   await settled(lab)
@@ -85,9 +86,13 @@ test('an app that is down for the first two tries gets the event once, signed an
     n < 2 ? [503, `ada@app-a.test,ada%40app-a.test\n${EVENTS_SECRET} ${KEY} not yet`] : [200, '']
   await app.up()
   const accounts = [APP.accounts[0]]
-  const lab = await startWorkos(t, { accounts, events: app.events }, {
-    policy: { ...QUICK, retryDelaysMs: [30, 30, 30] },
-  })
+  const lab = await startWorkos(
+    t,
+    { accounts, events: app.events },
+    {
+      policy: { ...QUICK, retryDelaysMs: [30, 30, 30] },
+    },
+  )
   await app.until(got => got.length === 1)
   lab.pass(600)
   await app.until(got => got.length === 3)
@@ -131,13 +136,19 @@ test('each change sends its event, what goes with an object before the object it
   const signedIn = await after(1, () => lab.session(undefined, account))
   const { sid } = partsOf(signedIn.result.access_token).claims
   const [{ event, data }] = signedIn.told
-  assert.deepEqual([event, data.id, data.status, data.ended_at], ['session.created', sid, 'active', null])
+  assert.deepEqual(
+    [event, data.id, data.status, data.ended_at],
+    ['session.created', sid, 'active', null],
+  )
   const listed = (await lab.manage(`GET ${USERS}/${user.id}/sessions`)).body.data
   assert.deepEqual(listed, [data])
 
   const signedOut = await after(1, () => lab.signOut({ session_id: sid }))
   const [over] = signedOut.told
-  assert.deepEqual([over.event, over.data.id, over.data.status], ['session.revoked', sid, 'revoked'])
+  assert.deepEqual(
+    [over.event, over.data.id, over.data.status],
+    ['session.revoked', sid, 'revoked'],
+  )
   assert.notEqual(over.data.ended_at, null)
 
   const place = `${MEMBERSHIPS}/${membership.id}`
@@ -148,7 +159,10 @@ test('each change sends its event, what goes with an object before the object it
     await lab.manage('PUT /organizations/org_alpha', { name: 'Alpha 2' })
   })
   assert.deepEqual(
-    changed.told.map(({ event: type, data: now }) => [type, now.first_name ?? now.role?.slug ?? now.name]),
+    changed.told.map(({ event: type, data: now }) => [
+      type,
+      now.first_name ?? now.role?.slug ?? now.name,
+    ]),
     [
       ['user.updated', 'Cy'],
       ['organization_membership.updated', 'member'],
@@ -202,20 +216,31 @@ test('a boot says which events the app did not take and why that may be, and the
   const on = { kind: 'on', repo, block: { events }, signInPage: 'workos' }
   const entry = SIGN_IN_SERVICES.find(({ name }) => name === 'workos')
   const boot = (run, block = on) =>
-    eventsNotTaken({ now: Date.now }, engineWith(run), { entry, on: block }, {
-      ...{ project: 'kovo-lab-app-a', repo, deadline: Date.now() + 60_000 },
-    })
+    eventsNotTaken(
+      { now: Date.now, platform: 'linux' },
+      engineWith(run),
+      { entry, on: block },
+      {
+        ...{ project: 'kovo-lab-app-a', repo, deadline: Date.now() + 60_000 },
+      },
+    )
   const inService = ({ waitMs, pauseMs }) =>
     toldApp({ settings: lab.settings(), ask, waitMs, pauseMs })
 
   const [{ code, message }, ...others] = await boot(inService)
   assert.deepEqual([code, others], ['sign_in_events_not_taken', []])
-  assert.match(message, /did not take 4 of the 4 events that the lab's WorkOS sign-in service sent it/)
+  assert.match(
+    message,
+    /did not take 4 of the 4 events that the lab's WorkOS sign-in service sent it/,
+  )
   assert.match(
     message,
     /organization\.created: HTTP 400 \[HTML page: Bad \[webhook secret\]\]\. user\.created: HTTP 400/,
   )
-  assert.match(message, /another secret than WORKOS_WEBHOOK_SECRET.*kovo lab logs kovo-workos --json/)
+  assert.match(
+    message,
+    /another secret than WORKOS_WEBHOOK_SECRET.*kovo lab logs kovo-workos --json/,
+  )
   assert.ok(message.includes(`${app.events.url} is not the address`))
   assert.ok(![message, commands.flat().join(' ')].some(text => text.includes(EVENTS_SECRET)))
 
@@ -227,7 +252,10 @@ test('a boot says which events the app did not take and why that may be, and the
   assert.equal(app.taken().length, 4)
 
   const [unread] = await boot(async () => ({ kind: 'failed', said: 'answered 500' }))
-  assert.match(unread.message, /could not see whether the app took the events.*the service answered 500/)
+  assert.match(
+    unread.message,
+    /could not see whether the app took the events.*the service answered 500/,
+  )
   const none = commands.length
   assert.deepEqual(await boot(inService, { ...on, block: {} }), [])
   assert.equal(commands.length, none)

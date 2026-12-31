@@ -6,8 +6,9 @@
 //   content   `{ id, event, data, created_at }`, and `data` is what the API answers for the object. A membership comes without the user
 //             and the organization's name, and a user who is gone as they last were (S `EventSchema`; L `organization-membership.interface.ts`)
 //   signature `WorkOS-Signature: t=<milliseconds>, v1=<hex HMAC-SHA256 of "<t>.<body>">` (L `signature-provider.ts`)
-//   tries     WorkOS's own go on for days, in a staging environment for several minutes (D "Webhooks"); the lab has those of Kovo's
-//             Stripe stand-in (`lab-sign-in/events.mjs`). As at WorkOS, one that fails may arrive after a later one
+//   tries     WorkOS makes up to 6 more over 3 days, in a staging environment for several minutes (workos.com/docs/events/data-syncing/
+//             webhooks); the lab has those of Kovo's Stripe stand-in (`lab-sign-in/events.mjs`). As at WorkOS, one that fails may arrive
+//             after a later one
 //   lab file  its organizations, users and memberships are told once, in that order. One the app did not take is told again at the next
 //             start, and when a boot asks. Kovo's own account for the check at a boot is never told
 //
@@ -16,7 +17,6 @@
 // `waitMs` and `pauseMs` on standard input. The app answers by then. It prints a `Told` as JSON.
 import { createHmac } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'

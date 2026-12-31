@@ -8,11 +8,12 @@ import { LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, lastLine, serviceCont
 import { labSecretsToHide } from './lab-repo-config.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { eventsCommand } from './lab-sign-in-services.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /** @typedef {{ code: 'sign_in_events_not_taken', message: string }} EventsWarning */
 
 /**
- * @param {{ now: () => number }} ctx @param {import('./lab-network.mjs').LabEngine} engine
+ * @param {{ now: () => number, platform: string }} ctx @param {import('./lab-network.mjs').LabEngine} engine
  * @param {import('./lab-sign-in-services.mjs').ServiceOn} service @param {{ project: string, repo: string, deadline: number }} lab
  * @returns {Promise<EventsWarning[]>} none when the app took all of them, or wants none
  */
@@ -20,12 +21,13 @@ export async function eventsNotTaken(ctx, engine, { entry, on }, { project, repo
   const receiver = entry.events(on)
   if (receiver === null) return []
   const { label, service } = entry
+  const logs = kovoCommand(['lab', 'logs', service, '--json'], ctx)
   const hide = labSecretScrub(labSecretsToHide(repo))
   const warn = (/** @type {string} */ message) =>
     [{ code: /** @type {const} */ ('sign_in_events_not_taken'), message: redactText(hide(message)) }]
   const unread = (/** @type {string} */ why) =>
     warn(`Kovo could not see whether the app took the events of the lab's ${label} service about its accounts: ${why}. ` +
-      `\`kovo lab logs ${service} --json\` shows each event and the app's answer.`)
+      `\`${logs}\` shows each event and the app's answer.`)
   const container = await serviceContainer(engine, project, service)
   if (container.kind === 'failed') return unread(container.reason)
   const input = {
@@ -51,6 +53,6 @@ export async function eventsNotTaken(ctx, engine, { entry, on }, { project, repo
       `${[...new Set(missing.map(deliveryLine))].join('. ')}. Common causes: ${receiver.url} is not the address (port and path) of the ` +
       `app's webhook handler; the app checks with another secret than ${receiver.secretEnv} (the lab file has to pass that variable to the ` +
       'app under the name its code reads); or the handler itself fails, which the logs of the app show. ' +
-      `\`kovo lab logs ${service} --json\` shows each try. Fix the cause, then boot again: Kovo then sends these events once more.`,
+      `\`${logs}\` shows each try. Fix the cause, then boot again: Kovo then sends these events once more.`,
   )
 }
