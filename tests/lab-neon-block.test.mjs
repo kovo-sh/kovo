@@ -5,7 +5,7 @@
  * `lab-neon-docker.test.ts` runs the real ones.
  */
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, sign } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -29,6 +29,7 @@ import {
   checkServicesLab,
   makeServiceKeys,
   readSignInServices,
+  recordsSignInServices,
   serviceDownloads,
   serviceReports,
   serviceWarnings,
@@ -307,6 +308,50 @@ test('the service starts after the database, everything else after it, and not w
   assert.deepEqual(settings.appOrigins, ['http://app-a:3000'])
   assert.deepEqual(settings.smtp, { host: 'kovo-ext', port: 2525 })
   assert.equal(settings.accounts.length, 3)
+})
+
+test('a restart knows a block that the user changed, and not a setting that Kovo added', t => {
+  const { text } = started(t, servicesOf(t))
+  const { accounts, ...rest } = AUTH
+  const other = change => servicesOf(t, { neon: { ...NEON_BLOCK, auth: { ...AUTH, ...change } } })
+  const same = { kind: 'same' }
+  assert.deepEqual(recordsSignInServices(text, servicesOf(t)), same)
+  const reordered = servicesOf(t, { neon: { auth: { accounts, ...rest }, database: DATABASE } })
+  assert.deepEqual(recordsSignInServices(text, reordered), same)
+  const [{ entry, on }] = servicesOf(t)
+  const newer = [{ entry, on: { ...on, block: { ...on.block, madeUp: false } } }]
+  assert.deepEqual(recordsSignInServices(text, newer), same)
+  for (const now of [
+    other({ accounts: [{ ...ADA, password: 'lab-ada-2' }] }),
+    other({ confirmAddress: true }),
+    [],
+  ])
+    assert.deepEqual(recordsSignInServices(text, now), {
+      kind: 'changed',
+      what: '`neon` in .kovo/lab.json changed since this lab was booted.',
+    })
+})
+
+test('a lab that an older Kovo booted is called changed only when that is sure', t => {
+  const services = servicesOf(t)
+  const { text } = started(t, services)
+  /** As c956a7f673 recorded it: the hash of what that Kovo made of the block. */
+  const recorded = block => {
+    const hash = createHash('sha256').update(JSON.stringify(block)).digest('hex')
+    return text.replace(
+      /"sh\.kovo\.lab-neon-written":\s*"[0-9a-f]{64}"/,
+      `"sh.kovo.lab-neon-block":"${hash}"`,
+    )
+  }
+  const [{ on }] = services
+  const { confirmAddress: _, ...before } = on.block
+  assert.ok(!recorded(before).includes('lab-neon-written'))
+  assert.deepEqual(recordsSignInServices(recorded(on.block), services), { kind: 'same' })
+  const unsure = recordsSignInServices(recorded(before), services)
+  assert.equal(unsure.kind, 'cannot_tell')
+  assert.match(unsure.what, /^Another version of Kovo booted this lab, .*`neon` in/)
+  assert.equal(recordsSignInServices(recorded(before), []).kind, 'changed')
+  assert.equal(recordsSignInServices(started(t, []).text, services).kind, 'changed')
 })
 
 test('a lab without the block gets nothing of it', t => {

@@ -25,7 +25,7 @@ import {
 } from '../assets/lab-neon/settings.mjs'
 import { readOverride } from './lab-egress.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { parsePersonaLabels } from './lab-persona-labels.mjs'
+import { accountsAsWritten, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { getSharedDownload, SHARED_FOLDER } from './lab-shared-downloads.mjs'
 import { ref } from './lab-supabase-names.mjs'
@@ -39,7 +39,7 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  *   confirmAddress: boolean }} NeonAuthBlock
  * @typedef {{ database: Settings['database'], accounts: null }} NeonDriverBlock the app has Neon's driver and no Neon Auth
  * @typedef {NeonAuthBlock | NeonDriverBlock} NeonBlock what the service is started from
- * @typedef {{ kind: 'on', block: NeonBlock }} NeonOn
+ * @typedef {{ kind: 'on', block: NeonBlock, written: object }} NeonOn `written`: the block as the lab file has it
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | NeonOn} LabNeon
  * @typedef {import('./lab-engine.mjs').AddressForm} AddressForm
  */
@@ -97,7 +97,7 @@ export function readLabNeon(repo) {
   if (both !== undefined)
     return invalid(` answers for ${both}, which externalServices also lists; Kovo never forwards such a host. Remove it there`)
   const { auth } = neon
-  if (auth === undefined) return { kind: 'on', block: { database, accounts: null } }
+  if (auth === undefined) return { kind: 'on', block: { database, accounts: null }, written: neon }
   if (!isObject(auth)) return invalid('.auth must be an object')
   const extraInAuth = unknown('.auth', auth, AUTH_KEYS)
   if (extraInAuth !== null) return extraInAuth
@@ -144,7 +144,8 @@ export function readLabNeon(repo) {
     return invalid(`.auth is not valid: ${error?.message}. An \`id\` is a UUID in small letters, \`role\` is user or admin, and a ` +
       'trusted origin is an address without a path, such as https://app-a.test or https://*.app-a.test')
   }
-  return { kind: 'on', block }
+  const asWritten = auth.accounts === undefined ? auth : { ...auth, accounts: accountsAsWritten(listed) }
+  return { kind: 'on', block, written: { ...neon, auth: asWritten } }
 }
 
 /** The settings file of the service. @param {NeonBlock} block @param {Settings['listen']} listen @param {string[]} appOrigins */

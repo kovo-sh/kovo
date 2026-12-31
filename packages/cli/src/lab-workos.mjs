@@ -33,7 +33,7 @@ import { CHECK_EMAIL, CHECK_ID } from '../assets/lab-workos/users.mjs'
 import { newNumber } from '../assets/lab-workos/store.mjs'
 import { EVENT_TYPES, parseSettings } from '../assets/lab-workos/settings.mjs'
 import { randomBytes } from 'node:crypto'
-import { parsePersonaLabels } from './lab-persona-labels.mjs'
+import { accountsAsWritten, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { hostVariable } from './lab-engine.mjs'
 import {
@@ -59,8 +59,8 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  *   passwordResetUrl?: string, events?: Events, roles: Role[], organizations: Organization[],
  *   accounts: Account[] }} Block what the service is started from; `clientId`: null when Kovo makes one
  * @typedef {'app' | 'workos'} SignInPage
- * @typedef {{ kind: 'on', repo: string, block: Block, signInPage: SignInPage }} WorkosOn `repo`: its folder on this computer, where
- *   the lab's key is; `signInPage`: whose page the accounts sign in on, which only Kovo's own browser has to know
+ * @typedef {{ kind: 'on', repo: string, block: Block, written: object, signInPage: SignInPage }} WorkosOn `repo`: its folder on this
+ *   computer, where the lab's key is; `written`: the block as the lab file has it; `signInPage`: whose page the accounts sign in on, which only Kovo's own browser has to know
  */
 
 const LABEL = 'WorkOS sign-in'
@@ -357,7 +357,8 @@ function readLabWorkos(repo) {
     } catch (error) {
       throw new Wrong(` is not right: ${String(/** @type {Error} */ (error).message)}`)
     }
-    return { kind: 'on', repo, block, signInPage }
+    const written = workos.accounts === undefined ? workos : { ...workos, accounts: accountsAsWritten(workos.accounts) }
+    return { kind: 'on', repo, block, written, signInPage }
   } catch (error) {
     if (!(error instanceof Wrong)) throw error
     return { kind: 'invalid', reason: `.kovo/lab.json workos${error.message}. Fix it, then retry.` }

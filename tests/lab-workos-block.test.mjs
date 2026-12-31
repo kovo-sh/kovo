@@ -385,6 +385,8 @@ test('a lab without the block starts nothing of it, and a restart knows a change
   const renamed = { ...ADA, persona: { ...ADA.persona, handle: 'ada-2' } }
   write({ workos: { ...BLOCK, accounts: [renamed, BOB] } })
   assert.deepEqual(now(), { kind: 'same' })
+  write({ workos: { accounts: [ADA, BOB], redirectUris: ['/callback'] } })
+  assert.deepEqual(now(), { kind: 'same' }, 'the order of the names')
   const moved = { ...ADA, persona: { ...ADA.persona, tenant: 'org-b' } }
   for (const workos of [
     { ...BLOCK, accounts: [moved, BOB] },

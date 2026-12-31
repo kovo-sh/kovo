@@ -106,6 +106,7 @@ const NOTHING_BUILT = Object.freeze({
   fixes: [], blockedHosts: [], baseImageRegistries: [], credentialChecks: [], buildHosts: { kind: 'not_built' },
 })
 /** @typedef {{ code: 'lab_data_refilled' | 'lab_data_not_refilled', message: string }} RefillWarning */
+/** @typedef {{ code: 'lab_of_another_kovo', message: string }} OtherKovoWarning */
 /** @type {Readonly<RefillWarning>} */
 const REFILLED = Object.freeze({
   code: 'lab_data_refilled',
@@ -131,6 +132,9 @@ function notRefilled(doubt) {
       `${doubt.left.join(' and ')}, where data is left, so Kovo did not run it again. To fill the lab again`
   return { code: 'lab_data_not_refilled', message: `${why}, run \`${SEED_AGAIN}\`: it runs every seed of the lab again.` }
 }
+/** The lab comes back as it was booted, which keeps its data, and the user hears how to have it as the file says. @param {string} what @returns {OtherKovoWarning} */
+const asBooted = what =>
+  ({ code: 'lab_of_another_kovo', message: `${what} It came back as it was booted. ${REBOOT} with that file.` })
 /** @type {Readonly<RefillWarning>} */
 const REFILLED_BY_MOUNTS = Object.freeze({
   code: 'lab_data_refilled',
@@ -610,10 +614,11 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const lost = await lostStandInData(engine, { project, probes, after: { kind: 'restart', before: boot.before } })
   const emptied = await firestoreEmptied(engine, { project, override, attempt: 'restart', before: boot.before })
   const refilled = started.refilled ? [moved !== null ? REFILLED_BY_MOVE : mounted.remade ? REFILLED_BY_MOUNTS : REFILLED] : []
+  const otherKovo = standing.kind === 'cannot_tell' ? [asBooted(standing.what)] : []
   const { origin, projectId } = record
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service: spec.service, origin })
   standsAgain()
-  const told = [...refilled, ...started.doubts.map(notRefilled), ...lost, ...emptied, ...warnings, ...noCopies]
+  const told = [...otherKovo, ...refilled, ...started.doubts.map(notRefilled), ...lost, ...emptied, ...warnings, ...noCopies]
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,
     credentialChecks, database: record.database,
