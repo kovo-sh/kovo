@@ -47,7 +47,8 @@ import {
   type CredentialSlotSeal,
   isKisCredentialKey,
 } from './kis-credential-slot-seal.ts'
-import { fieldScopeShieldsOf, withDistinctRedactions } from './kis-field-scope-capsule.ts'
+import { fieldScopeShieldsOf } from './kis-field-scope-capsule.ts'
+import { withDistinctRedactions } from './kis-self-grant-capsule.ts'
 import { sanitizeEnrollmentScenario } from './kis-enrollment-sanitize.ts'
 import { declaredParametersOf } from './kis-declared-route-codec.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'

@@ -8,7 +8,9 @@
  * - the page for admins is refused to a member;
  * - the boot's own check passes and leaves nothing behind;
  * - after a stop and a start the session is still there, and is renewed;
- * - after the sign-out the page asks again.
+ * - after the sign-out the page asks again;
+ * - on the app's own form an account signs in with its password, and with a code by mail, by Kovo's own sign-in from the page to the
+ *   mail; and `@workos-inc/node` makes of each refusal the class of its own that it has for it.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine or no browser. It builds a small image from
  * the public npm registry, by a lockfile and without install scripts.
@@ -27,11 +29,18 @@ import { chromium } from 'playwright'
 import type { LabVendorRoutes } from '../../src/domain.ts'
 import { answerLabIdp } from '../../src/server/boundary/auth/lab-idp-sign-in.ts'
 import { LAB_IDP_SIGN_IN_PATH } from '../../src/server/core/auth/lab-idp-challenge.ts'
+import type { LabMail, LabMailbox } from '../../src/server/core/ports/lab-mail.ts'
 import {
   listenDisposableStream,
   spawnDisposable,
 } from '../../src/server/runtime/disposable-handles.ts'
+import { MockSmtpInbox } from '../../src/server/runtime/lab/ext-mock-smtp.ts'
+import {
+  LabPhysicalSensorJournal,
+  processHostOrderClock,
+} from '../../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { fromTest } from '../helpers/disposable.ts'
+import { ACCOUNT, signInResultAt } from '../helpers/form-login-driver.ts'
 import { idleSandbox } from '../helpers/idle-sandbox.ts'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
@@ -53,6 +62,10 @@ const account = (email: string, tenant: string, privilege: string) => ({
 const ADA = account('ada@app-a.test', 'org-a', 'admin')
 const BOB = account('bob@app-a.test', 'org-a', 'member')
 const CY = account('cy@app-b.test', 'org-b', 'owner')
+/** Whom the driver of Kovo's sign-in on a form knows. */
+const ALICE = { ...account(ACCOUNT.email, 'org-b', 'member'), password: ACCOUNT.password }
+/** Whose address nobody confirmed. */
+const DAN = { ...account('dan@app-b.test', 'org-b', 'member'), emailVerified: false }
 const BLOCK = {
   redirectUris: ['/callback'],
   roles: [{ slug: 'admin', permissions: ['members:manage'] }, { slug: 'member' }],
@@ -60,8 +73,32 @@ const BLOCK = {
     { id: 'org_alpha', name: 'org-a' },
     { id: 'org_beta', name: 'org-b' },
   ],
-  accounts: [ADA, BOB, CY],
+  accounts: [ADA, BOB, CY, ALICE, DAN],
+  signInPage: 'app',
 }
+
+/** In place of `kovo-ext`, whose image is the Kovo server's: a mail catcher that prints every message as it came. */
+const KOVO_EXT = `
+process.getBuiltinModule('node:net').createServer(socket => {
+  let text = ''
+  let data = false
+  socket.on('error', () => {})
+  socket.write('220 mail\\r\\n')
+  socket.on('data', chunk => {
+    text += chunk
+    for (;;) {
+      const end = data ? '\\r\\n.\\r\\n' : '\\r\\n'
+      const at = text.indexOf(end)
+      if (at < 0) return
+      const part = text.slice(0, at)
+      text = text.slice(at + end.length)
+      if (data) console.log(JSON.stringify({ mail: part }))
+      data = !data && part === 'DATA'
+      socket.write(data ? '354 go on\\r\\n' : part === 'QUIT' ? '221 bye\\r\\n' : '250 ok\\r\\n')
+    }
+  })
+}).listen(2525)
+`
 
 const execFileAsync = promisify(execFile)
 /** One docker command run to its end, whatever its exit code. */
@@ -140,11 +177,10 @@ async function startLab(t: TestContext) {
     on,
     { appHosts: [alias], appOrigins: [app], signIn: { kind: 'off' } },
   )
-  // Stands in for `kovo-ext`, whose image is the Kovo server's. This app needs nothing of it.
   const ext = {
     image: egress.GATE_IMAGE,
     init: true,
-    entrypoint: ['node', '-e', 'setInterval(() => {}, 60000)'],
+    entrypoint: ['node', '-e', egress.composeLiteral(KOVO_EXT)],
   }
   const aliases = services.withSignInServices(
     JSON.stringify({ services: { 'kovo-ext': ext } }),
@@ -182,7 +218,18 @@ async function startLab(t: TestContext) {
     idOf,
     routes,
     stop: () => lab(['-f', '-', 'stop'], override),
-    logs: async () => (await lab(['-f', '-', 'logs', '--no-color'], override)).stdout,
+    logs: async (...service: string[]) =>
+      (await lab(['-f', '-', 'logs', '--no-color', '--no-log-prefix', ...service], override))
+        .stdout,
+    /** A program in the app's container, and what it prints. */
+    inApp: async (program: string) => {
+      const ended = await run(
+        ['exec', '-i', await idOf('web'), 'node', '--input-type=module', '-'],
+        { input: Buffer.from(program) },
+      )
+      assert.equal(ended.code, 0, ended.stderr)
+      return JSON.parse(ended.stdout)
+    },
     /** What the service keeps, which nothing else in the lab can read. */
     kept: async () => {
       const show = "console.log(require('fs').readFileSync('/home/node/data/state.json','utf8'))"
@@ -197,10 +244,9 @@ async function startLab(t: TestContext) {
 }
 type Lab = Awaited<ReturnType<typeof startLab>>
 
-/** Browsers on this computer that reach the lab as Kovo's do: through the gate's proxy, here over `docker exec`. */
-async function browserOf(t: TestContext, lab: Lab) {
-  const pipe =
-    "const s=process.getBuiltinModule('node:net').connect(3128,'kovo-egress');process.stdin.pipe(s).pipe(process.stdout)"
+/** A port on this computer that leads to one of a host in the lab, over `docker exec`. */
+async function portTo(t: TestContext, lab: Lab, name: string, inside: number) {
+  const pipe = `const s=process.getBuiltinModule('node:net').connect(${inside},'${name}');process.stdin.pipe(s).pipe(process.stdout)`
   const host = fromTest(t)
   const tunnel = await listenDisposableStream(
     host,
@@ -219,7 +265,12 @@ async function browserOf(t: TestContext, lab: Lab) {
     { host: '127.0.0.1' },
   )
   assert.equal(tunnel.kind, 'tcp')
-  const { port } = tunnel as { port: number }
+  return (tunnel as { port: number }).port
+}
+
+/** Browsers on this computer that reach the lab as Kovo's do: through the gate's proxy. */
+async function browserOf(t: TestContext, lab: Lab) {
+  const port = await portTo(t, lab, 'kovo-egress', 3128)
   const browser = await chromium.launch({ proxy: { server: `http://127.0.0.1:${port}` } })
   t.after(async () => {
     for (const context of browser.contexts()) await context.unrouteAll({ behavior: 'ignoreErrors' })
@@ -265,6 +316,102 @@ async function browserOf(t: TestContext, lab: Lab) {
   }
 }
 
+/** The lab's catcher, whose messages Kovo's own reader takes apart. */
+function mailboxOf(lab: Lab): LabMailbox {
+  const all = async (): Promise<LabMail[]> => {
+    const budget = 1024 * 1024
+    const sensors = new LabPhysicalSensorJournal(budget, Date.now, processHostOrderClock())
+    const inbox = MockSmtpInbox.create(budget, Date.now, sensors)
+    const printed = (await lab.logs('kovo-ext')).split('\n').filter(line => line.startsWith('{'))
+    for (const line of printed) {
+      const { mail } = JSON.parse(line) as { mail: string }
+      const to = /^To: (.+)$/m.exec(mail)![1]!.trim()
+      const envelope = { mailFrom: 'workos', rcptTo: [to] }
+      const peer = { kind: 'loopback_tcp', peerIp: '127.0.0.1' } as const
+      inbox.capture(envelope, Buffer.from(mail), 0, peer)
+    }
+    return inbox.list({}).map(({ seq, rcptTo }) => ({
+      ...{ id: seq, to: rcptTo },
+      ...{ links: inbox.extractLinks(seq), lines: inbox.textLines(seq) },
+    }))
+  }
+  return {
+    newestId: async () => (await all()).at(-1)?.id ?? 0,
+    after: async id => (await all()).filter(mail => mail.id > id).reverse(),
+  }
+}
+
+/** What the real library makes of each refusal of an own form: the name of its class, the status and the code. */
+const REFUSALS = `
+import { WorkOS } from '@workos-inc/node'
+const clientId = process.env.WORKOS_CLIENT_ID
+const { userManagement: users } = new WorkOS(process.env.WORKOS_API_KEY, { clientId })
+const [alice, dan] = ${JSON.stringify([ALICE, DAN].map(({ email, password }) => ({ email, password })))}
+const said = {}
+let caught
+const says = async (what, run) => {
+  caught = await run().then(() => ({ name: 'none' }), error => error)
+  const { name, status, code, error, errors } = caught
+  said[what] = [name, status, code ?? error ?? null, ...(errors ?? []).map(one => one.code ?? one)]
+}
+await says('wrong password', () => users.authenticateWithPassword({ ...alice, password: 'x' }))
+await says('unknown address', () => users.authenticateWithPassword({ email: 'nobody@app-a.test', password: 'x' }))
+await says('no password', () => users.authenticateWithPassword({ ...alice, password: '' }))
+await says('invitation', () => users.authenticateWithPassword({ ...alice, invitationToken: 'x' }))
+await says('address to confirm', () => users.authenticateWithPassword(dan))
+const { pendingAuthenticationToken, rawData } = caught
+const { code: mailed } = await users.getEmailVerification(rawData.email_verification_id)
+await says('token of another step', () => users.authenticateWithOrganizationSelection({ pendingAuthenticationToken, organizationId: 'org_beta' }))
+const wrong = mailed === '100000' ? '100001' : '100000'
+await says('wrong code', () => users.authenticateWithEmailVerification({ pendingAuthenticationToken, code: wrong }))
+const confirmed = await users.authenticateWithEmailVerification({ pendingAuthenticationToken, code: mailed })
+said.confirmed = [confirmed.user.emailVerified, confirmed.organizationId, confirmed.authenticationMethod]
+const { code } = await users.createMagicAuth({ email: alice.email })
+await users.authenticateWithMagicAuth({ email: alice.email, code })
+await says('used code', () => users.authenticateWithMagicAuth({ email: alice.email, code }))
+const reset = await users.createPasswordReset({ email: dan.email })
+said.resetPage = new URL(reset.passwordResetUrl).pathname
+await says('unknown reset', () => users.resetPassword({ token: 'x', newPassword: 'y' }))
+const { user } = await users.resetPassword({ token: reset.passwordResetToken, newPassword: 'chosen by Dan' })
+await says('old password', () => users.authenticateWithPassword(dan))
+said.reset = [user.email, (await users.authenticateWithPassword({ ...dan, password: 'chosen by Dan' })).user.email]
+console.log(JSON.stringify(said))
+`
+
+/** The app's own form, at the end of the test that has the lab. */
+async function ownForms(t: TestContext, lab: Lab) {
+  const origin = `http://127.0.0.1:${await portTo(t, lab, 'web', 3000)}`
+  const mail = { kind: 'lab_mail', secret: 'code', hint: null, mailbox: mailboxOf(lab) } as const
+  const { email } = ALICE
+  for (const [how, more] of [
+    ['Password', {}],
+    ['MagicAuth', { mail }],
+  ] as const) {
+    const { session } = await signInResultAt(origin, { email, timeoutMs: PAGE_MS, ...more })
+    assert.ok(session, how)
+    // The session that Kovo got is the one of the account, made in the way that was asked for.
+    const home = await fetch(origin, { headers: { cookie: session.value } })
+    assert.match(await home.text(), new RegExp(`<p id="who">${email} org_beta member</p>`), how)
+    assert.equal((await lab.kept()).sessions.at(-1).method, how)
+  }
+  const generic = (code: string) => ['GenericServerException', 400, code]
+  assert.deepEqual(await lab.inApp(REFUSALS), {
+    'wrong password': generic('invalid_credentials'),
+    'unknown address': generic('invalid_credentials'),
+    'no password': [...['UnprocessableEntityException', 422, 'invalid_request_parameters']],
+    invitation: ['OauthException', 400, 'invitation_invalid'],
+    'address to confirm': ['AuthenticationException', 403, 'email_verification_required'],
+    'token of another step': ['GenericServerException', 400, null],
+    'wrong code': generic('invalid_one_time_code'),
+    confirmed: [true, 'org_beta', 'Password'],
+    'used code': generic('one_time_code_previously_used'),
+    resetPage: '/kovo/reset-password',
+    'unknown reset': ['NotFoundException', 404, 'password_reset_token_not_found'],
+    'old password': generic('invalid_credentials'),
+    reset: [DAN.email, DAN.email],
+  })
+}
+
 test(
   'an unchanged AuthKit app signs the accounts of two organizations in, keeps their sessions over a restart, and signs them out',
   {
@@ -277,7 +424,7 @@ test(
     const { accounts, sessions, codes } = await lab.kept()
     assert.deepEqual(
       [accounts.map(({ email }: any) => email), sessions, codes],
-      [[ADA.email, BOB.email, CY.email], [], []],
+      [[ADA, BOB, CY, ALICE, DAN].map(({ email }) => email), [], []],
     )
 
     const visitor = await browserOf(t, lab)
@@ -308,9 +455,10 @@ test(
     assert.equal(await bob.text('/', '#who'), `${BOB.email} org_alpha member`)
     assert.equal((await lab.kept()).sessions.length, 2)
     await (await again()).asksToSignIn()
+    await ownForms(t, lab)
 
     const log = await lab.logs()
-    assert.ok(![ADA, BOB, CY].some(({ password }) => log.includes(password)))
+    assert.ok(![ADA, BOB, CY, ALICE, DAN].some(({ password }) => log.includes(password)))
     assert.ok(!/sk_test_[0-9a-f]{48}/.test(log))
   },
 )

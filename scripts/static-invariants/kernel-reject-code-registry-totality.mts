@@ -4,6 +4,10 @@
  * (or an `Exclude<...>` of it) over a type imported from `src/server/kernel/**`, so dropping or misspelling the row
  * fails `tsc`. `Partial<Record<...>>` proves nothing on its own and does not count.
  *
+ * The other way round, every `*RejectCode` union an oracle module declares is closed (string literals only, however it is
+ * composed) and each of its codes is a registry row under such a total clause. `tsc` cannot see either gap: a union no
+ * registry imports, or a code a registry `Exclude`s as another registry's although none lists it.
+ *
  * Scope is structural, never an allowlist: a row no `kernel/oracles/*.ts` module spells (host stage codes, codes only
  * `kernel/causal/**` or `kernel/support/**` emit) has no oracle union to bind to and is not judged here.
  */
@@ -16,6 +20,8 @@ const REGISTRY_DIR = 'src/server/verify/leads/reject-codes'
 const ORACLE_DIR = 'src/server/kernel/oracles'
 const KERNEL_PREFIX = 'src/server/kernel/'
 const JUDGED_TABLES: ReadonlySet<string> = new Set(['kernel', 'refuted'])
+/** A code the kernel shares with a host stage may be listed as the host's. */
+const ALL_TABLES: ReadonlySet<string> = new Set([...JUDGED_TABLES, 'host'])
 
 const nameOf = (n: ts.PropertyName | undefined): string | null =>
   n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : null
@@ -73,8 +79,12 @@ function exportedTableKeys(ctx: RepoInvariantContext, path: string, name: string
   return init ? tableKeys(ctx, path, init) : []
 }
 
-/** The `kernel` / `refuted` rows of a module's exported `OracleRejectCodes` object. */
-function registryRows(ctx: RepoInvariantContext, path: string): string[] {
+/** The rows of `tables` in a module's exported `OracleRejectCodes` object. */
+function registryRows(
+  ctx: RepoInvariantContext,
+  path: string,
+  tables: ReadonlySet<string>,
+): string[] {
   const sf = ctx.sourceFile(path)
   const rows: string[] = []
   for (const st of sf.statements) {
@@ -84,7 +94,7 @@ function registryRows(ctx: RepoInvariantContext, path: string): string[] {
       const obj = unwrapExpression(d.initializer)
       if (!ts.isObjectLiteralExpression(obj)) continue
       for (const p of obj.properties)
-        if (ts.isPropertyAssignment(p) && JUDGED_TABLES.has(nameOf(p.name) ?? ''))
+        if (ts.isPropertyAssignment(p) && tables.has(nameOf(p.name) ?? ''))
           rows.push(...tableKeys(ctx, path, p.initializer))
     }
   }
@@ -116,6 +126,9 @@ function importedFrom(
   return null
 }
 
+/** Stands for a kernel type no closed list of codes spells (`string`, a template literal, an unread type operator). */
+const OPEN_MEMBER = '<open>'
+
 /** String members of a union type: literals, `keyof typeof TABLE`, `Exclude<U, _>`, and (imported) aliases. */
 function unionMembers(
   ctx: RepoInvariantContext,
@@ -129,16 +142,23 @@ function unionMembers(
     return type.types.flatMap(t => unionMembers(ctx, path, t, kernelOwned))
   // A literal or table spelled in the registry itself is a tautology, so only kernel files contribute members.
   if (ts.isLiteralTypeNode(type))
-    return kernelOwned && ts.isStringLiteral(type.literal) ? [type.literal.text] : []
+    return !kernelOwned ? [] : [ts.isStringLiteral(type.literal) ? type.literal.text : OPEN_MEMBER]
   if (ts.isTypeOperatorNode(type)) {
     const q = type.type
-    if (!kernelOwned || !ts.isTypeQueryNode(q) || !ts.isIdentifier(q.exprName)) return []
+    if (!kernelOwned) return []
+    if (!ts.isTypeQueryNode(q) || !ts.isIdentifier(q.exprName)) return [OPEN_MEMBER]
     return tableKeys(ctx, path, q.exprName)
   }
-  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return []
+  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName))
+    return kernelOwned ? [OPEN_MEMBER] : []
   const name = type.typeName.text
-  if (name === 'Exclude' && type.typeArguments?.[0])
-    return unionMembers(ctx, path, type.typeArguments[0], kernelOwned)
+  if (name === 'Exclude' && type.typeArguments?.[0]) {
+    const all = unionMembers(ctx, path, type.typeArguments[0], kernelOwned)
+    // A registry excludes the codes it lists in another table; a kernel union excludes what is no reject code.
+    if (!kernelOwned || !type.typeArguments[1]) return all
+    const dropped = new Set(unionMembers(ctx, path, type.typeArguments[1], true))
+    return all.filter(m => !dropped.has(m))
+  }
   for (const st of sf.statements)
     if (ts.isTypeAliasDeclaration(st) && st.name.text === name)
       return unionMembers(ctx, path, st.type, kernelOwned)
@@ -192,6 +212,44 @@ function oracleLiterals(ctx: RepoInvariantContext): Map<string, string> {
   return out
 }
 
+/** Every `*RejectCode` alias an oracle module declares. */
+function oracleUnions(
+  ctx: RepoInvariantContext,
+): { readonly path: string; readonly alias: ts.TypeAliasDeclaration }[] {
+  return ctx
+    .files(ORACLE_DIR)
+    .filter(path => path.endsWith('.ts'))
+    .flatMap(path =>
+      ctx
+        .sourceFile(path)
+        .statements.filter(
+          (st): st is ts.TypeAliasDeclaration =>
+            ts.isTypeAliasDeclaration(st) && st.name.text.endsWith('RejectCode'),
+        )
+        .map(alias => ({ path, alias })),
+    )
+}
+
+/** The oracle unions that are open, or name a code outside `classified`. */
+function unregisteredUnions(
+  ctx: RepoInvariantContext,
+  classified: (code: string) => boolean,
+): string[] {
+  return oracleUnions(ctx).flatMap(({ path, alias }) => {
+    const at = `${path}: ${alias.name.text}`
+    const members = unionMembers(ctx, path, alias.type, true)
+    if (members.includes(OPEN_MEMBER) || members.length === 0)
+      return [`${at} is not a closed union of string literals; spell every code it may hold`]
+    const missing = [...new Set(members)].filter(m => !classified(m))
+    return missing.length === 0
+      ? []
+      : [
+          `${at} has codes no registry under ${REGISTRY_DIR} classifies totally: ${missing.join(', ')}; ` +
+            `list each in one table under \`satisfies Record<${alias.name.text}, ...>\``,
+        ]
+  })
+}
+
 const ORACLE = `export type DemoRejectCode = keyof typeof GAPS | 'demo_safe'
 const GAPS = { demo_gap: 'no evidence' } as const
 export const judge = (safe: boolean): string => (safe ? 'demo_safe' : 'demo_gap')
@@ -208,24 +266,40 @@ export const DEMO: OracleRejectCodes = { registry: 'demo', kernel: KERNEL, host:
 export const invariant: RepoInvariant = {
   id: 'kernel-reject-code-registry-totality',
   description:
-    'every oracle-emitted reject-code registry row is total over a kernel *RejectCode union (satisfies Record<...>)',
+    'every oracle *RejectCode union is closed and registered, and every oracle-emitted registry row is total over one ' +
+    '(satisfies Record<...>)',
   check(ctx) {
     const emitted = oracleLiterals(ctx)
     const out: string[] = []
     let judged = 0
+    const registered = new Set<string>()
+    const totalAnywhere = new Set<string>()
+    /** Codes whose own row is already a violation (named once, on the registry). */
+    const reported = new Set<string>()
     for (const path of ctx.files(REGISTRY_DIR)) {
-      const rows = path.endsWith('.ts') ? registryRows(ctx, path) : []
+      if (!path.endsWith('.ts')) continue
+      const rows = registryRows(ctx, path, JUDGED_TABLES)
+      const total = totalMembers(ctx, path)
+      for (const code of registryRows(ctx, path, ALL_TABLES)) registered.add(code)
+      for (const code of total) totalAnywhere.add(code)
       const oracleRows = rows.filter(code => emitted.has(code))
       if (oracleRows.length === 0) continue
       judged += oracleRows.length
-      const total = totalMembers(ctx, path)
       for (const code of oracleRows)
-        if (!total.has(code))
+        if (!total.has(code)) {
+          reported.add(code)
           out.push(
             `${path}: ${code} (emitted by ${emitted.get(code)}) is in no kernel union this registry satisfies totally; ` +
               'add it to the oracle *RejectCode type and use `satisfies Record<<Oracle>RejectCode, ...>`',
           )
+        }
     }
+    out.push(
+      ...unregisteredUnions(
+        ctx,
+        code => reported.has(code) || (registered.has(code) && totalAnywhere.has(code)),
+      ),
+    )
     if (judged === 0) out.push(`extractor found no oracle-emitted row under ${REGISTRY_DIR}`)
     return out
   },

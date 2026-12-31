@@ -32,6 +32,7 @@ import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportR
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { admitTeamRequest, teamAdmitsWithoutLocalSession } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
+import { resolveRunEventsTenant } from './lib/serve-run-events-tenant.ts'
 import { openWithoutToken, refuseSpentLink, sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
 import { signInLinkLifetimeMs, signInLinkPurpose, SignInLinks, type SignInLinkPurpose } from './lib/serve-sign-in-links.ts'
 import { parseDockerEngineEndpoint, sendServeHealth } from './lib/serve-docker-health.ts'
@@ -453,18 +454,13 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     const sseRunMatch = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})\/events$/.exec(path.pathname)
     let sseTenantId: string | null = null
     if (sseRunMatch) {
-      const sseRunId = sseRunMatch[1]!
-      const ctxTenant = runtime?.getRunContext(sseRunId)?.tenantId ?? null
-      if (ctxTenant && ctxTenant !== 'default') {
-        sseTenantId = ctxTenant
-      } else if (storeHandle) {
-        try {
-          const resolvedTenant = storeHandle.getRunTenant(sseRunId)
-          sseTenantId = resolvedTenant && resolvedTenant !== 'default' ? resolvedTenant : null
-        } catch {
-          sseTenantId = null
-        }
+      const tenant = resolveRunEventsTenant(runtime, storeHandle, sseRunMatch[1]!)
+      if (tenant.kind === 'unknown_run') return reject(res, 404, 'Run not found.')
+      if (tenant.kind === 'unreadable') {
+        console.error(`[Kovo] Refused a live event stream: cannot read the tenant of its run (${tenant.reason}).`)
+        return sendJson(res, 503, { error: 'Cannot read which tenant owns this run.', code: 'RUN_TENANT_UNREADABLE' })
       }
+      sseTenantId = tenant.tenantId
       if (killSwitch.isActive(sseTenantId)) {
         return sendJson(res, 503, { error: 'Kill switch active.', code: 'KILL_SWITCH_TRIPPED' })
       }

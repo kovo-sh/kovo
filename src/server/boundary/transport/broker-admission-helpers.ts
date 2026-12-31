@@ -359,6 +359,11 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
     return true
   }
 
+  /** `origin` answered this broker before: an outage may be a restart, not a host that was never up. */
+  hasOriginAnswered(origin: string): boolean {
+    return this.origins.get(origin)?.answered === true
+  }
+
   /**
    * Origin breaker admission (pre-wire, zero bytes left: `wire: 'unsent'`): refused while it cools down, and while its
    * single half-open probe is in flight, so siblings re-admit after the probe instead of stampeding the origin.
@@ -589,6 +594,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
    * backoff with no application answer in between.
    */
   protected markOriginAnswered(state: OriginHealth, now: number): void {
+    state.answered = true
     state.errors5xx = []
     state.consecutiveOpens = 0
     state.backoffMs = 0

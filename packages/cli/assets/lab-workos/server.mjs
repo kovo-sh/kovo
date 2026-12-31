@@ -1,6 +1,7 @@
 // A strict stand-in for WorkOS's sign-in (AuthKit) in a Kovo lab: it answers the calls that `@workos-inc/node` and the
 // `authkit-*` libraries make to sign a user in, keep the session and end it, so an app that uses them runs unchanged and without
 // an account at WorkOS. What each call answers, and where that is written down, is in `tests/helpers/lab-workos-questions.mjs`.
+// An app with forms of its own signs its users in with a password (`password.mjs`) or a mailed code (`codes.mjs`).
 // Of the other calls of an app's server it has two, which make and remove an account (`users.mjs`).
 // The app keeps calling WorkOS's host name; the lab leads it here, with a certificate the app trusts. Nobody signs in without the
 // proof of an account (`page.mjs`). Any other address answers 404.
@@ -10,10 +11,14 @@ import { readFileSync, realpathSync } from 'node:fs'
 import https from 'node:https'
 import { fileURLToPath } from 'node:url'
 import { readMessageBody } from '../lab-sign-in/read-message.mjs'
+import { createCodes } from './codes.mjs'
+import { createMail } from './mail.mjs'
 import { SIGN_IN_PATH } from './page.mjs'
+import { createPassword, RESET_PATH } from './password.mjs'
 import { createSessions, Refusal, userOf } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
 import { createSignIn } from './sign-in.mjs'
+import { createSteps } from './steps.mjs'
 import { openStore } from './store.mjs'
 import { createUsers } from './users.mjs'
 
@@ -43,12 +48,22 @@ const pathForLog = path =>
 
 /**
  * Every call this service answers, by method and path; `*` stands for any last part.
- * @param {{ settings: import('./settings.mjs').Settings, now: () => number }} lab
+ * @param {{ settings: import('./settings.mjs').Settings, now: () => number, log: (line: string) => void }} lab
  */
-function createRoutes({ settings, now }) {
+function createRoutes({ settings, now, log }) {
   const store = openStore(settings, now())
   const signIn = createSignIn({ settings, store, now })
-  const sessions = createSessions({ settings, store, now })
+  const send = createMail({ settings, now, log })
+  const steps = createSteps({ settings, store })
+  const codes = createCodes({ settings, store, now, send, steps })
+  const password = createPassword({ settings, store, now, send, steps, codes })
+  const grants = {
+    password: password.signIn,
+    'urn:workos:oauth:grant-type:magic-auth:code': codes.magicAuth,
+    'urn:workos:oauth:grant-type:email-verification:code': codes.confirmAddress,
+    'urn:workos:oauth:grant-type:organization-selection': steps.chooseOrganization,
+  }
+  const sessions = createSessions({ settings, store, now, grants })
   const users = createUsers({ settings, store, now })
   /** @type {Map<string, Route>} */
   return new Map([
@@ -64,6 +79,63 @@ function createRoutes({ settings, now }) {
     [
       `GET /user_management/${settings.clientId}/.well-known/openid-configuration`,
       { call: 'token issuer', answer: () => json(sessions.aboutIssuer()) },
+    ],
+    [
+      'POST /user_management/magic_auth',
+      {
+        call: 'create magic auth',
+        answer: ({ authorization, body, contentType }) =>
+          json(codes.createMagicAuth(authorization, body, contentType), 201),
+      },
+    ],
+    [
+      'GET /user_management/magic_auth/*',
+      {
+        call: 'get magic auth',
+        answer: ({ authorization, last }) => json(codes.get('magic_auth', authorization, last)),
+      },
+    ],
+    [
+      'GET /user_management/email_verification/*',
+      {
+        call: 'get email verification',
+        answer: ({ authorization, last }) =>
+          json(codes.get('email_verification', authorization, last)),
+      },
+    ],
+    [
+      'POST /user_management/password_reset',
+      {
+        call: 'create password reset',
+        answer: ({ authorization, body, contentType }) =>
+          json(password.create(authorization, body, contentType), 201),
+      },
+    ],
+    [
+      'GET /user_management/password_reset/*',
+      {
+        call: 'get password reset',
+        answer: ({ authorization, last }) => json(password.get(authorization, last)),
+      },
+    ],
+    [
+      'POST /user_management/password_reset/confirm',
+      {
+        call: 'reset password',
+        answer: ({ authorization, body, contentType }) =>
+          json(password.confirm(authorization, body, contentType)),
+      },
+    ],
+    [
+      `GET ${RESET_PATH}`,
+      { call: 'password page', answer: ({ query }) => password.answer(query, null) },
+    ],
+    [
+      `POST ${RESET_PATH}`,
+      {
+        call: 'new password',
+        answer: ({ query, body }) => password.answer(query, new URLSearchParams(body)),
+      },
     ],
     [
       'POST /user_management/users',
@@ -92,7 +164,7 @@ function createRoutes({ settings, now }) {
  */
 export async function startLabWorkos({ settings, now = Date.now, log = console.log }) {
   const { host, port, certFile, keyFile } = settings.listen
-  const routes = createRoutes({ settings, now })
+  const routes = createRoutes({ settings, now, log })
 
   /** @param {Route} route @param {Asked} asked @returns {Answer} */
   function orRefusal({ call, answer }, asked) {

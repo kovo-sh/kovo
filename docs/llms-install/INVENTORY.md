@@ -379,10 +379,13 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-07 [ref:workos] The two variables, and the app's own address. «WORKOS_API_KEY: ${KOVO_WORKOS_API_KEY}» «NEXT_PUBLIC_WORKOS_REDIRECT_URI: ${KOVO_APP_URL}/callback» «Kovo refuses to boot a lab with another key»
 - WO-08 [ref:workos] New accounts need a boot only; changed ones a new lab. «New `accounts` are made at the next boot»
 - WO-09 [ref:workos] An access token outlives the sign-out by design. «stays good for up to 5 minutes after the sign-out»
-- WO-10 [ref:workos] Which calls of the app's server the lab has. «only `createUser` and `deleteUser`»
+- WO-10 [ref:workos] Which calls of the app's server the lab has. «only `createUser` and `deleteUser`» «beside those of its own sign-in forms»
 - WO-11 [ref:workos] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
 - WO-12 [ref:test-accounts-more] Accounts of a WorkOS app come from `workos.accounts`. «gets its accounts from `workos.accounts`»
 - WO-13 [ref:lab-file] The reserved names. «a service or alias named `kovo-workos` and a volume named `kovo-workos-data`»
+- WO-14 [ref:workos] An app with a sign-in form of its own: how to know it, and what to say in the block. «Look in the app's code for `authenticateWithPassword` or `authenticateWithMagicAuth`» «`"signInPage": "app"` makes Kovo's browser use the app's form»
+- WO-15 [ref:workos] Codes by mail and the link for a new password. «list the account under `signIn.mail` too» «`passwordResetUrl` is the app's page for a new password»
+- WO-16 [ref:workos] An address nobody confirmed is for the app's own step, not for Kovo's accounts. «Kovo cannot sign such an account in with a password»
 
 ## Auth0
 
