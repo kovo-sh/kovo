@@ -60,6 +60,7 @@ const HOST_CODE_CLASS: Readonly<Record<string, NonRefutedRejectClass>> =
  */
 export type ProveSandboxMisuseCode =
   | 'sandbox_api_misuse'
+  | 'misuse_mint_coercion'
   | 'unknown_persona'
   | 'persona_reserved_for_prove'
   | 'browser_origin_denied'
@@ -92,6 +93,7 @@ export type ProveSandboxMisuseCode =
  */
 const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   sandbox_api_misuse: 'script_error',
+  misuse_mint_coercion: 'script_error',
   unknown_persona: 'script_error',
   persona_reserved_for_prove: 'script_error',
   browser_origin_denied: 'script_error',

@@ -22,7 +22,8 @@ const KERNEL = {
   flawed_parameter_may_be_factor: 'inconclusive',
   custody_step_missing: 'script_defect',
   custody_step_aliased: 'script_defect',
-  readback_not_read: 'script_defect',
+  // A state-changing readback over a baseline that was no 403: the script can read the gained authority back instead.
+  readback_not_read: 'flash_suppliable',
   // A write readback answered with a redirect or a page: the script can use a read, or a write answered 2xx JSON.
   readback_persistence_unwitnessed: 'flash_suppliable',
   transition_missing_flawed_parameter: 'script_defect',

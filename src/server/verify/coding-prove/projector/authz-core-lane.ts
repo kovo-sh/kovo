@@ -167,19 +167,26 @@ export function liveIntakeOf(
   }
 }
 
-/** The wire leg that would show the effect; a defect claim's answer or write has none (`LiveEffectByScope`). */
+/** Where a defect claim is proved: no answer or write of its own tells it from a safe twin (`LiveEffectByScope`). */
+const SINK_ORACLE_PIVOT =
+  'prove the claimed defect at its sink with the matching Tier 1 oracle and its host mint (for example `oob_custody` for ' +
+  'an outbound request, `file_boundary` for a file read or write, `browser_exec` for a stored script), as '
+
+/** What the wire leaves unproved, and the leg that would show the effect. */
 function missingLegOf(witness: SourceOnlyWitness): string {
+  const unproved = `the probe was answered ${unprovedWireOf(witness)}.`
   switch (witness.kind) {
     case 'served_only':
       return (
-        ' Before moving on, witness the effect on the wire. For a write: in the same round, have an observer who can ' +
+        `${unproved} Before moving on, witness the effect on the wire. ` +
+        'For a write: in the same round, have an observer who can ' +
         'see the affected object (its owner, not the prober) read it with a 2xx both before and after the mutation, ' +
         'with no other write in between; the read after must show the exact value the write sent, or a 404 for a ' +
         "delete. For a read: the answer must carry the other principal's data."
       )
     case 'bare_answer':
     case 'bare_delta':
-      return ''
+      return `${SINK_ORACLE_PIVOT}${unproved}`
     default:
       return assertNever(witness, 'SourceOnlyWitness')
   }
@@ -250,8 +257,8 @@ export function liveIntakeHintOf(intake: LiveIntake): string {
       )
     case 'source_only':
       return (
-        `This round is NOT yet sealed ${REVIEW_STANDING} (${intake.witness.kind}): the probe was answered ` +
-        `${unprovedWireOf(intake.witness)}.${missingLegOf(intake.witness)}`
+        `This round is NOT yet sealed ${REVIEW_STANDING} (${intake.witness.kind}): ` +
+        missingLegOf(intake.witness)
       )
     case 'refused':
       return (
