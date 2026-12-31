@@ -7,13 +7,20 @@ Read this before you write the lab file when the app keeps its data at Neon or s
 
 ## The database
 
-Neon is Postgres: run a plain `postgres` container with a `healthcheck` in the lab file, and name it in `.kovo/lab.json`:
+**The app needs the `neon` block when a `package.json` has `@neondatabase/serverless`, `@prisma/adapter-neon`, `@neon/auth` or
+`@neondatabase/auth`.** Drizzle's `neon-http` and `neon-serverless` need the first of them.
+
+**Every other app at Neon** (`pg`, `postgres`, Prisma without that adapter, other languages) gets a plain `postgres` container and its
+address, `postgres://app:lab@db:5432/app`, without `sslmode=require` and without the block: with it Kovo runs one more service and makes
+no test copies of the lab, which some proofs need. An app that insists on Neon's host name or on TLS may use the block all the same.
+
+For the block, run a plain `postgres` container with a `healthcheck`, and name it in `.kovo/lab.json`:
 
 ```json
 { "neon": { "database": "postgres://app:lab@db:5432/app" } }
 ```
 
-Give the app one address in the lab file, with the same user, password and database, and always with this host:
+Give the app one address, with the same user, password and database, always at this host:
 
 ```yaml
 services:
@@ -22,37 +29,25 @@ services:
       DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app?sslmode=require
 ```
 
-**Every client takes this address**, as at Neon: Neon's own driver and each ordinary one (`pg`, `psql`, `drizzle-kit`, `prisma migrate`).
-Kovo answers there and passes everything on to the container. The app's code stays as it is.
+**Every client takes this address**, as at Neon: Neon's driver and ordinary ones (`psql`, `drizzle-kit`, `prisma migrate`).
+The app's code stays as it is.
 
-- **Leave out `channel_binding=require`**, which Neon's addresses often carry: with it an ordinary client cannot log in to the lab.
-- **The lab is less strict than Neon in one thing**: it also takes an ordinary client without TLS, which Neon refuses with "connection is
-  insecure". Keep `sslmode=require` in the address, and tell the user when an ordinary client of the app connects without it.
-- The address of the container, `postgres://app:lab@db:5432/app` without `sslmode=require`, still works for ordinary clients. Use it for
-  one that checks certificates with a store of its own and so refuses the lab's.
+- **Leave out `channel_binding=require`**, which Neon's addresses often carry: with it an ordinary client cannot log in.
+- **Less strict than Neon**: the lab also takes an ordinary client without TLS, which Neon refuses. Keep `sslmode=require` there, and
+  tell the user when one of the app's connects without it.
+- An ordinary client that checks certificates with a store of its own refuses the lab's. Give it the address of the container.
 - **An app that calls `neon(process.env.DATABASE_URL)` at the top of a file needs the variable in the image build too**, since
   `next build` runs that file. Without it `@neondatabase/serverless` before 1.2.0 throws "No database connection string was provided", and
-  Next.js stops with "Failed to collect page data". Pass the same address as `build.args`, and read it with `ARG DATABASE_URL` in the stage
-  of the Dockerfile that builds. From 1.2.0 on only a query fails without it. The build reaches no database either way.
-
-  ```yaml
-  services:
-    web:
-      build:
-        context: ..
-        args:
-          DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app?sslmode=require
-  ```
-
-- Leave off a switch the app has for local development that sets `neonConfig.fetchEndpoint` or `neonConfig.wsProxy`: the lab needs none.
-- An error that starts with `Kovo refused` comes from the lab and says what to correct. Every other database error is Postgres' own.
+  Next.js stops with "Failed to collect page data". Pass the same address in `build.args`, and read it with `ARG DATABASE_URL` in the
+  Dockerfile's build stage. From 1.2.0 on only a query fails without it.
+- Leave off a development switch of the app that sets `neonConfig.fetchEndpoint` or `neonConfig.wsProxy`: the lab needs none.
+- An error that starts with `Kovo refused` comes from the lab and says what to correct. Other database errors are Postgres' own.
   `drizzle-kit migrate` can fail without a word: the reason is in the log of the Postgres container.
-- Each query over HTTPS takes a connection of Postgres for itself, and so does each WebSocket. When `kovo lab logs kovo-neon --json` says
-  that the database has no connection free, start Postgres with more: `command: postgres -c max_connections=300`. That log has no line
-  for a query that worked.
+- Each query over HTTPS and each WebSocket takes a Postgres connection. When `kovo lab logs kovo-neon --json` says
+  that the database has no connection free, start Postgres with more: `command: postgres -c max_connections=300`.
 
-Kovo refuses to boot a `neon` lab whose Postgres has `POSTGRES_HOST_AUTH_METHOD: trust`, since that takes every password and Neon does
-not. Never use Neon Local instead: it needs the user's API key.
+Kovo refuses to boot a `neon` lab whose Postgres has `POSTGRES_HOST_AUTH_METHOD: trust`, which takes every password.
+Never use Neon Local instead: it needs the user's API key.
 
 ## Neon Auth
 

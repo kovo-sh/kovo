@@ -1,8 +1,10 @@
 # What `docs/llms-install/neon.md` must say
 
 - Never the user's real project; a plain Postgres. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container»
-- One address for every client: the block, and the address for the app. «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app?sslmode=require» «**Every client takes this address**, as at Neon» «The app's code stays as it is.»
-- What the address leaves out, and where the lab is less strict than Neon. «**Leave out `channel_binding=require`**» «it also takes an ordinary client without TLS, which Neon refuses»
+- Who needs the block: an app with one of four packages. «**The app needs the `neon` block when a `package.json` has `@neondatabase/serverless`, `@prisma/adapter-neon`, `@neon/auth` or» «Drizzle's `neon-http` and `neon-serverless` need the first of them.»
+- Every other app gets the plain container, why, and who may use the block all the same. «**Every other app at Neon** (`pg`, `postgres`, Prisma without that adapter, other languages)» «without `sslmode=require` and without the block» «no test copies of the lab, which some proofs need» «insists on Neon's host name or on TLS may use the block all the same»
+- One address for every client of an app with the block: the block, and the address for the app. «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app?sslmode=require» «**Every client takes this address**, as at Neon» «The app's code stays as it is.»
+- What the address leaves out, and where the lab is less strict than Neon. «**Leave out `channel_binding=require`**» «the lab also takes an ordinary client without TLS, which Neon refuses»
 - When a client needs the address of the container. «checks certificates with a store of its own»
 - What the driver's part refuses, and whose words those are. «An error that starts with `Kovo refused` comes from the lab» «`authToken` of the driver» «a second database or project at Neon»
 - What the image build needs of the driver's address, and what not of Neon Auth's. «at the top of a file needs the variable in the image build too**» «It needs no `NEON_AUTH_BASE_URL`»
