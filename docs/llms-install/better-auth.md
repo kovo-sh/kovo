@@ -18,7 +18,8 @@ environment:
   the app that turns it off, and tell the user when there is none.
 - When the app's pages read an address of their own, such as `NEXT_PUBLIC_BETTER_AUTH_URL`, pass `${KOVO_APP_URL}` in `build.args` too.
 - **`trustedOrigins`** holds the origin of `BETTER_AUTH_URL` already. When pages at another address of the lab call Better Auth, add
-  that origin with `BETTER_AUTH_TRUSTED_ORIGINS` (`http://${KOVO_HOST_ADMIN}:3001` for service `admin`; separated by commas, no spaces). A 403 with `Invalid origin` means one is missing.
+  that origin with `BETTER_AUTH_TRUSTED_ORIGINS` (`http://${KOVO_HOST_ADMIN}:3001` for service `admin`; separated by commas, no
+  spaces). A 403 with `Invalid origin` means one is missing.
 - **`BETTER_AUTH_SECRET` is made up**, at least 32 characters, and goes directly in the lab file. Never take the real one. Keep it
   the same on later boots: a new one ends every session. Without one a production build refuses to run ("You are using the default
   secret"); when the image build stops with that, pass it in `build.args` too.

@@ -236,8 +236,8 @@ them (relative to `.kovo/`), or `${NAME}`. Never paste a secret value into any o
 
 Variables like `${DATABASE_URL}` in the lab file come only from the repo's own `.env.example` and `.env` (in the
 repo root) and from `.kovo/.env`, in that order (later files win). Kovo never passes the host's environment to the
-lab, so a variable that is not in those files is empty. Only `KOVO_APP_URL`, `KOVO_HOST_<SERVICE>` and `KOVO_SUPABASE_URL` come from Kovo. Put lab-only values that are not secrets directly in the lab
-file instead of asking the user to export them.
+lab, so a variable that is not in those files is empty. Only `KOVO_APP_URL`, `KOVO_HOST_<SERVICE>` and `KOVO_SUPABASE_URL` come
+from Kovo itself. Put lab-only values that are not secrets directly in the lab file instead of asking the user to export them.
 
 On every `kovo lab boot`, Kovo:
 

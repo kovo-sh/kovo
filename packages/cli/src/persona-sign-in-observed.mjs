@@ -492,8 +492,8 @@ function otherFolderFix(url, project) {
   const at = url === null ? null : URL.parse(url)
   if (at === null || project === null || !isOtherLabs(project, at.hostname)) return null
   return [{
-    text: `The account and its secret are not the problem, so do not remove the persona: the app leads to ${at.origin}, the address of a lab `
-      + 'in another folder. Look for that address in .kovo/lab.compose.yml and the env files, and write Kovo\'s variable in its place: '
+    text: `The account and its secret are not the problem, so do not remove the persona: the app leads to ${at.origin}, `
+      + 'the address of a lab in another folder. Look for that address in .kovo/lab.compose.yml and the env files, and write Kovo\'s variable in its place: '
       + '`${KOVO_APP_URL}` for the app, `${KOVO_HOST_<SERVICE>}` for the name of another container, `${KOVO_SUPABASE_URL}` for Supabase. '
       + 'Boot the lab, then test again',
     command: 'kovo lab boot --json',

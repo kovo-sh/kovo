@@ -389,7 +389,8 @@ export async function judgeCopiedReads(engine, { repo, root, files }) {
  *   onDownload: import('./lab-own-images.mjs').OnDownload, clock: { now: () => number, sleep: (ms: number) => Promise<void> },
  *   onWait: (label: string) => void, copyAgain: () => Promise<import('./setup-windows.mjs').LabSource>,
  *   namesFor: (texts: string[]) => Record<string, string> }} lab `namesFor`: the variables with the lab's own names
- *   (`lab-own-names.mjs`), for the files that say this; `root`: the app's folder as the engine sees it; `composeFile`: the lab file, relative to it with `/`; `onWait` hears once which file Kovo waits for;
+ *   (`lab-own-names.mjs`), for the files that say this; `root`: the app's folder as the engine sees it;
+ *   `composeFile`: the lab file, relative to it with `/`; `onWait` hears once which file Kovo waits for;
  *   `copyAgain` brings the engine's copy of the app up to date
  * @returns {Promise<(ReadLab & { leftMs: number }) | RefusedLab | { kind: 'still_changing', hint: string }
  *   | { kind: 'not_ready', fixBy: 'network' | 'this_computer', hint: string }
@@ -415,7 +416,8 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
   /** @type {ParseYaml} */
   const parse = (yaml, own) => {
     const call = ['-p', project, '--project-directory', api.dirname(forEngine(composePath)), '-f', '-', ...envArgs([...own.map(forEngine), ...given])]
-    return labCompose(engine, bound, { args: call, env: named().env, held: false })(['config', '--format', 'json'], { input: Buffer.from(yaml) })
+    const compose = labCompose(engine, bound, { args: call, env: named().env, held: false })
+    return compose(['config', '--format', 'json'], { input: Buffer.from(yaml) })
   }
   // The Kovo VM has a copy too, but Compose runs on this computer there.
   const isCopy = api.resolve(root) !== resolve(repo)
