@@ -61,10 +61,28 @@ export function renderRoundRawFacts(f: RoundRawFacts): string {
   return `${head}${universe}`
 }
 
+/** What a landing names beside its page: a JSON answer's field path, or that only the rendered page showed it. */
+function placeLabelOf(context: SinkLanding['context']): string {
+  switch (context.kind) {
+    case 'json_field':
+      return ` ${context.path}`
+    case 'dom':
+      return ' rendered_dom'
+    case 'text':
+    case 'raw_text':
+    case 'markup':
+    case 'attribute':
+    case 'json':
+      return ''
+    default:
+      return assertNever(context, 'SinkLanding context')
+  }
+}
+
 /** `PATCH /api/me bio -> GET /team viewer=bob excerpt=`<td>[mint]&lt;</td>``: raw page bytes, no judgement of them. */
 function renderSinkLanding(l: SinkLanding): string {
   const earlier = l.presentBeforeWrite ? ' present_before_write' : ''
-  const at = l.context.kind === 'json_field' ? ` ${l.context.path}` : ''
+  const at = placeLabelOf(l.context)
   const head = `${l.writeOp} ${l.field} -> ${l.sinkMethod} ${l.sinkPage}${at} viewer=${l.viewer ?? 'anonymous'}${earlier}`
   return `${head} excerpt=\`${l.excerpt}\``
 }
@@ -78,7 +96,7 @@ export function foldExploreRound(o: {
   readonly input: ExploreScriptInput
   readonly outcome: ExploreScriptOutcome
   readonly personas: readonly SwarmFloorPersona[]
-  /** The run's marker landings; the round shows those of the pages it read itself, so each is shown once. */
+  /** The run's marker landings; the round shows those it holds an end of: a page it read, or a write another round's read showed. */
   readonly landings: readonly SinkLanding[]
   readonly sessionWorkerId: string
   readonly counter: (name: string) => void
@@ -102,7 +120,7 @@ export function foldExploreRound(o: {
   const roleTags = [...new Set(personas.flatMap(p => roleOf.get(p) ?? []))]
   const diff = renderRouteLedgerDiff(delta)
   const own = new Set(o.outcome.exchanges.map(ex => ex.exchangeId))
-  const landed = o.landings.filter(l => own.has(l.sinkExchangeId))
+  const landed = o.landings.filter(l => own.has(l.sinkExchangeId) || own.has(l.writeExchangeId))
   const footer = renderRoundRawFacts({
     roundId,
     personas,

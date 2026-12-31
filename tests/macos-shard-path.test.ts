@@ -1,6 +1,7 @@
 /**
  * The path of a pre-queue test shard on a macOS pool node: the ssh probe and its exit-code proof, the shard receipt, the
- * worktree and temp-folder clean-up, the priority lane and the CPU readers. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
+ * worktree and temp-folder clean-up, the priority lane, the CPU readers and the merge queue's
+ * process readers. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
  * `df` and `uname` answer with output in the form macOS prints, and `lsof` tells the real folders of this host's
  * processes in lsof's own format, so the clean-up works on real processes. The scripts under test are the shipped ones.
  */
@@ -22,7 +23,19 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { type Metrology, metrology } from '../scripts/lib/gate-unit-metrology.mts'
-import { hostSystem, macCpuTimes, reapedChildCpuMs } from '../scripts/lib/host-counters.mts'
+import {
+  hostSystem,
+  macCpuTimes,
+  parseMacCommands,
+  parseMacEnviron,
+  reapedChildCpuMs,
+} from '../scripts/lib/host-counters.mts'
+import {
+  liveDispatchOwners,
+  liveDispatchOwns,
+  macEnvironMayServe,
+  type ProcessRow,
+} from '../scripts/lib/merge-train-dispatch-owners.mts'
 import { BOOT_ID_SH } from '../scripts/lib/node-boot-identity.mts'
 import { classifyRemoteExecEnd } from '../scripts/lib/pool-exec-exit.mts'
 import { probeRemote, REMOTE_PROBE_SCRIPT, type SshExec } from '../scripts/lib/pool-node-probe.mts'
@@ -497,4 +510,184 @@ test('a file on a Mac gets the plain wall limit, and the log says the waits are 
     r.stderr,
     'fast-test-stuck-watch: waits for a core not known here (macOS keeps none); counting plain wall time\n',
   )
+})
+
+// --- the merge queue's process table ----------------------------------------------------------------------------
+
+/** `ps -axww` with `pid= ppid= uid= stat= etime= args=`, in the form macOS prints it. */
+const PS_COMMANDS = `    1     0     0 Ss   12-03:04:05 /sbin/launchd
+  501     1   501 S    01-02:03:04 /Users/a b/bin/node /x/scripts/lib/merge-train-queue.mjs consume
+  777   501   501 S          00:09 bash -c node x --stream 'app-a'\\012echo done
+  800     1   501 Z              - (node)
+  801     1   501 Z                (node)
+  900     1    -2 Ss      02:03:04 (nobody-tool)
+  901     1   501 S+         00:01 -zsh
+`
+
+test('the process table of a Mac: ages, joined arguments, zombies and users', () => {
+  const procs = parseMacCommands(PS_COMMANDS, 901, 501)
+  assert.deepEqual([...procs.keys()], [1, 501, 777, 900, 901])
+  assert.deepEqual(procs.get(501), {
+    ppid: 1,
+    own: true,
+    ageSec: ((24 + 2) * 60 + 3) * 60 + 4,
+    args: '/Users/a b/bin/node /x/scripts/lib/merge-train-queue.mjs consume',
+  })
+  assert.equal(procs.get(777)?.args, "bash -c node x --stream 'app-a' echo done")
+  assert.deepEqual([procs.get(1)?.own, procs.get(900)?.own], [false, false])
+  assert.equal(procs.get(900)?.args, '', 'only the name of the program: no arguments')
+})
+
+test('a process table of a Mac that does not list its reader, or does not parse, is an error', () => {
+  for (const [text, self] of [
+    ['', 901],
+    ['\n', 901],
+    [PS_COMMANDS, 902],
+    [PS_COMMANDS, 800], // a zombie reads nothing
+  ] as const)
+    assert.throws(() => parseMacCommands(text, self, 501), /did not list this process/)
+  assert.throws(() => parseMacCommands(`${PS_COMMANDS}  902 1 501 S soon x\n`, 901, 501), /ps row/)
+  assert.throws(() => parseMacCommands(`${PS_COMMANDS}ps: odd\n`, 901, 501), /unparseable ps row/)
+})
+
+test('the environment of a Mac dispatcher: which queue it serves, or that it is not shown', () => {
+  const args = '/opt/node /x/kovo-dispatch.mjs --dag /a b/d.json'
+  assert.equal(parseMacEnviron(`${args} HOME=/h A=1\n`, args), 'HOME=/h A=1')
+  for (const hidden of [args, `${args}\n`, '', '(node)', '/opt/node /x/other.mjs HOME=/h'])
+    assert.equal(parseMacEnviron(hidden, args), null, hidden)
+
+  const cases: readonly (readonly [string, string, boolean])[] = [
+    ['A=1 KOVO_STATE_DIR=/q HOME=/h', '/q', true],
+    ['A=1 KOVO_STATE_DIR=/q HOME=/h', '/other', false],
+    ['A=1 KOVO_STATE_DIR=/q HOME=/h', '/h/.config/kovo', false],
+    ['HOME=/h KOVO_GATE_STATE_DIR=/g A=1', '/g', true],
+    ['KOVO_STATE_DIR=/q KOVO_GATE_STATE_DIR=/g HOME=/h', '/g', false],
+    ['KOVO_STATE_DIR= HOME=/h', '/h/.config/kovo', true],
+    ['HOME=/h A=1', '/h/.config/kovo', true],
+    ['HOME=/h A=1', '/q', false],
+    // Values with spaces: every reading that gives our queue counts.
+    ['KOVO_STATE_DIR=/my q/s HOME=/h', '/my q/s', true],
+    ['KOVO_STATE_DIR=/my q=1/s HOME=/h', '/my q=1/s', true],
+    ['HOME=/my home A=1', '/my home/.config/kovo', true],
+    ['HOME=/my home A=1', '/other/.config/kovo', false],
+    // The name inside another variable's value: the real one may be unset, or be the other one.
+    ['HOME=/h SCRIPT=env KOVO_STATE_DIR=/q node x A=1', '/h/.config/kovo', true],
+    ['SCRIPT=env KOVO_STATE_DIR=/q node x KOVO_STATE_DIR=/r A=1', '/r', true],
+    // ps prints such a folder as escapes: no text can rule it out.
+    ['KOVO_STATE_DIR=/q HOME=/h', '/café', true],
+  ]
+  for (const [environ, queue, serves] of cases)
+    assert.equal(macEnvironMayServe(environ, queue), serves, `${environ} -> ${queue}`)
+})
+
+/** What `ps -E -p <pid> -o command=` prints on a Mac; `KOVO_HIDE_ENV` is a process whose environment it does not show. */
+const PS_ENV_JS = `
+const fs = require('node:fs')
+const pid = process.argv[1]
+const words = name => fs.readFileSync('/proc/' + pid + '/' + name, 'utf8').split('\\0').filter(Boolean)
+try {
+  console.log([...words('cmdline'), ...(pid === process.env.KOVO_HIDE_ENV ? [] : words('environ'))].join(' '))
+} catch { process.exitCode = 1 }`
+
+/** On a Mac only the system's own tools answer; elsewhere they are stood in for by this host's real processes. */
+function queueShims(t: TestContext): Shims {
+  if (!existsSync('/proc/self/cwd')) return {}
+  const ps = execFileSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).trim()
+  const js = PS_ENV_JS.replaceAll("'", `'\\''`)
+  return {
+    lsof: cleanupShims(t).lsof!,
+    ps: `case "$1" in -Eww) exec '${process.execPath}' -e '${js}' "$3";; esac\nexec '${ps}' "$@"`,
+  }
+}
+
+test("the merge queue's readers find real processes the way a Mac shows them", async t => {
+  const root = scratch(t)
+  const dir = join(root, 'with space')
+  mkdirSync(dir)
+  const queue = join(root, 'queue')
+  // Every script waits; the dispatcher first starts a worker that names the stream it works.
+  const wait = 'setInterval(() => {}, 1e6)\n'
+  const worker = join(dir, 'worker.mjs')
+  writeFileSync(worker, wait)
+  for (const name of ['merge-train-queue.mjs', 'merge-batch.mjs'])
+    writeFileSync(join(dir, name), wait)
+  writeFileSync(
+    join(dir, 'kovo-dispatch.mjs'),
+    `import { spawn } from 'node:child_process'
+    const c = spawn(process.execPath, [${JSON.stringify(worker)}, '--stream', 'app-a'], { stdio: ['ignore', 'pipe', 'inherit'] })
+    c.once('spawn', () => console.log(c.pid))\n${wait}`,
+  )
+  writeFileSync(join(dir, 'dag.json'), JSON.stringify([{ stream: 'app-a' }]))
+  const start = (script: string, args: string[], stateDir = queue) =>
+    startForTest(t, process.execPath, [join(dir, script), ...args], {
+      cwd: dir,
+      env: { ...process.env, KOVO_STATE_DIR: stateDir },
+    }).child
+  const dispatch = async (args: string[], stateDir?: string) => {
+    const child = start('kovo-dispatch.mjs', args, stateDir)
+    const workerPid = await new Promise<number>(r => child.stdout!.once('data', d => r(Number(d))))
+    return { pid: child.pid!, workerPid }
+  }
+  const ours = await dispatch(['--dag', join(dir, 'dag.json')])
+  const other = await dispatch(['--stream', 'app-a'], join(root, 'other-queue'))
+  const consumer = start('merge-train-queue.mjs', ['consume']).pid!
+  const sha = 'a'.repeat(40)
+  start('merge-batch.mjs', ['agents/app-a', '--pin', `agents/app-a=${sha}`])
+
+  const shims = queueShims(t)
+  const read = (over: Shims = {}, env: NodeJS.ProcessEnv = {}) => {
+    const code = `
+      const { readProcessTable } = await import('${lib('merge-train-dispatch-owners.mts')}')
+      const { readConsumerTable } = await import('${lib('merge-queue-silent-failures.mts')}')
+      const { pinnedGateRuns } = await import('${lib('merge-train-red-revert-landing.mts')}')
+      const { classifyHolder, readProcCmdline } = await import('${lib('merge-train-stall.mts')}')
+      const attempt = f => { try { return f() } catch (err) { return String(err) } }
+      console.log(JSON.stringify({
+        table: attempt(() => readProcessTable()),
+        consumers: attempt(() => readConsumerTable()),
+        pins: attempt(() => ['${sha}', '${'b'.repeat(40)}'].map(s => pinnedGateRuns('agents/app-a', s))),
+        holder: attempt(() => classifyHolder(readProcCmdline(${consumer}))),
+        gone: attempt(() => readProcCmdline(2 ** 30)),
+      }))`
+    const r = onMac(t, { ...shims, ...over }, code, { KOVO_STATE_DIR: queue, ...env })
+    assert.equal(r.status, 0, r.stderr)
+    return JSON.parse(r.stdout)
+  }
+
+  const seen = read()
+  const table = seen.table as ProcessRow[]
+  assert.deepEqual(
+    table.map(p => [p.pid, p.cwd]),
+    [
+      [ours.pid, dir],
+      [ours.workerPid, dir],
+    ],
+    JSON.stringify(seen),
+  )
+  // The path of the job list is cut at its space: it reads as unreadable, and the worked ticket stays owned.
+  const live = liveDispatchOwners(table)
+  assert.deepEqual(
+    live.unreadable.map(u => u.pid),
+    [ours.pid],
+  )
+  const ticket = { stream: 'app-a', branch: 'agents/app-a', state: 'failed' }
+  assert.equal(liveDispatchOwns(live, ticket), true)
+  const row = seen.consumers.find((p: { pid: number }) => p.pid === consumer)
+  assert.equal(row?.ppid, process.pid, JSON.stringify(seen.consumers))
+  assert.ok(row.ageMs >= 0 && row.args.endsWith('merge-train-queue.mjs consume'))
+  assert.deepEqual([seen.pins, seen.holder, seen.gone], [[true, false], 'consumer', null])
+
+  // A failed or empty answer is an error of every reader, never "no process".
+  for (const ps of ['exit 1', 'exit 0']) {
+    const bad = read({ ps })
+    for (const [what, value] of Object.entries(bad)) assert.match(String(value), /^Error: /, what)
+    assert.match(bad.consumers, /strayConsumers: ps failed/)
+  }
+  assert.match(read({ lsof: 'exit 1' }).table, /lsof did not list this process/)
+  if (process.platform !== 'linux') return
+  const hidden = (env: NodeJS.ProcessEnv) => read({}, env).table
+  const noEnv = new RegExp(`no environment of dispatcher ${other.pid}:`)
+  assert.match(hidden({ KOVO_HIDE_ENV: String(other.pid) }), noEnv)
+  const noCwd = new RegExp(`no working folder of live process ${ours.workerPid}$`)
+  assert.match(hidden({ KOVO_HIDE_PID: String(ours.workerPid) }), noCwd)
 })

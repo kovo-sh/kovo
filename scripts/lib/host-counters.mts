@@ -5,7 +5,8 @@
  * themselves, never a zero or a guess.
  *
  * Three forms, because the readers run in three places:
- *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `reapedChildCpuMs`): the test runner on the Mac;
+ *   - TypeScript (`macCpuTimes`, `readMacProcessTable`, `readMacCommands`, `reapedChildCpuMs`): the test runner and the merge
+ *     queue's scripts;
  *   - POSIX sh (`MAC_PROBE_READ_SH`, `MAC_PROBE_PS_SH`): the ssh probe, on a Mac with no checkout needed;
  *   - CommonJS text (`MAC_PROCS_JS`): the clean-up scripts that ship to the node as `node -e`.
  * The system folders are appended to PATH: `sysctl` and `lsof` live in /usr/sbin, which an ssh command may lack.
@@ -101,29 +102,135 @@ export interface MacProcess {
 const PS_TIME_RE = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d\d)(?:\.(\d\d))?$/
 const PS_ROW_RE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*$/
 
+/** Hundredths of a second of a `ps` TIME or ELAPSED, or null. */
+function psTicks(text: string): number | null {
+  const t = PS_TIME_RE.exec(text)
+  if (!t) return null
+  const [days, hours, minutes, seconds, hundredths] = t.slice(1).map(v => Number(v ?? 0))
+  const sec = ((days! * 24 + hours!) * 60 + minutes!) * 60 + seconds!
+  return sec * TICKS_PER_SEC + hundredths!
+}
+
+/** Stdout of a macOS tool that ended with one of `okCodes`; any other end throws with its stderr. */
+function macRun(bin: string, args: readonly string[], okCodes: readonly number[] = [0]): string {
+  try {
+    return execFileSync(bin, args, {
+      encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C', PATH: `${process.env.PATH ?? ''}:${MAC_SYSTEM_PATH}` },
+      cwd: '/',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: Infinity,
+    })
+  } catch (err) {
+    const { status, stdout } = err as { status?: number | null; stdout?: string }
+    if (typeof status === 'number' && okCodes.includes(status)) return stdout ?? ''
+    throw err
+  }
+}
+
 /** Every process from one `ps -axo pid,ppid,pgid,time`. */
 export function readMacProcessTable(): Map<number, MacProcess> {
-  const text = execFileSync('ps', ['-axo', 'pid,ppid,pgid,time'], {
-    encoding: 'utf8',
-    env: { ...process.env, LC_ALL: 'C', PATH: `${process.env.PATH ?? ''}:${MAC_SYSTEM_PATH}` },
-    maxBuffer: Infinity,
-  })
+  const text = macRun('ps', ['-axo', 'pid,ppid,pgid,time'])
   const [header = '', ...rows] = text.trimEnd().split('\n')
   if (!/^\s*PID\s+PPID\s+PGID\s+TIME\s*$/.test(header))
     throw new Error(`unexpected ps header: ${JSON.stringify(header)}`)
   const procs = new Map<number, MacProcess>()
   for (const row of rows) {
     const m = PS_ROW_RE.exec(row)
-    const t = m && PS_TIME_RE.exec(m[4]!)
-    if (!m || !t) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
-    const [days, hours, minutes, seconds, hundredths] = t.slice(1).map(v => Number(v ?? 0))
-    const sec = ((days! * 24 + hours!) * 60 + minutes!) * 60 + seconds!
-    const ticks = sec * TICKS_PER_SEC + hundredths!
+    const ticks = m && psTicks(m[4]!)
+    if (!m || ticks === null) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
     procs.set(Number(m[1]), { ppid: Number(m[2]), pgrp: Number(m[3]), ticks })
   }
   if (!procs.has(process.pid)) throw new Error('ps did not list this process')
   return procs
 }
+
+export interface MacCommand {
+  readonly ppid: number
+  /** A process of the reading user; only these are the reader's business, the others just carry the tree. */
+  readonly own: boolean
+  readonly ageSec: number
+  /**
+   * The arguments joined by spaces: an argument with a space reads as two words, so a search by word finds every process
+   * the real arguments would, and maybe more. '' when ps has only the program's name (`(node)`: the process is just
+   * starting or ending), which is what Linux shows as an empty `cmdline`.
+   */
+  readonly args: string
+}
+
+const MAC_COMMAND_ARGS = [
+  '-axww',
+  ...['pid', 'ppid', 'uid', 'stat', 'etime', 'args'].flatMap(c => ['-o', `${c}=`]),
+]
+const MAC_COMMAND_RE = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/s
+/** `ps` prints a tab or a line break inside an argument as an octal escape; it separates words like a space. */
+const macJoined = (text: string) => text.replace(/\\01[0-5]/g, ' ').trim()
+
+/**
+ * The `MAC_COMMAND_ARGS` answer by pid. Zombies run nothing and are left out. A row that does not parse throws, and so
+ * does an answer without the reading process `self`: it is no list of the processes.
+ */
+export function parseMacCommands(text: string, self: number, uid: number): Map<number, MacCommand> {
+  const procs = new Map<number, MacCommand>()
+  for (const row of text.split('\n')) {
+    if (!row.trim()) continue
+    const m = MAC_COMMAND_RE.exec(row)
+    if (m?.[4]!.startsWith('Z')) continue
+    const ticks = m && psTicks(m[5]!)
+    if (!m || ticks === null) throw new Error(`unparseable ps row: ${JSON.stringify(row)}`)
+    const args = macJoined(m[6] ?? '')
+    procs.set(Number(m[1]), {
+      ppid: Number(m[2]),
+      own: Number(m[3]) === uid,
+      ageSec: Math.floor(ticks / TICKS_PER_SEC),
+      args: /^\(.*\)$/s.test(args) ? '' : args,
+    })
+  }
+  if (!procs.has(self)) throw new Error('ps did not list this process')
+  return procs
+}
+
+/** Every process with its joined arguments. */
+export const readMacCommands = (): Map<number, MacCommand> =>
+  parseMacCommands(macRun('ps', MAC_COMMAND_ARGS), process.pid, process.getuid!())
+
+/** The words of joined arguments (`MacCommand.args`). */
+export const macWords = (args: string): string[] => args.split(' ').filter(Boolean)
+
+/**
+ * The environment part of `ps -E` output for a process whose joined arguments are `args`: `NAME=value` entries joined by
+ * spaces. Null when there is none: the process ended, runs another program now, or macOS does not show it.
+ */
+export function parseMacEnviron(text: string, args: string): string | null {
+  const all = macJoined(text)
+  return all.startsWith(`${args} `) ? all.slice(args.length + 1) : null
+}
+
+/** `parseMacEnviron` of a live process; ps exits 1 when the process is gone. */
+export const readMacEnviron = (pid: number, args: string): string | null =>
+  parseMacEnviron(macRun('ps', ['-Eww', '-p', String(pid), '-o', 'command='], [0, 1]), args)
+
+/** lsof's answer to `MAC_CWD_ARGS`: pid -> working folder. Its source, types stripped, also ships in `MAC_PROCS_JS`. */
+function parseMacCwds(text: string, self: number): Map<number, string> {
+  const cwds = new Map<number, string>()
+  let pid: number | null = null
+  for (const line of text.split('\n')) {
+    if (/^p\d+$/.test(line)) pid = Number(line.slice(1))
+    else if (line[0] === 'n' && pid !== null) {
+      // lsof prints an unprintable byte as an escape: such a path is not the real one, so the folder stays unknown.
+      if (line[1] === '/' && !line.includes('\\')) cwds.set(pid, line.slice(1))
+    } else if (line !== '' && line !== 'fcwd')
+      throw new Error('unparseable lsof line: ' + JSON.stringify(line))
+  }
+  if (!cwds.has(self))
+    throw new Error('lsof did not list this process: its answer cannot be trusted')
+  return cwds
+}
+const MAC_CWD_ARGS = ['-n', '-P', '-w', '-a', '-d', 'cwd', '-F', 'pn', '-u']
+
+/** `macCwds()` of `MAC_PROCS_JS` for a script that has the checkout. */
+export const readMacCwds = (): Map<number, string> =>
+  parseMacCwds(macRun('lsof', [...MAC_CWD_ARGS, String(process.getuid!())], [0, 1]), process.pid)
 
 /** `vm_stat` -> KB that can be had without swapping: free, inactive, speculative and purgeable pages. */
 const VM_STAT_AWK = [
@@ -189,18 +296,9 @@ function macProcs() {
   if (!procs.has(process.pid)) throw new Error('ps did not list this process');
   return procs;
 }
+${parseMacCwds}
 function macCwds() {
-  const cwds = new Map();
-  let pid = null;
-  const args = ['-n', '-P', '-w', '-a', '-u', String(process.getuid()), '-d', 'cwd', '-F', 'pn'];
-  for (const line of macRead('lsof', args, [0, 1]).split('\n')) {
-    if (/^p\d+$/.test(line)) pid = Number(line.slice(1));
-    else if (line[0] === 'n' && pid !== null) {
-      // lsof prints an unprintable byte as an escape: such a path is not the real one, so the folder stays unknown.
-      if (line[1] === '/' && !line.includes('\\')) cwds.set(pid, line.slice(1));
-    } else if (line !== '' && line !== 'fcwd') throw new Error('unparseable lsof line: ' + JSON.stringify(line));
-  }
-  if (!cwds.has(process.pid)) throw new Error('lsof did not list this process: its answer cannot be trusted');
-  return cwds;
+  const args = ${JSON.stringify(MAC_CWD_ARGS)}.concat(String(process.getuid()));
+  return parseMacCwds(macRead('lsof', args, [0, 1]), process.pid);
 }
 `

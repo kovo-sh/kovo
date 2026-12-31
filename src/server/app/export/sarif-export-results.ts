@@ -4,6 +4,7 @@
  * triage suppressions and the `properties.kovo` evidence envelope.
  */
 import { createHash } from 'node:crypto'
+import type { SecurityPolicyDisclaimer } from '../../../domain.ts'
 import { normalizeFindingSeverity } from '../../../findings-view.ts'
 import type { ProjectedFindingItem } from '../../../findings-view.ts'
 import { computeFindingFingerprint } from '../../core/dedup/finding-fingerprint.ts'
@@ -154,6 +155,28 @@ function buildSecondaryEndpoints(
       role: a.role,
       exchangeId: a.exchangeId,
     }))
+}
+
+/** The repository's own words about the boundary, every string redacted. Advisory: it feeds no other result field. */
+function buildSecurityPolicyDisclaimer(
+  finding: SarifFindingInput,
+  secrets: readonly NamedSecret[],
+): { securityPolicyDisclaimer?: SecurityPolicyDisclaimer } {
+  const stated = finding.securityPolicyDisclaimer
+  if (!stated) return {}
+  return {
+    securityPolicyDisclaimer: {
+      path: redact(stated.path, secrets),
+      startLine: stated.startLine,
+      endLine: stated.endLine,
+      commitSha: redact(stated.commitSha, secrets),
+      fileSha256: redact(stated.fileSha256, secrets),
+      spanSha256: redact(stated.spanSha256, secrets),
+      verbatimExcerpt: redact(stated.verbatimExcerpt, secrets),
+      disclaimedBoundaryQuote: redact(stated.disclaimedBoundaryQuote, secrets),
+      rationale: redact(stated.rationale, secrets),
+    },
+  }
 }
 
 /** One `endpoint` logical location per secondary endpoint, named like the primary endpoint's logical location. */
@@ -422,6 +445,7 @@ export function buildFindingSarifResult(
         ...(finding.severityChangeConditions
           ? { severityChangeConditions: finding.severityChangeConditions }
           : {}),
+        ...buildSecurityPolicyDisclaimer(finding, secrets),
         remediation: finding.remediation,
         ...(typeof finding.cvssScore === 'number' && finding.cvssVector
           ? { cvssScore: finding.cvssScore, cvssVector: finding.cvssVector }
