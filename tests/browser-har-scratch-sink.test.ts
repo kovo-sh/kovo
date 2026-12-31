@@ -603,10 +603,17 @@ describe('live page / visit -> grant binder -> WireTap -> scratch', () => {
 
     // The one origin gate of a script navigation (`page.goto`), and the grant's own refusal behind it.
     const offScope = 'https://evil.example/x'
-    const gate = { base: APP, allowed: new Set([APP]), emitCounter: () => undefined }
+    const uncovered = new Set<string>()
+    const gate = { base: APP, allowed: new Set([APP]), uncovered, emitCounter: () => undefined }
     assert.throws(
       () => scopedBrowserHref(offScope, gate, 'page.goto(url)'),
-      (err: Error & { reasonCode?: string }) => err.reasonCode === 'browser_origin_denied',
+      (err: Error & { reasonCode?: string }) =>
+        err.reasonCode === 'browser_origin_denied' && !err.message.includes('of this project'),
+    )
+    const ofProject = { ...gate, uncovered: new Set(['https://evil.example']) }
+    assert.throws(
+      () => scopedBrowserHref(offScope, ofProject, 'page.goto(url)'),
+      /outside the approved scope\. https:\/\/evil\.example is an address of this project, but this run does not cover it/,
     )
     const visits = seen.length
     await assert.rejects(runtime.visitPage('owner', offScope, options), /refused off-scope origin/)

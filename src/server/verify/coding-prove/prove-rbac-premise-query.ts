@@ -21,6 +21,7 @@ import { isRoleDenialWitness, type LiveRoleDenialWitness } from '../inline/role-
 import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
 import type { ProveRbacSettlementDeps } from './choreography/families/rbac.choreography.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
+import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 
 /** The settlement inputs the query reads: run-scoped seams only (no send, liveness, anon-control or round seam). */
 export type RbacPremiseQueryDeps = Pick<
@@ -35,6 +36,8 @@ const GUARD_VERIFIER_RETIRED = 'static_guard_verifier_retired'
 export interface RbacPremiseQueryScope {
   readonly targetOrigin: string
   readonly allowedOrigins: ReadonlySet<string>
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncoveredOrigins: ReadonlySet<string>
 }
 
 /** A bound ledger's host-recorded witnesses; null when no live ledger backs this host (never a silent `[]` ledger). */
@@ -86,7 +89,9 @@ function targetOf(scope: RbacPremiseQueryScope, target: string): URL | QueryErro
     return {
       ok: false,
       error: 'target_out_of_scope',
-      hint: `${url.origin} is not an in-scope origin (${[...scope.allowedOrigins].join(', ')})`,
+      hint:
+        `${url.origin} is not an in-scope origin (${[...scope.allowedOrigins].join(', ')})` +
+        uncoveredNote(url.origin, scope.uncoveredOrigins),
     }
   const keys = [...url.searchParams.keys()]
   const repeated = keys.find((k, i) => keys.indexOf(k) !== i)

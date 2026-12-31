@@ -236,6 +236,7 @@ test('malformed query / binary frames fail closed before planning; connect-query
     targetOrigin: 'http://127.0.0.1:1',
     allowedOrigins: new Set(['http://127.0.0.1:1']),
     canaryOrigins: new Set<string>(),
+    uncoveredOrigins: new Set<string>(),
   }
   const plan = planProveWebsocket(
     { url: 'ws://127.0.0.1:1/s', query: { t: 'H' } },

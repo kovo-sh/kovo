@@ -102,6 +102,7 @@ const scope = {
   targetOrigin: 'http://127.0.0.1:9',
   allowedOrigins: new Set(['http://127.0.0.1:9']),
   canaryOrigins: new Set<string>(),
+  uncoveredOrigins: new Set<string>(),
 }
 
 test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with messages[]', () => {

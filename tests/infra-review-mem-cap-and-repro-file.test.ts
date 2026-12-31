@@ -251,13 +251,13 @@ function oldCheckout(h: ReturnType<typeof host>, launcher = SAYS_ENV): string {
 }
 
 /** A remote session whose node is this host: the real command, run by bash in the reviewed checkout. */
-function remoteSession(wt: string, env: NodeJS.ProcessEnv) {
+function remoteSession(wt: string, env: NodeJS.ProcessEnv, prompt = 'p') {
   let command = ''
   const sha = 'a'.repeat(40)
   const ran = runRemoteSession(
     { stream: 's', branch: 'agents/s', localWorktree: wt },
     {
-      prompt: 'p',
+      prompt,
       argv: at => [OLD_LAUNCHER, 'keep ${HOME}', at.worktree, at.promptFile],
     },
     { host: 'h', node: 'n1' },
@@ -267,8 +267,11 @@ function remoteSession(wt: string, env: NodeJS.ProcessEnv) {
       say: () => {},
       git: () => ({ kind: 'exited', code: 0, stdout: sha, stderr: '' }),
       scheduler: args => {
-        command = args[args.indexOf('--cmd') + 1]!
-        const r = spawnSync('bash', ['-c', command], { cwd: wt, env, encoding: 'utf8' })
+        // The caller deletes the file after the run. The real argv goes to a process, as in the dispatcher.
+        const cmdFile = args[args.indexOf('--cmd-file') + 1]!
+        command = readFileSync(cmdFile, 'utf8')
+        const run = ['-c', 'exec bash "$0"', cmdFile, ...args]
+        const r = spawnSync('bash', run, { cwd: wt, env, encoding: 'utf8' })
         return { status: r.status, stdout: '{}', stderr: r.stderr }
       },
     },
@@ -305,6 +308,15 @@ test('a remote session is capped by its own command when the checkout has no cap
       JSON.parse(remoteSession(wt, { ...h.env, NODE_OPTIONS: given }).stdout).options,
       want,
     )
+})
+
+test('a remote session starts with a prompt too long for one argument', LINUX, t => {
+  const h = host(t, 'usable')
+  const says = `import { readFileSync } from 'node:fs'
+console.log(readFileSync(process.argv.at(-1), 'utf8').length)`
+  const r = remoteSession(oldCheckout(h, says), h.env, 'x'.repeat(200_000))
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.stdout.trim(), '200000')
 })
 
 test('a remote session without an override gets the default cap of its node', LINUX, t => {

@@ -10,8 +10,9 @@
  * 2: nothing to report, but a check could not be made (no network, an answer nobody can read). It changes no file and
  * needs no key. `--mirror` reads `https://<host>/<path>` from `<base url>/<host>/<path>` instead.
  *
- * It needs the network, so only the weekly timer in `scripts/host-control-plane.json` runs it, never a merge gate. That
- * host has no `node_modules`: no npm package may be imported here.
+ * It needs the network, so only the weekly timer in `scripts/host-control-plane.json` runs it, never a merge gate:
+ * `scripts/regular-look.mts` files what it finds as a backlog item. That host has no `node_modules`: no npm package may be
+ * imported here.
  * How to move a pin: the head of `packages/cli/assets/lab-neon/auth.mjs`.
  */
 import { readFileSync } from 'node:fs'

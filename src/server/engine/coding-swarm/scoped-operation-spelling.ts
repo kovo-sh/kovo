@@ -4,6 +4,7 @@
  * was named is either in scope or a refusal, never dropped and never moved onto the target. Pure.
  */
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import { spelledOperation } from './surface-spelling.ts'
 import type { LeadAnchor } from './swarm-board.ts'
 
@@ -52,6 +53,8 @@ export function readScopedOperation(
   op: { readonly method: string; readonly path: string },
   named: string | null,
   allowed: ReadonlySet<CanonicalOrigin>,
+  /** The project's own addresses outside that scope (`uncoveredOriginsOf`): a refusal there says so. */
+  uncovered: ReadonlySet<string> = new Set(),
 ): ScopedOperationSpelling {
   const { method } = op
   const { origin: qualified, path } = splitQualifiedPath(op.path)
@@ -73,7 +76,7 @@ export function readScopedOperation(
   }
   if (!allowed.has(origin)) {
     const inScope = [...allowed].join(', ') || 'none (no run is bound)'
-    const reason = `${origin} is out of scope; in-scope origins: ${inScope}`
+    const reason = `${origin} is out of scope; in-scope origins: ${inScope}${uncoveredNote(origin, uncovered)}`
     return { kind: 'refused', code: 'out_of_scope_origin', reason }
   }
   return { kind: 'scoped', origin: origin as InScopeOrigin, method, path }

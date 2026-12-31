@@ -150,6 +150,8 @@ export interface CodingProveHostOptions {
   readonly runId: string
   readonly targetOrigin: string
   readonly allowedOrigins?: readonly string[]
+  /** The project's own addresses outside that scope (`uncoveredOriginsOf`): a refusal there says so; absent = none known. */
+  readonly uncoveredOrigins?: readonly string[]
   /**
    * Single-hop brokered send: MUST NOT follow redirects (each recorded exchange pairs one request with
    * its own response + exchange id). `signal` aborts the round's in-flight sends on script timeout. The transport puts
@@ -251,6 +253,8 @@ export interface ProveHostCore {
   readonly runtime: HostRuntime
   readonly targetOrigin: string
   readonly allowedOrigins: ReadonlySet<string>
+  /** The project's own addresses that the run does not cover: only the text of a refusal reads them (`uncoveredNote`). */
+  readonly uncoveredOrigins: ReadonlySet<string>
   readonly sendFn: CodingProveHostOptions['send']
   readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
@@ -333,6 +337,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     runtime: opts.runtime,
     targetOrigin,
     allowedOrigins: allowedSet,
+    uncoveredOrigins: new Set(opts.uncoveredOrigins),
     // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.
     sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, {
       evidence: opts.evidence,

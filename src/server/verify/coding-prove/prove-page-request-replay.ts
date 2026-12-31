@@ -37,6 +37,7 @@ import {
   classifyAntiForgeryFormField,
 } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import { decodeMultipartEnvelope, multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
 import type { ProveMultipartPart } from './prove-http-body.ts'
 import type { KovoPageRequest } from './prove-playwright-page.ts'
@@ -72,6 +73,8 @@ export interface PageRequestReplayContext {
   readonly roundId: string
   /** The run's granted origins (the replay's url origin must be one of them). */
   readonly allowedOrigins: readonly string[]
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncoveredOrigins: ReadonlySet<string>
   /**
    * Told every text of the request the replaying persona is about to send. The capture is already in plaintext, so no
    * handle marks a sink nonce in it.
@@ -146,10 +149,12 @@ function custodyOf(input: unknown, ctx: PageRequestReplayContext): CapturedLiveR
       'the request has no host custody (a cross-site page never rides the broker); send user.fetch(url, init)',
     )
   const origin = URL.parse(custody.url)?.origin
-  if (origin === undefined || !ctx.allowedOrigins.includes(origin))
+  if (origin === undefined || !ctx.allowedOrigins.includes(origin)) {
+    const note = uncoveredNote(origin ?? 'null', ctx.uncoveredOrigins)
     throw replayMisuse(
-      `the request origin ${origin ?? 'null'} is outside the run's granted origins`,
+      `the request origin ${origin ?? 'null'} is outside the run's granted origins${note}`,
     )
+  }
   return custody
 }
 

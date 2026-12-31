@@ -124,11 +124,12 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     s: ExchangeHopState,
     req: BrokerHttpRequest,
     grant: Grant,
+    method: string,
     secrets: readonly NamedSecret[],
   ): HopWireAuthInput {
     const personaHandle = s.personaHandle
     return {
-      ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
+      ...{ s, req, method, secrets, rawResponseHeaders: s.response.headers },
       nowMs: this.now(),
       tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
       headerProfile: this.transportConfig.headerProfile,
@@ -179,6 +180,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     req: BrokerHttpRequest,
     grant: Grant,
     hops: {
+      /** The method the final hop sent. */
+      method: string
       redirectOrigins: string[]
       redirectPaths: readonly string[]
       redirectOutcome: RedirectOutcome
@@ -273,7 +276,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       rawResponseHeaders: response.headers,
       rawBody,
     })
-    const hopInput = this.hopWireAuthInput(s, req, grant, effectiveSecrets)
+    const hopInput = this.hopWireAuthInput(s, req, grant, hops.method, effectiveSecrets)
     // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
     const { wireAuth: projected, armIdentity } = projectHopWireAuth(
       this.wireAuthCustody,

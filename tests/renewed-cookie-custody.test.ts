@@ -7,6 +7,7 @@
  *     `universal`; the fixed app and the app whose records are public never confirm, even while it rotates a visitor
  *     cookie on every response. A signed-in cross-tenant read has no Tier 1 confirmation under `universal` with any
  *     cookie: it must reach the same open-policy verdict (argued by Tier 2) on renewed cookies as on fixed ones.
+ *   - The same host path against an app whose short-lived API token outlives the sign-out by design: never a finding.
  *   - Broker ledger: one renewal chain, and each refusal pinned on its own.
  *   - Kernel seal and the shared persona-session helper.
  * Defensive QA verification only: a synthetic app, synthetic personas and benign canary values.
@@ -36,6 +37,7 @@ import {
 import type { CookieSlotScope } from '../src/server/boundary/transport/broker-hop-cookies.ts'
 import { attestedActorStateOf } from '../src/server/kernel/support/attested-actor.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 // ---- the synthetic sliding-session app ----
@@ -82,6 +84,13 @@ function slidingApp(variant: Variant, renews: boolean) {
       sessions.set(next, null)
       res.writeHead(302, { location: '/', 'set-cookie': `sid=${next}; Path=/; HttpOnly` })
       return void res.end()
+    }
+    // `/leave` signs out: a `200` with a fresh visitor cookie, or a bare `204` that leaves the dead cookie in place.
+    if (variant === 'expires' && url.pathname.startsWith('/leave')) {
+      if (sid !== null) sessions.set(sid, null)
+      sessions.set(next, null)
+      if (url.pathname === '/leave/silent') return void res.writeHead(204).end()
+      return reply(200, { ok: true })
     }
     // `/admin/step-up` hands out an elevated cookie that only `/admin` requests carry.
     if (variant === 'step_up' && url.pathname === '/admin/step-up') {
@@ -226,6 +235,21 @@ await kovo.user(a.id).fetch(doc + '/activity')`
       'the visitor sid rode',
     )
   })
+  for (const path of ['/leave', '/leave/silent'])
+    it(`public data read after a sign-out that clears no cookie stays public: POST ${path}`, async t => {
+      const { rt, wire } = await rig(t, 'expires', ['t1', 't1'])
+      const script = `${fieldScope(false)}
+await kovo.user(a.id).fetch('${path}', { method: 'POST' })
+await kovo.user(a.id).fetch(doc + '/activity')
+await kovo.user(a.id).fetch(doc + '/activity')`
+      const out = await rt.kernel.runProofScript({ ...FIELD, script })
+      assert.equal(out.confirmed, false, why(out))
+      assert.equal(out.reasonCode, 'anon_public_veto', why(out))
+      assert.ok(
+        wire.some(w => w.user === null && w.sid?.startsWith('renewed-')),
+        'the visitor sid rode',
+      )
+    })
   it('a step-up cookie at another path never borrows the masks of the un-elevated session', async t => {
     const { rt, wire } = await rig(t, 'step_up', ['t1', 't1'])
     const script = `${plant}
@@ -253,6 +277,194 @@ await kovo.control('afterRead', () => kovo.user(b.id).fetch(doc))`
   })
 })
 
+// ---- sign-out with a short-lived API token ----
+
+/**
+ * The common session + access token pair, enforced as designed. `/pages/*` is served on the live `sid` alone, which
+ * every signed-in page answer renews. `/api/*` is served on the bearer token alone: signed, stateless and good for five
+ * minutes. `/sign-out` ends the session and clears its cookie; the token given before it runs out by itself. Both
+ * members share one workspace, so either may read a record.
+ */
+function tokenPairApp(refusal: 401 | 302) {
+  const sessions = new Map<string, { user: string; live: boolean }>()
+  const tokens = new Map<string, { user: string; expiresAt: number }>()
+  const docs: { id: string; owner: string; notes: string }[] = []
+  const wire: (Wire & { readonly status: number; readonly cleared: boolean })[] = []
+  const minted = new Map<string, number>()
+  /** The next session id of `user`: numbered, so that a script can name one it held. */
+  const mintSid = (user: string): string => {
+    const n = (minted.get(user) ?? 0) + 1
+    minted.set(user, n)
+    const sid = `renewed-${n}-${user}-9c1e5a7d3b`
+    sessions.set(sid, { user, live: true })
+    return sid
+  }
+  const signIn = (user: string) => {
+    const token = `access-${tokens.size + 1}-${user}-5b2d8f6a1c`
+    tokens.set(token, { user, expiresAt: Date.now() + 5 * 60_000 })
+    return { cookies: { sid: mintSid(user) }, headers: { Authorization: `Bearer ${token}` } }
+  }
+  const answer = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
+    const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
+    const sid = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? null
+    const session = sid === null ? undefined : sessions.get(sid)
+    const viewer = session?.live ? session.user : null
+    const token = tokens.get((req.headers.authorization ?? '').replace(/^Bearer /, ''))
+    const caller = token && token.expiresAt > Date.now() ? token.user : null
+    const reply = (status: number, body: unknown, headers: Record<string, string> = {}): void => {
+      const cleared = headers['set-cookie']?.includes('Max-Age=0') === true
+      wire.push({ user: viewer, sid, path: `${req.method} ${pathname}`, status, cleared })
+      res.writeHead(status, { 'content-type': 'application/json', ...headers })
+      res.end(JSON.stringify(body))
+    }
+    if (req.method === 'POST' && pathname === '/sign-out') {
+      for (const s of sessions.values()) if (s.user === session?.user) s.live = false
+      return reply(200, { ok: true }, { 'set-cookie': 'sid=; Path=/; HttpOnly; Max-Age=0' })
+    }
+    const [, area, , id] = /^\/(pages|api)(\/docs(?:\/([^/]+))?|\/me)$/.exec(pathname) ?? []
+    const who = area === 'pages' ? viewer : caller
+    if (who === null)
+      return area === 'pages' && refusal === 302
+        ? reply(302, {}, { location: '/login' })
+        : reply(401, { error: 'unauthorized' })
+    const renewed: Record<string, string> =
+      area === 'pages' && session?.live
+        ? { 'set-cookie': `sid=${mintSid(who)}; Path=/; HttpOnly; Max-Age=1800` }
+        : {}
+    if (pathname.endsWith('/me'))
+      return reply(200, { login: who, email: `${who}.private@example.com` }, renewed)
+    if (req.method === 'POST') {
+      const doc = { id: `d${docs.length + 101}`, owner: who, notes: JSON.parse(raw).notes }
+      docs.push(doc)
+      return reply(201, { id: doc.id })
+    }
+    const doc = docs.find(d => d.id === id)
+    return doc ? reply(200, { ...doc }, renewed) : reply(404, { error: 'not_found' })
+  }
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => answer(req, res, raw))
+  }
+  return { handler, wire, signIn }
+}
+
+async function tokenPairRig(t: TestContext, refusal: 401 | 302) {
+  const app = tokenPairApp(refusal)
+  const listener = await listenDisposable(t, app.handler)
+  const people = ['alice', 'bob'] as const
+  const rt = await createSeamScanRuntime({
+    target: listener.origin,
+    personas: Object.fromEntries(
+      people.map(id => [id, { ...app.signIn(id), tenant: 't1', role: 'member' }]),
+    ),
+    mintIsolatedSession: async ({ personaHandle }) => {
+      const user = people.find(id => personaHandle.includes(id))
+      assert.ok(user, personaHandle)
+      const { cookies, headers } = app.signIn(user)
+      return mintedLogin({ headers: { ...headers, Cookie: `sid=${cookies.sid}` } })
+    },
+  })
+  t.after(() => rt.dispose())
+  return { rt, wire: app.wire }
+}
+
+/**
+ * `reader` signs in, moves onto a renewed cookie and signs out, all before touching the record: the refused page is then
+ * the only denial the round holds, right beside the API answer the token still gets.
+ */
+const signOutFirst = (
+  reader: 'alice' | 'bob',
+): string => `const a = kovo.user('alice'), r = kovo.user('${reader}')
+const made = await kovo.setup(() => a.fetch('/api/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
+const id = String((await made.json()).id), page = '/pages/docs/' + id, api = '/api/docs/' + id
+await kovo.control('baseline', () => a.fetch(page))
+await r.fetch('/api/me')
+await r.fetch('/pages/me')
+await r.fetch('/pages/me')
+await r.fetch('/sign-out', { method: 'POST', json: {} })
+`
+const SIGNED_OUT_PROOFS = {
+  field_scope_rls: `await kovo.control('beforeRead', () => r.fetch(page))
+await kovo.probe(() => r.fetch(api), { params: { objectId: id, fieldPath: 'notes' } })
+await kovo.control('afterRead', () => r.fetch(page))`,
+  universal: `await kovo.control(() => r.fetch(page))
+await kovo.probe(() => r.fetch(api))`,
+} as const
+/** Why the kernel refuses each round: a page that turns a signed-out reader away masks no field. */
+const FIELD_REFUSAL = {
+  alice: { 401: 'missing_victim_canary', 302: 'missing_victim_canary' },
+  bob: { 401: 'mask_record_denied_ambiguous', 302: 'mask_not_policy' },
+} as const
+const SIGN_OUT_REVOCATION = `const a = kovo.user('alice')
+await kovo.control('baselineAuthRead', () => a.fetch('/api/me'))
+await kovo.control('effectBefore', () => a.fetch('/pages/me'))
+await kovo.control('revocationEvent', () => a.fetch('/sign-out', { method: 'POST', json: {} }))
+await kovo.control('effectAfter', () => a.fetch('/pages/me'))
+await kovo.control('anonControl', () => kovo.users.anon.fetch('/api/me'))
+await kovo.control('postRevokeReplay', () => a.fetch('/api/me'))`
+
+/** The sign-out held on every page, and the token alone was still served by the API after it. */
+function assertTokenOutlivedSession(wire: Awaited<ReturnType<typeof tokenPairRig>>['wire']): void {
+  const at = wire.findIndex(w => w.cleared)
+  assert.match(wire[at]?.sid ?? '', /^renewed-[^1]-/, 'the sign-out rode a renewed sid')
+  const after = wire.slice(at + 1)
+  const pages = after.filter(w => w.path.startsWith('GET /pages/'))
+  assert.ok(pages.length > 0 && pages.every(w => w.status !== 200), 'pages refuse the session')
+  assert.ok(
+    after.some(w => w.path.startsWith('GET /api/docs/') && w.status === 200),
+    'the API still takes the token',
+  )
+}
+
+describe('clean twin: pages refuse the ended session while the API still takes the short-lived token', () => {
+  for (const refusal of [401, 302] as const) {
+    for (const reader of ['alice', 'bob'] as const) {
+      it(`field_scope_rls stays unconfirmed (pages answer ${refusal}, ${reader} signs out)`, async t => {
+        const { rt, wire } = await tokenPairRig(t, refusal)
+        const script = signOutFirst(reader) + SIGNED_OUT_PROOFS.field_scope_rls
+        const out = await rt.kernel.runProofScript({ ...FIELD, script })
+        assert.equal(out.confirmed, false, why(out))
+        assert.equal(out.reasonCode, FIELD_REFUSAL[reader][refusal], why(out))
+        assertTokenOutlivedSession(wire)
+      })
+      it(`universal stays unconfirmed (pages answer ${refusal}, ${reader} signs out)`, async t => {
+        const { rt, wire } = await tokenPairRig(t, refusal)
+        const script = signOutFirst(reader) + SIGNED_OUT_PROOFS.universal
+        const out = await rt.kernel.runProofScript({ oracle: 'universal', script })
+        assert.equal(out.confirmed, false, why(out))
+        assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+        assertTokenOutlivedSession(wire)
+      })
+    }
+    it(`temporal_revocation stays unconfirmed (pages answer ${refusal})`, async t => {
+      const { rt, wire } = await tokenPairRig(t, refusal)
+      const out = await rt.kernel.runProofScript({
+        oracle: 'temporal_revocation',
+        mode: 'same_surface_reuse',
+        args: { revocationKind: 'logout' },
+        script: SIGN_OUT_REVOCATION,
+      })
+      assert.equal(out.confirmed, false, why(out))
+      assert.equal(out.reasonCode, 'causal_boundary_uncontrolled', why(out))
+      const after = wire.slice(wire.findIndex(w => w.cleared) + 1)
+      const statusOf = (path: string) => after.find(w => w.path === path && w.sid !== null)?.status
+      assert.deepEqual([statusOf('GET /pages/me'), statusOf('GET /api/me')], [refusal, 200])
+    })
+  }
+  it('the host never sends the cleared session cookie again, hand-written into a header or not', async t => {
+    const { rt, wire } = await tokenPairRig(t, 401)
+    const cleared = 'renewed-3-bob-9c1e5a7d3b'
+    const script = `${signOutFirst('bob')}
+await r.fetch(page, { headers: { cookie: 'sid=${cleared}' } })
+${SIGNED_OUT_PROOFS.universal}`
+    const out = await rt.kernel.runProofScript({ oracle: 'universal', script })
+    assert.equal(out.confirmed, false, why(out))
+    const rode = wire.filter(w => w.sid === cleared).map(w => w.path)
+    assert.deepEqual(rode, ['POST /sign-out'], 'the cookie rode its own sign-out alone')
+  })
+})
+
 // ---- broker ledger ----
 
 const RUN = 'run-r1-renewed'
@@ -269,6 +481,8 @@ interface HopSpec {
   /** Names the jar supplied (default: every pair whose value is not the vault's). */
   readonly jarNames?: readonly string[]
   readonly setCookie?: readonly string[]
+  /** Default `GET`. */
+  readonly method?: string
   readonly status?: number
   readonly guestSession?: string
   readonly withheld?: boolean
@@ -302,6 +516,7 @@ function broker() {
               inRedirectChain: spec.inRedirectChain === true,
               jarCookieNames,
               credentialsWithheld: spec.withheld === true,
+              method: spec.method ?? 'GET',
               status: spec.status ?? 200,
               setCookieTruncated: spec.truncated === true,
             }
@@ -463,6 +678,38 @@ describe('renewed cookie lineage in broker custody', () => {
       assert.equal(kind({ vault, cookies: { sid: 'r4' } }), 'renewed_persona', label)
     }
   })
+  it('refusal 5a: a replayed copy of the signed-out cookie, beside a token that outlives the sign-out', () => {
+    const { hop, kind } = broker()
+    const token = 'Bearer vault-access-64'
+    const beside = (sid: string): HopSpec => ({
+      cookies: { sid },
+      input: {
+        outboundHeaders: { cookie: `sid=${sid}`, authorization: token },
+        attestedHeaderNames: ['authorization'],
+        vault: {
+          kind: 'persona_vault',
+          personaHandle: 'member_a',
+          headers: new Map([['authorization', token]]),
+          cookies: new Map(sid === ROOT ? [['sid', sid]] : []),
+        },
+      },
+    })
+    const originsOf = (spec: HopSpec) =>
+      hop(spec).wire.wireCredentialAtoms.map(a => [a.name, a.vaultOrigin])
+    hop({ ...beside(ROOT), setCookie: ['sid=r1; Path=/'] })
+    assert.deepEqual(originsOf(beside('r1')), [
+      ['sid', 'renewed_persona_jar'],
+      ['authorization', 'pre_run_vault'],
+    ])
+    hop({ ...beside('r1'), setCookie: ['sid=; Path=/; Max-Age=0'] })
+    // The API answers the token with a `200`: that says nothing about the session, and revives no cookie.
+    for (const status of [200, 401, 200])
+      assert.deepEqual(originsOf({ ...beside('r1'), status, setCookie: ['sid=r2; Path=/'] }), [
+        ['sid', 'in_run_jar'],
+        ['authorization', 'pre_run_vault'],
+      ])
+    for (const sid of ['r1', 'r2']) assert.equal(kind({ cookies: { sid } }), 'unbound', sid)
+  })
   it('refusal 5b: a session cookie re-issued by a redirect, inside a redirect chain or on an error', () => {
     const ends: readonly Partial<HopSpec>[] = [
       { status: 302 },
@@ -496,6 +743,39 @@ describe('renewed cookie lineage in broker custody', () => {
     assert.equal(kind({ vault, cookies: { sid: 'unknown-9', xsrf: 'c2' } }), 'unbound')
     hop({ vault, cookies: { sid: 'r1', xsrf: 'c2' }, status: 302, setCookie: ['sid=anon'] })
     assert.equal(kind({ vault, cookies: { sid: 'anon', xsrf: 'c2' } }), 'unbound')
+  })
+  it('refusal 5d: a state-changing request that succeeded may be a sign-out, re-issued cookie or not', () => {
+    const rows: readonly [string, number, boolean][] = [
+      ['POST', 200, false],
+      ['post', 200, false],
+      ['DELETE', 204, false],
+      ['PUT', 202, false],
+      ['POST', 302, false],
+      // The owner's own creations, refused writes and plain reads go on renewing the session.
+      ['POST', 201, true],
+      ['POST', 403, true],
+      ['POST', 422, true],
+      ['GET', 200, true],
+      ['HEAD', 204, true],
+    ]
+    for (const [method, status, keeps] of rows)
+      for (const reissues of status < 300 ? [true, false] : [false])
+        for (const from of [ROOT, 'r1']) {
+          const label = JSON.stringify([method, status, reissues, from])
+          const { hop, kind } = broker()
+          hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+          const setCookie = reissues ? ['sid=r2'] : []
+          hop({ cookies: { sid: from }, method, status, setCookie })
+          const held = reissues ? 'r2' : 'r1'
+          const want = keeps ? 'renewed_persona' : 'unbound'
+          assert.equal(kind({ cookies: { sid: held }, setCookie: ['sid=r3'] }), want, label)
+          assert.equal(kind({ cookies: { sid: 'r3' } }), want, label)
+        }
+    // A sign-out sent beside a caller credential still ends the session whose cookie it carried.
+    const { hop, kind } = broker()
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+    hop({ cookies: { sid: 'r1' }, method: 'POST', input: { callerAuthHeaderNames: ['x-api-key'] } })
+    assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound')
   })
   it('refusal 6: a cookie from another store or another persona, after a jar mix-up included', () => {
     const { hop, kind } = broker()

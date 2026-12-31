@@ -343,6 +343,8 @@ export type WireAuthJar =
       readonly jarCookieNames: readonly string[]
       /** The host withheld or isolated a credential of the hop. */
       readonly credentialsWithheld: boolean
+      /** The method this hop sent (a followed redirect may have rewritten the exchange's own). */
+      readonly method: string
       readonly status: number
       /** The hop answered, or was reached by, a followed redirect. */
       readonly inRedirectChain: boolean
@@ -447,6 +449,7 @@ export function noteRenewedCookies(
   }
   const renewed = ledger.renewedOn(hop, atoms)
   ledger.notePersonaHop(hop, atoms, {
+    method: input.jar.method,
     status: input.jar.status,
     inRedirectChain: input.jar.inRedirectChain,
     setCookieTruncated: input.jar.setCookieTruncated,

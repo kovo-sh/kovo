@@ -79,6 +79,8 @@ export interface KovoCrossSiteDeps extends Pick<
   readonly port: RoundCrossSitePort
   readonly targetOrigin: string
   readonly allowedOrigins: readonly string[]
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncoveredOrigins: ReadonlySet<string>
   /** Whether `id` is a known persona id of this round (excluding `'anonymous'`). */
   readonly hasPersona: (id: string) => boolean
   readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'resolveMatcher'>
@@ -316,6 +318,7 @@ export function kovoCrossSiteApi(
         secrets: deps.secrets,
         origin: opened.origin,
         origins: [opened.origin, deps.targetOrigin, ...deps.allowedOrigins],
+        uncoveredOrigins: deps.uncoveredOrigins,
         gate: deps.gate,
         callScript: deps.callScript,
         emitCounter: deps.emitCounter,
