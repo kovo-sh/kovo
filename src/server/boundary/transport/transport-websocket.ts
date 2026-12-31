@@ -69,6 +69,34 @@ export type WsAssembledMessage = {
 
 type ParsedWsFrame = { fin: boolean; opcode: number; payload: Buffer }
 
+/** How the socket ended. A server's close frame, a socket error and a frame violation can all meet in one session. */
+type SessionEnding = {
+  /** The server's last close frame (`0x8`): status code / UTF-8 reason; both `null` when it sent none. */
+  readonly closeInfo: { readonly code: number | null; readonly reason: string | null }
+  /** First transport-level socket error (e.g. a mid-exchange reset). */
+  readonly socketError: Error | undefined
+}
+type SessionLife =
+  | { readonly phase: 'open' }
+  /** Received frames stay readable; then a read ends with `null`. */
+  | ({ readonly phase: 'closed' } & SessionEnding)
+  /** A frame-parse/protocol error: nothing more is parsed; receivers reject with the first `failure`. */
+  | ({ readonly phase: 'failed'; readonly failure: Error } & SessionEnding)
+const CLOSED = {
+  phase: 'closed',
+  closeInfo: { code: null, reason: null },
+  socketError: undefined,
+} as const satisfies SessionLife
+
+/** The fragmented message a reader is putting together, across reads that timed out inside it. */
+type MessageAssembly =
+  | { readonly phase: 'none' }
+  | {
+      readonly phase: 'open'
+      readonly opcode: WsAssembledMessage['opcode']
+      readonly fragments: Buffer[]
+    }
+
 /** Target-triggered frame-protocol violation (e.g. a declared length above the session cap). */
 export class WebSocketFrameError extends Error {
   static {
@@ -130,22 +158,11 @@ export class WebSocketSession {
   private frameBytes = 0
   private queue: ParsedWsFrame[] = []
   private waiters: Array<() => void> = []
-  private closed = false
-  /** Set once a frame-parse/protocol error fails the session; receivers reject with it. */
-  private failure: Error | undefined
-  /** First transport-level socket error (e.g. a mid-exchange reset); the session closes on it. */
-  private socketFailure: Error | undefined
-  private readonly fragments: Buffer[] = []
-  private fragmentsOpcode: number | undefined
-  /** Received payload bytes a byte-budget failure released without delivering them (counted, never silent). */
-  private releasedBytes = 0
-  /** Payload bytes held in `queue` / `fragments`; bounded by `maxBufferedBytes`. */
-  private queuedBytes = 0
-  private fragmentBytes = 0
+  private life: SessionLife = { phase: 'open' }
+  private message: MessageAssembly = { phase: 'none' }
+  /** Payload bytes held in `queue` and in the open `message`; bounded by `maxBufferedBytes`. */
+  private heldBytes = 0
   private readonly maxBufferedBytes: number
-  /** Server close frame (`0x8`) status code / UTF-8 reason; `null` until the server sends one. */
-  private serverClose: { readonly code: number | null; readonly reason: string | null } | null =
-    null
   readonly handshake: {
     status: number
     headers: Record<string, string>
@@ -163,7 +180,7 @@ export class WebSocketSession {
     this.handshake = handshake
     this.maxBufferedBytes = maxBufferedBytes
     socket.on('data', (chunk: Buffer) => {
-      if (this.failure) return
+      if (this.life.phase === 'failed') return
       this.chunks.push(chunk)
       this.chunkBytes += chunk.length
       if (this.buffer.length + this.chunkBytes < this.frameBytes) return
@@ -174,13 +191,12 @@ export class WebSocketSession {
       this.wake()
     })
     socket.once('close', () => {
-      this.closed = true
+      this.end()
       this.wake()
     })
     // `on`, not `once`: a second socket error must never escape as an uncaught 'error' event.
     socket.on('error', (err: Error) => {
-      this.socketFailure ??= err
-      this.closed = true
+      this.end({ socketError: this.socketError ?? err })
       this.wake()
     })
   }
@@ -283,21 +299,24 @@ export class WebSocketSession {
 
   /** Status code / reason of the server's close frame; both `null` when the server never sent one. */
   get closeInfo(): { readonly code: number | null; readonly reason: string | null } {
-    return this.serverClose ?? { code: null, reason: null }
+    return this.life.phase === 'open' ? CLOSED.closeInfo : this.life.closeInfo
   }
 
-  /** Received payload bytes a byte-budget failure released undelivered (`0` when none). */
+  /** Received payload bytes a byte-budget failure released undelivered (`0` when none): counted, never silent. */
   get undeliveredBytes(): number {
-    return this.releasedBytes
+    const { life } = this
+    return life.phase === 'failed' && life.failure instanceof WebSocketBudgetError
+      ? life.failure.bufferedBytes
+      : 0
   }
 
   /** Socket error that closed the session, so a one-shot reader can report it instead of a clean close. */
   get socketError(): Error | undefined {
-    return this.socketFailure
+    return this.life.phase === 'open' ? undefined : this.life.socketError
   }
 
   get isOpen(): boolean {
-    return !this.closed && !this.socket.destroyed
+    return this.life.phase === 'open' && !this.socket.destroyed
   }
 
   async sendText(text: string): Promise<void> {
@@ -317,34 +336,37 @@ export class WebSocketSession {
     this.socket.write(encodeClientFrame(opcode, payload))
   }
 
+  /** The session is over, or was already: `news` joins what is known of its ending, and a failure stays one. */
+  private end(news: Partial<SessionEnding> = {}): void {
+    this.life = { ...(this.life.phase === 'open' ? CLOSED : this.life), ...news }
+  }
+
   /**
    * Fail the session on a synchronous frame-parse error: record it, drop buffered bytes, destroy
    * the socket so no further chunks arrive, and wake every pending receiver (which then rejects).
-   * Runs inside socket event listeners, so it must never throw.
+   * Runs inside socket event listeners, so it must never throw. Returns the first failure.
    */
-  private fail(err: unknown): void {
-    if (this.failure) return
-    this.failure = err instanceof Error ? err : new WebSocketFrameError(String(err))
-    this.closed = true
+  private fail(err: unknown): Error {
+    if (this.life.phase === 'failed') return this.life.failure
+    const failure = err instanceof Error ? err : new WebSocketFrameError(String(err))
+    this.life = { ...(this.life.phase === 'open' ? CLOSED : this.life), phase: 'failed', failure }
     this.buffer = Buffer.alloc(0)
     this.chunks = []
     this.chunkBytes = 0
     if (err instanceof WebSocketBudgetError) {
       // Release the over-budget bytes: they are reported in the error and counted, never delivered partially.
-      this.releasedBytes = err.bufferedBytes
       this.queue.length = 0
-      this.fragments.length = 0
-      this.fragmentsOpcode = undefined
-      this.queuedBytes = 0
-      this.fragmentBytes = 0
+      this.message = { phase: 'none' }
+      this.heldBytes = 0
     }
     this.socket.destroy()
     this.wake()
+    return failure
   }
 
   private drain(): void {
     for (;;) {
-      if (this.failure) return
+      if (this.life.phase === 'failed') return
       let frame: ParsedWsFrame | undefined
       try {
         frame = this.takeFrame()
@@ -367,12 +389,11 @@ export class WebSocketSession {
         // RFC 6455 §5.5.1: an optional 2-byte status code, then an optional UTF-8 reason.
         const code = frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : null
         const reason = frame.payload.length > 2 ? frame.payload.subarray(2).toString('utf8') : null
-        this.serverClose = { code, reason }
-        this.closed = true
+        this.end({ closeInfo: { code, reason } })
         return
       }
       this.queue.push(frame)
-      this.queuedBytes += frame.payload.length
+      this.heldBytes += frame.payload.length
     }
   }
 
@@ -399,7 +420,7 @@ export class WebSocketSession {
     }
     // Checked on the declared length, before the payload is buffered: data frames count against the bytes
     // already held (queued frames + open fragments); control frames are answered/dropped, never queued.
-    const held = opcode < 0x8 ? this.queuedBytes + this.fragmentBytes : 0
+    const held = opcode < 0x8 ? this.heldBytes : 0
     if (held + length > this.maxBufferedBytes) {
       throw new WebSocketBudgetError(held + length, this.maxBufferedBytes)
     }
@@ -446,15 +467,15 @@ export class WebSocketSession {
     const deadline = Date.now() + timeoutMs
     for (;;) {
       while (this.queue.length === 0) {
-        if (this.failure) throw this.failure
+        if (this.life.phase === 'failed') throw this.life.failure
         const remaining = deadline - Date.now()
-        if (this.closed || remaining <= 0) return null
+        if (this.life.phase === 'closed' || remaining <= 0) return null
         const active = await this.waitForActivity(remaining)
         if (!active) return null
         this.drain()
       }
       const frame = this.queue.shift()
-      if (frame) this.queuedBytes -= frame.payload.length
+      if (frame) this.heldBytes -= frame.payload.length
       return frame ?? null
     }
   }
@@ -469,24 +490,22 @@ export class WebSocketSession {
       const frame = await this.nextFrame(Math.max(1, deadline - Date.now()))
       if (!frame) return null
       if (frame.opcode !== 0x0 && frame.opcode !== 0x1 && frame.opcode !== 0x2) continue
-      // RFC 6455 §5.4: a continuation needs an open message and a new message needs none; else fail the session.
-      if ((frame.opcode === 0x0) === (this.fragmentsOpcode === undefined)) {
-        this.fail(new WebSocketFrameError('WebSocket continuation frame out of sequence.'))
-        throw this.failure
-      }
-      if (frame.opcode === 0x0) {
-        this.fragments.push(frame.payload)
-        this.fragmentBytes += frame.payload.length
+      const { message } = this
+      if (frame.opcode === 0x0 && message.phase === 'open') {
+        message.fragments.push(frame.payload)
+        this.heldBytes += frame.payload.length
         if (!frame.fin) continue
-        const data = Buffer.concat(this.fragments)
-        const opcode = this.fragmentsOpcode === 0x2 ? 'binary' : 'text'
-        this.fragments.length = 0
-        this.fragmentBytes = 0
-        this.fragmentsOpcode = undefined
-        return { opcode, data, text: data.toString('utf8'), frames: 0, timestamp: Date.now() }
+        const data = Buffer.concat(message.fragments)
+        this.message = { phase: 'none' }
+        this.heldBytes -= data.length
+        const text = data.toString('utf8')
+        return { opcode: message.opcode, data, text, frames: 0, timestamp: Date.now() }
       }
+      // RFC 6455 §5.4: a continuation needs an open message and a new message needs none; else fail the session.
+      if (frame.opcode === 0x0 || message.phase === 'open')
+        throw this.fail(new WebSocketFrameError('WebSocket continuation frame out of sequence.'))
+      const opcode = frame.opcode === 0x2 ? 'binary' : 'text'
       if (frame.fin) {
-        const opcode = frame.opcode === 0x2 ? 'binary' : 'text'
         return {
           opcode,
           data: frame.payload,
@@ -495,9 +514,8 @@ export class WebSocketSession {
           timestamp: Date.now(),
         }
       }
-      this.fragmentsOpcode = frame.opcode
-      this.fragments.push(frame.payload)
-      this.fragmentBytes += frame.payload.length
+      this.message = { phase: 'open', opcode, fragments: [frame.payload] }
+      this.heldBytes += frame.payload.length
     }
   }
 
@@ -512,7 +530,7 @@ export class WebSocketSession {
   }
 
   close(code = 1000, reason = ''): void {
-    if (!this.closed && !this.socket.destroyed) {
+    if (this.isOpen) {
       const payload = Buffer.alloc(2 + Buffer.byteLength(reason))
       payload.writeUInt16BE(code, 0)
       payload.write(reason, 2)
@@ -522,7 +540,7 @@ export class WebSocketSession {
         /* ignore */
       }
     }
-    this.closed = true
+    this.end()
     this.socket.destroy()
   }
 }
