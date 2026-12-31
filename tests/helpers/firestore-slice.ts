@@ -24,6 +24,10 @@ const IN_CHANNELS = [
 export const CHANNEL_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(
   id => id !== 'J20' && ('JK'.includes(id.charAt(0)) || IN_CHANNELS.some(one => one === id)),
 )
+/** The same as streams of gRPC, which the browser library sends in Node. J21 to J23 are about a browser, and P and Q about its address. */
+export const STREAM_QUESTIONS: readonly string[] = CHANNEL_QUESTIONS.filter(
+  id => /^[JKU]/.test(id) && !['J21', 'J22', 'J23'].includes(id),
+)
 /** The server looks once a second whether a token has ended: a place whose time jumps lets it look. */
 export const withLooks = (place: FirestorePlace): FirestorePlace => ({
   ...place,

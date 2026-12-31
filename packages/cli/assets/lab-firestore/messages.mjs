@@ -130,7 +130,7 @@ export const MESSAGES = {
   RollbackRequest: message({ transaction: 'bytes' }),
   ListCollectionIdsRequest: message({ pageSize: 'small', pageToken: 'text', readTime: LATER }),
 
-  // The two channels of the browser library: what a page sends, and what the emulator says to a listening one.
+  // The two streams: what a page or a server sends, what the emulator says to a listening one, and what a writing one is told.
   ListenRequest: message(
     { database: 'text', addTarget: 'Target', removeTarget: 'small', labels: ignored(map('text')) },
     { target_change: ['addTarget', 'removeTarget'] },
@@ -148,14 +148,16 @@ export const MESSAGES = {
     database: 'text', streamId: LATER, writes: list('Write'), streamToken: 'bytes', labels: ignored(map('text')),
   }),
   ListenResponse: choice('response_type', {
-    targetChange: 'TargetChange', documentChange: 'DocumentChange', documentDelete: 'DocumentGone', documentRemove: 'DocumentGone',
+    targetChange: 'TargetChange', documentChange: 'DocumentChange', documentDelete: 'DocumentDelete', documentRemove: 'DocumentRemove',
   }),
   TargetChange: message({
     targetChangeType: 'TargetChangeType', targetIds: list('small'), cause: 'Status', resumeToken: 'bytes', readTime: 'time',
   }),
   Status: message({ code: 'small', message: 'text', details: DROPPED }),
   DocumentChange: message({ document: 'Document', targetIds: list('small'), removedTargetIds: list('small') }),
-  DocumentGone: message({ document: 'document', removedTargetIds: list('small'), readTime: 'time' }),
+  DocumentDelete: message({ document: 'document', removedTargetIds: list('small'), readTime: 'time' }),
+  DocumentRemove: message({ document: 'document', removedTargetIds: list('small'), readTime: 'time' }),
+  WriteResponse: message({ streamId: 'text', streamToken: 'bytes', writeResults: list('WriteResult'), commitTime: 'time' }),
 
   Empty: message({}),
   ListDocumentsResponse: message({ documents: list('Document'), nextPageToken: 'text' }),

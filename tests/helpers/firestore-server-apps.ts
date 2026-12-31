@@ -1,6 +1,6 @@
 /**
  * Apps whose server keeps its data in Firestore with Google's own libraries, as anybody writes them: nothing in them knows of a lab. Each
- * does the same and prints what it saw as one line of JSON ({@link SEEN}). The libraries are pinned, and installed only into the images
+ * of the {@link ServerApp}s does the same and prints what it saw as one line of JSON ({@link SEEN}). The libraries are pinned, and installed only into the images
  * of `tests/lab-firestore-docker.test.ts`.
  */
 const { GATE_IMAGE }: any = await import('../../packages/cli/src/node-image.mjs' as string)
@@ -12,8 +12,7 @@ export interface ServerApp {
   readonly name: string
   readonly from: string
   readonly install: string
-  readonly file: string
-  readonly source: string
+  readonly files: Readonly<Record<string, string>>
   readonly command: readonly string[]
 }
 
@@ -46,10 +45,19 @@ await Promise.all([add(), add()])
 const after = (await notes.doc('n3').get()).data().n
 const refused = await notes.doc('nothing').update({ n: 1 }).then(() => 0, error => error.code)
 const listed = (await notes.listDocuments()).length
-console.log(JSON.stringify({ written, one: [one.get('n'), one.get('text')], missing: missing.exists, found: found.docs.map(doc => doc.id),
+const heard = await new Promise((done, fail) => {
+  const seen = []
+  const stop = notes.where('n', '>=', 100).onSnapshot(async got => {
+    seen.push(got.docChanges().map(({ type, doc }) => type + ' ' + doc.id))
+    if (seen.length === 1) await notes.doc('n9').set({ n: 100 })
+    if (seen.length === 2) await notes.doc('n9').delete()
+    if (seen.length === 3) done(seen, stop())
+  }, fail)
+})
+console.log(JSON.stringify({ heard, written, one: [one.get('n'), one.get('text')], missing: missing.exists, found: found.docs.map(doc => doc.id),
   counted: counted.data().count, sum, after, refused, listed }))
 `
-const PYTHON = `import json, sys, threading
+const PYTHON = `import json, queue, sys, threading
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -82,12 +90,21 @@ try:
 except NotFound as error:
     refused = error.grpc_status_code.value[0]
 listed = len(list(notes.list_documents()))
-print(json.dumps({'written': written, 'one': [one.get('n'), one.get('text')], 'missing': missing.exists, 'found': [d.id for d in found],
+told = queue.Queue()
+watch = notes.where(filter=FieldFilter('n', '>=', 100)).on_snapshot(
+    lambda docs, changes, at: told.put([change.type.name.lower() + ' ' + change.document.id for change in changes]))
+heard = [told.get(timeout=60)]
+for step in (lambda: notes.document('n9').set({'n': 100}), lambda: notes.document('n9').delete()):
+    step()
+    heard.append(told.get(timeout=60))
+watch.unsubscribe()
+print(json.dumps({'heard': heard, 'written': written, 'one': [one.get('n'), one.get('text')], 'missing': missing.exists, 'found': [d.id for d in found],
   'counted': int(counted), 'sum': total, 'after': after, 'refused': refused, 'listed': listed}))
 `
 
 /** What each of them sees, also of two transactions that change the same document at once. */
 export const SEEN = {
+  heard: [[], ['added n9'], ['removed n9']],
   written: 3,
   one: [1, 'ü1'],
   missing: false,
@@ -99,12 +116,53 @@ export const SEEN = {
   listed: 3,
 }
 
+/** A server that listens to a document from its start on, and writes down what it hears. */
+const LISTENER = `import { appendFileSync } from 'node:fs'
+import { applicationDefault, initializeApp } from 'firebase-admin/app'
+import { getFirestore } from 'firebase-admin/firestore'
+const db = getFirestore(initializeApp({ credential: applicationDefault() }))
+const note = line => appendFileSync(process.argv[3], line + '\\n')
+db.doc(process.argv[2]).onSnapshot(got => note(JSON.stringify(got.data())), error => note('refused ' + error.code))
+`
+
+/** Pages that Next.js builds on the server, each for the person whose ID token the cookie holds, as Firebase's guide has it. */
+export const NEXT_APP = {
+  name: 'next',
+  lines: [
+    'WORKDIR /app',
+    'ENV NEXT_TELEMETRY_DISABLED=1',
+    'RUN npm install --ignore-scripts --no-audit --no-fund next@16.5.3 react@19.3.1 react-dom@19.3.1 firebase@13.5.1',
+    'RUN mkdir -p app/notes/[id]',
+    'COPY layout.js app/layout.js',
+    'COPY page.js app/notes/[id]/page.js',
+    'RUN node_modules/.bin/next build && chown -R 1000:1000 .next',
+    'USER 1000',
+  ],
+  files: {
+    'layout.js': `export default ({ children }) => <html lang="en"><body>{children}</body></html>
+`,
+    'page.js': `import { cookies } from 'next/headers'
+import { initializeServerApp } from 'firebase/app'
+import { getAuth } from 'firebase/auth'
+import { doc, getDoc, getFirestore } from 'firebase/firestore'
+export default async function Note({ params }) {
+  const { id } = await params
+  const authIdToken = (await cookies()).get('session')?.value
+  const app = initializeServerApp(JSON.parse(process.env.FIREBASE_CONFIG), { authIdToken })
+  await getAuth(app).authStateReady()
+  const said = await getDoc(doc(getFirestore(app), 'kc_notes', id)).then(note => note.data().owner, error => error.code)
+  return <p>{said}</p>
+}
+`,
+  },
+  command: ['node_modules/.bin/next', 'start', '-p', '3000'],
+}
+
 const admin = (version: string): ServerApp => ({
   name: `admin-${version.split('.')[0]}`,
   from: GATE_IMAGE,
   install: `npm install --ignore-scripts --no-audit --no-fund firebase-admin@${version}`,
-  file: 'server.mjs',
-  source: NODE,
+  files: { 'server.mjs': NODE, 'listener.mjs': LISTENER },
   command: ['node', '/app/server.mjs'],
 })
 export const NODE_APPS = [admin('13.10.0'), admin('14.7.0')]
@@ -112,7 +170,6 @@ export const PYTHON_APP: ServerApp = {
   name: 'python',
   from: PYTHON_IMAGE,
   install: 'pip install --no-cache-dir --only-binary :all: google-cloud-firestore==2.34.3',
-  file: 'server.py',
-  source: PYTHON,
+  files: { 'server.py': PYTHON },
   command: ['python', '/app/server.py'],
 }

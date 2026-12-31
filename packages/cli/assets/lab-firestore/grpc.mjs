@@ -1,13 +1,15 @@
 // The second spelling of the calls: gRPC, which Google's libraries for servers speak (https://github.com/grpc/grpc/blob/master/doc/
 // PROTOCOL-HTTP2.md). A call becomes the plain call it stands for, address and all, so `calls.mjs` reads it and nothing is judged here.
-// Every answer has the HTTP status 200; what became of the call stands in `grpc-status`.
+// Every answer has the HTTP status 200; what became of the call stands in `grpc-status`. The two calls that last: `grpc-streams.mjs`.
 //
-// The two libraries send the calls of {@link CALL_OF}. What sends another one: `onSnapshot` (Listen), `BulkWriter` and `recursiveDelete`
-// (BatchWrite), `getPartitions` (PartitionQuery) and pipelines (ExecutePipeline).
+// The two libraries send the calls of {@link CALL_OF}. What sends another one: `BulkWriter` and `recursiveDelete` (BatchWrite),
+// `getPartitions` (PartitionQuery) and pipelines (ExecutePipeline).
 import { CALLS, checkNames, readAddress, readAsked } from './calls.mjs'
 import { readMessageBody } from '../lab-firebase/read-message.mjs'
 import { messageBytes, readMessage } from './protobuf.mjs'
 import { badRequest, notInLab } from './refusals.mjs'
+
+/** @typedef {import('./refusals.mjs').Refusal} Refusal */
 
 /** The plain call of {@link CALLS} for each of Google's names. */
 const CALL_OF = new Map(
@@ -28,15 +30,42 @@ const CALL_OF = new Map(
 export const isGrpc = ({ httpVersionMajor, method, headers }) =>
   httpVersionMajor === 2 && method === 'POST' && /^application\/grpc(\+proto)?\s*(;|$)/i.test(headers['content-type'] ?? '')
 
-/** The one message in a body: a byte that says whether it is compressed, its length in 4 bytes, and the message. @param {Buffer} body */
-function messageIn(body) {
-  if (body.length < 5) throw badRequest()
-  if (body[0] !== 0) throw notInLab('A compressed message')
-  if (body.readUInt32BE(1) !== body.length - 5) throw badRequest()
-  return body.subarray(5)
+/** Before each message: a byte that says whether it is compressed, and the length in 4 bytes. */
+const HEAD_BYTES = 5
+/**
+ * Cuts the messages out of what comes, wherever that is cut on its way.
+ * @param {AsyncIterable<Buffer> | Iterable<Buffer>} pieces @returns {AsyncGenerator<Buffer>}
+ */
+export async function* messagesOf(pieces) {
+  /** @type {Buffer[]} */
+  let parts = []
+  let length = 0
+  let wanted = HEAD_BYTES
+  for await (const piece of pieces) {
+    parts.push(piece)
+    length += piece.length
+    while (length >= wanted) {
+      const all = Buffer.concat(parts)
+      if (all[0] !== 0) throw notInLab('A compressed message')
+      const end = HEAD_BYTES + all.readUInt32BE(1)
+      const isWhole = length >= end
+      if (isWhole) yield all.subarray(HEAD_BYTES, end)
+      parts = [isWhole ? all.subarray(end) : all]
+      length = parts[0].length
+      wanted = isWhole ? HEAD_BYTES : end
+    }
+  }
+  if (length > 0) throw badRequest()
+}
+/** The one message in a body. @param {Buffer} body */
+async function messageIn(body) {
+  const messages = []
+  for await (const message of messagesOf([body])) messages.push(message)
+  if (messages.length !== 1) throw badRequest()
+  return messages[0]
 }
 /** @param {Buffer} message */
-function framed(message) {
+export function framed(message) {
   const head = Buffer.alloc(5)
   head.writeUInt32BE(message.length, 1)
   return Buffer.concat([head, message])
@@ -83,7 +112,7 @@ export function grpcRequest(req, { project, reader }) {
     streams,
     inAddress: false,
     async asked() {
-      const { method, target, text } = plainCall(name, messageIn(await readMessageBody(req)))
+      const { method, target, text } = plainCall(name, await messageIn(await readMessageBody(req)))
       const address = readAddress(method, target)
       // A name of another form, such as a collection where a document belongs, would be another call.
       if (address?.name !== name) throw badRequest()
@@ -101,11 +130,22 @@ const inHeader = words =>
     return isPlain ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
   }).join('')
 
+/** @param {import('./server.mjs').Res} res */
+export const beginGrpc = res => res.writeHead(200, { 'content-type': 'application/grpc' })
+/**
+ * What became of the call, after everything else.
+ * @param {import('./server.mjs').Res} res @param {Refusal | null} refusal null: it is done
+ */
+export function endGrpc(res, refusal) {
+  const { code, message } = refusal === null ? { code: 0, message: '' } : refusal.cause()
+  res.addTrailers({ 'grpc-status': String(code), ...(message === '' ? {} : { 'grpc-message': inHeader(message) }) })
+  res.end()
+}
+
 /** @param {import('./server.mjs').Res} res @param {import('./server.mjs').Outcome} outcome */
 export function sendGrpc(res, outcome) {
   if (outcome.kind === 'nothing_here') throw new Error('a call of the libraries always has an answer')
-  const { code, message } = outcome.kind === 'said' ? { code: 0, message: '' } : outcome.refusal.cause()
-  res.writeHead(200, { 'content-type': 'application/grpc' })
-  res.addTrailers({ 'grpc-status': String(code), ...(message === '' ? {} : { 'grpc-message': inHeader(message) }) })
-  res.end(outcome.kind === 'said' ? outcome.body : '')
+  beginGrpc(res)
+  if (outcome.kind === 'said') res.write(outcome.body)
+  endGrpc(res, outcome.kind === 'said' ? null : outcome.refusal)
 }
