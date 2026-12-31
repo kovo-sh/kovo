@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import type { Server as TcpServer } from 'node:net'
 import { join } from 'node:path'
 import { getSharedContainerSupervisor } from './runtime/sandbox/container-supervisor.ts'
 import * as targetLogs from './runtime/lab/target-log-reader.ts'
@@ -535,19 +534,18 @@ export class LabRunner extends LabRunnerBase {
     this.inflightBoots.set(params.runId, { cancel: bootCancel, settled: bootSettled.promise })
     const labConfig: LabConfig = params.labConfig ?? {}
     const containerUser = resolveLabContainerUser(this.env)
-    // Run-scoped cleanup only once any previous stack for this runId is stopped (never reap a live run's resources).
-    let stackStarted = false
-    let sanitizedRepoDir: string | undefined
-    let proxyDir: string | undefined
-    let networkCreated = false
-    let proxyStarted = false
-    let networkName = ''
-    let proxyContainerName = ''
+    // What a failed boot gives back, in the order it does so (not the order of taking): each thing taken adds its step.
+    // Empty until any previous stack for this runId is stopped (never reap a live run's resources).
+    const undo: (() => unknown)[] = []
+    const reapNames: string[] = []
     const containerNames: string[] = []
     const containerIds: string[] = []
     const builtImages: string[] = []
     const volumes: string[] = []
-    let forwarder: TcpServer | undefined
+    const forgetRun = (): void => {
+      this.launchProfiles.delete(params.runId)
+      forgetLabProvisioning(params.runId)
+    }
 
     try {
       // Strict pre-launch validation BEFORE touching Docker or creating any networks/containers!
@@ -560,7 +558,12 @@ export class LabRunner extends LabRunnerBase {
         await this.stopActiveStack(params.runId)
       }
       await this.attachForks.disposeRun(params.runId) // the booted lab replaces an attached target, proxy dir included
-      stackStarted = true
+      undo.push(async () => {
+        await closeRunEgressSink(this.egressSinks, params.runId)
+        await this.wireSensors.release(params.runId)
+        await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reapNames)
+        await this.supervisor.sweepFailedBoot(params.runId)
+      }, forgetRun)
       // The implicit single-service stack pre-fills `:8080`; only real configuration counts as explicit.
       const implicitStack = !composeDocument && !labConfig.services?.length
       const explicitPort = implicitStack ? labConfig.internalPort : primaryService.internalPort ?? labConfig.internalPort
@@ -571,16 +574,22 @@ export class LabRunner extends LabRunnerBase {
       let healthPath = explicitHealthPath ?? LAB_HEALTH_PATH_DEFAULT
       const runSlug = params.runId.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'run'
       const shortRand = createHash('sha256').update(`${params.runId}:${randomUUID()}`).digest('hex').slice(0, 8)
-      networkName = `kovo-lab-${runSlug}-${shortRand}`
+      const networkName = `kovo-lab-${runSlug}-${shortRand}`
       const staged = stageSanitizedRepo(realpathSync(params.repoDir), LAB_PATHS.repoPrefix)
-      sanitizedRepoDir = staged.dir
+      const sanitizedRepoDir = staged.dir
+      const removeRepo = (): unknown => safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
+      undo.splice(undo.indexOf(forgetRun), 0, removeRepo)
       labRunEvent(params.storage, params.runId, 'lab.sandbox_staged', 'Repo staged on disk-backed CoW scratch', staged.detail)
-      proxyDir = createLabProxyDir(params.runId, containerUser)
+      const proxyDir = createLabProxyDir(params.runId, containerUser)
+      undo.splice(undo.indexOf(forgetRun), 0, () => {
+        safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
+        this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, 'removed')
+      })
       this.supervisor.claimArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' })
-      proxyContainerName = `kovo-lab-proxy-${shortRand}`
+      const proxyContainerName = `kovo-lab-proxy-${shortRand}`
       // Pre-bound forwarder (dials the proxy socket per connection): the primary origin is known before any launch.
       const proxy = await createLoopbackSocketForwarder(join(proxyDir, LAB_PROXY_SOCKET_FILE), signal)
-      forwarder = proxy.server
+      undo.unshift(() => closeForwarderBounded(proxy.server))
       const origin = `http://127.0.0.1:${proxy.port}`
       const baseUrls: Record<string, string> = Object.assign(Object.create(null), { [primaryService.name]: origin, primary: origin })
 
@@ -588,7 +597,10 @@ export class LabRunner extends LabRunnerBase {
       this.launchProfiles.set(params.runId, newLabLaunchProfile({
         fsSentinelMount: params.fsSentinelMount, bootOrigins: new Map(Object.entries(baseUrls)),
       }))
-      networkCreated = true // named ahead: an aborted `network create` may still have created it
+      // Named ahead: an aborted `network create` may still have created it. No volume or image exists before the network.
+      // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; `clearBooting` disowns it.
+      undo.splice(undo.indexOf(removeRepo), 0, () =>
+        this.supervisor.cleanupDockerArtifacts({ runId: params.runId, volumes, images: builtImages, networkName }))
       const subnetSlot = await createLabNetworkOnSubnetSlot({
         docker: this.docker, runId: params.runId, networkName, serviceCount: 1 + sidecarServices.length,
         extraLabelArgs: [], signal: params.signal,
@@ -621,6 +633,7 @@ export class LabRunner extends LabRunnerBase {
         })
         launched.recordLaunch()
         containerNames.push(launched.containerName)
+        reapNames.push(launched.containerName)
         containerIds.push(launched.containerId)
         volumes.push(...launched.volumes)
         if (launched.builtImage) builtImages.push(launched.imageName)
@@ -649,13 +662,14 @@ export class LabRunner extends LabRunnerBase {
       })
       primaryLaunched.recordLaunch()
       containerNames.push(primaryLaunched.containerName)
+      reapNames.push(primaryLaunched.containerName)
       containerIds.push(primaryLaunched.containerId)
       volumes.push(...primaryLaunched.volumes)
       if (primaryLaunched.builtImage) builtImages.push(primaryLaunched.imageName)
 
       writeLabProxyTarget(proxyDir, primaryLaunched.containerName, internalPort)
       writeAheadLabContainer(this.supervisor, params.runId, proxyContainerName)
-      proxyStarted = true // named ahead: a failed `docker run` may still have created it
+      reapNames.unshift(proxyContainerName) // named ahead: a failed `docker run` may still have created it
       await this.docker(buildLabProxyRunArgs({
         containerName: proxyContainerName,
         networkName,
@@ -745,32 +759,13 @@ export class LabRunner extends LabRunnerBase {
 
       return handle
     } catch (err) {
-      if (!stackStarted) throw err
-      if (forwarder) await closeForwarderBounded(forwarder)
-      await closeRunEgressSink(this.egressSinks, params.runId)
-      await this.wireSensors.release(params.runId)
-      const reaped = [...(proxyStarted ? [proxyContainerName] : []), ...containerNames]
-      await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reaped)
-      await this.supervisor.sweepFailedBoot(params.runId)
-      // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; `clearBooting` disowns it.
-      await this.supervisor.cleanupDockerArtifacts({
-        runId: params.runId,
-        volumes,
-        images: builtImages,
-        networkName: networkCreated ? networkName : undefined,
-      })
-      safeRemoveLabTempDir(sanitizedRepoDir, [LAB_PATHS.repoPrefix])
-      safeRemoveLabTempDir(proxyDir, [LAB_PATHS.proxyPrefix])
-      if (proxyDir) this.supervisor.releaseArtifact(params.runId, { kind: 'proxy_dir', path: proxyDir, scope: 'base' }, 'removed')
-      this.launchProfiles.delete(params.runId)
-      forgetLabProvisioning(params.runId)
+      for (const giveBack of undo) await giveBack()
       throw err
     } finally {
       this.inflightBoots.delete(params.runId)
       if (bootCancel.signal.aborted) {
         // A cancelled boot owes the stop its launch-profile drop, even when it aborted before the stack started.
-        this.launchProfiles.delete(params.runId)
-        forgetLabProvisioning(params.runId)
+        forgetRun()
       }
       this.supervisor.clearBooting(params.runId)
       bootSettled.resolve()
