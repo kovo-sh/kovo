@@ -340,7 +340,13 @@ test('a container that ran all along keeps the lines of its own run', async t =>
 const PAGE = 'GET http://app-a.test/api/me'
 /** An account and what the app says of it: `[name, text]`, with `own` for what names the account. */
 const answer = (handle, tenantRef, privilege, ...facts) => ({
-  ...{ persona: { handle, tenantRef, privilege }, page: PAGE, duplicateOf: [], listsOthers: false },
+  ...{
+    persona: { handle, tenantRef, privilege },
+    page: PAGE,
+    duplicateOf: [],
+    listsOthers: false,
+    unclear: [],
+  },
   facts: facts.map(([name, text, own = false]) => ({ name, text, own, digest: `#${text}` })),
 })
 const report = answers => appSaysReport(answers, 'p-1', { platform: 'linux' })

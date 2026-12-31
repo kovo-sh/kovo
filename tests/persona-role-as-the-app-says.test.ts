@@ -608,6 +608,59 @@ test('a role that is itself a button or link tells the account from the other me
   assert.ok(readOf(own).facts.includes('Owner'))
 })
 
+const pressButton = (text: string) => `<button>${text}</button>`
+const pressLink = (text: string) => `<a href="/x">${text}</a>`
+
+test('the role stays in an account menu, beside links and buttons that say different things', () => {
+  for (const press of [pressLink, pressButton])
+    for (const name of ['olga', '<i>O</i> <b>olga</b>'])
+      for (const rest of [['Settings'], ['Settings', 'Sign out']]) {
+        const page = items(`${name} ${press('View profile')}`, 'Owner', ...rest.map(press))
+        const { facts } = readOf(page)
+        assert.ok(facts.includes('Owner'), page)
+      }
+})
+
+test('one page does not tell members with a role to press from values with a button each; two accounts do', async t => {
+  const added = (privilege: Privilege, answer: string) => ({ tenant: 'org-a', privilege, answer })
+  const test = (ada: string, bob: string) =>
+    personaTest(t, { ada: added('admin', ada), bob: added('member', bob) })
+  const compare = async (press: (text: string) => string) => {
+    const menu = (name: string, role: string) =>
+      items(`${name} ${press('View profile')}`, role, press('Sign out'))
+    const values = (name: string, role: string) =>
+      items(`${name} ${press('Edit name')}`, `${role} ${press('Edit role')}`)
+    const own = [menu, values].map(async page => {
+      const [differ, same] = await Promise.all([
+        test(page('ada', 'Chief'), page('bob', 'Cook')),
+        test(page('ada', 'Cook'), page('bob', 'Cook')),
+      ])
+      assert.doesNotMatch(differ.message, SAME)
+      assert.deepEqual(differ.fixes, [])
+      // The same role for both is still warned about.
+      assert.match(same.message, SAME)
+    })
+    // Both see one list of members, each with itself first.
+    const members = (roles: Record<string, string>, first: string) => {
+      const others = Object.keys(roles).filter(name => name !== first)
+      return items(...[first, ...others].map(name => `${name} ${press(roles[name]!)}`))
+    }
+    const good = { ada: 'Chief', bob: 'Cook', pia: 'Waiter' }
+    const wrong = { ...good, ada: 'Cook' }
+    const [{ lines, message, fixes }, same] = await Promise.all([
+      test(members(good, 'ada'), members(good, 'bob')),
+      test(members(wrong, 'ada'), members(wrong, 'bob')),
+      ...own,
+    ])
+    assert.match(lines[0]!, /"Chief"/)
+    assert.doesNotMatch(lines[0]!, /bob|pia|Cook|Waiter/)
+    assert.doesNotMatch(message, SAME)
+    assert.deepEqual(fixes, [])
+    assert.match(same.message, SAME)
+  }
+  await Promise.all([pressButton, pressLink].map(compare))
+})
+
 test('beside an item with only the account, somebody with an address is still left out', () => {
   const single = items('max@app-a.test (Manager)', 'olga@app-a.test', 'Owner')
   assert.deepEqual(readOf(single).facts, ['olga', 'Owner'])
