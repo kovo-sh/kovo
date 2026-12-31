@@ -319,6 +319,16 @@ test('only the lifecycle is re-read, and only of machines the registry names', (
   assert.equal((now[0] as { gateDisabled?: boolean }).gateDisabled, true)
 })
 
+test('a machine that became tests-only while a job waits takes nothing more from the old list', () => {
+  const entry = { name: 'a', host: 'a', testsOnly: true }
+  const env = { KOVO_COMPUTE_POOL: JSON.stringify([entry]) }
+  const state = (listed: { name: string; testsOnly?: boolean; state?: 'draining' }) =>
+    withCurrentLifecycle([listed], { env })[0]!.state
+  assert.equal(state({ name: 'a' }), 'draining')
+  assert.equal(state({ name: 'a', state: 'draining' }), 'draining', 'also one that was draining')
+  assert.equal(state({ name: 'a', testsOnly: true }), undefined, 'a list that knows it uses it')
+})
+
 test('a registry that cannot be read keeps the last known state and says so once', () => {
   const warned: string[] = []
   const nodes = [{ name: 'a', state: 'draining' as const }, { name: 'b' }]
