@@ -121,7 +121,10 @@ test('the setting is named when the form of the provider came without a cookie t
   const lost = await endOf(t, { ...at, cookie: 'corr=held-0123456789; Secure; SameSite=None' })
   assert.ok(lost instanceof PersonaAuthError, String(lost))
   assertAccepted(lost)
-  assert.match(lost.message, /answered POST http:\S+\/callback, .* with HTTP 500\. That request was/)
+  assert.match(
+    lost.message,
+    /answered POST http:\S+\/callback, .* with HTTP 500\. That request was/,
+  )
   assert.match(lost.message, /came without a `SameSite=None` cookie that the app had set/)
   assert.match(lost.message, SETTING)
   // Neither the page for developers nor a cookie or a code is repeated.

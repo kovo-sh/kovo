@@ -200,7 +200,11 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
       ...{ step: 'provider_control', opening: { kind: 'answered', status: 400 } },
       providerRefusal: {
         answer: refusal({
-          ...{ responder: 'identity_provider', method: 'GET', url: 'http://mock-idp:8080/authorize' },
+          ...{
+            responder: 'identity_provider',
+            method: 'GET',
+            url: 'http://mock-idp:8080/authorize',
+          },
           ...{ status: 400, codes: ['invalid_client'], message: 'unknown client_id' },
         }),
         returnTo: null,
@@ -569,7 +573,10 @@ test('a page that asked for `crypto.subtle` in vain is told so only where nothin
     // The page's own error counts there too, and also beside a script that the page lacks: it may name it.
     const isQuoted = pageErrorOf(cause, facts) !== null
     const lacks = facts.blockedRequests.length > 0
-    assert.equal(isQuoted, lacks || subtleMissedAt(cause, { ...facts, subtleAskedAt: APP }) !== null)
+    assert.equal(
+      isQuoted,
+      lacks || subtleMissedAt(cause, { ...facts, subtleAskedAt: APP }) !== null,
+    )
     return subtleMissedAt(cause, facts)
   }
   const unsent = { ...STAYED, secret: { kind: 'nothing_sent' } } as const

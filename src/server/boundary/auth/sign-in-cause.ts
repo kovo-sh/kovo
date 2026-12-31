@@ -225,7 +225,8 @@ export function signInCause(facts: SignInFacts): SignInCause {
   )
     return { kind: 'network_changed' }
   if (refused !== null) return refused
-  if (facts.providerRefusal !== null) return { kind: 'provider_refused_app', ...facts.providerRefusal }
+  if (facts.providerRefusal !== null)
+    return { kind: 'provider_refused_app', ...facts.providerRefusal }
 
   if (lacksCode) return { kind: 'code_step' }
   if (limited !== null && (code !== 'MFA_REQUIRED' || limited.stoppedSignIn))

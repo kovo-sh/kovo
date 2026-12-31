@@ -219,7 +219,11 @@ describe('a page that posts for its settings before it shows two providers, in C
     const lab = await startIdpLab(t, { google, accounts: [ACCOUNT] }, [APP])
     const failedWith = async (script: string) => {
       const body = `<div id="root"></div><script>${script}</script>`
-      return await failedAt(await signInFlowApp(t, { 'GET /login': { body } }), lab.routes, 'google')
+      return await failedAt(
+        await signInFlowApp(t, { 'GET /login': { body } }),
+        lab.routes,
+        'google',
+      )
     }
     const token = '9f3c1a7be0d2445f8a61'
     const said = `sdk-js must run on a secure origin. See https://docs.example.test/faq?code=${token}#why or ${token}`
@@ -263,14 +267,20 @@ describe('a page that posts for its settings before it shows two providers, in C
         /^The lab's sign-in provider refused the request that http:\S+\/login led to, .* it answered GET https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth with HTTP 400 and said "invalid_request: redirect_uri is not registered"\. The app asked to be sent back to http:\/\/app-a-web:3000\/elsewhere\.$/,
       )
       assert.ok(!message.includes(clientId) && !message.includes(SETTING))
-      assert.match(fix.text, /`redirectUris` .*\(the app asks for http:\/\/app-a-web:3000\/elsewhere\)/)
+      assert.match(
+        fix.text,
+        /`redirectUris` .*\(the app asks for http:\/\/app-a-web:3000\/elsewhere\)/,
+      )
       assert.equal(fix.command, 'kovo lab boot --json')
     }
 
     // The WorkOS service answers with a page.
     const why = `The redirect_uri of the request is not registered, by its exact text. Registered: ${APP}/callback.`
     const page = refusalPage(400, 'redirect_uri_not_registered', why)
-    const workos = await routedProvider(t, 'workos', () => ({ status: page.status, body: page.body }))
+    const workos = await routedProvider(t, 'workos', () => ({
+      status: page.status,
+      body: page.body,
+    }))
     const led = await signInFlowApp(t, {
       'GET /login': {
         ...{ status: 302, headers: { location: `${workos.origin}/user_management/authorize` } },

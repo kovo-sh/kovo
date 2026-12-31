@@ -21,10 +21,7 @@ const withoutQuery = (word: string): string =>
   word.includes('://') || word.includes('=') ? (word.split(/[?#]/, 1)[0] ?? '') : word
 
 /** The first line of `text`, which the page wrote itself, without hidden values and without anything that looks like a token. */
-export function shownPageError(
-  text: string,
-  { everywhere, asWords }: HiddenValues,
-): string | null {
+export function shownPageError(text: string, { everywhere, asWords }: HiddenValues): string | null {
   const line = hideValues(text, everywhere, asWords)
     .split('\n')
     .find(some => some.trim() !== '')

@@ -8,6 +8,7 @@ import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import { bearerCredentialValue } from './credential-values.ts'
 import { signInProviderOrigin } from './lab-idp-sign-in.ts'
 import { SET_SECURE_ADDRESS } from './lab-secure-cookie.ts'
 import {
@@ -39,15 +40,11 @@ function lacksItsCookie(before: readonly CapturedExchange[], returned: CapturedE
     .some(line => wasSentAsNone(line) && !sent.has(nameOf(line)))
 }
 
-/** What the provider handed over (RFC 6749 §4.1.2, OpenID Connect Core §3.2.2.5): an app may repeat it in its error. */
-const HANDED_OVER = ['code', 'state', 'id_token', 'access_token']
-
+/** What the provider handed over with the browser that may be a code or a token: an app may repeat it in its error. */
 function handedOver(returned: CapturedExchange): string[] {
-  const query = URL.parse(returned.url)?.searchParams
-  const inForm = requestBodySlots(returned).flatMap(([slot, value]) =>
-    slot.kind === 'form_field' && HANDED_OVER.includes(slot.name) ? [value] : [],
-  )
-  return [...HANDED_OVER.flatMap(name => query?.getAll(name) ?? []), ...inForm]
+  const inAddress = [...(URL.parse(returned.url)?.searchParams.values() ?? [])]
+  const inForm = requestBodySlots(returned).map(([, value]) => value)
+  return [...inAddress, ...inForm].filter(value => bearerCredentialValue(value) !== null)
 }
 
 /** Why the app has signed nobody in, for a browser that stands on `page`: the app failed at its return address. Null when it did not. */
