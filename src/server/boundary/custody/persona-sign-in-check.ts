@@ -168,7 +168,7 @@ export function forgetUndecidedChecks(storage: Store, projectId: string): void {
  * accounts, and what their last sign-in checks said. A token can still pass, since the lab keeps its signing key, but its
  * renewal would fail in the middle of a scan. The accounts, their passwords and the request a check sends stay.
  */
-export function forgetLabSessions(
+export function forgetLabSignIns(
   storage: Store,
   input: { readonly requestId: string; readonly projectId: string },
 ): { id: string; sessions: number } {

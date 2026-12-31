@@ -17,7 +17,7 @@ import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
-import { forgetLabSessions } from '../src/server/boundary/custody/persona-sign-in-check.ts'
+import { forgetLabSignIns } from '../src/server/boundary/custody/persona-sign-in-check.ts'
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona, listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -221,8 +221,8 @@ for (const server of ['on', 'off'] as const)
     const record = { projectId: site.projectId, origin: 'http://web:3000', restore: null }
     writeLabRecord(home, lab, { ...record, hostPorts: [], database: { kind: 'none' } })
     const rpc = async (name: string, data: { requestId: string; projectId: string }) => {
-      assert.equal(name, 'forgetLabSessions')
-      return forgetLabSessions(site.storage, data)
+      assert.equal(name, 'forgetLabSignIns')
+      return forgetLabSignIns(site.storage, data)
     }
     let stdout = ''
     const print = { stdout: (text: string) => (stdout += text), stderr: () => {} }
@@ -234,9 +234,15 @@ for (const server of ['on', 'off'] as const)
       checkHealth: async () => ({ ok: server === 'on', status: server === 'on' ? 200 : 0 }),
       labRpc: () => (server === 'on' ? rpc : assert.fail('the server does not run')),
     }
-    assert.equal(await cmdLabDown(createContext({ ...at, ...print }), { repo, json: true }, ports), 0)
+    assert.equal(
+      await cmdLabDown(createContext({ ...at, ...print }), { repo, json: true }, ports),
+      0,
+    )
     const { message } = JSON.parse(stdout).data
-    assert.equal(/The sessions of its test accounts went with its data/.test(message), server === 'on')
+    assert.equal(
+      /The sessions of its test accounts went with its data/.test(message),
+      server === 'on',
+    )
     assert.equal(site.persona()?.signInCheck === null, server === 'on')
 
     // What the next start of the lab does, whoever deleted the data. Once: what is signed in after that stays.

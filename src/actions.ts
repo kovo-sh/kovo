@@ -274,8 +274,8 @@ export const registerLabGateway = createServerFn({ method: 'POST' }).validator(r
   .handler(({ data }) => personasRpc.registerLabGateway(actionContext(), data))
 
 /** `kovo lab down`, else the next `kovo lab boot`: the sessions of the project's accounts ended with the lab's data. */
-export const forgetLabSessions = createServerFn({ method: 'POST' }).validator(z.object({ requestId: id, projectId: id }))
-  .handler(({ data }) => personasRpc.forgetLabSessions(actionContext(), data))
+export const forgetLabSignIns = createServerFn({ method: 'POST' }).validator(z.object({ requestId: id, projectId: id }))
+  .handler(({ data }) => personasRpc.forgetLabSignIns(actionContext(), data))
 
 /** `kovo persona subscribe`: the billing state of a lab account it subscribed in the lab's fake Stripe. */
 export const recordPersonaEntitlement = createServerFn({ method: 'POST' }).validator(recordPersonaEntitlementSchema)

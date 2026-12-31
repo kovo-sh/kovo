@@ -36,7 +36,7 @@ export async function forgetEndedSessions(rpc, home, project, projectId) {
   if (!existsSync(sessionsEnded(home, project))) return { kind: 'done', sessions: 0 }
   let answer
   try {
-    answer = await rpc('forgetLabSessions', { requestId: randomUUID(), projectId })
+    answer = await rpc('forgetLabSignIns', { requestId: randomUUID(), projectId })
   } catch (error) {
     if (isQuestion(error)) throw error
     const why = String(/** @type {any} */ (error)?.message ?? error)

@@ -612,7 +612,10 @@ for (const isTold of [true, false])
     assert.match(watch.stdout, /✓ Starting the app in the lab/)
     assert.doesNotMatch(watch.stdout, /✗/)
     const boot = await h.cli(['lab', 'boot', '--json'])
-    assert.match(boot.data.message, /^The lab is healthy and Kovo reaches it at http:\/\/web:3000\./)
+    assert.match(
+      boot.data.message,
+      /^The lab is healthy and Kovo reaches it at http:\/\/web:3000\./,
+    )
     assert.deepEqual(h.calls, [], 'nothing was started again')
     assert.equal((await h.cli(['status', '--json'])).data.next.command, SETUP)
 
@@ -620,7 +623,10 @@ for (const isTold of [true, false])
     stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
     job(h, name, task, { startedAt: startedAt + 1, result: BLOCKED })
     const again = await wait(h)
-    assert.match(again.data.message, /Starting the app in the lab failed: The build of web failed\. /)
+    assert.match(
+      again.data.message,
+      /Starting the app in the lab failed: The build of web failed\. /,
+    )
     assert.doesNotMatch(again.data.message, /Old\./)
   })
 

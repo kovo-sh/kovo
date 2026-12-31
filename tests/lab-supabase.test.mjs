@@ -531,14 +531,18 @@ describe('the lab file', () => {
     assert.deepEqual(from['postgres'], ['cli-default', 17])
     assert.equal(report.url, URL_)
     assert.deepEqual(report.untested, ['auth.sms.twilio'])
-    assert.match(report.note, /Not in the lab, so untested: auth\.sms\.twilio\. `kovo guide supabase`/)
+    assert.match(
+      report.note,
+      /Not in the lab, so untested: auth\.sms\.twilio\. `kovo guide supabase`/,
+    )
   })
 
   test('names a part that no lab has only for an app whose supabase folder or schema files show it', t => {
     const of = (files, more) => supabaseReports(lab(t, block(more), files).read())[0]
     const sql = text => ({ ...MIGRATIONS, 'supabase/migrations/003_c.sql': text })
     // The dump of any hosted project has the publication, and a comment uses nothing.
-    const dump = 'create publication supabase_realtime;\nalter publication "supabase_realtime" owner to "postgres";'
+    const dump =
+      'create publication supabase_realtime;\nalter publication "supabase_realtime" owner to "postgres";'
     const own = 'create table realtime (id int); select realtime.id from realtime;'
     const without = {
       'supabase/functions/_shared/cors.ts': '',

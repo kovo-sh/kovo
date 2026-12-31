@@ -125,7 +125,7 @@ function world(f: F, s: Scenario) {
     if (name === 'createProject') return { id: NEW_ID }
     if (name === 'addProjectAsset') return { ok: data.projectId }
     if (name === 'registerLabVendorRoutes') return { hosts: [] }
-    if (name === 'forgetLabSessions' && s.forgetSessions) return s.forgetSessions()
+    if (name === 'forgetLabSignIns' && s.forgetSessions) return s.forgetSessions()
     return assert.fail(name)
   }
   const boot = (service: string | null = null, port: number | null = null) =>
@@ -197,7 +197,7 @@ test('the first start after kovo lab down has the server forget the old sessions
     },
   })
   assert.equal((await w.boot()).kind, 'ready')
-  assert.ok(!w.rpcCalls.includes('forgetLabSessions'), 'its data was never deleted')
+  assert.ok(!w.rpcCalls.includes('forgetLabSignIns'), 'its data was never deleted')
   // The server does not run then, so nobody has told it.
   const empty = { docker: async () => ok(''), sandbox: idleSandbox(f.home) }
   assert.equal((await lab.labDown(empty, f.home, f.project, 'keep')).kind, 'down')
@@ -209,7 +209,7 @@ test('the first start after kovo lab down has the server forget the old sessions
   for (const calls of [1, 0]) {
     w.rpcCalls.length = 0
     assert.equal((await w.boot()).kind, 'ready')
-    assert.equal(w.rpcCalls.filter(name => name === 'forgetLabSessions').length, calls)
+    assert.equal(w.rpcCalls.filter(name => name === 'forgetLabSignIns').length, calls)
   }
 })
 

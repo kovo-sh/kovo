@@ -8,7 +8,7 @@ import { registerLabGateway as registerGateway } from '../../boundary/custody/la
 import { registerLabSignInProvider as registerProvider } from '../../boundary/custody/lab-sign-in-providers.ts'
 import { registerLabVendorRoutes as registerRoutes } from '../../boundary/custody/lab-vendor-routes.ts'
 import { recordPersonaEntitlement as recordEntitlement } from '../../boundary/custody/persona-entitlement.ts'
-import { forgetLabSessions as forgetSessions } from '../../boundary/custody/persona-sign-in-check.ts'
+import { forgetLabSignIns as forgetSessions } from '../../boundary/custody/persona-sign-in-check.ts'
 import { payPersonaCheckout as payCheckout } from '../../boundary/auth/persona-checkout.ts'
 import { personaCheckProgress, testPersonaAuth } from '../../worker-session-reader.ts'
 import type { ActionContext } from '../action-context.ts'
@@ -37,7 +37,7 @@ function registerLabGateway({ store }: ActionContext, data: Parameters<typeof re
   return registerGateway(store(), data)
 }
 
-function forgetLabSessions({ store }: ActionContext, data: Parameters<typeof forgetSessions>[1]) {
+function forgetLabSignIns({ store }: ActionContext, data: Parameters<typeof forgetSessions>[1]) {
   return forgetSessions(store(), data)
 }
 
@@ -66,7 +66,7 @@ export const personasRpc = Object.freeze({
   registerLabSignInProvider,
   registerLabVendorRoutes,
   registerLabGateway,
-  forgetLabSessions,
+  forgetLabSignIns,
   checkPersonaAuth,
   checkPersonaProgress,
   recordPersonaEntitlement,

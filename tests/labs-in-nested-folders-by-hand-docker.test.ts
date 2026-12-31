@@ -178,7 +178,7 @@ async function computer(t: TestContext) {
     createProject: { id: '00000000-0000-4000-8000-0000000000ec' },
     workspaceData: { projects: [], openRuns: [] },
     registerLabVendorRoutes: { hosts: [] },
-    forgetLabSessions: { sessions: 0 },
+    forgetLabSignIns: { sessions: 0 },
   }
   const app = (rel: string, labFile: string) => {
     const repo = join(top, rel)

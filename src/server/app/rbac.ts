@@ -87,7 +87,7 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
       'registerLabSignInProvider',
       'registerLabVendorRoutes',
       'registerLabGateway',
-      'forgetLabSessions',
+      'forgetLabSignIns',
       'recordPersonaEntitlement',
       'payPersonaCheckout',
       'testPersonaAuthAction',

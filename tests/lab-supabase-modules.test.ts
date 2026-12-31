@@ -155,5 +155,8 @@ test('the ready line says where the stack is, and a lab without one has none', (
   const [line] = reports.supabaseReports(on)
   assert.equal(line?.vendor, names.SUPABASE_NAME)
   assert.equal(line?.url, url)
-  assert.match(line?.note ?? '', /Postgres 17.*untested: Realtime\. `kovo guide supabase` lists what no lab has of Supabase$/)
+  assert.match(
+    line?.note ?? '',
+    /Postgres 17.*untested: Realtime\. `kovo guide supabase` lists what no lab has of Supabase$/,
+  )
 })
