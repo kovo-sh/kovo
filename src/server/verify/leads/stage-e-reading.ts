@@ -11,6 +11,7 @@ import {
 } from '../../kernel/causal/wire-effect-witness.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
 import { firstDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { isAnonymousKisFact } from '../policy-corroboration/wire-facts.ts'
@@ -70,7 +71,7 @@ function isUnboundMarkupReadback(
 /**
  * Stage E over a recorded `write`-mode capsule carrying a host `mutationCanary` and an after-read; any other capsule
  * reads `none`. The before-read is `claims.before`, else a replay-safe read `claims.anchor` (an owner-setup write never
- * is one).
+ * is one). A write that opened another principal's account persisted, though no read shows a password: `none` too.
  */
 export function stageEReadingOf(s: KernelInputSnapshotV1, rejectCode: string): StageEReading {
   const canary = s.claims.mutationCanary
@@ -79,6 +80,7 @@ export function stageEReadingOf(s: KernelInputSnapshotV1, rejectCode: string): S
     id ? s.facts.find(f => f.exchangeId === id) : undefined
   const probe = fact(s.claims.probe)
   if (!probe || isReplaySafeReadMethod(probe.method)) return 'none'
+  if (credentialTakeoverEffectOf(s, probe) !== null) return 'none'
   const after = fact(s.claims.after)
   const before = fact(s.claims.before) ?? fact(s.claims.anchor)
   const stage = assessWireEffectWitness({
