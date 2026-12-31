@@ -280,7 +280,14 @@ test('a scan stops a build as before: findings 2, a run or a live app that waits
   assert.deepEqual(await scan(found, app, ['--json']), ['findings_or_reproduced', 2])
   assert.deepEqual(await scan(found, app, []), [null, 2])
   // The same scan, told by a wait: it has gone well.
-  const wait = ['wait', '22222222-2222-4222-8222-222222222222', '--url', found, '--token', 'a'.repeat(64)]
+  const wait = [
+    'wait',
+    '22222222-2222-4222-8222-222222222222',
+    '--url',
+    found,
+    '--token',
+    'a'.repeat(64),
+  ]
   assert.deepEqual(await cli([...wait, '--json']), ['findings_or_reproduced', 0])
   assert.deepEqual(await cli(wait), [null, 0])
   assert.deepEqual(await scan(paused, app, ['--json']), ['needs_human', 3])

@@ -157,7 +157,7 @@ const waitForRun = (ctx, flags, raw, overrides) =>
     let waited = false
     const view = runProgress(ctx, flags, home, overrides.screen)
     const data = await orTellCutOff(
-      () => tellCutOff(ctx, emit, waited ? [runId] : []),
+      () => tellCutOff(ctx, emit, [runId]),
       () => runUntilTurn(ctx, conn, home, runId, view, async () => void (waited = true)),
     )
     return answerRun(ctx, flags, emit, 'wait', conn, data, waited ? new Date(ctx.now()).toISOString() : null)

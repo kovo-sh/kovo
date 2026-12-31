@@ -82,7 +82,10 @@ test('an SSH setup stopped at the key says each fact once; --full keeps every st
   assert.equal(slim.code, 0)
   const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
   assert.equal(said, REMOTE_STEPS)
-  assert.match(forAgent, /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./)
+  assert.match(
+    forAgent,
+    /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./,
+  )
   assert.equal(
     slim.stdout.split(JSON.stringify(REMOTE_STEPS).slice(1, -1)).length - 1,
     1,
@@ -124,7 +127,10 @@ test('kovo status --json is slim, and kovo status --json --full returns the step
   })
   const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
   assert.equal(said, REMOTE_STEPS)
-  assert.match(forAgent, /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./)
+  assert.match(
+    forAgent,
+    /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./,
+  )
   assert.equal(slim.data.steps, undefined)
   assert.equal(slim.data.complete, false)
   assert.equal(typeof slim.data.server, 'object', 'status keeps the server pin')

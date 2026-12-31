@@ -139,7 +139,8 @@ test('the answer with the link has it before the wait; two waits end with the ap
     message,
   )
   // Text before a further command shrinks to one line in some tools: there the wait starts first, in the background.
-  const order = 'start it first, and write the text last, as the end of your turn. Else write the text first, and only then run'
+  const order =
+    'start it first, and write the text last, as the end of your turn. Else write the text first, and only then run'
   assert.ok(message.includes(order), message)
   assert.ok(message.endsWith(` \`${WAIT}\`.${WAIT_AGAIN}`), message)
   const status = await h.cli(['status', '--json', '--full'])
@@ -243,9 +244,7 @@ test('a remote session waits for the typed key, past one that was refused, and t
   h.setup.browserSignIn = browserSignIn
   const asked = await h.cli(['setup', '--json', '--full'], { env: SSH })
   assert.equal(asked.data.next.command, 'kovo wait --json')
-  assert.ok(
-    asked.data.message.indexOf('--key-prompt') < asked.data.message.indexOf('Agent: '),
-  )
+  assert.ok(asked.data.message.indexOf('--key-prompt') < asked.data.message.indexOf('Agent: '))
   const refused = await wait(h, () => type(h, { prepareOpenRouter: async () => REFUSED }, SSH), {
     env: SSH,
   })

@@ -218,7 +218,15 @@ function kovoOf(t, { store, run, context }, change = {}) {
   const file = name => readFileSync(join(repo, '.kovo', 'runs', run.id, name), 'utf8')
   /** `kovo scan --json` and the files it wrote. */
   const scan = async (...flags) => {
-    const { code, said } = await cli('scan', '--origin', APP, '--budget', 'quick', '--json', ...flags)
+    const { code, said } = await cli(
+      'scan',
+      '--origin',
+      APP,
+      '--budget',
+      'quick',
+      '--json',
+      ...flags,
+    )
     const { data } = JSON.parse(said)
     const files = ['report.md', 'findings.json', 'findings.sarif'].map(file)
     for (const text of [said, ...files])
@@ -254,7 +262,11 @@ test('only proved findings: they read as before, and the other level counts none
   assert.ok(!report.includes(`## ${LIVE}`) && !report.includes(NONE), report)
   assert.deepEqual(levelsOf(findings), [['tier_1_proved', true]])
   assert.ok(findings.findings[0].endpoint.includes(APP))
-  assert.equal(data.verifiedFindings[0].route, findings.findings[0].endpoint, 'without opening the report')
+  assert.equal(
+    data.verifiedFindings[0].route,
+    findings.findings[0].endpoint,
+    'without opening the report',
+  )
   assert.deepEqual([data.findings.liveVerified, data.liveVerified.findings], [0, []])
   assert.doesNotMatch(data.message, /Live Verified/)
 })

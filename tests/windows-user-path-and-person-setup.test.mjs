@@ -285,14 +285,20 @@ test('the end of setup asks about a commit once, with the new files: a person re
   writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}\n')
   writeFileSync(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
   h.setup.askLabVendors = async () => {}
-  const FILES = "Kovo's lab setup has new files in this repo: .kovo/lab.compose.yml, .kovo/seed.sql. "
+  const FILES =
+    "Kovo's lab setup has new files in this repo: .kovo/lab.compose.yml, .kovo/seed.sql. "
   const boot = await h.cli(['lab', 'boot', '--json'])
   assert.equal(boot.envelope.status, 'ok', boot.stdout)
   assert.doesNotMatch(boot.data.message, /commit/)
-  const ready = args => h.cli(['setup', '--app-current', '--skip-model-key', ...args], { runner: git })
+  const ready = args =>
+    h.cli(['setup', '--app-current', '--skip-model-key', ...args], { runner: git })
   const first = await ready(['--json'])
   assert.equal(first.data.complete, true, first.stdout)
-  assert.ok(first.data.message.includes(` Ask the user (and never commit for them): "${FILES}Do you want to commit them`))
+  assert.ok(
+    first.data.message.includes(
+      ` Ask the user (and never commit for them): "${FILES}Do you want to commit them`,
+    ),
+  )
   const second = await ready(['--json'])
   assert.equal(second.data.complete, true)
   assert.doesNotMatch(second.data.message, /commit/)
@@ -300,7 +306,10 @@ test('the end of setup asks about a commit once, with the new files: a person re
   rmSync(h.home, { recursive: true })
   const person = await ready([])
   assert.equal(person.code, 0, person.stderr)
-  assert.ok(person.stdout.includes(`${FILES}If you commit them, anyone can boot the same lab. Secrets`), person.stdout)
+  assert.ok(
+    person.stdout.includes(`${FILES}If you commit them, anyone can boot the same lab. Secrets`),
+    person.stdout,
+  )
   assert.doesNotMatch(person.stdout, /sk the user|"/)
   assert.doesNotMatch((await ready([])).stdout, /commit/)
 })

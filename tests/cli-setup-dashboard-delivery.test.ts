@@ -11,7 +11,11 @@ test('setup ends in the chat: no browser opens, and the dashboard waits for kovo
   const result = await cli(['setup', '--json', '--app-current'])
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.data.delivered, undefined)
-  assert.doesNotMatch(result.stdout, /127\.0\.0\.1:8000/, 'an address that opens nothing without a sign-in')
+  assert.doesNotMatch(
+    result.stdout,
+    /127\.0\.0\.1:8000/,
+    'an address that opens nothing without a sign-in',
+  )
   assert.match(
     result.data.message,
     /^Kovo is ready\. Next, set up the test accounts and run the first scan/,

@@ -157,7 +157,8 @@ for (const { id, name, endpoint, model, keysUrl } of OTHERS)
 
     const typed = await h.type(out, KEY)
     assert.ok(typed.stdout.includes(`${name} key saved.`), typed.stdout)
-    const told = out => `${out.stdout}${out.stderr}`.split('Nobody has tested Kovo with a real').length - 1
+    const told = out =>
+      `${out.stdout}${out.stderr}`.split('Nobody has tested Kovo with a real').length - 1
     assert.ok(typed.stdout.includes(`Nobody has tested Kovo with a real ${name} account yet`))
     assert.equal(told(typed), 1, 'once in one terminal')
     assert.deepEqual(h.asked, [`${endpoint}/models`, `${endpoint}/models`])

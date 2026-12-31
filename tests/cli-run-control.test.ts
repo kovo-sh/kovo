@@ -11,7 +11,6 @@
  *     commands.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -19,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const PKG_DIR = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
 const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, rel)).href)
@@ -27,6 +27,7 @@ const wire = await load('src/wire.mjs')
 const { labProjectName } = await load('src/lab-boot.mjs')
 const { tellCutOff } = await load('src/run-stop.mjs')
 
+const KOVO = join(PKG_DIR, 'bin', 'kovo.mjs')
 const TOKEN = 'a'.repeat(64)
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
 const RUN_ID = '22222222-2222-4222-8222-222222222222'
@@ -234,30 +235,24 @@ test('the first scan of a project asks for its budget, and starts nothing before
   )
 })
 
-test('a wait that is cut off says that the scan goes on and what ends it', async t => {
+const NO_SIGNALS = { skip: process.platform === 'win32' && 'Windows ends a process without a signal' }
+test('a wait that is cut off says that the scan goes on and what ends it', NO_SIGNALS, async t => {
   const { repo, home } = labHome(t)
   const fake = await fakeKovo(t, { run: AT_WORK, approvals: [] })
   fake.markScoped()
   const args = ['wait', RUN_ID, '--dir', home, '--url', fake.url, '--json']
   const env = { ...process.env, KOVO_TOKEN: TOKEN }
-  const child = spawn(process.execPath, [join(PKG_DIR, 'bin', 'kovo.mjs'), ...args], {
-    cwd: repo,
-    env,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  t.after(() => child.kill('SIGKILL'))
-  let stdout = ''
-  child.stdout.on('data', chunk => (stdout += chunk))
+  const { child, output } = startForTest(t, process.execPath, [KOVO, ...args], { cwd: repo, env })
   const ended = new Promise(done => child.on('close', code => done(code)))
-  // Its second look: it waits by then.
-  while (fake.calls.filter(c => c.name === 'runData').length < 2) await new Promise(r => setTimeout(r, 20))
+  while (!fake.calls.some(c => c.name === 'runData')) await new Promise(r => setTimeout(r, 20))
   child.kill('SIGTERM')
-  const code = await ended
-  if (process.platform === 'win32') return
-  assert.equal(code, 9)
-  const answer = JSON.parse(stdout)
+  assert.equal(await ended, 9, output())
+  const answer = JSON.parse(output())
   assert.deepEqual([answer.status, answer.exitCode], ['interrupted', 9])
-  assert.match(answer.data.message, /^This wait was interrupted, but no scan was\. When the user says stop, run /)
+  assert.match(
+    answer.data.message,
+    /^This wait was interrupted, but no scan was\. When the user says stop, run /,
+  )
   assert.deepEqual(commandsOf(answer), [
     `kovo runs stop ${RUN_ID} --json`,
     `kovo wait ${RUN_ID} --json`,
