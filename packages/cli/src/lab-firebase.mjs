@@ -181,7 +181,7 @@ export const FIREBASE = Object.freeze({
   appFolders: [{ folder: APP_FOLDER, at: posix.dirname(SERVICE_ACCOUNT_PATH) }],
   beside,
   more: MORE,
-  signInVia: 'form',
+  signInVia: () => 'form',
   accountsAt: 'firebase.accounts',
   accounts: labFirebaseAccounts,
   refuses,

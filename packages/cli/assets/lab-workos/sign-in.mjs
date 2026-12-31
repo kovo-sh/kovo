@@ -97,8 +97,13 @@ export function createSignIn({ settings, store, now }) {
       if (form === null) return signInPage()
 
       const account = store.data().accounts.find(({ email }) => email === form.get('account'))
-      if (account === undefined || !isSameText(form.get('proof'), proofOf(account.password, { origin, request }, account.email)))
+      const proof =
+        account === undefined || account.password === null ? null : proofOf(account.password, { origin, request }, account.email)
+      if (account === undefined || proof === null || !isSameText(form.get('proof'), proof))
         return refusalPage(403, 'proof_wrong', 'No lab test account with this email and password.')
+      // WorkOS's page asks for the mailed code here; nobody could type it on this one.
+      if (!account.emailVerified)
+        return refusalPage(403, 'email_not_verified', 'The address of this account is not confirmed, and this page cannot confirm it.')
 
       const active = store.data().memberships.filter(({ userId, status }) => userId === account.id && status === 'active')
       const organizationId = asked.organizationId ?? active[0]?.organizationId ?? null
