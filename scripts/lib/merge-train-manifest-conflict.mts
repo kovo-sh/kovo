@@ -331,10 +331,11 @@ function runOnRowHost(
   let tool = attested()
   const { label, jobKind } = host
   const run = { label, jobKind, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
-  const out = offloadWithCapacityWait({ ...run, clock: wallClock }, () => {
+  const out = offloadWithCapacityWait({ ...run, clock: wallClock }, wait => {
     tool = attested()
     return runOffloadedPostJobCommand({
       ...run,
+      wait,
       argv: tool.argv,
       writes: host.writes,
       requiredCap: host.requiredCap,

@@ -23,7 +23,7 @@ const KERNEL = {
   custody_step_missing: 'script_defect',
   custody_step_aliased: 'script_defect',
   readback_not_read: 'script_defect',
-  // A redirected write without a persistence witness: the script can add the witness reads or login.
+  // A write readback answered with a redirect or a page: the script can use a read, or a write answered 2xx JSON.
   readback_persistence_unwitnessed: 'flash_suppliable',
   transition_missing_flawed_parameter: 'script_defect',
   credential_swap_unattested: 'script_defect',

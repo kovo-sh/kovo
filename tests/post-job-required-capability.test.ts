@@ -109,6 +109,7 @@ test('the pick names the required capability, and no node with it is no placemen
       writes: [],
       jobKind: 'merge-train-check',
       requiredCap,
+      wait: null,
       timeoutMs: 1_000,
       env: { PATH: process.env.PATH, HOME: dir, KOVO_STATE_DIR: dir, KOVO_COMPUTE_POOL: registry },
       runLocal: () => assert.fail('ran on the merge host'),

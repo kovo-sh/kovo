@@ -36,6 +36,7 @@ import {
   runPlacedSession,
   runReviewerSession,
 } from './kovo-dispatch-kernel-review-session.mts'
+import { type ReviewChecks, sayKernelStep } from './kovo-dispatch-kernel-steps.mts'
 import {
   boundRejection,
   KERNEL_REVIEW_REJECT,
@@ -58,6 +59,8 @@ type ReviewScope =
     }
 /** The chain's pass state: a pass may replace the reviewer and records what it reviewed. */
 interface PassState extends ReviewPassDeps {
+  /** The verdict of the checks that run beside the session (kovo-dispatch-kernel-steps.mts `ReviewChecks`). */
+  readonly settleChecks: ReviewChecks['settle']
   reviewer: KernelReviewer
   reviewedSession: {
     readonly head: string | null
@@ -130,6 +133,9 @@ export function runReviewPass(
       rev = runPlacedSession(job, brief, 'kovo-kernel-review-', passDeps, cyber)
     }
   }
+  // Nothing of this session is judged or recorded before the checks beside it passed on the head it reviewed.
+  const unsound = passDeps.settleChecks()
+  if (unsound) return unsound
   const truncated = (bytes: number) =>
     say(
       `[kovo-dispatch] KERNEL_REVIEW_REJECT_EXCERPT_TRUNCATED job=${job.stream} bytes=${bytes} kept=${KERNEL_REVIEW_REJECT_EXCERPT_BYTES}`,
@@ -163,7 +169,11 @@ export function runReviewPass(
     const scripts = `repros-${job.stream}-${(head() ?? 'unknown-head').slice(0, 12)}`
     const logDir = join(reviewRejectsDir(env) ?? resolveKovoTmpDir(env), scripts)
     const worktree = job.localWorktree
-    return gateSessionFindings({ approved, findings, worktree, base, logDir }, { env, spawnSync })
+    const reproAt = Date.now()
+    const gate = { approved, findings, worktree, base, logDir }
+    const outcome = gateSessionFindings(gate, { env, spawnSync })
+    sayKernelStep(say, job.stream, 'repro', reproAt)
+    return outcome
   }
   const sayNotes = (notes: readonly string[]) => {
     for (const n of notes) say(`[kovo-dispatch] KERNEL_REVIEW_NOTE job=${job.stream} ${n}`)

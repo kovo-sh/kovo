@@ -31,7 +31,7 @@ import { programFiles } from './lab-program-files.mjs'
 export const FIRESTORE_EMULATOR_VARIABLE = 'FIRESTORE_EMULATOR_HOST'
 /** What of Firestore the lab leaves out so far. */
 export const FIRESTORE_NOT_COVERED = Object.freeze([
-  'Firestore: onSnapshot and BulkWriter on a server', 'Firestore: missing indexes', "Firestore in Kovo's own browser",
+  'Firestore: BulkWriter on a server', 'Firestore: missing indexes', "Firestore in Kovo's own browser",
 ])
 
 const PROGRAM = [
@@ -96,7 +96,8 @@ export const firestoreNote = ({ firestore }) =>
     ? `. Firestore: ${FIRESTORE_HOST} leads to Google's own emulator behind a strict server of Kovo's, with the rules of ` +
       `${firestore.rulesFile}. ` +
       "The app's server reaches it with Google's libraries (firebase-admin, google-cloud-firestore) and with plain calls " +
-      "(firebase/firestore/lite, REST), and so do the app's pages in a browser (firebase/firestore). " +
+      "(firebase/firestore/lite, REST), and so do the app's pages (firebase/firestore), in a browser or built on the server. " +
+      'Listening (onSnapshot) works in a browser and on a server. ' +
       'Kovo saves its data when a boot is done and when the lab stops'
     : ''
 

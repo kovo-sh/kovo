@@ -348,12 +348,6 @@ export function releasePlacementLease(id, opts = {}) {
   return true
 }
 
-/**
- * First `wait` decision per job kind in THIS process, cleared on that kind's next placement: the queue
- * wait a polling placer (oss-fleet-split, warm-farm placement) paid. Bounded by the job-kind catalog.
- */
-const waitingSince = new Map()
-
 /** Every lease and `place` event names a known job kind: a missing / unknown kind is a hard error, never `generic`. */
 function requireJobKind(kind) {
   if (typeof kind === 'string' && Object.hasOwn(JOB_PROFILES, kind)) return kind
@@ -361,22 +355,25 @@ function requireJobKind(kind) {
     `pool-leases: placement needs a known jobKind (got ${JSON.stringify(kind ?? null)})`,
   )
 }
-const MAX_WAITING_KINDS = 64
 
-function journalPlacement({ decision, rec, jobKind, now, env }) {
+/**
+ * Journal one refusal of a job. `wait` is that job's own wait (pool-critical-waiter `JobWait`; null: a pick nobody
+ * retries): its first refusal is kept there, where the job's next pick finds it, in this process or another.
+ */
+export function journalWait({ jobKind, wait = null, now = Date.now(), env = process.env }) {
+  if (wait) wait.since ??= now
+  appendPoolEvent({ type: 'wait', ts: now, jobKind, waitId: wait?.id }, { env })
+}
+
+function journalPlacement({ decision, rec, jobKind, wait, now, env }) {
   const kind = rec?.jobKind ?? jobKind
-  const key = kind ?? 'generic'
-  if (decision?.action === 'wait') {
-    if (!waitingSince.has(key) && waitingSince.size < MAX_WAITING_KINDS) waitingSince.set(key, now)
-    appendPoolEvent({ type: 'wait', ts: now, jobKind: kind }, { env })
-    return
-  }
+  if (decision?.action === 'wait') return journalWait({ jobKind: kind, wait, now, env })
   if (decision?.action !== 'place') return
   requireJobKind(kind)
-  const since = waitingSince.get(key) ?? now
-  waitingSince.delete(key)
+  const queueWaitMs = Math.max(0, now - (wait?.since ?? now))
+  if (wait) wait.since = null // over: a later refusal of the same job starts anew
   const ev = { type: 'place', ts: now, node: decision.node, jobKind: kind, leased: !!rec }
-  appendPoolEvent({ ...ev, leaseId: rec?.id, queueWaitMs: Math.max(0, now - since) }, { env })
+  appendPoolEvent({ ...ev, leaseId: rec?.id, queueWaitMs, waitId: wait?.id }, { env })
 }
 
 /**
@@ -410,6 +407,7 @@ export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
  * `trackGateDemand`: this merge-gate pick may record a gate demand (pool-gate-demand `nextGateDemand`); any
  * merge-gate placed on a remote node clears it. The decision is journaled (`place` with `leased`/`queueWaitMs`, or
  * `wait`) unless `journal: false` (a dry run that places nothing); `jobKind` labels `wait` events, which record no lease.
+ * `wait`: the job's wait across its picks (`journalWait`); absent, the pick is the job's only one.
  * `inflightByNode` is always the shared turbo fold (`leaseInflight`); a legacy `weight` option is ignored.
  */
 export function transactPlacement({
@@ -418,6 +416,7 @@ export function transactPlacement({
   jobKind,
   journal = true,
   trackGateDemand = false,
+  wait = null,
   ...opts
 }) {
   const o = resolveOpts(opts)
@@ -438,6 +437,7 @@ export function transactPlacement({
       decision: res.decision,
       rec: res.lease,
       jobKind: kind,
+      wait,
       now: o.now,
       env: o.env,
     })

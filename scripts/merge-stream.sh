@@ -1115,6 +1115,8 @@ resolve_remote_gate_host() {
     return 0
   fi
   local pick_json="" fields="" action="" host="" lease_id="" reason="" best="" elapsed=0 t0="$SECONDS"
+  # One wait across this placement's picks: the id, and the first refusal once a pick answered one.
+  local wait_id="ms-$$-${RANDOM}${RANDOM}" wait_since=""
   local picker
   local -a pin=()
   [[ -n "$exclude" || "${KOVO_GATE_LOCAL_FIRST:-1}" != "1" || "$LOCAL_GATE_DISABLED" == "1" ]] ||
@@ -1133,11 +1135,14 @@ resolve_remote_gate_host() {
     if (( ${#pin[@]} )) && [[ "$picker" == "${SCRIPT_DIR}/pool-scheduler.mjs" ]]; then
       picker="${SCRIPT_DIR}/lib/pool-headroom.mjs"
     fi
+    local -a waiting=()
+    (( ${#pin[@]} )) || waiting=(--wait-id "$wait_id" ${wait_since:+--wait-since "$wait_since"})
     pick_json="$(node "$picker" pick --job merge-gate --lease-pid "$$" --json \
-      "${pin[@]}" ${exclude:+--exclude-node "$exclude"} 2>/dev/null)" || true
-    # One parse -> action, leaseId, remote host, wait reason, best=<node>:<pct> (\x1f keeps empty fields).
+      "${pin[@]}" "${waiting[@]}" ${exclude:+--exclude-node "$exclude"} 2>/dev/null)" || true
+    # One parse -> action, leaseId, remote host, wait reason, best=<node>:<pct> (\x1f keeps empty fields),
+    # then the first refusal of a refused pick.
     fields="$(node "${SCRIPT_DIR}/lib/merge-gate-placement.mjs" pick-fields <<<"$pick_json")" || return 1
-    IFS=$'\x1f' read -r action lease_id host reason best <<<"$fields" || true
+    IFS=$'\x1f' read -r action lease_id host reason best wait_since <<<"$fields" || true
     if [[ -n "$lease_id" ]] && ! printf '%s\n' "$lease_id" >"$MERGE_GATE_LEASE_FILE"; then
       node "$POOL_SCHEDULER" release --lease-id "$lease_id" >/dev/null
       return 1
@@ -1163,6 +1168,7 @@ resolve_remote_gate_host() {
         "(${elapsed}s/${max_wait}s); $([[ "$LOCAL_GATE_DISABLED" == "1" ]] && echo 'no remote gate' || echo 'gate runs locally')" >&2
     break
   done
+  [[ -z "$wait_since" ]] || node "${SCRIPT_DIR}/lib/merge-gate-placement.mjs" end-wait "$wait_id" "$$" || true
   echo "${host:-local}"
 }
 

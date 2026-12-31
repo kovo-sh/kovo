@@ -2,7 +2,8 @@
 // which nobody else reaches. The emulator judges the app's rules as the real service does and is far looser around them, so this
 // server decides everything else: who asks (`who.mjs`), which calls there are (`calls.mjs`), what may stand in them and in an answer
 // (`messages.mjs`), and in which words it is refused (`refusals.mjs`). A request is judged by its headers, then its message is read and
-// judged, and then it is written anew. Pages of the browser library ask through long-lived channels instead (`channels.mjs`).
+// judged, and then it is written anew. What lasts, listening and the changes of the browser library, has a judge of its own
+// (`streams.mjs`): pages reach it through channels (`channels.mjs`), servers through gRPC (`grpc-streams.mjs`).
 // What the real service answers: `tests/fixtures/firestore-expected.json`.
 // Calls come in two spellings at the same address: plain ones (REST), over HTTP/1.1 or HTTP/2 as the caller likes, and those of Google's
 // libraries for servers (`grpc.mjs`). Both become the same {@link Request}, and {@link startLabFirestore} has one judge for it.
@@ -21,9 +22,11 @@ import { checkNames, isForAdministrator, readAddress, readAsked } from './calls.
 import { createChannels } from './channels.mjs'
 import { createEmulator } from './emulator.mjs'
 import { grpcRequest, isGrpc, sendGrpc } from './grpc.mjs'
+import { createGrpcStreams } from './grpc-streams.mjs'
 import { FIRESTORE_HOST, RULES_REFUSED } from './names.mjs'
 import { createReader } from './messages.mjs'
 import { fault, notAllowed, Refusal } from './refusals.mjs'
+import { createStreams } from './streams.mjs'
 import { authorizationsOf, whoAsks } from './who.mjs'
 
 /**
@@ -78,7 +81,9 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
   }
   for (const warning of rules.warnings) log(`lab-firestore rules warning: ${rulesName}, ${warning}`)
 
-  const channels = createChannels({ keys, now, project, database, emulator, reader, log })
+  const streams = createStreams({ keys, now, database, emulator, reader, log })
+  const channels = createChannels({ now, project, streams })
+  const grpcStreams = createGrpcStreams({ project, streams })
 
   /** A plain call, or null: there is none at this address. @param {Req} req @returns {Request | null} */
   function plainRequest(req) {
@@ -158,7 +163,7 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
       if (req.method === 'OPTIONS') return void res.writeHead(200, headers).end()
       const host = String(req.headers[':authority'] ?? req.headers.host).toLowerCase().replace(/:\d+$/, '')
       const isOurs = host === FIRESTORE_HOST
-      if (isOurs && (await channels.answer(req, res, headers))) return
+      if (isOurs && ((await channels.answer(req, res, headers)) || (await grpcStreams.answer(req, res)))) return
       const inGrpc = isOurs && isGrpc(req)
       const open = () => (inGrpc ? grpcRequest(req, { project, reader }) : isOurs ? plainRequest(req) : null)
       const outcome = await outcomeOf(req, open, () => isHere)
@@ -192,6 +197,7 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
       new Promise(resolve => {
         letGo()
         channels.close()
+        streams.close()
         server.close(() => resolve(undefined))
         for (const socket of connections) socket.destroy()
       }),

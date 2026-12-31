@@ -10,6 +10,7 @@ import { type KernelReviewer, neonNodes } from './kernel-review-spillover-fallba
 import { buildReviewerArgv } from './kovo-dispatch-kernel-review-brief.mts'
 import { tail } from './kovo-dispatch-kernel-review-gates.mts'
 import { branchHeadSha } from './kovo-dispatch-kernel-review-lane.mts'
+import { sayKernelStep } from './kovo-dispatch-kernel-steps.mts'
 import {
   kernelRepairCommitProblem,
   kernelRepairWorktreeProblem,
@@ -18,11 +19,13 @@ import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import {
   type NodeSession,
+  POST_JOB_KIND,
   type PostJobDeps,
   type PostJobRef,
   type PostJobSessionSpec,
   runPostJobSession,
   runSessionOnNodes,
+  type SessionKind,
 } from './post-job-placement.mts'
 
 /** The finished job's fields the chain's sessions and guards read. */
@@ -67,9 +70,13 @@ function withSessionSpec<T>(
   tmpPrefix: string,
   { repoRoot, env, say, spawnSync, opts }: SessionDeps,
   pin: SessionPin,
+  step: 'review' | 'repair',
   run: (session: PostJobSessionSpec, at: PostJobDeps) => T,
 ): T {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), tmpPrefix))
+  const askedAt = Date.now()
+  let placedAt: number | null = null
+  const onPlaced = () => void (placedAt = Date.now())
   try {
     const promptFile = join(tmp, 'prompt.md')
     writeGeneratedBrief(promptFile, prompt)
@@ -82,22 +89,26 @@ function withSessionSpec<T>(
       argv: at => buildReviewerArgv({ ...at, ...pin }),
       runLocal: () => spawnSync(process.execPath, buildReviewerArgv({ ...local, ...pin }), opts),
     }
-    return run(session, { repoRoot, env: opts.env, say, spawnSync })
+    return run(session, { repoRoot, env: opts.env, say, spawnSync, onPlaced })
   } finally {
+    sayKernelStep(say, job.stream, 'wait', askedAt, `for=${step}`, placedAt ?? Date.now())
+    if (placedAt !== null) sayKernelStep(say, job.stream, step, placedAt)
     rmSync(tmp, { recursive: true, force: true })
   }
 }
 
-/** One Claude session, placed like a coding worker (POST-JOB-PLACEMENT). */
+/** One Claude session, placed like a coding worker (POST-JOB-PLACEMENT); `kind`: what the pool places and bills. */
 export function runPlacedSession(
   job: KernelReviewJob,
   prompt: string,
   tmpPrefix: string,
   deps: SessionDeps,
   pin: Omit<SessionPin, 'reviewer'> = {},
+  kind: SessionKind = POST_JOB_KIND.session,
 ): PlacedSession {
-  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, (session, at) =>
-    runPostJobSession(job, session, at),
+  const step = kind === POST_JOB_KIND.repair ? 'repair' : 'review'
+  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, step, (session, at) =>
+    runPostJobSession(job, session, at, kind),
   )
 }
 
@@ -112,7 +123,7 @@ export function runReviewerSession(
   deps: SessionDeps,
   pin: SessionPin & { readonly reviewer: KernelReviewer },
 ): NodeSession {
-  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, (session, at) =>
+  return withSessionSpec(job, prompt, tmpPrefix, deps, pin, 'review', (session, at) =>
     pin.reviewer.kind === 'neon'
       ? runSessionOnNodes(job, session, at, () => neonNodes(deps.env))
       : { kind: 'ran', result: runPostJobSession(job, session, at) },
@@ -138,7 +149,8 @@ export function runAuthorRevision(
   const dirty = () => scope && kernelRepairWorktreeProblem(job.localWorktree, passDeps)
   const beforeProblem = dirty()
   if (beforeProblem) return { problem: beforeProblem }
-  const rev = runPlacedSession(job, prompt, 'kovo-kernel-revise-', passDeps, AUTHOR_SESSION_PIN)
+  const [pin, kind] = [AUTHOR_SESSION_PIN, POST_JOB_KIND.repair]
+  const rev = runPlacedSession(job, prompt, 'kovo-kernel-revise-', passDeps, pin, kind)
   if (rev.status !== 0)
     return { problem: `author revision exit=${rev.status ?? 'signal'}: ${tail(rev)}` }
   const after = branchHeadSha(repoRoot, job.branch, spawnSync)

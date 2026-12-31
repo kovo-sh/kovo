@@ -38,9 +38,15 @@ import { join } from 'node:path'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { CAPACITY_WAIT_REASONS } from '../pool-scheduler.mjs'
 import { PRIORITY_YIELD_REASON, admissionBoardDir } from './pool-scheduler-priority.mts'
+import { journalWait } from './pool-leases.mjs'
 import { CPU_FLOOR_REASON } from './pool-cpu-floor.mts'
 import { judgedEveryNode } from './pool-offline-deadline.mts'
-import { LEDGER_ERROR_REASON, LEDGER_FAULT_REASON, guardedPoolWrite } from './run-batch-leases.mjs'
+import {
+  LEDGER_ERROR_REASON,
+  LEDGER_FAULT_REASON,
+  guardedPoolWrite,
+  jobWaitOf,
+} from './run-batch-leases.mjs'
 import {
   TICKET_PRIORITIES,
   effectiveRank,
@@ -190,6 +196,8 @@ export function createAdmissionBoard(deps = {}) {
   return {
     owner,
     boostMs,
+    /** Journal a refusal of `job` the ledger never saw (its nodes were contested, or the board unreadable). */
+    refused: job => journalWait({ jobKind: job.kind, wait: jobWaitOf(job), now: now(), env }),
     /** `jobs` ordered by effective lane (FIFO within a lane). */
     order: jobs => orderByPriority(jobs, { nowMs: now(), boostMs }),
     /**
@@ -274,6 +282,7 @@ export function admitPending(ledger, job, view, board) {
   const contest = job.lightweight ? { kind: 'clear' } : board.contested(job, view)
   if (contest.kind === 'fault') {
     // Unreadable board: the guarded read's ledger_error (re-probed) / ledger_fault (refused), like a failed place.
+    if (contest.reason === LEDGER_ERROR_REASON) board.refused(job)
     return {
       decision: { action: 'wait', reason: contest.reason },
       lease: null,
@@ -284,6 +293,7 @@ export function admitPending(ledger, job, view, board) {
   const res = contest.kind === 'yield' && open.length === 0 ? null : placeOn(ledger, job, open)
   const yields = !res || (isRefusal(res.decision) && !isUnplaceable(res.decision, view))
   if (contest.kind === 'yield' && yields) {
+    if (res?.decision.action !== 'wait') board.refused(job)
     board.wait(job, view)
     const behind = `${contest.by.job}:${contest.by.priority}`
     return {
@@ -298,12 +308,15 @@ export function admitPending(ledger, job, view, board) {
 }
 
 function placeOn(ledger, job, view) {
+  const wait = jobWaitOf(job)
+  const { since } = wait
   const res = ledger.place(job, { nodes: view })
   const d = res.decision
   if (!job.lightweight || d.action === 'place' || !CAPACITY_WAIT_REASONS.includes(d.reason))
     return res
   const force = view.find(n => n.name === d.bestNode)
   if (!force) return res
+  wait.since = since // this refusal is passed over, never waited out
   const forced = ledger.place(job, { nodes: view, force })
   const decision = {
     ...forced.decision,

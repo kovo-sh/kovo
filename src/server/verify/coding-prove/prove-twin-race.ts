@@ -19,7 +19,9 @@
  * earlier requests wrote: the round is replayed whole, its script once per twin, each pass on that twin's own fresh fork
  * ({@link runRaceTwinPasses}), so the twins start from equal state whatever the script sent before the race. The setup
  * runs once per pass, as the script wrote it. The burst pass goes first and its recorded arms name the serial twins that
- * follow ({@link raceTwinPlanOf}), so a script never says which kind of race it is.
+ * follow ({@link raceTwinPlanOf}), so a script never says which kind of race it is. A round that also needs a second
+ * approved origin (a single-use ticket the target redeems) replays the same way with those hops live, up to its race; the
+ * twins then share that origin's state, so the serial ones run first ({@link replayPlanOf}).
  *
  * A run without a fork universe runs the same twins in order on the live target: the host admits them only when each
  * twin's setup minted its own fresh state ({@link liveFreshStateRefusalOf}); twins sharing state fail closed as
@@ -48,6 +50,7 @@ import { FORK_COUNTER, targetProvenForkable } from './prove-fork-checkout.ts'
 import {
   roundUniverseUseOf,
   type ForkRows,
+  type RaceTwinReplay,
   type RaceTwinPlan,
   type TwinSetupRun,
 } from './prove-fork-round-ledger.ts'
@@ -319,15 +322,38 @@ function outcomeOf(
 const RACE_NEEDS_REPLAY =
   'fork_scope_unsupported — the race was met after the round sent requests: the host replays the whole script once ' +
   'per twin, each on its own fresh fork'
-/** The twins of a race replay the host knows so far: the burst alone until its pass named the serial ones. */
-const replayPlanOf = (plan: RaceTwinPlan | null): readonly TwinStep[] =>
-  plan === null ? [BURST] : twinPlanOf(kindOfPlan(plan))
+const RACE_LEFT_FORK =
+  'fork_unavailable — the setup ended on a second origin, which no fork of the target serves: make its last request ' +
+  'create the raced record on the target'
+
+type RaceReplay = Extract<RaceTwinReplay, { readonly kind: 'replaying' }>
+
+/**
+ * A kind's twins, serial ones first: what twins sharing live state (the target's, or a second origin's) run as. A budget
+ * they share can then only starve the burst, never make a lawful serial twin look refused.
+ */
+function serialFirstPlanOf(kind: RaceTwinKind): readonly TwinStep[] {
+  const [burst, ...serials] = twinPlanOf(kind)
+  return [...serials, burst!]
+}
+
+/** The twins of a race replay the host knows so far: its first one alone until that pass named the others. */
+function replayPlanOf({ plan, secondOrigin }: RaceReplay): readonly TwinStep[] {
+  switch (secondOrigin) {
+    case 'refused':
+      return plan === null ? [BURST] : twinPlanOf(kindOfPlan(plan))
+    case 'live':
+      return plan === null ? [serialStep('forward')] : serialFirstPlanOf(kindOfPlan(plan))
+    default:
+      return assertNever(secondOrigin, 'SecondOriginHops')
+  }
+}
 
 /**
  * A race the host met only while running a plain probe thunk. In a replay pass ({@link runRaceTwinPasses}) it runs that
  * pass's one twin on the setup the pass already ran. Otherwise a forked round asks its runner for the replay. A live
  * round of a target proven forkable races only on another approved origin, which no fork serves: a twin's hop to the
- * target itself refuses unsent (`off_target`). There, and on a target never proven forkable, the twins run in order on
+ * target itself refuses unsent (`off_target`), and the runner replays such a round on forks with the second origin live. There, and on a target never proven forkable, the twins run in order on
  * live: unisolated, each on its own fresh state, the serial twins first (twins sharing one target also share any
  * account-wide budget, which a burst would drain and so make a lawful serial twin look refused by the raced object's own
  * limit).
@@ -347,10 +373,14 @@ export function runMetRace(
       const { index, universe, db, setup, checkout } = pass
       if (setup === null)
         throw raceMisuse('setup did not finish: it creates the state the race needs')
-      const step = replayPlanOf(replay.plan)[index]!
+      const fresh = setup.recorded.at(-1)
+      if (fresh !== undefined && fresh.origin !== new URL(core.targetOrigin).origin)
+        throw raceMisuse(RACE_LEFT_FORK, 'fork_unavailable')
+      pass.racing = true
+      const step = replayPlanOf(replay)[index]!
       runs.push(await runTwinStep(deps, opts, step, universe, db, { kind: 'ran', setup, checkout }))
       const kind = replay.plan === null ? 'race' : kindOfPlan(replay.plan)
-      const complete = replay.plan !== null && runs.length === replayPlanOf(replay.plan).length
+      const complete = replay.plan !== null && runs.length === replayPlanOf(replay).length
       return outcomeOf(deps, kind, [...runs], complete)
     }
     const use = roundUniverseUseOf(state.fork)
@@ -362,7 +392,7 @@ export function runMetRace(
           throw raceMisuse(
             'a race runs only in the main flow of a proof round, never inside a twin',
           )
-        state.fork.raceTwins = { kind: 'demanded' }
+        state.fork.raceTwins = { kind: 'demanded', secondOrigin: 'refused' }
         throw forkMisuse('kovo.probe', RACE_NEEDS_REPLAY, KOVO_FORK_USAGE, 'fork_scope_unsupported')
       case 'live': {
         const forkable = await targetProvenForkable(core, state)
@@ -371,17 +401,20 @@ export function runMetRace(
         const unforked = witness === null ? UNPROVEN_LIVE : liveTwinUniverse(witness)
         const live = forkable ? OFF_TARGET_LIVE : unforked
         const runTwin = twinRunnerOf(deps, opts, mark)
-        if (forkable) state.fork.raceTwins = { kind: 'off_target' }
+        const offTarget = { kind: 'off_target', replayable: false } satisfies RaceTwinReplay
+        if (forkable) state.fork.raceTwins = offTarget
         try {
           const forward = await runTwin(serialStep('forward'), live, NO_TWIN_DB)
           const kind = kindOfPlan(raceTwinPlanOf(core, state, forward))
           core.onCounter?.(`coding_prove.prove.twins.${kind}`)
           const runs = [forward]
-          const [burst, , ...reversed] = twinPlanOf(kind)
-          for (const step of [...reversed, burst!]) runs.push(await runTwin(step, live, NO_TWIN_DB))
+          for (const step of serialFirstPlanOf(kind).slice(1))
+            runs.push(await runTwin(step, live, NO_TWIN_DB))
           return outcomeOf(deps, kind, runs, true)
         } finally {
-          state.fork.raceTwins = { kind: 'none' }
+          state.fork.raceTwins = offTarget.replayable
+            ? { kind: 'demanded', secondOrigin: 'live' }
+            : { kind: 'none' }
         }
       }
       default:
@@ -409,24 +442,24 @@ export async function runPassSetup(
 }
 
 /**
- * The script phase of a whole-round race replay: `runScript` once per race twin, burst first, each pass wholly on its own
+ * The script phase of a whole-round race replay: `runScript` once per race twin ({@link replayPlanOf}), each pass on its own
  * fresh fork of `S_0` (disposed before the next one is checked out), without the sign-ins, params and cleanups of the pass
- * before (`prove-race-pass-sign-ins.ts`). The burst pass's recorded arms name the serial passes that follow. A pass that
+ * before (`prove-race-pass-sign-ins.ts`). The first pass's recorded arms name the passes that follow. A pass that
  * reached no race fails closed.
  */
 export async function runRaceTwinPasses(
   core: ProveHostCore,
   state: RoundState,
-  replay: Extract<RoundState['fork']['raceTwins'], { kind: 'replaying' }>,
+  replay: RaceReplay,
   runScript: () => Promise<void>,
 ): Promise<void> {
   const deps = { core, state }
   const mark = scriptRunMarkOf(core, state)
-  const roleAt = (i: number): TwinForkRole | null => replayPlanOf(replay.plan)[i]?.fork ?? null
+  const roleAt = (i: number): TwinForkRole | null => replayPlanOf(replay)[i]?.fork ?? null
   await runTwinForks(core, state, RACE_USAGE, roleAt, (index, universe, db) =>
     fromMark(deps, universe, mark, async () => {
       const checkout = await forkRowsOf(deps, db)
-      replay.pass = { index, universe, db, checkout, setup: null }
+      replay.pass = { index, universe, db, checkout, racing: false, setup: null }
       try {
         await runScript()
       } finally {

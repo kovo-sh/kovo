@@ -8,6 +8,7 @@
  * They are asked in a fixed order, because some look at what earlier ones of their group left. Requests go only through `place`.
  */
 import { readFileSync } from 'node:fs'
+import type { StreamForm } from './channel.ts'
 import { createLab } from './lab.ts'
 import type { Answer, FirestorePlace, Row } from './lab.ts'
 import { messageQuestions } from './messages.ts'
@@ -43,16 +44,20 @@ export const EXPECTED: ReadonlyMap<string, Expected> = new Map(
     .flatMap(row => ('answer' in row ? [[row.id, row] as const] : [])),
 )
 
-/** Asks the questions named by group (`A`) or number (`A01`), or all of them. A name that is no question's stops it. */
+/**
+ * Asks the questions named by group (`A`) or number (`A01`), or all of them. A name that is no question's stops it. `form`: how those that
+ * listen, or change something in a stream, are asked.
+ */
 export async function askFirestore(
   place: FirestorePlace,
   wanted: readonly string[] = [...EXPECTED.keys()],
+  form: StreamForm = 'page',
 ): Promise<readonly Row[]> {
   const isWanted = (id: string): boolean => wanted.includes(id) || wanted.includes(id.charAt(0))
   const ids = [...EXPECTED.keys()].filter(isWanted)
   const unknown = wanted.filter(one => !ids.some(id => id === one || id.charAt(0) === one))
   if (unknown.length > 0) throw new Error(`no such questions: ${unknown.join(', ')}`)
-  const lab = createLab(place, isWanted)
+  const lab = createLab(place, isWanted, form)
   const asks = (group: string): boolean => ids.some(id => id.startsWith(group))
 
   await lab.removeData()
