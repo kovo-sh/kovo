@@ -101,6 +101,7 @@ const lead = (id: string): StoredVerificationLead =>
     method: 'post',
     pathTemplate: '/api/orgs/{id}/api-keys/rotate',
     operationKey: 'POST /api/orgs/:id/api-keys/rotate',
+    vulnClass: 'access_control',
     kisSnapshotId: `kis-${id}`,
     evidence: {},
   }) as StoredVerificationLead

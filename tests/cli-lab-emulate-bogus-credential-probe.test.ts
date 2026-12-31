@@ -496,7 +496,9 @@ const scriptEngine = (t: test.TestContext, seen: string[][]) => ({
 })
 
 test('every routed sign-in endpoint refuses forged tokens, codes, clients and redirect URIs', async t => {
-  const lab = await startIdpLab(t, SIGN_IN, ['http://web:3000'])
+  const clients = [{ name: 'web', redirectUris: ['/auth/callback'] }]
+  const auth0 = { domain: 'app-a.eu.auth0.com', clients }
+  const lab = await startIdpLab(t, { ...SIGN_IN, auth0 }, ['http://web:3000'])
   const seen: string[][] = []
   const where = { kovoId: KOVO_ID, config: lab.plan, caPem: lab.edge.caPem, timeoutMs: 5_000 }
   const { host: gateAddress, port } = lab.edge.proxy
@@ -519,8 +521,11 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     proof.checks.find((c: any) => c.tried === forged),
     { service: 'Microsoft sign-in', tried: forged, result: 'refused' },
   )
-  for (const { client } of lab.config.providers)
-    assert.ok(!seen.flat().join(' ').includes(client.clientSecret), 'no secret on a command line')
+  // Two of Auth0's are no error status: the page nobody but Kovo passes, and an error at the app.
+  const led = ['a sign-in without an account', 'an API that is not listed']
+  assert.equal(proof.checks.filter((c: any) => led.includes(c.tried.split(':')[0])).length, 2)
+  for (const client of [...lab.config.providers.map(p => p.client), ...lab.auth0!.clients])
+    assert.ok(!seen.flat().join(' ').includes(client.clientSecret!), 'no secret on a command line')
 
   // Every routed host that takes a credential is asked, and each kind of forgery on each provider.
   const asked = lab.plan.providers.flatMap((p: any) => labIdpCli.idpChecks(p))
@@ -540,7 +545,10 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     'a forged code',
     'a forged id_token',
     'a forged token',
+    'a made-up token that is no JWT',
+    'a sign-in without an account',
     'a wrong client secret',
+    'an API that is not listed',
     'an unknown client id',
     'an unregistered redirect URI',
   ])
@@ -583,6 +591,11 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     missing.reason,
     /GET http:\/\/mock-idp:8080\/userinfo answered 404/,
     'no refusal is no proof',
+  )
+  const noPage = await probeWith(() => null)
+  assert.match(
+    noPage.reason,
+    /a sign-in without an account by leading to its own page: GET .*auth0\.com\/authorize answered 401/,
   )
 })
 

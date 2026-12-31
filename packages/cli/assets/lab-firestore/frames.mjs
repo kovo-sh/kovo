@@ -17,19 +17,37 @@ export function pieceOf(messages) {
  */
 export function createPieceReader(onMessage) {
   const decoder = new TextDecoder()
-  let rest = ''
+  /** How long the next piece is; null: that is still to come. @type {number | null} */
+  let length = null
+  /** What has come of the length, or of the piece, cut as it came. @type {string[]} */
+  let parts = []
+  let have = 0
+  /** @param {string} end */
+  const joined = end => {
+    const whole = parts.join('') + end
+    parts = []
+    have = 0
+    return whole
+  }
   return bytes => {
-    rest += decoder.decode(bytes, { stream: true })
+    let text = decoder.decode(bytes, { stream: true })
     for (;;) {
-      const line = rest.indexOf('\n')
-      if (line < 0) return
-      const length = rest.slice(0, line)
-      if (!/^\d+$/.test(length)) throw new SyntaxError('a piece without its length')
-      const end = line + 1 + Number(length)
-      if (rest.length < end) return
-      const messages = JSON.parse(rest.slice(line + 1, end))
-      rest = rest.slice(end)
-      for (const [number, content] of messages) onMessage(number, content)
+      const end = length === null ? text.indexOf('\n') : length - have
+      if (end < 0 || end > text.length) {
+        parts.push(text)
+        have += text.length
+        return
+      }
+      const whole = joined(text.slice(0, end))
+      if (length === null) {
+        if (!/^\d+$/.test(whole)) throw new SyntaxError('a piece without its length')
+        length = Number(whole)
+        text = text.slice(end + 1)
+        continue
+      }
+      length = null
+      text = text.slice(end)
+      for (const [number, content] of JSON.parse(whole)) onMessage(number, content)
     }
   }
 }

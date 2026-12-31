@@ -188,21 +188,25 @@ describe('a source method nobody sent on a served path', () => {
     answer('GET /users/7', 'mia', 404)
     answer('GET /api/users/7', 'mia', 200)
     answer('GET /api/users', 'max', 403)
-    // Nothing answered at `/api/other/:id`: that row stands as spelled.
+    // Nobody asked for either spelling of `other`: the one mount the app answers beneath spells it.
     assert.deepEqual(ops().source, [
       'GET /api/users/:id',
       'DELETE /api/users/:id',
-      'PUT /other/:id',
+      'PUT /api/other/:id',
     ])
     assert.deepEqual(ops().unsent, [
       ['DELETE /api/users/:id', ['mia']],
-      ['PUT /other/:id', []],
+      ['PUT /api/other/:id', []],
     ])
     answer('DELETE /api/users/7', 'mia', 403)
-    assert.deepEqual(ops().unsent, [['PUT /other/:id', []]])
+    assert.deepEqual(ops().unsent, [['PUT /api/other/:id', []]])
     prove('DELETE /api/users/7')
     prove('GET /api/users/7')
+    assert.deepEqual(ops().source, ['PUT /api/other/:id'])
+    // The app has no such path there: the row stands as spelled again.
+    answer('GET /api/other/7', 'mia', 404)
     assert.deepEqual(ops().source, ['PUT /other/:id'])
+    assert.deepEqual(ops().unsent, [['PUT /other/:id', []]])
   })
 
   it('reads under a mount the app redirected a sibling method to', () => {

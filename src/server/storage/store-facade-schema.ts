@@ -21,7 +21,8 @@ import type { MigrationContext } from './store-session.ts'
 /**
  * Runtime columns outside the Drizzle tables: added lazily by `RunsRepository` (`ensureDeclinedOriginsColumn`,
  * `ensureRunLabelColumn`), or additively on every writable open (`board_messages` source-lead columns, read and written
- * by raw SQL so a pre-upgrade store without them still reads; `policy_corroborated_assessments.exported_tier` likewise).
+ * by raw SQL so a pre-upgrade store without them still reads; the tier token and CVSS grade of
+ * `policy_corroborated_assessments` likewise).
  * Allowed by `Store.verifySchema()` on reopened DBs so existing user data dirs remain valid without relaxing drift detection on any unexpected column.
  */
 export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<

@@ -46,8 +46,15 @@ import type {
   IdpIssuanceLedger,
   IdpIssuanceRecord,
 } from './ext-oidc-issuance-ledger.ts'
-import { grantedScope, OPENID_SCOPES, verifyOidcToken } from './ext-oidc-tokens.ts'
-import type { OidcAccess, OidcVerifiedToken } from './ext-oidc-tokens.ts'
+import {
+  OPENID_SCOPES,
+  openOidcToken,
+  plainOidcRules,
+  sealKeyOf,
+  sealOidcToken,
+  verifyOidcToken,
+} from './ext-oidc-tokens.ts'
+import type { OidcRules, OidcVerifiedToken } from './ext-oidc-tokens.ts'
 
 /** Prefix of host-minted consent tickets; an unredeemable hint carrying it is refused, never treated as a subject. */
 const CONSENT_TICKET_PREFIX = 'oidc-ct.'
@@ -84,6 +91,8 @@ const grantSchema = z.discriminatedUnion('kind', [
     sub: z.string(),
     redirectUri: z.string(),
     scope: z.string(),
+    /** The API the request named, here and below; absent when it named none, as in every state saved before Auth0's. */
+    audience: z.string().optional(),
     nonce: z.string().nullable(),
     codeChallenge: z
       .strictObject({ method: z.enum(['S256', 'plain']), value: z.string() })
@@ -98,6 +107,9 @@ const grantSchema = z.discriminatedUnion('kind', [
     clientId: z.string(),
     sub: z.string(),
     scope: z.string(),
+    audience: z.string().optional(),
+    /** When the account signed in, where a renewal still says so; absent: a renewal counts as a sign-in. */
+    authTimeSec: z.number().int().optional(),
     consent: idpConsentSchema,
   }),
 ])
@@ -184,8 +196,9 @@ export class MockOidcProvider {
   readonly #nowMs: () => number
   /** The provider whose state holds the issuance ledger: this one, or the lab's own provider it was created beside. */
   readonly #ledgerOwner: MockOidcProvider
-  /** Never saved: the host derives it from its settings on every start ({@link serveAccess}). */
-  #access: OidcAccess
+  /** Never saved: the host derives them from its settings on every start ({@link serveRules}). */
+  #rules: OidcRules
+  readonly #sealKey: Buffer
 
   constructor(state: OidcProviderState, nowMs: () => number, beside: MockOidcProvider | null) {
     this.#ledgerOwner = beside ?? this
@@ -205,7 +218,8 @@ export class MockOidcProvider {
     }
     this.#basePath = new URL(this.#state.issuer).pathname.replace(/\/+$/, '')
     this.#nowMs = nowMs
-    this.#access = { audience: [this.userinfoEndpoint], scopes: OPENID_SCOPES }
+    this.#rules = plainOidcRules({ audience: [this.userinfoEndpoint], scopes: OPENID_SCOPES })
+    this.#sealKey = sealKeyOf(this.#state.signingJwk.d)
   }
 
   /** Fresh provider with a newly generated RSA-2048 signing key (no subjects, no clients). */
@@ -259,9 +273,9 @@ export class MockOidcProvider {
     return this.#endpoint('/userinfo')
   }
 
-  /** Host-only: whom access tokens are for and what they may allow, from now on; open grants follow it too. */
-  serveAccess(access: OidcAccess): void {
-    this.#access = access
+  /** Host-only: what requests may ask and what tokens say, from now on; open grants follow it too. */
+  serveRules(rules: OidcRules): void {
+    this.#rules = rules
   }
 
   /** Public signing key as served on `/jwks.json`. */
@@ -388,7 +402,7 @@ export class MockOidcProvider {
       id_token_signing_alg_values_supported: ['RS256'],
       token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
       code_challenge_methods_supported: ['S256', 'plain'],
-      scopes_supported: this.#access.scopes,
+      scopes_supported: this.#rules.scopes,
       claims_supported: [
         'sub',
         'iss',
@@ -428,6 +442,9 @@ export class MockOidcProvider {
       }
     }
     if (params.get('response_type') !== 'code') return back({ error: 'unsupported_response_type' })
+    const asks = this.#rules.checkRequest(params, client.clientSecret === null)
+    if (asks.kind === 'refused')
+      return back({ error: asks.error, error_description: asks.description })
     const consent = this.#resolveConsent(params.get('login_hint'))
     if (!consent.ok) return back(consent.refusal)
     const { sub } = consent
@@ -450,7 +467,8 @@ export class MockOidcProvider {
       clientId: client.clientId,
       sub,
       redirectUri,
-      scope: params.get('scope') ?? 'openid',
+      scope: asks.scope,
+      ...(asks.audience === null ? {} : { audience: asks.audience }),
       nonce: params.get('nonce'),
       codeChallenge:
         challenge === null
@@ -615,7 +633,7 @@ export class MockOidcProvider {
       }
       return this.#issue(
         client.clientId,
-        { ...code, hasPkce: code.codeChallenge !== null },
+        { ...code, audience: code.audience ?? null, hasPkce: code.codeChallenge !== null },
         { kind: 'mint' },
       )
     }
@@ -625,14 +643,21 @@ export class MockOidcProvider {
       )
       if (grant === undefined || grant.clientId !== client.clientId)
         return oauthError(400, 'invalid_grant', 'unknown refresh_token')
-      const authTimeSec = Math.floor(this.#nowMs() / 1000)
+      const audience = grant.audience ?? null
+      const scope = this.#rules.renewedScope(
+        { clientId: grant.clientId, sub: grant.sub, audience, scope: grant.scope },
+        form,
+      )
+      if (scope === null)
+        return oauthError(400, 'invalid_grant', 'the refresh_token is for another audience')
       return this.#issue(
         client.clientId,
         {
           sub: grant.sub,
-          scope: grant.scope,
+          scope,
+          audience,
           nonce: null,
-          authTimeSec,
+          authTimeSec: grant.authTimeSec ?? Math.floor(this.#nowMs() / 1000),
           consent: grant.consent,
           redirectUri: null,
           hasPkce: null,
@@ -652,6 +677,7 @@ export class MockOidcProvider {
     grant: {
       sub: string
       scope: string
+      audience: string | null
       nonce: string | null
       authTimeSec: number
       consent: IdpConsent
@@ -660,13 +686,27 @@ export class MockOidcProvider {
     },
     refresh: { kind: 'mint' } | { kind: 'reuse'; token: string },
   ): ExtHttpReply {
-    const { sub, nonce, authTimeSec, consent } = grant
-    const scope = grantedScope(grant.scope, this.#access)
-    const claims = this.#claimsOf(sub)
-    if (claims === null) return oauthError(400, 'invalid_grant', 'subject is no longer registered')
+    const { sub, audience, nonce, authTimeSec, consent } = grant
+    const subject = this.#claimsOf(sub)
+    if (subject === null) return oauthError(400, 'invalid_grant', 'subject is no longer registered')
     const iat = Math.floor(this.#nowMs() / 1000)
-    const exp = iat + this.#state.tokenLifetimeSec
-    const base = { iss: this.#state.issuer, sub, iat, exp }
+    const plan = this.#rules.plan(
+      { clientId, sub, audience, scope: grant.scope },
+      {
+        iat,
+        subject,
+        lifetimeSec: this.#state.tokenLifetimeSec,
+        jti: b64url(randomBytes(16)),
+      },
+    )
+    if (plan === null) return oauthError(400, 'invalid_grant', 'the audience is no longer served')
+    const { scope } = plan
+    const live = (lifetimeSec: number) => ({
+      iss: this.#state.issuer,
+      sub,
+      iat,
+      exp: iat + lifetimeSec,
+    })
     const provenance = {
       sub,
       clientId,
@@ -674,34 +714,47 @@ export class MockOidcProvider {
       hasPkce: grant.hasPkce,
       consent,
     }
-    const signAndRecord = (kind: 'access_token' | 'id_token', payload: Record<string, unknown>) => {
-      const token = this.#signJwt(payload)
-      const signature = token.substring(token.lastIndexOf('.') + 1)
+    const issue = (
+      kind: 'access_token' | 'id_token',
+      form: 'signed' | 'sealed',
+      payload: Record<string, unknown>,
+    ): string => {
+      const isSigned = form === 'signed'
+      const token = isSigned ? this.#signJwt(payload) : sealOidcToken(payload, this.#sealKey)
+      const signature = isSigned ? token.substring(token.lastIndexOf('.') + 1) : null
       this.#record({ ...provenance, kind, claims: payload, artifact: token, signature })
       return token
     }
-    const accessToken = signAndRecord('access_token', {
-      ...base,
-      // One audience as text, as providers send it (RFC 7519 section 4.1.3 allows both forms).
-      aud: this.#access.audience.length === 1 ? this.#access.audience[0] : this.#access.audience,
-      scope,
-      client_id: clientId,
-      jti: b64url(randomBytes(16)),
+    const accessToken = issue('access_token', plan.accessToken.kind, {
+      ...live(plan.accessToken.lifetimeSec),
+      ...plan.accessToken.claims,
     })
-    const refreshToken = refresh.kind === 'reuse' ? refresh.token : b64url(randomBytes(32))
-    if (refresh.kind === 'mint')
-      this.#admitGrant({ kind: 'refresh', token: refreshToken, clientId, sub, scope, consent })
+    let refreshToken = refresh.kind === 'reuse' ? refresh.token : null
+    if (refresh.kind === 'mint' && plan.refreshToken !== 'never') {
+      refreshToken = b64url(randomBytes(32))
+      this.#admitGrant({
+        kind: 'refresh',
+        token: refreshToken,
+        clientId,
+        sub,
+        scope,
+        ...(audience === null ? {} : { audience }),
+        ...(plan.refreshToken === 'once' ? { authTimeSec } : {}),
+        consent,
+      })
+    }
+    const showsRefreshToken = refresh.kind === 'mint' || plan.refreshToken === 'always'
     const body: Record<string, unknown> = {
       access_token: accessToken,
       token_type: 'Bearer',
-      expires_in: this.#state.tokenLifetimeSec,
-      refresh_token: refreshToken,
+      expires_in: plan.accessToken.lifetimeSec,
+      ...(showsRefreshToken && refreshToken !== null ? { refresh_token: refreshToken } : {}),
       scope,
     }
-    if (scope.split(' ').includes('openid')) {
-      body['id_token'] = signAndRecord('id_token', {
-        ...claims,
-        ...base,
+    if (plan.idToken !== null) {
+      body['id_token'] = issue('id_token', 'signed', {
+        ...plan.idToken.claims,
+        ...live(plan.idToken.lifetimeSec),
         aud: clientId,
         auth_time: authTimeSec,
         ...(nonce === null ? {} : { nonce }),
@@ -717,7 +770,7 @@ export class MockOidcProvider {
     const auth = headerOf(req, 'authorization')
     const token =
       auth !== null && auth.toLowerCase().startsWith('bearer ') ? auth.substring(7).trim() : null
-    const verified = token === null ? null : this.#verifyJwt(token)
+    const verified = token === null ? null : this.#verifyToken(token)
     // OpenID Connect Core 5.3.1: this endpoint takes access tokens, so an ID token is refused like any other text.
     if (token === null || verified?.kind !== 'access_token')
       return json(401, { error: 'invalid_token' }, challenge)
@@ -729,7 +782,9 @@ export class MockOidcProvider {
         { error: 'invalid_token', error_description: 'subject is no longer registered' },
         challenge,
       )
-    const response = { ...claims, sub: payload.sub }
+    const profile = this.#rules.profile(claims, payload)
+    if (profile === null) return json(401, { error: 'invalid_token' }, challenge)
+    const response = { ...profile, sub: payload.sub }
     const reply = json(200, response)
     // Consent provenance comes from the access token's own issuance record; evicted -> `unattributed`.
     const tokenSha256 = sha256Hex(token)
@@ -755,7 +810,7 @@ export class MockOidcProvider {
 
   /** Check a token for a token-check endpoint; null unless this provider signed it, it is live and its subject remains. */
   checkToken(token: string): OidcCheckedToken | null {
-    const verified = this.#verifyJwt(token)
+    const verified = this.#verifyToken(token)
     const subject = verified === null ? null : this.#claimsOf(verified.payload.sub)
     return verified === null || subject === null ? null : { ...verified, subject }
   }
@@ -766,9 +821,11 @@ export class MockOidcProvider {
     return `${input}.${b64url(sign('sha256', Buffer.from(input), this.#privateKey))}`
   }
 
-  #verifyJwt(token: string): OidcVerifiedToken | null {
+  /** One of this provider's own live tokens, signed or sealed; null for anything else. */
+  #verifyToken(token: string): OidcVerifiedToken | null {
     const { issuer } = this.#state
     const { kid } = this.#publicJwk
-    return verifyOidcToken(token, { issuer, kid, publicKey: this.#publicKey, nowMs: this.#nowMs() })
+    const signer = { issuer, kid, publicKey: this.#publicKey, nowMs: this.#nowMs() }
+    return verifyOidcToken(token, signer) ?? openOidcToken(token, signer, this.#sealKey)
   }
 }

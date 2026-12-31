@@ -780,8 +780,15 @@ export class RunSurfaceAdapter {
     this.placeGraphql(identity, s.status, { kind: 'wire', envelope })
     // A lab fork serves the target's own paths, and the runs that have one explore there.
     const servedAt = hop === undefined ? null : servedPathOf(hop)
-    if (envelope.kind === 'graphql_envelope' && servedAt !== null)
-      this.probe.observe(origin, servedAt, s.persona)
+    if (envelope.kind !== 'none' && servedAt !== null)
+      this.probe.observe(origin, servedAt, this.signedInPersonaFor(s.persona))
+  }
+
+  /** The highest-ranked authenticated persona; `seen` among equals, and when the roster signs nobody in. */
+  private signedInPersonaFor(seen: string): string {
+    const rankOf = (id: string): number =>
+      this.authenticated.has(id) ? (this.ranks.get(id) ?? -1) : -Infinity
+    return this.personas.reduce((best, id) => (rankOf(id) > rankOf(best) ? id : best), seen)
   }
 
   /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */

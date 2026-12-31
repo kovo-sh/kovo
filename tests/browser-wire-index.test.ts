@@ -21,6 +21,7 @@ import type {
   BrowserVisitRequest,
   BrowserVisitResult,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
+import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { wireTemplateIdentity as coverageWireTemplateIdentity } from '../src/server/core/coverage/obligation-priority.ts'
@@ -52,9 +53,12 @@ function frame(
   headers: Record<string, string>,
   body: string | null,
 ): WireTapCapturedFrame {
+  const url = `${APP}${path}`
+  const request = { origin: APP, method, url, headers: new Map(Object.entries(headers)), body }
   return {
+    ...wireFrameOperationOf(request),
     method,
-    url: `${APP}${path}`,
+    url,
     origin: APP,
     resourceType: 'fetch',
     persona: 'owner',

@@ -2,7 +2,8 @@
 //   - Tier 2 — Live Verified: a blind reviewer corroborated an explicit source restriction the wire behavior violates;
 //   - Tier 3 — Source-Evidenced (retired; only runs of older versions have rows): a blind reviewer argued a defect over source spans the host re-read at the pinned
 //     intake commit, explicitly NOT wire-proven (the card always says why no runtime proof exists).
-// Neither carries a severity, a "Confirmed" badge, Verify Fix or patch actions, and neither enters a confirmed count.
+// A Tier 2 card shows its calibrated impact (advisory CVSS v3.1, blocks no CI); a Tier 3 card carries no rating.
+// Neither carries a "Confirmed" badge, Verify Fix or patch actions, and neither enters a confirmed count.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { listVerificationLeadsAction } from '../../../actions-triage.ts'
@@ -11,6 +12,7 @@ import type { LiveVerifiedWriteUp } from '../../../shared/finding-reproduction.t
 import { Disclosure, ProseWithCode, Tag } from '../display.tsx'
 import { fmtN, host } from '../format.ts'
 import { Icon } from '../icons.tsx'
+import { SEV_LABEL } from '../meta.ts'
 import { cn, runBtn, RW } from '../tw.ts'
 
 type LeadsAnswer = Awaited<ReturnType<typeof listVerificationLeadsAction>>
@@ -172,10 +174,20 @@ function LeadSteps({ steps }: { steps: LiveVerifiedWriteUp['reproduction'] }) {
   )
 }
 
+/** `4.3 Medium`; `null`: the row has no calibrated impact. */
+export const judgedImpactOf = ({
+  cvssScore,
+  calibratedSeverity,
+}: Pick<JudgedWire, 'cvssScore' | 'calibratedSeverity'>): string | null =>
+  cvssScore === null || calibratedSeverity === null
+    ? null
+    : `${cvssScore.toFixed(1)} ${SEV_LABEL[calibratedSeverity]}`
+
 export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
   const w = j.writeUp
   const title = w?.title ?? j.operationKey
   const kind = w ? [w.className, w.cwe].filter(Boolean).join(' · ') : ''
+  const impact = judgedImpactOf(j)
   return (
     <article
       data-slot="judged-assessment-card"
@@ -187,7 +199,7 @@ export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
       <div data-slot="judged-advisory-banner" role="note" className={BANNER}>
         <b className="font-medium text-fg">{tierTitle(j.tier)}: advisory, not confirmed</b>
         {' — '}A blind reviewer corroborated an explicit source restriction this operation's wire
-        behavior violates. It carries no severity and is excluded from every confirmed count.
+        behavior violates. It does not block CI and is excluded from every confirmed count.
       </div>
       <h4
         data-slot="judged-title"
@@ -200,6 +212,18 @@ export function JudgedAssessmentCard({ j }: { j: JudgedWire }) {
       </p>
       <dl className="m-0 flex flex-col gap-1.5 text-[12px] leading-[18px]">
         {kind && <Row label="Kind">{kind}</Row>}
+        <Row label="Tier 2 impact" slot="judged-impact">
+          {impact ? (
+            <>
+              <span className="text-fg">{impact}</span> · calibrated, advisory
+              <span className="block break-all font-mono text-[11.5px] text-fg-subtle">
+                {j.cvssVector}
+              </span>
+            </>
+          ) : (
+            'Not calibrated'
+          )}
+        </Row>
         {w?.reason && (
           <Row label="Why it is a fault" slot="judged-reason">
             <ProseWithCode>{w.reason}</ProseWithCode>

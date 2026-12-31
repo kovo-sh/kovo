@@ -228,7 +228,7 @@ test('a stored judged assessment reads only with complete, non-empty cited spans
     ...{ steelmanDefense: 'none', citedSpans: [span], packetSha256: DIGEST },
   } as unknown as JudgedAssessmentRecord
   const lead = storage.upsertVerificationLead(leadInput(runId, '/docs'))
-  const row = storage.recordPolicyCorroboratedAssessment(runId, lead, judged)
+  const row = storage.recordPolicyCorroboratedAssessment(runId, lead, judged, null)
   assert.deepEqual(row.citedSpans, [span])
 
   const { spanSha256: _dropped, ...incomplete } = span

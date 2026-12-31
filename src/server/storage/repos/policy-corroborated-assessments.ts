@@ -10,8 +10,14 @@ import { and, asc, eq, sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { LIVE_VERIFIED_EXPORTED_TIER, normalizeLegacyExportedTier } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
+import {
+  cvssV31Severity,
+  type CvssV31Severity,
+  type EffectDataClass,
+} from '../../../shared/cvss-v31.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { policyCorroboratedAssessments, verificationLeads } from '../schema.ts'
+import { POLICY_CORROBORATED_TIER_COLUMNS } from '../store-facade-migrations-core.ts'
 import { InvariantError } from '../store-session.ts'
 import type { StoreDb } from '../store-session-types.ts'
 
@@ -41,6 +47,25 @@ interface JudgedAssessmentRecordFacts {
 
 /** The judged assessment the Tier 2 host gate minted: only its brand (`tier: 'judged'`, CI exit `0`) is accepted. */
 export type JudgedAssessmentRecord = PolicyCorroboratedVerdict<JudgedAssessmentRecordFacts>
+
+/** The host's CVSS v3.1 grade of a judged row (`verify/cvss-v31.ts#deriveTier2VerifiedCvss31`), never the reviewer's. */
+export interface AssessmentGrade {
+  readonly score: number
+  readonly vector: string
+  readonly severity: CvssV31Severity
+  readonly effectDataClass: EffectDataClass
+}
+
+const storedGradeSchema = z
+  .object({
+    effectDataClass: z.enum(['sensitive', 'metadata']),
+    cvssScore: z.number().min(0).max(10),
+    cvssVector: z.string().startsWith('CVSS:3.1/'),
+    calibratedSeverity: z.enum(['critical', 'high', 'medium', 'low', 'informational']),
+  })
+  .refine(g => g.calibratedSeverity === cvssV31Severity(g.cvssScore), 'the band is not the score')
+/** Advisory impact of a judged row as persisted: it blocks no CI and confirms nothing. */
+export type StoredAssessmentGrade = Readonly<z.infer<typeof storedGradeSchema>>
 
 /** The open Tier 3 lead a judged assessment corroborates. */
 export interface CorroboratedLeadRef {
@@ -76,6 +101,8 @@ export interface StoredPolicyCorroboratedAssessment {
   readonly steelmanDefense: string
   readonly citedSpans: NonEmptyCitedSpans
   readonly packetSha256: string
+  /** `null`: its class has no calibrated profile, or the row was recorded before grades were. */
+  readonly grade: StoredAssessmentGrade | null
   readonly createdAt: number
   readonly standing: AssessmentStanding
 }
@@ -126,15 +153,37 @@ const PRE_COLUMN_TIER_TOKEN = 'tier_1_5_judged'
 /** The row's exported tier from its recorded token (`null`: none recorded); any other tier fails closed. */
 function exportedTierOf(
   id: string,
-  recordedToken: string | null,
+  recordedToken: LazyColumns['exported_tier'],
 ): typeof LIVE_VERIFIED_EXPORTED_TIER {
   const token = recordedToken ?? PRE_COLUMN_TIER_TOKEN
-  const normalized = normalizeLegacyExportedTier(token)
+  const normalized = normalizeLegacyExportedTier(String(token))
   if (normalized.kind === 'exported_tier' && normalized.tier === LIVE_VERIFIED_EXPORTED_TIER)
     return normalized.tier
   throw new InvariantError(
     'invariant.policy_corroborated_exported_tier',
     `policy_corroborated_assessments row ${id} records exported tier ${JSON.stringify(token)}, not Tier 2.`,
+  )
+}
+
+/** What a row's lazy columns hold (`POLICY_CORROBORATED_TIER_COLUMNS`); a column the store lacks reads `null`. */
+type LazyColumns = Readonly<
+  Record<(typeof POLICY_CORROBORATED_TIER_COLUMNS)[number][0], string | number | null>
+>
+
+/** The row's grade; a partial one, or a band its score does not have, fails closed. */
+function gradeOf(id: string, lazy: LazyColumns): StoredAssessmentGrade | null {
+  const recorded = {
+    effectDataClass: lazy.effect_data_class,
+    cvssScore: lazy.cvss_score,
+    cvssVector: lazy.cvss_vector,
+    calibratedSeverity: lazy.calibrated_severity,
+  }
+  if (Object.values(recorded).every(v => v === null)) return null
+  const grade = storedGradeSchema.safeParse(recorded)
+  if (grade.success) return grade.data
+  throw new InvariantError(
+    'invariant.policy_corroborated_grade',
+    `policy_corroborated_assessments row ${id} records no whole CVSS grade: ${z.prettifyError(grade.error)}`,
   )
 }
 
@@ -162,7 +211,7 @@ function citedSpansOf(row: AssessmentRow): NonEmptyCitedSpans {
 function fromRow(
   row: AssessmentRow,
   lead: BackingLead,
-  recordedToken: string | null,
+  lazy: LazyColumns,
 ): StoredPolicyCorroboratedAssessment {
   if (row.ciExitPolicy !== 0 || row.label !== 'EXPLICIT_RESTRICTION_VIOLATED')
     throw new InvariantError(
@@ -178,12 +227,13 @@ function fromRow(
     pathTemplate: row.pathTemplate,
     operationKey: row.operationKey,
     tier: 'judged',
-    exportedTier: exportedTierOf(row.id, recordedToken),
+    exportedTier: exportedTierOf(row.id, lazy.exported_tier),
     ciExitPolicy: 0,
     label: 'EXPLICIT_RESTRICTION_VIOLATED',
     steelmanDefense: row.steelmanDefense,
     citedSpans: citedSpansOf(row),
     packetSha256: row.packetSha256,
+    grade: gradeOf(row.id, lazy),
     createdAt: row.createdAt,
     standing: standingOf(lead),
   }
@@ -201,6 +251,8 @@ export class PolicyCorroboratedAssessmentsRepository {
     runId: string,
     lead: CorroboratedLeadRef,
     assessment: JudgedAssessmentRecord,
+    /** `null`: no calibrated profile speaks for the lead's class. */
+    grade: AssessmentGrade | null,
   ): StoredPolicyCorroboratedAssessment {
     if (assessment.citedSpans.length === 0)
       throw new InvariantError(
@@ -230,9 +282,12 @@ export class PolicyCorroboratedAssessmentsRepository {
           })
           .onConflictDoNothing({ target: [t.runId, t.leadId] })
           .run()
-        // A conflicting (replayed) insert wrote no row under this id, so the first row keeps its own token.
+        // A conflicting (replayed) insert wrote no row under this id, so the first row keeps its own token and grade.
         this.source.db.run(
-          sql`UPDATE policy_corroborated_assessments SET exported_tier = ${LIVE_VERIFIED_EXPORTED_TIER} WHERE id = ${id}`,
+          sql`UPDATE policy_corroborated_assessments SET exported_tier = ${LIVE_VERIFIED_EXPORTED_TIER},
+            effect_data_class = ${grade?.effectDataClass ?? null}, cvss_score = ${grade?.score ?? null},
+            cvss_vector = ${grade?.vector ?? null}, calibrated_severity = ${grade?.severity ?? null}
+            WHERE id = ${id}`,
         )
         const [stored] = this.assessmentsWhere(runId, eq(t.leadId, lead.id))
         if (!stored)
@@ -254,7 +309,7 @@ export class PolicyCorroboratedAssessmentsRepository {
   private assessmentsWhere(runId: string, filter?: SQL): StoredPolicyCorroboratedAssessment[] {
     const t = policyCorroboratedAssessments
     const l = verificationLeads
-    const tokens = this.recordedTierTokens(runId)
+    const lazy = this.lazyColumnsOf(runId)
     return this.source.db
       .select({
         row: t,
@@ -265,18 +320,25 @@ export class PolicyCorroboratedAssessmentsRepository {
       .where(and(eq(t.runId, runId), filter))
       .orderBy(asc(t.createdAt), asc(t.id))
       .all()
-      .map(({ row, lead }) => fromRow(row, lead, tokens.get(row.id) ?? null))
+      .map(({ row, lead }) => fromRow(row, lead, lazy.get(row.id)!))
   }
 
-  /** Recorded tier tokens by row id; a pre-upgrade `read_only_snapshot` lacks the column and records none. */
-  private recordedTierTokens(runId: string): ReadonlyMap<string, string | null> {
-    const column = this.source.db.all<{ present: number }>(
-      sql`SELECT 1 AS present FROM pragma_table_info('policy_corroborated_assessments') WHERE name = 'exported_tier'`,
+  /** Lazy columns by row id; a pre-upgrade `read_only_snapshot` may lack any of them. */
+  private lazyColumnsOf(runId: string): ReadonlyMap<string, LazyColumns> {
+    const { db } = this.source
+    const present = new Set(
+      db
+        .all<{ name: string }>(
+          sql`SELECT name FROM pragma_table_info('policy_corroborated_assessments')`,
+        )
+        .map(c => c.name),
     )
-    if (column.length === 0) return new Map()
-    const rows = this.source.db.all<{ id: string; token: string | null }>(
-      sql`SELECT id, exported_tier AS token FROM policy_corroborated_assessments WHERE run_id = ${runId}`,
+    const columns = POLICY_CORROBORATED_TIER_COLUMNS.map(([name]) =>
+      sql.raw(present.has(name) ? name : `NULL AS ${name}`),
     )
-    return new Map(rows.map(r => [r.id, r.token]))
+    const rows = db.all<LazyColumns & { readonly id: string }>(
+      sql`SELECT id, ${sql.join(columns, sql`, `)} FROM policy_corroborated_assessments WHERE run_id = ${runId}`,
+    )
+    return new Map(rows.map(r => [r.id, r]))
   }
 }

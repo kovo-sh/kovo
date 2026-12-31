@@ -53,6 +53,10 @@ import {
   snap,
   wire,
 } from './helpers/dj-dbop-bracket.ts'
+import {
+  asRetiredRoleMutation,
+  type RetiredRoleArms,
+} from './helpers/retired-role-mutation-capsule.ts'
 import { vetoesOf } from './helpers/wire-veto-intake.ts'
 
 // ---- rounds ----
@@ -386,15 +390,6 @@ const refusedRead = (r: Refs): WireRbacClaim => ({
   superior: r('superior'),
   marker: CANARY,
 })
-const roleMutation = (r: Refs): WireRbacClaim => ({
-  kind: 'role_defining_mutation',
-  roles: { member: 'member', superior: 'owner' },
-  subject: { principal: keyOf('member'), id: 'mem_a1' },
-  assigned: r('assigned'),
-  refused: r('refused'),
-  unlocked: r('unlocked'),
-  superior: r('superior'),
-})
 function judgedRbac(hops: readonly Hop[], claimOf: (r: Refs) => WireRbacClaim): Judged {
   const exchanges = recorded(hops)
   const { sealed, r } = sealedOf(exchanges)
@@ -413,6 +408,19 @@ function judgedRbac(hops: readonly Hop[], claimOf: (r: Refs) => WireRbacClaim): 
   const outcome = settleWireRbac(input)
   const captured = captureWireRbacSnapshot(input, outcome, { exchanges, priorRunGrants: [] })
   return { outcome, captured }
+}
+
+const RETIRED_ARMS: RetiredRoleArms = {
+  ...{ assigned: 'assigned', refused: 'refused', unlocked: 'unlocked', superior: 'superior' },
+}
+/** The role round as the deleted `role_defining_mutation` arm recorded it. */
+function recordedRoleMutation(confirmed: boolean): KernelInputSnapshotV1 {
+  const { captured } = judgedRbac(ROLE_MUTATION, r => ({
+    ...{ kind: 'canonical_refusal', deniedBefore: r('refused'), deniedAfter: r('unlocked') },
+    ...{ superior: r('superior'), marker: CANARY },
+  }))
+  const subject = { principal: keyOf('member'), id: 'mem_a1' }
+  return asRetiredRoleMutation(captured, RETIRED_ARMS, subject, confirmed)
 }
 
 // ---- persistence ----
@@ -443,7 +451,7 @@ function replays({ outcome, captured }: Judged): boolean {
 
 const refused = judgedEffect(recorded(REFUSAL))
 const rbacRefused = judgedRbac(CANONICAL_REFUSAL, refusedRead)
-const rbacRole = judgedRbac(ROLE_MUTATION, roleMutation)
+const retiredRole = { captured: recordedRoleMutation(true) }
 const DB_SCENARIO = bracketScenario({
   mode: 'write',
   peerOwn: null,
@@ -530,10 +538,26 @@ describe('round trip: the replayed core reaches the live verdict', () => {
     assert.equal(replays(judgedEffect(recorded(flapping))), false)
   })
 
-  it('wire_rbac: a canonical refusal and a role-defining mutation confirm', () => {
+  it('wire_rbac: a canonical refusal confirms', () => {
     assert.equal(replays(rbacRefused), true)
-    assert.equal(replays(rbacRole), true)
   })
+
+  for (const confirmed of [true, false])
+    it(`wire_rbac: a recorded role-defining mutation (confirmed: ${confirmed}) reads whole and never confirms`, () => {
+      const recorded = recordedRoleMutation(confirmed)
+      const back = persisted(recorded)
+      assert.deepEqual(back, sanitizeKernelInputSnapshot(recorded))
+      assert.ok('authzCore' in back && back.authzCore?.claim.kind === 'role_defining_mutation')
+      const { roles, subject, ...arms } = back.authzCore.claim
+      assert.deepEqual(roles, { member: 'member', superior: 'owner' })
+      assert.equal(subject.id, 'mem_a1')
+      assert.deepEqual(arms, { kind: 'role_defining_mutation', ...RETIRED_ARMS })
+      assert.deepEqual(hydrateWireRbacInput(back), { kind: 'retired_claim' })
+      const replayed = evaluateSnapshot(back)
+      assert.equal(replayed?.confirmed, false)
+      assert.equal(replayed?.rejectedBy, 'effect_policy_open')
+      assert.match(replayed?.reason ?? '', /^retired_claim:/)
+    })
 
   it('canonical_live: the universe round-trips losslessly and still isolates the round', () => {
     const judged = judgedEffect(recorded(LIVE), { universe: live })
@@ -590,18 +614,20 @@ describe('round trip: the replayed core reaches the live verdict', () => {
 
 describe('fail closed: a forged capsule never reads', () => {
   type Json = Record<string, any>
-  const jsonOf = (j: Judged): Json =>
+  type Recorded = Pick<Judged, 'captured'>
+  const jsonOf = (j: Recorded): Json =>
     JSON.parse(JSON.stringify(sanitizeKernelInputSnapshot(j.captured))) as Json
   /** The round's last fact, claimed to have run outside it. */
   const relabel = (v: Json) => v.claims.priorRunGrants.push(v.facts.at(-1).exchangeId)
-  const FORGERIES: readonly (readonly [string, Judged, (v: Json) => void])[] = [
+  const FORGERIES: readonly (readonly [string, Recorded, (v: Json) => void])[] = [
     ['a fork that served an earlier round', refused, v => (v.authzCore.universe.heapEpoch = 1)],
     ['a live session custody', refused, v => (v.authzCore.universe.sessionCustody = 'live_jar')],
     ['a dangling plant', refused, v => (v.authzCore.ownerPlantRef = 'ghost')],
     ['a missing probe citation', refused, v => delete v.authzCore.probeRef],
     ['a dangling dispatch', refused, v => v.authzCore.universe.ledgerDispatches.push('ghost')],
     ['a dangling scope arm', refused, v => (v.authzCore.scope.deniedAfterRef = 'ghost')],
-    ['a dangling role arm', rbacRole, v => (v.authzCore.claim.unlocked = 'ghost')],
+    ['a dangling retired arm', retiredRole, v => (v.authzCore.claim.unlocked = 'ghost')],
+    ['a retired claim with no subject', retiredRole, v => delete v.authzCore.claim.subject],
     ['a repeated ledger id', refused, v => v.authzCore.ledger.push(v.authzCore.ledger[0])],
     ['a ledger row no fact records', refused, v => v.facts.pop()],
     ['a fact the ledger hides', refused, v => v.authzCore.ledger.pop()],
@@ -662,7 +688,7 @@ describe('sanitization', () => {
   for (const [name, judged, canary] of [
     ['authz_effect', refused, CANARY],
     ['wire_rbac canonical refusal', rbacRefused, CANARY],
-    ['wire_rbac role mutation', rbacRole, null],
+    ['wire_rbac retired role mutation', retiredRole, null],
   ] as const)
     test(`${name}: no credential survives, canaries do, and a second pass changes nothing`, () => {
       const raw = JSON.stringify(judged.captured)

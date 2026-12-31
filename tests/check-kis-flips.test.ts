@@ -17,6 +17,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { MEMBER_FP, OWNER_FP, roleCapsule, roleRound } from './helpers/proof-gt-rbac-cassette.ts'
 import { judgeRecordedRoleRound } from './helpers/recorded-role-round.ts'
+import { asRetiredRoleMutation } from './helpers/retired-role-mutation-capsule.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI = join(REPO_ROOT, 'scripts', 'check-kis-flips.mts')
@@ -79,7 +80,14 @@ interface Report {
     regressions: number
     topRemainingVeto: string | null
   }[]
-  totals: { snapshots: number; replayed: number; beforeConfirmed: number; afterConfirmed: number }
+  totals: {
+    snapshots: number
+    replayed: number
+    beforeConfirmed: number
+    afterConfirmed: number
+    invalidSnapshots: number
+    unsupportedSnapshots: number
+  }
   changes: {
     kind: string
     app: string
@@ -141,6 +149,35 @@ test('flip, regression, and remaining veto are reported per app; --fail-on-regre
 
   assert.equal(onlyFlips.status, 0, onlyFlips.stderr)
   assert.equal((JSON.parse(onlyFlips.stdout) as Report).totals.snapshots, 2)
+})
+
+test('recorded capsules of the retired role-defining mutation claim all replay, and none confirms', async t => {
+  const live = roleCapsule(OWNER_FP, 'PATCH /api/members/{id}')
+  const retired = [true, false].map(confirmed =>
+    sanitizeKernelInputSnapshot(
+      asRetiredRoleMutation(
+        live,
+        {
+          ...{ assigned: 'superior', refused: 'denied_before' },
+          ...{ unlocked: 'denied_after', superior: 'superior' },
+        },
+        { principal: 'org-a:member', id: 'mem_a1' },
+        confirmed,
+      ),
+    ),
+  )
+  const r = await cli(t, ['--runs-dir', runsDir(t, { retiredapp: retired }), '--json'])
+  assert.equal(r.status, 0, r.stderr)
+  const { totals, changes } = JSON.parse(r.stdout) as Report
+  assert.deepEqual(
+    [totals.snapshots, totals.replayed, totals.invalidSnapshots, totals.unsupportedSnapshots],
+    [2, 2, 0, 0],
+  )
+  assert.deepEqual([totals.beforeConfirmed, totals.afterConfirmed], [1, 0])
+  assert.deepEqual(changes.map(c => [c.kind, c.afterRejectCode]).sort(), [
+    ['regression', 'effect_policy_open'],
+    ['veto_shift', 'effect_policy_open'],
+  ])
 })
 
 test('zero snapshots (missing table or empty runs dir) is a clean exit 0', async t => {

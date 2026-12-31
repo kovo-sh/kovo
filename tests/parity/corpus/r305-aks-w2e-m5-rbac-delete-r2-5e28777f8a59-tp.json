@@ -1,8 +1,8 @@
 {
   "id": "r305-aks-w2e-m5-rbac-delete-r2-5e28777f8a59-tp",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-intra-tenant-rbac-role-change-noisy-setup",
-  "description": "Noisy TP beside the owner-promotion FP pin. A member raises its own role and unlocks the audit log. Before the owner's role assignment the round holds ordinary setup reads (the owner served and the member refused on billing, an early refused audit-log read). Every response declares a charset. No hop lies inside the window, so the proof still confirms.",
+  "description": "Noisy TP beside the owner-promotion FP pin. A member raises its own role and unlocks the audit log. Before the owner's role assignment the round holds ordinary setup reads (the owner served and the member refused on billing, an early refused audit-log read). Every response declares a charset. Tier 1 settles it `effect_policy_open`: the role-defining mutation claim is retired, and nothing refused the member this write, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/authz/wire-rbac-core.ts"
@@ -33,7 +33,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

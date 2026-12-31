@@ -175,7 +175,7 @@ function slotNamesOf(claims: KisClaims): Map<string, CaseSlot> {
 }
 
 /** A recorded text, or its decoded JSON when no raw text was kept (`''` never hides a recorded JSON body). */
-function recordedTextOf(raw: unknown, json: unknown): string | null {
+export function recordedTextOf(raw: unknown, json: unknown): string | null {
   if (typeof raw === 'string' && raw !== '') return raw
   const value = raw === undefined || raw === null || raw === '' ? json : raw
   return value === undefined ? null : JSON.stringify(value)

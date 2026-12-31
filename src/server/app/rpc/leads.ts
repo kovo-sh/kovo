@@ -3,8 +3,9 @@
  * handlers touch machine verdicts, severities, or confirmation receipts.
  *
  * - `listVerificationLeads` returns the two reviewed advisory tiers, redacted under the fail-closed export policy:
- *   Tier 2 Live Verified (`policy_corroborated_assessments`) and Tier 3 Source-Evidenced (`source_evidenced_findings`,
- *   operator-dismissed rows included with their disposition). Unpromoted `verification_leads` rows are internal
+ *   Tier 2 Live Verified (`policy_corroborated_assessments`, each with its advisory CVSS v3.1 grade) and Tier 3
+ *   Source-Evidenced (`source_evidenced_findings`, unrated, operator-dismissed rows included with their disposition).
+ *   Unpromoted `verification_leads` rows are internal
  *   investigation leads: only their count ships by default, the rows only with `includeInternal: true`. A lead a
  *   reviewed tier promoted never reappears among them. A reviewed row whose backing lead was retracted or superseded
  *   by a Tier 1 finding is neither listed nor counted.

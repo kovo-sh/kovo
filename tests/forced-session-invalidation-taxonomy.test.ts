@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { cweOfJudgedClass } from '../src/server/app/export/judged-lead-cwe.ts'
+import { cweOfJudgedClass } from '../src/server/verify/judged-lead-class.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { deriveVerifiedCvss31 } from '../src/server/verify/cvss-v31.ts'
 import {

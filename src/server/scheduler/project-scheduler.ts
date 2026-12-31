@@ -22,6 +22,7 @@ import {
   sendRunDeltaAlert,
   sendTestAlert,
   type AlertContext,
+  type LoadRedactionPolicy,
   type SlackPostOutcome,
 } from './slack-delta-alert.ts'
 
@@ -56,6 +57,7 @@ export interface ProjectSchedulerDeps {
   readonly isSchedulerEnabled: () => boolean
   readonly dashboardOrigin: () => string
   readonly webhookPolicy: WebhookUrlPolicy
+  readonly redactionPolicy: LoadRedactionPolicy
   readonly now: () => number
 }
 
@@ -145,6 +147,7 @@ export class ProjectScheduler {
       client: this.deps.client(),
       dashboardOrigin: this.deps.dashboardOrigin(),
       webhookPolicy: this.webhookPolicy,
+      redactionPolicy: this.deps.redactionPolicy,
       signal: this.shutdown.signal,
     }
   }
@@ -217,7 +220,8 @@ export class ProjectScheduler {
             runId,
             webhookUrl,
           })
-          if (sent.kind === 'aborted') return
+          // Nothing was posted: the run still owes its alert, and the next pass sends it.
+          if (sent.kind === 'aborted' || sent.kind === 'withheld') return
         }
         settleRunAlert(client, projectId, runId)
         return

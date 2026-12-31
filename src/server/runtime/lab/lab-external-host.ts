@@ -16,7 +16,7 @@
  *   atomically to `ext-host-state.json` (`write tmp` -> `chmod 0600` -> `rename`) so a split-process `seed apply` ->
  *   `scan` sequence rehydrates byte-identical keys and claims via {@link LabExternalServicesHost.load}.
  * - Sign-in: a lab whose file has `signIn` gets {@link LabExternalServicesHost.applySignIn}: the OIDC listener then also
- *   answers for Google and Microsoft by `Host`, with the sign-in page (`lab-idp.ts`); the state file gains one key,
+ *   answers for Google, Microsoft and Auth0 by `Host`, with the sign-in page (`lab-idp.ts`); the state file gains one key,
  *   `signIn`. Without it the file and the listener are unchanged.
  * - Snapshot-fork clones: {@link LabExternalServicesHost.openCloneScope} gives a clone its own mail inbox, HTTP sink and
  *   sensor journal behind its own sockets, so siblings that dial the same frozen address never see each other's captures.
@@ -253,6 +253,7 @@ export class LabExternalServicesHost {
       primary: this.oidc,
       grantBudgetBytes: this.#seed.captureBudgetBytes,
       nowMs: this.#runtime.nowMs,
+      log: (line: string) => console.info(`kovo-ext: ${line}`),
     }
   }
 

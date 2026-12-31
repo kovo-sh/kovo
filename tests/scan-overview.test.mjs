@@ -373,3 +373,24 @@ test('`kovo wait` and `kovo status --watch` redraw it on a terminal until the sc
     /7 of 7 steps done/,
   )
 })
+
+test('`kovo status --watch` ends at a scan of the dashboard whose scope nobody has approved', async t => {
+  const { world, cli, screen } = withScan(t)
+  world.data = runOf('running')
+  let looks = 0
+  const out = await cli(['status', '--watch'], {
+    setup: { watchScreen: screen },
+    sleep: async () => {
+      assert.ok((looks += 1) < 5, 'it never ends')
+      const { run, ...more } = runOf('waiting', { kind: 'ahead' })
+      world.data = { ...more, run: { ...run, phase: 'review' } }
+    },
+  })
+  assert.equal(out.code, 0, out.stderr)
+  assert.match(out.stdout, /scan 22222222 {2}waits for you/)
+  assert.ok(
+    out.stdout.includes(`The scan ${RUN} waits for you. \`kovo wait ${RUN}\` says what to do.`),
+    out.stdout,
+  )
+  assert.match((await cli(['wait', RUN])).stderr, /approve in the dashboard what it may scan/)
+})

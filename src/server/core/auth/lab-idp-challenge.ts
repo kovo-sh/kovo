@@ -10,12 +10,15 @@ import type { LabIdpKind } from '../../../domain/persona.ts'
 
 /** Vendor id `kovo lab boot` registers the provider's hosts under (`packages/cli/src/lab-idp.mjs`). */
 export const LAB_IDP_VENDOR = 'mock-idp'
-/** Where each provider's sign-in starts: the origin of its authorization endpoint. */
-export const LAB_IDP_ORIGINS: Readonly<Record<LabIdpKind, string>> = Object.freeze({
-  google: 'https://accounts.google.com',
-  microsoft: 'https://login.microsoftonline.com',
-  oidc: LAB_OIDC_ISSUER,
-})
+/** The label of Auth0's one host there (`AUTH0_LABEL` in `packages/cli/src/lab-idp-auth0.mjs`): every tenant has its own. */
+export const LAB_IDP_AUTH0_LABEL = 'Auth0 sign-in'
+/** Where each other provider's sign-in starts: the origin of its authorization endpoint. */
+export const LAB_IDP_ORIGINS: Readonly<Record<Exclude<LabIdpKind, 'auth0'>, string>> =
+  Object.freeze({
+    google: 'https://accounts.google.com',
+    microsoft: 'https://login.microsoftonline.com',
+    oidc: LAB_OIDC_ISSUER,
+  })
 /** The provider's own sign-in page, on whichever faked host the app sent the browser to. */
 export const LAB_IDP_SIGN_IN_PATH = '/kovo/sign-in'
 /** Form field names of that page. */

@@ -5,11 +5,15 @@
 #
 #   bash save.sh start <folder> <project> <host> <port> <command...>   runs the emulator; SIGTERM saves and then ends it
 #   bash save.sh save <folder> <project> <host> <port>                 saves now, beside a running `start`
-#   bash save.sh started                                               prints how the emulator that runs here started
+#   bash save.sh started                                               prints how the emulator that runs here started: `empty`, `loaded`,
+#                                                                      `unreadable`; `empty-cut` when the only save was cut off; and
+#                                                                      `loaded-older <second>` when a later one was, with the time since
+#                                                                      1970 of the save that was loaded
 #
 # In <folder>/<project>:
 #   current               the name of the save that counts, and nothing else says so. It changes by a rename, after the save is whole
-#   save-XXXXXX/data/     what the emulator exported. Every one but the current goes with the next good save
+#   save-XXXXXX/data/     what the emulator exported. Every one but the current goes with the next good save, or with the next start. One
+#                         that is newer than the current was cut off: the container ended before the save was whole
 #   unreadable-XXXXXX/    a save the emulator could not read. Kovo never deletes them; `kovo lab down` removes the whole volume
 #
 # The emulator reads a save before it opens its port, and ends when it cannot read it. So an open port means that the data is there.
@@ -70,24 +74,34 @@ end() {
 }
 
 start() {
-  local name seeded code
+  local name='' seeded code old others=() cut=no
   java='' ready=no
   trap end TERM INT
   rm -f "$STARTED"
+  [ ! -e current ] || name=$(<current)
+  # Looked for before this run can save anything itself.
+  for old in save-*; do
+    [ -d "$old" ] && [ "$old" != "$name" ] || continue
+    others+=("$old")
+    # An older one is whole: the save after it had no time to remove it.
+    [ "$old" -nt "$name" ] && cut=yes
+  done
   if [ ! -e current ]; then
     run "$@" || { wait "$java"; exit; }
     ready=yes
-    echo empty >"$STARTED"
+    if [ "$cut" = yes ]; then echo empty-cut; else echo empty; fi >"$STARTED"
+    rm -rf -- "${others[@]}"
     say 'started empty: nothing was saved'
   else
-    name=$(<current)
     seeded=no code=1
     if [[ $name =~ ^save-[A-Za-z0-9]+$ && -f $name/$METADATA ]]; then
       if run "$@" --seed_from_export "$PWD/$name/$METADATA"; then seeded=yes; else wait "$java"; code=$?; fi
     fi
     if [ "$seeded" = yes ]; then
       ready=yes
-      echo loaded >"$STARTED"
+      # A save holds what was there when its folder was begun.
+      if [ "$cut" = yes ]; then echo "loaded-older $(stat -c %Y -- "$name")"; else echo loaded; fi >"$STARTED"
+      rm -rf -- "${others[@]}"
       say 'started with the saved data'
     else
       # A signal ended it, as when the memory runs out: that says nothing about the save.

@@ -9,8 +9,9 @@
  *     final segment (`doc.get`, `doc.history`: an RPC procedure) keeps only its namespace. A route naming one call of a
  *     multiplexed endpoint keys them by that call too: `id` of one `/graphql` operation is no `id` of another;
  *   - a decoded protocol argument is keyed by what it refers to (`recordId`, or the `id` of a call named `record`), and by
- *     its own call when it states no reference (`protocol-call.ts`). It names the request's own object, unless the path of the
- *     page a Server Action was posted to already does.
+ *     its own call when it states no reference (`protocol-call.ts`): its resource, as a query leaf is, when the path names
+ *     that call (`doc.get`), so two procedures of one namespace share it. It names the request's own object, unless the path
+ *     of the page a Server Action was posted to already does.
  */
 import { erasedRoute } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -25,6 +26,7 @@ import {
   argumentLeavesOf,
   isPostedToItsPage,
   protocolArgumentOf,
+  referentOfArgument,
   type ProtocolArgument,
   type ProtocolCall,
 } from './protocol-call.ts'
@@ -127,11 +129,17 @@ export function requestObjectOf(
       }
     }
   }
-  if (call !== null)
-    for (const [key, value] of argumentLeavesOf(call.args ?? {}))
-      put(argumentBindingKeyOf({ opId: call.opId, key }), value)
-  const isNamedByPage = innermost !== null && call !== null && isPostedToItsPage(call)
-  const argument = call === null || isNamedByPage ? null : protocolArgumentOf(call)
+  if (call !== null) {
+    const { path } = splitOperationSuffix(template)
+    const isNamedByPath = withOperationSuffix(path, call.opId) === path
+    for (const [key, value] of argumentLeavesOf(call.args ?? {})) {
+      const sent = { opId: call.opId, key }
+      const isPlain = referentOfArgument(sent) === null
+      put(isNamedByPath && isPlain ? `${scope}?${key}` : argumentBindingKeyOf(sent), value)
+    }
+  }
+  const isPageObject = innermost !== null && call !== null && isPostedToItsPage(call)
+  const argument = call === null || isPageObject ? null : protocolArgumentOf(call)
   const own = argument === null ? innermost : argumentBindingKeyOf(argument)
   return { bindings, objectKeys: own === null ? [...bindings.keys()] : [own], innermost, argument }
 }

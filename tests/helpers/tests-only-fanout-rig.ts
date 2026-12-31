@@ -58,6 +58,8 @@ export interface NodeScript {
   readonly die?: boolean
   /** Its streamed run prints its receipt only after `<node>:<kind>` ended as often as nodes are named here. */
   readonly holdEnd?: readonly string[]
+  /** This machine asks for no further files until the named one was given some. */
+  readonly holdBatchesFor?: string
   /** Its first test run kills this process. */
   readonly kill?: number
   /** Its plan run prints this instead of the plan; '' prints none (it died). */
@@ -177,12 +179,14 @@ if (kind === 'stream') {
   const token = flag('--files-stream')
   const inbox = process.cwd() + '/.kovo/gate-batches/' + token
   mkdirSync(inbox, { recursive: true })
+  if (me.holdBatchesFor) until('a batch of ' + me.holdBatchesFor, () => existsSync(${JSON.stringify(runs)} + '.' + me.holdBatchesFor))
   for (let n = 1; ; n++) {
     console.log('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
     until('batch ' + n, () => existsSync(inbox + '/' + n))
     const batch = readFileSync(inbox + '/' + n, 'utf8').split('\\n').filter(Boolean)
     if (batch[0] === 'END') break
     files.push(...batch)
+    appendFileSync(${JSON.stringify(runs)} + '.' + node, '')
     console.log('[gate-batch] DONE ' + token + ' ' + n)
     if (me.die) process.kill(process.pid, 'SIGKILL')
   }
@@ -217,6 +221,13 @@ process.exitCode = ok ? 0 : 1
 export type Fanned =
   | { readonly kind: 'conclusive'; readonly value: { readonly result: PreEnqueueResult } }
   | { readonly kind: 'inconclusive'; readonly detail: string }
+
+/**
+ * The `ci-busy` body for a machine without that command: null, so there is none. A tests-only machine that runs this test has
+ * its own on PATH, so there a shim gives the answer of a shell that finds no command.
+ */
+export const missingCiBusy = (): string | null =>
+  spawnSync('sh', ['-c', 'command -v ci-busy']).status === 0 ? 'exit 127' : null
 
 /** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
 export function fanoutRig(
@@ -281,9 +292,10 @@ export function fanoutRig(
     chmodSync(join(dir, name), 0o755)
     return join(dir, name)
   }
-  if (o.ciBusy !== null) {
+  const ciBusy = o.ciBusy === null ? missingCiBusy() : (o.ciBusy ?? 'exit 1')
+  if (ciBusy !== null) {
     mkdirSync(join(dir, 'bin'))
-    shim('bin/ci-busy', o.ciBusy ?? 'exit 1')
+    shim('bin/ci-busy', ciBusy)
   }
   /** Every ssh / scp call: its arguments, then the names and values of its environment. */
   const wire = join(dir, 'wire')

@@ -35,6 +35,7 @@ import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-cor
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
 const SECRET = 'q7Z-tier-s3-persona-token-9xK'
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -266,6 +267,10 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
     runId,
     stored.judged,
     judgedVerdict(judgedLead!.operationKey),
+    {
+      ...{ score: 4.3, severity: 'medium', effectDataClass: 'metadata' },
+      vector: VECTOR,
+    },
   )
 
   const boardT3 = storage.recordSourceEvidencedFinding(
@@ -292,6 +297,10 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
     [j!.tier, j!.ciExitPolicy, j!.runtimeConfirmed, j!.countsTowardConfirmed, j!.leadId],
     ['tier_2_live_verified', 0, false, false, stored.judged.id],
   )
+  assert.deepEqual(
+    [j!.cvssScore, j!.cvssVector, j!.calibratedSeverity, j!.effectDataClass],
+    [4.3, VECTOR, 'medium', 'metadata'],
+  )
   assert.match(j!.steelmanDefense, /\[persona:member_a:secret\]/)
   // Tier 3 Source-Evidenced: argued case + pinned spans, explicitly not wire-proven, redacted the same way.
   assert.equal(res.sourceEvidencedFindings.length, 1)
@@ -304,6 +313,8 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
     [t3!.sourceFindingId, t3!.intakeSource, t3!.wireWitness, t3!.disposition],
     [boardT3.id, 'board_lead', null, 'open'],
   )
+  for (const rating of ['cvssScore', 'cvssVector', 'calibratedSeverity', 'severity'])
+    assert.equal(rating in t3!, false, `Tier 3 is unrated: ${rating}`)
   assert.match(t3!.vulnerabilityCase, /\[persona:member_a:secret\]/)
   assert.deepEqual(t3!.citedSpans, [
     { spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 },

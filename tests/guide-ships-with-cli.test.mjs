@@ -181,12 +181,12 @@ test('every link in the guide and its pages leads somewhere, and every page is r
     assert.doesNotMatch(text, /docs\/llms-install|kovo\.sh\/llms-install/, from)
     assert.doesNotMatch(text, /\]\((?!https:)/, `${from}: a link to a file`)
     const flat = text.replace(/\s+/g, ' ')
-    const named = [...flat.matchAll(/kovo guide ([a-z][a-z-]*)/g)].map(m => m[1])
+    const named = [...flat.matchAll(/kovo guide ([a-z][a-z0-9-]*)/g)].map(m => m[1])
     for (const page of named) {
       assert.ok(PAGES.includes(page), `${from} names the page ${page}`)
       if (from === 'guide') reached.add(page)
     }
-    const sections = [...flat.matchAll(/"([^"]+)" in `kovo guide ([a-z-]+)`/g)]
+    const sections = [...flat.matchAll(/"([^"]+)" in `kovo guide ([a-z0-9-]+)`/g)]
     if (from === 'guide') assert.ok(sections.length >= 3, 'sections were found')
     for (const [, section, page] of sections)
       assert.ok(
@@ -202,9 +202,9 @@ test('every page and section that a message of the CLI names is there', () => {
     .filter(file => file.endsWith('.mjs') && file !== 'guide.mjs' && file !== 'cli.mjs')
     .map(file => readFileSync(join(CLI, 'src', file), 'utf8'))
     .join('\n')
-  const named = [...sources.matchAll(/`kovo guide ([a-z][a-z-]*)\\?`/g)].map(m => m[1])
+  const named = [...sources.matchAll(/`kovo guide ([a-z][a-z0-9-]*)\\?`/g)].map(m => m[1])
   assert.ok(named.length >= 2)
   for (const page of named) assert.ok(PAGES.includes(page), page)
-  for (const [, section, page] of sources.matchAll(/"([^"\n]+)" in \\?`kovo guide ([a-z-]+)/g))
+  for (const [, section, page] of sources.matchAll(/"([^"\n]+)" in \\?`kovo guide ([a-z0-9-]+)/g))
     assert.ok(printed(page).includes(`# ${section}\n`), `"${section}" in ${page}`)
 })

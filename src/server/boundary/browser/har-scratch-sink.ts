@@ -15,7 +15,7 @@
  *
  * Every frame is also appended to the RUN-SHARED wire index (`<shared>/wire-index.jsonl`, cited at
  * `/kovo-shared/wire-index.jsonl`, one file for the Coordinator and every worker): one line per observed browser
- * request carrying its codec-decoded operation identity (`wireTemplateIdentity`, so `POST /page#next-action:<id>` /
+ * request carrying the operation identity decoded at capture (`wireFrameOperationOf`, so `POST /page#next-action:<id>` /
  * `POST /graphql#gql:…` never collapse into a bare `POST /page`), every request header with its value — credential-
  * bearing names (`SENSITIVE_HTTP_HEADER_RE`) strictly `[redacted]`, every other value exact-scrubbed then heuristically
  * `redact()`ed, so tenant selectors like `x-team-id: 42` survive — and the scrubbed request-body template, plus a
@@ -45,8 +45,6 @@ import {
   SHARED_DIR_MODE,
   SHARED_FILE_MODE,
 } from '../../core/scratch/shared-plane-files.ts'
-import { wireTemplateIdentity } from '../../protocol/operation-key.ts'
-import { canonicalArgShape, decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import type { WireTapCapturedFrame } from './wire-tap.ts'
 
@@ -194,41 +192,27 @@ function templateHeaders(
 }
 
 /**
- * The scrubbed request template of one captured frame. The operation is decoded by the shared protocol codec stack
- * (`decodeProtocolRequest`) over the already-scrubbed template headers + body, so no raw secret can reach the key.
+ * The scrubbed request template of one captured frame. Its operation is the one the WireTap decoded from the whole
+ * redacted request (`wireFrameOperationOf`), never re-read from the clipped body, and passes the exact-value scrub here.
  */
 export function wireRequestTemplate(
   frame: WireTapCapturedFrame,
   scrub: (text: string) => string,
 ): WireRequestTemplate {
   const requestHeaders = templateHeaders(frame.requestHeaders, scrub)
-  const url = scrub(frame.url)
-  const path = url.startsWith(frame.origin) ? url.slice(frame.origin.length) || '/' : url
   const preview = frame.requestBody === null ? null : redact(scrub(frame.requestBody))
-  const decoded = decodeProtocolRequest({
-    origin: frame.origin,
-    method: frame.method,
-    path,
-    headers: requestHeaders,
-    ...(preview !== null ? { body: preview } : {}),
-  })
-  const operationKey = wireTemplateIdentity({
-    method: decoded.key.method,
-    pathTemplate: decoded.key.pathTemplate,
-    opId: decoded.opId,
-  })
   const requestBody: RuntimeBrowserRequestBody | null =
     preview === null
       ? null
       : {
           mediaType: (requestHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase(),
-          shape: canonicalArgShape(decoded.args),
+          shape: frame.argShape === null ? null : scrub(frame.argShape),
           preview,
           truncated: frame.requestBodyTruncated,
         }
   return {
-    operationKey: scrub(operationKey),
-    transport: decoded.transport,
+    operationKey: scrub(frame.operationKey),
+    transport: frame.transport,
     requestHeaders,
     ...(requestBody ? { requestBody } : {}),
   }
