@@ -79,6 +79,7 @@ function surface() {
         authenticated: true,
         status,
         locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
         wireObservedServedIdParams: [],
         attestedOwners: [],
       }

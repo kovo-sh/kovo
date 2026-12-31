@@ -56,6 +56,7 @@ function rootOver(dirs: readonly string[] = []) {
       authenticated: true,
       status,
       locationTemplate: to,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
     }

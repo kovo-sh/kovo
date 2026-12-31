@@ -262,7 +262,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       exchangeId: `ex-${n}`,
       redirectTarget: null,
       requestAuth: 'unattested',
-      credentialIssued: 'none',
+      credentialBearing: { kind: 'none' },
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],

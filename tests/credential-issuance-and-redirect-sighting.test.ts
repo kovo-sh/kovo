@@ -5,7 +5,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import type { SurfaceAnswer } from '../src/server/core/coverage/surface-ledger-types.ts'
+import type {
+  CredentialBearing,
+  SurfaceAnswer,
+} from '../src/server/core/coverage/surface-ledger-types.ts'
 import { responseCredentialIssuance } from '../src/server/core/http/credential-response.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
@@ -39,6 +42,12 @@ function surface() {
   }
 }
 
+const NONE: CredentialBearing = { kind: 'none' }
+const issued = (carrier: 'cookie' | 'non_cookie' | 'both'): CredentialBearing => ({
+  kind: 'issued',
+  carrier,
+})
+
 const answersOf = (ledger: RunSurfaceLedger): SurfaceAnswer[] =>
   ledger.snapshot().operations.flatMap(o => o.answers)
 
@@ -64,7 +73,7 @@ describe('an answer that issues a credential', () => {
   it('a callback redirect that stores a session names both facts', () => {
     const a = sightingOf('GET /auth/callback', 302, { location: '/', setCookie: SESSION })
     assert.equal(a.redirectTarget?.effect, 'session_cookie_issued')
-    assert.equal(a.credentialIssued, 'cookie')
+    assert.deepEqual(a.credentialBearing, issued('cookie'))
   })
 
   it('a read that serves a token in a header or by its shape is a non-cookie one', () => {
@@ -76,19 +85,19 @@ describe('an answer that issues a credential', () => {
       { json: { value: '[redacted]' } },
     ]
     for (const answer of answers)
-      assert.equal(
-        sightingOf('GET /api/token', 200, answer).credentialIssued,
-        'non_cookie',
+      assert.deepEqual(
+        sightingOf('GET /api/token', 200, answer).credentialBearing,
+        issued('non_cookie'),
         JSON.stringify(answer),
       )
   })
 
   it('TP twin: a sign-in write that answers a token and a session is both', () => {
     const json = { accessToken: 'opaque-value-1' }
-    const login = (answer: Answer) => sightingOf('POST /api/login', 200, answer).credentialIssued
-    assert.equal(login({ json, setCookie: SESSION }), 'both')
-    assert.equal(login({ json }), 'non_cookie')
-    assert.equal(login({ json, setCookie: CLEARED }), 'non_cookie')
+    const login = (answer: Answer) => sightingOf('POST /api/login', 200, answer).credentialBearing
+    assert.deepEqual(login({ json, setCookie: SESSION }), issued('both'))
+    assert.deepEqual(login({ json }), issued('non_cookie'))
+    assert.deepEqual(login({ json, setCookie: CLEARED }), issued('non_cookie'))
   })
 
   it('clean twin: a page, a script, a page cursor, a deleted cookie and a refusal issue none', () => {
@@ -107,7 +116,7 @@ describe('an answer that issues a credential', () => {
     ]
     for (const [op, status, answer] of cases) {
       const sighting = sightingOf(op, status, answer)
-      assert.ok(!('credentialIssued' in sighting), op)
+      assert.deepEqual(sighting.credentialBearing, NONE, op)
     }
   })
 })
@@ -127,8 +136,8 @@ describe('the surface ledger and its checkpoint', () => {
       for (const answer of answers) s.send('GET /session', 200, answer)
       const rows = answersOf(s.ledger)
       assert.deepEqual(
-        rows.map(a => [a.exchangeId, a.credentialIssued]),
-        [['x1', expected]],
+        rows.map(a => [a.exchangeId, a.credentialBearing]),
+        [['x1', issued(expected)]],
       )
     }
   })
@@ -147,23 +156,35 @@ describe('the surface ledger and its checkpoint', () => {
       answersOf(s.ledger).map(a => ({ ...a, phase: 'resumed' })),
     )
     assert.deepEqual(
-      after.map(a => a.credentialIssued),
-      ['cookie', 'non_cookie', 'both', undefined],
+      after.map(a => a.credentialBearing),
+      [issued('cookie'), issued('non_cookie'), issued('both'), NONE],
     )
   })
 
-  it('a checkpoint saved without the field loads; one with an unknown value is refused', () => {
+  it('an older checkpoint is lifted to the one field; an unknown value is refused', () => {
     const s = surface()
     s.send('GET /auth/callback', 302, { location: '/', setCookie: SESSION })
+    s.send('POST /api/token', 200, { json: { value: JWT } })
+    s.send('GET /page', 200, { html: '<p>hi</p>' })
     const saved = JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot()))
-    const field = '"credentialIssued":"cookie"'
-    assert.ok(saved.includes(field))
-    const older = parseSurfaceCheckpoint(
-      JSON.parse(saved.replace(`${field},`, '').replace(`,${field}`, '')),
-    )
-    assert.ok(older.kind === 'loaded')
-    assert.equal(older.surface.operations[0]?.answers[0]?.credentialIssued, undefined)
-    const odd = saved.replace(field, '"credentialIssued":"none"')
+    const spelled = (b: CredentialBearing) => `"credentialBearing":${JSON.stringify(b)},`
+    const loaded = (body: string) => {
+      const read = parseSurfaceCheckpoint(JSON.parse(body))
+      assert.ok(read.kind === 'loaded', JSON.stringify(read))
+      return read.surface.operations.flatMap(o => o.answers.map(a => a.credentialBearing))
+    }
+    const [COOKIE, TOKEN] = [issued('cookie'), issued('non_cookie')] as const
+    for (const b of [COOKIE, TOKEN, NONE]) assert.ok(saved.includes(spelled(b)))
+    // Saved when the field named an issued credential alone.
+    const named = saved
+      .replace(spelled(COOKIE), '"credentialIssued":"cookie",')
+      .replace(spelled(TOKEN), '"credentialIssued":"non_cookie",')
+      .replace(spelled(NONE), '')
+    assert.deepEqual(loaded(named), [COOKIE, TOKEN, NONE])
+    // Older still: only the redirect says that it stored a cookie.
+    const older = named.replaceAll(/"credentialIssued":"\w+",/g, '')
+    assert.deepEqual(loaded(older), [COOKIE, NONE, NONE])
+    const odd = named.replace('"credentialIssued":"cookie"', '"credentialIssued":"none"')
     assert.equal(parseSurfaceCheckpoint(JSON.parse(odd)).kind, 'invalid')
   })
 })

@@ -15,7 +15,9 @@ import {
   type OperationIdentity,
 } from '../../core/coverage/operation-identity.ts'
 import {
+  issuedCredentialOf,
   surfaceOutcomeOf,
+  type CredentialBearing,
   type ObservedMountFact,
   type RunSurfaceSnapshot,
   type SurfaceOperationRecord,
@@ -57,6 +59,12 @@ const legacyRedirectReading = z
     relation,
     effect: bounce === 'sign_in' ? ('sign_in_bounce' as const) : ('none' as const),
   }))
+const issuance = z.enum(['cookie', 'non_cookie', 'both'])
+const credentialBearing = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('none') }),
+  z.strictObject({ kind: z.literal('issued'), carrier: issuance }),
+  z.strictObject({ kind: z.literal('issuing_exchange'), exchangeId: text }),
+])
 const legacyAnswerFields = {
   phase,
   exchangeId: text,
@@ -67,8 +75,10 @@ const legacyAnswerFields = {
   locationCarriesValue: z.literal(true).optional(),
   /** A row saved before it named what its redirect points at holds none. */
   redirectTarget: z.union([redirectReading, legacyRedirectReading]).optional(),
-  /** A row saved before it named an issued credential holds none. */
-  credentialIssued: z.enum(['cookie', 'non_cookie', 'both']).optional(),
+  /** A row saved before it named what it has to do with a credential holds none (`liftCredential`). */
+  credentialBearing: credentialBearing.optional(),
+  /** How an older row named the credential it issued: read, never written. */
+  credentialIssued: issuance.optional(),
   /** A row saved before it named what signed its request in holds none. */
   requestAuth: z.enum(['cookie_only', 'non_cookie', 'mixed', 'anonymous']).optional(),
   /** A row saved before it read a GraphQL answer's errors holds none. */
@@ -94,11 +104,25 @@ const universeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('fork'), forkId: text, baselineEpoch }),
   z.strictObject({ kind: z.literal('unattested') }),
 ])
-const answerSchema = z.strictObject({ ...legacyAnswerFields, universe: universeSchema })
+/** An older row named only an issued credential, and one older still only the cookie its redirect stored. */
+function liftCredential<
+  A extends {
+    readonly credentialBearing?: CredentialBearing | undefined
+    readonly credentialIssued?: z.infer<typeof issuance> | undefined
+    readonly redirectTarget?: z.infer<typeof redirectReading> | undefined
+  },
+>({ credentialBearing: saved, credentialIssued, ...answer }: A) {
+  const isStored = answer.redirectTarget?.effect === 'session_cookie_issued'
+  const issued = issuedCredentialOf(credentialIssued ?? (isStored ? 'cookie' : 'none'))
+  return { ...answer, credentialBearing: saved ?? issued }
+}
+const answerSchema = z
+  .strictObject({ ...legacyAnswerFields, universe: universeSchema })
+  .transform(liftCredential)
 /** A version-2 or version-3 answer never recorded its universe: it is `unattested`, never assumed to be the live target's. */
 const legacyAnswerSchema = z
   .strictObject(legacyAnswerFields)
-  .transform(a => ({ ...a, universe: { kind: 'unattested' as const } }))
+  .transform(a => liftCredential({ ...a, universe: { kind: 'unattested' as const } }))
 
 /** Folded again on read: a saved name that is data never comes back as one. */
 const paramFields = { plane: z.enum(PARAM_PLANES), name: text.transform(schemaParamNameOf) }

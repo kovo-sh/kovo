@@ -41,15 +41,14 @@ import {
 import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
 import {
+  issuedCredentialOf,
   sightingUniverseOf,
   type AttestedSightingUniverse,
+  type CredentialBearing,
   type GraphqlErrorReading,
   type RequestAuthCarrier,
 } from '../../core/coverage/surface-ledger-types.ts'
-import {
-  responseCredentialIssuance,
-  type CredentialIssuance,
-} from '../../core/http/credential-response.ts'
+import { responseCredentialIssuance } from '../../core/http/credential-response.ts'
 import { extractHtmlFormActions } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { redirectTargetOf } from '../../core/http/redirect-location.ts'
@@ -122,8 +121,8 @@ export interface RouteHop {
   readonly redirectTarget: RedirectTargetFact | null
   /** What signed the request in, off the broker's own record of the hop. */
   readonly requestAuth: RequestAuthCarrier
-  /** How the answer handed its caller a credential, never its value. */
-  readonly credentialIssued: CredentialIssuance
+  /** How the answer handed its caller a credential, never its value; which later exchange a write enabled is not known yet. */
+  readonly credentialBearing: CredentialBearing
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
   readonly allowedMethods: readonly string[]
   /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
@@ -508,10 +507,12 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
     requestAuth: h.requestAuth,
-    credentialIssued: responseCredentialIssuance({
-      ...{ method, status, headers: h.responseHeaders },
-      ...{ body: h.responseBody, undatedAtMs: Date.now() },
-    }),
+    credentialBearing: issuedCredentialOf(
+      responseCredentialIssuance({
+        ...{ method, status, headers: h.responseHeaders },
+        ...{ body: h.responseBody, undatedAtMs: Date.now() },
+      }),
+    ),
     // An answer no route could be read for says nothing about the path that stands in for it.
     allowedMethods:
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),

@@ -53,6 +53,7 @@ function answersOn(ledger: RunSurfaceLedger) {
       roundId: id,
       liveExemplar: null,
       locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
     }

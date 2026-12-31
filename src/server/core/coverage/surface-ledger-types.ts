@@ -1,7 +1,10 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
 import { s0EpochOf, type S0Epoch } from '../ids/state-plane.ts'
-import type { RecordedCredentialIssuance } from '../http/credential-response-types.ts'
+import type {
+  CredentialIssuance,
+  RecordedCredentialIssuance,
+} from '../http/credential-response-types.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
@@ -72,6 +75,28 @@ export interface GraphqlErrorReading {
  */
 export type RequestAuthCarrier = 'cookie_only' | 'non_cookie' | 'mixed' | 'anonymous' | 'unattested'
 
+/**
+ * What an answer has to do with a credential, never a value of one. `issued`: the answers of its row handed one over
+ * (`responseCredentialIssuance`). `issuing_exchange`: its request set a value that the later exchange `exchangeId` sent and
+ * was answered with a credential (`credentialLinkReader`). `none`: neither, or no tapped hop shows it.
+ */
+export type CredentialBearing =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'issued'; readonly carrier: RecordedCredentialIssuance }
+  | { readonly kind: 'issuing_exchange'; readonly exchangeId: string }
+
+export const NO_CREDENTIAL: CredentialBearing = Object.freeze({ kind: 'none' })
+
+/** What an answer that issued `carrier` has to do with a credential. */
+export const issuedCredentialOf = (carrier: CredentialIssuance): CredentialBearing =>
+  carrier === 'none' ? NO_CREDENTIAL : { kind: 'issued', carrier }
+
+/** `issuingExchangeId` sent a value that `writeExchangeId` had set, and was answered with a credential. */
+export interface CredentialLink {
+  readonly writeExchangeId: string
+  readonly issuingExchangeId: string
+}
+
 /** What one answered request showed, bound to its host fact-log exchange. */
 export interface SurfaceSighting {
   readonly exchangeId: string
@@ -87,11 +112,7 @@ export interface SurfaceSighting {
   readonly locationCarriesValue?: true | undefined
   /** Left out: no redirect to a route, no tapped hop shows it, or the row predates the field. */
   readonly redirectTarget?: RedirectReading | undefined
-  /**
-   * How the answers of this row handed over a credential (`responseCredentialIssuance`), never its value. Left out: none
-   * did, no tapped hop shows it, or the row predates the field.
-   */
-  readonly credentialIssued?: RecordedCredentialIssuance | undefined
+  readonly credentialBearing: CredentialBearing
   /** What signed the request in. Left out: `unattested`, or the row predates the field. */
   readonly requestAuth?: Exclude<RequestAuthCarrier, 'unattested'> | undefined
   /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
