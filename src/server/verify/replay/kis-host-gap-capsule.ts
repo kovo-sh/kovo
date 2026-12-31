@@ -25,7 +25,11 @@ import type {
   KisSnapshotEnvelope,
   KisWriteCaptureMeta,
 } from './kernel-input-snapshot.ts'
-import { jarTakeoverListOf, withJarTakeovers } from './kis-takeover-db-codecs.ts'
+import {
+  jarTakeoverListOf,
+  withJarTakeovers,
+  type KisJarTakeoverPlane,
+} from './kis-takeover-db-codecs.ts'
 
 /**
  * Why a rejected round has no replayable kernel input:
@@ -144,7 +148,7 @@ export interface RejectedRoundGap extends HostGapRound {
   readonly openClaims: readonly string[]
   /** The wire facts that dropped a claim its candidate had left open, one per dropped claim. */
   readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
-  readonly custody: CapsuleCustody
+  readonly custody: CapsuleCustody & KisJarTakeoverPlane
   /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
   readonly deliveries: readonly SealedDeliveryFact[]
 }

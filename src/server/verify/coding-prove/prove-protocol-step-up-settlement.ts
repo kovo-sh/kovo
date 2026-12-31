@@ -36,6 +36,7 @@ import {
 } from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { resolveElevatedPrincipal } from './prove-jar-principal-binding.ts'
 import {
   matchedFact,
   proveOriginQuiesceBySeqSpan,
@@ -43,7 +44,6 @@ import {
   roundQuiesceScopeOf,
 } from './prove-prior-run-grants.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
-import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
 import {
   CROSS_OP_FACTOR_GUARD_GAP,
   CROSS_OP_GUARD_ROLE,
@@ -349,93 +349,6 @@ function shapeInSessionStepUp(
     arms.filter(ex => ex !== undefined),
   )
   return windowGap ?? { request, cited: arms, vulnClass: 'auth_bypass' }
-}
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
-const isNonEmptyScalar = (v: unknown): v is string | number =>
-  (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))
-
-function readJsonLeaf(root: unknown, segs: readonly string[]): unknown {
-  let cur = root
-  for (const seg of segs) {
-    if (!isRecord(cur) || !Object.hasOwn(cur, seg)) return undefined
-    cur = cur[seg]
-  }
-  return cur
-}
-
-/**
- * True iff `enroll` carries a leaf equal to one of `identities` (the enrolled persona id / named tenant) at some
- * own-property JSON path where `after` carries a DIFFERENT non-empty scalar (another principal elevated).
- */
-function hasPrincipalLeafMismatch(
-  enrollJson: unknown,
-  afterJson: unknown,
-  identities: ReadonlySet<string>,
-): boolean {
-  if (!isRecord(enrollJson) || !isRecord(afterJson) || identities.size === 0) return false
-  const stack: Array<
-    readonly [Readonly<Record<string, unknown>>, Readonly<Record<string, unknown>>]
-  > = [[enrollJson, afterJson]]
-  for (let next = stack.pop(); next; next = stack.pop()) {
-    const [eObj, aObj] = next
-    for (const [k, ev] of Object.entries(eObj)) {
-      if (!Object.hasOwn(aObj, k)) continue
-      const av = aObj[k]
-      if (isRecord(ev) && isRecord(av)) {
-        stack.push([ev, av])
-      } else if (
-        typeof ev === 'string' &&
-        identities.has(ev.trim().toLowerCase()) &&
-        isNonEmptyScalar(av) &&
-        String(av).trim().toLowerCase() !== ev.trim().toLowerCase()
-      ) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-/**
- * Principal attributed to `afterRead` once `AuthCredentialTransitionFact` seals the fresh session the probe minted (a
- * cookie or a JSON bearer). The jar seal proves only that this credential rode `afterRead`, never WHOM it
- * authenticates, so the enrolled persona is attributed only when both sealed readbacks serve a value attested for the
- * enrolled persona, and the credential-free `beforeRead` does not. A shared scalar chosen by the script
- * cannot stand in for the vault's identity attestation.
- */
-function resolveElevatedPrincipal(
-  core: ProveHostCore,
-  factLog: HostFactLog,
-  identityPath: readonly string[],
-  enroll: RecordedRoundExchange,
-  before: RecordedRoundExchange,
-  after: RecordedRoundExchange,
-):
-  | { readonly kind: 'bound'; readonly principal: string }
-  | { readonly kind: 'unmatched' }
-  | { readonly kind: 'unattested' } {
-  const unmatched = { kind: 'unmatched' } as const
-  const enrollInfo = personaInfoOf(core, enroll.actorPersona)
-  if (!enrollInfo.authenticated) return unmatched
-  const enrollJson = factLog.toImpactStep(enroll.exchangeId)?.json
-  const afterJson = factLog.toImpactStep(after.exchangeId)?.json
-  const eLeaf = readJsonLeaf(enrollJson, identityPath)
-  if (!isNonEmptyScalar(eLeaf) || readJsonLeaf(afterJson, identityPath) !== eLeaf) return unmatched
-  if (readJsonLeaf(factLog.toImpactStep(before.exchangeId)?.json, identityPath) === eLeaf)
-    return unmatched
-  const identity = proberIdentityAttestationOf(factLog, enroll.actorPersona)
-  if (identity.kind !== 'attested' || !identity.identities.has(String(eLeaf)))
-    return { kind: 'unattested' }
-  const identities = new Set<string>([enroll.actorPersona.trim().toLowerCase()])
-  if (enrollInfo.tenant && enrollInfo.tenant !== 'unresolved') {
-    identities.add(enrollInfo.tenant.trim().toLowerCase())
-  }
-  for (const id of identity.identities) identities.add(id.toLowerCase())
-  if (hasPrincipalLeafMismatch(enrollJson, afterJson, identities)) return unmatched
-  return { kind: 'bound', principal: enroll.actorPersona }
 }
 
 /**

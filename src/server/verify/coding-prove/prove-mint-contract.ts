@@ -61,10 +61,11 @@ export const MINT_CONTRACT = Object.freeze({
     alphabet: PASSWORD_CANARY_CLASSES.join(''),
     length: 24,
     /**
-     * Why a `passwordCanary` mint stays unarmed (Step 4b isolated-persona custody): a rotation may only bind to a persona
-     * this round signed in as its own principal (`external_flow`). A configured scan persona, a `persona_login` generation
-     * (it shares the vault account, so password-history / sign-out-all would brick every concurrent worker), another
-     * round's or a still-pending sign-in, and anonymous are refused. There is no restore-the-vault-secret fallback.
+     * Why a `passwordCanary` mint stays unarmed: it binds to a persona this round signed in as its own principal
+     * (`external_flow`), or to a configured scan persona while the round rides a disposable fork. `shared_persona` is a
+     * configured persona of a round on the live target. A `persona_login` generation (it shares the vault account, so
+     * password-history / sign-out-all would brick every concurrent worker), another round's or a still-pending sign-in,
+     * and anonymous are refused everywhere. There is no restore-the-vault-secret fallback.
      */
     unarmedReasons: [
       'anonymous_persona',
