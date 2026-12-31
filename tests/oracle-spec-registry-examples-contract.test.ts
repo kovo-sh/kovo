@@ -34,7 +34,7 @@ import { dryRunContract, registryExampleContractGaps } from './helpers/example-c
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const raceMode = (): OracleModeSpec => {
-  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')
+  const route = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'serial_twin_race')
   const m = route?.modes.find(x => x.mode === 'serial_twin_race')
   assert.ok(m, 'serial_twin_race mode row registered')
   return m

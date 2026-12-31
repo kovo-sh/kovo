@@ -81,7 +81,7 @@ test('b. every oracle route is settled by the kernel class its own confirm repor
     assert.ok(settlesReviewOf(canonical, kernelVulnClass), `${canonical} -> ${kernelVulnClass}`)
   }
   assert.deepEqual(settles(proved('sqli'), 'query_differential'), [true])
-  assert.ok(!settlesReviewOf('bola', 'protocol_state'))
+  assert.ok(!settlesReviewOf('bola', 'serial_twin_race'))
   assert.ok(!settlesReviewOf('sqli', 'compute_expr'))
 })
 

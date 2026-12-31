@@ -137,7 +137,7 @@ export async function withVaultAtomCandidates(
   if (settled.confirmed || settled.reasonCode !== BYSTANDER_READ_UNPROVEN) return settled
   if (state.round !== 1 || state.vaultAtomReads.kind !== 'whole_login') return settled
   // A universal round rides the shared sessions: it has no login of its own to replay or to mint again.
-  if (isUniversalProveOracle(input.oracle) || protocolSubOracleOf(input, state) !== FSI)
+  if (isUniversalProveOracle(input.oracle) || protocolSubOracleOf(input) !== FSI)
     return settled
   const reads = isolableReadsOf(core, state)
   if (reads === null) return settled

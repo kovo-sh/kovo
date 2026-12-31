@@ -136,24 +136,28 @@ describe('required oracles are routable and documented', () => {
     for (const r of ROUTE_ORACLE_SPECS) assert.ok(!Object.hasOwn(r, 'readOnly'), r.canonicalName)
   })
 
-  it('signed_url_upload_policy and the five protocol_state sub-oracles', () => {
+  it('signed_url_upload_policy and the seven protocol_state routes', () => {
     const signed = resolveOracleRoute('signed_url_upload_policy')!
     assert.equal(signed.settlement, 'signed_url_upload_policy')
     assert.ok(signed.spec.summary.length > 0 && (signed.note ?? '').includes('kovo.args.mintedUrl'))
-    const ps = resolveOracleRoute('protocol_state')!
+    assert.equal(resolveOracleRoute('protocol_state'), null, 'the settlement is no route')
     for (const sub of [
       'jwt_oauth_bypass',
       'csrf_bypass',
       'serial_twin_race',
       'authority_twin_mass_assign',
       'step_up_bypass',
+      'mixed_op_race',
+      'prerequisite_omission',
     ]) {
-      assert.equal(resolveOracleRoute(sub), ps, sub)
-      assert.ok(
-        ps.dialects.some(d => d.mode === sub),
-        sub,
+      const route = resolveOracleRoute(sub)!
+      assert.deepEqual([route.canonical, route.settlement], [sub, 'protocol_state'])
+      assert.deepEqual(
+        route.dialects.map(d => d.mode),
+        [sub],
       )
-      documented(sub)
+      // The workflow example reaches its fresh state through built routes, which the literal-route check cannot read.
+      if (sub !== 'prerequisite_omission') documented(sub)
     }
   })
 

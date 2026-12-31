@@ -313,7 +313,7 @@ function voucherApp(kind: 'toctou' | 'atomic'): () => Handler {
 }
 
 describe('protocol_state mixed_op_race: the verbatim registry example (twins: race)', () => {
-  const example = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'protocol_state')?.modes.find(
+  const example = ROUTE_ORACLE_SPECS.find(r => r.canonicalName === 'mixed_op_race')?.modes.find(
     m => m.mode === 'mixed_op_race',
   )?.exampleScript
   assert.ok(example, 'mixed_op_race mode row registered')

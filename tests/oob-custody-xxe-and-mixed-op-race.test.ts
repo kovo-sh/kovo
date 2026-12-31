@@ -178,18 +178,18 @@ const modeOf = (route: string, mode: string) => {
 }
 const why = (o: ProofScriptOutcome): string => `${o.reasonCode}: ${o.hint ?? ''}`
 
-describe('routing: xxe / blind_oob -> oob_custody, mixed_op_race -> protocol_state', () => {
+describe('routing: xxe / blind_oob -> oob_custody, mixed_op_race -> its own route', () => {
   it('each name resolves to its route and names a registered mode contract', () => {
     for (const [name, route] of [
       ['xxe', 'oob_custody'],
       ['blind_oob', 'oob_custody'],
-      ['mixed_op_race', 'protocol_state'],
+      ['mixed_op_race', 'mixed_op_race'],
     ] as const) {
       assert.equal(resolveOracleRoute(name)?.canonical, route, name)
       assert.equal(modeOf(route, name).mode, name)
     }
     assert.deepEqual(modeOf('oob_custody', 'xxe').requiredMints, ['oobCanary'])
-    assert.deepEqual(modeOf('protocol_state', 'mixed_op_race').requiredMints, ['mutationCanary'])
+    assert.deepEqual(modeOf('mixed_op_race', 'mixed_op_race').requiredMints, ['mutationCanary'])
   })
 })
 
@@ -259,7 +259,7 @@ describe('protocol_state mixed_op_race: host arm shaping feeds the untouched ker
   })
 
   it('mutually_exclusive_ops: the atomic clean twin rejects', async () => {
-    const call = { oracle: 'protocol_state', mode: 'mixed_op_race', script: EXCLUSIVE_SCRIPT }
+    const call = { oracle: 'mixed_op_race', mode: 'mixed_op_race', script: EXCLUSIVE_SCRIPT }
     const out = await prove(call, 'clean')
     assert.equal(out.confirmed, false, 'clean twin must never confirm')
     assert.match(out.reasonCode ?? '', /mixed_op_race.*parallel_effect_unattested/, why(out))

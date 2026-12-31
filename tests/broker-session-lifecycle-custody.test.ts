@@ -177,7 +177,7 @@ describe('roundSessionLifecycleOf: which rounds ride per-round upstream logins',
     assert.deepEqual(lifecycleOf('credential_redemption', 'leaked_secret'), {
       kind: 'session_preserving',
     })
-    assert.deepEqual(lifecycleOf('protocol_state', 'step_up_bypass'), {
+    assert.deepEqual(lifecycleOf('step_up_bypass', 'step_up_bypass'), {
       kind: 'session_preserving',
     })
   })

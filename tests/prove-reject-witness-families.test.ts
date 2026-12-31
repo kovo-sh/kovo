@@ -226,17 +226,8 @@ describe('protocol_custody_gap: all 9 sub-gaps', () => {
     )
   const canary = { handle: 'h-c', kind: 'mutationCanary', plaintext: 'kovo_tc_0123456789abcdef' }
 
-  it('sub_oracle_unresolved carries no sub-oracle', () => {
-    const f = protocol(roundState([]), 'protocol_state')
-    assert.deepEqual(f, {
-      kind: 'protocol_custody_gap',
-      subOracle: null,
-      subGap: { gap: 'sub_oracle_unresolved', named: 'protocol_state' },
-    })
-  })
-
   it('role_arm_missing: the first required role the round left untagged', () => {
-    const f = protocol(roundState([ex('parallel')]), 'protocol_state', 'serial_twin_race')
+    const f = protocol(roundState([ex('parallel')]), 'serial_twin_race')
     assert.equal(f.subOracle, 'serial_twin_race')
     assert.deepEqual(f.subGap, { gap: 'role_arm_missing', role: 'freshState' })
   })

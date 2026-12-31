@@ -455,7 +455,7 @@ describe('T1: a script throw after live traffic drains in-flight sends before cl
   it('the in-flight probe finishes before the deferred cleanup hop; the JS error and line lead', async t => {
     const { host, seen, counters } = await harness(t)
     const out = await host.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       mode: 'serial_twin_race',
       script: `
         const { owner } = kovo.users

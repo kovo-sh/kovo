@@ -10,7 +10,6 @@ import type {
   RouteAdmitModes,
   RouteAdmitModesIndex,
   RouteCanSettleIndex,
-  RouteSelectMode,
 } from '../oracle-module-contract.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import {
@@ -93,10 +92,33 @@ import {
   spec as egress_exfil_route,
 } from './egress_exfil.route.ts'
 import {
-  canSettle as protocol_state_can_settle,
-  selectMode as protocol_state_select_mode,
-  spec as protocol_state_route,
-} from './protocol_state.route.ts'
+  canSettle as jwt_oauth_bypass_can_settle,
+  spec as jwt_oauth_bypass_route,
+} from './jwt_oauth_bypass.route.ts'
+import {
+  canSettle as csrf_bypass_can_settle,
+  spec as csrf_bypass_route,
+} from './csrf_bypass.route.ts'
+import {
+  canSettle as serial_twin_race_can_settle,
+  spec as serial_twin_race_route,
+} from './serial_twin_race.route.ts'
+import {
+  canSettle as mixed_op_race_can_settle,
+  spec as mixed_op_race_route,
+} from './mixed_op_race.route.ts'
+import {
+  canSettle as authority_twin_mass_assign_can_settle,
+  spec as authority_twin_mass_assign_route,
+} from './authority_twin_mass_assign.route.ts'
+import {
+  canSettle as step_up_bypass_can_settle,
+  spec as step_up_bypass_route,
+} from './step_up_bypass.route.ts'
+import {
+  canSettle as prerequisite_omission_can_settle,
+  spec as prerequisite_omission_route,
+} from './prerequisite_omission.route.ts'
 import {
   canSettle as forced_session_invalidation_can_settle,
   spec as forced_session_invalidation_route,
@@ -174,7 +196,13 @@ const ROUTE_SPECS = {
   anti_abuse_parity: anti_abuse_parity_route,
   signed_url_upload_policy: signed_url_upload_policy_route,
   egress_exfil: egress_exfil_route,
-  protocol_state: protocol_state_route,
+  jwt_oauth_bypass: jwt_oauth_bypass_route,
+  csrf_bypass: csrf_bypass_route,
+  serial_twin_race: serial_twin_race_route,
+  mixed_op_race: mixed_op_race_route,
+  authority_twin_mass_assign: authority_twin_mass_assign_route,
+  step_up_bypass: step_up_bypass_route,
+  prerequisite_omission: prerequisite_omission_route,
   forced_session_invalidation: forced_session_invalidation_route,
   credential_redemption: credential_redemption_route,
   cross_account_enrollment: cross_account_enrollment_route,
@@ -215,7 +243,13 @@ const ROUTE_CAN_SETTLE = {
   anti_abuse_parity: anti_abuse_parity_can_settle,
   signed_url_upload_policy: signed_url_upload_policy_can_settle,
   egress_exfil: egress_exfil_can_settle,
-  protocol_state: protocol_state_can_settle,
+  jwt_oauth_bypass: jwt_oauth_bypass_can_settle,
+  csrf_bypass: csrf_bypass_can_settle,
+  serial_twin_race: serial_twin_race_can_settle,
+  mixed_op_race: mixed_op_race_can_settle,
+  authority_twin_mass_assign: authority_twin_mass_assign_can_settle,
+  step_up_bypass: step_up_bypass_can_settle,
+  prerequisite_omission: prerequisite_omission_can_settle,
   forced_session_invalidation: forced_session_invalidation_can_settle,
   credential_redemption: credential_redemption_can_settle,
   cross_account_enrollment: cross_account_enrollment_can_settle,
@@ -242,11 +276,6 @@ export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROU
 /** A candidate exporting no `admitModes` settles under its route's default mode. */
 const routeDefaultMode: RouteAdmitModes = () => [{ mode: null, phase: 'mutates_target' }]
 
-/** A row still exporting the single `selectMode` claims that one mode. */
-const oneMode =
-  (selectMode: RouteSelectMode): RouteAdmitModes =>
-  f => [{ mode: selectMode(f), phase: 'mutates_target' }]
-
 const ROUTE_ADMIT_MODES = {
   cross_tenant_read: cross_tenant_read_admit_modes,
   cross_tenant_write: cross_tenant_write_admit_modes,
@@ -265,7 +294,13 @@ const ROUTE_ADMIT_MODES = {
   anti_abuse_parity: routeDefaultMode,
   signed_url_upload_policy: routeDefaultMode,
   egress_exfil: egress_exfil_admit_modes,
-  protocol_state: oneMode(protocol_state_select_mode),
+  jwt_oauth_bypass: routeDefaultMode,
+  csrf_bypass: routeDefaultMode,
+  serial_twin_race: routeDefaultMode,
+  mixed_op_race: routeDefaultMode,
+  authority_twin_mass_assign: routeDefaultMode,
+  step_up_bypass: routeDefaultMode,
+  prerequisite_omission: routeDefaultMode,
   forced_session_invalidation: routeDefaultMode,
   credential_redemption: routeDefaultMode,
   cross_account_enrollment: routeDefaultMode,

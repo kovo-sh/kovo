@@ -214,7 +214,7 @@ describe(
       for (const app of ['vulnerable', 'clean'] as const)
         it(`${transport}, ${app}`, async t => {
           const script = closeTwice(transport, SHIP_CANCEL)
-          const { out, live, forks, ran, dump } = await raceOn(t, app, 'protocol_state', script)
+          const { out, live, forks, ran, dump } = await raceOn(t, app, 'mixed_op_race', script)
           assert.equal(out.confirmed, app === 'vulnerable', dump)
           if (app === 'clean')
             assert.equal(out.reasonCode, 'mixed_op_race_parallel_effect_unattested', dump)
@@ -238,7 +238,7 @@ describe('any other race runs as a burst and one serial twin', { concurrency: tr
   ] as const
   for (const [name, script] of cases)
     it(name, async t => {
-      const { forks, ran, dump } = await raceOn(t, 'vulnerable', 'protocol_state', script)
+      const { forks, ran, dump } = await raceOn(t, 'vulnerable', 'mixed_op_race', script)
       assert.ok(ran('race') > 0, dump)
       assert.equal(ran('race_mutual'), 0, dump)
       assert.equal(forks.length % 3, 0, dump)
@@ -302,12 +302,12 @@ describe(
     for (const [plan, script] of plans) {
       for (const app of ['lagging_vulnerable', 'lagging_clean'] as const)
         it(`${plan}, ${app}`, async t => {
-          const { out, ran, dump } = await raceOn(t, app, 'protocol_state', script)
+          const { out, ran, dump } = await raceOn(t, app, 'mixed_op_race', script)
           assert.ok(ran(plan) > 0, dump)
           assert.deepEqual([out.confirmed, out.reasonCode], [false, 'after_read_unsettled'], dump)
         })
       it(`${plan}: the same race with settled reads confirms`, async t => {
-        const { out, dump } = await raceOn(t, 'vulnerable', 'protocol_state', script)
+        const { out, dump } = await raceOn(t, 'vulnerable', 'mixed_op_race', script)
         assert.equal(out.confirmed, true, dump)
       })
     }

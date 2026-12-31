@@ -40,7 +40,7 @@ function exchange(over: Partial<RecordedProveExchange> & { seq: number }): Recor
 }
 
 const csrfMode = () => {
-  const mode = resolveOracleRoute('protocol_state')?.spec.modes.find(m => m.mode === 'csrf_bypass')
+  const mode = resolveOracleRoute('csrf_bypass')?.spec.modes.find(m => m.mode === 'csrf_bypass')
   assert.ok(mode, 'csrf_bypass registry contract')
   return mode
 }

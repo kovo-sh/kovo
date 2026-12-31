@@ -163,7 +163,7 @@ describe('planNegControls', () => {
     })
     assert.deepEqual(armed, [{ kind: 'anon_replay', probe, plan }])
     for (const call of [
-      { oracle: 'protocol_state', mode: 'csrf_bypass' },
+      { oracle: 'csrf_bypass', mode: 'csrf_bypass' },
       { oracle: 'egress_exfil', mode: undefined },
       { oracle: 'field_scope_rls', mode: 'secret_mint' },
       { oracle: 'temporal_revocation', mode: 'same_surface_reuse' },

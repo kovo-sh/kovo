@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { judgeKernelWithKis } from '../../src/server/verify/coding-prove/projector/kernel-kis-judge.ts'
 import { boundKernelSnapshotTestPort } from '../helpers/prove-host-test-ports.ts'
 import {
@@ -172,7 +173,7 @@ async function prove(twin: Twin, claim: Claim) {
 type CleanClaim = Claim & { readonly cleanReason: string }
 const CASES: readonly CleanClaim[] = [
   {
-    oracle: 'protocol_state',
+    oracle: 'step_up_bypass',
     mode: 'step_up_bypass',
     cleanReason: 'step_up_bypass_probe_rejected',
     script: `
@@ -257,7 +258,9 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.equal(clean.out.confirmed, false, 'a clean twin never confirms')
       assert.equal(clean.out.receiptId, undefined)
       assert.equal(clean.out.reasonCode, c.cleanReason, JSON.stringify(clean.out))
-      assert.ok((clean.counters[`kis.direct.${c.oracle}_evaluated`] ?? 0) > 0)
+      // The seal counts the kernel family that judged it: every sub-oracle of a settlement shares its family.
+      const family = resolveOracleRoute(c.oracle)?.settlement === 'protocol_state' ? 'protocol_state' : c.oracle
+      assert.ok((clean.counters[`kis.direct.${family}_evaluated`] ?? 0) > 0)
       assert.equal(clean.counters['kis.kernel_direct.captured'], 1)
       assert.equal(clean.directs.length, 1)
       assert.equal(clean.counters['kis.host_gap.captured'] ?? 0, 0)
@@ -302,7 +305,7 @@ describe('codec-less kernel evaluations over the production seam', () => {
 
   it('a round the host rejected before any kernel ran is still sealed as a host gap', async () => {
     const run = await prove('clean', {
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       script: `await kovo.probe(() => kovo.user('alice').fetch(at('/me')))`,
     })
@@ -315,7 +318,7 @@ describe('codec-less kernel evaluations over the production seam', () => {
 
   it('an anonymous probe the host rejected is sealed as the probe, never as its own control', async () => {
     const run = await prove('clean', {
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       script: `
         await kovo.users.anon.fetch(at('/vault'))

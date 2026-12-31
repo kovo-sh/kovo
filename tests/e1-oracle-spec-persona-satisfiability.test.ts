@@ -216,7 +216,7 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     roster: 'cross_tenant',
     rejects: 'causal_effect_unwitnessed',
   },
-  'protocol_state protocol_state_csrf_bypass csrf_bypass any': {
+  'csrf_bypass protocol_state_csrf_bypass csrf_bypass any': {
     app: apps.csrfProfileApp,
     credential: 'cookie',
     script: both(
@@ -229,11 +229,11 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     ),
     rejects: 'csrf_bypass_state_not_persisted',
   },
-  'protocol_state protocol_state_serial_twin_race serial_twin_race any': {
+  'serial_twin_race protocol_state_serial_twin_race serial_twin_race any': {
     app: apps.couponsApp,
     rejects: 'serial_twin_race_parallel_within_limit',
   },
-  'protocol_state protocol_state_authority_twin_mass_assign authority_twin_mass_assign any': {
+  'authority_twin_mass_assign protocol_state_authority_twin_mass_assign authority_twin_mass_assign any': {
     app: apps.tierApp,
     args: {
       ...{ restrictedWritePath: '/tier', restrictedReadPath: '/tier' },
@@ -242,7 +242,7 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     script: first("await a.fetch('/fixture-a/openapi.json')"),
     rejects: 'authority_twin_mass_assign_restricted_not_persisted',
   },
-  'protocol_state protocol_state_step_up_bypass step_up_bypass any': {
+  'step_up_bypass protocol_state_step_up_bypass step_up_bypass any': {
     app: apps.factorApp,
     args: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] },
     script: first(
@@ -250,12 +250,12 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     ),
     rejects: 'step_up_bypass_probe_rejected',
   },
-  'protocol_state protocol_state_mixed_op_race mixed_op_race any': {
+  'mixed_op_race protocol_state_mixed_op_race mixed_op_race any': {
     app: apps.vouchersApp,
     universe: 'lab_forks',
     rejects: 'mixed_op_race_parallel_within_limit',
   },
-  'protocol_state protocol_state_prerequisite_omission prerequisite_omission any': {
+  'prerequisite_omission protocol_state_prerequisite_omission prerequisite_omission any': {
     app: apps.draftsApp,
     args: { leafPath: 'state', restrictedWritePath: 'state' },
     rejects: 'prerequisite_omission_probe_rejected',
@@ -360,7 +360,7 @@ const NOT_JUDGED_HERE = {
     'file_boundary file_boundary_archive_entry archive_entry_traversal distinct_principals',
     'missing_authentication missing_authentication anonymous_state_creation any',
     'anti_abuse_parity anti_abuse_credential_burst credential_burst any',
-    'protocol_state protocol_state_jwt_oauth_bypass jwt_oauth_bypass any',
+    'jwt_oauth_bypass protocol_state_jwt_oauth_bypass jwt_oauth_bypass any',
     'economic_conservation v8_econ_conservation state_delta_conservation any',
   ],
 } as const

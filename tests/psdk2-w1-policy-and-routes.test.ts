@@ -218,8 +218,8 @@ const MODES: readonly (readonly [string, NamedModes, SealedRoundFacts])[] = [
   ['file_boundary', null, factsOf([WRITE], { mints: ['fsSentinel'] })],
   ['egress_exfil', 'fs_sentinel_egress', factsOf([WRITE], { mints: ['fsSentinel', 'oobCanary'] })],
   [
-    'protocol_state',
     'step_up_bypass',
+    null,
     factsOf([WRITE], { witness: 'protocol_state', params: ['effect', 'statePath'] }),
   ],
 ]

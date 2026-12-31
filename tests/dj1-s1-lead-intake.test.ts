@@ -51,7 +51,7 @@ function row(
   id: string,
   reasonCode: string,
   facts: readonly FactSpec[],
-  oracle = 'protocol_state',
+  oracle = 'step_up_bypass',
 ): SealedKisRow {
   const snapshot = {
     schemaVersion: 1,
@@ -106,13 +106,13 @@ test('TP: every structural block on a live authenticated 2xx probe admits as a s
   assert.equal(drops.size, 0)
 })
 
-test('TP: a protocol_state step-up custody block keeps its sealed snapshot id and the probe as its witness', () => {
+test('TP: a step-up custody block keeps its sealed snapshot id and the probe as its witness', () => {
   const { leads } = select([
     liveRow('kis-step', 'missing_protocol_state_custody', '/api/step-up/transfer'),
   ])
   assert.equal(leads.length, 1)
   const [lead] = leads
-  assert.equal(lead!.oracle, 'protocol_state')
+  assert.equal(lead!.oracle, 'step_up_bypass')
   assert.equal(lead!.probeExchangeId, 'kis-step-prb')
   assert.deepEqual(lead!.witnesses, [
     { kind: 'wire_probe_2xx', exchangeIds: ['kis-step-prb', 'kis-step-anon'] },

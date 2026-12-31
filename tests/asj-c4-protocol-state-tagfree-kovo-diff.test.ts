@@ -310,7 +310,7 @@ describe('ASJ-R4 step_up_bypass: zero-tag kovo.probe + Hook 1 unauthControl on a
     })
     const args = { base: `/${twin}` }
     const out = await prove({
-      oracle: 'protocol_state',
+      oracle: 'step_up_bypass',
       mode: 'step_up_bypass',
       script: STEP_UP_SCRIPT,
       args,
