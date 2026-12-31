@@ -16,7 +16,7 @@ import {
 } from '../../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
   openPolicyClaimsOf,
-  withoutContradictedPremise,
+  withoutContradictedClaim,
   type ScopedCrossCandidateVeto,
   scopedVetoesOf,
 } from '../../src/server/verify/coding-prove/scoped-candidate-veto.ts'
@@ -139,14 +139,14 @@ describe('one access is reviewed under the boundary it crossed', () => {
   const both = ['cross_tenant_write', 'intra_tenant_rbac', 'missing_authentication']
 
   it('TP twin: the claim of the crossed boundary stays, beside every claim that rests on neither', () => {
-    assert.deepEqual(withoutContradictedPremise(both, 'cross_tenant'), [both[0], both[2]])
-    assert.deepEqual(withoutContradictedPremise(both, 'same_tenant'), [both[1], both[2]])
+    assert.deepEqual(withoutContradictedClaim(both, 'tenancy'), [both[0], both[2]])
+    assert.deepEqual(withoutContradictedClaim(both, 'intra_tenant_rbac'), [both[1], both[2]])
   })
 
   it('nothing is dropped when the boundary is unknown, or no claim of its kind is open', () => {
-    assert.deepEqual(withoutContradictedPremise(both, 'unstated'), both)
-    assert.deepEqual(withoutContradictedPremise([both[1]!], 'cross_tenant'), [both[1]])
-    assert.deepEqual(withoutContradictedPremise([both[0]!], 'same_tenant'), [both[0]])
+    assert.deepEqual(withoutContradictedClaim(both, 'none'), both)
+    assert.deepEqual(withoutContradictedClaim([both[1]!], 'tenancy'), [both[1]])
+    assert.deepEqual(withoutContradictedClaim([both[0]!], 'intra_tenant_rbac'), [both[0]])
   })
 })
 
@@ -249,7 +249,12 @@ const FOREIGN_READ = `
 describe('3. a claim a kernel capsule already holds open is never sealed again', () => {
   for (const oracle of ['cross_tenant_read', UNIVERSAL_PROVE_ORACLE])
     it(`${oracle}: one open read on an attested fork is one lead`, async () => {
-      const round = { oracle, tenants: TWO_WORKSPACES, script: FOREIGN_READ, guard: 'none' } as const
+      const round = {
+        oracle,
+        tenants: TWO_WORKSPACES,
+        script: FOREIGN_READ,
+        guard: 'none',
+      } as const
       const r = await proveOnForks(round)
       assert.equal(r.out.confirmed, false, r.why)
       const sealed = r.rows

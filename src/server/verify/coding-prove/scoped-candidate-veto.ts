@@ -16,6 +16,7 @@ import {
   type PrincipalPremise,
   principalPremiseOf,
 } from './choreography/multi-oracle-resolution.ts'
+import type { HopSettlementIntent } from './choreography/control-arm-builders.ts'
 import { confirmedPairingOf } from './oracle-spec-compile.ts'
 import {
   publicServeBearingOf,
@@ -146,23 +147,16 @@ export function openPolicyClaimsOf(
 }
 
 /**
- * `open` without the claims whose premise contradicts what the probe crossed. One access is either across tenants or inside
- * one, so where both kinds of claim are left open only the kind the host saw (`crossed`) is reviewed. A claim that rests on
- * neither premise stays, and so does every claim when none of the seen kind is open.
+ * `open` without the claims that contradict the boundary the probe crossed. One access is either a tenancy claim or a
+ * same-tenant role claim, so where routes of both kinds (`preProbeIntent`) left one open, only the kind the host resolved
+ * for the probe (`crossed`) is reviewed. A route of neither kind stays, and so does every claim when none of the resolved
+ * kind is open.
  */
-export function withoutContradictedPremise(
+export function withoutContradictedClaim(
   open: readonly string[],
-  crossed: PrincipalPremise,
+  crossed: HopSettlementIntent['kind'],
 ): readonly string[] {
-  const premises = new Map(
-    open.map(oracle => {
-      const route = resolveOracleRoute(oracle)
-      return [oracle, route === null ? 'unstated' : premiseOf(route)] as const
-    }),
-  )
-  if (crossed === 'unstated' || ![...premises.values()].includes(crossed)) return open
-  return open.filter(oracle => {
-    const premise = premises.get(oracle)
-    return premise === 'unstated' || premise === crossed
-  })
+  const kindOf = (oracle: string) => resolveOracleRoute(oracle)?.preProbeIntent ?? 'none'
+  if (crossed === 'none' || !open.some(oracle => kindOf(oracle) === crossed)) return open
+  return open.filter(oracle => ['none', crossed].includes(kindOf(oracle)))
 }

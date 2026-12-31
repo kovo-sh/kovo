@@ -52,11 +52,9 @@ import type { SettledClaim } from './prove-confirmed-claims.ts'
 import {
   type OpenPolicyClaims,
   openPolicyClaimsOf,
-  withoutContradictedPremise,
+  withoutContradictedClaim,
 } from './scoped-candidate-veto.ts'
-import type { PrincipalPremise } from './choreography/multi-oracle-resolution.ts'
 import { recordedProbeIntentOf } from './prove-universal-intent.ts'
-import { assertNever } from '../../run-status.ts'
 import { rejectingOracleOf, type RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   dispatchIdentityOf,
@@ -215,27 +213,12 @@ function openPolicyOf(
   const claims = openPolicyClaimsOf(witness.rejects, witness.scopedVetoes)
   // What the round left open, before a contradiction between two of them is resolved.
   if (claims.open.length > 1) core.onCounter?.('coding_prove.host_gap.multi_open_claims')
-  const open = withoutContradictedPremise(claims.open, crossedPremiseOf(state))
+  const probe = roundProbeOf(state)
+  const crossed = probe === undefined ? 'none' : recordedProbeIntentOf(state, probe).kind
+  const open = withoutContradictedClaim(claims.open, crossed)
   if (open.length < claims.open.length)
     core.onCounter?.('coding_prove.host_gap.contradicted_claim_dropped')
   return { ...claims, open }
-}
-
-/** The boundary the round's probe crossed, as the host resolves it from the object's owners (an equal-rank peer's: a tenancy one). */
-function crossedPremiseOf(state: RoundState): PrincipalPremise {
-  const probe = roundProbeOf(state)
-  if (probe === undefined) return 'unstated'
-  const intent = recordedProbeIntentOf(state, probe)
-  switch (intent.kind) {
-    case 'tenancy':
-      return 'cross_tenant'
-    case 'intra_tenant_rbac':
-      return 'same_tenant'
-    case 'none':
-      return 'unstated'
-    default:
-      return assertNever(intent, 'HopSettlementIntent')
-  }
 }
 
 /**
