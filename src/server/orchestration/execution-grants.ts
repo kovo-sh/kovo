@@ -3,6 +3,7 @@
  * audit + circuit handling), and capability vaults.
  */
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
+import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
@@ -65,14 +66,21 @@ export function projectReposMount(
   }
 }
 
+/** Only a typed missing-row lookup proves the run or assignment is gone; any other read fault says nothing about it. */
+function isMissingRow(error: unknown): boolean {
+  return error instanceof RunNotFoundError || error instanceof AssignmentNotFoundError
+}
+
+/** Whether the job may still act. A storage read fault (e.g. `SQLITE_BUSY`) is thrown, never read as a revocation. */
 export function authorize(ctx: ExecutionContext, job: Active): boolean {
   let current: Assignment
   let run: Run
   try {
     current = ctx.storage.worker(job.assignment.id)
     run = ctx.storage.run(current.runId)
-  } catch {
-    return false
+  } catch (error) {
+    if (isMissingRow(error)) return false
+    throw error
   }
   if (current.lease !== job.assignment.lease) return false
   if (!['running', 'waiting_approval'].includes(current.status)) return false
@@ -93,21 +101,23 @@ export function check(ctx: ExecutionContext, job: Active): Run {
   return ctx.storage.run(job.assignment.runId)
 }
 
+/** Whether the task still serves its run's current goal and scope. A storage read fault is thrown, as in `authorize`. */
 export function currentCoordinator(
   ctx: ExecutionContext,
   runId: string,
   task: CoordinatorTask,
 ): boolean {
+  if (task.controller.signal.aborted) return false
   try {
     const run = ctx.storage.run(runId)
     return (
       run.status === 'running' &&
       run.goalRevision === task.goalRevision &&
-      (task.scopeRevision === undefined || run.scopeRevision === task.scopeRevision) &&
-      !task.controller.signal.aborted
+      (task.scopeRevision === undefined || run.scopeRevision === task.scopeRevision)
     )
-  } catch {
-    return false
+  } catch (error) {
+    if (isMissingRow(error)) return false
+    throw error
   }
 }
 

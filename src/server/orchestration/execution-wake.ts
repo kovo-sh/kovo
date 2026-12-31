@@ -37,6 +37,7 @@ import {
 /** Per-run wake steps whose failure is reported instead of treated as a deleted run. */
 type WakeStep =
   | 'job_revoke'
+  | 'coordinator_revoke'
   | 'persona_auth_reconcile'
   | 'run_lookup'
   | 'run_unavailable_disposal'
@@ -79,10 +80,15 @@ export function wakeExecution(ctx: ExecutionContext): void {
   }
 
   for (const [runId, task] of ctx.coordinator) {
-    if (!currentCoordinator(ctx, runId, task)) task.controller.abort()
+    wakeStep(ctx, runId, 'coordinator_revoke', () => {
+      if (!currentCoordinator(ctx, runId, task)) task.controller.abort()
+    })
   }
   for (const [runId, task] of ctx.threatModeling) {
-    if (!currentCoordinator(ctx, runId, task)) task.controller.abort(runTaskAbortReason(ctx, runId))
+    wakeStep(ctx, runId, 'coordinator_revoke', () => {
+      if (!currentCoordinator(ctx, runId, task))
+        task.controller.abort(runTaskAbortReason(ctx, runId))
+    })
   }
 
   // Stop background login-persona session refreshers for any run that paused, stopped, failed, or completed.
