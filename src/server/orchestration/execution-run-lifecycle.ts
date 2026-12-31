@@ -271,6 +271,7 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
   })
 
   ctx.actors.set(runId, actor)
+  ctx.lastActorRunId = runId
   return actor
 }
 
@@ -473,6 +474,9 @@ export function stopExecution(ctx: ExecutionContext): Promise<void> {
 }
 
 async function performStop(ctx: ExecutionContext) {
+  // The engine's own teardown steps are told to the runs still open, and to the last one: a CLI scan's is over by now.
+  const tracedRuns = new Set([...ctx.actors.keys(), ...ctx.disposingRuns.keys()])
+  if (ctx.lastActorRunId !== null) tracedRuns.add(ctx.lastActorRunId)
   ctx.stopped = true
   ctx.startup = null
   unregisterExecutionInstance(ctx.storage.directory, ctx)
@@ -519,7 +523,10 @@ async function performStop(ctx: ExecutionContext) {
   } catch {
     /* teardown is best-effort */
   }
-  await closeOwnedScopedBrowser(ctx.browser, ctx.ownsBrowser) // terminate pooled Chromium + EgressLoopbackProxy so the process can exit
+  // Terminate pooled Chromium + EgressLoopbackProxy so the process can exit.
+  await closeOwnedScopedBrowser(ctx.browser, ctx.ownsBrowser, (kind, message, detail) => {
+    for (const runId of tracedRuns) ctx.safeEvent(runId, kind, message, detail)
+  })
   for (const assignmentId of [...ctx.workerSessionClones.keys()])
     disposeWorkerSessionClones(ctx, assignmentId)
   for (const runId of [...ctx.capabilityVaults.keys()]) {

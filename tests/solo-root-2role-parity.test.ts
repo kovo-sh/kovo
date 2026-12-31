@@ -16,6 +16,7 @@ import { it } from 'node:test'
 import { createSynthLlmServer } from '../scripts/lib/synth-llm/server.ts'
 import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-llm/types.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
+import { TEARDOWN_STEP_EVENT } from '../src/server/orchestration/teardown-steps.ts'
 import { Store } from '../src/server/store.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { RESULTS_EVENT } from '../src/server/observability/post-loop-results.ts'
@@ -207,7 +208,18 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
     const { body } = detail as { body: Record<string, unknown> }
     return body['kind'] === 'file_exported' ? [body] : []
   })
+  const steps = store.eventsOfKinds(runId, [TEARDOWN_STEP_EVENT]).map(({ detail }) => detail)
   store.close() // the next scan needs the data directory
+  assert.deepEqual(
+    steps.map(step => [step['step'], step['state']]),
+    [
+      ['engine_stop', 'started'],
+      ['browser_close', 'started'],
+      ['browser_close', 'done'],
+      ['engine_stop', 'done'],
+    ],
+    report,
+  )
   assert.deepEqual(
     exported.map(body => body['artifact']),
     ['markdown', 'sarif', 'leads', 'summary'],
