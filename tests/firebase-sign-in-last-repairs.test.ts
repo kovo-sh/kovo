@@ -16,6 +16,7 @@ import {
   vendorBrowser,
   type Asked,
 } from './helpers/firebase-sign-in-review-lab.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const QUOTED = 'lab-"ada"\\pass/é-1'
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
@@ -131,7 +132,11 @@ describe('the ID token that a scan hands to the service', () => {
     for (const password of ['password', 'firebase', ADA.email]) {
       const at = given.length / 2
       const secrets = [password, ADA.email, given, given.slice(0, at), given.slice(at)]
-      const send = vendorBrowser(lab, { kind: 'scan', passwords: () => [password] }, secrets)
+      const send = vendorBrowser(
+        lab,
+        scanBrowser(() => [password]),
+        secrets,
+      )
       assert.equal(await send(read(given)), 'answered 200', password)
     }
   })
@@ -141,7 +146,11 @@ describe('the ID token that a scan hands to the service', () => {
     const given = token(CLAIMS)
     const half = given.slice(0, given.lastIndexOf('.'))
     const secrets = [QUOTED, ADA.email, given, half]
-    const send = vendorBrowser(lab, { kind: 'scan', passwords: () => [QUOTED] }, secrets)
+    const send = vendorBrowser(
+      lab,
+      scanBrowser(() => [QUOTED]),
+      secrets,
+    )
     assert.equal(await send(read(token({ ...CLAIMS, sub: 'bob' }))), 'answered 200')
     for (const built of [
       token({ ...CLAIMS, note: QUOTED }),

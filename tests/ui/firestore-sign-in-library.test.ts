@@ -4,7 +4,8 @@
  * Firestore server, in front of a stand-in for Google's emulator (`fake-firestore-channels.ts`), and both go by a clock that the
  * test moves. In every version Ada signs in, twice: on a page that then closes and keeps its documents in the browser, and on
  * one that stays open, hears of somebody else's change, and goes on after its token ran out. She also signs in to an app that needs
- * the profile before it asks its own server for a session, however long the profile takes. What a page may not do there:
+ * the profile before it asks its own server for a session, however long the profile takes. And to two apps that write her own record
+ * during the sign-in and wait for it, five times each. What a page may not do there:
  * `tests/firestore-sign-in-rules.test.ts` and `tests/ui/firestore-sign-in-pages.test.ts`.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`: the library comes from a small image with pinned npm packages.
@@ -57,13 +58,17 @@ const loaded = (version: Version, store: Store, code: string): string =>
       const db = firebase.firestore()
       ${store === 'browser' ? 'db.enablePersistence()' : ''}
       const watch = (path, then, failed) => db.doc(path).onSnapshot(got => then(got.data()), failed)
+      const read = path => db.doc(path).get().then(got => got.data())
+      const now = () => firebase.firestore.FieldValue.serverTimestamp()
+      const write = (path, data, how = {}) => db.doc(path).set(data, how)
       ${code}</script>`
     : `<script type="importmap">
       {"imports":{"https://www.gstatic.com/firebasejs/${version}/firebase-app.js":"/lib/app.js"}}</script>
       <script type="module">
       import { initializeApp } from '/lib/app.js'
       import { getAuth, onAuthStateChanged, signInWithEmailAndPassword } from '/lib/auth.js'
-      import { doc, enableIndexedDbPersistence, getFirestore, initializeFirestore, onSnapshot } from '/lib/firestore.js'
+      import { doc, enableIndexedDbPersistence, getDoc, getFirestore, initializeFirestore, onSnapshot, serverTimestamp, setDoc }
+        from '/lib/firestore.js'
       ${version === '9.9.0' ? '' : "import { persistentLocalCache } from '/lib/firestore.js'"}
       const app = initializeApp(${CONFIG})
       const auth = getAuth(app)
@@ -71,6 +76,9 @@ const loaded = (version: Version, store: Store, code: string): string =>
       const onUser = then => onAuthStateChanged(auth, then)
       ${store === 'browser' ? kept(version) : 'const db = getFirestore(app)'}
       const watch = (path, then, failed) => onSnapshot(doc(db, path), got => then(got.data()), failed)
+      const read = path => getDoc(doc(db, path)).then(got => got.data())
+      const now = () => serverTimestamp()
+      const write = (path, data, how = {}) => setDoc(doc(db, path), data, how)
       ${code}</script>`
 /**
  * The app has one page: a form under a greeting that everybody may read, and in its place the profile of whoever is signed in. Both
@@ -109,6 +117,27 @@ const PROFILE_FIRST = `
     await fetch('/session', { method: 'POST', body })
   }))`
 
+/** A page that shows who signed in only after it did `then` with the account's own record. */
+const recordFirst = (then: string): string => `
+  const tell = text => fetch('/seen?' + encodeURIComponent(text))
+  document.getElementById('login').addEventListener('submit', async event => {
+    event.preventDefault()
+    const { email, password } = Object.fromEntries(new FormData(event.target))
+    const { user } = await signIn(email, password)
+    const record = 'kc_signed/' + user.uid
+    ${then}
+    document.getElementById('who').textContent = email
+    document.getElementById('login').remove()
+  })`
+const WRITES_EACH_TIME = recordFirst(
+  `await write(record, { t: email, seenAt: now() }, { merge: true })`,
+)
+const MAKES_IT_ONCE = recordFirst(
+  `const found = await read(record)
+    await tell(found ? 'found it' : 'made it')
+    if (!found) await write(record, { t: email, seenAt: now() })`,
+)
+
 function appWith(library: FirebaseLibraries<Version>, version: Version): AppRoutes {
   const script = (body: string) => () => ({ headers: { 'content-type': 'text/javascript' }, body })
   const page =
@@ -121,6 +150,8 @@ function appWith(library: FirebaseLibraries<Version>, version: Version): AppRout
     'GET /login': page('memory'),
     'GET /keeps': page('browser'),
     'GET /profile-first': page('memory', PROFILE_FIRST),
+    'GET /writes-each-time': page('memory', WRITES_EACH_TIME),
+    'GET /makes-it-once': page('memory', MAKES_IT_ONCE),
     'POST /session': () => ({ headers: { 'set-cookie': 'sid=session-of-ada; Path=/; HttpOnly' } }),
   }
 }
@@ -219,5 +250,33 @@ test('Ada signs in to a page that shows her profile from Firestore', { skip: SKI
         app.seen.filter(text => /^(?:refused|error)/.test(text)),
         [],
       )
+    })
+})
+
+test('Ada signs in to an app that writes her own record', { skip: SKIP }, async t => {
+  const library = await firebaseLibraries(t, VERSIONS)
+  for (const version of ['13.5.1', '8.10.1'] as const)
+    await t.test(`firebase ${version}`, async t => {
+      const lab = await startFirebaseLab(t, 'firestore')
+      const { emulator } = lab.firestore
+      const app = await startApp(t, appWith(library, version))
+      const kovo = kovoProject(t, lab, app, TIME_LIMIT_MS)
+      const record = () => emulator.fieldsOf('kc_signed/ada')?.t.stringValue
+      const signsIn = async (page: string, handle: string) => {
+        const from = Date.now()
+        const { heldBack } = await kovo.signIn(handle, ADA, `/${page}`)
+        assert.deepEqual([heldBack, record()], [[], ADA.email])
+        return Date.now() - from
+      }
+      for (const page of ['makes-it-once', 'writes-each-time']) {
+        const took: number[] = []
+        for (let i = 0; i < 5; i++) took.push(await signsIn(page, `${page}-${i}`))
+        t.diagnostic(`${page}: ${took.join(', ')} ms`)
+      }
+      assert.deepEqual(app.seen, ['made it', ...Array(4).fill('found it')])
+      const { length } = emulator.received().filter(({ path }) => path.endsWith(':commit'))
+      assert.equal(length, 1 + 5)
+      emulator.slow.changeMs = 2_000
+      t.diagnostic(`2 s for the change: ${await signsIn('writes-each-time', 'slow')} ms`)
     })
 })

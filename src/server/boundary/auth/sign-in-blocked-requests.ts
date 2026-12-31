@@ -9,6 +9,7 @@
  */
 import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { EgressDenyCode } from '../egress/gateway.ts'
+import { asksFirestore } from '../egress/lab-firestore-service.ts'
 import { hideValues, shownAddress, shownPath } from './login-observation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
@@ -239,8 +240,14 @@ function coveredRequests(
  * By rule, code, method, origin and path: a refused poll is sent again and again, each time with another query. One that makes
  * nothing never stands for another write to the same address.
  */
-const keyOf = ({ refusedBy, code, method, origin, url, makesNothing }: Refusal): string =>
+const placeOf = ({ refusedBy, code, method, origin, url, makesNothing }: Refusal): string =>
   [refusedBy, code, method, makesNothing, origin + new URL(url).pathname].join(' ')
+
+const ofFirestore = ({ url }: { readonly url: string }): boolean => asksFirestore(new URL(url))
+
+/** At Firestore all changes go to one address, and only the reason names what each was for. */
+const keyOf = (refusal: Refusal): string =>
+  ofFirestore(refusal) ? `${placeOf(refusal)} ${refusal.reason}` : placeOf(refusal)
 
 const costOf = (cost: RefusalCost): number => COSTS.indexOf(cost)
 
@@ -253,6 +260,18 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
   const note = (sight: SignInSight): void => void record.push({ sight, attempt })
   const noteRefusal = (refusal: Refusal): void => {
     const key = keyOf(refusal)
+    // A page tries a refused change again when the sign-in is over, and then it is refused for that alone.
+    if (
+      refusal.cost === 'nothing' &&
+      ofFirestore(refusal) &&
+      record.some(
+        ({ sight }) =>
+          sight.kind === 'refused' &&
+          sight.refusal.cost !== 'nothing' &&
+          placeOf(sight.refusal) === placeOf(refusal),
+      )
+    )
+      return
     const index = attempt.refusals.get(key)
     const known = index === undefined ? undefined : record[index]?.sight
     if (index === undefined || known?.kind !== 'refused') {
@@ -434,6 +453,12 @@ export function blockedRequestMessage(first: SignInBlockedRequest, requests: num
   const more = requests > 1 ? `, and ${requests - 1} more` : ''
   const reason = first.reason.endsWith('.') ? first.reason.slice(0, -1) : first.reason
   const lost = (): string => {
+    const data = URL.parse(first.url ?? '')
+    if (data !== null && asksFirestore(data))
+      return (
+        `The page asked the lab's Firestore for something that Kovo does not let it do, and this is the likely reason why the ` +
+        `sign-in did not finish: ${reason}${more}. If the page wants to make a record there, let the lab's seed make it.`
+      )
     const what = first.resourceType === 'script' ? 'a script' : 'a request'
     const path = first.url === null ? 'an unknown address' : new URL(first.url).pathname
     const whose = first.overHttps

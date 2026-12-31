@@ -1,23 +1,35 @@
 /**
- * What is said in a channel `Listen` of the lab's Firestore: by the page, whose every message is read before it leaves, and by the
- * server, whose word alone says when a target is complete. The channels of a browser, and what may pass: `lab-firestore-service.ts`.
+ * What is said in a channel of the lab's Firestore: by the page, whose every message is read before it leaves, and by the server, whose
+ * word alone says when a target of the channel `Listen` is complete. The channel `Write`: `lab-firestore-changes.ts`. The channels of a
+ * browser, and what may pass: `lab-firestore-service.ts`.
  *
  * Google's browser library writes both sides as WebChannel, version 8 (`packages/cli/assets/lab-firestore/frames.mjs`): numbered
  * messages, those of the page in the fields `req<i>___data__` of a form, those of the server in pieces of `<length>\n<JSON>`.
  */
-import { jsonObject } from './lab-firebase-service.ts'
+import { jsonObject, type JsonObject } from './lab-firebase-service.ts'
 
-/** One message of the page. `adds`, `letsGo`: the page's number of the target it asks for, or wants no longer. */
+/** One message of the page, whole. `number`: null for one that the form does not count: nobody takes it, and it leaves all the same. */
+export interface PageMessage {
+  readonly number: number | null
+  readonly said: JsonObject
+}
+
+/** What a message in the channel `Listen` asks. `adds`, `letsGo`: the page's number of the target it asks for, or wants no longer. */
 export interface ListenMessage {
   readonly number: number
   readonly adds: number | null
   readonly letsGo: number | null
 }
 
+/** `form`: the same form, with every message written anew from what was read. */
 export type PageWords =
-  | { readonly kind: 'said'; readonly messages: readonly ListenMessage[] }
+  | {
+      readonly kind: 'said'
+      readonly messages: readonly PageMessage[]
+      readonly form: URLSearchParams
+    }
   | { readonly kind: 'no_object' }
-  /** `field`: what stands in a message beside the fields of a `ListenRequest`. */
+  /** `field`: a field of the form that belongs to a message and is not the message. */
   | { readonly kind: 'more'; readonly field: string }
 
 // @syntactic-regex: wire-grammar `google.firestore.v1.ListenRequest` — all its fields, as the library writes them
@@ -37,30 +49,46 @@ const numberIn = (value: unknown): number | null =>
 /** The messages in the form of a request, each read whole, also one that the form does not count. */
 export function readPageWords(form: URLSearchParams): PageWords {
   const [first, count] = ['ofs', 'count'].map(name => Number(form.get(name) ?? Number.NaN))
-  const messages: ListenMessage[] = []
+  const messages: PageMessage[] = []
+  const written = new URLSearchParams()
   for (const [name, text] of form) {
     const [, place, part] = FIELD_OF_MESSAGE.exec(name) ?? []
-    if (place === undefined || part === undefined) continue
+    if (place === undefined || part === undefined) {
+      written.append(name, text)
+      continue
+    }
     if (part !== DATA) return { kind: 'more', field: part }
     const said = jsonObject(text)
     if (said === null) return { kind: 'no_object' }
-    const more = Object.keys(said).find(field => !MESSAGE_FIELDS.has(field))
-    if (more !== undefined) return { kind: 'more', field: more }
-    if (first === undefined || count === undefined || !(Number(place) < count)) continue
-    const { addTarget } = said
-    messages.push({
-      number: first + Number(place),
-      adds:
-        typeof addTarget === 'object' && addTarget !== null && 'targetId' in addTarget
-          ? numberIn(addTarget.targetId)
-          : null,
-      letsGo: numberIn(said.removeTarget),
-    })
+    written.append(name, JSON.stringify(said))
+    const isCounted = first !== undefined && count !== undefined && Number(place) < count
+    messages.push({ number: isCounted ? first + Number(place) : null, said })
   }
-  return { kind: 'said', messages }
+  return { kind: 'said', messages, form: written }
 }
 
-interface ServerMessage {
+/** The field of a message that a `ListenRequest` does not have; null when there is none. */
+export const unknownToListen = ({ said }: PageMessage): string | null =>
+  Object.keys(said).find(field => !MESSAGE_FIELDS.has(field)) ?? null
+
+/** What the counted ones of `messages` ask in the channel `Listen`. */
+export const listenMessages = (messages: readonly PageMessage[]): ListenMessage[] =>
+  messages.flatMap(({ number, said: { addTarget, removeTarget } }) =>
+    number === null
+      ? []
+      : [
+          {
+            number,
+            adds:
+              typeof addTarget === 'object' && addTarget !== null && 'targetId' in addTarget
+                ? numberIn(addTarget.targetId)
+                : null,
+            letsGo: numberIn(removeTarget),
+          },
+        ],
+  )
+
+export interface ServerMessage {
   readonly number: number
   readonly content: unknown
 }
@@ -82,7 +110,10 @@ export function readServerWords(answer: string): ServerMessage[] {
   return said
 }
 
-/** A target that the page asked for and that the server has not completed yet. It is this very object, whatever its number. */
+/**
+ * A target that the page asked for and that the server has not completed yet, or a message of the page in the channel `Write` that it
+ * has not answered. It is this very object, whatever its number.
+ */
 export interface AskedTarget {
   readonly target: number
 }
@@ -94,6 +125,11 @@ export interface FirestoreListening {
    * nobody waits for its end. Null for every other request.
    */
   awaitedBy(method: string, address: string): readonly AskedTarget[] | null
+  /**
+   * Whether such a `GET` is at the server now, and the page has the first news of all its targets: it may last as long as the page. So
+   * may one in a channel that is not known here, of a browser that the lab's route leads nowhere.
+   */
+  onlyListens(method: string, address: string): boolean
   /** Those of all channels. */
   awaited(): readonly AskedTarget[]
 }

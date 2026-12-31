@@ -171,6 +171,8 @@ export interface RuntimeBrowserSubresources {
   readonly documentBytes: number | null
   readonly denied: readonly { readonly origin: string; readonly count: number }[]
   readonly pinned: readonly { readonly href: string; readonly sha256: string }[]
+  /** Changes of data that the page wanted to make in the lab's Firestore and that did not leave: why, and how often. */
+  readonly heldBack: readonly { readonly reason: string; readonly count: number }[]
   /**
    * Best-effort CDP `Network.requestWillBeSent` initiator split (`parser` / `script` / `other`) of the requests Chromium
    * issued to each refused origin; measurement only (gates nothing), absent when the page exposed no CDP channel.

@@ -80,6 +80,8 @@ export interface ScopedBrowserLivePageOptions {
   readonly jar: LiveJarBinding
   /** The host-minted nonces so far (`LivePageRequest.dialogNonces`): read at the first `goto`, never when the page opens. */
   readonly dialogNonces: () => readonly string[]
+  /** Told each time the page wanted to change data in the lab's Firestore (`LivePageRequest.onHeldBack`). */
+  readonly onHeldBack: (reason: string) => void
   readonly emulation: LivePageEmulation
   readonly capture: LivePageCapture
 }
@@ -273,6 +275,7 @@ function scrubSubresources(
     documentBytes: s.documentBytes,
     denied: s.denied.map(d => ({ origin: egress(d.origin), count: d.count })),
     pinned: s.pinned.map(p => ({ href: egress(p.href), sha256: p.sha256 })),
+    heldBack: s.heldBack.map(h => ({ reason: egress(h.reason), count: h.count })),
     ...(s.deniedInitiators
       ? { deniedInitiators: s.deniedInitiators.map(d => ({ ...d, origin: egress(d.origin) })) }
       : {}),
@@ -589,6 +592,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           quiesceOf: opts.quiesceOf,
           requestGuard: opts.requestGuard,
           dialogNonces: opts.dialogNonces,
+          onHeldBack: opts.onHeldBack,
           onExchange:
             onExchange === undefined
               ? null

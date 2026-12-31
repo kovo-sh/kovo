@@ -1,8 +1,9 @@
 /**
  * UI tier (real Chromium): Kovo's sign-in browser on pages that ask the lab's Firestore by hand, as the library does. A frame of
- * another site gets nothing there, an app that keeps 20 MB of documents in the browser signs in, and a page that has to change data
- * is told as that. Counted is what arrived at Kovo's real Firestore server, never what the page says. The rules one by one:
- * `tests/firestore-sign-in-rules.test.ts`; with the unchanged library: `tests/ui/firestore-sign-in-library.test.ts`.
+ * another site gets nothing there, an app that keeps 20 MB of documents in the browser signs in, and so does one that writes the
+ * account's own record, for which the sign-in waits. A page that has to change another document is told as that. Counted is what
+ * arrived at Kovo's real Firestore server, never what the page says. The rules one by one: `tests/firestore-sign-in-rules.test.ts`
+ * and `tests/firestore-own-record.test.ts`; with the unchanged library: `tests/ui/firestore-sign-in-library.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
@@ -40,6 +41,29 @@ const ASKS = `
   const hear = (who, id) => fetch(channel + '&SID=' + id + '&RID=rpc&AID=0&CI=0&who=' + who).then(answer => answer.text())
   const read = (who, token) => fetch(documents + '/kc_notes/ada?quotaUser=' + who, { headers: { authorization: 'Bearer ' + token } })
     .then(async answer => (await answer.json()).fields.t.stringValue)
+  const record = '${DATABASE}/documents/kc_signed/'
+  const commit = (token, name, t) => fetch(documents + ':commit', { method: 'POST', headers: { authorization: 'Bearer ' + token },
+    body: JSON.stringify({ writes: [{ update: { name: record + name, fields: { t: { stringValue: t } } } }] }) })
+  // As the library does: one channel, whose answers come only to a request that waits for them.
+  const writes = async (token, name, t) => {
+    const at = more => channel.replace('/Listen/', '/Write/') + '&' + more
+    const form = (first, said) => new URLSearchParams({ count: '1', ofs: String(first), req0___data__: JSON.stringify(said) })
+    const greeting = form(0, { database: '${DATABASE}' })
+    greeting.set('headers', 'Authorization:Bearer ' + token + '\\r\\n')
+    const opened = await fetch(at('RID=1&CVER=22'), { method: 'POST', body: greeting })
+    const id = /"c","([^"]+)"/.exec(await opened.text())[1]
+    const until = async (seen, words) => {
+      for (;;) {
+        const text = await (await fetch(at('SID=' + id + '&RID=rpc&TYPE=xmlhttp&CI=0&AID=' + seen))).text()
+        if (text.includes(words)) return
+      }
+    }
+    await until(0, 'streamToken')
+    const change = { update: { name: record + name, fields: { t: { stringValue: t } } } }
+    await fetch(at('SID=' + id + '&RID=2&AID=1'), { method: 'POST', body: form(1, { streamToken: 'MA==', writes: [change] }) })
+    await until(1, 'commitTime')
+    void fetch(at('SID=' + id + '&RID=3&TYPE=terminate'), { method: 'POST' })
+  }
   const tell = text => fetch('/seen?' + encodeURIComponent(text))`
 /** `then`: what the page does with the token before it shows that Ada is signed in. */
 const LOGIN = (then: string) => `<!doctype html><form id="login"><input name="email" type="email">
@@ -118,23 +142,107 @@ test('an app that keeps 20 MB of documents in the browser signs in, and its save
   assert.ok(!saved.includes('firestore/'))
 })
 
-test('a sign-in that has to change data in Firestore says that Kovo does not let it yet', async t => {
+/** Every one of them shows that Ada is signed in only after what it says here. */
+const OWN_RECORD = {
+  // Writes the record at each sign-in, around the one hand-off of the token to the app.
+  'writes-each-time': `await writes(idToken, 'ada', 'signed in at ' + email)
+    await fetch('/session', { method: 'POST', body: JSON.stringify({ idToken }) })
+    await writes(idToken, 'ada', 'seen')`,
+  // Makes the record when there is none, and reads it afterwards.
+  'first-time': `const profile = async () => (await fetch(documents + ':batchGet', { method: 'POST',
+      headers: { authorization: 'Bearer ' + idToken }, body: JSON.stringify({ documents: [record + 'ada'] }) })).json()
+    if ((await profile())[0].missing) await commit(idToken, 'ada', 'made')
+    await tell((await profile())[0].found.fields.t.stringValue)`,
+  // Goes on without an answer.
+  'does-not-wait': `commit(idToken, 'ada', 'left behind')`,
+}
+
+test("an app that writes the account's own record signs in each time, and the record is there", async t => {
   const lab = await startFirebaseLab(t, 'firestore')
-  const commits = `await fetch(documents + ':commit', { method: 'POST', body: JSON.stringify({ writes: [] }),
-    headers: { authorization: 'Bearer ' + idToken } })`
+  const { emulator, arrived } = lab.firestore
+  const app = await startApp(t, {
+    ...Object.fromEntries(
+      Object.entries(OWN_RECORD).map(([name, then]) => [
+        `GET /${name}`,
+        () => ({ body: LOGIN(then) }),
+      ]),
+    ),
+    'POST /session': () => ({ headers: { 'set-cookie': 'sid=session-of-ada; Path=/; HttpOnly' } }),
+  })
+  const kovo = kovoProject(t, lab, app)
+  const record = () => emulator.fieldsOf('kc_signed/ada')?.t.stringValue
+  const signsIn = async (page: string, handle: string): Promise<number> => {
+    const from = Date.now()
+    const { heldBack } = await kovo.signIn(handle, ADA, `/${page}`)
+    assert.deepEqual(heldBack, [])
+    return Date.now() - from
+  }
+  for (const [page, holds] of [
+    ['first-time', 'made'],
+    ['writes-each-time', 'seen'],
+  ] as const) {
+    const took: number[] = []
+    // The second one finds the record there.
+    for (let i = 0; i < 2; i++) {
+      took.push(await signsIn(page, `${page}-${i}`))
+      assert.equal(record(), holds)
+    }
+    t.diagnostic(`${page}: ${took.join(', ')} ms`)
+  }
+  assert.deepEqual(app.seen, ['made', 'made'])
+  assert.equal(app.writes.length, 2, 'one hand-off for each')
+  // A server that takes its time: nothing is on its way any more when the sign-in is over.
+  emulator.slow.changeMs = 2_000
+  for (const page of ['writes-each-time', 'does-not-wait'])
+    t.diagnostic(`${page}, 2 s for each change: ${await signsIn(page, `slow-${page}`)} ms`)
+  assert.equal(record(), 'left behind')
+  assert.ok(!arrived.some(({ body }) => body.includes(ADA.password)))
+})
+
+test('a page that stays open changes nothing after the sign-in, its own record included', async t => {
+  const lab = await startFirebaseLab(t, 'firestore')
+  const { emulator, arrived } = lab.firestore
+  const app = await startApp(t, {
+    'GET /login': () => ({
+      body: LOGIN(`await commit(idToken, 'ada', 'at the sign-in')
+        setInterval(() => commit(idToken, 'ada', 'later').then(() => tell('changed'), () => tell('refused')), 200)`),
+    }),
+  })
+  const stop = new AbortController()
+  t.after(() => stop.abort())
+  const kovo = kovoProject(t, lab, app)
+  // The page goes on writing meanwhile, which still belongs to the sign-in.
+  await kovo.signIn('ada', ADA, '/login', {
+    ...{ kind: 'keep_open', until: stop.signal, changedByRun: () => false },
+  })
+  const [all, told] = [arrived.length, app.seen.length]
+  assert.ok(emulator.fieldsOf('kc_signed/ada'))
+  while (app.seen.length < told + 3) await new Promise(done => setTimeout(done, 20))
+  assert.equal(arrived.length, all)
+  assert.deepEqual(app.seen.slice(-2), ['refused', 'refused'])
+})
+
+test('a sign-in that has to change another document says which, and that the seed can make it', async t => {
+  const lab = await startFirebaseLab(t, 'firestore')
+  const commits = `await commit(idToken, 'ada-and-bob', 'x')`
   const app = await startApp(t, {
     'GET /login': () => ({ body: LOGIN(commits) }),
     'GET /goes-on': () => ({ body: LOGIN(`${commits}.catch(() => null)`) }),
   })
   const kovo = kovoProject(t, lab, app)
-  const why = 'Kovo does not let a page change data in Firestore during a sign-in yet (commit)'
+  const why =
+    "Kovo lets a page change only the account's own record in Firestore during a sign-in, and this was for another document in " +
+    'kc_signed; the page may be waiting for it'
   const failed = await kovo.signIn('ada', ADA).then(
     () => assert.fail('it signed in'),
     (error: unknown) => error,
   )
   assert.ok(failed instanceof PersonaAuthError, String(failed))
   assert.ok(failed.message.includes(why), failed.message)
-  assert.ok(!failed.message.includes('a new account'))
+  assert.match(failed.message, /this is the likely reason why the sign-in did not finish/)
+  assert.match(failed.message, /let the lab's seed make it\./)
+  assert.ok(!failed.message.includes('ada-and-bob') && !failed.message.includes('a new account'))
+  t.diagnostic(failed.message)
   const { heldBack } = await kovo.signIn('goes-on', ADA, '/goes-on')
   assert.deepEqual(
     heldBack.map(({ method, reason }) => [method, reason]),

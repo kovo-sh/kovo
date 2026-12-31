@@ -1,12 +1,15 @@
 /**
- * The listening channels of the stand-in for Google's emulator (`fake-firestore-emulator.ts`), for targets of documents. As the real one
- * it judges a target again only when a document changes that the target shows, and quotes the rules when it refuses.
+ * The listening channels of the stand-in for Google's emulator (`fake-firestore-emulator.ts`), for targets of documents, and of a
+ * collection whose documents have one text in one field. As the real one it judges a target again only when a document changes that the
+ * target shows, and quotes the rules when it refuses.
  */
 import type { ServerResponse } from 'node:http'
 import type { Json } from './firestore-questions/values.ts'
 
 interface Data {
   readonly find: (name: string) => Json
+  /** The names of the documents that a query is for. */
+  readonly list: (query: Json) => readonly string[]
   readonly mayUse: (authorization: string | undefined, name: string) => boolean
 }
 interface Sent {
@@ -19,14 +22,14 @@ interface Channel {
   readonly sid: string
   readonly authorization: string | undefined
   /** By their numbers: the documents, and what was said of them last. */
-  readonly targets: Map<number, { readonly names: readonly string[]; said: string }>
+  readonly targets: Map<number, { readonly names: () => readonly string[]; said: string }>
   readonly told: string[]
   res: ServerResponse | null
   sent: number
 }
 const QUOTED = "\nfalse for 'get' @ L18, rule of kc_secret"
 
-export function createFakeChannels({ find, mayUse }: Data) {
+export function createFakeChannels({ find, list, mayUse }: Data) {
   const channels = new Map<string, Channel>()
   const received: Sent[] = []
   let count = 0
@@ -55,13 +58,14 @@ export function createFakeChannels({ find, mayUse }: Data) {
     const target = channel.targets.get(id)
     if (target === undefined) return
     const isFirst = target.said === ''
-    target.said = JSON.stringify(contentOf(target.names))
-    if (!target.names.every(name => mayUse(channel.authorization, name))) {
+    const names = target.names()
+    target.said = JSON.stringify(contentOf(names))
+    if (!names.every(name => mayUse(channel.authorization, name))) {
       channel.targets.delete(id)
       return say(channel, change('REMOVE', id, { cause: { code: 7, message: QUOTED } }))
     }
     const readTime = new Date().toISOString()
-    for (const document of contentOf(target.names))
+    for (const document of contentOf(names))
       say(channel, [
         document.missing
           ? { documentDelete: { document: document.missing, removedTargetIds: [id], readTime } }
@@ -80,8 +84,9 @@ export function createFakeChannels({ find, mayUse }: Data) {
       if (removeTarget !== undefined && channel.targets.delete(removeTarget))
         say(channel, change('REMOVE', removeTarget))
       if (addTarget === undefined) continue
-      const { targetId, documents } = addTarget
-      channel.targets.set(targetId, { names: documents.documents, said: '' })
+      const { targetId, documents, query } = addTarget
+      const names = () => documents?.documents ?? list(query.structuredQuery)
+      channel.targets.set(targetId, { names, said: '' })
       say(channel, change('ADD', targetId))
       show(channel, targetId)
     }
@@ -105,7 +110,7 @@ export function createFakeChannels({ find, mayUse }: Data) {
     dataChanged(): void {
       for (const channel of channels.values())
         for (const [id, { names, said }] of [...channel.targets])
-          if (JSON.stringify(contentOf(names)) !== said) show(channel, id)
+          if (JSON.stringify(contentOf(names())) !== said) show(channel, id)
     },
     /** Answers a request of a channel; false when it is none. */
     answer(
