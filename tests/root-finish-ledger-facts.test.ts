@@ -39,6 +39,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { tallyLedgerSend } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { verdictRecorder } from './helpers/verdict-recorder.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -249,9 +250,14 @@ describe('(c) finish facts name every unproved served write', () => {
     answer('DELETE', '/orders/7', 'bob', 403)
     answer('POST', '/moved', 'alice', 302)
     adapter.seedDeclaredRoutes([{ method: 'PUT', pathTemplate: '/orders/{id}' }])
-    const judge = (method: string, path: string, persona: string) => {
+    const judge = (
+      method: string,
+      path: string,
+      persona: string,
+      oracle = 'intra_tenant_rbac',
+    ) => {
       const verdict = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
-      const by = { oracle: 'intra_tenant_rbac', persona, verdict }
+      const by = { oracle, persona, verdict }
       const proof = {
         ...by,
         reasonCode: 'public_operation_veto',
@@ -260,14 +266,20 @@ describe('(c) finish facts name every unproved served write', () => {
       }
       assert.equal(ledger.recordProve({ origin: ORIGIN, method, path, ...proof }).kind, 'recorded')
     }
-    return { adapter, judge }
+    /** Settle every family of an operation whose inputs a spec bounds. */
+    const settle = (method: string, path: string, persona: string) => {
+      declareClosedSchema(ledger, ORIGIN, `${method} ${path}`)
+      for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+        judge(method, path, persona, oracle)
+    }
+    return { adapter, judge, settle }
   }
   const ALL = '(authz,input_execution,header_contract)'
   const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
   const NAMED = `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${ALL}; POST /notes ${ALL}]`
 
   it('on every turn, a held finish_scan or not, until each write is judged', async () => {
-    const { adapter, judge } = served()
+    const { adapter, judge, settle } = served()
     const live = { surfaceTally: () => adapter.tally(), activeChildren: () => 1 }
     const h = harness(0, [], undefined, live)
     assert.equal(linesOf(h.root), NAMED)
@@ -276,8 +288,14 @@ describe('(c) finish facts name every unproved served write', () => {
     assert.doesNotMatch(held.text, /unproved_served_claims/, 'the turn has already named them')
     assert.ok(!h.root.hostFacts().includes('PATCH /'), 'the per-turn footer keeps counts')
     judge('PATCH', '/orders/7', 'alice')
+    const LEFT = '(input_execution,header_contract)'
+    assert.equal(
+      linesOf(h.root),
+      `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${LEFT}; POST /notes ${ALL}]`,
+    )
+    settle('PATCH', '/orders/7', 'alice')
     assert.equal(linesOf(h.root), `\n[host facts] unproved_served_claims=1 [POST /notes ${ALL}]`)
-    for (const persona of ['alice', 'bob']) judge('POST', '/notes', persona)
+    for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)
     assert.equal(linesOf(h.root), '')
   })
 

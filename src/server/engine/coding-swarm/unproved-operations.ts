@@ -19,7 +19,7 @@ import {
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
-import { isAuthRedirectTarget } from '../../core/http/next-flight.ts'
+import { authSinkPathKind, type AuthSinkPathKind } from '../../core/http/next-flight.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { splitLeadOperationKey, type SurfaceOperation } from '../../core/url/lead-operation-key.ts'
 import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
@@ -73,6 +73,19 @@ export type SettledClaim =
  */
 type PersonaCoverage = 'cross_persona_2xx' | 'single_persona_2xx' | 'redirect_only' | 'unserved'
 
+/**
+ * What shows that the app acted on a request, off its answer alone:
+ * - `served_2xx`: it served the request (`isServedAnswer`).
+ * - `prg_write_3xx`: a write it carried out and answered by Post/Redirect/Get: its `Location` is no sign-in.
+ * - `credential_issuing_3xx`: a redirect that stored a cookie and does not ask for a sign-in, whatever the method.
+ * - `not_acted`: refused, failed, never sent, moved on, or bounced to a sign-in.
+ */
+export type ActedBasis =
+  | { readonly kind: 'served_2xx' }
+  | { readonly kind: 'prg_write_3xx' }
+  | { readonly kind: 'credential_issuing_3xx' }
+  | { readonly kind: 'not_acted' }
+
 /** One operation of a named list, spelled as its `route-coverage.json` `operations` row spells it. */
 export interface UnprovedOperationRow {
   readonly op: string
@@ -116,13 +129,8 @@ export interface OpenOperationRow {
   readonly personaCoverage: PersonaCoverage
   /** Personas whose every `2xx` there was a GraphQL answer of errors and no field asked for: not served (left out: none). */
   readonly graphqlRefusedPersonas?: readonly string[]
-  /**
-   * A write that drew `302` / `303`, none of which shows it carried out: each pointed at a sign-in, or was a signed-out
-   * persona's that tells nothing (`isTellingRedirect`). Left out: any other row.
-   */
-  readonly noWriteCarriedOut?: true
-  /** A write some `302` / `303` shows carried out, off a `Location` the host read (`isAttestedPrgWrite`). Left out: any other row. */
-  readonly attestedPrgWrite?: true
+  /** The first arm of {@link ActedBasis}, in its order, that any of its answers shows. */
+  readonly actedBasis: ActedBasis
   /** The distinct routes its redirects pointed at, whoever drew them (`[]`: none, or no `Location`). */
   readonly redirectLocations: readonly string[]
   /** Settled prove rounds of this run on it, whatever each verdict. */
@@ -325,26 +333,14 @@ function settledCoverageOf(
   // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
   // owes the same verdict as an answer of `2xx`.
   const isAccessOwed =
-    unjudgedPersonas.length > 0 ||
-    o.answers.some(
-      a =>
-        operation !== null &&
-        (isAttestedPrgWrite(a, operation) || isIssuingRedirect(a, operation.template)) &&
-        !judged.has(canonicalPersonaId(a.persona)),
-    )
+    operation !== null &&
+    o.answers.some(a => hasActed(a, operation) && !judged.has(canonicalPersonaId(a.persona)))
   const outstanding = askedProofFamiliesOf({ answers: o.answers, operation }).filter(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
   const untried = outstanding.filter(family => !tried.has(family))
   return { unjudgedPersonas, outstanding, untried, provedParams }
 }
-
-/** The personas this session saw answered `2xx`, whatever state drew each answer, first-seen order. */
-export const servedPersonasOf = (answers: readonly SurfaceAnswer[]): string[] =>
-  personasDrawing(
-    answers.filter(a => a.phase === 'live'),
-    isServedAnswer,
-  )
 
 /** Whether two personas were answered `2xx` in one universe: a fork's answer never pairs with a live one. */
 const isServedAcross = (answers: readonly SurfaceAnswer[]): boolean =>
@@ -363,8 +359,9 @@ const idCountOf = (template: string): number =>
 /**
  * Whether a redirect says more than "sign in first" about the operation at `template`. A signed-in persona's always does.
  * A signed-out one does when it leaves the origin, hands over a value (a query or fragment, or an id or token segment the
- * request did not have) or stored a cookie, unless it points back at the same path or at a sign-in: many apps store a
- * visitor cookie on that bounce too. A value handed to another origin always tells, an identity provider's included.
+ * request did not have) or stored a cookie, unless it points back at the same path or at a login challenge: many apps store
+ * a visitor cookie on that bounce too, while `/auth/callback` or `/login/mfa` goes on with the sign-in. A value handed to
+ * another origin always tells, an identity provider's included.
  */
 function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   if (!isRedirect(a.status)) return false
@@ -380,17 +377,13 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
     case 'sign_in_bounce':
       return false
     case 'session_cookie_issued':
-      return handsOver || !isAuthRedirectTarget(to)
+      return handsOver || authSinkPathKind(to) !== 'login_challenge'
     case 'none':
       return handsOver
     default:
       return assertNever(target.effect, 'RedirectEffect')
   }
 }
-
-/** A telling redirect whose answer stored a cookie: a sign-in callback that issued its session. */
-const isIssuingRedirect = (a: SurfaceAnswer, template: string): boolean =>
-  a.redirectTarget?.effect === 'session_cookie_issued' && isTellingRedirect(a, template)
 
 /** Whether the answer's redirect stored a cookie, whatever it says of a sign-in. */
 function redirectStoredCookie({ redirectTarget }: SurfaceAnswer): boolean {
@@ -450,21 +443,45 @@ export function askedProofFamiliesOf({
   return [...OPEN_ON_EVERY_OPERATION, ...byIssuance]
 }
 
-/** Whether a `302` / `303` is Post/Redirect/Get: the answer of a write the app carried out, never a bounce to a sign-in. */
-const isCarriedOutWrite = (
+/** What one answer shows the app did with its request: the one reading of it every list of acted operations shares. */
+export function actedBasisOf(
   a: SurfaceAnswer,
   { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
-): boolean =>
-  isStateChangingMethod(method) &&
-  isSeeOther(a.status) &&
-  a.redirectTarget?.effect !== 'sign_in_bounce' &&
-  isTellingRedirect(a, template)
+): ActedBasis {
+  if (isServedAnswer(a)) return { kind: 'served_2xx' }
+  if (!isTellingRedirect(a, template)) return { kind: 'not_acted' }
+  if (isStateChangingMethod(method) && isSeeOther(a.status) && !isSignInBounce(a))
+    return { kind: 'prg_write_3xx' }
+  const landing: AuthSinkPathKind | null = authSinkPathKind(a.locationTemplate ?? '')
+  return redirectStoredCookie(a) && landing !== 'login_challenge'
+    ? { kind: 'credential_issuing_3xx' }
+    : { kind: 'not_acted' }
+}
 
-/** A carried-out Post/Redirect/Get write whose redirect the host read as no sign-in (an older row holds no reading). */
-export const isAttestedPrgWrite = (
+/**
+ * Whether a write's redirect turned it away to an auth page. An older row holds no reading of its target: only its path on
+ * the app's own origin tells then, and one without such a path never shows a write carried out.
+ */
+function isSignInBounce({ redirectTarget, locationTemplate: to }: SurfaceAnswer): boolean {
+  if (redirectTarget !== undefined) return redirectTarget.effect === 'sign_in_bounce'
+  return to === null || !to.startsWith('/') || authSinkPathKind(to) !== null
+}
+
+/** Whether the answer shows the app acted on its request, on any {@link ActedBasis}. */
+export const hasActed = (
   a: SurfaceAnswer,
   operation: Pick<SurfaceOperation, 'method' | 'template'>,
-): boolean => a.redirectTarget !== undefined && isCarriedOutWrite(a, operation)
+): boolean => actedBasisOf(a, operation).kind !== 'not_acted'
+
+/** {@link OpenOperationRow.actedBasis}. */
+function rowBasisOf(
+  answers: readonly SurfaceAnswer[],
+  operation: Pick<SurfaceOperation, 'method' | 'template'>,
+): ActedBasis {
+  const shown = new Set(answers.map(a => actedBasisOf(a, operation).kind))
+  const kinds = ['served_2xx', 'prg_write_3xx', 'credential_issuing_3xx'] as const
+  return { kind: kinds.find(kind => shown.has(kind)) ?? 'not_acted' }
+}
 
 /** The redirects that answer a write (a `307` / `308` only moves the request on). */
 const isSeeOther = (status: number): boolean => status === 302 || status === 303
@@ -513,10 +530,6 @@ function openRowOf(
     answers,
     a => a.graphqlErrors?.kind === 'refused',
   ).filter(persona => !servedPersonas.includes(persona))
-  const isBouncedWrite =
-    isStateChangingMethod(method) &&
-    answers.some(a => isSeeOther(a.status)) &&
-    !answers.some(a => isCarriedOutWrite(a, { method, template }))
   return {
     method,
     pathTemplate: path,
@@ -525,10 +538,7 @@ function openRowOf(
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
     personaCoverage: personaCoverageOf(answers, template),
     ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
-    ...(isBouncedWrite ? { noWriteCarriedOut: true as const } : {}),
-    ...(answers.some(a => isAttestedPrgWrite(a, { method, template }))
-      ? { attestedPrgWrite: true as const }
-      : {}),
+    actedBasis: rowBasisOf(answers, { method, template }),
     redirectLocations: locationsOf(answers),
     proveAttempts: proofs.reduce((sum, p) => sum + p.attempts, 0),
     proberOwnerPairs: proberOwnerPairsOf([...proofs, ...answers]),
@@ -624,29 +634,29 @@ export const openServedOf = (open: readonly OpenOperationRow[]): OpenOperationRo
 export const openRedirectedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
   open.filter(r => r.personaCoverage === 'redirect_only')
 
-/**
- * The rows of `open` that acted on a request: the ones answered `2xx`, and the writes answered `302` / `303` alone, as
- * Post/Redirect/Get answers a write it carried out (never by a sign-in: `noWriteCarriedOut`).
- */
+/** The rows of `open` the app acted on a request of ({@link ActedBasis}): the ones answered `2xx`, then the redirects. */
 export const openActedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] => [
   ...openServedOf(open),
-  ...openRedirectedOf(open).filter(
-    r =>
-      isStateChangingMethod(r.method) &&
-      r.noWriteCarriedOut !== true &&
-      Object.values(r.answeringPersonas).some(drawn => drawn.some(isSeeOther)),
-  ),
+  ...openRedirectedOf(open).filter(r => r.actedBasis.kind !== 'not_acted'),
 ]
 
-/** The rows of `open` answered `2xx` whose access claim is still open. */
-export const unprovedServedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
-  openServedOf(open).filter(r => r.outstandingProofFamilies.includes('authz'))
+/** The writes among {@link openActedOf}, whichever family is open. */
+export const openActedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
+  openActedOf(open).filter(r => isStateChangingMethod(r.method))
 
-/** The writes among `openActedOf`, each with a family no prove round reached a verdict on. */
+/** The rows of `rows` with `family` still open. */
+export const owingOf = (
+  rows: readonly OpenOperationRow[],
+  family: AskedProofFamily,
+): OpenOperationRow[] => rows.filter(r => r.outstandingProofFamilies.includes(family))
+
+/** Whether the row owes a family that only an answer which issued a credential asks ({@link issuanceFamiliesOf}). */
+export const owesIssuance = (r: OpenOperationRow): boolean =>
+  r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
+
+/** The acted writes with a family no prove round reached a verdict on. */
 export const untriedWritesOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] =>
-  openActedOf(open).filter(
-    r => isStateChangingMethod(r.method) && r.untriedProofFamilies.length > 0,
-  )
+  openActedWritesOf(open).filter(r => r.untriedProofFamilies.length > 0)
 
 /**
  * Each row's operation. The origin follows it (` @<origin>`) only when the rows span several, for then the operation
