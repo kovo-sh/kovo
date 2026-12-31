@@ -12,7 +12,8 @@
  *      pre-auth injection needs no session. An anonymous probe of an access-control question admits only where the
  *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous, a sealed
  *      readback shows that the credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`),
- *      a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`), or the
+ *      a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`), it carried
+ *      a forged credential where anonymous was refused the same object (`isForgedCredentialCrossing`), or the
  *      kernel refused an exported file only on what its source must answer (`isExportLeftToSource`);
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
@@ -96,6 +97,7 @@ import {
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { addsWitness, objectAttemptOf, type ObjectAttempt } from './lead-object-attempts.ts'
+import { isForgedCredentialCrossing } from './lead-forged-credential.ts'
 import { isLivePrgProbe } from './lead-prg-probe.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
@@ -427,11 +429,12 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const anonymousWriteEffect = anonymousWriteEffectOf(s, probe) !== null
   const exposure = objectExposureOf(s, probe)
   const refusalId = exposure.kind === 'withheld_elsewhere' ? exposure.refusalId : null
+  const refusals = anon.filter(
+    f => isWireRefused(f) && f.path === probe.path && operationOf(f, s) === op,
+  )
   const witness: RejectCodeWitness = {
     kind: 'sealed_capsule',
-    anonDeniedOnSameObject: anon.some(
-      f => isWireRefused(f) && f.path === probe.path && operationOf(f, s) === op,
-    ),
+    anonDeniedOnSameObject: refusals.length > 0,
     oracle: kisOracleIdentityOf(s),
     bodyless204WriteNoReadback: isBodyless204WriteNoReadback(s, probe),
     policyPremiseVerified:
@@ -473,6 +476,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       anonymousWriteEffect ||
       refusalId !== null ||
       isExportLeftToSource(s) ||
+      isForgedCredentialCrossing(s, probe, refusals) ||
       (witness.anonDeniedOnSameObject && !publicServeRefutes(s)),
     probeActorPersona: probe.actorPersona ?? null,
     target,
