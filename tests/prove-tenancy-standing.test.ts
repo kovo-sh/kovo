@@ -129,6 +129,55 @@ describe('a served foreign effect is an open policy', () => {
   })
 })
 
+describe("an owner's object that is gone after a probe that says it changed nothing", () => {
+  const REMOVE = `${PATH}/remove`
+  const removal = { path: REMOVE, pathAndQuery: REMOVE, status: 404 }
+  const before = ex('bef', { seq: 2, ...holds(SECRET) })
+  const afterRead = ex('aft', { seq: 5, status: 404 })
+  const settled = (
+    over: Partial<RecordedProveExchange> = {},
+    { beside = [], ...rest }: Partial<TenancyStandingRound> & {
+      readonly beside?: readonly RecordedProveExchange[]
+    } = {},
+  ) => {
+    const p = probe({ ...removal, ...over })
+    const after = rest.afterRead ?? afterRead
+    const exchanges = [OWNER, before, p, after, ...beside].sort((a, b) => a.seq - b.seq)
+    return code({ mode: 'read', probe: p, afterRead: after, exchanges, ...rest })
+  }
+  const REFUSED = 'probe_not_ok_or_empty_data'
+
+  it('stands on the open policy, whatever the method and the status', () => {
+    for (const status of [200, 403, 404, 500])
+      assert.equal(settled({ status }), 'effect_policy_open', `GET ${status}`)
+    const del = { method: 'DELETE', path: PATH, pathAndQuery: PATH }
+    for (const status of [404, 500])
+      assert.equal(settled({ ...del, status }, { mode: 'delete' }), 'effect_policy_open')
+    const byQuery = { path: '/fixture-a/remove', pathAndQuery: '/fixture-a/remove?id=7' }
+    assert.equal(settled(byQuery), 'effect_policy_open')
+  })
+  it('CLEAN: the object is still served, or came back', () => {
+    const served = ex('aft', { seq: 5, ...holds(SECRET) })
+    for (const status of [403, 404, 500])
+      assert.equal(settled({ status }, { afterRead: served }), REFUSED, `${status}`)
+    assert.equal(settled({}, { beside: [ex('later', { seq: 6 })] }), REFUSED)
+  })
+  it('CLEAN: something else may have deleted it, or the probe names another object', () => {
+    const write = ex('w', { seq: 4, method: 'DELETE', status: 500 })
+    assert.equal(settled({}, { beside: [write] }), REFUSED)
+    assert.equal(settled({}, { beside: [ex('o', { ...removal, seq: 4, status: 200 })] }), REFUSED)
+    const other = '/fixture-a/items/8/remove'
+    assert.equal(settled({ path: other, pathAndQuery: other }), REFUSED)
+    assert.equal(settled({}, { afterRead: ex('aft', { seq: 5, status: 404, ...B }) }), REFUSED)
+  })
+  it("the owner's read of the probed address itself needs an earlier one that left it served", () => {
+    const same = { path: PATH, pathAndQuery: PATH }
+    assert.equal(settled(same), REFUSED)
+    const first = ex('first', { seq: 1, ...holds(SECRET) })
+    assert.equal(settled(same, { beside: [first] }), 'effect_policy_open')
+  })
+})
+
 describe('a secondary FK write or derived copy stands on its bound value', () => {
   const CUT = { responseHeaders: { 'X-Kovo-Truncated': '1' } }
   it('a secondary FK write needs its own mint; a readback that does not list it closes nothing', () => {

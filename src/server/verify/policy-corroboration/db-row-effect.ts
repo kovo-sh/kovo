@@ -35,7 +35,18 @@ function isAnothersRow(
   return !holds(held, { principal: norm(actorPersona), tenant: '' }, 'principal_only')
 }
 
-export function dbRowEffectOf(snapshot: KernelInputSnapshotV1): SealedDbEffectFact | null {
+/** The counterparty row the probe changed or deleted (module doc). */
+export const dbRowEffectOf = (snapshot: KernelInputSnapshotV1): SealedDbEffectFact | null =>
+  rowEffectOf(snapshot, () => true)
+
+/** The counterparty row the probe deleted: the one row effect a probe that claims to change nothing is credited with. */
+export const dbRowDeletionOf = (snapshot: KernelInputSnapshotV1): SealedDbEffectFact | null =>
+  rowEffectOf(snapshot, r => r.mutation === 'deleted')
+
+function rowEffectOf(
+  snapshot: KernelInputSnapshotV1,
+  isCredited: (row: DbMutatedRow) => boolean,
+): SealedDbEffectFact | null {
   const reads = comparableBracketOf(snapshot)
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (reads === null || probe?.exchangeId !== reads.bracket.probeExchangeId) return null
@@ -49,7 +60,7 @@ export function dbRowEffectOf(snapshot: KernelInputSnapshotV1): SealedDbEffectFa
   const isJudged = (r: DbMutatedRow): boolean =>
     r.table === bracket.targetTable && r.pk === bracket.targetPk
   const theirs = bracketMutationsOf(before, after).filter(
-    r => r.changedCells.length > 0 && isAnothersRow(reads, r, probe),
+    r => r.changedCells.length > 0 && isCredited(r) && isAnothersRow(reads, r, probe),
   )
   const changed = theirs.find(isJudged) ?? theirs[0]
   if (changed === undefined) return null

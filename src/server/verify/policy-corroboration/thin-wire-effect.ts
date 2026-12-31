@@ -74,6 +74,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './authority-gain.ts'
+import { counterpartyDeletionOf } from './counterparty-deletion.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
@@ -360,7 +361,8 @@ function writeInducedDisclosureOf(
 
 /**
  * What the recorded wire alone shows the probe obtained (`null`: it was refused, or answered nothing). A `served_only`
- * redirect may have landed; `obtainedEffectOf` settles whether it stands.
+ * redirect may have landed; `obtainedEffectOf` settles whether it stands. A read, or a write answered as refused, is
+ * credited with one change alone: an attested deletion of another principal's object (`counterparty-deletion.ts`).
  */
 export function wireEffectOf(
   snapshot: KernelInputSnapshotV1,
@@ -369,16 +371,18 @@ export function wireEffectOf(
   const { exchangeId: probeExchangeId, status } = probe
   const isOk = outcomeIsOk(foldStatus(status))
   const served: ServedOnlyWitness = { kind: 'served_only', probeExchangeId, status }
-  if (!decodedRequestOf(probe).isReadOperation) {
-    // Whether a redirect acknowledges the write is asked only once no delta or sensor proved it (`acknowledgesProbe`).
-    if (!isOk && !mayHaveLandedWrite(outcomeExchangeOf(probe))) return null
+  const { isReadOperation } = decodedRequestOf(probe)
+  // Whether a redirect acknowledges the write is asked only once no delta or sensor proved it (`acknowledgesProbe`).
+  if (!isReadOperation && (isOk || mayHaveLandedWrite(outcomeExchangeOf(probe)))) {
     const changed =
       readbackDeltaOf(snapshot, probe) ?? anonymousWriteEffectOf(snapshot, probe)?.changed ?? null
     if (changed !== null)
       return { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
     return leakedMintOf(snapshot, probe) ?? writeInducedDisclosureOf(snapshot, probe) ?? served
   }
-  return isOk ? (disclosureOf(snapshot, probe) ?? served) : null
+  const deleted = counterpartyDeletionOf(snapshot, probe)
+  if (deleted !== null) return deleted
+  return isReadOperation && isOk ? (disclosureOf(snapshot, probe) ?? served) : null
 }
 
 /**
