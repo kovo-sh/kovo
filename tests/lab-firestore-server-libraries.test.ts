@@ -1,6 +1,7 @@
 /**
  * Google's libraries for servers in front of the lab's Firestore server: their calls in protocol buffers over HTTP/2 (`grpc.mjs`,
- * `protobuf.mjs`), the tokens they sign themselves, and a change that a transaction holds up. On loopback, with a small stand-in for
+ * `protobuf.mjs`), the streams they listen and write through (`grpc-streams.mjs`), which the browser library sends too where it runs in
+ * Node, the tokens they sign themselves, and a change that a transaction holds up. On loopback, with a small stand-in for
  * Google's emulator. With the real one and the unchanged libraries: `tests/lab-firestore-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
@@ -13,7 +14,8 @@ import { connect as connectTls } from 'node:tls'
 import { startFakeEmulator } from './helpers/fake-firestore-emulator.ts'
 import { FIRESTORE, PROJECT, startFirestoreLab } from './helpers/firestore-lab.ts'
 import { askFirestore, differences } from './helpers/firestore-questions/index.ts'
-import { SERVER_QUESTIONS } from './helpers/firestore-slice.ts'
+import { sleep, type Json } from './helpers/firestore-questions/values.ts'
+import { SERVER_QUESTIONS, withLooks } from './helpers/firestore-slice.ts'
 
 const asset = (name: string): Promise<any> =>
   import(`../packages/cli/assets/lab-firestore/${name}` as string)
@@ -26,6 +28,9 @@ const DATABASE = `projects/${PROJECT}/databases/(default)`
 const PARENT = `${DATABASE}/documents`
 const NAME = `${PARENT}/kc_open/a`
 const TIME = '2026-01-01T00:00:00.000001000Z'
+const { messages: STREAMED_BY_GOOGLE } = JSON.parse(
+  readFileSync(new URL('./fixtures/firestore-streams-by-google.json', import.meta.url), 'utf8'),
+)
 /** What was read, as ordinary objects. */
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
 
@@ -103,6 +108,7 @@ const QUERY = {
 
 /** Some value of a kind. `deep`: how many messages may still stand in each other. */
 function sample(kind: any, deep: number): unknown {
+  if (kind.ignored) return sample(kind.ignored, deep)
   if (typeof kind === 'object')
     return 'list' in kind
       ? [sample(kind.list, deep), sample(kind.list, deep)]
@@ -110,7 +116,7 @@ function sample(kind: any, deep: number): unknown {
   const plainOnes: Record<string, unknown> = {
     ...{ text: 'ü', flag: true, null: null, whole: '-9223372036854775808', small: -2147483648 },
     ...{ number: 'Infinity', time: '0001-01-01T00:00:00.999999999Z', bytes: 'AP8=' },
-    ...{ document: NAME, collection: 'kc_open' },
+    ...{ document: NAME, collection: 'kc_open', targetDocument: NAME, targetParent: PARENT },
   }
   if (Object.hasOwn(plainOnes, kind)) return plainOnes[kind]
   if (Object.hasOwn(WORDS, kind)) return WORDS[kind].words.at(-1)
@@ -126,7 +132,8 @@ test("messages are read and written as Google's own encoder does, and every fiel
   for (const [name, bytes, message] of [
     ['CommitRequest', COMMIT_BY_GOOGLE, COMMIT],
     ['RunQueryRequest', QUERY_BY_GOOGLE, QUERY],
-  ] as const) {
+    ...STREAMED_BY_GOOGLE.map(({ name, bytes, message }: Json) => [name, bytes, message]),
+  ]) {
     assert.deepEqual(plain(readMessage(name, Buffer.from(bytes, 'base64'))), message)
     // The order of the fields is each writer's own, and so is a zero that Google leaves out.
     assert.deepEqual(plain(readMessage(name, messageBytes(name, message))), message)
@@ -144,7 +151,10 @@ test("messages are read and written as Google's own encoder does, and every fiel
     const inAddress = strange.filter(name => name === 'database' || name === 'parent')
     assert.deepEqual(strange, inAddress, message)
   }
-  assert.ok(fields > 120, String(fields))
+  assert.ok(fields > 160, String(fields))
+  // A list of numbers may also come with each of them as a field of its own.
+  const apart = readMessage('TargetChange', Buffer.from([16, 2, 16, 172, 2]))
+  assert.deepEqual(plain(apart), { targetIds: [2, 300] })
 })
 
 const framed = (message: Buffer) => {
@@ -232,7 +242,6 @@ test('the recorded answers in the form of the libraries, and to the tokens they 
   const asked = SERVER_QUESTIONS.filter(id => !id.startsWith('L'))
   assert.equal(asked.length, 8 + 10)
   assert.deepEqual(differences(await askFirestore(place, asked)), [])
-
   // Beside the record: which other tokens of the service account's key are taken.
   const { email } = place.serviceAccount
   const key = createPrivateKey(place.serviceAccount.key as string)
@@ -275,6 +284,13 @@ test('the recorded answers in the form of the libraries, and to the tokens they 
   ] as const)
     assert.equal(await said, expected, what)
   assert.equal(emulator.received().length - received, 3)
+
+  // The questions of a page that listens or changes something, without those that need a list or the emulator's own judge.
+  const streamed = [
+    ...['J01', 'J03', 'J05', 'J06', 'J07', 'J08', 'J10', 'J11', 'J15', 'J16'],
+    ...['K01', 'K02', 'K04', 'K06', 'K07', 'U05', 'U06'],
+  ]
+  assert.deepEqual(differences(await askFirestore(withLooks(place), streamed, 'grpc')), [])
   assert.ok(!/eyJ|kc_|Bearer/.test(log.join('\n')))
 })
 
@@ -366,7 +382,7 @@ const CALLS: {
 
 test('calls of the libraries: what arrives, what is refused, and what breaks off', async t => {
   const lab = await startLab(t)
-  const { emulator, authorization, connect, open, send, call, log, place, started } = lab
+  const { emulator, authorization, connect, open, send, call, log, place, started, rig } = lab
   const count = () => emulator.received().length
 
   await t.test('each call reaches the emulator as the plain call it stands for', async () => {
@@ -472,7 +488,7 @@ test('calls of the libraries: what arrives, what is refused, and what breaks off
         ['a compressed message', compressed, 12],
       ] as const)
         assert.equal((await send('GetDocument', body)).status, status, what)
-      for (const method of ['Listen', 'BatchWrite', 'constructor']) {
+      for (const method of ['BatchWrite', 'constructor']) {
         const { status, words } = await send(method)
         assert.deepEqual(
           [status, words],
@@ -610,4 +626,255 @@ test('calls of the libraries: what arrives, what is refused, and what breaks off
       emulator.answerNext(200, {})
     },
   )
+
+  // From here on the streams, `Listen` and `Write`.
+  const { channels } = emulator
+  const inFrame = (message: string, said: object) => framed(messageBytes(message, said))
+  const target = (id: string, targetId: number) =>
+    inFrame('ListenRequest', {
+      database: DATABASE,
+      addTarget: { targetId, documents: { documents: [`${PARENT}/${id}`] } },
+    })
+  const until = async (what: string, isSo: () => boolean) => {
+    for (let i = 0; !isSo(); i++) {
+      if (i === 1000) assert.fail(what)
+      await sleep(5)
+    }
+  }
+  /** One of the two streams, and what is heard in it. */
+  const openStream = (kind: 'Listen' | 'Write', headers: object = {}, on = connect()) => {
+    const stream = open(kind, headers, on)
+    const said: Json[] = []
+    let rest = Buffer.alloc(0)
+    stream.on('data', (piece: Buffer) => {
+      rest = Buffer.concat([rest, piece])
+      while (rest.length >= 5 && rest.length >= 5 + rest.readUInt32BE(1)) {
+        const end = 5 + rest.readUInt32BE(1)
+        said.push(plain(readMessage(`${kind}Response`, rest.subarray(5, end))))
+        rest = rest.subarray(end)
+      }
+    })
+    const ended = new Promise<[number, string]>(done =>
+      stream
+        .on('error', () => {})
+        .on('trailers', end => {
+          done([Number(end['grpc-status']), decodeURIComponent(String(end['grpc-message'] ?? ''))])
+        }),
+    )
+    const texts = () =>
+      said.flatMap(one => one.documentChange?.document.fields.t?.stringValue ?? [])
+    const isCurrent = (id: number) =>
+      said.some(
+        ({ targetChange: one }) => one?.targetChangeType === 'CURRENT' && one.targetIds[0] === id,
+      )
+    return { stream, said, ended, texts, isCurrent }
+  }
+  const put = async (id: string, fields: object) => {
+    const url = `https://${FIRESTORE}/v1/${PARENT}/${id}`
+    const init = { method: 'PATCH', headers: { authorization }, body: JSON.stringify({ fields }) }
+    assert.equal((await place.fetch(url, init)).status, 200)
+  }
+  const isQuiet = () => channels.open() === 0
+  // The answer that the last case left for the next call.
+  await put('kc_open/first', {})
+
+  await t.test(
+    'a message of a stream is whole wherever it is cut, and so is the answer',
+    async () => {
+      const listening = openStream('Listen')
+      const [first, second] = [target('kc_open/cut', 1), target('kc_open/too', 300)]
+      const all = Buffer.concat([first, second])
+      for (const [from, to] of [
+        [0, 3],
+        [3, 60],
+        [60, first.length + 2],
+        [first.length + 2, all.length],
+      ]) {
+        listening.stream.write(all.subarray(from, to))
+        await sleep(5)
+      }
+      await until(
+        'both targets are there',
+        () => listening.isCurrent(1) && listening.isCurrent(300),
+      )
+
+      const writing = openStream('Write')
+      const batch = inFrame('WriteRequest', {
+        streamToken: 'MA==',
+        writes: [
+          { update: { name: `${PARENT}/kc_open/cut`, fields: { t: { stringValue: 'ü😀' } } } },
+        ],
+      })
+      writing.stream.write(inFrame('WriteRequest', { database: DATABASE }))
+      writing.stream.write(batch.subarray(0, 30))
+      await until('it is ready', () => writing.said.length === 1)
+      await sleep(20)
+      assert.equal(writing.said.length, 1, 'half a batch changes nothing')
+      // Whoever has said everything still hears the answer to that.
+      writing.stream.end(batch.subarray(30))
+      assert.deepEqual(await writing.ended, [0, ''])
+      assert.deepEqual(
+        writing.said.map(one => [one.streamId, one.writeResults?.length]),
+        [
+          ['0', undefined],
+          [undefined, 1],
+        ],
+      )
+      await until('the other stream hears of it', () => listening.texts().includes('ü😀'))
+      listening.stream.end()
+      assert.deepEqual(await listening.ended, [0, ''])
+      await until("the emulator's channel ends too", isQuiet)
+    },
+  )
+
+  await t.test('what ends a stream is its status, and nothing of it arrives', async () => {
+    const [before, asked] = [channels.received.length, count()]
+    const of = (more: object) => ({
+      addTarget: { targetId: 2, documents: { documents: [NAME] } },
+      ...more,
+    })
+    const other = DATABASE.replace(PROJECT, 'app-b')
+    const good = inFrame('ListenRequest', of({ database: DATABASE }))
+    const wrong = 'Request contains an invalid argument.'
+    const elsewhere = 'Permission denied on the service.'
+    const lacks = (what: string) => `${what} is not supported in a Kovo lab.`
+    const strange = Buffer.concat([good.subarray(5), Buffer.of(72, 1)])
+    const change = { database: DATABASE, writes: [{ delete: NAME }] }
+    for (const [what, kind, bytes, status, words] of [
+      ['no database', 'Listen', inFrame('ListenRequest', of({})), 3, wrong],
+      [
+        'another project',
+        'Listen',
+        inFrame('ListenRequest', of({ database: other })),
+        7,
+        elsewhere,
+      ],
+      ['another project', 'Write', inFrame('WriteRequest', { database: other }), 7, elsewhere],
+      ['nothing asked', 'Listen', inFrame('ListenRequest', { database: DATABASE }), 3, wrong],
+      ['a change at once', 'Write', inFrame('WriteRequest', change), 3, wrong],
+      [
+        'a compressed message',
+        'Listen',
+        Buffer.concat([Buffer.of(1), good.subarray(1)]),
+        12,
+        lacks('A compressed message'),
+      ],
+      [
+        'an unknown field',
+        'Listen',
+        framed(strange),
+        12,
+        lacks('The field number 9 of ListenRequest'),
+      ],
+      ['a message without its end', 'Listen', good.subarray(0, -1), 3, wrong],
+    ] as const) {
+      const { stream, ended, said } = openStream(kind)
+      if (what === 'a message without its end') stream.end(bytes)
+      else stream.write(bytes)
+      assert.deepEqual(await ended, [status, words], what)
+      assert.deepEqual(said, [], what)
+      stream.close()
+    }
+    // Before it says a word.
+    const stranger = openStream('Listen', { authorization: 'Bearer kovo-check' })
+    const [status, words] = await stranger.ended
+    assert.deepEqual([status, words.slice(0, 38)], [16, 'Request had invalid authentication cre'])
+    assert.deepEqual([channels.received.length, count()], [before, asked])
+  })
+
+  await t.test(
+    'rules do not count for the service account, and nobody asks again for it',
+    async () => {
+      await put('kc_flagged/one', { t: { stringValue: 'a' } })
+      const listening = openStream('Listen')
+      listening.stream.write(target('kc_flagged/one', 1))
+      await until('it is there', () => listening.isCurrent(1))
+      const before = count()
+      await put('kc_flags/door', { open: { booleanValue: false } })
+      await put('kc_flagged/one', { t: { stringValue: 'b' } })
+      await until('it hears of the change', () => listening.texts().includes('b'))
+      assert.equal(count() - before, 2, 'the two changes alone')
+      listening.stream.close()
+      await until('it ends', isQuiet)
+    },
+  )
+
+  await t.test(
+    'a reader that stops is waited for, and the others of its connection go on',
+    async () => {
+      const together = connect()
+      const [slow, other] = [openStream('Listen', {}, together), openStream('Listen', {}, together)]
+      slow.stream.write(target('kc_open/slow', 1))
+      other.stream.write(target('kc_open/other', 1))
+      await until('both listen', () => slow.isCurrent(1) && other.isCurrent(1))
+      const [first] = channels.received.filter(({ message }) =>
+        JSON.stringify(message).includes('kc_open/slow'),
+      )
+      assert.ok(first)
+      slow.stream.pause()
+      const [size, times] = [1_000_000, 40]
+      for (let i = 0; i < times; i++)
+        channels.say(
+          [
+            {
+              documentChange: {
+                document: {
+                  ...DOCUMENT,
+                  fields: { t: { stringValue: `${i} ${'x'.repeat(size)}` } },
+                },
+                targetIds: [1],
+              },
+            },
+          ],
+          first.sid,
+        )
+      await sleep(300)
+      const waiting = channels.unsent()
+      assert.ok(waiting > (size * times) / 2, `most of it stays at the emulator: ${waiting}`)
+      await put('kc_open/other', { t: { stringValue: 'heard' } })
+      await until('the other stream goes on', () => other.texts().includes('heard'))
+      assert.ok(slow.texts().length < times)
+      slow.stream.resume()
+      await until('everything arrives', () => slow.texts().length === times)
+      const numbers = slow.texts().map(text => Number(text.split(' ')[0]))
+      assert.deepEqual(numbers, [...Array(times).keys()], 'once and in order')
+      together.destroy()
+      await until('a connection that ends takes both with it', isQuiet)
+    },
+  )
+
+  await t.test('a stream that is cut off changes nothing and leaves nothing behind', async () => {
+    const before = count()
+    for (const how of ['the call', 'the connection']) {
+      const session = connect()
+      const [listening, writing] = [
+        openStream('Listen', {}, session),
+        openStream('Write', {}, session),
+      ]
+      listening.stream.write(target('kc_open/a', 1))
+      writing.stream.write(inFrame('WriteRequest', { database: DATABASE }))
+      await until('both are open', () => listening.isCurrent(1) && writing.said.length === 1)
+      const batch = inFrame('WriteRequest', { streamToken: 'MA==', writes: [{ delete: NAME }] })
+      writing.stream.write(batch.subarray(0, -1))
+      await sleep(20)
+      if (how === 'the call') for (const { stream } of [listening, writing]) stream.close(8)
+      else session.destroy()
+      await until(`${how} ends`, isQuiet)
+    }
+    assert.equal(count(), before)
+  })
+
+  await t.test('a stream ends with the token of the service account', async () => {
+    const [listening, writing] = [openStream('Listen'), openStream('Write')]
+    listening.stream.write(target('kc_open/a', 1))
+    writing.stream.write(inFrame('WriteRequest', { database: DATABASE }))
+    await until('both are open', () => listening.isCurrent(1) && writing.said.length === 1)
+    rig.clock.at += 3600 * 1000
+    for (const { ended } of [listening, writing]) {
+      const [status, words] = await ended
+      assert.deepEqual([status, words.slice(0, 38)], [16, 'Request had invalid authentication cre'])
+    }
+    await until('the emulator hears of it', isQuiet)
+    assert.ok(!/eyJ|kc_|Bearer/.test(log.join('\n')))
+  })
 })

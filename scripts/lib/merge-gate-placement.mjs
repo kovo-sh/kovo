@@ -8,6 +8,9 @@
  *     a non-transient wait (`no_eligible_node`, unparsable pick output) gives up at once. The caller
  *     then falls back to its local gate. A remote-only gate has no fallback (`fallback: 'none'`): every wait
  *     re-polls to the bound, which also paces its uncharged re-queues. One stderr line per wait decision.
+ *   - One wait per gate: every pick of a placement carries the gate's wait (pool-critical-waiter.mts `JobWait`), so its
+ *     first refusal reaches the pick that places it. merge-batch keeps it in its process; the shell passes `--wait-id`
+ *     and the `waitSince` a refusal answered (the last `pick-fields` field), and ends a wait it gives up (`end-wait`).
  *   - Lease heartbeat: while a remote gate runs, renew its merge-gate placement lease every
  *     KOVO_MERGE_GATE_LEASE_RENEW_SEC (default 60). The lease TTL is 5 min but a remote merged-tree
  *     gate runs 10-20 min, so an unrenewed lease expires mid-gate and the node gets double-booked.
@@ -53,7 +56,7 @@ const scoresOf = raw =>
  * Pure: parse `pool-scheduler.mjs pick --json` stdout (last line) into
  * `{ action: 'place'|'wait', host, leaseId, node, reason, bestNode, bestHeadroom, scores }`. `host` is '' unless a
  * remote (headless) node was placed. `scores` are the pick's per-node coordinator-reserve scores (the gate log
- * GATE_PLACEMENT header; [] when absent). Unparsable output is a non-transient wait (`unparsable_pick_output`).
+ * GATE_PLACEMENT header; [] when absent). `waitSince`: a refused pick's first refusal, when it carried a wait. Unparsable output is a non-transient wait (`unparsable_pick_output`).
  */
 export function parsePickDecision(stdout) {
   const line =
@@ -78,6 +81,7 @@ export function parsePickDecision(stdout) {
     bestNode: field(d.bestNode, NODE_RE),
     bestHeadroom: Number.isFinite(d.bestHeadroom) ? d.bestHeadroom : null,
     scores: scoresOf(d.scores),
+    ...(Number.isSafeInteger(d.waitSince) ? { waitSince: d.waitSince } : {}),
   }
 }
 
@@ -179,6 +183,7 @@ export function startLeaseHeartbeat(leaseId, opts = {}) {
 
 const USAGE =
   'usage: node scripts/lib/merge-gate-placement.mjs pick-fields < pick-output\n' +
+  '       node scripts/lib/merge-gate-placement.mjs end-wait <wait id> <pid>\n' +
   '       node scripts/lib/merge-gate-placement.mjs gate-capacity\n'
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
@@ -186,7 +191,16 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   if (cmd === 'pick-fields') {
     const d = parsePickDecision(readFileSync(0, 'utf8'))
     process.stdout.write(
-      [d.action, d.leaseId, d.host, d.reason || 'unknown', bestPlacement(d)].join('\x1f'),
+      [
+        ...[d.action, d.leaseId, d.host, d.reason || 'unknown', bestPlacement(d)],
+        ...(d.waitSince === undefined ? [] : [d.waitSince]),
+      ].join('\x1f'),
+    )
+  } else if (cmd === 'end-wait') {
+    const { endJobWait, receivedJobWait } = await import('./pool-critical-waiter.mts')
+    const [id, pid] = process.argv.slice(3)
+    endJobWait(
+      receivedJobWait({ id, since: null, job: 'merge-gate', pid: Number(pid), stands: true }),
     )
   } else if (cmd === 'gate-capacity') {
     process.stdout.write(`${JSON.stringify(await probeConfiguredGatePoolCapacity())}\n`)

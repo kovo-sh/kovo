@@ -27,6 +27,18 @@ export interface PlacementLeaseSpec {
 export declare function createMemoryLeaseStore(): MemoryLeaseStore
 export declare function underTestRunner(env?: Env, execArgv?: readonly string[]): boolean
 export declare function leasesDisabled(env?: Env, execArgv?: readonly string[]): boolean
+/** The part of a job's wait (pool-critical-waiter.mts `JobWait`) the ledger reads and keeps. */
+export interface WaitStart {
+  readonly id: string
+  since: number | null
+}
+/** Journal one refusal of a job outside a placement transaction; keeps its first refusal in `wait`. */
+export declare function journalWait(opts: {
+  readonly jobKind: string
+  readonly wait?: WaitStart | null
+  readonly now?: number
+  readonly env?: Env
+}): void
 export declare function transactPlacement(opts: {
   readonly select: (view: { readonly leases: readonly LedgerLease[] }) => PlacementDecision
   readonly lease: () => PlacementLeaseSpec
@@ -34,6 +46,7 @@ export declare function transactPlacement(opts: {
   readonly env?: Env
   readonly store?: MemoryLeaseStore
   readonly now?: number
+  readonly wait?: WaitStart | null
 }): { readonly decision: PlacementDecision; readonly lease: PlacementLease | null }
 /** Heartbeat: extend a live lease to `now + ttlMs` (default its recorded ttlMs); null when it is gone. */
 export declare function renewPlacementLease(

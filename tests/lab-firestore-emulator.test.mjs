@@ -4,6 +4,7 @@
  * else in the lab reaches the emulator, on a stand-in for Docker.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -180,34 +181,81 @@ test('a lab waits for another one that downloads the file, and a lab without Fir
   assert.deepEqual(await get(), { kind: 'ready' })
   assert.equal(calls.filter(([verb]) => verb === 'wait').length, 2)
   assert.match(said[0][0], /waiting for another lab to download/)
-  // The other lab may run, or have been stopped between making its container and starting it.
-  for (const [state, ends] of [
-    ['created', 0],
-    ['running', 3],
-  ]) {
-    let left = state
-    let waits = 0
-    const engineCalls = []
-    const docker = async args => {
-      engineCalls.push(args)
-      if (args[0] === 'image') return ok('id')
-      if (args[0] === 'run') return left === null ? printed({ kind: 'here' }) : busy
-      // One that runs is waited for until it ends, and Docker then removes it by itself (`--rm`).
-      if (args[0] === 'wait' && left === 'running' && ++waits === ends) left = null
-      if (args[0] !== 'rm') return ok()
-      assert.deepEqual(args, ['rm', 'kovo-firestore-emulator-download'], 'without force')
-      if (left === 'running') return no('cannot remove container: container is running')
-      left = null
-      return ok()
-    }
-    const engine = { docker, sandbox: { sleep: async () => {} } }
-    assert.deepEqual(await getFirestoreEmulator(engine, OVERRIDE, () => {}), { kind: 'ready' })
-    const runs = engineCalls.filter(([verb]) => verb === 'run').length
-    assert.equal(runs, state === 'created' ? 2 : ends + 1, state)
-  }
   const none = dockerWith([])
   assert.deepEqual(await none.get('{"services":{"web":{}}}'), { kind: 'ready' })
   assert.deepEqual(none.calls, [])
+})
+
+/**
+ * An engine where a download of another lab stands, and what becomes of it: `looks` are its states, one for each time that somebody
+ * waits for it, and then it is gone. `maker` changes what the container says of the process that made it.
+ */
+function otherLab(looks, { maker = own => own, id = () => 'a1' } = {}) {
+  const left = [...looks]
+  const removed = []
+  let label = ''
+  const docker = async args => {
+    if (args[0] === 'image') return ok('id')
+    if (args[0] === 'run') {
+      label = args[args.indexOf('--label') + 1]
+      return left.length === 0
+        ? printed({ kind: 'here' })
+        : no('The container name "/kovo-firestore-emulator-download" is already in use by "a1".')
+    }
+    if (args[0] === 'inspect') {
+      if (left.length === 0) return no('no such container')
+      const at = label.indexOf('=')
+      const said = maker(JSON.parse(label.slice(at + 1)))
+      const labels = said === null ? null : { [label.slice(0, at)]: JSON.stringify(said) }
+      return ok(JSON.stringify([id(left.length), left[0], labels]))
+    }
+    if (args[0] === 'rm') {
+      assert.equal(args.length, 2, 'without force')
+      removed.push(args[1])
+      if (left[0] === 'running') return no('cannot remove container: container is running')
+      left.length = 0
+    }
+    return ok()
+  }
+  const engine = { docker, sandbox: { sleep: async () => void left.shift() } }
+  return { removed, get: () => getFirestoreEmulator(engine, OVERRIDE, () => {}) }
+}
+
+test('the download of another lab is removed only when nobody starts it any more', async () => {
+  const slow = [...Array(5).fill('created'), 'running', 'running']
+  const { pid: gone } = spawnSync(process.execPath, ['--version'])
+  // The system gave the number to another process, which started at another time.
+  const recycled = own => ({
+    ...{ ...own, processStart: 0 },
+    identity: own.identity && { ...own.identity, startTime: '1' },
+  })
+  for (const [what, looks, options, removed] of [
+    ['its Kovo is there and slow to start it', slow, {}, []],
+    [
+      'its Kovo was stopped before it started it',
+      slow,
+      { maker: own => ({ ...own, pid: gone }) },
+      ['a1'],
+    ],
+    ['another process has the number of its Kovo', slow, { maker: recycled }, ['a1']],
+    ['nobody knows who made it', slow, { maker: () => null }, []],
+    [
+      'each look finds another container',
+      ['created', 'created', 'created'],
+      { maker: own => ({ ...own, pid: gone }), id: left => `a${left}` },
+      [],
+    ],
+    [
+      'it started during the pause',
+      ['created', 'running'],
+      { maker: own => ({ ...own, pid: gone }) },
+      [],
+    ],
+  ]) {
+    const lab = otherLab(looks, options)
+    assert.deepEqual(await lab.get(), { kind: 'ready' }, what)
+    assert.deepEqual(lab.removed, removed, what)
+  }
 })
 
 test('the emulator counts as hidden only when every port beside the server refuses, on every network', async () => {

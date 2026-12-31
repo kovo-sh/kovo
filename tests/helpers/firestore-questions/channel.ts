@@ -9,23 +9,14 @@
  *   ready to write, written 1                  the channel for changes: open, and a change of one document made
  *   error <CODE>: <words>, channel closed      the channel ends
  */
+import { createGrpcStream } from './grpc-stream.ts'
+import { Heard } from './heard.ts'
 import type { Calls, Who } from './lab.ts'
-import { dataOf, idOf, kindsOf, sleep, sorted } from './values.ts'
+import { sleep } from './values.ts'
 import type { Fits, Json } from './values.ts'
 
 const PAGE = 'https://kovo-check.example'
 const random = (): string => Math.random().toString(36).slice(2, 14)
-/** The first value under this name, however deep. */
-function find(value: Json, name: string): Json {
-  if (value === null || typeof value !== 'object') return undefined
-  return (
-    value[name] ??
-    Object.values(value)
-      .map(inner => find(inner, name))
-      .find(Boolean)
-  )
-}
-
 interface ChannelSettings {
   readonly who: Who
   readonly database?: string
@@ -38,22 +29,15 @@ interface ChannelSettings {
 }
 type ListenSettings = Omit<ChannelSettings, 'who'> & { readonly resumeToken?: string | undefined }
 
-export function createChannels(calls: Calls) {
+/** `page`: through the channels of the browser library; `grpc`: in streams, as the same library does in Node and those for servers do. */
+export type StreamForm = 'page' | 'grpc'
+
+export function createChannels(calls: Calls, form: StreamForm) {
   const { place, DB, DOCS, HOST, LIBRARY, clean, nameOf, tokenOf } = calls
 
-  class Channel {
-    readonly events: string[] = []
-    /** The first answer of the service. */
-    opened = { status: 0, text: '' }
-    ended = false
-    answers = 0
-    resumeToken: string | undefined
-    streamToken: string | undefined
-    /** Names and kinds of the fields of the error that ended the channel. */
-    formOfTheError: string | undefined
+  class Channel extends Heard {
     readonly #base: string
     readonly #settings: Required<ChannelSettings>
-    readonly #page = new Set<string>()
     readonly #stop = new AbortController()
     #requestId = 1000 + Math.floor(Math.random() * 50_000)
     #session: string | null = null
@@ -63,6 +47,7 @@ export function createChannels(calls: Calls) {
     #cuts = 0
 
     constructor(kind: 'Listen' | 'Write', settings: ChannelSettings) {
+      super(clean)
       this.#settings = { database: DB, headers: {}, inAddress: false, polling: false, ...settings }
       this.#base = `${HOST}/google.firestore.v1.Firestore/${kind}/channel`
     }
@@ -142,7 +127,7 @@ export function createChannels(calls: Calls) {
           this.events.push('channel closed')
           this.ended = true
         } else if (message[0] !== 'noop')
-          for (const one of [message].flat()) this.events.push(...this.#told(one))
+          for (const one of [message].flat()) this.events.push(...this.told(one))
       }
     }
 
@@ -186,75 +171,20 @@ export function createChannels(calls: Calls) {
       return answer.status
     }
 
-    /** The documents a page shows now. */
-    shows(): string[] {
-      return [...this.#page].sort()
-    }
-
-    #told(one: Json): string[] {
-      // The service wraps an error that ends the channel: {"__sm__":{"status":[[{"error":{...}}]]}}.
-      const error = one.error ?? (one.__sm__ && find(one.__sm__, 'error'))
-      if (error) {
-        this.formOfTheError = sorted(kindsOf(one.__sm__ ? { __sm__: one.__sm__ } : { error }))
-        return [`error ${error.status ?? error.code}: ${clean(error.message ?? '')}`]
-      }
-      if (one.targetChange) return this.#aboutTarget(one.targetChange)
-      if (one.documentChange) {
-        const { document, targetIds = [], removedTargetIds = [] } = one.documentChange
-        const path = idOf(document.name)
-        this.#page[targetIds.length > 0 ? 'add' : 'delete'](path)
-        const inOut = [
-          ...(targetIds.length > 0 ? [` in ${targetIds.join(',')}`] : []),
-          ...(removedTargetIds.length > 0 ? [` out of ${removedTargetIds.join(',')}`] : []),
-        ]
-        return [`document ${path} ${clean(sorted(dataOf(document)))}${inOut.join('')}`]
-      }
-      if (one.documentDelete ?? one.documentRemove) {
-        const path = idOf((one.documentDelete ?? one.documentRemove).document)
-        this.#page.delete(path)
-        return [`${one.documentDelete ? 'deleted' : 'removed'} ${path}`]
-      }
-      if (one.filter) return [`filter ${one.filter.targetId} count ${one.filter.count ?? 0}`]
-      if (one.streamToken) this.streamToken = one.streamToken
-      if (one.writeResults ?? one.commitTime) return [`written ${(one.writeResults ?? []).length}`]
-      return one.streamToken ? ['ready to write'] : [`other ${sorted(kindsOf(one))}`]
-    }
-
-    #aboutTarget({ targetChangeType, targetIds, cause, resumeToken }: Json): string[] {
-      if (resumeToken) this.resumeToken = resumeToken
-      if (targetChangeType === undefined || targetChangeType === 'NO_CHANGE') return []
-      if (targetChangeType === 'RESET' || targetChangeType === 'REMOVE') this.#page.clear()
-      const which = targetIds ? ` ${targetIds.join(',')}` : ''
-      const why = cause ? ` because ${cause.code} ${clean(cause.message ?? '')}` : ''
-      return [`${targetChangeType}${which}${why}`]
-    }
-
-    /** Waits until an event fits, the channel ends, or the time is over. */
-    async until(fits: Fits, ms = 15_000): Promise<boolean> {
-      const end = Date.now() + ms
-      for (;;) {
-        if (this.events.some(fits)) return true
-        if (this.ended || Date.now() > end) return false
-        await sleep(25)
-      }
-    }
-
     async close(): Promise<void> {
       const isOpen = this.#sid !== undefined && !this.ended
       this.ended = true
       this.#stop.abort()
       if (isOpen) await (await this.#post({ SID: this.#sid ?? '', TYPE: 'terminate' }, {})).text()
     }
+  }
 
-    /** The answer a question notes: what was heard. */
-    heard() {
-      const { opened, events, formOfTheError } = this
-      return {
-        status: opened.status,
-        facts: { events, ...(opened.status === 200 ? {} : { text: opened.text }) } as Json,
-        ...(formOfTheError === undefined ? {} : { varies: { formOfTheError } }),
-      }
-    }
+  const streamOf = createGrpcStream(calls)
+  function make(kind: 'Listen' | 'Write', settings: ChannelSettings): Heard {
+    if (form === 'page') return new Channel(kind, settings)
+    const { who, ...ofAPage } = settings
+    if (Object.keys(ofAPage).length > 0) throw new Error('only the channel of a page has that')
+    return streamOf(kind, who)
   }
 
   const oneDocument = (path: string): Json => ({ documents: { documents: [nameOf(path)] } })
@@ -273,9 +203,9 @@ export function createChannels(calls: Calls) {
   const isAnswered: Fits = event => /^CURRENT|^REMOVE|^error/.test(event)
 
   /** Listens to one target, as number 2, until the first full picture or a refusal. */
-  async function listen(who: Who, target: Json, settings: ListenSettings = {}): Promise<Channel> {
+  async function listen(who: Who, target: Json, settings: ListenSettings = {}): Promise<Heard> {
     const { resumeToken, ...more } = settings
-    const channel = new Channel('Listen', { who, ...more })
+    const channel = make('Listen', { who, ...more })
     const addTarget = { ...target, targetId: 2, ...(resumeToken ? { resumeToken } : {}) }
     await channel.open({ database: more.database ?? DB, addTarget })
     await channel.until(isAnswered)
@@ -290,7 +220,7 @@ export function createChannels(calls: Calls) {
   }
   /** Listens to one of Ada's documents where the channel's address and its message may name different databases. */
   async function listenAt(address: string, message: string, path: string) {
-    const channel = new Channel('Listen', { who: 'ada', database: address })
+    const channel = make('Listen', { who: 'ada', database: address })
     const documents = [`${message}/documents/${path}`]
     await channel.open({ database: message, addTarget: { documents: { documents }, targetId: 2 } })
     await channel.until(isAnswered, 8000)
@@ -299,7 +229,7 @@ export function createChannels(calls: Calls) {
   }
   /** Sends changes through the channel for them, one batch after the other. */
   async function writeThrough(who: Who, ...batches: Json[][]) {
-    const channel = new Channel('Write', { who })
+    const channel = make('Write', { who })
     await channel.open({ database: DB })
     await channel.until(event => /^ready|^error/.test(event))
     for (const writes of batches) {

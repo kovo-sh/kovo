@@ -34,7 +34,12 @@ import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import type { NodeCapability } from './pool-capabilities.mts'
-import { dropUnheldCriticalWait } from './pool-critical-waiter.mts'
+import {
+  dropUnheldCriticalWait,
+  type JobWait,
+  noteWaitAnswer,
+  waitArgs,
+} from './pool-critical-waiter.mts'
 import { envLayoutPath, loadPoolConfig } from './pool-registry.mts'
 import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
 import { git, OFFLOAD_IDENTITY, snapshotWorktree } from './worktree-snapshot.mts'
@@ -98,6 +103,8 @@ export interface OffloadedPostJobCommand {
   readonly jobKind: string
   /** What the picked node must have beyond that job kind's own needs (`pick --require-cap`); null: nothing. */
   readonly requiredCap: NodeCapability | null
+  /** The wait this pick belongs to (`offloadWithCapacityWait`); null: one pick, nobody asks again. */
+  readonly wait: JobWait | null
   readonly timeoutMs: number
   readonly env: Env
   readonly runLocal: LocalRunner
@@ -217,10 +224,12 @@ function pickOnce(o: PoolCommandAtRef): PoolPlacement {
     ...(o.requiredCap === null ? [] : ['--require-cap', o.requiredCap]),
     '--lease-pid',
     String(process.pid),
+    ...(o.wait ? waitArgs(o.wait) : []),
     '--json',
   ]
   const r = o.scheduler(args, { cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs })
   const d = lastJson(r.stdout)
+  if (o.wait) noteWaitAnswer(o.wait, d)
   if (d?.action !== 'place' || typeof d.node !== 'string' || d.node === 'local') {
     const why =
       typeof d?.reason === 'string' ? d.reason : `no decision exit=${r.status ?? 'signal'}`

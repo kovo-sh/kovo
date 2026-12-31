@@ -67,6 +67,7 @@ import {
   forkHopDialOf,
   livePlaneOf,
   roundUniverseUseOf,
+  secondOriginLive,
   type ExploreForkState,
   type ForkHopDial,
   type ForkScopedExchange,
@@ -189,13 +190,20 @@ const FORKED_ROUND_LIVE_HOP =
   'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
 /**
  * The dial a hop to `origin` prepared now rides, off the round ledger: a live hop of a round that already used its fork
- * scope fails closed, and so does a hop inside a fork to an origin its forwarder does not serve. A canonical dial marks
+ * scope fails closed, and so does a hop inside a fork to an origin its forwarder does not serve, unless a race replay
+ * reaches its second origin live (`SecondOriginHops`). A canonical dial marks
  * the round's use `live` in the same tick, so no fork entry slips in between the capture and the recorded response.
  */
 export function roundHopDialOf(state: Pick<RoundState, 'fork'>, origin: string): HopDial {
   const active = activeDialOf(state.fork)
   if (active.kind === 'canonical' && roundUniverseUseOf(state.fork) === 'fork')
     throw forkMisuse('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  if (
+    active.kind === 'fork' &&
+    origin !== active.fork.canonicalOrigin &&
+    secondOriginLive(state.fork)
+  )
+    return CANONICAL_DIAL
   const dial = servedDialOf(active, origin)
   if (dial.kind === 'canonical') commitLiveUse(state)
   return dial
@@ -230,7 +238,12 @@ export async function hopDialOf(
 
 type ExploreForkCore = Pick<
   ProveHostCore,
-  'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses' | 'statementJournal'
+  | 'forkUniverse'
+  | 'onCounter'
+  | 'targetOrigin'
+  | 'allowedOrigins'
+  | 'forkRoleWitnesses'
+  | 'statementJournal'
 >
 type ExploreForkRound = Pick<
   RoundState,
@@ -245,6 +258,7 @@ type ExploreForkRound = Pick<
   | 'booleanPairs'
   | 'booleanOperands'
   | 'round'
+  | 'exchanges'
 >
 
 async function sourcedDialOf(
@@ -258,19 +272,32 @@ async function sourcedDialOf(
       if (state.explore) return exploreHopDialOf(core, state, origin)
       return (await proveAutoForkDialOf(core, state, origin)) ?? roundHopDialOf(state, origin)
     case 'inherit':
+      // An arm of a live second-origin hop never follows it onto the live target of a forked round.
+      if (
+        source.dial.kind === 'canonical' &&
+        origin === new URL(core.targetOrigin).origin &&
+        state.fork.raceTwins.kind === 'replaying' &&
+        roundUniverseUseOf(state.fork) === 'fork'
+      )
+        throw forkMisuse(
+          ...(['kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE] as const),
+          'fork_scope_unsupported',
+        )
       return servedDialOf(source.dial, origin)
     default:
       return assertNever(source, 'HopDialSource')
   }
 }
 
-type PageCore = ExploreForkCore & Pick<ProveHostCore, 'allowedOrigins'>
-
 /**
  * Whether the round's fork can carry a whole page: a page may read every origin the run approved, while a fork's
  * forwarder serves the target's one, on a loopback host or under the name of its installed lab.
  */
-function forkCarriesPages({ targetOrigin, allowedOrigins, forkUniverse }: PageCore): boolean {
+function forkCarriesPages({
+  targetOrigin,
+  allowedOrigins,
+  forkUniverse,
+}: ExploreForkCore): boolean {
   const { origin } = new URL(targetOrigin)
   const servable =
     'copies' in forkUniverse ? installedLabOf(origin) !== null : forkServableOrigin(origin)
@@ -281,7 +308,10 @@ function forkCarriesPages({ targetOrigin, allowedOrigins, forkUniverse }: PageCo
  * The dial one page about to open lives on until it closes: the round's, exactly as a hop to the target takes it (the
  * round's first page checks its fork out). A target whose pages no fork carries keeps them on the live target.
  */
-export async function openPageDialOf(core: PageCore, state: ExploreForkRound): Promise<HopDial> {
+export async function openPageDialOf(
+  core: ExploreForkCore,
+  state: ExploreForkRound,
+): Promise<HopDial> {
   const { origin } = new URL(core.targetOrigin)
   if (!forkCarriesPages(core)) assertCanonicalUniverse(state, 'a browser page')
   const dial = await sourcedDialOf(core, state, origin, ROUND_DIAL)
@@ -294,7 +324,7 @@ export async function openPageDialOf(core: PageCore, state: ExploreForkRound): P
  * the round is no longer in that one (a twin's page outliving its fork, a mint only the live target witnesses).
  */
 export async function pageHopDialOf(
-  core: PageCore,
+  core: ExploreForkCore,
   state: ExploreForkRound,
   page: HopDial,
   origin: string,

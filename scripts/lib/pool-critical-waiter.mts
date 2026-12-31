@@ -6,13 +6,21 @@
  * leaves a stale waiter behind. The board key is one per process + job, so two such waits of one process (concurrent
  * pre-enqueue shard retries) share one entry: it stays until the last of them ends.
  * Board I/O failures are logged, never thrown (the board is advisory ordering only); dead owner pids are pruned by readers.
+ *
+ * `JobWait`: one job's wait for a machine, whatever its lane. The caller that retries makes it (`newJobWait`), hands it to
+ * every pick (`waitArgs` to a `pool-scheduler.mjs pick` of its own process, `noteWaitAnswer` reads the reply) and ends it
+ * (`endJobWait`) when it stops asking. It keeps the first refusal, which the `place` event turns into `queueWaitMs`. While
+ * such a job has no machine its file stands on the board too, in the board's shape with `nodes: []`: it holds no node, so
+ * no reader ever yields to it. Only the critical waiter above, which names its nodes, orders anything.
  */
+import { randomBytes } from 'node:crypto'
 import {
   admissionBoardDir,
   type BoardWaiter,
   criticalWaiterKey,
   fileBoard,
   memoryBoard,
+  placementLane,
   type WaiterBoard,
 } from './pool-scheduler-priority.mts'
 
@@ -22,7 +30,8 @@ interface PickOutcome {
   readonly ownerPid: number
   readonly decision: { readonly action: string }
   readonly nodes: readonly { readonly name: string }[]
-  readonly now: number
+  /** The first refusal of this wait. */
+  readonly since: number
 }
 
 /** One board object per location (null: process-local), so waits on the same board are counted together. */
@@ -43,6 +52,8 @@ const openCount = (board: WaiterBoard, key: string): number => openWaits.get(boa
 interface BoardRef {
   readonly board?: WaiterBoard
   readonly env?: Env
+  /** The pick's lane, when not the one of `env`. */
+  readonly priority?: string
 }
 const boardOf = (at: BoardRef): WaiterBoard => at.board ?? priorityBoard(at.env ?? process.env)
 
@@ -64,7 +75,7 @@ export function boardWaiters(board: WaiterBoard, job: string): readonly BoardWai
  */
 export function postCriticalWait(
   board: WaiterBoard,
-  { job, ownerPid, decision, nodes, now }: PickOutcome,
+  { job, ownerPid, decision, nodes, since }: PickOutcome,
 ): void {
   const key = criticalWaiterKey(ownerPid, job)
   if (decision.action !== 'wait') {
@@ -76,7 +87,7 @@ export function postCriticalWait(
     pid: ownerPid,
     job,
     priority: 'critical',
-    since: now,
+    since,
     nodes: nodes.map(n => n.name),
   }
   try {
@@ -116,6 +127,97 @@ function dropWaiter(board: WaiterBoard, job: string, ownerPid: number): void {
   } catch (err) {
     writeFailed(job, err)
   }
+}
+
+/** One job's wait for a machine across its picks (module doc). */
+export interface JobWait {
+  readonly id: string
+  /** The job kind it waits as. */
+  readonly job: string
+  /** The process that lives as long as the job waits (the pick's lease pid). */
+  readonly pid: number
+  /** The job has no machine yet, so its file stands on the board; false: it runs, and asks for one more. */
+  readonly stands: boolean
+  /** The first refusal; null: not refused since it was last placed. */
+  since: number | null
+}
+
+export const newJobWait = (job: string, stands: boolean): JobWait => ({
+  id: `w-${process.pid}-${randomBytes(6).toString('hex')}`,
+  job,
+  pid: process.pid,
+  stands,
+  since: null,
+})
+
+const WAIT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+/** A wait another process handed over (`--wait-id` / `--wait-since`, the pool daemon's request body). */
+export function receivedJobWait(o: {
+  readonly id: unknown
+  readonly since: unknown
+  readonly job: string
+  readonly pid: number
+  readonly stands: boolean
+}): JobWait {
+  const { id, since = null, job, pid, stands } = o
+  if (typeof id !== 'string' || !WAIT_ID_RE.test(id))
+    throw new TypeError(`invalid wait id ${JSON.stringify(id)}`)
+  if (since !== null && !(typeof since === 'number' && Number.isSafeInteger(since) && since > 0))
+    throw new TypeError(`wait since must be epoch ms (got ${JSON.stringify(since)})`)
+  return { id, job, pid, stands, since }
+}
+
+/** The `pick` arguments that carry `wait` to the scheduler's process. */
+export const waitArgs = (wait: JobWait): string[] => [
+  '--wait-id',
+  wait.id,
+  ...(wait.since === null ? [] : ['--wait-since', String(wait.since)]),
+]
+
+/** Keep what a pick of another process answered: placed ends the wait, anything else began it if nothing had. */
+export function noteWaitAnswer(
+  wait: JobWait,
+  answer: { readonly action?: unknown; readonly waitSince?: unknown } | null | undefined,
+): void {
+  if (answer?.action === 'place') wait.since = null
+  else wait.since ??= typeof answer?.waitSince === 'number' ? answer.waitSince : Date.now()
+}
+
+const jobWaitKey = (wait: JobWait): string => `wait-${wait.id}`
+
+/** The file of a refused job on the board. */
+export function standJobWait(wait: JobWait, at: BoardRef = {}): void {
+  if (!wait.stands || wait.since === null) return
+  const owner = jobWaitKey(wait)
+  const { pid, job, since } = wait
+  try {
+    const priority = placementLane(at.priority, at.env ?? process.env)
+    boardOf(at).put(owner, { owner, pid, job, priority, since, nodes: [] })
+  } catch (err) {
+    writeFailed(job, err)
+  }
+}
+
+/** The job stopped asking (placed, gave up, threw): nothing of it stays on the board. */
+export function endJobWait(wait: JobWait, at: BoardRef = {}): void {
+  if (!wait.stands) return
+  dropJobWait(wait, at)
+  dropUnheldCriticalWait(wait.job, wait.pid, at)
+}
+
+function dropJobWait(wait: JobWait, at: BoardRef): void {
+  try {
+    boardOf(at).drop(jobWaitKey(wait))
+  } catch (err) {
+    writeFailed(wait.job, err)
+  }
+}
+
+/** One pick's outcome for its job's file. A critical pick has its own waiter (`postCriticalWait`), and so no second one. */
+export function postJobWait(wait: JobWait, action: string, at: BoardRef): void {
+  if (!wait.stands || at.priority === 'critical') return
+  if (action === 'wait') standJobWait(wait, at)
+  else dropJobWait(wait, at)
 }
 
 function writeFailed(job: string, err: unknown): void {

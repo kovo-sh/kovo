@@ -4,6 +4,7 @@
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
 import { existsSync } from 'node:fs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
+import { assertKnownRun, mintDashboardLink } from './dashboard-link.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
@@ -31,7 +32,7 @@ import {
   assertImagePin, assertServerPin, nearestImageWarning, errorFixes,
 } from './server-pin.mjs'
 import {
-  DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
+  DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, normalizeServerUrl, resolveHome,
   writeSession, TOKEN_RE,
 } from './rpc.mjs'
 
@@ -102,18 +103,12 @@ export async function waitForHealth(ctx, conn, timeoutSec) {
   }
 }
 
-/** Mint a one-click pairing link (and persist the CLI session) for the local stack. */
-export async function loginLocal(ctx, config, { save = true, token, bootstrapFallback = true } = {}) {
+/** Mint a one-click pairing link, to a run or the start page (and persist the CLI session) for the local stack. */
+export async function loginLocal(ctx, config, { save = true, token, bootstrapFallback = true, runId = null } = {}) {
   const sessionToken = token ?? await readContainerSessionToken(ctx, config)
   const conn = { url: config.url, origin: config.origin, token: sessionToken }
-  let pairing
-  try {
-    pairing = await mintPairingLink(ctx, conn)
-  } catch (error) {
-    const secret = bootstrapFallback ? await readContainerBootstrap(ctx, config) : null
-    if (!secret) throw error
-    pairing = { url: `${config.origin}/?bootstrap=${secret}`, expiresAt: null, ttlSeconds: null, kind: 'bootstrap' }
-  }
+  if (runId !== null) await assertKnownRun(ctx, conn, runId)
+  const pairing = await mintDashboardLink(ctx, conn, runId, async () => (bootstrapFallback ? readContainerBootstrap(ctx, config) : null))
   const sessionFile = save ? writeSession(config.home, { url: config.url, origin: config.origin, token: sessionToken }) : null
   return { pairing, sessionFile }
 }
@@ -450,7 +445,7 @@ export async function cmdLogin(ctx, flags) {
   const started = ctx.now()
   const envelope = (status, data, remediation) => ({
     schemaVersion: AGENT_SCHEMA_VERSION, command: 'login', status, exitCode: agentExitCode('login', status), data,
-    warnings: [], remediation, telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
+    warnings: [], remediation, telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: data.runId ?? null },
   })
   let summary
   try {
@@ -462,17 +457,19 @@ export async function cmdLogin(ctx, flags) {
       return emitWithNews(ctx, envelope('needs_human', { message }, error.remediation))
     }
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
-    const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
+    // The hint of an unknown run is the command that lists all of them.
+    const command = flags.run !== undefined && error.hint?.startsWith('kovo runs ') ? error.hint : null
+    const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command }] : []
     return emitWithNews(ctx, envelope(status, { message: redactText(error.message) }, fixes))
   }
   const remote = isRemoteSession(ctx.env)
   const forward = remote
     ? ' If you have not yet, first on YOUR OWN COMPUTER, in a new terminal, run ' +
-      `\`${remoteDashboardSteps(ctx.env, summary.url).command}\` (or use your usual SSH host) and keep it running; ` +
+      `\`${remoteDashboardSteps(ctx.env, summary.origin).command}\` (or use your usual SSH host) and keep it running; ` +
       'editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward it automatically.'
     : ''
-  const message = `Open this one-time sign-in link (it expires in a few minutes): ${summary.pairingUrl}${forward}`
-  return emitWithNews(ctx, envelope('ok', { ...summary, remote, message }, []))
+  const message = `Open this one-time sign-in link (it expires in a few minutes): ${summary.link.url}${forward}`
+  return emitWithNews(ctx, envelope('ok', { ...summary.data, remote, message }, []))
 }
 
 /** `kovo login`: mint a one-time sign-in link; with `--json` the caller wraps the returned summary in an envelope. */
@@ -494,11 +491,19 @@ async function loginStack(ctx, flags) {
     throw new CliError(`Cannot read a session for ${target.url} without a local stack.`, { hint: 'Pass --token or set KOVO_TOKEN.' })
   }
   const { pairing, sessionFile } = await loginLocal(ctx, target, {
+    runId: flags.run ?? null,
     save: flags.save !== false,
     token: explicitToken?.trim(),
     bootstrapFallback: !flags.url,
   })
-  if (flags.json) return { url: target.origin, pairingUrl: pairing.url, expiresAt: pairing.expiresAt ?? null, sessionFile }
+  if (flags.json) {
+    const { url, expiresAt = null } = pairing
+    // The link to a run has the name it has in the answer of a scan, and no other address beside it.
+    const data = flags.run === undefined
+      ? { url: target.origin, pairingUrl: url, expiresAt, sessionFile }
+      : { runId: flags.run, dashboardLink: { url, expiresAt }, sessionFile }
+    return { origin: target.origin, link: pairing, data }
+  }
   ctx.out(`Open this one-time sign-in link${pairing.ttlSeconds ? ` (expires in ${Math.round(pairing.ttlSeconds / 60)} min)` : ''}:`)
   ctx.out(`  ${pairing.url}`)
   if (sessionFile) ctx.err(`[kovo] CLI session saved to ${sessionFile} (mode 0600).`)

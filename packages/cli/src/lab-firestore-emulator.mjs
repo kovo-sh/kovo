@@ -19,6 +19,7 @@ import {
 import { SAVES_MOUNT, savingEntrypoint } from './lab-firestore-save.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, output, serviceContainer } from './lab-network.mjs'
 import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
+import { HOST_PROCESSES, isSameProcess, processMark, readProcessIdentity } from './process-identity.mjs'
 import { RETRY_PAUSES_MS } from './stack-release.mjs'
 import { knownAmount } from './terminal-progress.mjs'
 
@@ -84,6 +85,8 @@ export const EMULATOR_VOLUMES = Object.freeze({
 
 /** Its name keeps two starts from writing the same file. */
 const FETCH_CONTAINER = 'kovo-firestore-emulator-download'
+/** On that container: the process of Kovo that made it, as JSON (`RecordedProcess`). */
+const MAKER_LABEL = 'sh.kovo.lab-firestore-download-maker'
 const FILE_VARIABLE = 'KOVO_KNOWN_FILE'
 /** In the image this folder belongs to the user `node`, and a new volume there takes that over: the container needs no root. */
 const FETCH_FOLDER = '/home/node'
@@ -119,6 +122,39 @@ export async function getFirestoreEmulator(engine, override, onDownload) {
   return getFile(engine, JSON.parse(service.labels[FILE_OF_SERVICE]), onDownload)
 }
 
+/** Another user of this computer can share the engine, so the OS says whether a process is there: a signal would be refused. */
+const ANYONES_PROCESSES = { ...HOST_PROCESSES, answers: (/** @type {number} */ pid) => readProcessIdentity(pid).kind !== 'gone' }
+
+/**
+ * The container that has the name of the download, while it is made and not started; null for any other state, or none.
+ * @param {LabEngine} engine
+ * @returns {Promise<{ id: string, maker: import('./process-identity.mjs').RecordedProcess | null } | null>} `maker` null: it does not say
+ */
+async function unstartedDownload(engine) {
+  const format = '[{{json .Id}},{{json .State.Status}},{{json .Config.Labels}}]'
+  const said = await engine.docker(['inspect', '--type', 'container', '--format', format, FETCH_CONTAINER])
+  const [id, status, labels] = (said.code === 0 ? jsonLine(said.stdout) : null) ?? []
+  return status === 'created' ? { id, maker: jsonLine(labels?.[MAKER_LABEL] ?? '') } : null
+}
+
+/**
+ * Wait for the other lab that downloads the file. Its container goes only when nobody starts it any more, because its Kovo was
+ * stopped between making and starting it: else every later start would wait for it.
+ * @param {LabEngine} engine
+ */
+async function waitForOtherDownload(engine) {
+  const before = await unstartedDownload(engine)
+  // It may have ended meanwhile, and then there is nothing to wait for.
+  await engine.docker(['wait', FETCH_CONTAINER])
+  await engine.sandbox.sleep(LAB_PROBE_PAUSE_MS)
+  const after = before === null ? null : await unstartedDownload(engine)
+  if (after === null || after.id !== before?.id || after.maker === null) return
+  const { maker } = after
+  if (isSameProcess(maker, () => Date.parse(String(maker.startedAt)), ANYONES_PROCESSES)) return
+  // By its id, and without force: Docker keeps one that runs after all.
+  await engine.docker(['rm', after.id])
+}
+
 /** @param {LabEngine} engine @param {KnownFile} file @param {OnDownload} onDownload @returns {Promise<EmulatorReady>} */
 async function getFile(engine, file, onDownload) {
   const again = 'run `kovo lab boot --json` again'
@@ -129,8 +165,9 @@ async function getFile(engine, file, onDownload) {
   if (made.code !== 0) return failed('this_computer', `Kovo could not make the volume for ${WHAT}: ${lastLine(made)}.`)
   const program = readFileSync(new URL('../assets/lab-firestore/fetch-emulator.mjs', import.meta.url), 'utf8')
   const input = Buffer.from(`${program}\nawait fetchAsContainer('${FILE_VARIABLE}', '${FETCH_FOLDER}')\n`)
+  const maker = { pid: process.pid, startedAt: new Date().toISOString(), ...processMark(process.pid) }
   const args = [
-    ...FETCH_ARGS, '--env', `${FILE_VARIABLE}=${JSON.stringify(file)}`, '--entrypoint', 'node', GATE_IMAGE, '--input-type=module', '-',
+    ...FETCH_ARGS, '--label', `${MAKER_LABEL}=${JSON.stringify(maker)}`, '--env', `${FILE_VARIABLE}=${JSON.stringify(file)}`, '--entrypoint', 'node', GATE_IMAGE, '--input-type=module', '-',
   ]
   const onLine = line => {
     const done = jsonLine(line)?.done
@@ -141,12 +178,7 @@ async function getFile(engine, file, onDownload) {
     if (res.code !== 0) {
       if (/\bis already in use\b/.test(output(res))) {
         onDownload(`waiting for another lab to download ${FILE_LABEL}`, null)
-        // It may have ended meanwhile, and then there is nothing to wait for.
-        await engine.docker(['wait', FETCH_CONTAINER])
-        // One that was made and never started, because its Kovo was stopped in between, never ends: it goes, or every start waits for it.
-        // Without force Docker keeps one that runs, and the pause lets one start that was made just now.
-        await engine.sandbox.sleep(LAB_PROBE_PAUSE_MS)
-        await engine.docker(['rm', FETCH_CONTAINER])
+        await waitForOtherDownload(engine)
         continue
       }
       const why = `the container for it did not run (${lastLine(res)})`

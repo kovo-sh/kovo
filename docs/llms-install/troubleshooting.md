@@ -71,7 +71,7 @@ the user has the line, run `kovo wait --json`: it ends when they have typed the 
 - `app`: picks the app to test.
 - `lab_boot`: boots the app's lab in the sandbox, connects Kovo to it and gives Kovo a read-only copy of the code.
 - `ready`: finishes setup. First Kovo starts one real scan worker, runs a trivial command in it and removes it (no model,
-  no network). Only when that works does setup say "ready"; see "Scans cannot run on this computer" below. It opens no browser: setup ends in the chat, and the dashboard waits until the user asks.
+  no network). Only when that works does setup say "ready"; see "Scans cannot run on this computer" below. It opens no browser: setup ends in the chat, and the link to the dashboard comes at the end of a scan.
 
 `kovo setup --json --full` (or `kovo status --json --full`) adds every step's record and details; you rarely need it.
 
@@ -367,8 +367,8 @@ instead. A host that stays blocked even then has a private address, or is a vend
 
 In a remote session (`data.remote` is `true`), setup opens no browser and spends no sign-in link: the dashboard runs
 on the server, and one-time links expire in minutes. `data.signInUrl` is `null` and `data.forwardCommand` holds the
-exact port-forward command (for example `ssh -N -L 8000:127.0.0.1:8000 -p 2222 dev@10.0.0.5`). Only when the user
-asks for the dashboard, relay these steps in full, in this order:
+exact port-forward command (for example `ssh -N -L 8000:127.0.0.1:8000 -p 2222 dev@10.0.0.5`). At the end of a scan, or
+when the user asks for the dashboard, relay these steps in full, in this order:
 
 1. On your own computer (not this server), in a new terminal, run `data.forwardCommand` and leave it running. If that
    address is not the one you use to SSH in (NAT, jump host, an `~/.ssh/config` alias), use your usual SSH host
@@ -377,7 +377,8 @@ asks for the dashboard, relay these steps in full, in this order:
 3. Open that link in your own browser.
 
 Editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward the port automatically; then skip
-step 1. Only after the user says the forward runs, run `kovo login --json` and relay its link. Never bind the
+step 1. Only after the user says the forward runs, run `kovo login --run <run-id> --json` (before the first scan
+`kovo login --json`) and relay its link: the one in the scan's answer is too old by then. Never bind the
 dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
 
 ## Scan results on disk

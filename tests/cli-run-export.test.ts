@@ -24,6 +24,8 @@ const { labProjectName } = await load('src/lab-boot.mjs')
 const setupState = await load('src/setup-state.mjs')
 
 const TOKEN = 'a'.repeat(64)
+/** The token of the link that signs in: in the answer, and in no file. */
+const LINK_TOKEN = 'e'.repeat(64)
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
 const RUN_ID = '22222222-2222-4222-8222-222222222222'
 const REPORT_ID = '44444444-4444-4444-8444-444444444444'
@@ -162,6 +164,10 @@ async function fakeKovo(t: T, status = 'complete', body: ReportBody = undefined)
     req.on('data', c => chunks.push(c))
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://x')
+      if (url.pathname === '/_kovo/auth/pairing-link') {
+        const link = { url: `${req.headers.origin}/?bootstrap=${LINK_TOKEN}`, expiresAt: null }
+        return res.end(JSON.stringify(link))
+      }
       const name = byId.get(/^\/_serverFn\/([0-9a-f]{64})$/.exec(url.pathname)?.[1] ?? '')
       const handler = name === undefined ? undefined : handlers[name]
       if (!handler || req.headers.cookie !== `kovo_local=${TOKEN}`) {
@@ -483,6 +489,15 @@ test('kovo scan exports into the repo whose lab registered the project once the 
   )
   assert.equal(readFileSync(join(repo, '.kovo', '.gitignore'), 'utf8'), '.env\nruns/\n')
   assertNoSecrets(dir)
+  assert.equal(out.dashboardLink.url, `${url}/runs/${RUN_ID}?bootstrap=${LINK_TOKEN}`)
+  assert.ok(readFileSync(join(dir, 'report.md'), 'utf8').includes(`${url}/runs/${RUN_ID}\n`))
+  // The report, what Kovo keeps of the scan, its logs.
+  const files = [repo, home].flatMap(root =>
+    readdirSync(root, { recursive: true, withFileTypes: true }).filter(one => one.isFile()),
+  )
+  assert.ok(files.length > 5)
+  for (const { parentPath, name } of files)
+    assert.ok(!readFileSync(join(parentPath, name), 'utf8').includes(LINK_TOKEN), name)
 })
 
 test('a URL app or an unlinked project is skipped with a note; nothing is written', async t => {

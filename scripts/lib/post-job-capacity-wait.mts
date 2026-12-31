@@ -13,9 +13,10 @@
  * other repo (a temp fixture) is a routing miss at once: no later pick could place it.
  *
  * A `critical` pick that waits stands on the admission board (pool-critical-waiter.mts), so lower jobs yield to it. That
- * waiter stays between the picks and is gone however the wait ends: placed, spent, not served or thrown.
+ * waiter stays between the picks and is gone however the wait ends: placed, spent, not served or thrown. So is the file
+ * of a wait in any other lane. All picks of one wait carry its `JobWait`, which `offload` hands to its placement.
  */
-import { openCriticalWait } from './pool-critical-waiter.mts'
+import { endJobWait, type JobWait, newJobWait, openCriticalWait } from './pool-critical-waiter.mts'
 import { POST_JOB_WAIT_PROBE_MS, poolServesRepo, type WaitClock } from './post-job-placement.mts'
 import type { OffloadOutcome } from './post-job-remote-offload.mts'
 
@@ -39,14 +40,16 @@ export interface CapacityWaitSpec {
 /** `offload`, re-picked after each capacity miss until it places or `s.timeoutMs` has passed (module doc). */
 export function offloadWithCapacityWait(
   s: CapacityWaitSpec,
-  offload: () => OffloadOutcome,
+  offload: (wait: JobWait) => OffloadOutcome,
 ): OffloadOutcome {
+  const wait = newJobWait(s.jobKind, true)
   // pickRemote leases (and so posts) as this process, on the board of the same env.
   const close = openCriticalWait(s.jobKind, process.pid, { env: s.env })
   try {
-    return pickUntilPlaced(s, offload)
+    return pickUntilPlaced(s, () => offload(wait))
   } finally {
     close()
+    endJobWait(wait, { env: s.env })
   }
 }
 

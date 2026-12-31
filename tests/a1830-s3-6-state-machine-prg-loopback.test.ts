@@ -95,11 +95,11 @@ const LOGIN = `
   const login = password =>
     kovo.user('anonymous').fetch('/api/session', { method: 'POST', json: { user: 'peer', password }, redirect: 'manual' })
   await login('not-the-password')
-  await kovo.control('verify', () => login(c))`
+  await login(c)`
 const page = "manager.fetch('/users/peer/edit')"
 const READ = `
   await ${page}
-  await kovo.control('verify', () => ${page})`
+  await ${page}`
 
 async function prove(t: TestContext, over: Partial<App>, witness: string) {
   const rt = await createSeamScanRuntime({
