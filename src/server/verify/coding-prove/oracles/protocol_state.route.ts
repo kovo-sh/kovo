@@ -184,7 +184,8 @@ await kovo.probe(() => write({ tier: 'owner' }), { after: read })`,
           'The state effect the step-up guards. in_session (the 5 roles): factor_removal | resource_deletion | ' +
             'secret_rotation | identity_rebind (credential_rotation is not settleable). session_elevation (login stage) binds 7 ' +
             'arms: enrollmentWitness, wrongFactor, wrongFactorReadback, unauthControl, beforeRead, probe, afterRead; ' +
-            'sets params.identityPath (enrolled principal id leaf); runs beforeRead > probe > afterRead back to back on ' +
+            'sets params.identityPath (leaf serving the enrolled login email or token subject, never a role); ' +
+            'runs beforeRead > probe > afterRead back to back on ' +
             "ONE kovo.jar() (no manual cookies or credential headers, no redirect: 'follow').",
         ),
         p(

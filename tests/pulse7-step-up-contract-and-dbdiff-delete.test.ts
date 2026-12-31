@@ -171,6 +171,7 @@ describe('PULSE7 step_up_bypass: contract parity and exact missing-arm diagnosti
 
   it('all 7 arms + identityPath but no kovo.jar() transition: the jar seal alone is named', () => {
     const { out } = shapeElevation(ELEVATION, { identityPath: '/uid' })
+    assert.equal(out.reasonCode, 'step_up_bypass_jar_transition_unattested')
     assert.equal(out.subGap, null)
     assert.match(out.gap, /no_auth_jar_opened/)
     assert.doesNotMatch(out.gap, /params\.identityPath/)
