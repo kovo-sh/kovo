@@ -8,6 +8,7 @@ import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { keepStartedFiles } from './helpers/started-files.mjs'
 
 const readyLab = origin => ({
   kind: 'ready',
@@ -64,7 +65,7 @@ async function labWorld(t, { setupDone, otherRepo = false }) {
       result,
     })
   const boot = (...flags) => h.cli(['lab', 'boot', '--json', '--repo', repo, ...flags])
-  return { world, repo, leaveUnread, boot, job: () => readJob(h.home, labJobName(repo)) }
+  return { world, home: h.home, repo, leaveUnread, boot, job: () => readJob(h.home, labJobName(repo)) }
 }
 
 for (const [what, where] of [
@@ -92,6 +93,7 @@ for (const [what, where] of [
   test(`an unread "ready" of a lab that still runs is returned without a second boot: ${what}`, async t => {
     const w = await labWorld(t, where)
     w.leaveUnread('lab_boot', readyLab(STALE))
+    keepStartedFiles(w.home, w.repo, readyLab(STALE), '.kovo/old.compose.yml')
     const out = await w.boot()
     assert.deepEqual(w.world.probed, [w.repo])
     assert.equal(w.world.boots.length, 0)

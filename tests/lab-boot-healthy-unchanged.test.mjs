@@ -21,7 +21,7 @@ import { recordToldUser } from '../packages/cli/src/lab-clerk-events.mjs'
 import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { runCli } from '../packages/cli/src/cli.mjs'
-import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
+import { labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { cmdLabBoot } from '../packages/cli/src/setup-lab-commands.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
@@ -140,7 +140,9 @@ function appLab(t) {
     }
     const deps = { ...h.setup, ...setup }
     if (lab.install === null)
-      await runCli(['lab', 'boot', '--json', '--repo', h.repo, ...flags], { ...host, setup: deps })
+      await runCli(['lab', 'boot', '--json', '--repo', h.repo, ...flags], {
+        ...{ ...host, ...(lab.isLeft ? clock : {}), setup: deps },
+      })
     else {
       const ctx = { ...createContext(host), installSource: () => lab.install }
       await cmdLabBoot(ctx, { json: true, repo: h.repo }, deps)
@@ -159,7 +161,24 @@ function appLab(t) {
     assert.equal(status, 'ok', JSON.stringify(data))
     return { data, started, warnings }
   }
-  return { ...h, lab, write, run, boot, restore, project, rpcAnswers: answers, setupDeps: setup }
+  /** A call that gives up before its boot ends. The boot goes on, and ends when the function it returns is called. */
+  const leave = async (call = () => run(...ENTRY)) => {
+    const { spawnJob } = h.setup
+    let end = null
+    lab.isLeft = true
+    h.setup.spawnJob = (ctx, deps) => async (home, name, task, startedAt) => {
+      if (task.repo === undefined) return spawnJob(ctx, deps)(home, name, task, startedAt)
+      end = () => runJobTask(ctx, home, name, task, { ...deps, spawnJob }, startedAt)
+      return process.pid
+    }
+    const left = await call(clock)
+    Object.assign(h.setup, { spawnJob })
+    lab.isLeft = false
+    assert.equal(left.data.job?.kind, 'running', JSON.stringify(left.data))
+    assert.notEqual(end, null)
+    return end
+  }
+  return { ...h, lab, leave, write, run, boot, restore, project, rpcAnswers: answers, setupDeps: setup }
 }
 
 const ENTRY = ['--service', 'web', '--port', '3000']
@@ -620,4 +639,92 @@ test('a boot under way that has the entry already does not say that it was not t
   const task = { kind: 'lab_boot', repo, composeFile: LAB_COMPOSE_FILE, service: 'web', port: 3000 }
   assert.ok(takeJob(home, labJobName(repo), task, Date.now()))
   assert.doesNotMatch((await run(...ENTRY)).data.message, /did not take/)
+})
+
+const OLDER = /files changed after this start had read them, so the lab runs the app as it was before\./
+
+test('a boot that ended while nobody waited answers the next call, unless the app changed since', async t => {
+  const { run, boot, leave, write, lab } = appLab(t)
+  await (await leave())()
+  const kept = await boot()
+  assert.deepEqual([kept.started, lab.ups], [false, 1], 'nothing changed')
+  assert.doesNotMatch(kept.data.message, OLDER)
+  assert.equal((await boot()).started, false)
+
+  const changes = [
+    () => write('src/main.js', 'app 2'),
+    () => write('src/new.js', 'more'),
+    () => write('.kovo/.env', 'API_KEY=another\n'),
+  ]
+  for (const change of changes) {
+    await (await leave(() => run('--force')))()
+    const before = lab.ups
+    change()
+    const anew = await boot()
+    assert.deepEqual([anew.started, lab.ups], [true, before + 1], String(change))
+    assert.doesNotMatch(anew.data.message, OLDER)
+    assert.equal((await boot()).started, false, 'asked again')
+  }
+})
+
+test('a boot during which the app changed says so, whoever reads its answer, and the next one has the change', async t => {
+  const { run, boot, leave, write, lab } = appLab(t)
+  lab.midBuild = () => write('src/main.js', 'edited meanwhile')
+  const waited = await run(...ENTRY)
+  const end = await leave(() => run('--force'))
+  await end()
+  lab.midBuild = () => {}
+  // As a lab does that writes into the app folder all the time: its answer has to arrive.
+  write('src/main.js', 'and once more')
+  const later = await run()
+  assert.equal(later.started, false)
+  for (const { status, data, remediation } of [waited, later]) {
+    assert.equal(status, 'ok')
+    assert.match(data.message, OLDER)
+    assert.match(data.message, /`kovo lab boot --repo \S+ --json` starts it with the changes\./)
+    assert.match(remediation[0].command, /^kovo lab boot /)
+  }
+  const anew = await boot()
+  assert.equal(anew.started, true)
+  assert.doesNotMatch(anew.data.message, OLDER)
+})
+
+test('a failed boot that nobody read is told once, also when the lab file was repaired since', async t => {
+  const { run, boot, leave, write, lab } = appLab(t)
+  write('.kovo/lab.json', '{ broken')
+  await (await leave())()
+  write('.kovo/lab.json', '{}')
+  const failed = await run()
+  assert.deepEqual([failed.status, failed.started], ['lab_boot_failed', false])
+  assert.equal((await boot(...ENTRY)).started, true)
+  assert.equal(lab.ups, 1)
+})
+
+test('kovo wait, status and setup hold the answer of such a boot to the same rule', async t => {
+  const { cli, leave, write, lab, setupDeps } = appLab(t)
+  const call = async (args, more = {}) => {
+    const { envelope } = await cli([...args, '--json'], { setup: setupDeps, ...more })
+    assert.equal(envelope.status, 'ok', JSON.stringify(envelope))
+    return envelope
+  }
+  const setup = more => call(['setup', '--skip-model-key', '--app-current'], more)
+  await call(['lab', 'boot', '--plan', ...ENTRY])
+  await (await leave(setup))()
+  assert.doesNotMatch((await call(['status'])).data.message, OLDER)
+  write('src/main.js', 'app 2')
+  for (const command of ['wait', 'status']) {
+    const { data } = await call([command])
+    assert.match(data.message, /^Starting the app in the lab is done\. The app's files changed after/)
+    assert.equal(data.message.match(/files changed after/g).length, 1, data.message)
+    assert.match(data.next.command, /^kovo lab boot /)
+  }
+  assert.equal(lab.ups, 1)
+  // A restore would bring the old code back.
+  lab.midBuild = () => write('src/main.js', 'app 3')
+  const done = await setup()
+  assert.equal(lab.ups, 2)
+  assert.equal(done.data.complete, true)
+  const [{ message }] = done.warnings.filter(({ code }) => code === 'lab_runs_older_files')
+  assert.match(message, OLDER)
+  assert.match(message, /`kovo lab boot --repo \S+ --json` starts it with the changes\./)
 })

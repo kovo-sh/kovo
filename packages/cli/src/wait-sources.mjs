@@ -4,6 +4,7 @@
 import { endedJobs, peekJob, runningJobs } from './background-job.mjs'
 import { activeRuns } from './active-scans.mjs'
 import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY } from './model-key-state.mjs'
+import { olderFiles } from './lab-standing.mjs'
 import { isOpenRouter, keyName } from './model-providers.mjs'
 import { listWorkspace, RpcError } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
@@ -15,7 +16,7 @@ import { jobAim, jobTurn } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
-import { forgetTold, toldMark } from './told.mjs'
+import { forgetTold, isTold, toldMark } from './told.mjs'
 import { adminTurn, bootIdNow, restartTurn, vendorKeyThing, vendorKeyTurns } from './user-steps.mjs'
 import { assertNever, CliError } from './util.mjs'
 
@@ -132,7 +133,11 @@ const jobSource = (ctx, home) => ({
       if (turn.kind === 'working') return []
       const isOwn = id === 'setup'
       const failed = turn.kind === 'failed'
-      return [over(id, end, isOwn ? turn.said : `${turn.said} That is the lab of ${aim.repo}.`, {
+      // Only for news: it looks at every file of the app.
+      const isNewBoot = aim.isBoot && aim.repo !== null && turn.kind === 'done' && !isTold(home, end)
+      const older = isNewBoot ? olderFiles(ctx, home, aim.repo) : null
+      const said = older === null ? turn.said : `${turn.said} ${older}`
+      return [over(id, end, isOwn ? said : `${said} That is the lab of ${aim.repo}.`, {
         core: poll.kind === 'crashed' ? poll.reason : null,
         ...{ failed, isFault: failed && !isRead },
         // Setup reads the end of its own step.

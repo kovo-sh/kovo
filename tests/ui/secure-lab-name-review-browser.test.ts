@@ -244,3 +244,76 @@ describe('a page that uses its service worker without asking whether there is on
     assert.ok(!(session instanceof Error), `${String(session)}; arrived: ${asked().join(', ')}`)
   })
 })
+
+/** What the guide gives as reasons for `secureAddress` (`docs/llms-install/lab-file.md`). A lab's other address is its container's name. */
+describe('at the secure address of a lab, and not at its other one', () => {
+  const PLAIN = 'shop-0123abcd-web'
+  let chromium: Browser
+  before(async () => {
+    chromium = await launchPlaywrightChromium<Browser>(buildPlaywrightChromiumLaunchOptions())
+  })
+  after(() => chromium.close())
+
+  const UPGRADE = 'upgrade-insecure-requests'
+  const SCRIPT = '<script src="/app.js"></script>'
+  const PAGES: Record<string, readonly [string, Record<string, string>]> = {
+    '/header': [SCRIPT, { 'content-security-policy': UPGRADE }],
+    '/meta': [`<meta http-equiv="Content-Security-Policy" content="${UPGRADE}">${SCRIPT}`, {}],
+    '/server': ['<p>Page</p>', { 'set-cookie': 'server=1; Secure' }],
+    '/page': ["<script>document.cookie = 'page=1; Secure'</script>", {}],
+  }
+
+  test("a person's browser keeps a `Secure` cookie, and loads the scripts of a page that asks for https", async t => {
+    const app = await receiver(t, (req, res) => {
+      const { pathname } = new URL(req.url ?? '/', 'http://app')
+      const [body, headers] = PAGES[pathname] ?? ['window.ran = true', {}]
+      page(res, body, pathname === '/app.js' ? { 'content-type': 'text/javascript' } : headers)
+    })
+    for (const [host, works] of [
+      [PLAIN, false],
+      [WEB, true],
+    ] as const) {
+      const context = await chromium.newContext({
+        proxy: { server: `http://127.0.0.1:${app.port}` },
+      })
+      const tab = await context.newPage()
+      for (const path of ['/header', '/meta']) {
+        await tab.goto(`http://${host}${path}`)
+        assert.equal(await tab.evaluate('window.ran === true'), works, `${host}${path}`)
+      }
+      for (const path of ['/server', '/page']) await tab.goto(`http://${host}${path}`)
+      const kept = (await context.cookies()).map(({ name }) => name).sort()
+      assert.deepEqual(kept, works ? ['page', 'server'] : [], host)
+      await context.close()
+    }
+  })
+
+  for (const [what, landed, form] of [
+    ['whose page sets the session as a `Secure` cookie', PAGES['/page']![0], FORM],
+    [
+      'whose page asks for https in a `<meta>`',
+      "<script>document.cookie = 'page=1'</script>",
+      `${PAGES['/meta']![0]}${FORM.replace('<form ', '<form onsubmit="return window.ran === true" ')}`,
+    ],
+  ] as const)
+    test(`Kovo's own browser signs in to an app ${what}`, async t => {
+      const names = nameService(t)
+      const app = await receiver(t, (req, res) => {
+        const { pathname } = new URL(req.url ?? '/', 'http://app')
+        if (pathname === '/app.js')
+          return page(res, 'window.ran = true', { 'content-type': 'text/javascript' })
+        if (req.method === 'POST') return void res.writeHead(303, { location: '/home' }).end()
+        page(res, pathname === '/home' ? landed : form)
+      })
+      for (const [host, works] of [
+        [PLAIN, false],
+        [WEB, true],
+      ] as const) {
+        names.says(host, HERE)
+        const session = await signInAt(app.at(host), {
+          ...{ timeoutMs: 3_000, resolveHost: async () => HERE },
+        })
+        assert.equal(!(session instanceof Error), works, `${host}: ${String(session)}`)
+      }
+    })
+})
