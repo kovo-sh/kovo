@@ -228,18 +228,23 @@ describe('an expired login on a request from another site', () => {
 })
 
 describe('a session cookie the app renews in its answer to a window from another site', () => {
-  /** The cookie the app gets from `viewer` on its next own request, after `reach` was answered with a renewed `sid`. */
-  async function renewedBy(
+  /**
+   * What the app gets from `viewer`, and whose the host says it is, on the callback and the last own request, after
+   * `reach` was answered with a renewed `sid` (`undefined`: an ordinary own request). `/again` renews it once more.
+   */
+  async function visitedBy(
     t: TestContext,
-    reach: 'navigation' | 'post_navigation',
+    reach: 'navigation' | 'post_navigation' | undefined,
     login: { readonly sameSite: 'Strict' | 'Lax'; readonly token: boolean },
+    after: readonly string[] = ['/items'],
   ) {
     const arrivals: string[] = []
     const { origin } = await listenDisposable(t, (req, res) => {
       const { cookie = '', authorization = '' } = req.headers
       arrivals.push([authorization, cookie].filter(part => part !== '').join(' + '))
-      const line = `sid=renewed2; Path=/; HttpOnly; SameSite=${login.sameSite}`
-      res.writeHead(200, req.url === '/callback' ? { 'set-cookie': [line] } : {}).end('ok')
+      const value = { '/callback': 'renewed2', '/again': 'renewed3' }[req.url ?? '']
+      const line = `sid=${value}; Path=/; HttpOnly; SameSite=${login.sameSite}`
+      res.writeHead(200, value === undefined ? {} : { 'set-cookie': [line] }).end('ok')
     })
     const { sameSite } = login
     const sid = { name: 'sid', value: 'first1', sameSite, issuedSameSite: sameSite }
@@ -270,9 +275,23 @@ describe('a session cookie the app renews in its answer to a window from another
         grant,
         AbortSignal.timeout(4_000),
       )
-    await send('/callback', { hostCrossSite: reach })
-    await send('/items')
-    return arrivals.slice(-2)
+    await send('/callback', reach === undefined ? {} : { hostCrossSite: reach })
+    const answered = arrivals.at(-1)
+    let last = await send(after[0]!)
+    for (const path of after.slice(1)) last = await send(path)
+    return { arrivals: [answered, arrivals.at(-1)], identity: last.armIdentity }
+  }
+
+  const renewedBy = async (...args: Parameters<typeof visitedBy>) =>
+    (await visitedBy(...args)).arrivals
+
+  /** Whose the host says the `sid` of the last request is. */
+  const holderOf = ({ identity }: Awaited<ReturnType<typeof visitedBy>>) => {
+    if (identity?.kind !== 'attested') return 'nobody'
+    const sid = identity.atoms.find(atom => atom.name === 'sid')
+    const { principal } = identity
+    const isNamed = principal.kind === 'persona' && principal.vaultAtomHmacs.includes(sid!.valueHmac)
+    return isNamed || sid?.source.kind === 'persona_vault' ? 'viewer' : 'nobody'
   }
 
   for (const [reach, sameSite] of [
@@ -290,6 +309,26 @@ describe('a session cookie the app renews in its answer to a window from another
           [...auth, 'sid=renewed2'].join(' + '),
         ])
       })
+
+  for (const after of [['/items'], ['/again', '/items'], ['/items', '/again', '/items']])
+    for (const token of [true, false]) {
+      const how = `${after.join(' ')}, ${token ? 'with' : 'without'} a token`
+      for (const [reach, sameSite] of [
+        ['post_navigation', 'Lax'],
+        ['post_navigation', 'Strict'],
+        ['navigation', 'Strict'],
+      ] as const)
+        test(`is nobody's when the request left the old one out: ${reach}, ${sameSite}, ${how}`, async t => {
+          assert.equal(holderOf(await visitedBy(t, reach, { sameSite, token }, after)), 'nobody')
+        })
+      for (const reach of ['navigation', undefined] as const)
+        test(`is the viewer's when the request carried the old one: ${reach ?? 'own page'}, ${how}`, async t => {
+          assert.equal(
+            holderOf(await visitedBy(t, reach, { sameSite: 'Lax', token }, after)),
+            'viewer',
+          )
+        })
+    }
 })
 
 describe('a form another site posts to a window', () => {
