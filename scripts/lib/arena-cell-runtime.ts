@@ -6,7 +6,8 @@
  *   warm-farm credentials are framed through the product's own `staticPersonaFrame` + `normalizePersonaExtraHeaders`
  *   (one authoritative path). Every target — and every clean twin — loads its OWN persona file: a clean twin never
  *   inherits a shared flat persona map, and a warm-farm file whose `origin` differs from the cell's base URL fails
- *   closed, so vulnerable-instance tokens can never reach a twin.
+ *   closed, so vulnerable-instance tokens can never reach a twin. A twin without credentialed personas is refused when
+ *   its paired app has some: an anonymous-only twin run proves nothing about authenticated routes.
  * - Durable transcripts: a `RuntimeTranscriptPort` backed by one `V9DurableTranscriptWriter` per engine session
  *   (`<dir>/agent-sessions/<session>.sqlite`), so `turnsUsed > 0 => durableTranscriptTurns > 0` is measurable per cell.
  * - Cell telemetry: durable turns + LLM token / KV-cache counters folded into each cell's scorecard JSON.
@@ -160,13 +161,22 @@ function sameOrigin(a: string, b: string): boolean {
   return x.protocol === y.protocol && x.port === y.port && host(x) === host(y)
 }
 
+/** Which side of an app / clean-twin pair a persona load is for. */
+type ArenaPersonaRole =
+  | { readonly kind: 'app' }
+  | {
+      readonly kind: 'twin'
+      /** The app this twin is compared with; null when the race names none (twin-only) or the caller compares itself. */
+      readonly pairedApp: { readonly target: string; readonly targetUrl: string | null } | null
+    }
+
 export interface ArenaPersonaSources {
   /** `--personas-json`: a flat map, `{ personas }`, or a per-target `{ <target>: ... }` map. */
   readonly personasJson: string | null
   /** `--personas-dir` / `KOVO_WARM_FARM_STATE_DIR`: warm-farm state root holding `<target>/personas.json`. */
   readonly personasDir: string | null
   /** Clean twins only accept a persona source scoped to the twin itself. */
-  readonly isTwin: boolean
+  readonly role: ArenaPersonaRole
   /** Cell base URL (when known); a warm-farm file's `origin` must match it. */
   readonly targetUrl: string | null
 }
@@ -190,15 +200,50 @@ function scopedPersonaEntries(
   return isRecord(doc.personas) ? doc.personas : doc
 }
 
+interface ResolvedPersonaEntries {
+  readonly label: string
+  readonly entries: Record<string, unknown>
+}
+
+/** True when at least one resolved persona carries a credential (a credential-less entry runs anonymous). */
+const hasCredentialedPersona = (resolved: ResolvedPersonaEntries | null): boolean =>
+  resolved !== null &&
+  Object.values(parsePersonaMap(resolved.entries)).some(
+    w => w.headers !== undefined || w.cookies !== undefined,
+  )
+
 /**
- * The ONE persona document resolution for an arena target. Precedence: the target's own warm-farm
- * `<personasDir>/<target>/personas.json`, then a `<target>` slice of `--personas-json`, then
- * `KOVO_WARM_FARM_META_DIR/<target>.json`, then (apps only) a shared flat `--personas-json`.
+ * The ONE persona resolution for an arena target (`findPersonaEntries` precedence). Fails closed when a clean twin has
+ * no credentialed persona while its paired app has one; a pair with none on either side still races.
  */
 export function resolveArenaPersonaEntries(
   target: string,
   src: ArenaPersonaSources,
-): { readonly label: string; readonly entries: Record<string, unknown> } | null {
+): ResolvedPersonaEntries | null {
+  const resolved = findPersonaEntries(target, src)
+  if (src.role.kind === 'app' || src.role.pairedApp === null || hasCredentialedPersona(resolved))
+    return resolved
+  const { target: app, targetUrl } = src.role.pairedApp
+  if (hasCredentialedPersona(findPersonaEntries(app, { ...src, role: { kind: 'app' }, targetUrl })))
+    throw new ArenaUsageError(
+      `clean twin '${target}' has no credentialed personas but its paired app '${app}' does; ${ownPersonasHint(target)}; ` +
+        'refusing to run the twin anonymous-only',
+    )
+  return resolved
+}
+
+const ownPersonasHint = (twin: string): string =>
+  `it must load its own personas (--personas-dir <state>/${twin}/personas.json or a '${twin}' key in --personas-json)`
+
+/**
+ * Persona document lookup for one target. Precedence: the target's own warm-farm
+ * `<personasDir>/<target>/personas.json`, then a `<target>` slice of `--personas-json`, then
+ * `KOVO_WARM_FARM_META_DIR/<target>.json`, then (apps only) a shared flat `--personas-json`.
+ */
+function findPersonaEntries(
+  target: string,
+  src: ArenaPersonaSources,
+): ResolvedPersonaEntries | null {
   if (src.personasDir) {
     const own = join(resolve(src.personasDir), target, 'personas.json')
     if (existsSync(own))
@@ -222,10 +267,9 @@ export function resolveArenaPersonaEntries(
   if (metaFile && existsSync(metaFile))
     return { label: metaFile, entries: scopedPersonaEntries(readJsonFile(metaFile), metaFile, src) }
   if (shared === undefined) return null
-  if (src.isTwin)
+  if (src.role.kind === 'twin')
     throw new ArenaUsageError(
-      `clean twin '${target}' must load its own personas (--personas-dir <state>/${target}/personas.json ` +
-        `or a '${target}' key in --personas-json); refusing the shared persona map`,
+      `clean twin '${target}': ${ownPersonasHint(target)}; refusing the shared persona map`,
     )
   return { label: src.personasJson!, entries: scopedPersonaEntries(shared, src.personasJson!, src) }
 }
