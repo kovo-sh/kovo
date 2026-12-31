@@ -4,8 +4,10 @@
  */
 import { connect } from 'node:http2'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import type { TestContext } from 'node:test'
 import { connect as connectTls } from 'node:tls'
 import type { FirestorePlace } from './firestore-questions/index.ts'
@@ -19,17 +21,29 @@ const { startLabFirestore }: any = await import(
 export { PROJECT }
 export const FIRESTORE = 'firestore.googleapis.com'
 
-/** A request to one of Google's addresses as `fetch` makes it, answered by `ask`. */
-export const fetchThrough =
-  (ask: (host: string, path: string, more: object) => Promise<any>): FirestorePlace['fetch'] =>
-  async (url, { method = 'GET', headers, body }) => {
-    const { host, pathname, search } = new URL(url)
-    const sent = Object.fromEntries(new Headers(headers))
-    const more = { method, headers: sent, body: body ?? '' }
-    const answer = await ask(host, pathname + search, more)
-    const list = Object.entries(answer.headers).map(([name, value]) => [name, String(value)])
-    return new Response(answer.text, { status: answer.status, headers: list as [string, string][] })
-  }
+/** `fetch` of one of Google's addresses, led to where `to` says. The answer comes piece by piece, as a listening page needs it. */
+export const fetchTo =
+  (to: (host: string) => RequestOptions): FirestorePlace['fetch'] =>
+  (url, { method = 'GET', headers, body, signal }) =>
+    new Promise((done, fail) => {
+      const { host, pathname, search } = new URL(url)
+      const text = body === undefined || body === null ? '' : String(body)
+      const sent = Object.fromEntries(new Headers(headers))
+      const req = httpsRequest(
+        {
+          ...{ host: '127.0.0.1', servername: host, agent: false, ...to(host) },
+          ...{ method, path: pathname + search },
+          headers: { host, 'content-length': String(Buffer.byteLength(text)), ...sent },
+        },
+        res => {
+          const list = Object.entries(res.headers).map(([name, value]) => [name, String(value)])
+          const init = { status: res.statusCode ?? 0, headers: list as [string, string][] }
+          done(new Response(Readable.toWeb(res) as ReadableStream, init))
+        },
+      )
+      signal?.addEventListener('abort', () => req.destroy(new Error('aborted')))
+      req.on('error', fail).end(text)
+    })
 
 /** A connection to `firestore.googleapis.com` over HTTP/2, led to a port of this computer. */
 export function connectHttp2(port: number, trust: { ca: Buffer } | { rejectUnauthorized: false }) {
@@ -78,9 +92,10 @@ export async function startFirestoreLab(
   const place: FirestorePlace = {
     project: PROJECT,
     webKey: rig.apiKey,
-    fetch: fetchThrough((host, path, more) =>
-      host === FIRESTORE ? ask(path, more) : rig.ask(host, path, more),
-    ),
+    fetch: fetchTo(host => ({
+      port: host === FIRESTORE ? started.port : rig.port(),
+      rejectUnauthorized: false,
+    })),
     connect: () => connectHttp2(started.port, { rejectUnauthorized: false }),
     administrator: async () => {
       if (access.until <= rig.seconds()) {

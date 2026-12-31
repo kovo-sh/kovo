@@ -24,15 +24,6 @@ const CALL_OF = new Map(
   }),
 )
 
-/**
- * The numbers of the codes in `refusals.mjs` (https://github.com/grpc/grpc/blob/master/doc/statuscodes.md).
- * @type {Record<string, number>}
- */
-const NUMBER_OF = {
-  INVALID_ARGUMENT: 3, NOT_FOUND: 5, ALREADY_EXISTS: 6, PERMISSION_DENIED: 7, FAILED_PRECONDITION: 9, ABORTED: 10, UNIMPLEMENTED: 12,
-  INTERNAL: 13, UNAUTHENTICATED: 16,
-}
-
 /** @param {import('./server.mjs').Req} req */
 export const isGrpc = ({ httpVersionMajor, method, headers }) =>
   httpVersionMajor === 2 && method === 'POST' && /^application\/grpc(\+proto)?\s*(;|$)/i.test(headers['content-type'] ?? '')
@@ -113,9 +104,8 @@ const inHeader = words =>
 /** @param {import('./server.mjs').Res} res @param {import('./server.mjs').Outcome} outcome */
 export function sendGrpc(res, outcome) {
   if (outcome.kind === 'nothing_here') throw new Error('a call of the libraries always has an answer')
-  const [code, message, body] =
-    outcome.kind === 'said' ? [0, '', outcome.body] : [NUMBER_OF[outcome.refusal.code], outcome.refusal.message, '']
+  const { code, message } = outcome.kind === 'said' ? { code: 0, message: '' } : outcome.refusal.cause()
   res.writeHead(200, { 'content-type': 'application/grpc' })
   res.addTrailers({ 'grpc-status': String(code), ...(message === '' ? {} : { 'grpc-message': inHeader(message) }) })
-  res.end(body)
+  res.end(outcome.kind === 'said' ? outcome.body : '')
 }

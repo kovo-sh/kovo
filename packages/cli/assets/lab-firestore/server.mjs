@@ -2,7 +2,7 @@
 // which nobody else reaches. The emulator judges the app's rules as the real service does and is far looser around them, so this
 // server decides everything else: who asks (`who.mjs`), which calls there are (`calls.mjs`), what may stand in them and in an answer
 // (`messages.mjs`), and in which words it is refused (`refusals.mjs`). A request is judged by its headers, then its message is read and
-// judged, and then it is written anew.
+// judged, and then it is written anew. Pages of the browser library ask through long-lived channels instead (`channels.mjs`).
 // What the real service answers: `tests/fixtures/firestore-expected.json`.
 // Calls come in two spellings at the same address: plain ones (REST), over HTTP/1.1 or HTTP/2 as the caller likes, and those of Google's
 // libraries for servers (`grpc.mjs`). Both become the same {@link Request}, and {@link startLabFirestore} has one judge for it.
@@ -18,12 +18,13 @@ import { readJsonFile } from '../lab-firebase/files.mjs'
 import { readKeys } from '../lab-firebase/keys.mjs'
 import { readMessageBody } from '../lab-firebase/read-message.mjs'
 import { checkNames, isForAdministrator, readAddress, readAsked } from './calls.mjs'
+import { createChannels } from './channels.mjs'
 import { createEmulator } from './emulator.mjs'
 import { grpcRequest, isGrpc, sendGrpc } from './grpc.mjs'
 import { FIRESTORE_HOST, RULES_REFUSED } from './names.mjs'
 import { createReader } from './messages.mjs'
 import { fault, notAllowed, Refusal } from './refusals.mjs'
-import { whoAsks } from './who.mjs'
+import { authorizationsOf, whoAsks } from './who.mjs'
 
 /**
  * @typedef {{ project: string, keysDir: string, rulesFile: string, rulesName: string, emulator: { host: string, port: number },
@@ -42,9 +43,6 @@ import { whoAsks } from './who.mjs'
 const NOT_KEPT = { 'cache-control': 'private', 'x-content-type-options': 'nosniff', vary: 'Origin, X-Origin, Referer' }
 const JSON_TYPE = 'application/json; charset=UTF-8'
 const NOTHING = '<!DOCTYPE html><title>Error 404 (Not Found)</title><p>Not found.</p>\n'
-
-/** Every `authorization` of a request. The usual headers of HTTP/2 keep one of two without a word. @param {Req} req */
-const authorizationsOf = ({ rawHeaders }) => rawHeaders.filter((_, i) => i % 2 === 1 && rawHeaders[i - 1].toLowerCase() === 'authorization')
 
 /** What a page of any origin may do with the answer. @param {Req} req @returns {Record<string, string>} */
 function forPage({ method, headers }) {
@@ -79,6 +77,8 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
     return { kind: 'rules_refused' }
   }
   for (const warning of rules.warnings) log(`lab-firestore rules warning: ${rulesName}, ${warning}`)
+
+  const channels = createChannels({ keys, now, project, database, emulator, reader, log })
 
   /** A plain call, or null: there is none at this address. @param {Req} req @returns {Request | null} */
   function plainRequest(req) {
@@ -157,8 +157,10 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
       const headers = { ...NOT_KEPT, ...forPage(req) }
       if (req.method === 'OPTIONS') return void res.writeHead(200, headers).end()
       const host = String(req.headers[':authority'] ?? req.headers.host).toLowerCase().replace(/:\d+$/, '')
-      const inGrpc = host === FIRESTORE_HOST && isGrpc(req)
-      const open = () => (inGrpc ? grpcRequest(req, { project, reader }) : host === FIRESTORE_HOST ? plainRequest(req) : null)
+      const isOurs = host === FIRESTORE_HOST
+      if (isOurs && (await channels.answer(req, res, headers))) return
+      const inGrpc = isOurs && isGrpc(req)
+      const open = () => (inGrpc ? grpcRequest(req, { project, reader }) : isOurs ? plainRequest(req) : null)
       const outcome = await outcomeOf(req, open, () => isHere)
       log(`lab-firestore ${noted(outcome)}`)
       if (inGrpc) sendGrpc(res, outcome)
@@ -189,6 +191,7 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
     close: () =>
       new Promise(resolve => {
         letGo()
+        channels.close()
         server.close(() => resolve(undefined))
         for (const socket of connections) socket.destroy()
       }),

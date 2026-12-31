@@ -61,17 +61,17 @@ without an account reaches. Whether one user can reach the data of another stays
 ## Firestore
 
 An app that keeps its data in Firestore may get that in the lab too: Google's own emulator, which judges the app's security rules as
-production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when the app asks Firestore from
-its server**: with Google's libraries (`firebase-admin`, `@google-cloud/firestore`, Python's `google-cloud-firestore`), with
-`firebase/firestore/lite`, or by REST. These do not work with it yet:
+production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when all that asks Firestore is
+one of these**: the app's server, with Google's libraries (`firebase-admin`, `@google-cloud/firestore`, Python's `google-cloud-firestore`),
+with `firebase/firestore/lite`, or by REST; or the app's pages (`firebase/firestore`). The pages work in a browser, listening (`onSnapshot`)
+included. Kovo's own browser is another matter: see the list. These do not work with it yet:
 
 - `onSnapshot` on a server. Node's library tries again for about two minutes before it reports an error. The log below shows it at once,
   as the call `Listen`;
 - `BulkWriter`, `recursiveDelete`, `getPartitions`, pipelines, `explain`, `findNearest` and reads at an earlier time (`readTime`): the lab
   refuses them with `UNIMPLEMENTED`;
-- pages that use `firebase/firestore`: it listens for changes, also for a single `getDoc`;
 - a query whose index is missing: the lab answers it, and production refuses it;
-- Kovo's own browser, which is refused every call there.
+- Kovo's own browser, which is refused every call there, so Kovo cannot sign in to an app whose page needs Firestore (above).
 
 For such an app leave the block out and run the emulator yourself ("Firebase" in `kovo guide external-services`), or tell the user what
 stays untested.
