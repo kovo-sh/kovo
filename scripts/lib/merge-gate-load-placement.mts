@@ -12,18 +12,20 @@
  * core): judging the measured load alone let one fan-out put a gate on every node whose load sat just under one per
  * core and over-subscribe all of them. Each picked candidate charges the plan's reservation ledger before the next
  * candidate is judged, so one plan never claims more cores than the measured headroom. A node that does not fit is
- * skipped while another fits. When none fits, only the least-loaded one is picked (`only_option`). Missing load data (neither a
+ * skipped while another fits; the nodes that fit go lowest `placementTier` first (pool-placement-tier). When none fits, only the least-loaded one is picked (`only_option`). Missing load data (neither a
  * load average nor a busy-core sample, or no core count) counts as overloaded and ranks last (fail closed). `local` is
  * a pad: when picked it always goes after the picked remotes (headless first).
  */
+import { byPlacementTier } from './pool-placement-tier.mts'
+import type { TieredNode } from './pool-placement-tier.mts'
 import { OVERLOAD_LOAD_PER_CORE } from './pool-shard-floor-foreign.mts'
 
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {
   dualHorizonCpuLoad(node: LoadProbe): number
 }
 
-/** The probePool() fields the CPU load reads. */
-export interface LoadProbe {
+/** The probePool() fields the CPU load and the machine order read. */
+export interface LoadProbe extends TieredNode {
   readonly load1?: number
   readonly nproc?: number
   readonly pressure?: { readonly cpuBusyRatio?: number }
@@ -112,7 +114,7 @@ export function planGatePlacement(
         a.order - b.order,
     )
   const reserved = new Map<string, number>()
-  const judged = ranked.map(r => {
+  const byLoad = ranked.map(r => {
     const held = reserved.get(r.c.name) ?? 0
     const withGate = loadPerCore(
       r.cpuLoad === undefined ? undefined : r.cpuLoad + held + gateCores,
@@ -121,7 +123,11 @@ export function planGatePlacement(
     if (fits(withGate)) reserved.set(r.c.name, held + gateCores)
     return { ...r, withGate }
   })
-  const anyFits = judged.some(r => fits(r.withGate))
+  const anyFits = byLoad.some(r => fits(r.withGate))
+  // The machine order ranks nodes that fit; with none, the least loaded one stays first.
+  const judged = anyFits
+    ? byLoad.toSorted((a, b) => byPlacementTier(a.c.probe, b.c.probe))
+    : byLoad
   const decisions = judged.map((r, i): GatePlacementDecision => ({
     name: r.c.name,
     loadPerCore: r.lpc,

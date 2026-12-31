@@ -318,12 +318,13 @@ export function formatStatus(state, inflightByNode = {}, { lastPlacedAt = {}, ac
   const head = ['NODE', 'STATE', 'LOAD1/5', 'CORES', 'FREE_RAM', 'HEADROOM', 'HEAVY', 'PSI', 'DISK', 'CTRS', 'CAPS']
   const rows = state.nodes.map((n) => {
     const only = n.testsOnly ? ' (tests only)' : ''
-    if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})${only}`, ...Array(head.length - 2).fill('-')]
+    const tier = n.placementTier === undefined ? '' : ` tier ${n.placementTier}`
+    if (!n.online) return [n.name, `offline(${n.offlineReason ?? '?'})${only}${tier}`, ...Array(head.length - 2).fill('-')]
     const h = computeHeadroom(n, inflightByNode[n.name])
     const caps = nodeCapabilities(n).join(',') || '-'
     return [
       n.name,
-      n.testsOnly ? 'online(tests only)' : n.interactive ? 'online(interactive)' : 'online(headless)',
+      `${n.testsOnly ? 'online(tests only)' : n.interactive ? 'online(interactive)' : 'online(headless)'}${tier}`,
       `${n.load1.toFixed(2)}/${n.load5.toFixed(2)}${h.cpuBusyCores == null ? '' : ` busy ${h.cpuBusyCores}c`}`,
       String(n.nproc),
       `${(n.memAvailKb / KB_PER_GB).toFixed(1)}/${(n.memTotalKb / KB_PER_GB).toFixed(1)}G`,

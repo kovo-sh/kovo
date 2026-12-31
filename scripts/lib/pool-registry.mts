@@ -27,6 +27,7 @@
  * `assertDispatchTarget` refuses any other run aimed at it with TESTS_ONLY_NODE_FORBIDDEN; not allowed on `local` or
  * with `brokerNode`), `os` (`linux` | `darwin`; unset = `linux`; `darwin` requires `testsOnly`). `arch` is
  * `x86_64` | `aarch64` (`arm64`, the macOS `uname -m`, is read as `aarch64`).
+ * `placementTier` (integer >= 1): the order machines get jobs in, lowest first (pool-placement-tier.mts); unset = last.
  * Pool-level option (object form only): `autoBurstOnSaturation` (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
  * `loadPoolConfig` and filters container placement with `sandboxEligibleNodes` (untrusted targets: rootless only).
@@ -296,6 +297,7 @@ const NODE_KEYS = new Set([
   'gateDisabled',
   'testsOnly',
   'os',
+  'placementTier',
 ])
 
 /**
@@ -403,6 +405,8 @@ export interface PoolNodeConfig {
   testsOnly?: boolean
   /** Always set on a `testsOnly` node; absent on any other = `linux` (undeclared). */
   os?: NodeOs
+  /** Order among machines that admit a job, lowest first (pool-placement-tier `byPlacementTier`); absent = last. */
+  placementTier?: number
 }
 type Warn = (message: string) => void
 const stderrWarn: Warn = message => void process.stderr.write(`[pool-registry] WARN ${message}\n`)
@@ -594,6 +598,10 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
   if (os === 'darwin' && raw.testsOnly !== true) {
     throw new PoolConfigError(`compute pool node "${name}": os "darwin" requires testsOnly: true`)
   }
+  const tier = raw.placementTier
+  if (tier !== undefined && !(typeof tier === 'number' && Number.isInteger(tier) && tier >= 1)) {
+    throw new PoolConfigError(`compute pool node "${name}": placementTier must be an integer >= 1`)
+  }
   const sandboxRuntime = raw.sandboxRuntime
   if (
     sandboxRuntime !== undefined &&
@@ -627,6 +635,7 @@ function normalizeNode(entry: unknown, i: number, warn: Warn): PoolNodeConfig {
     ...(typeof raw.gateDisabled === 'boolean' ? { gateDisabled: raw.gateDisabled } : {}),
     ...(typeof raw.testsOnly === 'boolean' ? { testsOnly: raw.testsOnly } : {}),
     ...(os !== undefined ? { os: os as NodeOs } : {}),
+    ...(tier !== undefined ? { placementTier: tier as number } : {}),
   }
 }
 

@@ -5,6 +5,7 @@
 import { resolveRemoteTarget } from './kovo-paths.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { MIN_HEADROOM, computeHeadroom } from './pool-headroom.mjs'
+import { byPlacementTier } from './pool-placement-tier.mts'
 import { DEFAULT_SSH_TIMEOUT_MS, probePool, sshExec } from './pool-node-probe.mts'
 import type { SshExec } from './pool-node-probe.mts'
 import { loadPoolConfig, validateRemoteRepoDir } from './pool-registry.mts'
@@ -223,7 +224,13 @@ export async function selectFastTestsPoolTarget({
   const onlineRemotes = nodesWithHeadroom
     .filter(n => !n.local && n.name !== 'local' && n.online && n.headroom)
     .sort((a, b) => b.headroom!.effectiveFreeRatio - a.headroom!.effectiveFreeRatio)
-  const remoteNode = onlineRemotes[0]
+  // The machine order ranks the remotes the checks below accept; with none, the freest one names the reason.
+  const localRatio = localNode?.headroom?.effectiveFreeRatio ?? 0
+  const roomy = onlineRemotes.filter(n => {
+    const ratio = n.headroom!.effectiveFreeRatio
+    return ratio >= MIN_HEADROOM && ratio > localRatio
+  })
+  const remoteNode = roomy.sort(byPlacementTier)[0] ?? onlineRemotes[0]
 
   if (!localNode?.online || !localNode.headroom) {
     return { usePool: false, reason: 'local_probe_missing' }

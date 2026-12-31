@@ -71,6 +71,7 @@ import {
 import { nodeLifecycle } from './pool-registry.mts'
 import { leaseCpuDemand } from './pool-lease-cpu-floor.mts'
 import { capacityWait } from './pool-cpu-floor.mts'
+import { byPlacementTier } from './pool-placement-tier.mts'
 import { admitByPriorityReservation, priorityHold } from './pool-admission-order.mts'
 import { MEM_PSI_WEIGHT, computeFastPressureCeiling } from './pool-psi-probe.mts'
 import {
@@ -316,7 +317,7 @@ function sharesGateDemandNode(nodes, prof) {
  * outweighs worker load 4:1, so a busy node still beats fewer shards (gate shards outrank worker dispatch load). Load
  * outside the pool's slices does not yield: a node whose non-yielding load leaves no core for the shard is skipped while
  * another node can take it (`fitHeldShards` > 0 or a fitting candidate; pool-shard-floor-foreign.mts, `foreignSkips`).
- * Fewest live gate leases first (a gate's billed CPU decays after launch while its shards keep running, so a concurrent
+ * The lowest `placementTier` first (pool-placement-tier), then fewest live gate leases (a gate's billed CPU decays after launch while its shards keep running, so a concurrent
  * sharded gate spreads onto idle siblings), then most free; ties go to the least recently placed node.
  * Returns selectNodeForProfile's place / wait shapes.
  */
@@ -338,6 +339,7 @@ export function selectShardFloorNode(
     return floorWait(rejected, foreignSkips.length ? 'foreign_load' : null, extra)
   fit.sort(
     (a, b) =>
+      byPlacementTier(a.node, b.node) ||
       a.gates - b.gates ||
       b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
       a.placedAt - b.placedAt,
@@ -346,8 +348,8 @@ export function selectShardFloorNode(
 }
 
 /**
- * A pre-queue check's floor pick (pre-enqueue-shard-run `floorPick`): the gate pick's admission, then the node running
- * the fewest checks (`checksByNode`, pool-shard-floor-foreign `countChecks`), ties to the least loaded, among those one
+ * A pre-queue check's floor pick (pre-enqueue-shard-run `floorPick`): the gate pick's admission, then the node of
+ * the lowest `placementTier`, then the one running the fewest checks (`checksByNode`, pool-shard-floor-foreign `countChecks`), ties to the least loaded, among those one
  * more shard keeps at or under one runnable task per core. None left: a `checks_over_capacity` wait (`overCapacity`).
  */
 export function selectCheckFloorNode(

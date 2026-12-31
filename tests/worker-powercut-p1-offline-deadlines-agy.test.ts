@@ -310,6 +310,7 @@ function harness(liveRoom: Record<string, number>) {
       events.push(`refresh:${nodes.join(',')}`)
     },
     say: (l: string) => lines.push(l),
+    registry: () => Object.keys(liveRoom).map(name => ({ name })),
   }
   return { events, pins, lines, opts }
 }
