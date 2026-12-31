@@ -31,7 +31,6 @@ import {
   type SessionExpiryReason,
   type SessionExpirySignal,
 } from '../auth/session-liveness.ts'
-import { PersonaRateLimitedError } from '../auth/persona-auth-types.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
 import {
@@ -86,7 +85,6 @@ import {
   NOT_RECOVERED,
   type PersonaRecoveryOutcome,
   recoveredWith,
-  THROTTLED,
 } from './broker-reauth-recovery.ts'
 import {
   classifySessionConcurrency,
@@ -451,7 +449,6 @@ export class PersonaAuthCustody {
         return recoveredWith(headers)
       }
       const minted = reauth?.kind === 'remint' ? await this.remint(x, reauth.mint, host) : null
-      if (typeof minted === 'object' && minted) return minted
       if (minted) return recoveredWith(withCarrierCredential(personaHeaders, adoptable, minted))
     }
     const reason = degradedReason(reauth, refreshFailed, carrier)
@@ -602,7 +599,6 @@ export class PersonaAuthCustody {
     )
       return NOT_RECOVERED
     const minted = await this.remint(x, reauth.mint, host)
-    if (typeof minted === 'object' && minted) return minted
     return minted
       ? recoveredWith(withCarrierCredential(personaHeaders, adoptable, minted))
       : NOT_RECOVERED
@@ -681,7 +677,7 @@ export class PersonaAuthCustody {
         persona: x.handle,
         errorClass: reauthErrorClass(err),
       })
-      return err instanceof PersonaRateLimitedError ? THROTTLED : null
+      return null
     }
     const adoptable = adoptableCarrier(personaCredentialCarrier(x.persona))
     if (!secret || !adoptable) return null

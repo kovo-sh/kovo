@@ -15,11 +15,7 @@ import {
 } from '../../broker-session-isolation.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
 import type { UnisolatableReason } from '../auth/isolated-mint-target.ts'
-import {
-  type CredentialGeneration,
-  PersonaRateLimitedError,
-  type RefreshTrigger,
-} from '../auth/persona-auth-types.ts'
+import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerReauthHandler } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
@@ -48,7 +44,6 @@ export type PersonaRecoveryOutcome =
 export const NOT_RECOVERED: PersonaRecoveryOutcome = { kind: 'failed', errorClass: null }
 
 export const SESSION_LIVES: PersonaRecoveryOutcome = { kind: 'session_lives' }
-export const THROTTLED = { kind: 'throttled' } as const satisfies PersonaRecoveryOutcome
 
 /** A recovery retrying with `rebuilt` persona headers (`null` = the persona's current credential). */
 export const recoveredWith = (
@@ -67,7 +62,7 @@ function reauthRecovery(outcome: ReauthOutcome): PersonaRecoveryOutcome {
       return NOT_RECOVERED
     case 'skipped':
       if (outcome.reason === 'no_handler') return { kind: 'unconfigured' }
-      if (outcome.reason === 'throttled') return THROTTLED
+      if (outcome.reason === 'throttled') return { kind: 'throttled' }
       return outcome.reason === 'aborted' ? { kind: 'aborted' } : NOT_RECOVERED
     case 'failed':
       return { kind: 'failed', errorClass: outcome.errorClass ?? outcome.reason }
@@ -119,7 +114,7 @@ export async function invokeBrokerReauth(call: BrokerReauthCall): Promise<Person
       `Re-auth of persona "${personaHandle}" threw (${errorClass}); the exchange is not retried.`,
       { persona: personaHandle, errorClass, ...(origin !== undefined ? { origin } : {}) },
     )
-    return err instanceof PersonaRateLimitedError ? THROTTLED : { kind: 'failed', errorClass }
+    return { kind: 'failed', errorClass }
   }
   return reauthRecovery(outcome)
 }
@@ -167,8 +162,7 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
       callerSignal,
     )
     // A thrown or faulted re-login keeps its error class (audited by the sentinel); a persona without one says why.
-    if (reminted.kind === 'mint_failed')
-      return reminted.throttled ? THROTTLED : { kind: 'failed', errorClass: reminted.error }
+    if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
     if (reminted.kind === 'unisolatable') return { kind: 'unisolatable', why: reminted.why }
     const { headers, fresh, mintedAt } = reminted.lookup
     params.clearJarCookies(headers, fresh ? null : mintedAt)

@@ -43,6 +43,7 @@ const SECOND = 1_000
 const A = 'https://idp-a.example.test'
 const B = 'https://idp-b.example.test'
 const APP = 'https://app-a.example.test'
+const BLAME = new Set(['broker.persona_auth.degraded', 'broker.isolated_relogin_mint_failed'])
 
 /** Accounts that each need ten seconds for a sign-in, and when (in seconds) each one began and ended. */
 function lineOf() {
@@ -392,7 +393,22 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
         },
       })
       t.after(() => broker.disposeRun(runId))
-      return { broker, grant, origin }
+      const ask = async (round: number, signal: AbortSignal) => {
+        const req = {
+          ...{ origin, method: 'GET' as const, pathAndQuery: '/api/me', persona: 'ada' },
+          ...{ runId, session: brokerSessionHandle(`r${round}:1`), assignmentId: 'a1' },
+          ...{ hopCustody: 'host_choreography' as const },
+          egress: { plane: 'script_http' as const, roundId: null },
+        }
+        return (await broker.executeHttp(req, grant, signal)).status
+      }
+      /** What was recorded against an account. */
+      const blamed = () =>
+        storage
+          .eventsAfter(runId, 0, 10_000)
+          .map(({ kind }) => kind)
+          .filter(kind => BLAME.has(kind))
+      return { ask, blamed }
     },
     checked: (handle: string) =>
       storage.boundaryRows.findProjectPersona(projectId, idOf(handle))?.signInCheck ?? null,
@@ -512,17 +528,11 @@ describe('who takes a turn', () => {
       },
     })
     await lab.start('ada')
-    const { broker, grant, origin } = lab.scan()
+    const { ask, blamed } = lab.scan()
     // Every session is refused once, so each round signs in twice: at its first request, and again.
-    const statuses = Array.from({ length: 10 }, async (_, round) => {
-      const req = {
-        ...{ origin, method: 'GET' as const, pathAndQuery: '/api/me', persona: 'ada' },
-        ...{ runId: lab.runId, session: brokerSessionHandle(`r${round}:1`), assignmentId: 'a1' },
-        ...{ hopCustody: 'host_choreography' as const },
-        egress: { plane: 'script_http' as const, roundId: null },
-      }
-      return (await broker.executeHttp(req, grant, new AbortController().signal)).status
-    })
+    const statuses = Array.from({ length: 10 }, (_, round) =>
+      ask(round, new AbortController().signal),
+    )
     const all = Promise.all(statuses)
     let done = false
     void all.finally(() => (done = true)).catch(() => {})
@@ -534,9 +544,34 @@ describe('who takes a turn', () => {
     assert.ok(refused > 0, 'the limit was met')
     assert.equal(lab.seen.accounts.length - refused, 1 + 20)
     assert.equal(lab.seen.most, 1, 'one after the other')
-    const kinds = new Set(lab.storage.eventsAfter(lab.runId, 0, 10_000).map(({ kind }) => kind))
-    for (const kind of ['broker.persona_auth.degraded', 'broker.isolated_relogin_mint_failed'])
-      assert.ok(!kinds.has(kind), kind)
+    assert.deepEqual(blamed(), [])
+  })
+
+  test('a round that ends while the app lets nobody sign in blames nobody; a sign-in that fails still does', async t => {
+    let answer: Answer = { status: 200 }
+    const lab: TurnLab = await labOf(t, ['ada'], { toPassword: () => answer })
+    await lab.start('ada')
+    const { ask, blamed } = lab.scan()
+    // Its first sign-in works, the one after the refusal is throttled.
+    const firstOnly = async (then: Answer, round: number, signal: AbortSignal) => {
+      const before = lab.seen.accounts.length
+      answer = { status: 200 }
+      const asked = ask(round, signal).catch((error: unknown) => error)
+      while (lab.seen.accounts.length === before) await new Promise(setImmediate)
+      answer = then
+      return { asked, signedInTwice: () => lab.seen.accounts.length === before + 2 }
+    }
+    const round = new AbortController()
+    const throttledAt = { status: 429, headers: { 'x-retry-after': '60' } }
+    const left = await firstOnly(throttledAt, 1, round.signal)
+    while (!left.signedInTwice()) await new Promise(setImmediate)
+    round.abort(new Error('The round is over.'))
+    await left.asked
+    assert.deepEqual(blamed(), [])
+    await lab.clock.advance(60 * SECOND)
+    const failed = await firstOnly({ status: 401 }, 2, new AbortController().signal)
+    await failed.asked
+    assert.ok(blamed().includes('broker.isolated_relogin_mint_failed'))
   })
 
   test('a check whose time ends while it waits says why, blames nobody and records nothing', async t => {

@@ -497,6 +497,8 @@ export {
 } from './session-wire-truth.ts'
 export type { StorageTokenCandidate, StorageTokenKind, WireTruthCredential } from './session-wire-truth.ts'
 
+type ReauthSkipReason = 'aborted' | 'kill_switch' | 'no_handler' | 'paced' | 'throttled' | 'circuit_open' | 'logged_out'
+
 /**
  * Typed result of one re-auth attempt; callers branch on `kind`, never on a swallowed boolean. Only `refreshed` replaced
  * the credential; `already_fresh`: the rejected request rode an older one; `unchanged`: re-read, same dead bytes;
@@ -506,7 +508,7 @@ export type ReauthOutcome =
   | { readonly kind: 'refreshed' }
   | { readonly kind: 'already_fresh' }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'skipped'; readonly reason: 'aborted' | 'kill_switch' | 'no_handler' | 'paced' | 'throttled' | 'circuit_open' | 'logged_out' }
+  | { readonly kind: 'skipped'; readonly reason: ReauthSkipReason }
   | { readonly kind: 'failed'; readonly reason: 'refresh_failed' | 'handler_threw' | 'kill_switch_tripped'; readonly errorClass?: string }
 
 /** Map a session-pool refresh outcome onto the typed {@link ReauthOutcome} (`unknown` entry = no refresh handler). */

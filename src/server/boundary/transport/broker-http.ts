@@ -393,12 +393,11 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     })
     if (resolved.kind === 'isolated_mint_failed') {
       // No clean isolated credential: refuse (a degraded account re-arms + keeps its typed fence), never ride shared.
-      const { isolatedKey, personaHandle: handle, error, throttled } = resolved
+      const { isolatedKey, personaHandle: handle, error } = resolved
       const runKey = this.resolveScopeRunKey(req, grant)
-      // A fork login that failed, or one the app throttled, says nothing about the live account: its fence is never re-armed
-      // from here.
+      // A fork login that failed says nothing about the live account: its fence is never re-armed from here.
       const fenced =
-        req.forkDial === undefined && !throttled
+        req.forkDial === undefined
           ? this.authCustody.isolatedMintFailedDenial(runKey, handle, req, this.now())
           : null
       const reason =
