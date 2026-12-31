@@ -359,7 +359,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-07 [ref:workos] The two variables, and the app's own address. «WORKOS_API_KEY: ${KOVO_WORKOS_API_KEY}» «NEXT_PUBLIC_WORKOS_REDIRECT_URI: ${KOVO_APP_URL}/callback» «Kovo refuses to boot a lab with another key»
 - WO-08 [ref:workos] New accounts need a boot only; changed ones a new lab. «New `accounts` are made at the next boot»
 - WO-09 [ref:workos] An access token outlives the sign-out by design. «stays good for up to 5 minutes after the sign-out»
-- WO-10 [ref:workos] Which calls of the app's server the lab has. «only `createUser` and `deleteUser`»
+- WO-10 [ref:workos] Which calls of the app's server the lab has, and what an app needs to know of them. «The calls of the app's server that the lab has» «A role must be one of `roles`» «WorkOS also refuses one that is easy to guess; the lab does not»
 - WO-11 [ref:workos] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
 - WO-12 [ref:test-accounts-more] Accounts of a WorkOS app come from `workos.accounts`. «gets its accounts from `workos.accounts`»
 - WO-13 [ref:lab-file] The reserved names. «a service or alias named `kovo-workos` and a volume named `kovo-workos-data`»

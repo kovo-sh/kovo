@@ -96,9 +96,15 @@ export function createSignIn({ settings, store, now }) {
       if (!isOpen) return refusalPage(400, 'request_not_open', 'This sign-in link is not valid any more. Start again from the app.')
       if (form === null) return signInPage()
 
-      const account = store.data().accounts.find(({ email }) => email === form.get('account'))
-      if (account === undefined || !isSameText(form.get('proof'), proofOf(account.password, { origin, request }, account.email)))
+      // An address names its account in any capitals; the proof is made with the ones that were typed.
+      const typed = form.get('account') ?? ''
+      const account = store.data().accounts.find(({ email }) => email.toLowerCase() === typed.toLowerCase())
+      const password = account?.password ?? null
+      if (account === undefined || password === null || !isSameText(form.get('proof'), proofOf(password, { origin, request }, typed)))
         return refusalPage(403, 'proof_wrong', 'No lab test account with this email and password.')
+      // WorkOS mails a code first, and gives a session only for that.
+      if (!account.emailVerified)
+        return refusalPage(403, 'email_not_verified', "The account's email address is not verified. Set email_verified on it.")
 
       const active = store.data().memberships.filter(({ userId, status }) => userId === account.id && status === 'active')
       const organizationId = asked.organizationId ?? active[0]?.organizationId ?? null

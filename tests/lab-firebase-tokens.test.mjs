@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { TOKEN_ADDRESSES } from '../packages/cli/assets/lab-firebase/administrator.mjs'
-import { certificateOf } from '../packages/cli/assets/lab-firebase/certificate.mjs'
+import { certificateOf } from '../packages/cli/assets/lab-sign-in/certificate.mjs'
 import {
   jwtOf,
   newKey,

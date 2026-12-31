@@ -1,7 +1,7 @@
 /**
  * The check a lab's WorkOS sign-in service has to pass at every boot (`packages/cli/assets/lab-workos/check.mjs`): it passes on the
  * service as it is, and a boot fails as soon as one wrong thing is taken, or one answer is not clear. Then the two calls of an app's
- * server it makes its account with (`users.mjs`). Loopback only.
+ * server it makes its account with; the others are in `lab-workos-administration.test.mjs`. Loopback only.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -173,7 +173,8 @@ test("the app's server makes an account that can sign in, and removes one with i
   const asked = { ...cy, first_name: 'Cy', email_verified: true }
   const made = await call(lab, 'POST', '', asked)
   assert.equal(made.status, 201)
-  assert.deepEqual([made.body.email, made.body.first_name], [cy.email, 'Cy'])
+  // WorkOS keeps an address in small letters, and takes it in any.
+  assert.deepEqual([made.body.email, made.body.first_name], ['cy@app-a.test', 'Cy'])
   assert.ok(made.body.id !== CHECK_ID && !made.text.includes(cy.password))
   const { user, refresh_token: token } = await lab.session(undefined, cy)
   assert.equal(user.id, made.body.id)
@@ -189,23 +190,26 @@ test("the app's server makes an account that can sign in, and removes one with i
     ],
     [{ ...asked, email: 'nobody' }, KEY, [422, invalid, 'email_required']],
     [
-      { ...asked, email: 'd@app-a.test', password: undefined },
+      { ...asked, email: 'd@app-a.test', password: undefined, password_hash: '$2b$10$x' },
       KEY,
-      [422, invalid, 'password_required'],
-    ],
-    [
-      { ...asked, email: 'd@app-a.test', email_verified: false },
-      KEY,
-      [422, invalid, 'email_verified_required'],
-    ],
-    [
-      { ...asked, email: 'd@app-a.test', external_id: 'row-1' },
-      KEY,
-      [422, 'not_in_the_lab external_id', undefined],
+      [422, 'not_in_the_lab password_hash', undefined],
     ],
   ])
     assert.deepEqual(said(await call(lab, 'POST', '', body, key)), answer)
-  assert.match(lab.log.at(-1), /call="create user" status=422 code="not_in_the_lab external_id"/)
+  assert.match(lab.log.at(-1), /call="create user" status=422 code="not_in_the_lab password_hash"/)
+
+  // Without a password, or with an address that is not verified, there is an account, and nobody signs in with it.
+  const dee = { email: 'd@app-a.test', password: 'made-up password of Dee' }
+  for (const [email, more, tried, code] of [
+    ['d@app-a.test', { email_verified: false }, dee, 'email_not_verified'],
+    ['e@app-a.test', { password: undefined }, { ...dee, email: 'e@app-a.test' }, 'proof_wrong'],
+    ['f@app-a.test', { password: null }, { password: '', email: 'f@app-a.test' }, 'proof_wrong'],
+  ]) {
+    const { status } = await call(lab, 'POST', '', { ...asked, ...dee, email, ...more })
+    assert.equal(status, 201)
+    assert.equal((await lab.prove(await lab.begin(), tried)).status, 403)
+    assert.match(lab.log.at(-1), new RegExp(`call="sign-in" status=403 code="${code}"`))
+  }
 
   const path = `/${user.id}`
   assert.equal((await call(lab, 'DELETE', path, undefined, 'sk_test_another')).status, 401)

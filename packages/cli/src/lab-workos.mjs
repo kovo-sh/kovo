@@ -47,7 +47,7 @@ const NOT_COVERED = Object.freeze([
   'apps that sign in from the browser alone (authkit-react, authkit-js)',
   'sign-up on the hosted page',
   'second factor, passkeys and Radar',
-  "calls of the app's server other than createUser and deleteUser",
+  "calls of the app's server other than those for users, organizations, memberships, roles and sessions",
   'widgets and the Admin Portal',
   'Directory Sync and single sign-on connections',
   'AuthKit for MCP clients',
@@ -362,7 +362,7 @@ export const WORKOS = Object.freeze({
   makeKeys,
   service: SERVICE,
   volume: 'kovo-workos-data',
-  program: ['lab-workos', 'lab-sign-in', 'lab-firebase/certificate.mjs'],
+  program: ['lab-workos', 'lab-sign-in'],
   settings,
   routes: ({ block }) => [
     { vendor: 'workos', label: LABEL, host: block.apiHostname, composeService: SERVICE },

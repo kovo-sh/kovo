@@ -53,6 +53,9 @@ export const APP = {
   ],
 }
 
+export const USERS = '/user_management/users'
+export const MEMBERSHIPS = '/user_management/organization_memberships'
+
 /** @typedef {Awaited<ReturnType<typeof startWorkos>>} Lab */
 
 /**
@@ -146,6 +149,21 @@ export async function startWorkos(t, changes = {}) {
     signOut: query =>
       ask(`/user_management/sessions/logout?${new URLSearchParams(query)}`).then(landing),
     keys: async (client = CLIENT) => ask(`/sso/jwks/${client}`),
+    /** A call of the app's server. @param {string} call method and path @param {object} [fields] @param {string | null} [key] */
+    manage(call, fields, key = KEY) {
+      const [method, path] = call.split(' ')
+      const authorization = key === null ? {} : { authorization: `Bearer ${key}` }
+      const headers = { ...authorization, 'content-type': 'application/json;charset=utf-8' }
+      return ask(path, { method, headers, body: JSON.stringify(fields) })
+    },
+    /** A new account that can sign in, a member of the first organization. @param {string} name @param {object} [role] */
+    async member(name, role) {
+      const account = { email: `${name}@app-a.test`, password: `made-up password of ${name}` }
+      const { body: user } = await lab.manage(`POST ${USERS}`, { ...account, email_verified: true })
+      const place = { user_id: user.id, organization_id: 'org_alpha', ...role }
+      const { body: membership } = await lab.manage(`POST ${MEMBERSHIPS}`, place)
+      return { account, user, membership }
+    },
   }
   return lab
 }
@@ -165,6 +183,10 @@ const refusedOnPage = answer => {
 }
 const PAGE_400 = { status: 400, to: null, isPage: true }
 const PAGE_403 = { status: 403, to: null, isPage: true }
+
+/** A refusal of a call of the app's server: with the codes inside, if it has some. */
+export const denied = ({ status, body }) =>
+  [status, body.code, body.errors?.map(({ code }) => code)].filter(part => part !== undefined)
 
 /** A refusal of `authenticate`. */
 const said = ({ status, body }) => [status, body.error ?? null, body.error_description ?? null]
@@ -543,6 +565,81 @@ export const QUESTIONS = {
         [status, to, page !== null],
         await lab.signOut({ session_id: 'session_01KOVOLABNOBODYS' }),
       ]
+    },
+  },
+  "25 a call of the app's server without a key, and with a made-up one": {
+    source: 'E core/middleware/auth.ts',
+    answer: [
+      [401, 'unauthorized'],
+      [401, 'unauthorized'],
+    ],
+    ask: async lab => [
+      denied(await lab.manage(`GET ${USERS}`, undefined, null)),
+      denied(await lab.manage(`GET ${USERS}`, undefined, 'sk_test_another')),
+    ],
+  },
+  '26 a user with an address that exists, in other capitals': {
+    source: 'E routes/users.ts',
+    answer: [400, 'user_creation_error', ['email_not_available']],
+    ask: async lab => denied(await lab.manage(`POST ${USERS}`, { email: 'ADA@App-A.test' })),
+  },
+  '27 a membership with an unknown role': {
+    source: 'E behavior.md "Organization Memberships"',
+    answer: [422, 'invalid_role'],
+    async ask(lab) {
+      const { user } = await lab.member('q27')
+      const { body: organization } = await lab.manage('POST /organizations', { name: 'Q27' })
+      const place = { user_id: user.id, organization_id: organization.id }
+      return denied(await lab.manage(`POST ${MEMBERSHIPS}`, { ...place, role_slug: 'owner' }))
+    },
+  },
+  '28 a membership without a role': {
+    source: 'D "Roles", "Default role"',
+    answer: [{ slug: 'member' }, 'member'],
+    async ask(lab) {
+      const { account, membership } = await lab.member('q28')
+      const { access_token: token } = await lab.session(undefined, account)
+      return [membership.role, partsOf(token).claims.role]
+    },
+  },
+  '29 a deactivated member renews, also once active again': {
+    source: 'D "Membership management": deactivation revokes the active sessions',
+    answer: [INVALID_RENEWAL, INVALID_RENEWAL],
+    async ask(lab) {
+      const { account, membership } = await lab.member('q29')
+      const { refresh_token: token } = await lab.session(undefined, account)
+      await lab.manage(`PUT ${MEMBERSHIPS}/${membership.id}/deactivate`, {})
+      const deactivated = said(await lab.renew(token))
+      await lab.manage(`PUT ${MEMBERSHIPS}/${membership.id}/reactivate`, {})
+      return [deactivated, said(await lab.renew(token))]
+    },
+  },
+  '30 the user is deleted, then renews; the access token until its end': {
+    source: 'E behavior.md "Authentication failure shapes"',
+    answer: [INVALID_RENEWAL, true],
+    async ask(lab) {
+      const { account, user } = await lab.member('q30')
+      const { access_token: token, refresh_token: renewal } = await lab.session(undefined, account)
+      await lab.manage(`DELETE ${USERS}/${user.id}`)
+      const { keys } = (await lab.keys()).body
+      return [said(await lab.renew(renewal)), appTakes(token, keys, lab.seconds() + 299)]
+    },
+  },
+  '31 a role changes, then a renewal': {
+    source: 'D "Sessions": a refresh picks up the change',
+    answer: [
+      ['member', ['posts:read']],
+      ['admin', ['posts:read', 'posts:write']],
+    ],
+    async ask(lab) {
+      const { account, membership } = await lab.member('q31')
+      const roleIn = ({ access_token: token }) => {
+        const { role, permissions } = partsOf(token).claims
+        return [role, permissions]
+      }
+      const session = await lab.session(undefined, account)
+      await lab.manage(`PUT ${MEMBERSHIPS}/${membership.id}`, { role_slug: 'admin' })
+      return [roleIn(session), roleIn((await lab.renew(session.refresh_token)).body)]
     },
   },
 }
