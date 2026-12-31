@@ -87,8 +87,8 @@ const userKeys = async (ctx, place, userKey) =>
  * @param {KeyCtx} ctx
  * @param {{ passed: readonly string[], kept: boolean, asks: boolean, place: ModelPlace, chosen: boolean,
  *   windowsUserKey: UserKey }} look `passed`: the marks of the keys that do not count, because the
- *   provider refused them, the user wants another one, or Kovo has saved them already; `kept`: an earlier install recorded a key; `asks`: somebody is there to
- *   answer whether Kovo may use a key; `place`: whose key setup wants; `chosen`: the user named that provider
+ *   provider refused them, the user wants another one, or Kovo has saved them already; `kept`: an earlier install recorded a key;
+ *   `asks`: somebody is there to answer whether Kovo may use a key; `place`: whose key setup wants; `chosen`: the user named that provider
  * @returns {Promise<FoundKey>}
  */
 export async function findModelKey(ctx, { passed, kept, asks, place, chosen, windowsUserKey: userKey }) {
