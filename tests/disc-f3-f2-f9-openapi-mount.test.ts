@@ -178,6 +178,7 @@ async function phase0(
         reqHeaders: {},
         respHeaders: {},
         body: ex.body,
+        extent: 'whole',
         durationMs: 1,
       }).id,
     requestTimeoutMs: 1_000,

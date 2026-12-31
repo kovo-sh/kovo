@@ -39,6 +39,7 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
+import { changeStoreForm } from './storage/store-before-migration.ts'
 import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
 import {
   createStoredKisExchangeReader, insertStoredKernelInputSnapshot, KernelSnapshotFeed, listStoredKernelInputSnapshots,
@@ -324,7 +325,7 @@ export class Store {
         this.workspace = current
       } else {
         assertSqliteJsonSupport(rawClient)
-        this.migrationReport = runSqliteMigrations(rawClient, STORE_MIGRATIONS)
+        this.migrationReport = changeStoreForm(rawClient, path, STORE_MIGRATIONS)
         // v15 post-commit half: unlink the duplicate model key files the committed migration retired.
         sweepRetiredModelCredentials(rawClient, directory)
         applyAdditiveStoreTables(sqliteMigrationContext(rawClient))

@@ -736,6 +736,7 @@ describe('R4-H-3: Production refresher forwards host-derived scopePolicy & modif
       respHeaders: {},
       bodyPreview: '{"ok":true}',
       bodySha256: '0'.repeat(64),
+      extent: 'whole',
       secretMatches: [],
       durationMs: 12,
       createdAt: Date.now(),

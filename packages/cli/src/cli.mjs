@@ -31,7 +31,7 @@ Setup:
 
 Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
   up        Start Kovo (pins ${DEFAULT_KOVO_IMAGE})
-  upgrade   Upgrade Kovo to this CLI's release (refuses while scans are running)
+  upgrade   Upgrade Kovo to this CLI's release, or take an update back (refuses while scans are running)
   down      Stop Kovo (data volumes are kept unless --volumes)
   logs      Show or follow container logs
   login     Mint a one-time browser sign-in link and save the CLI session
@@ -105,9 +105,9 @@ Options:
   --json            Machine-readable output`,
   },
   upgrade: {
-    options: { ...DIR, port: str, bind: str, tag: str, url: str, force: bool, 'no-wait': bool, timeout: str, json: bool },
+    options: { ...DIR, port: str, bind: str, tag: str, url: str, force: bool, back: bool, yes: bool, 'no-wait': bool, timeout: str, json: bool },
     load: () => import('./stack-upgrade.mjs'),
-    run: ({ cmdUpgrade }, ctx, flags) => cmdUpgrade(ctx, flags),
+    run: ({ cmdUpgrade }, ctx, flags, overrides) => cmdUpgrade(ctx, flags, overrides),
     help: `Usage: kovo upgrade [options]
 
 Move the server of an existing stack to the version of this CLI. When it has that version already,
@@ -119,9 +119,16 @@ docker/chromium-seccomp.json (your .env, compose.override.yml, and data volumes 
 the pinned server + worker images if they are missing, recreates the containers, and waits for
 /health.
 
+A newer server can change the form of Kovo's database, which an older one then cannot open. It
+saves a copy first, and --back takes the update back: it stops the server, puts the copy in place of
+the database, and names the line that installs the version before. What was done in Kovo since the
+update is not in the copy.
+
 Options:
   --tag <vX.Y.Z>    Image tag (default ${DEFAULT_IMAGE_TAG}; an image of another version is refused)
-  --force           Upgrade even if scans are running (they are interrupted)
+  --back            Go back to the database from before the last update that changed it (asks first)
+  --yes             With --back: the user has said yes
+  --force           Upgrade or go back even if scans are running (they are interrupted)
   --url <url>       Server to check for active scans (default: the local stack)
   --port <n>        Host port (default: saved / 8000)
   --bind <ip>       Host bind address (default: saved / 127.0.0.1)

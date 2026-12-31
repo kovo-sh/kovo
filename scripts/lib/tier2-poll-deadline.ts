@@ -13,11 +13,14 @@
  *     the registered ceiling;
  *   - the pass ended (settled / failed / skipped): the end + `closeGraceMs`. The pass tears its reviewer down before it
  *     records its end, so the close tail's run status follows right after it;
+ *   - the policy lookup of the confirmed findings (`tier1-policy-disclaimer-pass.ts`) follows the pass within that grace. It
+ *     records the same `started` and end, so its own window opens and closes the same way;
  *   - the session closed without a pass, or a `started` carried no usable deadline: `deadlineAt` again;
  * never earlier than `deadlineAt`. The first time the close moves the stop past `deadlineAt`, the poller reports it once
  * (`onExtended`; `POLLER_REVIEW_EXTENDED_EVENT` on the run).
  */
 import { TIER2_JUDGED_EVENT } from '../../src/server/orchestration/run-session-judged.ts'
+import { TIER1_POLICY_EVENT } from '../../src/server/orchestration/tier1-policy-disclaimer-pass.ts'
 import {
   TIER2_JUDGED_WALL_DEFAULTS,
   TIER2_JUDGED_WALL_HARD_CEILINGS,
@@ -47,6 +50,7 @@ function foldReviewPollPhase(phase: ReviewPollPhase, event: ReviewPollEvent): Re
     case 'v9.option7.completed':
     case 'v9.option7.failed':
       return { kind: 'closing' }
+    case TIER1_POLICY_EVENT.started:
     case TIER2_JUDGED_EVENT.started: {
       const deadlineMs = event.detail['deadlineMs']
       return typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)
@@ -56,6 +60,8 @@ function foldReviewPollPhase(phase: ReviewPollPhase, event: ReviewPollEvent): Re
     case TIER2_JUDGED_EVENT.settled:
     case TIER2_JUDGED_EVENT.failed:
     case TIER2_JUDGED_EVENT.skipped:
+    case TIER1_POLICY_EVENT.settled:
+    case TIER1_POLICY_EVENT.failed:
       // An end with no close entry or `started` before it, or a teardown fault after the end, never opens a window.
       return phase.kind === 'reviewing' || phase.kind === 'closing'
         ? { kind: 'ended', endedAtMs: event.createdAt }

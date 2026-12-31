@@ -138,6 +138,7 @@ function recordTestExchange(
     reqHeaders: {},
     respHeaders: {},
     body,
+    extent: 'whole',
     durationMs: 4,
   })
 }

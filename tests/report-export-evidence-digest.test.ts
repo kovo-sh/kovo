@@ -76,6 +76,7 @@ function seedReport(t: After, exchange: { pathAndQuery: string; body: string }) 
     reqHeaders: {},
     status: 200,
     body: exchange.body,
+    extent: 'whole',
   })
   const findingId = `finding-${randomUUID().slice(0, 8)}`
   const spec: DeclarativeReplaySpec = {

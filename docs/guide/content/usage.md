@@ -113,6 +113,8 @@ npx.cmd @kovo-sh/cli@latest setup
 ```
 :::
 
+If the new version does not work, run `kovo upgrade --back`. Kovo asks first, puts back the copy of its database from before the update, and shows the command that installs the version before. What you did in Kovo since the update is lost to the older version.
+
 ### Remove Kovo {#remove}
 
 Choose one. This keeps your data for a later install, which is several GB:

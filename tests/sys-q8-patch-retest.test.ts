@@ -146,6 +146,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 403,
     body: JSON.stringify({ error: 'forbidden' }),
+    extent: 'whole',
   })
   const ex1 = storage.recordExchange({
     ...exBase,
@@ -154,6 +155,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 200,
     body: JSON.stringify({ tenant: 'org-b', directoryToken: 'dir-tok-123' }),
+    extent: 'whole',
   })
   const ex2 = storage.recordExchange({
     ...exBase,
@@ -162,6 +164,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 200,
     body: JSON.stringify({ exportToken: 'exp-tok-900' }),
+    extent: 'whole',
   })
   const ex3 = storage.recordExchange({
     ...exBase,
@@ -170,6 +173,7 @@ function seedThreeHopCompositeFinding(params: {
     personaHandle: 'bob',
     status: 200,
     body: JSON.stringify({ tenantId: 'org-a', invoiceId: 'inv-100', amount: 9500 }),
+    extent: 'whole',
   })
 
   const cap1 = 'cap:hop-1:directory_token'

@@ -847,6 +847,7 @@ describe('S1+S2 store database contracts', () => {
         reqHeaders: {},
         respHeaders: {},
         body: bodyA,
+        extent: 'whole',
         durationMs: 10,
       })
       const exSharedA = store.recordExchange({
@@ -863,6 +864,7 @@ describe('S1+S2 store database contracts', () => {
         reqHeaders: {},
         respHeaders: {},
         body: sharedBody,
+        extent: 'whole',
         durationMs: 10,
       })
       const exSharedB = store.recordExchange({
@@ -879,6 +881,7 @@ describe('S1+S2 store database contracts', () => {
         reqHeaders: {},
         respHeaders: {},
         body: sharedBody,
+        extent: 'whole',
         durationMs: 10,
       })
       store.flushNow()
@@ -1322,6 +1325,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
         reqHeaders: {},
         respHeaders: {},
         body: JSON.stringify({ idx: i, pad: 'x'.repeat(256) }),
+        extent: 'whole',
         durationMs: 3,
       })
     }
@@ -1368,6 +1372,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
       reqHeaders: {},
       respHeaders: {},
       body: '{"aged":true}',
+      extent: 'whole',
       durationMs: 2,
     })
     const protectedEx = store.recordExchange({
@@ -1384,6 +1389,7 @@ describe('S3+S4+S5 storage maintenance, finding codec, and migrations', () => {
       reqHeaders: {},
       respHeaders: {},
       body: '{"confirmed":true}',
+      extent: 'whole',
       durationMs: 2,
     })
     store.flushNow()

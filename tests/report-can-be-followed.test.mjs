@@ -67,6 +67,7 @@ async function scan(t) {
         status,
         mediaType: 'text/html',
         body: answer,
+        extent: 'whole',
         durationMs: 5,
         secrets,
       },

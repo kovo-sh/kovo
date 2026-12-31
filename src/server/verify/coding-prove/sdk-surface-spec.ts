@@ -206,8 +206,9 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
       `{ readonly kind: 'unarmed'; readonly persona: string; readonly reason: ${PASSWORD_CANARY_UNARMED} }`,
     doc:
       'Host-drawn >= 128-bit password for `persona`; send `value` wherever its account takes a password. Armed ONLY on a ' +
-      'persona this round signed in itself via `external_flow`; a configured scan persona or `persona_login` generation ' +
-      '(shared vault account) stays unarmed.',
+      'persona this round signed in itself via `external_flow`, or on a configured user while the round runs on a ' +
+      'disposable fork; on the live target a configured user, and everywhere a `persona_login` generation (shared vault ' +
+      'account), stays unarmed.',
   },
   membershipDecoy: {
     opts: '{ permutes: KovoMintHandle }',

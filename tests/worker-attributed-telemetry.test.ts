@@ -77,6 +77,7 @@ function record(
       pathAndQuery: path,
       status: 200,
       body: '{"ok":true}',
+      bodyTruncated: false,
     },
     secrets: [],
     ...(attribution ? { attribution } : {}),

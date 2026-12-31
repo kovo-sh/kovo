@@ -77,6 +77,7 @@ test('v16 re-keys folded fingerprints from recorded exchanges, once and only whe
       reqHeaders: {},
       respHeaders: {},
       body: '{}',
+      extent: 'whole',
       durationMs: 1,
     }).id
   const finding = (endpoint: string, fingerprintHash: string, exchangeIds: string[]) =>
@@ -122,7 +123,7 @@ test('v16 re-keys folded fingerprints from recorded exchanges, once and only whe
   store = new Store(dir)
   assert.deepEqual(
     store.migrationReport.applied.map(a => a.version),
-    [16],
+    [16, 17],
   )
   const read = (id: string) => ({
     ...store.client
@@ -172,6 +173,7 @@ test('a store already stamped v16 re-keys protocol operations on open, and a sec
       reqHeaders: headers,
       respHeaders: {},
       body: '{}',
+      extent: 'whole',
       reqBody: { text: body, wireBytes: body.length, truncated: false },
       durationMs: 1,
     }).id

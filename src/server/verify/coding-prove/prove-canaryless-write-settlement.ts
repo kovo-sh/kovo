@@ -49,6 +49,7 @@
  * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
  */
 import { isBodilessReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
 import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
@@ -82,6 +83,12 @@ import type { JudgePort } from './projector/kernel-kis-judge.ts'
 import { carriesMutationCanary } from './support/prove-exchange-custody-leaves.ts'
 import { selectOwnerReadbacks, type SettlementProbeSelection } from './support/settlement-probe.ts'
 import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
+import { tenantHierarchyOf } from './prove-tenancy-kernel-input.ts'
+import {
+  responseShows,
+  standingTenancyCode,
+  standingTenancyResult,
+} from './prove-tenancy-standing.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 
@@ -141,7 +148,13 @@ export async function settleCanarylessCausalWrite(
     setup === undefined
       ? seededAnchorOf(core, state, probe, minted)
       : { anchor: setup, planted: false }
-  if (seeded === null) return (await dbRowDiff()) ?? NOT_APPLICABLE
+  if (seeded === null) {
+    const db = await dbRowDiff()
+    if (db !== null) return db
+    return canaryWrite && mode === 'write'
+      ? settleSetupFreeWrite(core, state, probe, pathTemplate)
+      : NOT_APPLICABLE
+  }
   if (typeof seeded === 'string') return setupMiss(seeded)
   const { anchor: create, planted } = seeded
   const owner = toAuthenticatedPersona(create.actorPersona)
@@ -249,6 +262,56 @@ export async function settleCanarylessCausalWrite(
       throw new TypeError(`unknown causal write arming ${JSON.stringify(unreachable)}`)
     }
   }
+}
+
+/**
+ * A write that carried its `mutationCanary` into an object no setup of the round created and no seed fact names. The other
+ * tenant's own reads still witness it: the mint absent before the probe and shown after it, at one address. That is a live
+ * effect no wire fact refused, so its policy is open; anything less keeps the caller's missing-canary diagnostic.
+ */
+function settleSetupFreeWrite(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  pathTemplate: string | undefined,
+): CanarylessWriteSettlement {
+  const sent = state.canaries.filter(
+    c => c.kind === 'mutationCanary' && probe.usedHandles.includes(c.handle),
+  )
+  const [mint] = sent
+  if (mint === undefined || sent.length > 1) return NOT_APPLICABLE
+  const { exchanges } = state
+  const isOwnerRead = (e: RecordedProveExchange): boolean =>
+    e.actorPersona !== probe.actorPersona &&
+    toAuthenticatedPersona(e.actorPersona) !== null &&
+    isBodilessReadMethod(e.method.toUpperCase()) &&
+    !e.usedHandles.includes(mint.handle) &&
+    isWireOk(e)
+  const afterRead = exchanges.find(
+    e => e.seq > probe.seq && isOwnerRead(e) && responseShows(e, mint.plaintext),
+  )
+  const owner = exchanges.findLast(
+    e =>
+      e.seq < probe.seq &&
+      isOwnerRead(e) &&
+      e.actorPersona === afterRead?.actorPersona &&
+      e.origin === afterRead.origin &&
+      e.pathAndQuery === afterRead.pathAndQuery,
+  )
+  if (afterRead === undefined || owner === undefined || responseShows(owner, mint.plaintext))
+    return NOT_APPLICABLE
+  const isSentElsewhere = exchanges.some(
+    e => e !== probe && e.seq < afterRead.seq && e.usedHandles.includes(mint.handle),
+  )
+  if (isSentElsewhere) return NOT_APPLICABLE
+  const code = standingTenancyCode({
+    ...{ mode: 'write', probe, owner, afterRead, exchanges },
+    ...{ victimCanary: null, mutationCanary: mint.plaintext },
+    ...{ movedCells: [], isPeerClaim: false, hierarchy: tenantHierarchyOf(core) },
+  })
+  if (code !== EFFECT_POLICY_OPEN) return NOT_APPLICABLE
+  core.onCounter?.('coding_prove.causal_write.setup_free_policy_open')
+  return { kind: 'settled', result: standingTenancyResult(code, pathTemplate, probe, null) }
 }
 
 /** A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). */

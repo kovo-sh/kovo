@@ -45,6 +45,7 @@ function openRun(t: TestContext) {
       reqHeaders: {},
       respHeaders: {},
       body: '{}',
+      extent: 'whole',
       durationMs: 1,
     })
   return { dir, store, id, exchange }

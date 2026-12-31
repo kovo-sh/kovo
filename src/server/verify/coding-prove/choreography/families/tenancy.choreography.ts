@@ -8,6 +8,8 @@
  * Every kernel evaluation is made once on the pass's `JudgeBuffer` (`projector/judge-buffer.ts`).
  */
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
+import { settleBesideJarTakeover } from '../../prove-auth-jar-takeover.ts'
+import type { RouteSettlementContext } from '../../oracle-module-contract.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import type { JudgedChoreography } from '../contract.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
@@ -192,14 +194,21 @@ async function settleTenancy(
 /** The cross-tenant canary claim as its preparations run it (`preparations/tenancy.ts`, the anonymous private read). */
 export const choreography: JudgedChoreography = {
   kind: 'judged',
-  settle: async (buffer, { core, state, input }) => {
-    await reconfirmRefusal(core, state)
-    const pass = openJudgeBuffer(core)
-    const standing = await settleTenancy(pass, core, state, input)
-    const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-    const recipe = () => tenancyReadbackAdvice([...core.personaMap.values()], state.exchanges)
-    return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing, priorRun, recipe)
-  },
+  // A password set across the two tenants is an open policy of its own (`prove-auth-jar-takeover.ts`).
+  settle: (buffer, ctx) =>
+    settleBesideJarTakeover(buffer, ctx, 'cross_tenant', () => settleRound(buffer, ctx)),
+}
+
+async function settleRound(
+  buffer: JudgeBuffer,
+  { core, state, input }: RouteSettlementContext,
+): Promise<RoundExecutionResult> {
+  await reconfirmRefusal(core, state)
+  const pass = openJudgeBuffer(core)
+  const standing = await settleTenancy(pass, core, state, input)
+  const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
+  const recipe = () => tenancyReadbackAdvice([...core.personaMap.values()], state.exchanges)
+  return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing, priorRun, recipe)
 }
 
 async function settleBoundTenancy(

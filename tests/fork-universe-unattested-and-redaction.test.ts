@@ -126,7 +126,7 @@ async function decide(
         ...{ origin: ORIGIN, method, pathAndQuery, personaHandle: who, status },
         reqHeaders: brokerHeaderFields(JSON_TYPE),
         respHeaders: brokerHeaderFields(answered),
-        ...{ mediaType: 'application/json', body },
+        ...{ mediaType: 'application/json', body, bodyTruncated: false },
         reqBody:
           text === null ? null : { text, truncated: false, wireBytes: Buffer.byteLength(text) },
       },

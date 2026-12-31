@@ -38,6 +38,7 @@ import {
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
+import { jarTakeoverPlaneOf } from './prove-auth-jar-takeover.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { capsuleCustodyOf } from './prove-prior-run-custody.ts'
@@ -292,7 +293,10 @@ function hostGapOf(
       priorRunGrants: wire.priorRunGrants,
     },
     canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null, core.personaMap)),
-    custody: capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona ?? '', core.onCounter),
+    custody: {
+      ...capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona ?? '', core.onCounter),
+      ...jarTakeoverPlaneOf(state),
+    },
   }
 }
 

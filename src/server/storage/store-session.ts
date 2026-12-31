@@ -129,7 +129,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 16
+export const STORE_SCHEMA_VERSION = 17
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest
@@ -142,8 +142,9 @@ export class SchemaDowngradeError extends Error {
 
   constructor(dbVersion: number, supportedVersion: number) {
     super(
-      `Database schema version ${dbVersion} is newer than supported version ${supportedVersion}. `
-      + 'Refusing to open to prevent downgrade corruption; upgrade Kovo before opening this data directory.',
+      `A newer Kovo changed this database (form ${dbVersion}; this Kovo reads forms up to ${supportedVersion}), `
+      + 'so this Kovo did not open it. '
+      + 'Install the newer Kovo again, or run `kovo upgrade --back`, which puts back the copy from before that update.',
     )
     this.name = 'SchemaDowngradeError'
     this.dbVersion = dbVersion
@@ -224,20 +225,24 @@ export function runSqliteMigrations(
   }
 
   const ctx = sqliteMigrationContext(client)
+  // In a transaction of the caller each step is a savepoint, and only the caller's commit keeps any of them.
+  const [begin, commit, rollback] = client.isTransaction
+    ? ['SAVEPOINT migration_step', 'RELEASE migration_step', 'ROLLBACK TO migration_step; RELEASE migration_step']
+    : ['BEGIN EXCLUSIVE', 'COMMIT', 'ROLLBACK']
 
   const applied: Array<{ version: number; name: string }> = []
   let activeVersion = currentVersion
   for (const step of steps) {
     if (step.version <= activeVersion) continue
-    withBusyRetry(() => client.exec('BEGIN EXCLUSIVE'))
+    withBusyRetry(() => client.exec(begin))
     try {
       step.up(ctx)
       client.exec(`PRAGMA user_version = ${step.version};`)
-      withBusyRetry(() => client.exec('COMMIT'))
+      withBusyRetry(() => client.exec(commit))
       activeVersion = step.version
       applied.push({ version: step.version, name: step.name })
     } catch (error) {
-      try { client.exec('ROLLBACK') } catch { /* ignore rollback error */ }
+      try { client.exec(rollback) } catch { /* ignore rollback error */ }
       const detail = error instanceof Error ? error.message : String(error)
       const wrapped = new Error(`Migration v${step.version} (${step.name}) failed: ${detail}`)
       ;(wrapped as Error & { cause?: unknown }).cause = error

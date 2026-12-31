@@ -30,6 +30,8 @@ const SERVICE = 'com.docker.compose.service'
 const FOLDER = 'com.docker.compose.project.working_dir'
 const RELEASE = `v${JSON.parse(readFileSync(join(PACKAGE, 'package.json'), 'utf8')).version}`
 
+const LOOK = 'run --rm --no-deps -T kovo node src/server/storage/store-before-migration.ts look'
+
 const container = (project, service, folder, fields = {}) => ({
   id: `id-${project}-${service}`,
   name: `${project}-${service}-1`,
@@ -91,6 +93,8 @@ function fakeDocker({
       for (const c of state.containers.filter(isMine)) c.running = false
       return ok()
     }
+    // Before a server that may be another one starts, the server's own program looks at the database. There is none here.
+    if (command.join(' ') === LOOK) return ok('{"kind":"none"}\n')
     orphans()
     drop('containers', isMine)
     if (command[0] === 'up') {

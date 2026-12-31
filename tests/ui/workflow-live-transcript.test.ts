@@ -292,8 +292,8 @@ function seedRun(dataDir: string, runId: string): Seeded {
 
     const insX = db.prepare(
       `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins, method, path_and_query,
-         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at)
-       VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', ?, NULL, 200, 'application/json', '{}', '{}', '{}', NULL, ?, '[]', 120, ?)`,
+         persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256, secret_matches, duration_ms, created_at, extent)
+       VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', ?, NULL, 200, 'application/json', '{}', '{}', '{}', NULL, ?, '[]', 120, ?, 'whole')`,
     )
     const ex = (id: string, worker: string, origin: string, at: number) =>
       insX.run(id, runId, worker, origin, origin, `/api/v2/invoices?page=${id}`, 'sha256-' + id, at)

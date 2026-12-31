@@ -26,6 +26,8 @@
  */
 import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
+import { settleBesideJarTakeover } from '../../prove-auth-jar-takeover.ts'
+import type { RouteSettlementContext } from '../../oracle-module-contract.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
 import type {
@@ -114,14 +116,21 @@ export interface ProveRbacPersona extends TypedPersonaPrivilege {
 /** The tenant-wide round settlement: the arm's fallback below every named / scoped sub-oracle. */
 export const choreography: JudgedChoreography = {
   kind: 'judged',
-  settle: async (buffer, { core, state, input }) => {
-    await reconfirmRefusal(core, state)
-    const pass = openJudgeBuffer(core)
-    const standing = await settleTenantWideRbac(pass, core, state, input)
-    const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-    const recipe = () => rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges)
-    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
-  },
+  // A password set for a peer of one tenant is an open policy of its own (`prove-auth-jar-takeover.ts`).
+  settle: (buffer, ctx) =>
+    settleBesideJarTakeover(buffer, ctx, 'same_tenant', () => settleRound(buffer, ctx)),
+}
+
+async function settleRound(
+  buffer: JudgeBuffer,
+  { core, state, input }: RouteSettlementContext,
+): Promise<RoundExecutionResult> {
+  await reconfirmRefusal(core, state)
+  const pass = openJudgeBuffer(core)
+  const standing = await settleTenantWideRbac(pass, core, state, input)
+  const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
+  const recipe = () => rbacReadbackAdvice(rbacRunScopedDeps(core, state.fork), state.exchanges)
+  return settleOnAuthzCore(buffer, core, state, 'wire_rbac', pass, standing, priorRun, recipe)
 }
 
 /** What the tenant-wide settlement reads and sends through. */

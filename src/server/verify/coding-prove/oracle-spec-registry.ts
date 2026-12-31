@@ -91,7 +91,7 @@ export const SDK_MINT_SPECS = Object.freeze({
     'record',
     false,
     ['persona'],
-    "{ kind, value }: >=128-bit password, armed only on this round's own sign-in.",
+    "{ kind, value }: >=128-bit password, armed on this round's own sign-in or, on a fork, a configured user.",
   ),
   membershipDecoy: sdkMint(
     'handle',

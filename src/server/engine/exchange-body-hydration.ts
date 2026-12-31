@@ -3,7 +3,7 @@
  *
  * The seam-build backfill used to feed the catalog each stored exchange's 8 KiB `bodyPreview`. It now hydrates the
  * full redacted body from the row's content-addressed blob through the one sealed resolver
- * (`resolveSealedStoredBody`: complete only when `sha256(blob) === bodySha256`). A body that cannot be verified is fed
+ * (`resolveSealedStoredBody`: complete only when the row is `whole` and `sha256(blob) === bodySha256`). Any other is fed
  * as its clipped preview ONLY under the reserved `x-kovo-truncated: 1` response mark (so the vault frame and every
  * custody plane downstream treat it as cut), and counted in `v9.worldstate.backfill_body_truncated`; verified blobs are
  * counted in `v9.worldstate.sealed_blob_hydrated`. Only the store's redacted blob plane is read: never raw
@@ -65,7 +65,7 @@ export class BackfillBodyHydration {
       const rows = [...this.truncated.values()].reduce((a, b) => a + b, 0)
       event(
         'v9.worldstate.backfill_body_truncated',
-        `Backfill fed ${rows} stored body preview(s) marked ${BROKER_CUT_MARK_HEADER}: sealed blob unverifiable.`,
+        `Backfill fed ${rows} stored body preview(s) marked ${BROKER_CUT_MARK_HEADER}: no verified whole body stored.`,
         { rows, reasons },
       )
     }

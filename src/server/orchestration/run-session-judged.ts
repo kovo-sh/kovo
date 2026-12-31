@@ -375,7 +375,7 @@ export const observedDenialsReaderOf = (
   { personas }: Tier2JudgedSession,
   evidence: RunEvidence,
   routes: readonly GridRoute[],
-): ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) =>
+): ReturnType<typeof siblingFactIndexOf> =>
   siblingFactIndexOf({
     ...{ rows: evidence.wire(), routes, personas },
     identities: deriveVaultProberIdentities(personas),
