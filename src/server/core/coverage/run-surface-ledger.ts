@@ -204,6 +204,16 @@ function withSentAction<F extends SurfaceAnswer | SurfaceProof>(
   return { ...rest, ...(action === null ? {} : { undeclaredAction: action }) } as F
 }
 
+/**
+ * Whether the dispatch query `now` still names all that `held` does: each of its pairs, and a value for each parameter it
+ * names bare (a source branch). The bare path (`''`) names nothing to keep.
+ */
+const keepsDispatch = (held: string, now: string): boolean =>
+  held === '' ||
+  held
+    .split('&')
+    .every(part => now.split('&').some(pair => pair === part || pair.startsWith(`${part}=`)))
+
 /** Whether a spec names the operation: the repo's own, or one the target served. */
 const namedBySpec = ({ sources }: OperationEntry): boolean =>
   sources.has('declared_spec') || sources.has('served_spec')
@@ -534,11 +544,13 @@ export class RunSurfaceLedger {
 
   /**
    * `declared` names a query variant for the first time: every fact whose request sent it before moves to the operation
-   * that request names now, so an action never has one row under the bare path and another of its own.
+   * that request names now, so an action never has one row under the bare path and another of its own. A fact on a variant
+   * was keyed by more than the query it keeps (a body's pairs, a branch parameter), so it only moves to one that names all
+   * its variant does.
    */
   private moveDeclaredActions({ origin, operation }: OperationIdentity): void {
     for (const from of [...this.operations.values()]) {
-      const { method, template } = from.identity.operation
+      const { method, template, dispatch: held } = from.identity.operation
       if (from.identity.origin !== origin || method !== operation.method) continue
       const moved = new Map<ScopedOperationKey, OperationIdentity>()
       const move = <F extends SurfaceAnswer | SurfaceProof>(
@@ -548,8 +560,9 @@ export class RunSurfaceLedger {
         for (const [slot, fact] of [...facts]) {
           if (fact.undeclaredAction === undefined) continue
           const sent = { origin, method, path: `${template}?${fact.undeclaredAction}` }
-          const now = this.identityOf(sent)
+          const now = this.identityOf(sent, held === '' ? [] : held.split('&'))
           if (now.kind === 'rejected' || now.identity.key === from.identity.key) continue
+          if (!keepsDispatch(held, now.identity.operation.dispatch)) continue
           // `entryOf` may itself move what is left here, when the action is served under a mount.
           if (!facts.delete(slot)) continue
           add(this.entryOf(now.identity), withSentAction(fact, sent, now.identity.operation))

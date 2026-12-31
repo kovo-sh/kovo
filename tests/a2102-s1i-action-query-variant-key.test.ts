@@ -290,6 +290,63 @@ describe('an undeclared action over the life of a run', () => {
     }
   })
 
+  /** The rows holding a fact, after `path` was answered and proved with `form` and source then declared `later`. */
+  const factsAfter = (first: string, path: string, form: readonly string[], later: string) => {
+    const declare = (ledger: RunSurfaceLedger, op: string) =>
+      ledger.recordDiscovery({ source: 'source_attested', origin, ...partsOf(op) })
+    const factsOf = (ledger: RunSurfaceLedger) =>
+      ledger
+        .snapshot()
+        .operations.filter(o => o.answers.length + o.proofs.length > 0)
+        .map(o => [o.identity.operation.key, o.answers.length, o.proofs.length])
+    const ledger = new RunSurfaceLedger()
+    declare(ledger, first)
+    const sent = { origin, ...partsOf(path), persona: NORA.handle }
+    const ids = { wireObservedServedIdParams: [], attestedOwners: [] }
+    ledger.recordExchange(
+      {
+        ...{ ...sent, ...ids, status: 200, authenticated: true, locationTemplate: null },
+        ...{ liveExemplar: null, exchangeId: 'f1', workerId: 'w1', roundId: 'r1' },
+        universe: { kind: 'canonical' },
+      },
+      form,
+    )
+    const verdict = { kind: 'confirmed', receiptId: 'rc-1' } as const
+    ledger.recordProve(
+      { ...sent, ...ids, verdict, oracle: 'intra_tenant_rbac', reasonCode: null },
+      form,
+    )
+    const read = parseSurfaceCheckpoint(savedOf(ledger))
+    assert.ok(read.kind === 'loaded')
+    declare(ledger, later)
+    const resumed = new RunSurfaceLedger()
+    resumed.restore(read.surface)
+    declare(resumed, later)
+    assert.deepEqual(factsOf(resumed), factsOf(ledger), 'a resumed run reads them alike')
+    return factsOf(ledger)
+  }
+
+  it('a fact keyed by its body or a branch parameter stays there when another variant is declared', () => {
+    const body = ['command=approve']
+    const branch = `${BARE}?command`
+    for (const later of ['POST /other?kind=x', `${BARE}?mode=fast`]) {
+      assert.deepEqual(factsAfter(APPROVE, `${ORDER}?mode=fast`, body, later), [[APPROVE, 1, 1]])
+      const onBranch = factsAfter(branch, `${ORDER}?command=42&mode=fast`, [], later)
+      assert.deepEqual(onBranch, [[branch, 1, 1]])
+    }
+  })
+
+  it('a fact on a variant moves to a later one that names all of it and more', () => {
+    const both = `${APPROVE}&mode=fast`
+    const cases = [
+      [APPROVE, `${ORDER}?mode=fast`, ['command=approve'], both],
+      [APPROVE, `${ORDER}?command=approve&mode=fast`, [], both],
+      [`${BARE}?command`, `${ORDER}?command=approve`, [], APPROVE],
+    ] as const
+    for (const [first, path, form, later] of cases)
+      assert.deepEqual(factsAfter(first, path, form, later), [[later, 1, 1]])
+  })
+
   it('a lead on the action finds the row whose requests sent it, and one on another action none', async t => {
     const s = run(t)
     await s.send(NORA.handle, `${ORDER}?command=approve`, 200)
