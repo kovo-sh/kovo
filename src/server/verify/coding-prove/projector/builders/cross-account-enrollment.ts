@@ -486,9 +486,12 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
   // Keep every non-read, non-refused prior-run exchange from owner B's persona/tenant on this origin,
   // excluding only an earlier round's canary plant: this round's plant request with just the canary swapped. A body
   // holding nothing but canaries on any other route or shape stays, because its path can name the grantee.
+  // A grant can only explain an enrollment the target accepted. The kernel never confirms a 4xx/5xx one, so that round
+  // carries no grants and reports the refusal itself instead of the veto.
+  const enrollmentRefused = enrollEx.status >= 400
   const priorRunGrants = prepared.priorRunGrants
     .filter(g => {
-      if (g.origin !== enrollEx.origin) return false
+      if (enrollmentRefused || g.origin !== enrollEx.origin) return false
       if (g.status < 200 || g.status >= 400) return false
       const sameOwner = g.actorPersona !== null && g.actorPersona === ownerPersona
       const sameTenant = ownerTenant !== null && g.actorTenant === ownerTenant

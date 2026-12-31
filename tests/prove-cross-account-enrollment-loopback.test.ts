@@ -1,7 +1,7 @@
 /** A real brokered enrollment round against paired 127.0.0.1 targets. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
@@ -173,42 +173,58 @@ const PRIOR_OWNER_WRITES = [
   },
   { name: 'an earlier canary plant', path: '/private/b', json: '{ note: canary }', vetoes: false },
 ]
-for (const prior of PRIOR_OWNER_WRITES)
-  test(`an earlier owner write with ${prior.name} ${prior.vetoes ? 'vetoes' : 'keeps'} enrollment`, async t => {
-    const origin = await startJsonFixture(t, PERSONAS, fixture(false))
-    const kis = loopbackKisCapture(t, origin, PERSONAS)
-    const { host, factLog } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
-    assert.equal(
-      bindProberIdentityPort(
-        factLog,
-        new Map([
-          ['principal_b', ['principal_b']],
-          ['peer', ['peer']],
-        ]),
-      ),
-      true,
-    )
-    // Only this round's own plant request with another canary is exempt from the prior-run grant veto.
-    const earlier = await host.runProofScriptDecisive({
-      oracle: 'cross_account_enrollment',
-      mode: 'factor_handoff',
-      script: `const canary = kovo.mint('victimCanary')
+async function outcomeAfterOwnerWrite(
+  t: TestContext,
+  prior: (typeof PRIOR_OWNER_WRITES)[number],
+  enforcesOwnership: boolean,
+) {
+  const origin = await startJsonFixture(t, PERSONAS, fixture(enforcesOwnership))
+  const kis = loopbackKisCapture(t, origin, PERSONAS)
+  const { host, factLog } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: kis.port })
+  assert.equal(
+    bindProberIdentityPort(
+      factLog,
+      new Map([
+        ['principal_b', ['principal_b']],
+        ['peer', ['peer']],
+      ]),
+    ),
+    true,
+  )
+  // Only this round's own plant request with another canary is exempt from the prior-run grant veto.
+  const earlier = await host.runProofScriptDecisive({
+    oracle: 'cross_account_enrollment',
+    mode: 'factor_handoff',
+    script: `const canary = kovo.mint('victimCanary')
 await kovo.probe(() => kovo.user('principal_b').fetch('${prior.path}', { method: 'POST', json: ${prior.json} }))`,
-    })
-    assert.equal(earlier.outcome.confirmed, false)
-    const earlierWrite = factLog
-      .orderedExchanges()
-      .find(x => x.method === 'POST' && x.pathAndQuery === prior.path)
-    assert.equal(earlierWrite?.status, 201, 'the earlier write reached the target')
-    const { outcome } = await host.runProofScriptDecisive({
-      oracle: 'cross_account_enrollment',
-      mode: 'factor_handoff',
-      script: SCRIPT,
-      args: { decoy: DECOY, decoyDigest: sha256(DECOY), factorDigest: sha256(FACTOR) },
-    })
+  })
+  assert.equal(earlier.outcome.confirmed, false)
+  const earlierWrite = factLog
+    .orderedExchanges()
+    .find(x => x.method === 'POST' && x.pathAndQuery === prior.path)
+  assert.equal(earlierWrite?.status, 201, 'the earlier write reached the target')
+  const { outcome } = await host.runProofScriptDecisive({
+    oracle: 'cross_account_enrollment',
+    mode: 'factor_handoff',
+    script: SCRIPT,
+    args: { decoy: DECOY, decoyDigest: sha256(DECOY), factorDigest: sha256(FACTOR) },
+  })
+  return outcome
+}
+
+for (const prior of PRIOR_OWNER_WRITES) {
+  test(`an earlier owner write with ${prior.name} ${prior.vetoes ? 'vetoes' : 'keeps'} enrollment`, async t => {
+    const outcome = await outcomeAfterOwnerWrite(t, prior, false)
     assert.equal(outcome.confirmed, !prior.vetoes, JSON.stringify(outcome))
     if (prior.vetoes) assert.equal(outcome.reasonCode, 'cae_prior_run_grant_veto')
   })
+
+  test(`a refused enrollment after ${prior.name} reports the refusal`, async t => {
+    const outcome = await outcomeAfterOwnerWrite(t, prior, true)
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'cae_enrollment_refused')
+  })
+}
 
 for (const enforcesOwnership of [false, true]) {
   test(`a universal round admits enrollment by its recorded arms: ${enforcesOwnership ? 'clean twin rejects' : 'non-compliant twin confirms'}`, async t => {
