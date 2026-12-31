@@ -390,8 +390,8 @@ const toApp = (path: string, body: unknown, headers = {}): Asked => ({
   headers: { ...JSON_TYPE, ...headers },
 })
 
-/** A gate whose judge is asked and told as the route guard does it. */
-function signInPage() {
+/** A gate whose judge is asked and told as the route guard does it. `token`: what the service gives. */
+function signInPage(token = ID_TOKEN) {
   const gate = new SignInCustodyGate({ allowLocalLab: true })
   gate.beginAnonymous()
   const send = async (asked: Written, status = 200, target?: SignInRequest['target']) => {
@@ -401,7 +401,7 @@ function signInPage() {
     const signsIn = request.destination === 'account_service' && status < 400
     gate.onBeforeResponse(request, {
       ...{ kind: 'answered', status, redirect: null },
-      delivery: { kind: 'read', setsCookie: false, values: signsIn ? [ID_TOKEN] : [] },
+      delivery: { kind: 'read', setsCookie: false, values: signsIn ? [token] : [] },
     })
     return 'sent'
   }
@@ -411,7 +411,7 @@ const ASKED = /^the app's own sign-in service had been asked, and after that onl
 /** Why a write beside a hand-off the app took stays: that and where it went, then what is wrong with this one. */
 const beside = (differs: string, handedOver = `POST ${APP}/api/session`) =>
   `the app had already handed over a token of this sign-in, with ${handedOver}, and after that only the same request ` +
-  `may leave again, with a token the service gave, but this one ${differs}`
+  `may leave again, with a token the service gave, or one with the account's user id in its place, but this one ${differs}`
 
 describe('the writes of a page that signs in at the service', () => {
   test('only a script of the app signs in there, in the step that typed the password', async () => {
@@ -578,6 +578,130 @@ describe('the writes of a page that signs in at the service', () => {
         assert.equal(await send(elsewhere), beside('went to another address'))
       })
     }
+  })
+
+  describe('the user id in place of the token', () => {
+    const OF_ADA = [{ alg: 'RS256' }, { sub: ADA.localId }, 'signed']
+      .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
+      .join('.')
+    const USER = [ADA.localId, ADA.email, 'Ada L.']
+    const tells = (body: unknown = USER, path = '/login', headers = {}) =>
+      toApp(path, body, { 'x-calls': 'one', ...headers })
+    const handOver = toApp('/api/session', { idToken: OF_ADA })
+    const done = `the app had already been told the account's user id, with POST ${APP}/login, `
+
+    test('is one whole value of the query or body, of the account that signed in, sent by a script', async () => {
+      const text = { 'content-type': 'text/plain' }
+      const form = { 'content-type': 'application/x-www-form-urlencoded' }
+      const multipart = { 'content-type': 'multipart/form-data; boundary=b' }
+      const part = '--b\r\ncontent-disposition: form-data; name="u"\r\n\r\nada\r\n--b--\r\n'
+      const { gate, send } = signInPage(OF_ADA)
+      gate.beforeTyping()
+      assert.equal(await send(tells()), 'no sign-in step was under way')
+      await gate.withSubmit(SECRET, 5, async () => {
+        const signing = await asks(signsIn(ADA))
+        await gate.onBeforeRequest(signing)
+        assert.match(await send(tells()), ASKED, 'while the service is being asked')
+        gate.onBeforeResponse(signing, {
+          ...{ kind: 'answered', status: 200, redirect: null },
+          delivery: { kind: 'read', setsCookie: false, values: [OF_ADA, 'a-renewal-token'] },
+        })
+        for (const wrong of [
+          tells([BOB.localId, ADA.email]),
+          tells([ADA.email]),
+          tells(['user-ada', 'ada bob', '/people/ada']),
+          tells({ page: '/people?id=ada&tab=1' }),
+          tells({ ada: 1 }),
+          tells([], '/people/ada'),
+          tells([], '/login?page=x%3Did%3Dada'),
+          tells([], '/login', { 'x-user': 'ada' }),
+          { ...tells(), headers: text, body: 'id=ada&x=1' },
+          { ...tells(), headers: form, body: 'page=%3Fid%3Dada%26x' },
+        ])
+          assert.match(await send(wrong), ASKED, `${wrong.url} ${wrong.body}`)
+        assert.match(await send(tells(), 200, 'page_navigation'), ASKED)
+        assert.match(await send(tells(), 200, 'foreign_script'), /^nothing shows that/)
+        assert.match(await send(post(IDP, USER)), ASKED)
+        const signed = tells(USER, '/login', { authorization: 'Bearer another-token' })
+        assert.match(await send(signed), /^it was signed with a credential header/)
+        // One the app answers with an error is none, so each of these is the first one.
+        for (const right of [
+          tells(),
+          tells({ user: { id: 'ada' } }),
+          tells([], '/login?user=ada'),
+          { ...tells(), headers: text, body: 'ada' },
+          { ...tells(), headers: form, body: 'x=1&u=ada' },
+          { ...tells(), headers: multipart, body: part },
+        ])
+          assert.equal(await send(right, 500), 'sent', `${right.url} ${right.body}`)
+        assert.equal(await send(tells()), 'sent')
+      })
+    })
+
+    test('leaves once, and after that only the very same request does', async () => {
+      const { gate, send } = signInPage(OF_ADA)
+      const refusals = async (token: 'open' | 'used') => {
+        const or = token === 'open' ? ', or one with a token the service gave' : ''
+        const only = `${done}and after that only the very same request may leave again${or}, but this one `
+        const content = 'had another query, body or header'
+        for (const [asked, differs] of [
+          [tells(USER, '/profile'), 'went to another address'],
+          [{ ...tells(), method: 'PUT' }, 'had another method'],
+          [tells([...USER, 'more']), content],
+          [tells(USER, '/login?n=2'), content],
+          [tells(USER, '/login', { 'x-calls': 'another' }), content],
+        ] as const)
+          assert.equal(await send(asked), only + differs)
+      }
+      await gate.withSubmit(SECRET, 5, async () => {
+        await send(signsIn(ADA))
+        assert.equal(await send(tells()), 'sent')
+        await refusals('open')
+        assert.match(await send(toApp('/api/audit', {})), /^the app had already been told/)
+        assert.match(await send(tells(), 200, 'page_navigation'), /was sent by no script/)
+      })
+      assert.equal(await send(tells()), 'sent')
+      // The token still has its own turn, and takes nothing back.
+      const signed = { ...handOver, headers: { ...JSON_TYPE, 'proxy-authorization': 'Bearer x' } }
+      assert.match(await send(signed), /^it was signed with a credential header/)
+      assert.equal(await send(handOver), 'sent')
+      assert.equal(await send(handOver), 'sent')
+      assert.match(await send(toApp('/other', { idToken: OF_ADA })), /went to another address$/)
+      await refusals('used')
+      gate.markSignedIn()
+      for (const late of [tells(), handOver]) assert.equal(await send(late), 'the sign-in was over')
+    })
+
+    test('no reason repeats the user id or the address, wherever the app wants them', async () => {
+      const { gate, send } = signInPage(OF_ADA)
+      await gate.withSubmit(SECRET, 5, async () => {
+        await send(signsIn(ADA))
+        assert.equal(await send(tells(USER, '/people/ada/seen')), 'sent')
+        const reason = await send(tells(USER, '/people/ada/other'))
+        assert.match(reason, /with POST https:\/\/app-a\.example\/people\/\[user id\]\/seen, /)
+        for (const secret of ['/ada', ADA.email, OF_ADA]) assert.ok(!reason.includes(secret))
+      })
+    })
+
+    test('one without an answer is held back from then on, and the token waits for no more than its end', async () => {
+      const { gate, send } = signInPage(OF_ADA)
+      await gate.withSubmit(SECRET, 5, async () => {
+        await send(signsIn(ADA))
+        const first = await asks(tells())
+        assert.equal((await gate.onBeforeRequest(first)).kind, 'continue')
+        const token = await asks(handOver)
+        const waiting = gate.onBeforeRequest(token)
+        const early = await Promise.race([waiting, new Promise(resolve => setImmediate(resolve))])
+        assert.equal(early, undefined, 'one write at a time')
+        gate.onBeforeResponse(first, { kind: 'lost' })
+        assert.equal((await waiting).kind, 'continue')
+        gate.onBeforeResponse(token, {
+          ...{ kind: 'answered', status: 200, redirect: null, delivery: { kind: 'not_inspected' } },
+        })
+        assert.equal(await send(tells()), `${done}which got no answer`)
+        assert.equal(await send(handOver), 'sent')
+      })
+    })
   })
 
   test('a renewal passes as a read, and its token is handed over like the first one', async () => {

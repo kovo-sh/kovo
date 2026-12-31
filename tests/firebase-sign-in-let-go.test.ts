@@ -288,7 +288,11 @@ describe('the judge of a page that signed in at the service', () => {
         ;(await ask(signsIn)).answer(200, [ID_TOKEN])
         const { why } = await ask(asked)
         if (leaves) assert.equal(why, 'left', asked.url)
-        else assert.match(why, /as a value of its query or body$/)
+        else
+          assert.match(
+            why,
+            /as a value of its query or body, and one that a script sends with the account.s user id in place of the token, as a whole value of its query or body$/,
+          )
       })
     }
   })

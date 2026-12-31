@@ -47,8 +47,10 @@ export interface SignInRequest {
   readonly target: SignInRequestTarget
   /** Names in lower case; headers Kovo was told of ({@link DeclaredSignInHeaders}) are left out, they are no page's. */
   readonly headers: LosslessHeaderList
-  /** Values of the query and the body. */
+  /** Values of the query and the body, and what can be read out of a longer text there (`name=value`). */
   readonly carried: ReadonlySet<string>
+  /** Those of them that are one whole value: of the query, a field of a form, a leaf of JSON, or the body as one text. */
+  readonly whole: ReadonlySet<string>
   readonly body: SignInRequestBody['kind']
 }
 
@@ -94,15 +96,18 @@ export const isLabPublicHeader = (
 const lower = (headers: RawCallerHeaders): [string, string][] =>
   Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value.trim()])
 
-async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]> {
+async function bodyValues(
+  bytes: Buffer,
+  contentType: string,
+): Promise<Record<'whole' | 'carried', readonly string[]>> {
   const text = bytes.toString('utf8')
   const slots = requestBodySlots({
     requestBody: { kind: 'text', text },
     requestHeaders: { 'content-type': contentType },
   })
+  const whole = [text.trim(), ...slots.map(([, value]) => value), ...jsonLeaves(text)]
   // `name=value` pairs count whatever type the page declared: a string body goes out as `text/plain`.
-  const values = [text, text.trim(), ...slots.map(([, value]) => value), ...fragmentValues(text)]
-  values.push(...jsonLeaves(text))
+  const values = [text, ...whole, ...fragmentValues(text)]
   try {
     const form = await new Response(new Uint8Array(bytes), {
       headers: { 'content-type': contentType },
@@ -112,7 +117,7 @@ async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]>
     // Neither a urlencoded nor a multipart form: its text and its JSON leaves stand.
     if (!(err instanceof TypeError)) throw err
   }
-  return values
+  return { whole, carried: values }
 }
 
 /** Read one request of the page. */
@@ -136,12 +141,13 @@ export async function readSignInRequest(input: {
       !isLabPublicHeader(lab, url, line),
   )
   const contentType = all.find(([name]) => name === 'content-type')?.[1] ?? ''
-  const carried = new Set([...url.searchParams.values()])
-  if (body.kind === 'bytes')
-    for (const value of await bodyValues(body.bytes, contentType)) carried.add(value)
-  carried.delete('')
+  const asked = [...url.searchParams.values()]
+  const sent =
+    body.kind === 'bytes' ? await bodyValues(body.bytes, contentType) : { whole: [], carried: [] }
+  const valuesOf = (values: readonly string[]) => new Set([...asked, ...values].filter(Boolean))
   return {
-    ...{ id, method, url, destination, target, carried },
+    ...{ id, method, url, destination, target },
+    ...{ carried: valuesOf(sent.carried), whole: valuesOf(sent.whole) },
     ...{ headers: toLosslessHeaderList(headers), body: body.kind },
   }
 }
@@ -209,10 +215,25 @@ export function credentialHeaderLines(request: SignInRequest): (readonly [string
   return request.headers.filter(([name]) => name !== 'cookie' && CREDENTIAL_HEADERS.has(name))
 }
 
+/** Why a request with a credential header of that name stays. */
+export const signedWith = (name: string): string =>
+  `it was signed with a credential header ("${name}")`
+
+/** The header lines a page's script chose. */
+const ownHeaderLines = ({ headers }: SignInRequest): (readonly [string, string])[] =>
+  headers.filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
+
+/** Whether the page sends the same query, body and headers of its own again. False when the browser does not show a body. */
+export function repeatsContent(request: SignInRequest, before: SignInRequest): boolean {
+  // The body's own text is always one of `carried`.
+  const said = ({ url, body, carried }: SignInRequest) => [url.search, body, ...carried]
+  const [now, then] = [request, before].map(one => JSON.stringify([said(one), ownHeaderLines(one)]))
+  return request.body !== 'opaque_stream' && now === then
+}
+
 /** The values a page's script chose: its own headers, each also without an auth scheme, and its cookies. */
 export function headerCarriedValues(request: SignInRequest): string[] {
-  const own = request.headers.filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
-  const values = [...own.map(([, value]) => value), ...cookieValues(request)]
+  const values = [...ownHeaderLines(request).map(([, value]) => value), ...cookieValues(request)]
   return values.flatMap(value => [value, credentialRemainder(value) ?? value]).filter(Boolean)
 }
 
