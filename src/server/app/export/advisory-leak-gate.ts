@@ -18,7 +18,7 @@ import {
 } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { ipRangeOf, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { withoutLayers } from '../../core/redact/redact-encoded.ts'
+import { redactAllLayers, withoutLayers } from '../../core/redact/redact-encoded.ts'
 import {
   compileSecretMatcher,
   scanSecrets,
@@ -63,22 +63,49 @@ export function buildRunBlindingMap(
   }
 }
 
-/** `text` with recorded origins and test-account handles replaced. Give it raw text, before any escaping. */
-export function blindAdvisoryText(text: string, map: RunBlindingMap): string {
-  let out = text
-  for (const origin of map.origins.toSorted((a, b) => b.length - a.length))
-    for (const needle of originNeedles(origin, 'prose'))
-      out = replaceAt(
-        out,
+interface StandIn {
+  readonly needle: string
+  readonly placesIn: (text: string) => readonly number[]
+  readonly by: string
+}
+
+/** What the blinding looks for and what it writes there: origins before handles, longer names before shorter ones. */
+function standInsOf(map: RunBlindingMap): StandIn[] {
+  const origins = map.origins
+    .toSorted((a, b) => b.length - a.length)
+    .flatMap(origin =>
+      originNeedles(origin, 'prose').map(needle => ({
         needle,
-        hostPlaces(out, needle),
-        needle === origin ? BLINDED_ORIGIN : BLINDED_HOST,
-      )
-  for (const { handle, label } of privateActors(map).toSorted(
-    (a, b) => b.handle.length - a.handle.length,
-  ))
-    out = replaceAt(out, handle, namePlaces(out, handle), label)
-  return out
+        placesIn: (text: string) => hostPlaces(text, needle),
+        by: needle === origin ? BLINDED_ORIGIN : BLINDED_HOST,
+      })),
+    )
+  const handles = privateActors(map)
+    .toSorted((a, b) => b.handle.length - a.handle.length)
+    .map(({ handle, label }) => ({
+      needle: handle,
+      placesIn: (text: string) => namePlaces(text, handle),
+      by: label,
+    }))
+  return [...origins, ...handles]
+}
+
+/**
+ * `text` with recorded origins and test-account handles replaced. Give it raw text, before any escaping. The gate also reads
+ * a text without its percent-encoding, so a name is found there too (`redirect_uri=https%3A%2F%2F…`). Its stand-in is
+ * written unencoded, as the reproducer looks for it; the rest of the text keeps its encoding.
+ */
+export function blindAdvisoryText(text: string, map: RunBlindingMap): string {
+  const standIns = standInsOf(map)
+  const spans = (decoded: string) =>
+    standIns.flatMap(({ needle, placesIn, by }) =>
+      placesIn(decoded).map(start => ({ start, end: start + needle.length, placeholder: by })),
+    )
+  const outer = text.includes('%') ? redactAllLayers(text, [{ spans }], view => view) : text
+  return standIns.reduce(
+    (out, { needle, placesIn, by }) => replaceAt(out, needle, placesIn(out), by),
+    outer,
+  )
 }
 
 function replaceAt(text: string, needle: string, places: readonly number[], by: string): string {
