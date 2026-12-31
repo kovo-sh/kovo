@@ -1,0 +1,12 @@
+{
+  "name": "kovo-lab-neon-test-clients",
+  "private": true,
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2",
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1",
+    "postgres": "3.4.7",
+    "prisma": "7.10.1"
+  }
+}

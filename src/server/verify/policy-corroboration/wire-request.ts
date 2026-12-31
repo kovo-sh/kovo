@@ -3,7 +3,11 @@
  * facts; importers read it through `wire-facts.ts`.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { mayTargetAction } from '../../core/http/action-method.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import type { MintCarrier } from '../../core/ports/sealed-effect-witness.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
@@ -24,6 +28,7 @@ import {
   kisLosslessPathOf,
   kisQueryPairsOf,
 } from '../replay/kis-capsule-arms.ts'
+import type { ThinWireSettlement } from './thin-wire-effect.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
 
 /**
@@ -54,11 +59,47 @@ export const decodedRequestOf: (f: KisFact) => DecodedRequest = perFact(f =>
   decodeProtocolRequest(protocolInputOf(f)),
 )
 
-/** The probe's host-decoded operation (a protocol read, never a verb: a GraphQL query over `POST` is a read). */
-export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOperation {
+/** Whether the probe's own answer disclosed the data; otherwise the disclosure rests on what the probe wrote or sent. */
+function isOwnAnswer(carrier: MintCarrier): boolean {
+  switch (carrier.kind) {
+    case 'decoded_leaves':
+    case 'opaque_bytes':
+      return true
+    case 'later_read_leaves':
+    case 'sealed_delivery':
+      return false
+    default:
+      return assertNever(carrier, 'MintCarrier')
+  }
+}
+
+/**
+ * Whether a request that is no decoded read says itself that it writes: a `PUT`, `PATCH` or `DELETE`, or a GraphQL document
+ * read whole. Any other one (a `POST`, an RPC call) may be a search as well as a write.
+ */
+function declaresWrite(probe: KisFact, { transport, fidelity }: DecodedRequest): boolean {
+  if (transport === 'graphql') return fidelity.kind === 'exact'
+  return !isSafeMethod(probe.method) && !mayTargetAction(probe.method)
+}
+
+/**
+ * The operation a review of `settled` is opened on: what the probe's protocol decodes to (a GraphQL query over `POST` is a
+ * read). A request that does not say whether it writes (a `POST` search) is a read too where its only live effect is what
+ * its own answer disclosed: an attested change would have settled as a `state_delta` instead.
+ */
+export function reviewedOperationOf(
+  snapshot: KernelInputSnapshotV1,
+  settled: ThinWireSettlement,
+): ReviewedOperation {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined) return { kind: 'unstated' }
-  return { kind: 'decoded', effect: decodedRequestOf(probe).isReadOperation ? 'read' : 'write' }
+  const decoded = decodedRequestOf(probe)
+  const onlyDisclosed =
+    settled.kind === 'live_effect' &&
+    settled.effect.kind === 'disclosure' &&
+    isOwnAnswer(settled.effect.carrier)
+  const isRead = decoded.isReadOperation || (onlyDisclosed && !declaresWrite(probe, decoded))
+  return { kind: 'decoded', effect: isRead ? 'read' : 'write' }
 }
 
 /** The canonical keys of one fact, by the operation id each was read under. */

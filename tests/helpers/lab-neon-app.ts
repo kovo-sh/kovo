@@ -1,6 +1,6 @@
 /**
  * A lab with a `neon` block on a real engine, for the tests that need one: a small Next.js app with the unchanged `@neon/auth` and
- * `pg`, its seed, and three accounts in two organizations. What stands for Kovo's server is the test's own choice.
+ * `pg` at Neon's own address, its seed, and three accounts in two organizations. What stands for Kovo's server is the test's own choice.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -22,6 +22,9 @@ const { labRestore } = await cli('lab-restore.mjs')
 const { restLab } = await cli('lab-stop.mjs')
 
 export const PROJECT_LABEL = 'com.docker.compose.project'
+/** The one address of the app, for every client. */
+export const neonAddress = (password: string) =>
+  `postgresql://app:${password}@ep-kovo-lab.us-east-1.aws.neon.tech/app?sslmode=require`
 const BASE_URL = 'https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth'
 export const DB_PASSWORD = 'lab-db-password'
 export const account = (name: string, tenant: string, privilege: string) => ({
@@ -250,7 +253,7 @@ export async function startLab(t: TestContext, manifest: object, serve: Serve) {
   const rpc = await serve({ name: server, folder: join(base, 'server') })
 
   mkdirSync(join(repo, '.kovo'), { recursive: true })
-  const environment = { DATABASE_URL: `postgres://app:${DB_PASSWORD}@db:5432/app` }
+  const environment = { DATABASE_URL: neonAddress(DB_PASSWORD) }
   const services = {
     db: {
       image: 'postgres:16-alpine',
