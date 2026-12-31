@@ -126,11 +126,11 @@ call work**:
   It stays over a restart.
 - **With `management`, `accounts` are made at the lab's first start only.** After a change to them run `kovo lab down --json` (it deletes
   the lab's data) and boot again.
-- The roles are those the accounts have in the lab file; with `organizations` see the next section too. Kovo makes each id (`rol_...`) from the name, so it stays the same; the Auth0 line
-  in `data.vendors` lists them. If the app has a role's id in a variable, set it to that one. A role brings no permissions here.
+- The roles are those the accounts have in the lab file; with `organizations` see the next section too. Kovo makes each id (`rol_...`)
+  from the name, so it stays the same; the Auth0 line in `data.vendors` lists them. If the app has a role's id in a variable, set it to
+  that one. A role brings no permissions here.
 - Users live in one connection, `Username-Password-Authentication`. The lab sends no mail to confirm an address (`verify_email` has to
-  be false), does not
-  check how strong a password is, and keeps no `last_login` or `logins_count`.
+  be false), does not check how strong a password is, and keeps no `last_login` or `logins_count`.
 - 403 `insufficient_scope` names the right that is missing. 401 means that the token is not for `https://<domain>/api/v2/`, or is
   a user's own.
 
@@ -243,8 +243,8 @@ services:
 | Refresh token                   | Only with the scope `offline_access`. A renewal gives no new one                                                                                                   |
 
 An API answers 401: compare the `audience` the app asks for with the one the API checks, and both with `apis`. Do not change the API's
-check. The picture is a link to Gravatar, which the lab does not reach. Every ID token has a `sid`, the number of the sign-in: a renewal keeps
-it, and the next sign-in has another one. An access token stays good for its day whatever happens to the
+check. The picture is a link to Gravatar, which the lab does not reach. Every ID token has a `sid`, the number of the sign-in: a renewal
+keeps it, and the next sign-in has another one. An access token stays good for its day whatever happens to the
 session: Auth0 means it that way, so it is no flaw of the app.
 
 ## Signing out

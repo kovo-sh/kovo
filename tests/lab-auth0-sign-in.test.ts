@@ -165,7 +165,7 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
       }
     },
     mails: () => mails,
-    /** The service starts again: from its saved state, or one that `edit` made of it, and with the settings of the boot or of another one. */
+    /** The service starts again: from its saved state, which `edit` may change, and with the settings of this boot or another. */
     restart: (settings: LabIdpConfig = config, edit = (state: Tokens): Tokens => state) => {
       const saved = JSON.parse(JSON.stringify([primary.snapshot(), edit(idp.snapshot())]))
       primary = MockOidcProvider.restore(saved[0], () => now)

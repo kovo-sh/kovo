@@ -247,8 +247,8 @@ export function createInvitation(ask: Ask): ExtHttpReply {
   if (client === undefined) throw refused('The specified client_id does not exist.')
   if (client.loginUri === undefined) {
     throw refused(
-      'A default login route is required to generate the invitation url. In the lab it is `loginUri` of this client in signIn.auth0.clients ' +
-        'of .kovo/lab.json.',
+      'A default login route is required to generate the invitation url. In the lab it is `loginUri` of this ' +
+        'client in signIn.auth0.clients of .kovo/lab.json.',
     )
   }
   const { roles = [] } = asked
