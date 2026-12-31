@@ -19,6 +19,8 @@ import {
 import { resolveLabContainerCgroup } from '../src/server/runtime/lab/lab-cgroup-resolver.ts'
 import { labExtServicesBinding } from '../src/server/runtime/lab/lab-ext-binding.ts'
 import { LabExternalServicesHost } from '../src/server/runtime/lab/lab-external-host.ts'
+import { labIdpConfigSchema } from '../src/server/runtime/lab/lab-idp-config.ts'
+import type { LabIdpConfig } from '../src/server/runtime/lab/lab-idp-config.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
@@ -79,7 +81,7 @@ function testScope(t: TestContext): RunScope {
   return scope
 }
 
-async function openPair(t: TestContext) {
+async function openPair(t: TestContext, signIn: LabIdpConfig | null = null) {
   const scope = testScope(t)
   const dir = scratch(scope, tmpdir())
   // Short and disk-backed: the grammar refuses /tmp, and a deep TMPDIR would overflow `sun_path`.
@@ -102,6 +104,7 @@ async function openPair(t: TestContext) {
       nowMs: () => Date.now(),
     },
   )
+  extHost.applySignIn(signIn)
   const endpoints = await extHost.start()
   const extServices = new LabRunExtServices()
   const docker: DockerRunner = () => assert.fail('a clone never asks the host engine')
@@ -264,6 +267,50 @@ test('SMTP and HTTP captures never cross clones or reach the run, and the run ne
   }
   for (const seen of events.values())
     assert.equal(seen.filter(e => e.kind === 'lab.ext_mock.vm_clone_scoped').length, 1)
+})
+
+test('users of the lab’s Auth0 that a clone’s app changes are changed in that clone alone', async t => {
+  const domain = 'app-a.eu.auth0.com'
+  const [email, password, clientId, clientSecret] = ['bob@app-b.test', 'lab-bob-1', 'web', 's-1']
+  const client = { clientId, clientSecret, redirectUris: ['http://web:3000/cb'] }
+  const settings = { id: 'auth0|bob', permissions: [], emailVerified: true }
+  const { a, b, endpoints } = await openPair(
+    t,
+    labIdpConfigSchema.parse({
+      providers: [
+        {
+          ...{ kind: 'auth0', domain, apis: [], defaultAudience: null },
+          clients: [{ ...client, management: ['read:users', 'update:users'] }],
+          ...{ claimNames: { roles: null, groups: null }, accounts: [{ email, ...settings }] },
+        },
+      ],
+      accounts: [{ email, password, name: 'Bob', roles: [], groups: [], hd: null }],
+      claimNames: { roles: 'roles', groups: 'groups' },
+    }),
+  )
+  const ask = async (socket: string, line: string, body: object, token = ''): Promise<any> => {
+    const sent = JSON.stringify(body)
+    const answer = await exchange(
+      socket,
+      `${line} HTTP/1.1\r\nHost: ${domain}\r\nContent-Type: application/json\r\nConnection: close\r\n` +
+        `Authorization: Bearer ${token}\r\nContent-Length: ${sent.length}\r\n\r\n${sent}`,
+      '}\r\n0\r\n',
+    )
+    return JSON.parse(/\{.*\}/s.exec(answer)?.[0] ?? assert.fail(answer))
+  }
+  const lab = endpoints.oidc.socketPath
+  const grant = {
+    client_id: clientId,
+    client_secret: clientSecret,
+    grant_type: 'client_credentials',
+  }
+  const audience = `https://${domain}/api/v2/`
+  const { access_token: token } = await ask(lab, 'POST /oauth/token', { ...grant, audience })
+  const bob = '/api/v2/users/auth0%7Cbob'
+  const clones = [a, b].map(relays => ({ at: socketOf(relays, 'oidc'), name: relays.clone.forkId }))
+  await Promise.all(clones.map(({ at, name }) => ask(at, `PATCH ${bob}`, { name }, token)))
+  for (const { at, name } of [...clones, { at: lab, name: 'Bob' }])
+    assert.equal((await ask(at, `GET ${bob}`, {}, token)).name, name)
 })
 
 test('clone sockets sit in a short 0700 directory apart from the overlay and vanish on close', async t => {

@@ -207,6 +207,7 @@ dependencies. Secrets go only in `.kovo/.env`.
 - When the app uses Supabase, also read `kovo guide supabase`
 - When the app signs people in with Firebase, also read `kovo guide firebase`
 - When the app uses Neon, as its database or to sign people in (Neon Auth), also read `kovo guide neon`
+- When the app signs people in with WorkOS (AuthKit), also read `kovo guide workos`
 - When the app signs people in with Auth0, also read `kovo guide auth0`
 - When the app's own server runs Better Auth (`better-auth` in its `package.json`), also read `kovo guide better-auth`
 - When the app has sign-in, also read `kovo guide test-accounts` (step 5) first, so the lab seed creates the test

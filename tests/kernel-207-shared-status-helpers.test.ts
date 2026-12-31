@@ -326,6 +326,7 @@ describe('@kernel leak6 self-role grant', () => {
       requestFieldPath: ['profile', 'role'],
       schemaField: 'read_only',
       skeletonControlId: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: 'pat',
         hostMintedFresh: hostVerifiedPremiseForTest(),

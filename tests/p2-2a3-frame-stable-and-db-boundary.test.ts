@@ -272,6 +272,7 @@ const PREMISE: SelfGrantAuthorityPremise = {
   requestFieldPath: ['role'],
   schemaField: 'read_only',
   skeletonControlId: 'tw-ctl',
+  skeletonCommit: { kind: 'acknowledged' },
   twin: {
     principal: 'twin',
     hostMintedFresh: hostVerifiedPremiseForTest(),

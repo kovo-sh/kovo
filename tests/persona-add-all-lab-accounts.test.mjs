@@ -233,7 +233,7 @@ test('a flag of one account, an empty lab file and a wrong `persona` add nothing
   assert.equal(
     none.env.data.message,
     '.kovo/lab.json lists no accounts: --all-lab-accounts adds those of `signIn.accounts`, `signIn.mail`, `supabase.accounts`, ' +
-      '`firebase.accounts` and `neon.auth.accounts`. Add any other account by itself.',
+      '`firebase.accounts`, `neon.auth.accounts` and `workos.accounts`. Add any other account by itself.',
   )
   const one = await lab.add(['--tenant', 'org-a'])
   assert.equal(one.code, 8)
@@ -300,6 +300,30 @@ test('the accounts of the neon block are added as password accounts', async t =>
   assert.deepEqual([ada.secret, ada.tenantRef, ada.privilege], [ADA, 'org-a', 'admin'])
 })
 
+test("the accounts of the lab's WorkOS are added with their tenant, and sign in on its page", async t => {
+  const persona = { tenant: 'org-a', privilege: 'owner' }
+  const accounts = [
+    { email: 'ada@app-a.test', password: ADA, persona },
+    { email: 'bob@app-a.test', password: BOB, persona: { tenant: 'org-b' } },
+  ]
+  const lab = await labOf(t, { workos: { redirectUris: ['/callback'], accounts } })
+  const { code, rows } = await lab.add()
+  assert.equal(code, 0)
+  assert.deepEqual(results(rows), [
+    ['ada@app-a.test', 'ada', 'added'],
+    ['bob@app-a.test', 'bob', 'added'],
+  ])
+  assert.deepEqual(
+    lab.registered.map(one => [
+      ...[one.secret, one.tenantRef, one.privilege, one.loginConfig.signInVia],
+    ]),
+    [
+      [ADA, 'org-a', 'owner', 'sso'],
+      [BOB, 'org-b', null, 'sso'],
+    ],
+  )
+})
+
 test('the accounts of a second sign-in service are added, for the own form of the app or for the page of the lab', async t => {
   const accounts = [
     { email: 'Ada@app-a.test', password: ADA, persona: { tenant: 'org-a', privilege: 'admin' } },
@@ -348,7 +372,7 @@ test('the accounts of a second sign-in service are added, for the own form of th
       lab.write({})
       assert.match(
         (await lab.add()).out,
-        /`firebase\.accounts`, `neon\.auth\.accounts` and `mimic\.accounts`\./,
+        /`firebase\.accounts`, `neon\.auth\.accounts`, `workos\.accounts` and `mimic\.accounts`\./,
       )
       lab.write({ mimic: { accounts: 'x' } })
       const before = lab.registered.length

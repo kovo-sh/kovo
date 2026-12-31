@@ -5,6 +5,8 @@
  *  - batches sharing one ledger and one cache as `--dag` runs them: a freed node goes to the most urgent waiter, one
  *    freed slot starts one job, a release during a running look is not lost, and a node that hangs holds up nobody who
  *    cannot run on it;
+ *  - each look asks the registry for every machine's lifecycle (pool-registry `withCurrentLifecycle`): one drained while
+ *    a real dispatch waits gets nothing although it has room, and gets the job once it is back online;
  *  - the reader's rules: what is shared, what is probed again, and a probe that throws.
  */
 import assert from 'node:assert/strict'
@@ -12,6 +14,7 @@ import { EventEmitter } from 'node:events'
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -19,8 +22,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { poolConfigPath, withCurrentLifecycle } from '../scripts/lib/pool-registry.mts'
 import { DEFAULT_SSH_TIMEOUT_MS } from '../scripts/lib/pool-ssh-exec.mts'
 import { createPoolProbeCache, type Probe } from '../scripts/lib/shared-pool-probe.mts'
 import { startForTest } from './helpers/spawn-async.ts'
@@ -247,4 +251,79 @@ test('reader: a probe that throws fails its readers, and the next read probes ag
     ['rejected', 'rejected'],
   )
   assert.deepEqual((await b.read(x, r.probe, 100)).nodes, x)
+})
+
+test('a machine drained while a job waits gets nothing, and gets the job once it is back', async t => {
+  const root = scratch(t)
+  const pool = waitingPool(root, 2)
+  const { KOVO_COMPUTE_POOL: _inline, ...env } = pool.env // the registry is the file, as on the real host
+  const registry = poolConfigPath(env)
+  mkdirSync(dirname(registry), { recursive: true })
+  const setState = (state: 'online' | 'draining') =>
+    writeFileSync(
+      registry,
+      JSON.stringify([
+        { name: 'local', disabled: true },
+        { name: 'node-0', host: 'node-0' },
+        { name: 'node-1', host: 'node-1', state },
+      ]),
+    )
+  setState('online')
+  const { repo, argv } = dispatchArgs(root, env, 1)
+  const run = startForTest(
+    t,
+    process.execPath,
+    [join(REPO_ROOT, 'scripts', 'kovo-dispatch.mjs'), ...argv, '--verbose'],
+    {
+      cwd: repo,
+      env,
+    },
+  )
+  const looks = () => pool.sshStarts().filter(h => h === 'node-1').length
+  await until('the job waits', 90_000, () => run.output().includes('POOL_WAIT '), run.output)
+
+  setState('draining')
+  const before = looks()
+  pool.free('node-1') // room and a wake-up: only its lifecycle keeps the job away
+  await until('the job looked again', 15_000, () => looks() > before, run.output)
+  await sleep(1_500)
+  assert.deepEqual(pool.placed(), [], 'a draining machine takes no new job')
+
+  setState('online')
+  announceRelease(pool)
+  await until('the job runs', 15_000, () => pool.placed().length > 0, run.output)
+  assert.match(pool.placed()[0]!, /^node-1 /)
+})
+
+test('only the lifecycle is re-read, and only of machines the registry names', () => {
+  const env = {
+    KOVO_COMPUTE_POOL: JSON.stringify([
+      { name: 'a', host: 'a', state: 'draining' },
+      { name: 'b', host: 'b' },
+    ]),
+  }
+  const nodes = [
+    { name: 'a', gateDisabled: true },
+    { name: 'b', state: 'draining' as const },
+    { name: 'c', state: 'draining' as const },
+  ]
+  const now = withCurrentLifecycle(nodes, { env })
+  assert.deepEqual(
+    now.map(n => [n.name, n.state]),
+    [
+      ['a', 'draining'],
+      ['b', undefined],
+      ['c', 'draining'],
+    ],
+  )
+  assert.equal((now[0] as { gateDisabled?: boolean }).gateDisabled, true)
+})
+
+test('a registry that cannot be read keeps the last known state and says so once', () => {
+  const warned: string[] = []
+  const nodes = [{ name: 'a', state: 'draining' as const }, { name: 'b' }]
+  const env = { KOVO_COMPUTE_POOL: '[{"name":' }
+  assert.deepEqual(withCurrentLifecycle(nodes, { env, warn: m => warned.push(m) }), nodes)
+  assert.equal(warned.length, 1)
+  assert.match(warned[0]!, /lifecycle not re-read/)
 })

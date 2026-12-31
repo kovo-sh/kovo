@@ -108,6 +108,7 @@ function judge(anonymous: object | null, roleWriteLands = true): SelfRoleGrantVe
       requestFieldPath: ['profile', 'role'],
       schemaField: 'read_only',
       skeletonControlId: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: 'pat',
         hostMintedFresh: hostVerifiedPremiseForTest(),

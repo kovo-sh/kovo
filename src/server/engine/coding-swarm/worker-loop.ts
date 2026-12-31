@@ -658,8 +658,10 @@ class MinimalCodingWorker {
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
     const seq = ++this.proveSeq
-    const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])]
-    this.o.board.leads.observeProof(this.o.workerId, rounds, outcome)
+    const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])] as const
+    const { board, workerId } = this.o
+    const observe = () => board.leads.observeProof(workerId, rounds, outcome)
+    const { leads: sealed } = watchLeads(board, observe)
     const req = {
       oracle,
       dryRun: args.dryRun,
@@ -708,7 +710,7 @@ class MinimalCodingWorker {
         return { exitCode: r.exitCode, text: `${r.text}\n${notice}` }
       }
     } finally {
-      this.observer.proofEnded(facts, seq, { stage, requests: requests.read(), boarded })
+      this.observer.proofEnded(facts, seq, { stage, requests: requests.read(), sealed, boarded })
     }
     return { exitCode: r.exitCode, text: r.text }
   }

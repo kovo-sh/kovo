@@ -15,15 +15,16 @@
 //   secrets    of `.kovo/.env`: the one that signs its cookies, and one for the app's own cookie (`NEON_AUTH_COOKIE_SECRET`)
 //
 // No message repeats a password or the address of the database.
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { CHECK_ACCOUNTS, CHECK_ORGANIZATION, parseSettings } from '../assets/lab-neon/settings.mjs'
 import { readOverride } from './lab-egress.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
-import { readManifestObject } from './lab-repo-config.mjs'
+import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { getSharedDownload, SHARED_FOLDER } from './lab-shared-downloads.mjs'
 import { ref } from './lab-supabase-names.mjs'
+import { saveLabSecret } from './lab-vendor-keys.mjs'
 
 /**
  * @typedef {import('../assets/lab-neon/settings.mjs').Settings} Settings
@@ -279,6 +280,12 @@ const container = ({ block: { database: { host } } }, model) => ({
   volumes: { [PACKAGES_VOLUME]: { external: true, name: PACKAGES_VOLUME } },
 })
 
+/** @param {NeonOn} _ @param {string} repo host path */
+function makeKeys(_, repo) {
+  const have = new Set(readLabSecrets(repo).map(({ name }) => name))
+  for (const name of [COOKIE_SECRET, AUTH_SECRET]) if (!have.has(name)) saveLabSecret(repo, name, randomBytes(32).toString('hex'))
+}
+
 function report() {
   const untested = [...NOT_COVERED]
   const note =
@@ -296,9 +303,9 @@ export const NEON = Object.freeze({
   product: LABEL,
   read: readLabNeon,
   alsoReads: () => [],
+  makeKeys,
   service: SERVICE,
   volume: null,
-  secrets: [COOKIE_SECRET, AUTH_SECRET],
   download: () => ({ what: PACKAGES, get: getPackages }),
   container,
   mistake: databaseMistake,

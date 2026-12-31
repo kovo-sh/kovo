@@ -46,7 +46,7 @@ import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { confirmationDedupKey } from './board-confirmation-key.ts'
 import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
-import { leadDedupKey } from './board-lead-key.ts'
+import { anchorRoutesOf, leadDedupKey, leadRoutesOf } from './board-lead-key.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
 import { assertNever } from './seam-contracts.ts'
 import { workerStatusOf, type WorkerStopCause } from './worker-stop-cause.ts'
@@ -69,7 +69,7 @@ import {
 
 /**
  * Who a `note` is for — the explicit discriminant scoped deltas switch on (never inferred from text or key presence):
- *   - `board`       — an untargeted note (`kovo-board note`, floor summaries): full-board readers (the Root) only;
+ *   - `board`       — an untargeted note (a released lead, floor summaries): full-board readers (the Root) only;
  *   - `fact`        — a vault-scrubbed shared fact (`kovo-board fact`): delivered to every sibling worker (no area),
  *                     optionally scoped to one exact `route` / `oracle` ({@link LeadAnchor}): a scoped rule-out holds
  *                     for that `(route, oracle)` pair only, never for another oracle on the same route;
@@ -110,6 +110,8 @@ export interface LeadAnchor {
   /** The origin serving `route`; `null`: the poster named none (a bare `METHOD /path`), so the route alone decides. */
   readonly origin: CanonicalOrigin | null
   readonly route: CanonicalOperationKey | null
+  /** Every route of a lead that names several, `route` first; absent for one or none (read them with `leadRoutesOf`). */
+  readonly routes?: readonly CanonicalOperationKey[]
   readonly oracle: string | null
 }
 
@@ -279,23 +281,24 @@ export function leaseAreasOverlap(a: string, b: string): boolean {
   return true
 }
 
-/** ` [METHOD /path oracle input=name]`: the exact operation a lead / scoped fact names (`''` when it names none). */
+/** ` [METHOD /path oracle input=name]`: the operation (or `A + B`) a lead / scoped fact names (`''` when it names none). */
 function anchorTagOf(a: LeadAnchor, input: LeadInput = UNANCHORED_LEAD.input): string {
   const named = input.kind === 'named' ? `input=${mutatedInputLabel(input.input)}` : null
-  const anchor = [anchoredRouteOf(a), a.oracle, named].filter(v => v !== null).join(' ')
+  const at = leadRoutesOf(a).map(route => anchoredRouteOf({ origin: a.origin, route }))
+  const anchor = [at.join(' + ') || null, a.oracle, named].filter(v => v !== null).join(' ')
   return anchor === '' ? '' : ` [${anchor}]`
 }
 
 /** A {@link LeadAnchor} with its free-text oracle trimmed (blank: `null`); its route was parsed when it was minted. */
-const trimmedAnchorOf = ({ origin, route, oracle }: LeadAnchor): LeadAnchor => ({
-  origin,
-  route,
-  oracle: oracle?.trim() || null,
+const trimmedAnchorOf = (a: LeadAnchor): LeadAnchor => ({
+  origin: a.origin,
+  ...anchorRoutesOf(leadRoutesOf(a)),
+  oracle: a.oracle?.trim() || null,
 })
 
 /**
  * One raw board event as a single deterministic line (worker deltas, Coordinator footers, handoff seeds). The lines a
- * worker can post name the `kovo-board` verb that posts them (`#N note`, `#N fact`, `#N lead`; `KOVO_BOARD_USAGE`).
+ * worker can post name the `kovo-board` verb that posts them (`#N fact`, `#N lead`; `KOVO_BOARD_USAGE`).
  */
 export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
   switch (e.kind) {

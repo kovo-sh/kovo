@@ -331,12 +331,19 @@ function reviewChain(job, deps) {
       say(`[kovo-dispatch] KERNEL_REVIEW_FAILED job=${job.stream} ${first.detail}`)
       repairEvent('START', ` attempt=${attempt}`)
     } else say(`[kovo-dispatch] KERNEL_REVIEW_AUTO_REVISE job=${job.stream} attempt=${attempt}`)
+    // Asked last: from here on the checks of this head decide nothing (kovo-dispatch-kernel-steps.mts).
+    const alsoFailed = checks.repairing()
+    if (alsoFailed)
+      say(
+        `[kovo-dispatch] KERNEL_REVIEW_REPAIR_NAMES_CHECK job=${job.stream} reason=${alsoFailed.reason}`,
+      )
     const prompt = buildKernelRevisionPrompt({
       stream: job.stream,
       branch: job.branch,
       kernelFiles,
       fixesTrailers,
       excerpt: first.rejection,
+      alsoFailed,
       attempt: used + 1,
       maxRevisions: maxKernelReviewRevisions,
       scope,

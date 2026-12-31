@@ -6,7 +6,7 @@ import tls from 'node:tls'
 import { readMessageBody } from './read-message.mjs'
 
 /**
- * @typedef {{ host: string, method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string }} Question
+ * @typedef {{ host: string, method: 'GET' | 'POST' | 'DELETE', path: string, headers: Record<string, string>, body: string }} Question
  * @typedef {{ status: number, headers: http.IncomingHttpHeaders, text: string, body: any }} Reply `status` 0: no answer; `body`: null
  *   when `text` is no JSON
  * @typedef {(question: Question) => Promise<Reply>} Ask
@@ -19,6 +19,8 @@ import { readMessageBody } from './read-message.mjs'
 /** @param {Reply} reply */
 const isAnswer = ({ status }) => status !== 0 && status < 500
 const isSuccess = ({ status }) => status >= 200 && status < 300
+/** A redirect leads a browser on, so what was asked was taken. @param {Reply} reply */
+const isTaken = ({ status }) => status >= 200 && status < 400
 
 /** What must work did not. */
 export class NotWorking extends Error {
@@ -36,12 +38,15 @@ export function bootCheck(codeOf) {
     const code = codeOf(reply)
     return reply.status === 0 ? 'gave no answer' : `answered ${reply.status}${code === null ? '' : ` ${code}`}`
   }
-  /** @param {string} tried @param {Promise<Reply>} asked @returns {Promise<any>} the answer's body */
-  const must = async (tried, asked) => {
+  /** @param {string} tried @param {Promise<Reply>} asked @param {(reply: Reply) => boolean} isRight */
+  const expects = async (tried, asked, isRight) => {
     const reply = await asked
-    if (!isSuccess(reply) || reply.body === null) throw new NotWorking(tried, answerText(reply), isAnswer(reply))
-    return reply.body
+    if (!isRight(reply)) throw new NotWorking(tried, answerText(reply), isAnswer(reply))
+    return reply
   }
+  /** @param {string} tried @param {Promise<Reply>} asked @returns {Promise<any>} the answer's body */
+  const must = async (tried, asked) =>
+    (await expects(tried, asked, reply => isSuccess(reply) && reply.body !== null)).body
   /** @type {Check[]} */
   const checks = []
   /** @param {string} tried @param {Promise<Reply>} asked @param {number} status @param {string} code the one right refusal */
@@ -49,7 +54,7 @@ export function bootCheck(codeOf) {
     const reply = await asked
     const isRefusal = reply.status === status && codeOf(reply) === code
     // The refusal first: a service may say no with a 200.
-    const result = isRefusal ? 'refused' : isSuccess(reply) ? 'accepted' : 'unproven'
+    const result = isRefusal ? 'refused' : isTaken(reply) ? 'accepted' : 'unproven'
     checks.push({ tried, result, said: answerText(reply), answered: isAnswer(reply) })
   }
 
@@ -77,7 +82,7 @@ export function bootCheck(codeOf) {
     }
     return found
   }
-  return { must, refuses, report }
+  return { expects, must, refuses, report }
 }
 
 /**

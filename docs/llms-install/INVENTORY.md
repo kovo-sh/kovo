@@ -363,6 +363,22 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
 
+## WorkOS sign-in (reference)
+
+- WO-01 [core] When the app signs people in with WorkOS, read the WorkOS page. «When the app signs people in with WorkOS (AuthKit), also read `kovo guide workos`»
+- WO-02 [ref:external-services] The vendor page leads there, and says that the rest of WorkOS is not in the lab. «Turn it on as `kovo guide workos` says»
+- WO-03 [ref:workos] The app stays as it is; never the user's key or environment. «it goes on calling WorkOS's address» «**Never use the user's own API key**»
+- WO-04 [ref:workos] An app that signs in from the browser alone cannot be signed in to yet: do not change it, tell the user. «**An app with `authkit-react` or `authkit-js` cannot be signed in to yet.**» «Do not change the app for it»
+- WO-05 [ref:workos] The block: addresses as paths, a public client id, another host name. «A path is one on the app's address in the lab» «`clientId` only when the app has one in its code»
+- WO-06 [ref:workos] Tenants are organizations; roles and their permissions. «`owner` and `admin` get the role `admin` there, all others `member`» «with their permissions»
+- WO-07 [ref:workos] The two variables, and the app's own address. «WORKOS_API_KEY: ${KOVO_WORKOS_API_KEY}» «NEXT_PUBLIC_WORKOS_REDIRECT_URI: ${KOVO_APP_URL}/callback» «Kovo refuses to boot a lab with another key»
+- WO-08 [ref:workos] New accounts need a boot only; changed ones a new lab. «New `accounts` are made at the next boot»
+- WO-09 [ref:workos] An access token outlives the sign-out by design. «stays good for up to 5 minutes after the sign-out»
+- WO-10 [ref:workos] Which calls of the app's server the lab has. «only `createUser` and `deleteUser`»
+- WO-11 [ref:workos] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
+- WO-12 [ref:test-accounts-more] Accounts of a WorkOS app come from `workos.accounts`. «gets its accounts from `workos.accounts`»
+- WO-13 [ref:lab-file] The reserved names. «a service or alias named `kovo-workos` and a volume named `kovo-workos-data`»
+
 ## Auth0
 
 - AU-01 [core] When the app signs people in with Auth0, read its page. «When the app signs people in with Auth0, also read `kovo guide auth0`»
@@ -374,6 +390,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
 - AU-12 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
 - AU-13 [ref:auth0] An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.**» «Leave `legacySameSiteCookie` on.»
+- AU-14 [ref:auth0] The Management API: a client's rights and where they come from, what its calls do, and that accounts are then made at the first start only. «**ask the user when neither says, and do not add rights to make a call work**» «Without `management` a client gets no token for the Management API.» «**With `management`, `accounts` are made at the lab's first start only.**» «403 `insufficient_scope` names the right that is missing.»
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts-more] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»

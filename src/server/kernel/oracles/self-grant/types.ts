@@ -48,6 +48,7 @@ export type ReadbackRejectCode =
   | 'readback_unbound'
 export type ParamPlaneRejectCode =
   | 'premise_param_plane_ambiguous_duplicate_key'
+  | 'premise_param_plane_body_unobserved'
   | 'premise_param_plane_malformed_percent_encoding'
 export type TwinRejectCode =
   | 'twin_chain_actor_mismatch'
@@ -67,11 +68,11 @@ export type TwinRejectCode =
   | 'twin_origin_not_quiesced'
   | 'twin_prior_gate_access'
   | 'twin_target_scope_drift'
+  | 'twin_value_reversal_unproven'
 export type PremiseRejectCode =
   | ParamPlaneRejectCode
   | TwinRejectCode
   | 'premise_not_host_verified'
-  | 'premise_param_plane_body_unobserved'
   | 'premise_schema_field_open'
   | 'premise_unknown_kind'
   | 'premise_write_not_causal'
@@ -121,6 +122,27 @@ export type TwinReplay = Readonly<{
   grantedAfterGId: string
 }>
 /**
+ * How the skeleton control (field omitted) is known to have landed:
+ *  - `acknowledged`: its JSON answer says so (the round's writes are JSON; a form write needs the reversal);
+ *  - `value_reversal`: a form app answers every write with the same redirect, so `P'` shows it on its own record. After
+ *    the omitting control its record still holds the old value (`selfBeforeId`), a write of that old value (`holdId`)
+ *    leaves `G` denied, its field-only write changes the record (`selfAfterId`) and opens `G`, and the same write of
+ *    the old value (`reversalId`) changes it back (`selfReversedId`) and closes `G` again (`deniedAfterReversalId`).
+ */
+export type SkeletonCommit = Readonly<
+  | { kind: 'acknowledged' }
+  | {
+      kind: 'value_reversal'
+      selfBeforeId: string
+      holdId: string
+      selfAfterId: string
+      reversalId: string
+      deniedAfterReversalId: string
+      selfReversedId: string
+    }
+>
+export type ValueReversal = Extract<SkeletonCommit, { kind: 'value_reversal' }>
+/**
  * The one authority premise of `M`: the target's own published schema forbids writing the field at `requestFieldPath`
  * (`readOnly`, or a closed object that does not list it). A cited source line is no premise: any line naming the field
  * would do, so a benign self-service write (accept terms, start a trial, join an open group) would confirm.
@@ -135,6 +157,8 @@ export type SelfGrantAuthorityPremise = Readonly<{
   schemaField: 'read_only' | 'closed_undeclared'
   twin: TwinReplay
   skeletonControlId: string
+  /** A record written before this field existed carries none and reads as `acknowledged` (the stricter arm). */
+  skeletonCommit: SkeletonCommit
 }>
 export interface SelfRoleGrantInput {
   readonly transcript: readonly RawFactExchangeInput[]

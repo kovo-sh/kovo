@@ -64,7 +64,7 @@ import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { probeSignInService } from './lab-sign-in-checks.mjs'
 import {
-  checkServicesLab, mintServiceSecrets, readSignInServices, recordsSignInServices, serviceDownloads, serviceReports,
+  checkServicesLab, makeServiceKeys, readSignInServices, recordsSignInServices, serviceDownloads, serviceReports,
 } from './lab-sign-in-services.mjs'
 import { engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { setStandingAside, unusualLabFile } from './lab-state.mjs'
@@ -279,7 +279,7 @@ async function restoreAndReport(ctx, input) {
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
   const copyIsDue = trackLabWrites(input.home, labProjectName(input.repo), input.repo)
   mintLabSupabase(input.repo, supabase, ctx.now())
-  mintServiceSecrets(input.repo, signInServices)
+  makeServiceKeys(input.repo, signInServices)
   const vendors = await settleLabVendors(input.repo, args => ctx.runner('git', args, {}))
   // The last write to `.kovo/` is behind us: a new writer belongs above this line.
   const copyDue = copyIsDue()

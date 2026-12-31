@@ -20,7 +20,8 @@
  *   `signIn`. Without it the file and the listener are unchanged.
  * - Snapshot-fork clones: {@link LabExternalServicesHost.openCloneScope} gives a clone its own mail inbox, HTTP sink and
  *   sensor journal behind its own sockets, so siblings that dial the same frozen address never see each other's captures.
- *   Sign-in stays the one shared provider: a clone's sessions were issued by it. Clone captures are not persisted.
+ *   Sign-in stays the one shared provider: a clone's sessions were issued by it. Only users and roles that the app may change at its
+ *   Auth0 tenant are the clone's own copy ({@link LabIdp.forClone}). Neither copy nor captures of a clone are persisted.
  * - Custody isolation: this module owns its own state file and imports nothing from Kovo's auth vault / persona
  *   custody, so no mutable state is shared with it.
  */
@@ -304,14 +305,14 @@ export class LabExternalServicesHost {
     if (this.#listeners.length > 0) throw new Error('lab external host: already started')
     const socketMode = await socketModeForDir(this.#runtime.socketDir)
     return {
-      oidc: await this.#bindHttp('oidc', socketMode, req => this.#handleOidc(req)),
+      oidc: await this.#bindHttp('oidc', socketMode, req => this.#handleOidc(req, this.#signIn)),
       smtp: await this.#bindSmtp(socketMode),
       http: await this.#bindHttp('http', socketMode, (req, peer) => this.http.handle(req, peer)),
     }
   }
 
-  #handleOidc(req: ExtHttpRequest): ExtHttpReply {
-    return this.#signIn === null ? this.oidc.handle(req) : this.#signIn.handle(hostOf(req), req)
+  #handleOidc(req: ExtHttpRequest, signIn: LabIdp | null): ExtHttpReply {
+    return signIn === null ? this.oidc.handle(req) : signIn.handle(hostOf(req), req)
   }
 
   /** Serve `clone` on its own `sockets` (owner-only) with empty capture planes until the scope or this host closes. */
@@ -324,6 +325,7 @@ export class LabExternalServicesHost {
     const sensors = new LabPhysicalSensorJournal(budget, nowMs, processHostOrderClock())
     const smtp = MockSmtpInbox.create(budget, nowMs, sensors)
     const http = MockHttpSink.create(budget, nowMs, sensors)
+    const signIn = this.#signIn?.forClone() ?? null
     const listeners = new RunScope()
     const scope: LabExtCloneScope = {
       clone,
@@ -339,7 +341,7 @@ export class LabExternalServicesHost {
     try {
       await listenDisposable(
         listeners,
-        (req, res) => this.#serveHttp('oidc', r => this.#handleOidc(r), http, req, res),
+        (req, res) => this.#serveHttp('oidc', r => this.#handleOidc(r, signIn), http, req, res),
         { socketPath: sockets.oidc },
       )
       await listenDisposable(

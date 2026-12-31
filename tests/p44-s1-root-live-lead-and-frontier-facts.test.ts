@@ -75,7 +75,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   const rootCalls: readonly Call[] = [
     ['spawn_worker', { area: 'src/api', brief: 'sweep the handlers' }],
     ['bash', { command: 'kovo-run', stdin: ROUND }],
-    ['bash', { command: 'kovo-board note idle' }],
+    ['bash', { command: 'kovo-board fact idle' }],
     ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
   ]
   const guard = createKvPrefixGuard({ prefixMessages: 2 })

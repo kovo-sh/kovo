@@ -27,7 +27,7 @@ import { egressOverride, egressViolations, readOverride } from '../packages/cli/
 import { readLabNeon } from '../packages/cli/src/lab-neon.mjs'
 import {
   checkServicesLab,
-  mintServiceSecrets,
+  makeServiceKeys,
   readSignInServices,
   serviceDownloads,
   serviceReports,
@@ -293,18 +293,18 @@ test('a lab without the block gets nothing of it', t => {
   assert.ok(!JSON.stringify([Object.keys(services), volumes]).includes('neon'))
   assert.deepEqual(serviceDownloads([]), [])
   const repo = repoWith(t, {})
-  mintServiceSecrets(repo, [])
+  makeServiceKeys(repo, [])
   assert.deepEqual(readdirSync(join(repo, '.kovo')), ['lab.json'])
 })
 
 test('Kovo makes up its two secrets once', t => {
   const repo = repoWith(t, { neon: NEON_BLOCK })
   const file = join(repo, '.kovo', '.env')
-  mintServiceSecrets(repo, servicesOf(t))
+  makeServiceKeys(repo, servicesOf(t))
   const first = readFileSync(file, 'utf8')
   assert.match(first, /^KOVO_NEON_COOKIE_SECRET=["']?[0-9a-f]{64}\b/m)
   assert.match(first, /^KOVO_NEON_AUTH_SECRET=["']?[0-9a-f]{64}\b/m)
-  mintServiceSecrets(repo, servicesOf(t))
+  makeServiceKeys(repo, servicesOf(t))
   assert.equal(readFileSync(file, 'utf8'), first)
 })
 

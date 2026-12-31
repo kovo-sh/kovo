@@ -14,23 +14,22 @@
 //   accounts  of the block (`accountsAt`): `kovo persona add --all-lab-accounts` adds them (`persona-add-lab-accounts.mjs`)
 //
 // A lab without such a block gets nothing of all this, and Docker is asked nothing more.
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
 import { HARDENED, listensOn } from './lab-ext.mjs'
 import { FIREBASE } from './lab-firebase.mjs'
 import { NEON } from './lab-neon.mjs'
 import { programFiles } from './lab-program-files.mjs'
-import { readLabSecrets } from './lab-repo-config.mjs'
-import { saveLabSecret } from './lab-vendor-keys.mjs'
+import { WORKOS } from './lab-workos.mjs'
 
 /**
  * @typedef {import('./lab-vendors.mjs').FakeRoute} FakeRoute
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {{ path: string, content: string }} ServiceFile
  * @typedef {{ kind: 'fine' } | { kind: 'refused', services: import('./lab-boot-result.mjs').FailedLabService[], hint: string }} LabFit
- * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string } }} LabAround `appHosts`: the names of the lab's
- *   services, to which a mailed link may lead back; `appOrigins`: where Kovo opens the app; `signIn`: whether the lab has a sign-in
- *   provider of its own too
+ * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app
+ *   under, to which a mailed link may lead back; `appOrigins`: where it opens the app itself, one for each it may turn out to be;
+ *   `signIn`: whether the lab has a sign-in provider of its own too
  * @typedef {LabAround & { home: string, listen: { host: string, port: number, certFile: string, keyFile: string } }} ServicePlace
  *   `home`: where the volume is in the service
  * @typedef {{ service: string, files: (leaf: { cert: string, key: string }) => ServiceFile[],
@@ -61,9 +60,9 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  *   product: string,
  *   read: (repo: string) => { kind: 'off' } | { kind: 'invalid', reason: string } | On,
  *   alsoReads: (on: On) => { what: string, text: string }[],
+ *   makeKeys: (on: On, repo: string) => void,
  *   service: string,
  *   volume: string | null,
- *   secrets: string[],
  *   download: (on: On) => ServiceDownload | null,
  *   container: (on: On, model: any) => ServiceContainer,
  *   mistake: OwnContainer['mistake'],
@@ -84,8 +83,8 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  *   `product`: "the app signs in with ...";
  *   `read`: the block, checked. `on.block` is what of it the service is started from;
  *   `alsoReads`: files of the repo that count as a part of the block;
+ *   `makeKeys`: puts what the app and the service share into `.kovo/.env` of the repo, once, before Compose reads that file;
  *   `volume`: with its data, null when it keeps none itself;
- *   `secrets`: variables of `.kovo/.env` that Kovo makes up once, for the service or for the app;
  *   `download`: what it runs on beside Kovo's Node image and gets once for all labs, null for nothing;
  *   `program`: what the service runs and imports, from `assets/`;
  *   `routes`: every host it answers for. It gets those of the lab's sign-in provider, and answers for the ones it takes from them;
@@ -102,7 +101,7 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  * An entry's module leads back to this one, so whoever needs an entry by itself imports this module before it.
  * @type {SignInService<any>[]}
  */
-export const SIGN_IN_SERVICES = [FIREBASE, NEON]
+export const SIGN_IN_SERVICES = [FIREBASE, NEON, WORKOS]
 
 /**
  * Every container the services may run in a lab. A function, like {@link signInVolumes}: `lab-egress.mjs` and this module import each other.
@@ -167,15 +166,9 @@ export function readSignInServices(repo) {
   return { kind: 'read', services }
 }
 
-/**
- * Make sure that `.kovo/.env` has the services' secrets. Call before the lab file is read, so that its variables have a value on the
- * first boot. @param {string} repo host path @param {ServiceOn[]} services
- */
-export function mintServiceSecrets(repo, services) {
-  const wanted = services.flatMap(({ entry }) => entry.secrets)
-  if (wanted.length === 0) return
-  const have = new Set(readLabSecrets(repo).map(({ name }) => name))
-  for (const name of wanted) if (!have.has(name)) saveLabSecret(repo, name, randomBytes(32).toString('hex'))
+/** Make what the services and the app share, before the lab file is read. @param {string} repo host path @param {ServiceOn[]} services */
+export function makeServiceKeys(repo, services) {
+  for (const { entry, on } of services) entry.makeKeys(on, repo)
 }
 
 /** What the services get once for all labs. @param {ServiceOn[]} services @returns {ServiceDownload[]} */

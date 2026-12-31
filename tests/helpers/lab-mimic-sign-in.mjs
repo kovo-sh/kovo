@@ -15,9 +15,9 @@ const mimicEntry = signInVia => ({
     return mimic === undefined ? { kind: 'off' } : { kind: 'on', block: mimic, host: mimic.host }
   },
   alsoReads: () => [],
+  makeKeys: () => {},
   service: 'kovo-mimic',
   volume: 'kovo-mimic-data',
-  secrets: [],
   download: () => null,
   container: () => ({ before: [], service: {}, volumes: {} }),
   mistake: null,
