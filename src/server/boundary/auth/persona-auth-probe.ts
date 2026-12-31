@@ -2,9 +2,10 @@
  * Persona sign-in probe (`testPersonaAuth`): replays one persona's custody against an allowlisted origin through the
  * request broker, follows at most one same-origin non-login redirect, and compares the answer with repeated signed-out
  * ones (`signed-out-differential.ts`), so a public shell, or a page whose every answer differs, is `inconclusive` instead
- * of a false-green sign-in; so is an app that answers a made-up credential like the account's. When nobody named a check page, a `GET` the signed-in page sent itself that passes the same
- * comparison replaces it, also one at another address of the app; the next check asks it there. A check a fresh sign-in left `inconclusive` never signs in again for the same answer. Every
- * verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
+ * of a false-green sign-in; so is an app that answers a made-up credential like the account's. When nobody named a check
+ * page, a `GET` the signed-in page sent itself that passes the same comparison replaces it, also one at another address of
+ * the app; the next check asks it there. A check a fresh sign-in left `inconclusive` never signs in again for the same
+ * answer. Every verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  * Two exceptions leave the last good check in place: a check that could not tell, and a page named for one check that refuses
  * the persona's role (`403`) while the page of that good check still answers the same session.
  */
@@ -217,8 +218,7 @@ export async function testPersonaAuth(
         return { ...result, lastGoodAt: placeOf(good, check.origin) }
       }
     }
-    if (result.stillGoodAt === null)
-      record(result.outcome, result.path, result.status, undecided)
+    if (result.stillGoodAt === null) record(result.outcome, result.path, result.status, undecided)
     if (result.outcome === 'ok' && check.save !== null)
       saveCheckRequest(storage, input.projectId, input.personaId, check.save)
     return result
@@ -443,7 +443,8 @@ async function signInAgain(
 /**
  * The verdict of an unnamed check whose default page proves no session (`signedOut`, `madeUp`: why), from the
  * signed-in page's own `GET`s: the first one that passes the comparison a named page must pass (`compareSignedOut`) is the
- * check page, whichever of the persona's addresses in the project it is at. Null when none does or the app throttles; the first answer that does not come in time ends the check there.
+ * check page, whichever of the persona's addresses in the project it is at. Null when none does or the app throttles; the
+ * first answer that does not come in time ends the check there.
  */
 async function checkOnPageGet(
   scope: CheckScope,

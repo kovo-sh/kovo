@@ -78,8 +78,7 @@ export function checkTargetOf(
     return { origin: requireCanonicalOrigin(asked), request }
   }
   const usable =
-    saved !== null &&
-    checkOriginsOf(storage, projectId, row.originAllowlist).includes(saved.origin)
+    saved !== null && checkOriginsOf(storage, projectId, row.originAllowlist).includes(saved.origin)
   if (named === undefined && usable) return saved
   return { origin: requireCanonicalOrigin(first), request: named }
 }
