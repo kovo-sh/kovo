@@ -347,6 +347,9 @@ test("pre-exit rename: the branch's own ticket-named test moves, one that a merg
       git(dir, 'commit', '-qm', `add ${file}`)
     }
     git(dir, 'init', '-q', '-b', 'main')
+    // The renamer commits by itself, and the gate's test environment has no git identity of the host.
+    git(dir, 'config', 'user.name', 't')
+    git(dir, 'config', 'user.email', 't@t.t')
     commit('README.md')
     const base = git(dir, 'rev-parse', 'HEAD').toString().trim()
     git(dir, 'checkout', '-qb', 'work')
