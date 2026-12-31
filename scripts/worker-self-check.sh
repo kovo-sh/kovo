@@ -91,6 +91,13 @@ git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || {
 }
 # The fork point is taken now, not at dispatch: a main merged during the session is not the branch's own diff.
 MB="$(git merge-base "$BASE" HEAD 2>/dev/null)" || { echo "worker-self-check: FAILED: no merge-base with $BASE" >&2; exit 1; }
+LANDS_ON="$BASE" # the stale-revert guard compares with the real target
+# A main merged into a branch that lands elsewhere is not that branch's diff either: the newer main, or one that diverged
+# from the landing base, wins (the preflight gate's own rule: gateRangeBase in kovo-dispatch-target-ref.mts).
+for up in origin/main main; do
+  up_mb="$(git merge-base "$up" HEAD 2>/dev/null)" || continue
+  git merge-base --is-ancestor "$up_mb" "$MB" || { MB="$up_mb"; BASE="$up_mb"; }
+done
 
 mapfile -t CHANGED < <({
   git diff --name-only --diff-filter=d "$MB" HEAD
@@ -214,7 +221,7 @@ RATCHET_LOG="$LOG_DIR/static-ratchets.log"
 node scripts/lib/pre-enqueue-static-ratchets.mts --root "$ROOT" --base "$MB" >"$RATCHET_LOG" 2>&1 &
 RATCHET_PID=$!
 # Step 5b too: both guards only read the commits and the formatted tree.
-STALE_REVERT=(node scripts/lib/stale-revert-guard.mts --repo "$ROOT" --target "$BASE")
+STALE_REVERT=(node scripts/lib/stale-revert-guard.mts --repo "$ROOT" --target "$LANDS_ON")
 REGISTRIES=(node scripts/check-zero-contention-registries.ts --root "$ROOT" --base "$MB")
 launch stale-revert "${STALE_REVERT[@]}"
 launch registries "${REGISTRIES[@]}"
