@@ -34,11 +34,12 @@ export function withSessionBus(env: Env): Record<string, string | undefined> {
   return env[REAL_BUS] ? { ...rest, [BUS]: env[REAL_BUS] } : rest
 }
 
-/** `session_bus_off` / `session_bus_on` for a script that runs where this checkout is not. */
-export const SESSION_BUS_SH = readFileSync(
-  new URL('./session-bus-env.sh', import.meta.url),
-  'utf8',
-).trimEnd()
+/**
+ * `session_bus_off` / `session_bus_on` for a script that runs where this checkout is not. Read on call: a program that
+ * only imports this module (through kovo-paths.mts) runs from its imports alone.
+ */
+export const sessionBusSh = (): string =>
+  readFileSync(new URL('./session-bus-env.sh', import.meta.url), 'utf8').trimEnd()
 
 /**
  * Whether a pool job of `kind` starts without the bus. Kinds that start containers or VMs of their own keep it, and so

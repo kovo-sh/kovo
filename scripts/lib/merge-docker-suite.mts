@@ -56,7 +56,7 @@ import {
 import type { TicketPriority } from './merge-train-priority.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
-import { SESSION_BUS_SH } from './session-bus-env.mts'
+import { sessionBusSh } from './session-bus-env.mts'
 
 /** Who asks for the suite, and the fleet lane of its pool pick. */
 const LANE_PRIORITY = {
@@ -80,7 +80,7 @@ const WHY_MARK = 'suite failed because: '
 /** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
 export const RUN_SUITE = [
   // Podman needs the bus this job runs without; the suite itself, which may start a browser, does not get it.
-  SESSION_BUS_SH,
+  sessionBusSh(),
   'session_bus_on',
   'worker_image() {',
   '  local want tag',

@@ -33,7 +33,7 @@ import {
   loadPoolConfig,
   validateRemoteRepoDir,
 } from './pool-registry.mts'
-import { jobRunsWithoutBus, SESSION_BUS_SH } from './session-bus-env.mts'
+import { jobRunsWithoutBus, sessionBusSh } from './session-bus-env.mts'
 import type { LayoutKey, PoolLayout, PoolNodeConfig } from './pool-registry.mts'
 
 export {
@@ -196,7 +196,7 @@ export function remotePrelude({
     )
   }
   lines.push('mkdir -p "$KOVO_TMPDIR"')
-  if (jobRunsWithoutBus(jobKind)) lines.push(SESSION_BUS_SH, 'session_bus_off')
+  if (jobRunsWithoutBus(jobKind)) lines.push(sessionBusSh(), 'session_bus_off')
   const cassettes = `\${${PROOF_GT_CASSETTES_ENV}:-$HOME/${PROOF_GT_CASSETTES_REL}}`
   lines.push(`${PROOF_GT_CASSETTES_ENV}="${cassettes}"; export ${PROOF_GT_CASSETTES_ENV}`)
   return lines
