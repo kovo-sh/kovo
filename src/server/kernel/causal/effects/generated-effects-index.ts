@@ -12,6 +12,7 @@ import { exportedArtifactReadEffectModule } from './exported-artifact-read-effec
 import { observationalQuotientEffectModule } from './observational-quotient-effect.ts'
 import { blindExecEffectModule, oobCallbackEffectModule } from './oob-blind-exec-effect.ts'
 import { readDisclosureEffectModule } from './read-disclosure-effect.ts'
+import { sqlCanaryBoundaryEffectModule } from './sql-canary-boundary-effect.ts'
 
 const MODULES = {
   algebraic_eval: algebraicEvalEffectModule,
@@ -23,6 +24,7 @@ const MODULES = {
   observational_quotient: observationalQuotientEffectModule,
   oob_callback: oobCallbackEffectModule,
   read_disclosure: readDisclosureEffectModule,
+  sql_canary_boundary: sqlCanaryBoundaryEffectModule,
 }
 type EffectModules = typeof MODULES
 

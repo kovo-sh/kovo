@@ -38,6 +38,7 @@
     "src/server/core/js/proto-keys.ts",
     "src/server/core/json/wire-json.ts",
     "src/server/core/ports/arm-identity-port.ts",
+    "src/server/core/ports/guest-witness-ports.ts",
     "src/server/core/ports/kernel-host-ports.ts",
     "src/server/core/ports/session-custody-port.ts",
     "src/server/core/receipts/host-minted-seal.ts",
@@ -87,6 +88,7 @@
     "src/server/kernel/causal/adapters/off-wire-handle-hop.ts",
     "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
     "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts",
+    "src/server/kernel/causal/adapters/sql-canary-adapter.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
     "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
@@ -125,6 +127,7 @@
     "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
     "src/server/kernel/causal/effects/private-read-custody.ts",
     "src/server/kernel/causal/effects/read-disclosure-effect.ts",
+    "src/server/kernel/causal/effects/sql-canary-boundary-effect.ts",
     "src/server/kernel/causal/effects/sql-containment.ts",
     "src/server/kernel/causal/effects/stored-trigger-binding.ts",
     "src/server/kernel/causal/entity-binding.ts",
@@ -1544,6 +1547,16 @@
       ]
     },
     {
+      "file": "src/server/core/ports/guest-witness-ports.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
+    },
+    {
       "file": "src/server/core/ports/kernel-host-ports.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1738,11 +1751,11 @@
     {
       "file": "src/server/host-db-snapshot-log.ts",
       "reasons": [
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/db-row-diff-types.ts::re-export"
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
       ]
     },
     {
@@ -2096,6 +2109,16 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/adapters/sql-canary-adapter.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
+    },
+    {
       "file": "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
       "reasons": [
         "kernel_directory"
@@ -2296,12 +2319,11 @@
     {
       "file": "src/server/kernel/causal/db-row-frame.ts",
       "reasons": [
-        "kernel_directory",
-        "re_export_target"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/causal/db-row-diff-run-vetoes.ts::re-export"
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
       ]
     },
     {
@@ -2438,6 +2460,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/effects/sql-canary-boundary-effect.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
     },
     {
       "file": "src/server/kernel/causal/effects/sql-containment.ts",
@@ -4941,6 +4973,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
@@ -5021,6 +5054,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts::settleAlgebraicEvalRound",
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead"
       ]
     },
@@ -5383,6 +5417,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
         "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
@@ -6066,6 +6101,7 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts::settleAlgebraicEvalRound",
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
         "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/kernel/oracles/missing-authentication-unauth-read.ts::evaluateAnonymousPrivateRead",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",

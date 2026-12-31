@@ -74,6 +74,12 @@ import {
 } from '../../support/typed-outcome.ts'
 import { requestBodyLeaves } from '../../support/wire-body-identity.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import {
+  settleSqlCanaryRound,
+  sqlCanaryProbeOf,
+  sqlCanaryProofText,
+  type SqlCanaryRound,
+} from './sql-canary-adapter.ts'
 
 /** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
 type ArmId = string
@@ -324,11 +330,10 @@ export type QueryDiffRound =
   | RandomizedQueryDiffRound
   | StoredQueryDiffRound
   | SqlContainmentRound
-type QuotientQueryDiffRound = Exclude<QueryDiffRound, SqlContainmentRound>
+  | SqlCanaryRound<QueryDiffExchange>
+type QuotientQueryDiffRound = Exclude<QueryDiffRound, { readonly kind: string }>
 const isStored = (r: QueryDiffRound): r is StoredQueryDiffRound =>
   'order' in r && r.order === 'store_then_trigger'
-const isContainment = (r: QueryDiffRound): r is SqlContainmentRound =>
-  'kind' in r && r.kind === 'sql_containment'
 export interface QueryDiffVerdict {
   readonly confirmed: boolean
   readonly oracleId: 'query_differential'
@@ -557,28 +562,38 @@ function verdictsOf(vulnClass: QueryDiffVulnClass, probe: string) {
       witnessExchangeId: witness,
       entropyBits,
     })
-  const reject = (r: Fail, witness = probe): QueryDiffVerdict =>
+  const reject = (
+    r: { readonly rejectCode: Code; readonly unsat: { readonly reason: string } },
+    witness = probe,
+  ): QueryDiffVerdict =>
     verdict(r.unsat.reason.split(':', 1)[0]!, `${r.rejectCode}: ${r.unsat.reason}`, witness)
   return { verdict, reject }
+}
+
+const spanOf = (e: QueryDiffExchange): OrderSpan | null =>
+  e.stamp.kind === 'stamped' ? e.stamp.span : null
+/** The exchanges as one sealed view, or `null` when the seal refuses one of them. */
+function viewOf(exchanges: readonly QueryDiffExchange[]): EvidenceView | null {
+  try {
+    return sealLiveEvidenceView({
+      kind: 'outcome_oracle_exchanges',
+      epoch: QD_EPOCH,
+      custody: 'legacy_host_window',
+      // `seq` is only the seal's slot: every order question reads the arms' host stamps.
+      exchanges: exchanges.map((e, seq) => ({ ...e, seq })),
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return null
+    throw err
+  }
 }
 
 /** Seals the probe's request plane once and settles one SQL Token-Containment round (`SqlContainmentRound`); pure. */
 function settleSqlContainmentRound(input: SqlContainmentRound): QueryDiffVerdict {
   const probe = input.probe
   const { verdict, reject } = verdictsOf(input.vulnClass, probe.exchangeId)
-  let view: EvidenceView
-  try {
-    view = sealLiveEvidenceView({
-      kind: 'outcome_oracle_exchanges',
-      epoch: QD_EPOCH,
-      custody: 'legacy_host_window',
-      exchanges: [{ ...probe, seq: 0 }],
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return reject(fail('causal_spec_malformed', 'arm_unsealable'))
-    throw err
-  }
-  const spanOf = (e: QueryDiffExchange) => (e.stamp.kind === 'stamped' ? e.stamp.span : null)
+  const view = viewOf([probe])
+  if (view === null) return reject(fail('causal_spec_malformed', 'arm_unsealable'))
   const result = evaluateSqlContainment({
     probe: {
       exchangeId: probe.exchangeId,
@@ -599,9 +614,29 @@ function settleSqlContainmentRound(input: SqlContainmentRound): QueryDiffVerdict
   )
 }
 
-/** Seals, decodes and settles one host-recorded six-arm, randomized, stored or SQL-containment round (module doc); pure. */
+/** Settles one out-of-scope SQL canary round (`sql-canary-adapter.ts`), each exchange sealed as a containment probe is. */
+function settleCanary(input: SqlCanaryRound<QueryDiffExchange>): QueryDiffVerdict {
+  const { verdict, reject } = verdictsOf(input.vulnClass, sqlCanaryProbeOf(input).exchangeId)
+  const r = settleSqlCanaryRound(input, e => {
+    const view = viewOf([e])
+    if (view === null) return null
+    const response = sealedQuotientResponse(view, e)
+    return {
+      exchangeId: e.exchangeId,
+      span: spanOf(e),
+      request: sealedQuotientRequest(view, e, NO_UNSLOTTED_HEADERS),
+      // A response with two readings is credited with neither: `response_truncated`.
+      response: response === 'contradicted' ? UNREAD_RESPONSE : response,
+    }
+  })
+  if (!r.ok) return reject(r)
+  return verdict('confirmed', sqlCanaryProofText(input), undefined, r.entropyBits)
+}
+
+/** Seals, decodes and settles one host-recorded round of any shape (module doc); pure. */
 export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVerdict {
-  if (isContainment(input)) return settleSqlContainmentRound(input)
+  if ('kind' in input)
+    return input.kind === 'sql_canary' ? settleCanary(input) : settleSqlContainmentRound(input)
   const round: QuotientQueryDiffRound = input
   const { vulnClass } = round
   const { stores, triggers } = polarExchanges(round)
@@ -610,19 +645,8 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
   const exchanges = [...stores, ...triggers].map(a => a.ex)
   if (new Set(exchanges.map(e => e.exchangeId)).size !== exchanges.length)
     return reject(fail('causal_spec_malformed', 'duplicate_exchange'))
-  let view: EvidenceView
-  try {
-    view = sealLiveEvidenceView({
-      kind: 'outcome_oracle_exchanges',
-      epoch: QD_EPOCH,
-      custody: 'legacy_host_window',
-      // `seq` is only the seal's slot: every order question reads the arms' host stamps.
-      exchanges: exchanges.map((e, seq) => ({ ...e, seq })),
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return reject(fail('causal_spec_malformed', 'arm_unsealable'))
-    throw err
-  }
+  const view = viewOf(exchanges)
+  if (view === null) return reject(fail('causal_spec_malformed', 'arm_unsealable'))
   // A trigger's per-request nonces are judged over the triggers themselves (the same polarity-blind rule).
   const unslotted = unslottedHeaders(stores)
   const triggerUnslotted = unslottedHeaders(triggers)
