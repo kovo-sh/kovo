@@ -18,9 +18,12 @@ import { verifyFixes } from './persona-verify-request.mjs'
 
 /** What the server sent, or null: it did not ask, or it is an older one. @param {unknown} raw @returns {AppSays | null} */
 export function parseAppSays(raw) {
-  const { facts, listsOthers } = /** @type {any} */ (raw ?? {})
+  const { facts, listsOthers, unclear } = /** @type {any} */ (raw ?? {})
   if (!Array.isArray(facts)) return null
-  return { listsOthers: listsOthers === true, facts: facts.flatMap(fact =>
+  const lists = Array.isArray(unclear) ? unclear : []
+  return { listsOthers: listsOthers === true, unclear: lists.flatMap(one =>
+    (typeof one?.list === 'string' && typeof one.others === 'string' ? [{ list: one.list, others: one.others }] : [])),
+  facts: facts.flatMap(fact =>
     (typeof fact?.digest === 'string'
       ? [{ name: typeof fact.name === 'string' ? fact.name : null, text: typeof fact.text === 'string' ? fact.text : null,
         digest: fact.digest, own: fact.own === true }]
@@ -78,7 +81,7 @@ function personalNames(answers) {
  * The facts of an account a reader wants, as one line: first what other accounts have another value for, beside their names, then
  * what stands next to its own name on the page. @param {Answer} answer @param {Set<string>} telling the names whose values differ
  */
-function lineOf({ facts }, telling) {
+function lineOf({ facts, unclear }, telling) {
   const own = facts.flatMap((fact, at) => (fact.own ? [at] : []))
   const ranked = facts
     .map((fact, at) => ({
@@ -94,7 +97,7 @@ function lineOf({ facts }, telling) {
     return true
   })
   const words = shown.sort((a, b) => a.first - b.first || a.at - b.at).map(({ fact }) => said(fact)).join(', ')
-  return shown.length === facts.length ? words : `${words}, …`
+  return shown.length === facts.length && unclear.length === 0 ? words : `${words}, …`
 }
 
 /** @param {AppFact} fact */
@@ -163,6 +166,16 @@ const toldApart = (a, b) =>
 const labelsOf = ({ tenantRef, privilege }) => JSON.stringify([tenantRef, privilege])
 
 /**
+ * What `answer` has in lists that may hold values of the account. One that another account sees with the same texts is a list of
+ * people, and says nothing more of either. @param {Answer} answer @param {Answer[]} answers of one page
+ */
+const perhapsOwn = (answer, answers) =>
+  answer.unclear
+    .filter(({ list }) => !answers.some(other => other !== answer && other.unclear.some(one => one.list === list)))
+    .map(({ others }) => others)
+    .sort()
+
+/**
  * Accounts that were added with different labels and get one answer, apart from what names each of them.
  * @param {Answer[]} answers of one page @param {Set<string>} personal
  * @returns {{ note: string, isFault: boolean }[]} `isFault`: false when only their tenants differ, which an app without tenants
@@ -173,7 +186,7 @@ function sameAnswerNotes(answers, personal) {
   /** @type {Map<string, Answer[]>} */
   const groups = new Map()
   for (const answer of answers) {
-    const key = JSON.stringify(answer.facts.filter(fact => !isOwn(fact)).map(keyOf).sort())
+    const key = JSON.stringify([answer.facts.filter(fact => !isOwn(fact)).map(keyOf).sort(), perhapsOwn(answer, answers)])
     groups.set(key, [...groups.get(key) ?? [], answer])
   }
   return [...groups.values()].flatMap(group => {
