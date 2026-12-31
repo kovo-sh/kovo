@@ -441,6 +441,8 @@ export interface ExploreScriptErrorInfo {
 export interface ExplorePriorSighting {
   readonly persona: string
   readonly status: number
+  /** A `2xx` GraphQL answer that held errors and none of the fields asked for (left out: any other answer). */
+  readonly graphqlRefused?: true
   readonly universe: 'canonical' | 'fork'
   readonly workerId: string
   readonly roundId: string

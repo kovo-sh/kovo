@@ -173,7 +173,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, redirectTarget, fork, opId, surfacePath, wireRoute} (wireRoute: the path as sent, ids ' +
+      'redirectLocationTemplate, redirectTarget, fork, opId, surfacePath, wireRoute, ' +
+      "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (graphqlErrors: a 2xx GraphQL answer held errors; " +
+      'refused: none of the fields asked for, so not served; wireRoute: the path as sent, ids ' +
       "unfolded; redirectTarget: null | {kind: 'route', status, relation: 'same_origin'|'cross_origin', origin, pathTemplate, " +
       "dispatch, queryKeys, carriesValue, bounce: 'sign_in'|'none'} | {kind: 'opaque', status, scheme, carriesValue} | " +
       "{kind: 'unparsable', status}; dispatch: the query pairs a script of this origin routes by, '' when none)",
@@ -195,14 +197,15 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, bounce}, wireObservedServedIdParams, ' +
+      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, bounce}, graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
       "{kind: 'policy_sealed', outcome} | {kind: 'host_unarmed', outcome}, reasonCode, attempts, " +
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
-      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, redirectLocations, ' +
+      'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, ' +
+      'graphqlRefusedPersonas?, noWriteCarriedOut?, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       'unsentParams: {names: [{plane, name, sources}], unreadRequests}, exploredOnlyParams: [{plane, name, sources}]}], ' +
@@ -232,6 +235,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
       'coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
+      'graphqlRefusedPersonas: every 2xx they drew there held GraphQL errors and none of the fields asked for, so they count ' +
+      'as refused ((graphql_errors) in kovo-board open); noWriteCarriedOut: its 302 / 303 answers show no write done, as one to a sign-in; ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'redirectTarget: whether the Location leaves the origin, and whether its full URL reads as a sign-in; ' +
       'paramSlots: the request parameters a spec declares; ' +

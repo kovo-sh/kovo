@@ -31,6 +31,7 @@ import {
 import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
 import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
+import type { GraphqlErrorReading } from '../../core/coverage/surface-ledger-types.ts'
 import { extractHtmlFormActions } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { redirectTargetOf } from '../../core/http/redirect-location.ts'
@@ -69,6 +70,8 @@ export type GraphqlResponseEnvelopeFact =
       readonly hasErrors: boolean
       /** The selected root fields a typed authorization error names in its `path`. */
       readonly forbiddenPaths: readonly string[]
+      /** What an answer with errors still served (`null`: it has none). */
+      readonly errorReading: GraphqlErrorReading | null
     }
 
 /** One answered, scrubbed wire hop (raw host facts; never a raw header, body, mint, marker or REST query). */
@@ -284,6 +287,25 @@ const isGraphqlResult = (v: unknown): v is Readonly<Record<string, unknown>> =>
   Object.keys(v).every(k => GRAPHQL_RESPONSE_KEYS.has(k)) &&
   (isRecord(v.data) || (Array.isArray(v.errors) && v.errors.length > 0))
 
+/**
+ * Whether `data` serves the member `key`. A `null` stands for a failed field when an error names it in its `path`, or names
+ * no path at all; beside errors of other fields alone it is the field's own answer.
+ */
+function servesMember(data: unknown, key: string, errors: readonly unknown[]): boolean {
+  if (!isRecord(data) || !Object.hasOwn(data, key)) return false
+  if (data[key] !== null) return true
+  return errors.every(e => isRecord(e) && Array.isArray(e.path) && e.path[0] !== key)
+}
+
+/** The meta-field any object answers (GraphQL spec §4.4): served beside errors, it says nothing of the fields asked for. */
+const TYPENAME = '__typename'
+
+const membersOf = (data: unknown): string[] =>
+  isRecord(data) ? Object.keys(data).filter(k => k !== TYPENAME) : []
+
+const errorsOf = ({ errors }: Readonly<Record<string, unknown>>): readonly unknown[] =>
+  Array.isArray(errors) ? errors : []
+
 /** `protocolOp`: the hop's host-free opId, so every root field name read here is host-free too. */
 function graphqlEnvelopeOf(
   { req, responseBody }: AnsweredHop,
@@ -307,9 +329,17 @@ function graphqlEnvelopeOf(
   if (results.length !== slots.length || !results.every(isGraphqlResult)) return { kind: 'none' }
   const dataKeys = new Set<string>()
   const forbiddenPaths = new Set<string>()
+  const servedFields = new Set<string>()
+  let isAnyServed = false
   for (const [i, { rootSelections }] of slots.entries()) {
-    const { data, errors } = results[i]!
-    const denied = (Array.isArray(errors) ? errors : []).flatMap((err: unknown) => {
+    const { data } = results[i]!
+    const errors = errorsOf(results[i]!)
+    // Of a persisted query the host reads no selection: any member it serves shows it ran.
+    const asked =
+      rootSelections.length > 0 ? rootSelections.map(s => s.responseKey) : membersOf(data)
+    const typeNames = rootSelections.filter(s => s.field === TYPENAME).map(s => s.responseKey)
+    isAnyServed ||= asked.some(k => !typeNames.includes(k) && servesMember(data, k, errors))
+    const denied = errors.flatMap((err: unknown) => {
       const hit = classifyErrorObject(err)
       const typed = hit?.outcome === 'denied' && hit.basis === 'code'
       return typed && isRecord(err) && Array.isArray(err.path) ? [err.path[0]] : []
@@ -317,14 +347,19 @@ function graphqlEnvelopeOf(
     for (const { field, responseKey } of rootSelections) {
       if (isRecord(data) && Object.hasOwn(data, responseKey)) dataKeys.add(field)
       if (denied.includes(responseKey)) forbiddenPaths.add(field)
+      if (servesMember(data, responseKey, errors)) servedFields.add(field)
     }
   }
+  const hasErrors = results.some(r => errorsOf(r).length > 0)
+  const selected = new Set(slots.flatMap(s => s.rootSelections.map(({ field }) => field)))
+  const erroredFields = [...selected].filter(field => !servedFields.has(field))
   return {
     kind: 'graphql_envelope',
     hasData: results.some(r => isRecord(r.data)),
     dataKeys: [...dataKeys],
-    hasErrors: results.some(r => Array.isArray(r.errors) && r.errors.length > 0),
+    hasErrors,
     forbiddenPaths: [...forbiddenPaths],
+    errorReading: hasErrors ? { kind: isAnyServed ? 'partial' : 'refused', erroredFields } : null,
   }
 }
 
@@ -381,13 +416,20 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
   }
 }
 
-/** A ledger line's tapped hop facts (all `null`: the exchange crossed no tapped broker send). */
+/** What a hop's `2xx` GraphQL answer with errors still served (`null`: any other answer, whose status says it all). */
+export function graphqlErrorsOf(hop: RouteHop | undefined): GraphqlErrorReading | null {
+  if (hop?.graphqlEnvelope.kind !== 'graphql_envelope') return null
+  return hop.status >= 200 && hop.status < 300 ? hop.graphqlEnvelope.errorReading : null
+}
+
+/** A ledger line's tapped hop facts (all `null`: the exchange crossed no tapped broker send); `graphqlErrors` only where there are some. */
 export const hopFactsOf = (hop: RouteHop | undefined) => ({
   origin: hop?.origin ?? null,
   fork: hop === undefined ? null : exchangeUniverseIdOf(hop.fork),
   opId: hop?.opId ?? null,
   surfacePath: hop?.surfacePath ?? null,
   wireRoute: hop?.wireRoute ?? null,
+  ...(graphqlErrorsOf(hop) === null ? {} : { graphqlErrors: graphqlErrorsOf(hop) }),
 })
 
 export type RouteUniverse = EgressUniverse['kind']
@@ -401,8 +443,8 @@ export interface RoundHops {
 }
 
 /**
- * Run-scoped `operation -> first (persona, status, universe) sightings` over every tapped hop (disposed with the run's
- * ledger). An explore hop is held by exchange id until its round claims it.
+ * Run-scoped `operation -> first (persona, status, GraphQL refusal, universe) sightings` over every tapped hop (disposed
+ * with the run's ledger). An explore hop is held by exchange id until its round claims it.
  */
 export class RoutePriorIndex {
   private readonly byOp = new Map<string, Map<string, ExplorePriorSighting>>()
@@ -423,8 +465,11 @@ export class RoutePriorIndex {
     const seen = this.byOp.get(op) ?? new Map<string, ExplorePriorSighting>()
     this.byOp.set(op, seen)
     const universe = hop.fork.kind
-    const key = `${persona} ${status} ${universe}`
-    if (!seen.has(key)) seen.set(key, { persona, status, universe, workerId, roundId, exchangeId })
+    const refused =
+      graphqlErrorsOf(hop)?.kind === 'refused' ? { graphqlRefused: true as const } : {}
+    const key = `${persona} ${status} ${universe} ${'graphqlRefused' in refused}`
+    if (!seen.has(key))
+      seen.set(key, { persona, status, ...refused, universe, workerId, roundId, exchangeId })
   }
 
   /** Claim a finished round's held hops: read every operation's earlier sightings FIRST, then add the round's own. */
