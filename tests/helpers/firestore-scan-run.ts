@@ -34,7 +34,9 @@ import type { Store } from '../../src/server/store.ts'
 import { originDispatchLedgerOf } from '../../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
   judgedQuiesceSpan,
-  proveOriginQuiesceWindow, NO_SIGN_IN_CREDIT } from '../../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
+} from '../../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { App, kovoProject } from './firebase-sign-in-lab.ts'
 import { PLAIN_LIVE_PAGE } from './live-page-test-fakes.ts'
@@ -144,7 +146,11 @@ export async function startScanRun(
     const window = proveOriginQuiesceWindow(
       { kind: 'recorded', factLog, recordedIds: new Set() },
       ...([round, judgedQuiesceSpan(round)] as const),
-      { inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT, leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+      {
+        inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      },
     )
     assert.ok(window.kind === 'run_window')
     const { proof: originQuiesceProof } = window

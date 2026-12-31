@@ -30,7 +30,9 @@ import { toTenancyExchange } from '../src/server/verify/coding-prove/prove-excha
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import {
   matchedFact,
-  proveOriginQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveHttpTransportError } from '../src/server/verify/coding-prove/prove-transport-error.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
@@ -243,7 +245,11 @@ describe('prior-run and exchange views', () => {
       evidence,
       [forged],
       { judged: [forged], verdictControls: [] },
-      { inScopeOrigins: new Set([ORIGIN]), signInCredit: NO_SIGN_IN_CREDIT, leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+      {
+        inScopeOrigins: new Set([ORIGIN]),
+        signInCredit: NO_SIGN_IN_CREDIT,
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      },
     )
     assert.ok(window.kind === 'run_window')
     assert.equal(window.proof.kind, 'unquiesced')

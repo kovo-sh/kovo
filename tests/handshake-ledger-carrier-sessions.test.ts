@@ -121,9 +121,23 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
 
   it('mint_unconfirmed when the anon control is not denied, the read is inconclusive, or none is declared', async () => {
     const vault = vaultOf(vaultPersona(VERIFY_ME), MINTED, [])
-    const open = await vault.loginPersona('alice', 'k', CALLER, async () => pair(200, 200), null, 'r1:1')
+    const open = await vault.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async () => pair(200, 200),
+      null,
+      'r1:1',
+    )
     assert.ok(open.kind === 'mint_unconfirmed' && open.exchange.kind === 'anon_not_denied')
-    const moved = await vault.loginPersona('alice', 'k', CALLER, async () => pair(401, 302), null, 'r1:1')
+    const moved = await vault.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async () => pair(401, 302),
+      null,
+      'r1:1',
+    )
     assert.ok(
       moved.kind === 'mint_unconfirmed' && moved.exchange.kind === 'minted_read_inconclusive',
     )
@@ -147,7 +161,14 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
 
   it('wire_auth_denied when the minted session read is itself auth-denied', async () => {
     const vault = vaultOf(vaultPersona(VERIFY_ME), MINTED, [])
-    const out = await vault.loginPersona('alice', 'k', CALLER, async () => pair(401, 403), null, 'r1:1')
+    const out = await vault.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async () => pair(401, 403),
+      null,
+      'r1:1',
+    )
     assert.ok(out.kind === 'wire_auth_denied' && out.status === 403)
   })
 

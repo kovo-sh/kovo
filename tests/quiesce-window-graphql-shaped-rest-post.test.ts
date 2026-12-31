@@ -10,7 +10,9 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import {
   judgedQuiesceSpan,
-  proveOriginQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -59,7 +61,11 @@ function foreignInWindow(sibling: Sibling) {
     { kind: 'recorded', factLog: log, recordedIds: new Set<string>() },
     round,
     judgedQuiesceSpan(round),
-    { inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT, leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+    {
+      inScopeOrigins: new Set(),
+      signInCredit: NO_SIGN_IN_CREDIT,
+      leaseWindowOf: () => ({ kind: 'hop_lease' }),
+    },
   )
   assert.equal(w.kind, 'run_window')
   if (w.kind !== 'run_window' || w.proof.kind !== 'broker_origin_quiesced')

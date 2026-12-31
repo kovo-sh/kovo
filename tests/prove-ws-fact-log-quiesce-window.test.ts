@@ -22,7 +22,9 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   judgedQuiesceSpan,
-  proveOriginQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
@@ -195,7 +197,8 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         state.exchanges,
         judgedQuiesceSpan([first, second]),
         {
-          inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+          inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({
             kind: 'hop_lease',
           }),
@@ -237,7 +240,8 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         state.exchanges,
         judgedQuiesceSpan(state.exchanges),
         {
-          inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+          inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({
             kind: 'hop_lease',
           }),
@@ -253,7 +257,8 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         state.exchanges,
         judgedQuiesceSpan([forged]),
         {
-          inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+          inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({
             kind: 'hop_lease',
           }),
@@ -272,7 +277,11 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
           unbound.core.evidence,
           unbound.state.exchanges,
           judgedQuiesceSpan(unbound.state.exchanges),
-          { inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT, leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+          {
+            inScopeOrigins: new Set(),
+            signInCredit: NO_SIGN_IN_CREDIT,
+            leaseWindowOf: () => ({ kind: 'hop_lease' }),
+          },
         ).kind,
         'single_worker_transcript',
       )

@@ -44,7 +44,9 @@ import {
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
-  type ProveQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'

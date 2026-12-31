@@ -20,7 +20,9 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
-  type ProveQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ex23CrossWorkerDeleteCascadeTwin } from './fixtures/micro-exercises/ex23-cross-worker-delete-cascade-twin.ts'
@@ -95,7 +97,8 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
       round,
       judgedQuiesceSpan(round),
       {
-        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+        inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({
           kind: 'hop_lease',
         }),
@@ -116,7 +119,8 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     ])
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
-        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+        inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -140,7 +144,8 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     ])
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
-        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+        inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -156,7 +161,8 @@ describe('proveOriginQuiesceWindow: run-wide fact-log window (unit)', () => {
     for (const members of [round, [anchor, probe], []]) {
       const proof = proofOf(
         proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(members), {
-          inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+          inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: () => ({ kind: 'hop_lease' }),
         }),
       )

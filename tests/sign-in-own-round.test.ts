@@ -17,7 +17,7 @@ import { composeExecutionServices } from '../src/server/app/compose/compose-app.
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { ASKED_BY_HOST, serverSignInMarks } from '../src/server/boundary/auth/sign-in-marks.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
-import type { PersonaLoginConfig } from '../'
+import type { PersonaLoginConfig } from '../src/domain.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -151,7 +151,8 @@ async function teamApp(t: TestContext, habits: AppHabits) {
         const [status, body] = route(at, token, raw === '' ? {} : (JSON.parse(raw) as Json))
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       }
-      if (at === 'POST /api/login' && holds !== null && raw.includes(`"${holds}@`)) held.push(answer)
+      if (at === 'POST /api/login' && holds !== null && raw.includes(`"${holds}@`))
+        held.push(answer)
       else answer()
     })
   })
@@ -193,12 +194,18 @@ class LoginsOf extends PersonaAuthManager {
   override mintRoundPersonaSession(
     ...[askedBy, handle, runId, options]: Parameters<PersonaAuthManager['mintRoundPersonaSession']>
   ) {
-    return super.mintRoundPersonaSession(askedBy, handle, runId, { ...options, ...this.ids.get(handle) })
+    return super.mintRoundPersonaSession(askedBy, handle, runId, {
+      ...options,
+      ...this.ids.get(handle),
+    })
   }
 }
 
-/** A scan of the app on the one live target, whose broker signs in as a server's does. */
-async function scanOf(t: TestContext, { origin }: TeamApp) {
+/**
+ * A scan of the app on the one live target, whose broker signs in as a server's does. `reads`: the page the host reads once
+ * as nobody and once with a new session; an account that declares none has its new session read by nobody.
+ */
+async function scanOf(t: TestContext, { origin }: TeamApp, reads: '/api/me' | null = '/api/me') {
   const persona = (who: Account) => ({
     headers: { authorization: `Bearer ${who}-session-4f8e2a91c7` },
     ...{ tenant: 'org-a', role: ROLES[who], verifyPath: '/api/me' },
@@ -217,7 +224,7 @@ async function scanOf(t: TestContext, { origin }: TeamApp) {
   for (const who of ACCOUNTS) {
     const loginConfig: PersonaLoginConfig = {
       ...{ adapter: 'json', email: `${who}@lab.test`, loginUrl: `${origin}/api/login` },
-      ...{ tokenJsonPath: 'access_token', verifyPath: '/api/me' },
+      ...{ tokenJsonPath: 'access_token', ...(reads === null ? {} : { verifyPath: reads }) },
     }
     const { id: personaId } = createProjectPersona(host.storage, {
       ...{ requestId: randomUUID(), projectId, handle: `${who}_login`, roleLabel: ROLES[who] },
@@ -226,7 +233,6 @@ async function scanOf(t: TestContext, { origin }: TeamApp) {
       secret: PASSWORD,
     })
     personaAuth.ids.set(who, { projectId, personaId })
-    // The host reads `verifyPath` once as nobody and once with a new session, as for every account that signs in.
     Object.assign(vault?.get(who) ?? assert.fail(`the scan knows ${who}`), { loginConfig })
   }
   const broker = rt.cell.seam.v9ProveRoundBroker?.broker
@@ -350,10 +356,12 @@ const deletesDespiteRefusal = (
 describe('a proof that says "nothing else wrote" and its own sign-in', () => {
   test('the correct app drops the note at the sign-in inside the window: not confirmed', async t => {
     const app = await teamApp(t, { overbinds: false, signInDropsNote: true })
-    const { rt } = await scanOf(t, app)
+    // No read of the new session: the mark alone tells the proof of the sign-in.
+    const { rt } = await scanOf(t, app, null)
     const outcome = await deletesDespiteRefusal(rt, 'inside the window')
     assert.ok(app.logins() > 0, 'the round signed in')
     assert.equal(outcome.confirmed, false, told(outcome))
+    assert.match(told(outcome), /refused_then_done=foreign_mutations_in_window/)
   })
 
   test('the real fault, with the sign-in before the window: confirmed', async t => {

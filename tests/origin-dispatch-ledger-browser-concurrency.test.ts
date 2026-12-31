@@ -34,7 +34,9 @@ import {
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
-  type ProveQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { retestFactLogOf } from '../src/server/verify/replay/replay-prove-retest.ts'
 
@@ -82,7 +84,8 @@ const proofOf = (w: ProveQuiesceWindow) => {
 const windowOf = (log: HostFactLog) =>
   proofOf(
     proveOriginQuiesceWindow(recorded(log), ROUND, judgedQuiesceSpan(ROUND), {
-      inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
+      inScopeOrigins: new Set(),
+      signInCredit: NO_SIGN_IN_CREDIT,
       leaseWindowOf: HOP_LEASE,
     }),
   )

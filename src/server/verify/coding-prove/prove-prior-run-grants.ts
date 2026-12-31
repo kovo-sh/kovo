@@ -673,9 +673,7 @@ function isCreditedSignIn(d: UnrecordedDispatch, { signInCredit }: RoundQuiesceS
   if (d.sentBy.kind !== 'sign_in' || d.settledAfterSeq === null) return false
   const { owner } = d.sentBy
   return (
-    signInCredit.kind === 'own' &&
-    owner.kind === 'round' &&
-    owner.session === signInCredit.session
+    signInCredit.kind === 'own' && owner.kind === 'round' && owner.session === signInCredit.session
   )
 }
 

@@ -29,7 +29,9 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   roundQuiesceScopeOf,
-  type RoundQuiesceScope, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type RoundQuiesceScope,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { barrierQuiescePort } from './helpers/prove-host-test-ports.ts'
 
@@ -127,7 +129,8 @@ describe('kernel: uncertainEpoch fails closed', () => {
 describe('host: round lease uncertainEpoch threads into the minted proof', () => {
   it('a hop_lease window stays certain (the fact-log counts alone speak)', () => {
     const proof = mintedProof({
-      inScopeOrigins: new Set([ORIGIN]), signInCredit: NO_SIGN_IN_CREDIT,
+      inScopeOrigins: new Set([ORIGIN]),
+      signInCredit: NO_SIGN_IN_CREDIT,
       leaseWindowOf: () => ({ kind: 'hop_lease' }),
     })
     assert.equal(proof.uncertainEpoch, false)
@@ -159,7 +162,10 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
       },
     )
     assert.deepEqual(
-      roundQuiesceScopeOf(core, SESSION, 'none').leaseWindowOf(['https://other.test'], ANY_UNIVERSE),
+      roundQuiesceScopeOf(core, SESSION, 'none').leaseWindowOf(
+        ['https://other.test'],
+        ANY_UNIVERSE,
+      ),
       {
         kind: 'hop_lease',
       },
@@ -170,13 +176,16 @@ describe('host: round lease uncertainEpoch threads into the minted proof', () =>
   it('a snapshot on a disposed barrier fails closed as uncertain and is counted', async () => {
     const { core, barrier, counters } = await leasedCore({ retireOwnWrite: false })
     barrier.dispose()
-    assert.deepEqual(roundQuiesceScopeOf(core, SESSION, 'none').leaseWindowOf([ORIGIN], ANY_UNIVERSE), {
-      kind: 'round_lease',
-      uncertainEpoch: true,
-      heldTokens: [...(core.roundLeases.get(SESSION)?.values() ?? [])].flatMap(
-        h => h.settled ?? [],
-      ),
-    })
+    assert.deepEqual(
+      roundQuiesceScopeOf(core, SESSION, 'none').leaseWindowOf([ORIGIN], ANY_UNIVERSE),
+      {
+        kind: 'round_lease',
+        uncertainEpoch: true,
+        heldTokens: [...(core.roundLeases.get(SESSION)?.values() ?? [])].flatMap(
+          h => h.settled ?? [],
+        ),
+      },
+    )
     assert.equal(counters.length, 1)
     assert.match(counters[0]!, /^coding_prove\.quiesce\.snapshot_failed\./)
   })

@@ -50,7 +50,9 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
-  type ProveQuiesceSpan, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type ProveQuiesceSpan,
+  NO_SIGN_IN_CREDIT,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   PersonaCustodyTenantCollision,
@@ -172,7 +174,8 @@ function windowOf(
   span: ProveQuiesceSpan,
 ) {
   const scope = {
-    inScopeOrigins: new Set([A, B]), signInCredit: NO_SIGN_IN_CREDIT,
+    inScopeOrigins: new Set([A, B]),
+    signInCredit: NO_SIGN_IN_CREDIT,
     leaseWindowOf: () => ({ kind: 'hop_lease' }) as const,
   }
   const w = proveOriginQuiesceWindow(recorded(log), round, span, scope)
