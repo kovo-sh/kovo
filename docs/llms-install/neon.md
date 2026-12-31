@@ -34,7 +34,11 @@ Turn it on in `.kovo/lab.json`:
     "auth": {
       "organizations": true,
       "accounts": [
-        { "email": "ada@app-a.test", "password": "lab-ada-1", "persona": { "tenant": "org-a", "privilege": "admin" } },
+        {
+          "email": "ada@app-a.test",
+          "password": "lab-ada-1",
+          "persona": { "tenant": "org-a", "privilege": "admin" }
+        },
         { "email": "bob@app-b.test", "password": "lab-bob-1", "persona": { "tenant": "org-b" } }
       ]
     }
