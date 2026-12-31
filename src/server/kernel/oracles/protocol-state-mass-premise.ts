@@ -21,6 +21,7 @@ import type {
 import type { EvidenceBindingDimension } from '../support/evidence-binding.ts'
 import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import { isValidBaselineObjectId } from './tenancy-secondary-fk.ts'
+import { readOwnPrimaryId } from '../support/shared-authz-bedrock.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import * as H from './protocol-state-helpers.ts'
 
@@ -100,6 +101,15 @@ const PREMISE_KINDS: ReadonlySet<string> = new Set([
   'cross_tenant_reference',
   ...ROLE_DEPENDENT,
 ])
+/**
+ * The write path names the edited record's own primary id: a root field, never a relation's id such as `role.id`. The
+ * key (case, `_` and `-` ignored) is judged by the kernel's shared own-id reader (`id` / `_id` / `uuid`); `uid` or
+ * `object_id` is not one, since it can reference another record beside the record's own id.
+ */
+const isOwnRecordId = (wp: H.JsonPath): boolean => {
+  const key = wp[0]!.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '')
+  return wp.length === 1 && readOwnPrimaryId({ [key]: key }) !== null
+}
 const FOREIGN_MINT_PURPOSES: ReadonlySet<string> = new Set(['victim_seed', 'victim_baseline_id'])
 
 export const MASS_PREMISE_REJECTS = {
@@ -114,6 +124,10 @@ export const MASS_PREMISE_REJECTS = {
   restricted_premise_unbound: [
     'premise_bound_to_operation_and_field',
     'Restricted-field premise is for another operation or field.',
+  ],
+  restricted_premise_identity_field: [
+    'non_identity_field_or_foreign_tenant_host_mint',
+    "The field is the record's own id; choosing it crosses no boundary without a foreign-record proof.",
   ],
   elevated_writer_role_dependent_premise: [
     'low_priv_writer_for_role_dependent_premise',
@@ -317,6 +331,10 @@ export function assessMassPremise(
   if (!op || !twinOp || op.operationKey !== twinOp.operationKey) return 'twin_operation_mismatch'
   if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
     return 'restricted_premise_unbound'
+  // These kinds only prove the server normally sets the field. For a record's own primary id that is no boundary: a
+  // caller choosing an unused id for its own record gains nothing, so only a foreign host mint proves harm.
+  const serverSet = p.kind === 'schema_read_only' || p.kind === 'whitebox_server_managed'
+  if (serverSet && isOwnRecordId(ctx.wp)) return 'restricted_premise_identity_field'
   // R3-05 review: only an explicit schema `readOnly` is role-independent; a closed-DTO omission documents the input
   // surface a role-branching permit list may widen for an elevated writer (an admin setting `role` is not an FP proof).
   const roleDependent =
