@@ -59,6 +59,7 @@ import {
   type InfraVerdict,
 } from './merge-infra-verdict.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
+import { admissionRefusal } from './pool-headroom.mjs'
 import { countChecks, logCheckFloorLoads, shardPickCapacity } from './pool-shard-floor-foreign.mts'
 import { holdLeaseForWork } from './pool-lease-hold.mts'
 import { releasePlacementLease } from './pool-leases.mjs'
@@ -99,8 +100,6 @@ type PreEnqueuePoolLibs = GateLibs & {
     job: string,
     inflightByNode: object,
   ): N[]
-  /** pool-headroom: why a node takes no job of this profile whatever its load; null: nothing speaks against it. */
-  admissionRefusal(node: PoolRow, profile: object): string | null
   /** merge-gate-placement: the bounded placement wait (capacity waits re-poll every `pollSec`). */
   pickWithBoundedWait<T extends { action: string }>(
     pick: () => Promise<T>,
@@ -337,7 +336,7 @@ export async function placePreEnqueuePeers(
   )
   const soon = lib
     .roleAdmittedNodes(probed, JOB, {})
-    .some(n => refusalPasses(n, lib.admissionRefusal(n, lib.JOB_PROFILES[JOB])))
+    .some(n => refusalPasses(n, admissionRefusal(n, lib.JOB_PROFILES[JOB])))
   const picks: PeerPick[] = []
   const leased: string[] = []
   const left = () =>
