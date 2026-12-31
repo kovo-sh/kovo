@@ -6,6 +6,8 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { whenCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { headerCI } from '../../core/http/header-read.ts'
+import { isRedirectStatus } from '../egress/gateway-headers.ts'
 import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import type { Grant } from '../transport/broker.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
@@ -22,7 +24,7 @@ import {
 import type { AssetOriginScope } from './scoped-browser-types.ts'
 import type { WireTapRoute, WireTapSite } from './wire-tap.ts'
 
-/** Read-through pin of one document-referenced subresource: the first fetched 2xx bytes every later visit sees. */
+/** Read-through pin of one document-referenced subresource: the first fetched 2xx (or redirect) every later visit sees. */
 interface PinnedSubresource {
   readonly status: number
   readonly headers: Record<string, string> | undefined
@@ -71,6 +73,17 @@ type SubresourceAdmission =
 
 type Admitted = Exclude<SubresourceAdmission, { kind: 'refused' }>
 
+function resourceTypeOf(admission: Admitted): string {
+  switch (admission.kind) {
+    case 'document_referenced':
+      return admission.ref.kind
+    case 'imported_by_pinned_origin':
+      return admission.resourceType
+    default:
+      return assertNever(admission, 'SubresourceAdmission')
+  }
+}
+
 /** Why the gate refused one subresource request. */
 export type SubresourceRefusal =
   | Extract<SubresourceAdmission, { kind: 'refused' }>['reason']
@@ -89,7 +102,8 @@ export type SubresourceGatePolicy =
  * An admitted request is a credential-free `GET` through the WireTap / broker as passive asset hydration (no persona,
  * session jar, cookie / `Authorization` / `x-*` header). The first 2xx bytes are SRI-checked when the document declares an
  * `integrity` (a mismatch or unparseable value refuses fail-closed) and SHA-256 pinned per URL; later pages of the grant
- * are served the pinned bytes, so probe and clean twin run identical third-party code. Everything else is refused.
+ * are served the pinned bytes, so probe and clean twin run identical third-party code. A redirect is pinned too, and
+ * Chromium follows it: its target on the same origin is the same subresource. Everything else is refused.
  */
 export class PassiveSubresourceGate {
   readonly #deps: {
@@ -103,6 +117,8 @@ export class PassiveSubresourceGate {
   readonly #owns: (origin: string) => boolean
   /** Origins a document-referenced script of this page was served from. */
   readonly #scriptOrigins = new Set<string>()
+  /** Targets (on the same origin) of the redirects admitted subresources of this page were answered with. */
+  readonly #redirectTargets = new Map<string, Admitted>()
   /** Asset origin of the admitted hop whose WireTap site is resolving right now (set only synchronously around it). */
   #admittedOrigin: string | null = null
 
@@ -148,9 +164,9 @@ export class PassiveSubresourceGate {
       !this.#owns(url.origin)
     )
       return next(route)
+    url.hash = ''
     const admission = this.#admissionOf(url, request.method(), request.resourceType())
     if (admission.kind === 'refused') return this.#deny(route, admission.reason)
-    url.hash = ''
     const { href, origin } = url
     const pinned = this.#deps.pins.entries.get(href)
     if (pinned !== undefined) return this.#serve(route, admission, href, pinned)
@@ -169,6 +185,8 @@ export class PassiveSubresourceGate {
     if (method.toUpperCase() !== 'GET') return { kind: 'refused', reason: 'disallowed_method' }
     const ref = this.#deps.ledger.referenceFor(url)
     if (ref !== undefined && resourceType === ref.kind) return { kind: 'document_referenced', ref }
+    const redirected = this.#redirectTargets.get(url.href)
+    if (redirected !== undefined && resourceType === resourceTypeOf(redirected)) return redirected
     if (resourceType !== 'script') return { kind: 'refused', reason: 'disallowed_resource_type' }
     return this.#scriptOrigins.has(url.origin)
       ? { kind: 'imported_by_pinned_origin', origin: url.origin as CanonicalOrigin, resourceType }
@@ -200,11 +218,16 @@ export class PassiveSubresourceGate {
     href: string,
     pin: PinnedSubresource,
   ): Promise<void> {
-    if (!this.#integrityHolds(admission, pin.bytes))
+    if (isRedirectStatus(pin.status)) this.#admitTarget(admission, href, pin.headers)
+    else if (!this.#integrityHolds(admission, pin.bytes))
       return this.#deny(route, 'integrity_unverified')
-    this.#deps.ledger.recordPinned(href, pin.sha256)
-    if (admission.kind === 'document_referenced' && admission.ref.kind === 'script')
-      this.#scriptOrigins.add(new URL(href).origin)
+    else {
+      // Reported by the URL the document names, wherever its redirects ended.
+      const declared = admission.kind === 'document_referenced' ? admission.ref.href : href
+      this.#deps.ledger.recordPinned(declared, pin.sha256)
+      if (admission.kind === 'document_referenced' && admission.ref.kind === 'script')
+        this.#scriptOrigins.add(new URL(href).origin)
+    }
     await route
       .fulfill({
         status: pin.status,
@@ -216,6 +239,14 @@ export class PassiveSubresourceGate {
       .catch(reportCustodyFailure('route_fulfill'))
   }
 
+  /** The declared integrity is of the bytes the redirect ends at: the target keeps the admission. */
+  #admitTarget(admission: Admitted, href: string, headers: PinnedSubresource['headers']): void {
+    const target = URL.parse(headerCI(headers, 'location'), href)
+    if (target === null || target.origin !== new URL(href).origin) return
+    target.hash = ''
+    this.#redirectTargets.set(target.href, admission)
+  }
+
   /** The brokered response pins (SRI-checked) before Chromium sees it; a concurrent earlier pin wins. */
   #pinning(route: WireTapRoute, admission: Admitted, href: string): WireTapRoute {
     const { pins } = this.#deps
@@ -224,7 +255,8 @@ export class PassiveSubresourceGate {
       abort: code => route.abort(code),
       fulfill: async response => {
         const status = response.status ?? 200
-        if (status < 200 || status >= 300) return route.fulfill(response)
+        if (!isRedirectStatus(status) && (status < 200 || status >= 300))
+          return route.fulfill(response)
         const body = response.body ?? ''
         const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8')
         const existing = pins.entries.get(href)
@@ -235,7 +267,7 @@ export class PassiveSubresourceGate {
           pins.bytes + bytes.length > PASSIVE_SUBRESOURCE_PIN_BYTES
         )
           return this.#deny(route, 'pin_ceiling')
-        if (!this.#integrityHolds(admission, bytes))
+        if (!isRedirectStatus(status) && !this.#integrityHolds(admission, bytes))
           return this.#deny(route, 'integrity_unverified')
         const pin: PinnedSubresource = {
           status,
