@@ -420,10 +420,15 @@ static_checks_declare() {
   if fixture_ships scripts/check-architecture-ratchets.ts scripts/architecture-ratchets-baseline.json; then
     static_check "architecture anti-entropy ratchets (G2/G3/G4/G5/G7 monotone)" node scripts/check-architecture-ratchets.ts
   fi
-  # Test10x W2A single-pass repo invariants (<2s): every auto-discovered scripts/static-invariants/<rule>.mts (former
-  # repo-wide guard tests) over ONE shared walk / read / parse of the tree. Exports main().
+  # Test10x W2A single-pass repo invariants: every auto-discovered scripts/static-invariants/<rule>.mts (former
+  # repo-wide guard tests) over ONE shared walk / read / parse of the tree. Exports main(). Declared once per part, so
+  # the lane partitioner spreads the parts; together they run every rule once (tests/static-check-lanes-cli.test.ts).
   if fixture_ships scripts/check-repo-invariants.mts scripts/static-invariants; then
-    static_check "single-pass repo invariants (scripts/static-invariants/*.mts)" node scripts/check-repo-invariants.mts
+    local part
+    for part in 1/2 2/2; do
+      static_check "single-pass repo invariants (scripts/static-invariants/*.mts, part $part)" \
+        node scripts/check-repo-invariants.mts --shard "$part"
+    done
   fi
   # OXFMT-SETUP step 1 changed-files formatter gate (<0.5s): new + already-canonical changed files must be
   # oxfmt-canonical; legacy files only fail on NEW >140-char packed lines; kernel files are gated too. Exports

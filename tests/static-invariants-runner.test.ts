@@ -13,10 +13,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import {
   createRepoContext,
+  INVARIANTS_DIR,
   invariantOf,
   loadInvariants,
   ruleModuleNames,
   runInvariants,
+  shardRuleModules,
   type FixtureFiles,
 } from '../scripts/check-repo-invariants.mts'
 import { scanBrokerBodyReads } from '../scripts/static-invariants/broker-body-truncation-union-guard.mts'
@@ -255,6 +257,24 @@ describe('static-invariants negative controls', () => {
   })
 })
 
+describe('rule parts (--shard k/n)', () => {
+  const names = ruleModuleNames(INVARIANTS_DIR)
+
+  test('the parts together hold every discovered rule exactly once', () => {
+    for (const n of [1, 2, 3, 4, 7, names.length]) {
+      const parts = Array.from({ length: n }, (_, i) => shardRuleModules(names, { k: i + 1, n }))
+      assert.deepEqual(parts.flat().sort(), names, `n=${n}`)
+      const sizes = parts.map(p => p.length)
+      assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, `n=${n}: ${sizes.join(' ')}`)
+    }
+  })
+
+  test('a part without a rule throws', () => {
+    const n = names.length + 1
+    assert.throws(() => shardRuleModules(names, { k: n, n }), /holds none of the \d+ rule modules/)
+  })
+})
+
 describe('check-repo-invariants CLI (real process)', () => {
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, [RUNNER, ...args], { encoding: 'utf8', timeout: 30_000 })
@@ -275,6 +295,33 @@ describe('check-repo-invariants CLI (real process)', () => {
       report.rules.map(r => r.id),
       [rule.id],
     )
+  })
+
+  test('a violating rule fails in exactly one part, so the whole run fails', () => {
+    const root = tree(rule.fixtures.violating)
+    const parts = [1, 2].map(k => cli('--root', root, '--shard', `${k}/2`, '--json'))
+    type Report = { rules: Array<{ id: string; violations: string[] }> }
+    const reports = parts.map(r => (JSON.parse(r.stdout) as Report).rules)
+    assert.deepEqual(
+      reports
+        .flat()
+        .map(r => r.id)
+        .sort(),
+      rules.map(r => r.id).sort(),
+      'every rule ran in one part',
+    )
+    const owners = reports.map(rs => rs.filter(r => r.id === rule.id && r.violations.length > 0))
+    assert.deepEqual(owners.map(o => o.length).sort(), [0, 1])
+    assert.equal(parts[owners.findIndex(o => o.length === 1)]!.status, 1)
+  })
+
+  test('a part without a rule fails; an unknown part is a usage error', () => {
+    const n = rules.length + 1
+    const empty = cli('--shard', `${n}/${n}`)
+    assert.equal(empty.status, 1)
+    assert.match(empty.stderr, /holds none of the/)
+    for (const bad of ['3/2', '0/2', 'x']) assert.equal(cli('--shard', bad).status, 2, bad)
+    assert.equal(cli('--shard', '1/2', '--only', rule.id).status, 2)
   })
 
   test('an unknown rule id or argument is a usage error (exit 2)', () => {

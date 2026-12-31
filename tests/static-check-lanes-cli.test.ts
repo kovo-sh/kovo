@@ -36,7 +36,8 @@ test('real registry: --print-lanes n puts every declared check in exactly one la
   assert.equal(r.status, 0, r.stderr)
   const tsv = join(scratch, 'registry.tsv')
   writeFileSync(tsv, r.stdout)
-  const rows = r.stdout.split('\n').filter(l => l.trim()).length
+  const declared = r.stdout.split('\n').filter(l => l.trim())
+  const rows = declared.length
   for (const n of [1, 2, 4]) {
     const plan = printLanes(REPO, tsv, '--print-lanes', String(n))
     assert.equal(plan.status, 0, plan.stderr)
@@ -47,6 +48,10 @@ test('real registry: --print-lanes n puts every declared check in exactly one la
       Array.from({ length: n }, (_, k) => k + 1),
       `n=${n}: lanes 1..n`,
     )
+    if (n < 4) continue
+    const parts = lanes.filter((_, i) => declared[i]!.includes('check-repo-invariants.mts\t--shard'))
+    assert.ok(parts.length > 1, 'the repo invariants are declared in parts')
+    assert.equal(new Set(parts).size, parts.length, 'every part has a lane of its own')
   }
   const bad = printLanes(REPO, tsv, '--print-lanes', '2', '--shard', '1/2')
   assert.equal(bad.status, 2)
