@@ -81,7 +81,10 @@ test('a persistent wake-step fault settles after one external wake and is still 
 
   const passes = await passesDuring(() => execution.scheduleWake())
 
-  assert.ok(passes >= 1 && passes <= 2, `expected one external wake to settle, saw ${passes} passes`)
+  assert.ok(
+    passes >= 1 && passes <= 2,
+    `expected one external wake to settle, saw ${passes} passes`,
+  )
   const [failure] = failures()
   assert.ok(failure, 'the fault is recorded on the run')
   assert.equal(failure.detail.step, 'runtime_profiles')
@@ -99,7 +102,10 @@ test('a fault whose message differs on every pass does not loop either', async t
 
   const passes = await passesDuring(() => execution.scheduleWake())
 
-  assert.ok(passes >= 1 && passes <= 2, `expected one external wake to settle, saw ${passes} passes`)
+  assert.ok(
+    passes >= 1 && passes <= 2,
+    `expected one external wake to settle, saw ${passes} passes`,
+  )
   assert.ok(failures().some(e => e.detail.step === 'runnable_drive'))
 })
 
