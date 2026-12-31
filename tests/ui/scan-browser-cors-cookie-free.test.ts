@@ -21,6 +21,7 @@ import { operationLedgerForRun } from '../../src/server/boundary/ledger/operatio
 import type { Grant } from '../../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../../src/server/broker-session-isolation.ts'
 import { bindLiveSeamBrowser } from '../../src/server/engine/live-seam-browser.ts'
+import { mintedLogin } from '../helpers/isolated-mint.ts'
 import { PLAIN_LIVE_PAGE } from '../helpers/live-page-test-fakes.ts'
 import { SealedRunBroker } from '../helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from '../helpers/unguarded-requests.ts'
@@ -30,6 +31,8 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const STORED = 'stored=cookieFreeStored42'
 const TOKEN = 'cookieFreeHostToken42'
+/** The token of a login the broker opened for one page alone. */
+const OWN_TOKEN = 'cookieFreeOwnLoginToken42'
 
 async function serve(t: TestContext, app: (req: IncomingMessage, res: ServerResponse) => void) {
   const server = createServer(app)
@@ -123,6 +126,10 @@ interface PersonaCase {
   readonly holdsStored: boolean
   /** A proof round's page rides the round's jar (absent), or one the page alone has. */
   readonly jar?: 'lease'
+  /** The page of this `kovo.diff` phase: it rides a fork of the round's jar and the persona's shared login. */
+  readonly phase?: 'control' | 'probe'
+  /** The page opens a login of its own (absent: every request rides the persona's). */
+  readonly ownLogin?: true
   /** Whom each request speaks for, and the header credential the host gives it. */
   readonly post: { readonly speaker: string | null; readonly authorization: string }
   readonly authorized: { readonly speaker: string | null; readonly authorization: string }
@@ -130,6 +137,7 @@ interface PersonaCase {
 
 const NOBODY = { speaker: null, authorization: '' }
 const BY_TOKEN = { speaker: 'viewer', authorization: `Bearer ${TOKEN}` }
+const BY_OWN_TOKEN = { speaker: 'viewer', authorization: `Bearer ${OWN_TOKEN}` }
 const [storedName, storedValue] = STORED.split('=') as [string, string]
 const SIGNED_IN: Partial<ResolvedPersona> = {
   ...{ authKind: 'login', headerName: null, secret: '' },
@@ -172,9 +180,34 @@ const CASES: readonly PersonaCase[] = [
     ...{ jar: 'lease', post: NOBODY, authorized: NOBODY },
   },
   {
-    // Such a page may ride a login of its own, which the host cannot send apart from its jar: never another login.
-    ...{ name: 'a signed-in persona with a jar of its own', holdsStored: true },
-    ...{ jar: 'lease', persona: SIGNED_IN, post: NOBODY, authorized: NOBODY },
+    // Such a page rides a login of its own: its token is that login's.
+    ...{ name: 'a signed-in persona with a jar of its own', holdsStored: true, ownLogin: true },
+    ...{ jar: 'lease', persona: SIGNED_IN, post: NOBODY, authorized: BY_OWN_TOKEN },
+  },
+  ...(['control', 'probe'] as const).map((phase): PersonaCase => ({
+    ...{ name: `a signed-in persona in a ${phase} phase`, holdsStored: true, phase },
+    ...{ persona: SIGNED_IN, post: NOBODY, authorized: BY_TOKEN },
+  })),
+  {
+    ...{ name: 'a cookie persona that was given a key too', holdsStored: true },
+    ...{ post: BY_TOKEN, authorized: BY_TOKEN },
+    persona: {
+      ...{ authKind: 'cookie', headerName: 'Cookie', secret: STORED },
+      extraHeaders: { Authorization: `Bearer ${TOKEN}` } as unknown as NonNullable<
+        ResolvedPersona['extraHeaders']
+      >,
+    },
+  },
+  {
+    // A tenant selector signs nobody in: without the cookie the request is nobody's, and carries none.
+    ...{ name: 'a cookie persona with a routing header', holdsStored: true },
+    ...{ post: NOBODY, authorized: NOBODY },
+    persona: {
+      ...{ authKind: 'cookie', headerName: 'Cookie', secret: STORED },
+      routingHeaders: { 'X-Shard': 'north' } as unknown as NonNullable<
+        ResolvedPersona['routingHeaders']
+      >,
+    },
   },
 ]
 
@@ -192,7 +225,7 @@ describe('a cross-origin request permitted without credentials only', () => {
       assert.deepEqual(await readsOf(await context.newPage(), own), expectedReads(holdsStored))
     })
 
-  for (const [at, { name, persona, holdsStored, jar, ...by }] of CASES.entries())
+  for (const [at, { name, persona, holdsStored, jar, phase, ownLogin, ...by }] of CASES.entries())
     test(`the scan browser as ${name}`, async t => {
       const { own, other, arrivals } = await twoApps(t)
       const viewer = {
@@ -207,7 +240,15 @@ describe('a cross-origin request permitted without credentials only', () => {
         scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [own, other], runId },
         isStateChangeApproved: () => ({ kind: 'approved' }),
       } as unknown as Grant
-      const scoped = new ScopedBrowser(new SealedRunBroker({ rejectUnauthorized: false }))
+      const broker = new SealedRunBroker({ rejectUnauthorized: false })
+      const logins: string[] = []
+      broker.setMintIsolatedSession(async ({ sessionKey }) => {
+        logins.push(sessionKey)
+        return mintedLogin({
+          headers: { Cookie: STORED, Authorization: `Bearer ${OWN_TOKEN}` },
+        })
+      })
+      const scoped = new ScopedBrowser(broker)
       t.after(() => scoped.close())
       const recorded = new Map<string, string | null>()
       const runtime = bindLiveSeamBrowser(scoped, grant, [own, other], ex => {
@@ -215,6 +256,10 @@ describe('a cross-origin request permitted without credentials only', () => {
         return 'ex'
       })
       assert.ok(runtime !== null)
+      const tap: LiveRoundTap =
+        phase === undefined
+          ? ROUND
+          : { ...ROUND, jarFork: () => ({ kind: 'fork', sessionGroupRole: phase }) }
       const page = await runtime.openLivePage(persona === null ? 'anonymous' : 'viewer', {
         signal: new AbortController().signal,
         universe: CANONICAL_LOGIN,
@@ -222,12 +267,13 @@ describe('a cross-origin request permitted without credentials only', () => {
         requestGuard: UNGUARDED_REQUESTS,
         dialogNonces: () => ['scanBrowserCookieFreeNonce0123456789abcd'],
         entry: { kind: 'navigate' },
-        jar: jar === 'lease' ? { jar } : { jar: 'round', tap: ROUND },
+        jar: jar === 'lease' ? { jar } : { jar: 'round', tap },
         ...PLAIN_LIVE_PAGE,
       })
       t.after(() => page.close())
       const seen = await readsOf(page as unknown as Page, own)
       assert.deepEqual(seen, expectedReads(holdsStored))
+      assert.equal(new Set(logins).size, ownLogin ? 1 : 0, 'which logins were opened')
       const { rows } = operationLedgerForRun(runId).snapshot()
       for (const request of ['post', 'authorized'] as const) {
         const { speaker, authorization } = by[request]

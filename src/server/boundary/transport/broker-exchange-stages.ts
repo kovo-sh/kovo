@@ -169,7 +169,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
     if (!s.quiesceAdmitted) {
       s.quiesceAdmitted = true
-      req.onQuiesceAdmitted?.() // before slot admission and the wire write (a conservative, earlier mark)
+      req.onQuiesceAdmitted?.(personaHandle) // before slot admission and the wire write (a conservative, earlier mark)
     }
     const slotRelease = await this.admitWithinBudget(s.url.origin, lease.signal, s.deadline, () =>
       this.acquireSlot(
@@ -230,6 +230,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
       ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
       ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}), // read back where the write goes
+      ...(req.hostTokenAlone ? { hostTokenAlone: true } : {}), // and with the credential the write carries
     }
     try {
       await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
@@ -429,8 +430,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         : {
             latches: this.forkLogins,
             s0Epoch: req.forkDial.s0Epoch,
-            // A mutated credential is no copy of the session: its answer is the probe's own.
-            rodeShared: s.effectivePersona.isolatedKey === null && !req.authMutation,
+            // A mutated credential is no copy of the session, nor is its token alone: the answer is the hop's own.
+            rodeShared:
+              s.effectivePersona.isolatedKey === null && !req.authMutation && !req.hostTokenAlone,
           }
     // An inconclusive answer recovers nothing. On a fork the sentinel still says whether it is evidence: a bare `403`
     // after a redirected write may be the answer to somebody signed out.

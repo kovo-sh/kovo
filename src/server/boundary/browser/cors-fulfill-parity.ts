@@ -13,11 +13,6 @@
  */
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { resolveIsolatedSessionKey } from '../auth/broker-session-keys.ts'
-import { custodyHeaderMap } from '../custody/vault-bundle.ts'
-import { buildPersonaHeader } from '../custody/vault-credential-files.ts'
-import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { Grant } from '../transport/broker.ts'
 import type { DefinedBrokerScope } from './wire-tap.ts'
 
@@ -222,7 +217,7 @@ export async function admitCrossOriginSend(
   return 'no_ambient_credentials'
 }
 
-/** `scope` with no session jar to read or write: a preflight's, and a request's sent without ambient credentials. */
+/** `scope` with no session jar to read or write: a preflight's, and a guarded visit's. */
 export function jarlessScope(scope: DefinedBrokerScope): DefinedBrokerScope {
   const { runId, assignmentId, traceId, sessionGroupRole, forkDial } = scope
   return {
@@ -235,59 +230,16 @@ export function jarlessScope(scope: DefinedBrokerScope): DefinedBrokerScope {
   }
 }
 
-/** Whom a hop speaks for, and the grant and scope it is sent under. */
-interface SpeakingHop {
-  readonly persona: string | undefined
-  readonly grant: Grant
-  readonly scope: DefinedBrokerScope
-}
-
 /**
- * `persona` as it signs a request that carries no cookie: without its session's cookies and an extra `Cookie` header.
- * A view: a session renewed meanwhile is read through it, and a rotated credential is written to the persona itself.
+ * Whose token a request the app permits with `no_ambient_credentials` may carry; the broker sends it without a cookie
+ * (`hostTokenAlone`), and for nobody when the persona has none. A header credential needs no credentials mode, only the
+ * app's permission: a signed-in page says so by setting `Authorization` itself, any other persona's rides every request.
  */
-function cookielessPersona(persona: ResolvedPersona): ResolvedPersona {
-  return new Proxy(persona, {
-    get: (held, key) => {
-      const { session, extraHeaders } = held
-      if (key === 'session' && session?.bundle)
-        return { ...session, bundle: { ...session.bundle, cookies: [] } }
-      if (key !== 'extraHeaders' || extraHeaders === undefined) return Reflect.get(held, key)
-      const kept = Object.entries(extraHeaders).filter(([name]) => name.toLowerCase() !== 'cookie')
-      return custodyHeaderMap(Object.fromEntries(kept))
-    },
-  })
-}
-
-/**
- * `hop` as the app permits it with `no_ambient_credentials`: no jar, no stored cookie. It still speaks for its persona by
- * a header credential, which needs no credentials mode, only the app's permission: a bearer or header persona's always,
- * a signed-in persona's where the page set `Authorization` itself. Else it speaks for nobody, and so it does where the
- * host cannot send that credential apart from the cookies.
- */
-export function cookielessHop(
+export function tokenPersonaOf(
   request: Pick<CorsRequestFacts, 'headers'>,
-  url: URL,
-  hop: SpeakingHop,
-): SpeakingHop {
-  const { persona, grant } = hop
-  const scope = jarlessScope(hop.scope)
-  const nobody = { persona: undefined, grant, scope }
-  const held = grant.personas?.get(persona ?? '')
-  if (persona === undefined || held === undefined) return nobody
-  const signedIn = held.authKind === 'login'
-  if (signedIn && headerCI(request.headers(), 'authorization') === '') return nobody
-  // The page rides a login of its own, keyed as its jar is: without the jar the broker would send another login.
-  if (signedIn && resolveIsolatedSessionKey(hop.scope, { personaHandle: persona }) !== null)
-    return nobody
-  const origin = requireCanonicalOrigin(url.origin)
-  if (headerCI(buildPersonaHeader(held, origin), 'cookie') === '') return { persona, grant, scope }
-  const cookieless = cookielessPersona(held)
-  const left = buildPersonaHeader(cookieless, origin)
-  // In a lab fork the broker sends the whole credential the fork was cloned with.
-  if (left === null || headerCI(left, 'cookie') !== '' || scope.forkDial !== undefined)
-    return nobody
-  if (signedIn && headerCI(left, 'authorization') === '') return nobody
-  const personas = new Map(grant.personas).set(persona, cookieless)
-  return { persona, grant: { ...grant, personas }, scope }
+  persona: string | undefined,
+  personas: Grant['personas'],
+): string | undefined {
+  const signedIn = personas?.get(persona ?? '')?.authKind === 'login'
+  return signedIn && headerCI(request.headers(), 'authorization') === '' ? undefined : persona
 }
