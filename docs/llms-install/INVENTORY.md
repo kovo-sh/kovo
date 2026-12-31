@@ -111,6 +111,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it goes on by itself. «Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.»
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
 - S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
+- S2-61 [core] Kovo used a key that was there: tell the user which one, with the command for another. «tell the user the sentence in `data.message` that says which one, with its command for another key»
+- S2-62 [core] Kovo asks about a key another tool saved: ask the user, never answer for them. «ask the user exactly that, and run the command in `remediation` that fits their answer; never answer for them»
+- S2-63 [ref:troubleshooting] Where Kovo looks for a key, and that it reads no `.env`. «It never reads a `.env` file for this» «Kovo does not see it until the agent is restarted from a new shell»
+- S2-64 [ref:troubleshooting] The two answers about a found key. «`kovo setup --json --found-key yes`» «signs in for another key instead, also after Kovo has saved the one it found»
+- S2-65 [cli:setup-kept-key.mjs] A refused key is named. «OpenRouter refused the key »
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
 - S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»

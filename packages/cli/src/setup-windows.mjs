@@ -13,10 +13,10 @@ import { pickNamedApp } from './named-app.mjs'
 import { machineFolders } from './runtime/index.mjs'
 import { readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { emitKeySaved } from './setup-key-prompt.mjs'
-import { mayUseKeptKey } from './setup-kept-key.mjs'
+import { modelKeyStep } from './setup-kept-key.mjs'
 import { setUpByPerson } from './setup-person.mjs'
 import { PERSON_NEXT, readyReader } from './setup-ready.mjs'
-import { liveSignInUrl, normalizeRemediation, modelOutcome } from './setup-recovery.mjs'
+import { normalizeRemediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState, statusData } from './setup-state.mjs'
 import { resolveStackConfig } from './stack.mjs'
 import { wrapWords } from './terminal-progress.mjs'
@@ -271,26 +271,6 @@ export async function labSource(ctx, deps, runtime, repo, onCopy) {
   return imported.kind === 'imported' ? { kind: 'distro', path: imported.distroPath } : imported
 }
 
-/**
- * Model key without blocking the restart prompt: the environment's key, or a background browser sign-in that keeps the key
- * itself (a typed or piped key is kept before this). Anything unfinished is `pending` with its model_key outcome; the
- * model_key step settles it after restart.
- * @returns {Promise<{ kind: 'staged' } | { kind: 'pending', outcome: ReturnType<typeof modelOutcome> }>}
- */
-async function frontLoadModelKey(ctx, flags, deps, home) {
-  const prepared = String(ctx.env.OPENROUTER_API_KEY ?? '').trim()
-    ? await deps.prepareOpenRouter(ctx, { keyStdin: false })
-    : await deps.browserSignIn(ctx, home, {
-        sink: 'stage', conn: null, forceBrowser: Boolean(flags['browser-signin']), inChat: false,
-      })
-  if (prepared.kind === 'prepared') {
-    await deps.stageModel(ctx, home, prepared)
-    return { kind: 'staged' }
-  }
-  if (prepared.kind === 'staged') return { kind: 'staged' }
-  return { kind: 'pending', outcome: modelOutcome(prepared, liveSignInUrl(ctx, home, flags)) }
-}
-
 /** Pull (engine already usable, e.g. Docker Desktop) or prefetch in the background (engine arrives after restart). */
 async function prepareImages(ctx, deps, runtime, home) {
   const config = resolveStackConfig(ctx, home, {}, { forUp: true })
@@ -314,16 +294,22 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
   const data = {}
   /** What the agent relays from `message` before the restart: the live sign-in link, then the app question. */
   const asks = []
-  // A key that an earlier install saved is looked for once Kovo runs.
-  if (!keyReceived(home) && !flags['skip-model-key'] && !mayUseKeptKey(home, state, flags)) {
-    show('model_key', true)
-    const key = await frontLoadModelKey(ctx, flags, deps, home)
+  /** The commands for the question about a key that is there. @type {object[]} */
+  const answers = []
+  // Anything unfinished is settled by the model_key step after the restart, also a key that an earlier install saved.
+  if (!keyReceived(home) && !flags['skip-model-key']) {
+    const key = await modelKeyStep(ctx, home, state, flags, deps, {
+      ...{ sink: 'stage', command: STEP_COMMAND_RESUME, inChat: false, ask: interactive ? deps.ask : null },
+      show: source => show('model_key', true, source),
+      say: text => asks.push(text),
+    })
     // The sign-in records (or supersedes) its failure in the state file: later saves must not write it back.
     state = loadSetupState(home, ctx.now())
-    if (key.kind === 'pending') {
+    if (key.kind === 'question' || key.kind === 'outcome') {
       asks.push(redactText(key.outcome.reason))
       data.signInUrl = key.outcome.data?.signInUrl ?? null
     }
+    if (key.kind === 'question') answers.push(...key.outcome.fixes)
   }
   if (keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, home, state, statusData(state, 'boot'))
   if (!state.app) {
@@ -365,7 +351,7 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
     choice === 'later'
       ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when Kovo is ready.'
       : RESTART_QUESTION
-  return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state, 'boot'), ...data }, restartChoices, warnings)
+  return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state, 'boot'), ...data }, [...answers, ...restartChoices], warnings)
 }
 
 /**
