@@ -362,19 +362,20 @@ async function sendMadeUpTwin(
   if (!isReplaySafeReadMethod(probe.method.toUpperCase()) || plan.placement === 'before_probe')
     return
   if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return
-  // A declared `tenancy_canary` round is not covered: a page any cookie opens still reads as an open policy there.
-  if (state.settlementIntent.kind === 'tenancy') return
-  const planted = state.canaries.flatMap(c => (c.kind === 'victimCanary' ? [c.plaintext] : []))
-  if (![...planted, ...plan.keepSecrets].some(value => responseShows(probe, value))) return
+  // A declared tenancy round (`after_probe`) is not covered: a page any cookie opens still reads as an open policy there.
+  if (plan.placement === 'after_probe' && state.settlementIntent.kind !== 'universal') return
+  // Beside the round's own mints, a universal claim may stand on an id the round adopted, which its plan names.
+  const minted = state.canaries.flatMap(c => (c.kind === 'victimCanary' ? [c.plaintext] : []))
+  const planted = [...minted, ...plan.keepSecrets]
+  if (!planted.some(value => responseShows(probe, value))) return
   const calls = anonCallsOf(state, probe, plan).filter(e => e.origin === probe.origin)
   if (calls.length === 0 || calls.some(e => isMadeUpTwin(e) || is2xx(e))) return
-  const req: ProveHttpRequest = {
-    method: probe.method.toUpperCase(),
-    url: `${probe.origin}${probe.pathAndQuery}`,
-    headers: probeAnonReplayHeaders(core, probe).headers,
-  }
   const lane: MadeUpTwinLane = { kind: 'made_up_twin', personaHandle: probe.actorPersona }
-  const twin = await sendCounted(core, () => send(req, lane))
+  const url = `${probe.origin}${probe.pathAndQuery}`
+  const twin = await sendCounted(core, () => {
+    const { headers } = probeAnonReplayHeaders(core, probe)
+    return send({ method: probe.method.toUpperCase(), url, headers }, lane)
+  })
   if (twin === null) return
   state.choreography.transcript.rewrite(state, e =>
     e.exchangeId === twin.exchangeId ? { ...e, [MADE_UP_TWIN]: true } : e,
