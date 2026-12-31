@@ -8,6 +8,8 @@ import {
   finiteNonNegative,
   parseBoundedBudgetEnv,
 } from './run-safety-budgets-bounds.ts'
+import { resolveSandboxReplPoolSize, SANDBOX_REPL_POOL_BOUNDS } from './run-safety-budgets-llm.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { TARGET_LOAD_ENV_KEYS } from '../config/schema.ts'
 import { defaultRuntimeEnv } from '../fx/runtime-env.ts'
 import type { KovoConcurrencyTopology } from '../ports/kovo-scan-runtime.ts'
@@ -69,10 +71,35 @@ export const SWARM_AGENT_HOST_MEMORY_BOUNDS = Object.freeze({
   bytesPerAgent: 512 * 1024 * 1024,
 } as const)
 
+/** Cores one fork boot keeps busy at most: app startup is mostly serial, so a higher quota never slows the pacing. */
+const LAB_FORK_BOOT_BUSY_CPUS = 2 // kovo-cap: physical:LAB_FORK_BOOT_BUSY_CPUS (host CPU pacing of fork boots)
+
+/** Fork boots `hostCpus` carry at once: never zero, and an unreadable or unlimited quota counts as a busy boot. */
+export function resolveLabForkConcurrentBoots(hostCpus: number, forkCpus: number): number {
+  const busy = forkCpus > 0 ? Math.min(forkCpus, LAB_FORK_BOOT_BUSY_CPUS) : LAB_FORK_BOOT_BUSY_CPUS
+  const boots = Math.floor(hostCpus / busy)
+  return Number.isFinite(boots) ? Math.max(1, boots) : 1
+}
+
+/**
+ * What a prover's rounds run on. `lab_forks`: each round checks out a lab fork of its own, so the host's CPUs boot it and
+ * its memory holds it. `shared_target`: rounds send to one target, and each prover needs a slot of the sandbox REPL pool.
+ */
+export type ProverHostCapacity =
+  | {
+      readonly kind: 'lab_forks'
+      /** CPUs this process may use (`availableParallelism()`: a container's CPU quota counts). */
+      readonly hostCpus: number
+      readonly forkMemoryBytes: number
+    }
+  | { readonly kind: 'shared_target'; readonly sandboxReplCapacity: number }
+
 /** Memory the swarm may still take: the kernel's `MemAvailable` minus what the warm lab standbys are about to use. */
 export interface HostMemoryHeadroom {
   readonly memAvailableBytes: number
   readonly standbyReserveBytes: number
+  /** Left out: only the agents' own containers bound the swarm. */
+  readonly proverCapacity?: ProverHostCapacity
 }
 
 /** The agents running right now, the Root included, by whether each owns a container. */
@@ -90,7 +117,7 @@ export interface SwarmContainerCensus {
  * container slots still free in the live `MemAvailable - standbyReserve` headroom. What an open container holds already left
  * `MemAvailable`, so it is never subtracted again; a container still to open keeps one slot reserved, or a burst of
  * spawns would hand the same free slot to every one of them. With no slot free no agent is admitted, a containerless one included:
- * it takes a container as soon as it needs private state. Pure.
+ * it takes a container as soon as it needs private state. What the provers run on bounds them too (`proverBoundOf`). Pure.
  */
 export function resolveSwarmAgentHostCeiling(
   hostMemory: HostMemoryHeadroom,
@@ -103,13 +130,52 @@ export function resolveSwarmAgentHostCeiling(
   )
   const freeSlots = Math.floor(freeBytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent)
   const unreserved = Math.max(0, freeSlots - census.unopened)
-  return Math.max(1, census.containerized + census.containerless + unreserved)
+  const containerAgents = census.containerized + census.containerless + unreserved
+  return Math.max(1, Math.min(containerAgents, 1 + proverBoundOf(hostMemory, freeBytes)))
+}
+
+/**
+ * Provers the host can carry beside the Root. A lab fork lives for one round, so an agent that runs without one now may
+ * hold one next turn: forks are priced against the whole free memory, never added to the agents already running (that sum
+ * would grow with every spawn).
+ */
+function proverBoundOf({ proverCapacity }: HostMemoryHeadroom, freeBytes: number): number {
+  if (proverCapacity === undefined) return Number.POSITIVE_INFINITY
+  switch (proverCapacity.kind) {
+    case 'lab_forks': {
+      const { hostCpus, forkMemoryBytes } = proverCapacity
+      const bytesPerProver =
+        SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent + finiteNonNegative(forkMemoryBytes)
+      return Math.min(
+        resolveLabForkConcurrentBoots(hostCpus, 0),
+        Math.max(1, Math.floor(freeBytes / bytesPerProver)),
+      )
+    }
+    case 'shared_target':
+      return proverCapacity.sandboxReplCapacity
+    default:
+      return assertNever(proverCapacity, 'ProverHostCapacity')
+  }
 }
 
 /** Hard ceiling shared with `maxWorkerConcurrency` in `src/domain.ts`. */
 export const RUN_WORKER_CONCURRENCY_HARD_CEILINGS = {
   maxWorkerConcurrency: 32,
 } as const
+
+/**
+ * Live sandbox REPL pool width: `KOVO_SANDBOX_REPL_CONCURRENCY` when the operator pins it, else one lazily-opened warm
+ * slot per agent the Root topology can ever run (`resolveMaxSubWorkers` hard ceiling: `maxWorkerConcurrency + 1`),
+ * capped at the REPL hard max. Slots open only on concurrent demand, so the budget-scaled topology governs real width.
+ */
+export function resolveLiveSandboxReplCapacity(
+  env?: Readonly<Record<string, string | undefined>>,
+): number {
+  const { envKey, hardMax } = SANDBOX_REPL_POOL_BOUNDS
+  if (parseBoundedBudgetEnv(envKey, env) !== undefined)
+    return resolveSandboxReplPoolSize(hardMax, env)
+  return Math.min(hardMax, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1)
+}
 
 export const RUN_WORKER_CONCURRENCY_ENV_KEYS = {
   /** Single env-name source shared with the target-load knob parser (`core/config/schema.ts`). */

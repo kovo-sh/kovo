@@ -718,6 +718,18 @@ function isPolicySealed(evidence: ProveOutcomeEvidence): boolean {
   )
 }
 
+/**
+ * The claims of a round the host attests sealed for the policy review, by the names their capsules are sealed under. `null`:
+ * the round's facts name none (one recorded before they did).
+ */
+export function sealedClaimsOf(evidence: ProveOutcomeEvidence): readonly string[] | null {
+  if (!isPolicySealed(evidence)) return null
+  const claims = witnessFactOf(evidence)?.['sealedClaims']
+  if (!Array.isArray(claims)) return null
+  const named = claims.filter(c => typeof c === 'string')
+  return named.length === 0 ? null : named
+}
+
 /** How the round ended on its operation: the ledger's record of a settled round, never a verdict or a settlement input. */
 export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSettlementState {
   const { outcome, receiptId } = classifyProveSettlement(evidence)

@@ -3,8 +3,13 @@
  * bridge: the exact secret values the shared planes must scrub, the memory the swarm may still take,
  * the served specs Phase-0 already read and where the lab keeps its data.
  */
+import { availableParallelism } from 'node:os'
 import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
-import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
+import {
+  resolveLiveSandboxReplCapacity,
+  type HostMemoryHeadroom,
+  type ProverHostCapacity,
+} from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { LabCopyPort, LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../../run-safety-budgets.ts'
@@ -31,7 +36,7 @@ export interface SwarmHostFacts {
    * covered. For host-side scrubbing only: never rendered into a prompt, a board entry or a plane file.
    */
   vaultSecrets(): readonly NamedSecret[]
-  /** The host's `MemAvailable` right now and what the run's warm lab standbys are about to take of it. */
+  /** The host's `MemAvailable` right now, what the warm lab standbys are about to take of it, and what provers run on. */
   hostMemory(): HostMemoryHeadroom
   /** Whether the run's first lab copy is being prepared right now, and for how long. */
   labCopy(): LabCopyState
@@ -69,9 +74,26 @@ export function labStandbyReserveBytes(
   universe: V9Option7ExecutionSeam['v9ForkUniverse'] | undefined,
   target: string,
 ): number {
-  if (universe?.kind !== 'bound' || !isAttachableOrigin(target)) return 0
-  return LAB_PRIMARY_DEFAULT_MEMORY_BYTES
+  return isForkBacked(universe, target) ? LAB_PRIMARY_DEFAULT_MEMORY_BYTES : 0
 }
+
+const isForkBacked = (
+  universe: V9Option7ExecutionSeam['v9ForkUniverse'] | undefined,
+  target: string,
+): boolean => universe?.kind === 'bound' && isAttachableOrigin(target)
+
+/** What bounds the run's provers, read live. The fork port reports no measured size, so a fork counts at its default limit. */
+const proverCapacityOf = (
+  universe: V9Option7ExecutionSeam['v9ForkUniverse'] | undefined,
+  target: string,
+): ProverHostCapacity =>
+  isForkBacked(universe, target)
+    ? {
+        kind: 'lab_forks',
+        hostCpus: availableParallelism(),
+        forkMemoryBytes: LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
+      }
+    : { kind: 'shared_target', sandboxReplCapacity: resolveLiveSandboxReplCapacity() }
 
 /**
  * Where the run's explore rounds send: each on its own lab fork, or the shared target. A remote target's fork universe
@@ -97,7 +119,11 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
   ]
   return {
     vaultSecrets,
-    hostMemory: () => ({ memAvailableBytes: readHostAvailMemBytes(), standbyReserveBytes }),
+    hostMemory: () => ({
+      memAvailableBytes: readHostAvailMemBytes(),
+      standbyReserveBytes,
+      proverCapacity: proverCapacityOf(seam.v9ForkUniverse, target),
+    }),
     labCopy: () => seam.v9LabCopy.state(),
     phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],

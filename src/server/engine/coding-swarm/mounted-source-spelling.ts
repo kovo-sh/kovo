@@ -107,14 +107,14 @@ function isObservedPair(
 const isBare = ({ dispatch, opId }: SurfaceOperation): boolean => dispatch === '' && opId === ''
 
 /** Whether a template names anything: one without a literal segment (`/`, `/:id`) matches any path. */
-const hasLiteral = (template: string): boolean =>
+export const hasLiteral = (template: string): boolean =>
   template.split('/').some(s => s !== '' && s !== ':id')
 
 /**
- * The numeric mount each origin's live paths run through (`observedNumericMountOf`), read off the templates that answered and
- * the concrete paths kept for them. A path that only redirects to itself under a prefix is not served where it is spelled.
+ * Each origin's live paths: the templates that answered and the concrete paths kept for them. A path that only redirects to
+ * itself under a prefix is not served where it is spelled.
  */
-function numericMountsOf(
+function livePathsOf(
   operations: readonly SurfaceOperationRecord[],
 ): ReadonlyMap<CanonicalOrigin, readonly string[]> {
   const livePaths = new Map<CanonicalOrigin, string[]>()
@@ -128,7 +128,7 @@ function numericMountsOf(
     livePaths.set(identity.origin, known)
     known.push(template, ...(liveExemplar === null ? [] : [liveExemplar]))
   }
-  return new Map([...livePaths].map(([origin, paths]) => [origin, observedNumericMountOf(paths)]))
+  return livePaths
 }
 
 /**
@@ -221,6 +221,50 @@ function handlerMountsOf(
 const withCollection = (template: string): string[] =>
   template.endsWith('/:id') ? [template, template.slice(0, -'/:id'.length) || '/'] : [template]
 
+/** Where one run's app is mounted, as its own answers tell. */
+export interface ObservedMounts {
+  /** Every mount prefix observed on an origin, its number spelled `:id` as in the ledger's templates. */
+  readonly prefixes: ReadonlyMap<CanonicalOrigin, ReadonlySet<string>>
+  /** Each operation the app redirected to its mounted twin (`redirectedRecordOf`). */
+  readonly redirected: ReadonlyMap<SurfaceOperationRecord, SurfaceOperationRecord>
+  readonly livePaths: ReadonlyMap<CanonicalOrigin, readonly string[]>
+  /** The numeric mount each origin's live paths run through (`observedNumericMountOf`). */
+  readonly numericMounts: ReadonlyMap<CanonicalOrigin, readonly string[]>
+}
+
+export function observedMountsOf(
+  operations: readonly SurfaceOperationRecord[],
+  mounts: readonly ObservedMountFact[],
+): ObservedMounts {
+  const byKey = new Map(
+    operations.map(o => [placeOf(o.identity.origin, o.identity.operation.key), o]),
+  )
+  const prefixes = new Map<CanonicalOrigin, Set<string>>()
+  const observe = (origin: CanonicalOrigin, path: string): void => {
+    const prefix = path.endsWith('/') ? path.slice(0, -1) : path
+    if (prefix !== '') prefixes.set(origin, (prefixes.get(origin) ?? new Set()).add(prefix))
+  }
+  // A `root_redirect` / `auth_path` sighting counts as the path it is, never the directory above it: `/ctx/login` names a
+  // page, `/ctx/` a mount. Either way only an answer beneath it (`isObservedPair`) makes it one.
+  for (const m of mounts) observe(m.origin, m.path)
+  const livePaths = livePathsOf(operations)
+  const numericMounts = new Map(
+    [...livePaths].map(([origin, paths]) => [origin, observedNumericMountOf(paths)]),
+  )
+  // The ledger spells the number `:id`, in templates and redirect targets alike.
+  for (const [origin, mount] of numericMounts)
+    if (mount.length > 0) observe(origin, `/${[...mount.slice(0, -1), ':id'].join('/')}`)
+  const redirected = new Map<SurfaceOperationRecord, SurfaceOperationRecord>()
+  for (const o of operations) {
+    const record = redirectedRecordOf(o, byKey, numericMounts.get(o.identity.origin))
+    if (record === null) continue
+    redirected.set(o, record)
+    const { origin, operation } = record.identity
+    observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
+  }
+  return { prefixes, redirected, livePaths, numericMounts }
+}
+
 /**
  * Reads the mounted spellings of each operation: the one the app redirected it to, else, for a source spelling the app
  * does not serve as spelled, every operation an observed mount of its origin or of its handler file joins it to, where a
@@ -254,26 +298,7 @@ export function mountedSpellingsOf(
           (isRedirect(a.status) && a.locationTemplate === joinMountPath(prefix, path)),
       ),
     )
-  const prefixes = new Map<CanonicalOrigin, Set<string>>()
-  const observe = (origin: CanonicalOrigin, path: string): void => {
-    const prefix = path.endsWith('/') ? path.slice(0, -1) : path
-    if (prefix !== '') prefixes.set(origin, (prefixes.get(origin) ?? new Set()).add(prefix))
-  }
-  // A `root_redirect` / `auth_path` sighting counts as the path it is, never the directory above it: `/ctx/login` names a
-  // page, `/ctx/` a mount. Either way only an answer beneath it (`isObservedPair`) makes it one.
-  for (const m of mounts) observe(m.origin, m.path)
-  // The ledger spells the number `:id`, in templates and redirect targets alike.
-  const numericMounts = numericMountsOf(operations)
-  for (const [origin, mount] of numericMounts)
-    if (mount.length > 0) observe(origin, `/${[...mount.slice(0, -1), ':id'].join('/')}`)
-  const redirected = new Map<SurfaceOperationRecord, SurfaceOperationRecord>()
-  for (const o of operations) {
-    const record = redirectedRecordOf(o, byKey, numericMounts.get(o.identity.origin))
-    if (record === null) continue
-    redirected.set(o, record)
-    const { origin, operation } = record.identity
-    observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
-  }
+  const { prefixes, redirected } = observedMountsOf(operations, mounts)
   const mountsOfHandler = handlerMountsOf(operations)
   return o => {
     const to = redirected.get(o)

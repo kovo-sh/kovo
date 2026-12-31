@@ -127,7 +127,14 @@ describe('a search route proved as a tenancy read', () => {
     const { out, counters, why } = await prove(TWO_WORKSPACES)
     assert.ok((counters[REFUSED] ?? 0) > 0, why)
     assert.deepEqual([out.confirmed, out.reasonCode], [false, 'effect_policy_open'], why)
-    assert.deepEqual(factOf(out), { kind: 'policy_effect_sealed', effect: 'disclosure' }, why)
+    assert.deepEqual(
+      factOf(out),
+      {
+        ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
+        sealedClaims: ['tenancy_canary'],
+      },
+      why,
+    )
     assert.match(diagnosisOf(out), /already sealed for Tier-2 policy review/)
   })
 })
@@ -144,6 +151,7 @@ describe('the documented role probe of a search route', () => {
     assert.deepEqual([out.confirmed, out.reasonCode], [false, 'effect_policy_open'], why)
     const fact = factOf(out)
     assert.ok(fact?.kind === 'role_premise_gap' && fact.wireEffectSealed, why)
+    assert.deepEqual(fact.sealedClaims, ['access_control'], why)
   })
 
   it('clean twin: the refused role leaves no lead', async () => {

@@ -161,6 +161,7 @@ export class RunSurfaceLedger {
   /** Id-shaped literal templates per origin, which a concrete request is read against (`identityOf`). */
   private readonly templates = new Map<CanonicalOrigin, OperationTemplateIndex>()
   private readonly mounts = new Map<string, ObservedMountFact>()
+  private answerMoves = 0
   /** The operations a spec or schema read this session declares no parameter on. */
   private readonly inputless = new Set<ScopedOperationKey>()
   /** The operations some spec read this session declares an input on that the host could not read. */
@@ -174,6 +175,11 @@ export class RunSurfaceLedger {
     invalid_operation: 0,
     invalid_mount_path: 0,
     unbound_exchange: 0,
+  }
+
+  /** Moves whenever an answer, a live path or a mount sighting is added: what tells where the app is mounted. */
+  get answerRevision(): number {
+    return this.answerMoves
   }
 
   /** The operation a concrete request names, given every template recorded so far. */
@@ -287,7 +293,10 @@ export class RunSurfaceLedger {
     const result = this.identityOf(exchange, formPairs)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
-    entry.liveExemplar ??= liveExemplar
+    if (entry.liveExemplar === null && liveExemplar !== null) {
+      entry.liveExemplar = liveExemplar
+      this.answerMoves += 1
+    }
     const action = isServedAnswer(sighting)
       ? undeclaredActionOf(exchange, result.identity.operation)
       : null
@@ -295,7 +304,10 @@ export class RunSurfaceLedger {
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
     const slot = answerSlot(answer)
     const fresh = !entry.answers.has(slot)
-    if (fresh) entry.answers.set(slot, answer)
+    if (fresh) {
+      entry.answers.set(slot, answer)
+      this.answerMoves += 1
+    }
     return { kind: 'recorded', key: result.identity.key, fresh }
   }
 
@@ -322,6 +334,7 @@ export class RunSurfaceLedger {
     if (url === null || url.origin !== origin) return this.reject('invalid_mount_path')
     const fact: ObservedMountFact = { kind, origin, path: url.pathname }
     this.mounts.set(JSON.stringify([kind, origin, fact.path]), fact)
+    this.answerMoves += 1
     return { kind: 'recorded', fact }
   }
 
@@ -373,6 +386,7 @@ export class RunSurfaceLedger {
       }
     }
     for (const m of prior.mounts) this.mounts.set(JSON.stringify([m.kind, m.origin, m.path]), m)
+    this.answerMoves += 1
   }
 
   /** One operation as recorded so far (`null`: nothing named or answered it). */
@@ -404,6 +418,7 @@ export class RunSurfaceLedger {
     this.inputless.clear()
     this.unreadParams.clear()
     this.routeDirs.clear()
+    this.answerMoves += 1
   }
 
   /** Specs and sources write templates; a browser frame or a sign-in is one concrete request. */

@@ -47,15 +47,15 @@ import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { oracleRefSettles, parseOracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import {
+  oracleRefSettles,
+  parseOracleRef,
+  routesOfLabel,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
-import {
-  confirmedRouteOf,
-  leadRouteFor,
-  withoutPageFilters,
-  type DeclaredVariants,
-} from './lead-page-filter.ts'
+import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
+import { LeadRouteReader, type LeadRouteLedger } from './lead-route-reader.ts'
 import {
   transitionLead,
   type BoardLeadState,
@@ -68,6 +68,7 @@ import {
   type EnforcedControlWire,
   type LeadWireRow,
 } from './lead-wire-answer.ts'
+import { leadsSealedBy } from './policy-sealed-leads.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -310,8 +311,8 @@ export class BoardLeadLifecycle {
   /** The anomalies in which the wire served what a lead may claim: one entry per kind and operation, never a board post. */
   private readonly anomalies: WireAnomaly[] = []
   private readonly count: (name: string) => void
-  /** The run's surface ledger once the coordinator binds it; a board without one knows of no declared variant. */
-  private declared: DeclaredVariants = { declaredPairsOf: () => new Set() }
+  /** Reads the run's surface ledger once the coordinator binds it; a board without one knows of no variant and no mount. */
+  private readonly routes = new LeadRouteReader()
   /** The unrouted lead `attachRoute` is posting the routed form of: that post is born in its place. */
   private attaching: { readonly row: BoardLeadRow; readonly state: LiveLeadState } | null = null
 
@@ -319,19 +320,20 @@ export class BoardLeadLifecycle {
     this.count = count
   }
 
-  /** Bind the ledger of the variants source and specs declare, read again at each match: one may be declared later. */
-  bindDeclaredVariants(declared: DeclaredVariants): void {
-    this.declared = declared
+  /** Bind the ledger of declared variants and observed mounts, read again at each match: one may be recorded later. */
+  bindDeclaredVariants(ledger: LeadRouteLedger): void {
+    this.routes.bind(ledger)
   }
 
   /** `at` naming the operation its route is about: undeclared page filters left out (`withoutPageFilters`). */
   private operationNamedBy(at: LeadRoute): LeadRoute {
-    return at.route === null ? at : { ...at, route: withoutPageFilters(at.route, this.declared) }
+    const { declared } = this.routes
+    return at.route === null ? at : { ...at, route: withoutPageFilters(at.route, declared) }
   }
 
   /** The operation a confirmed proof is boarded under (`confirmedRouteOf`). */
   confirmedRoute(operation: CanonicalOperationKey): CanonicalOperationKey {
-    return confirmedRouteOf(operation, this.declared)
+    return confirmedRouteOf(operation, this.routes.declared)
   }
 
   /** Whether a confirmation settles `lead`; one of another handler of its page script never does (`leadRouteFor`). */
@@ -339,33 +341,17 @@ export class BoardLeadLifecycle {
     return this.asSentBy(lead, c).some(on => confirmationSettlesLead(on, c))
   }
 
-  /** `lead` on each route it names, as a confirmation's request is matched to it (`leadRouteFor`). */
+  /** `lead` on each route it names, as a confirmation's request is matched to it. */
   private asSentBy<L extends SettleableLead>(lead: L, c: AttemptConfirmation): readonly L[] {
-    const { operationKey } = c
-    if (operationKey === null) return [lead]
-    return leadOnEachRoute(lead).map(on =>
-      on.route === null
-        ? on
-        : { ...on, route: leadRouteFor(on.route, operationKey, this.declared) },
-    )
+    const { origin, operationKey } = c
+    return operationKey === null ? [lead] : this.routes.asSentBy(lead, { origin, operationKey })
   }
 
   /** The recorded exchanges on an operation a lead or a frontier claim names. */
   rowsOnRoute(rows: readonly LeadWireRow[], at: LeadRoute): LeadWireRow[] {
     return rows.filter(r => {
       const operationKey = parseVariantOperationKey(r.op)
-      return operationKey !== null && this.isOnRoute(at, { origin: r.origin, operationKey })
-    })
-  }
-
-  /** Whether a request was sent to an operation `at` names. */
-  private isOnRoute(
-    at: LeadRoute,
-    sent: { readonly origin: CanonicalOrigin | null; readonly operationKey: CanonicalOperationKey },
-  ): boolean {
-    return leadRoutesOf(at).some(named => {
-      const route = leadRouteFor(named, sent.operationKey, this.declared)
-      return operationMatchesLeadRoute({ origin: at.origin, route }, sent)
+      return operationKey !== null && this.routes.isOnRoute(at, { origin: r.origin, operationKey })
     })
   }
 
@@ -425,27 +411,16 @@ export class BoardLeadLifecycle {
 
   /**
    * Settle the prover's own leads (held, or posted by it and still open) that a sealed effect is of: the host-attested
-   * route, the proved oracle, and a claim about the whole operation. As with a confirmation, a lead naming no oracle
-   * settles only while it is the one its prover holds on that route.
+   * route and the claims the host sealed (`leadsSealedBy`). As with a confirmation, a lead naming no oracle settles only
+   * while it is the one its prover holds on that route.
    */
   private settlePolicySealed(workerId: string, roundId: string, outcome: ObservedProof): void {
     const operationKey = attestedOperationOf(outcome)
     if (operationKey === null) return this.count('board.policy_sealed_unattested')
     const sent = { origin: attestedOriginOf(outcome), operationKey }
     const oracle = outcome.oracle ?? null
-    const own = this.rows().filter(({ lead }) => this.isOnRoute(lead, sent))
-    const named = own.filter(
-      ({ lead, state }) =>
-        (holdsClaim(state, workerId) || (state.kind === 'open' && lead.workerId === workerId)) &&
-        lead.input.kind === 'whole_operation' &&
-        lead.oracle !== null &&
-        oracle !== null &&
-        oracleRefSettles(parseOracleRef(lead.oracle), parseOracleRef(oracle)),
-    )
-    const unnamed = own.filter(
-      ({ lead, state }) =>
-        holdsClaim(state, workerId) && lead.oracle === null && lead.input.kind === 'unstated',
-    )
+    const onRoute = this.rows().filter(({ lead }) => this.routes.isOnRoute(lead, sent))
+    const { named, unnamed } = leadsSealedBy(onRoute, workerId, outcome)
     if (unnamed.length > 1) this.count('board.lead_claimed_settlement_ambiguous')
     for (const row of [...named, ...(unnamed.length === 1 ? unnamed : [])]) {
       this.apply(row, { kind: 'proof_policy_sealed', roundId, oracle })
@@ -634,6 +609,7 @@ export class BoardLeadLifecycle {
     this.rejectedRounds.clear()
     this.enforcedRounds.clear()
     this.anomalies.length = 0
+    this.routes.clear()
   }
 
   /** A posted lead opens; the routed form of an attached one takes that lead's state over. */
@@ -654,8 +630,12 @@ export class BoardLeadLifecycle {
   /** The kept anomalies on the operation a lead names. */
   private anomaliesOn(at: LeadRoute): readonly WireAnomaly[] {
     const named = leadOnEachRoute(at).map(on => this.operationNamedBy(on))
-    return this.anomalies.filter(a =>
-      named.some(on => routesMeet(on, { origin: a.servedBy.origin, route: a.route })),
+    return this.anomalies.filter(({ servedBy: { origin }, route }) =>
+      named.some(
+        on =>
+          routesMeet(on, { origin, route }) ||
+          this.routes.isOnRoute(on, { origin, operationKey: route }),
+      ),
     )
   }
 
@@ -717,7 +697,11 @@ export class BoardLeadLifecycle {
     if (!wasHeld)
       return `proof ${roundId} settled before you claimed the lead: prove it again and cite the new [p<N>]`
     if (at.oracle === null) return null
-    return oracleRefSettles(parseOracleRef(at.oracle), parseOracleRef(proof.oracle))
+    // A lead may name the claim a route is sealed under (`access_control`) instead of the route.
+    const [route, ...others] = routesOfLabel(at.oracle)
+    const isListed = parseOracleRef(at.oracle).kind !== 'unlisted'
+    const claim = isListed || route === undefined || others.length > 0 ? at.oracle : route.canonical
+    return oracleRefSettles(parseOracleRef(claim), parseOracleRef(proof.oracle))
       ? null
       : `proof ${roundId} judged ${proof.oracle}, not the lead's ${at.oracle}, so it rules nothing out here`
   }

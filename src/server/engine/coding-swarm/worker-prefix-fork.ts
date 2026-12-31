@@ -25,7 +25,7 @@ import type { ContextMessage } from '../engine-contracts.ts'
 import {
   oracleRefSettles,
   parseOracleRef,
-  resolveOracleRoute,
+  routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
@@ -105,8 +105,8 @@ export type SettleableLead = LeadAnchor & { readonly input: LeadInput }
  * at a sink is one input's; a flaw in state or across sites is the operation's.
  */
 export function leadInputOf(oracle: string | null, named: MutatedInput | null): LeadInput {
-  const route = resolveOracleRoute(oracle)
-  if (route !== null && route.spec.effectPlane !== 'sink_boundary')
+  const routes = oracle === null ? [] : routesOfLabel(oracle)
+  if (routes.length > 0 && routes.every(r => r.spec.effectPlane !== 'sink_boundary'))
     return { kind: 'whole_operation' }
   const input = normalizeMutatedInput(named)
   return input === null ? { kind: 'unstated' } : { kind: 'named', input }

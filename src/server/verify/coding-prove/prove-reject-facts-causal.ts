@@ -101,6 +101,8 @@ export interface MintFreeWriteMissFacts {
 export interface PolicyEffectSealedFacts {
   readonly kind: 'policy_effect_sealed'
   readonly effect: LiveEffectWitness['kind']
+  /** The round's open claims whose live effect the review admits, by the names their capsules are sealed under (`sealedAs`). */
+  readonly sealedClaims: readonly string[]
 }
 
 /**
