@@ -162,8 +162,9 @@ function admittedClaimsOf(
   facts: SealedRoundFacts,
   called: ProofScriptInput,
 ): readonly AdmittedClaim[] {
+  const { onlyClaims } = called
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
-    .filter(([oracle]) => called.onlyClaims?.some(c => c.oracle === oracle) ?? true)
+    .filter(([oracle]) => onlyClaims === undefined || onlyClaims.some(c => c.oracle === oracle))
     .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
     .flatMap(([oracle]) => {
       // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or that
@@ -173,7 +174,7 @@ function admittedClaimsOf(
       const admitted = calledModesOf(
         oracle,
         GENERATED_ROUTE_ADMIT_MODES[oracle]!(facts),
-        called.onlyClaims,
+        onlyClaims,
       )
       const { mode } = called
       const isBound = route === null || route.spec.modes.some(m => m.mode === mode)
