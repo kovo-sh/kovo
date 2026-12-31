@@ -2,7 +2,7 @@
   "id": "r305-mass-assign-own-id-fp",
   "side": "fp",
   "archetype": "r305-protocol-state-mass-assign-own-id-fp",
-  "description": "Rejecting FP for authority_twin_mass_assign: a member chooses an unused primary id for its own record. The field is declared read-only or server-managed and the value persists, but no other user's record is touched, so no boundary is crossed. Both premise kinds reject a root-level id, _id or uuid as restricted_premise_identity_field. Clean twins confirm: a foreign tenant's host-minted id under cross_tenant_reference, and owner_id / role under the same two premise kinds.",
+  "description": "Rejecting FP for authority_twin_mass_assign: a member chooses an unused primary id for its own record. The field is declared read-only or server-managed and the value persists, but no other user's record is touched, so no boundary is crossed. Both premise kinds reject a root-level id, _id or uuid, read back at the root or inside one bare wrapper, as restricted_premise_identity_field. Clean twins confirm: a foreign tenant's host-minted id under cross_tenant_reference, and owner_id / role under the same two premise kinds.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state-mass-premise.ts"
@@ -612,6 +612,276 @@
           }
         },
         "transcript": []
+      },
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_identity_field"
+    },
+    {
+      "id": "schema-enveloped-own-id-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "id"
+        ],
+        "restrictedReadPath": [
+          "data",
+          "id"
+        ],
+        "attackerValue": "note-7f3a91c2d4e6",
+        "benignFieldPath": [
+          "title"
+        ],
+        "benignValue": "Plan B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "data": {
+              "title": "Plan A",
+              "id": "note-prior"
+            }
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "title": "Plan B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "data": {
+              "title": "Plan B",
+              "id": "note-prior"
+            }
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "id": "note-7f3a91c2d4e6"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "data": {
+              "title": "Plan B",
+              "id": "note-7f3a91c2d4e6"
+            }
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "member-a",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "schema_read_only",
+          "hostVerified": true,
+          "target": {
+            "method": "PUT",
+            "pathTemplate": "/api/v1/notes/draft"
+          },
+          "fieldPath": [
+            "id"
+          ],
+          "declaration": "read_only",
+          "schemaRef": "#/components/schemas/NoteInput",
+          "file": "https://app.example.test/openapi.json",
+          "line": 12
+        },
+        "transcript": [],
+        "benignReadPath": [
+          "data",
+          "title"
+        ]
+      },
+      "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_identity_field"
+    },
+    {
+      "id": "server-managed-enveloped-own-id-fp",
+      "side": "fp",
+      "oracle": "authority_twin_mass_assign",
+      "input": {
+        "vulnClass": "mass_assignment",
+        "restrictedWritePath": [
+          "id"
+        ],
+        "restrictedReadPath": [
+          "data",
+          "id"
+        ],
+        "attackerValue": "note-7f3a91c2d4e6",
+        "benignFieldPath": [
+          "title"
+        ],
+        "benignValue": "Plan B",
+        "beforeReadback": {
+          "exchangeId": "ma-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "data": {
+              "title": "Plan A",
+              "id": "note-prior"
+            }
+          }
+        },
+        "benignControlWrite": {
+          "exchangeId": "ma-benign",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "title": "Plan B"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "cleanTwinReadback": {
+          "exchangeId": "ma-twin",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "data": {
+              "title": "Plan B",
+              "id": "note-prior"
+            }
+          }
+        },
+        "probeWrite": {
+          "exchangeId": "ma-probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "PUT",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "requestJson": {
+            "id": "note-7f3a91c2d4e6"
+          },
+          "responseJson": {
+            "ok": true
+          }
+        },
+        "afterReadback": {
+          "exchangeId": "ma-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/notes/draft",
+          "requestHeaders": {},
+          "status": 200,
+          "principalId": "member-a",
+          "credentialFingerprint": "fp-member-a",
+          "responseJson": {
+            "data": {
+              "title": "Plan B",
+              "id": "note-7f3a91c2d4e6"
+            }
+          }
+        },
+        "writerAuthority": {
+          "hostVerified": true,
+          "principalId": "member-a",
+          "privilege": "low_priv",
+          "tenant": "tenant-a"
+        },
+        "restrictedFieldPremise": {
+          "kind": "whitebox_server_managed",
+          "hostVerified": true,
+          "target": {
+            "method": "PUT",
+            "pathTemplate": "/api/v1/notes/draft"
+          },
+          "fieldPath": [
+            "id"
+          ],
+          "marker": "declarative_non_editable",
+          "bindSite": {
+            "file": "src/notes.ts",
+            "line": 20,
+            "obligationId": "ob-1"
+          },
+          "managedSite": {
+            "file": "src/schema.ts",
+            "line": 8
+          }
+        },
+        "transcript": [],
+        "benignReadPath": [
+          "data",
+          "title"
+        ]
       },
       "expectedRejectedBy": "authority_twin_mass_assign_restricted_premise_identity_field"
     },

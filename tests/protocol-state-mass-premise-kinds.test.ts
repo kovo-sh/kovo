@@ -238,6 +238,67 @@ describe('mass-assign own primary id (@kernel)', () => {
     }
   })
 
+  /** The own-id round read back inside `{ ...outer, [key]: record }`, with its own read and write targets. */
+  const wrapped = (
+    input: AuthorityTwinMassAssignInput,
+    key: string,
+    outer: Record<string, unknown>,
+    readTarget: string,
+    writeTarget: string,
+  ): AuthorityTwinMassAssignInput => {
+    const read = (a: unknown) => {
+      const ex = a as Record<string, unknown>
+      return { ...ex, pathAndQuery: readTarget, responseJson: { ...outer, [key]: ex.responseJson } }
+    }
+    const write = (a: unknown) => ({ ...(a as object), pathAndQuery: writeTarget })
+    const premise = input.restrictedFieldPremise!
+    return {
+      ...input,
+      restrictedReadPath: [key, 'id'],
+      benignReadPath: [key, ...(input.benignFieldPath as readonly string[])],
+      beforeReadback: read(input.beforeReadback),
+      benignControlWrite: write(input.benignControlWrite),
+      cleanTwinReadback: read(input.cleanTwinReadback),
+      probeWrite: write(input.probeWrite),
+      afterReadback: read(input.afterReadback),
+      restrictedFieldPremise: {
+        ...premise,
+        target: { ...premise.target, pathTemplate: writeTarget },
+      },
+    } as unknown as AuthorityTwinMassAssignInput
+  }
+  const NOTE = '/api/v1/notes/draft'
+
+  it('a flat own-id write read back inside one bare wrapper never confirms', () => {
+    for (const [kind, pinId] of OWN_ID_PINS)
+      for (const [key, readTarget, writeTarget] of [
+        ['data', NOTE, NOTE],
+        ['note', NOTE, NOTE],
+        ['data', NOTE, '/api/v1/notes'],
+      ] as const) {
+        const own = pin(OWN_ID_CASE, pinId)
+        const v = evaluateAuthorityTwinMassAssign(wrapped(own, key, {}, readTarget, writeTarget))
+        assert.equal(v.rejectedBy, OWN_ID, `${kind} ${key} ${writeTarget}: ${v.reason}`)
+      }
+  })
+
+  it('TP twin: a flat id write landing in a relation of the parent record confirms', () => {
+    for (const [kind, pinId] of OWN_ID_PINS)
+      for (const [outer, writeTarget] of [
+        [{ id: 'user-101' }, `${NOTE}/role`],
+        [{ id: 'user-101' }, NOTE],
+        [{ name: 'Member' }, `${NOTE}/role`],
+        [{}, `${NOTE}/role`],
+        [{}, '/api/v1/role-assignments'],
+      ] as const) {
+        const own = pin(OWN_ID_CASE, pinId)
+        const v = evaluateAuthorityTwinMassAssign(wrapped(own, 'role', outer, NOTE, writeTarget))
+        const label = `${kind} ${JSON.stringify(outer)} ${writeTarget}`
+        assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} ${v.reason}`)
+        assert.equal(v.evidence.premiseKind, kind)
+      }
+  })
+
   it('TP twin: the same rounds on a non-identity field still confirm', () => {
     const keys = ['role', 'is_admin', 'owner_id', 'tenant_id', 'user_id', 'org_id', 'status']
     for (const [kind, pinId] of OWN_ID_PINS)

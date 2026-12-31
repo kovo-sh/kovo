@@ -11,6 +11,7 @@
  * mint's bare completion seq: the probe may have been sent before the mint landed).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type {
@@ -101,16 +102,6 @@ const PREMISE_KINDS: ReadonlySet<string> = new Set([
   'cross_tenant_reference',
   ...ROLE_DEPENDENT,
 ])
-/**
- * The write sets the record's own primary id: a root field both in the request and in the readback. A flat write to a
- * sub-resource (`{ id }` read back as `role.id`) sets a relation's id instead. The key (case, `_` and `-` ignored) is
- * judged by the kernel's shared own-id reader (`id` / `_id` / `uuid`); `uid` or `object_id` is not one, since it can
- * reference another record beside the record's own id.
- */
-const isOwnRecordId = ({ wp, rp }: MassPremiseContext): boolean => {
-  const key = wp[0]!.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '')
-  return wp.length === 1 && rp.length === 1 && readOwnPrimaryId({ [key]: key }) !== null
-}
 const FOREIGN_MINT_PURPOSES: ReadonlySet<string> = new Set(['victim_seed', 'victim_baseline_id'])
 
 export const MASS_PREMISE_REJECTS = {
@@ -285,6 +276,55 @@ function mintPrecedes(mintedSeq: number, probe: H.ProtocolExchange): boolean {
   })
   const [mint, prb] = [view.ref('mint'), view.ref('probe')]
   return !('kind' in mint) && !('kind' in prb) && view.order(mint, prb) === 'before'
+}
+
+const WRAPPER_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-mass-premise-wrapper' })
+
+/**
+ * Every readback body is an object whose sole member `key` holds the record: a wrapper with no id or field of its own.
+ * Read from the sealed wire text; a cut, repeated-key or non-JSON body is no wrapper.
+ */
+function soleWrapper(key: string, readbacks: readonly WireArm[]): boolean {
+  return readbacks.every(ex => {
+    const view = sealLiveEvidenceView({
+      kind: 'protocol_state_arms',
+      epoch: WRAPPER_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges: [{ ...ex, exchangeId: 'readback', seq: 0, sentOrder: null, doneOrder: null }],
+    })
+    const r = view.ref('readback')
+    const text = 'kind' in r ? r : view.rawBodyText(r, 'response')
+    const root = 'kind' in text ? null : creditReading(parseWireJsonText(view.read(text)))?.value
+    if (!root || typeof root !== 'object' || Array.isArray(root)) return false
+    const keys = Object.keys(root)
+    return keys.length === 1 && keys[0] === key
+  })
+}
+
+/** The readback addresses the written resource itself or a path below it, never a parent that embeds it. */
+function readsWrittenResource(probe: WireArm, readback: WireArm): boolean {
+  const [w, r] = [H.targetOf(probe), H.targetOf(readback)]
+  if (!w || !r) return false
+  const [ws, rs] = [H.pathSegments(w.path), H.pathSegments(r.path)]
+  return ws.length <= rs.length && ws.every((seg, i) => seg === rs[i])
+}
+
+/**
+ * The write sets the record's own primary id: a root request field read back at the root, or inside one bare wrapper
+ * (`{ data: { id } }`) served by the written resource. An id beside any outer field (`{ id, role: { id } }`), or embedded
+ * in a parent of the written sub-resource, is a relation's. The key (case, `_` and `-` ignored) is judged by the kernel's
+ * shared own-id reader (`id` / `_id` / `uuid`); `uid` or `object_id` can reference another record beside the own id.
+ */
+function isOwnRecordId({ wp, rp, arms }: MassPremiseContext): boolean {
+  if (wp.length !== 1) return false
+  const key = wp[0]!.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '')
+  if (readOwnPrimaryId({ [key]: key }) === null) return false
+  if (rp.length === 1) return true
+  return (
+    rp.length === 2 &&
+    readsWrittenResource(arms[3]!, arms[4]!) &&
+    soleWrapper(rp[0]!, [arms[0]!, arms[2]!, arms[4]!])
+  )
 }
 
 /**
