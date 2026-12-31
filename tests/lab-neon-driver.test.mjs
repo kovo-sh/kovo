@@ -11,7 +11,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { checkDriver } from '../packages/cli/assets/lab-neon/check.mjs'
-import { DATABASE_HOST, parseSettings, SQL_HOST } from '../packages/cli/assets/lab-neon/settings.mjs'
+import {
+  DATABASE_HOST,
+  parseSettings,
+  SQL_HOST,
+} from '../packages/cli/assets/lab-neon/settings.mjs'
 import { readCall, Refused } from '../packages/cli/assets/lab-neon/sql-over-http.mjs'
 import { createLabCa, issueLeaf } from '../packages/cli/src/lab-ca.mjs'
 import {
@@ -55,14 +59,20 @@ test('a query goes to the database of the lab, with the login that the app sent'
 test("a list of queries starts a transaction with the driver's three settings", () => {
   const begin = changes => call(changes, { queries: [ONE] }).begin
   assert.equal(begin(), 'begin')
-  assert.equal(begin({ 'neon-batch-isolation-level': 'RepeatableRead' }), 'begin isolation level repeatable read')
+  assert.equal(
+    begin({ 'neon-batch-isolation-level': 'RepeatableRead' }),
+    'begin isolation level repeatable read',
+  )
   const all = {
     'neon-batch-isolation-level': 'Serializable',
     'neon-batch-read-only': 'true',
     'neon-batch-deferrable': 'true',
   }
   assert.equal(begin(all), 'begin isolation level serializable read only deferrable')
-  assert.equal(begin({ 'neon-batch-read-only': 'false', 'neon-batch-deferrable': 'false' }), 'begin')
+  assert.equal(
+    begin({ 'neon-batch-read-only': 'false', 'neon-batch-deferrable': 'false' }),
+    'begin',
+  )
   assert.deepEqual(call({}, { queries: [] }).queries, [])
 })
 
@@ -70,18 +80,34 @@ test('what the driver never sends is refused, and the words repeat nothing of it
   const to = address => ({ 'neon-connection-string': address })
   const secret = 'a-secret-value'
   for (const [changes, body, says] of [
-    [to(ADDRESS.replace(DATABASE_HOST, `ep-${secret}.us-east-1.aws.neon.tech`)), ONE, /database is at ep-kovo-lab/],
+    [
+      to(ADDRESS.replace(DATABASE_HOST, `ep-${secret}.us-east-1.aws.neon.tech`)),
+      ONE,
+      /database is at ep-kovo-lab/,
+    ],
     [to(ADDRESS.replace(DATABASE_HOST, 'db')), ONE, /and nowhere else/],
     [to(ADDRESS.replace(/app$/, secret)), ONE, /has one database/],
-    [to(`postgresql://${secret}@${DATABASE_HOST}/app`), ONE, /needs user, password, host and database/],
+    [
+      to(`postgresql://${secret}@${DATABASE_HOST}/app`),
+      ONE,
+      /needs user, password, host and database/,
+    ],
     [to(`mysql://app:${secret}@${DATABASE_HOST}/app`), ONE, /needs user, password/],
     [to(undefined), ONE, /needs user, password/],
     [{ authorization: `Bearer ${secret}` }, ONE, /no `authToken`/],
     [{ 'neon-raw-text-output': undefined }, ONE, /rows as arrays of texts only/],
     [{ 'neon-array-mode': 'false' }, ONE, /rows as arrays of texts only/],
-    [{ 'neon-batch-isolation-level': `Serializable; ${secret}` }, { queries: [ONE] }, /no such isolation level/],
+    [
+      { 'neon-batch-isolation-level': `Serializable; ${secret}` },
+      { queries: [ONE] },
+      /no such isolation level/,
+    ],
     [{ 'neon-batch-isolation-level': 'toString' }, { queries: [ONE] }, /no such isolation level/],
-    [{ 'neon-batch-read-only': secret }, { queries: [ONE] }, /neon-batch-read-only is true or false/],
+    [
+      { 'neon-batch-read-only': secret },
+      { queries: [ONE] },
+      /neon-batch-read-only is true or false/,
+    ],
     [{}, { query: secret }, /not what Neon's driver sends/],
     [{}, { query: 'select $1', params: [{ a: secret }] }, /not what Neon's driver sends/],
     [{}, { queries: [ONE, secret] }, /not what Neon's driver sends/],
@@ -160,7 +186,9 @@ test('Kovo refuses a database that takes every password, and a host that would a
   const fit = checkServicesLab(services, { services: { db } })
   assert.match(fit.hint, /^db takes every password/)
   for (const host of [SQL_HOST, DATABASE_HOST]) {
-    const { reason } = readSignInServices(labWith(t, {}, { externalServices: [{ name: 'Neon', host, mode: 'test' }] }))
+    const { reason } = readSignInServices(
+      labWith(t, {}, { externalServices: [{ name: 'Neon', host, mode: 'test' }] }),
+    )
     assert.ok(reason.includes(`answers for ${host}, which externalServices also lists`), reason)
   }
 })
@@ -176,7 +204,11 @@ test('the check asks each way with the right and with a wrong password, and one 
       assert.deepEqual([host, method, path], [SQL_HOST, 'POST', '/sql'])
       return next(readCall(headers, body, DATABASE).login.password)
     }
-    const report = await checkDriver({ database: DATABASE, ask, askSocket: async password => next(password) })
+    const report = await checkDriver({
+      database: DATABASE,
+      ask,
+      askSocket: async password => next(password),
+    })
     return { report, asked }
   }
   const { report, asked } = await checked(-1)
@@ -192,7 +224,8 @@ test('the check asks each way with the right and with a wrong password, and one 
   for (let n = 0; n < asked; n++)
     for (const wrong of answers) {
       const { report } = await checked(n, wrong)
-      const passes = report.kind === 'asked' && report.checks.every(({ result }) => result === 'refused')
+      const passes =
+        report.kind === 'asked' && report.checks.every(({ result }) => result === 'refused')
       assert.ok(!passes, `question ${n}: ${JSON.stringify(report)}`)
     }
 })
@@ -249,7 +282,9 @@ const EXPECTED = {
     },
     dialled: 0,
   },
-  drizzle: Object.fromEntries(WAYS.map(way => [way, { asPg: true, written: true, missing: '42P01' }])),
+  drizzle: Object.fromEntries(
+    WAYS.map(way => [way, { asPg: true, written: true, missing: '42P01' }]),
+  ),
   authToken: `${HTTP_REFUSED}the lab has no \`authToken\`, only the user and password of its database`,
   twoInOne: '42601',
   passwordWhenAsked: [{ is: 'in' }],
@@ -283,74 +318,125 @@ function buildImage(t) {
   return docker('build', '-q', dir)
 }
 
-test("Neon's driver, Drizzle and Prisma's adapter get from the lab's Postgres what `pg` gets", needsDocker, async t => {
-  const image = await buildImage(t)
-  const run = engineRun(t, probeEngines()[0])
-  // `md5` takes the current login and the older one, each from who has it. The image itself lets everybody in on 127.0.0.1.
-  const asks = { ...PG, env: ['POSTGRES_PASSWORD=su_pw', 'POSTGRES_INITDB_ARGS=--auth-host=md5'] }
-  const names = [SQL_HOST, DATABASE_HOST, 'decoy.test'].map(host => `--add-host=${host}:127.0.0.1`)
-  const postgres = await run.startDb(asks, 'pg', { mounts: names })
+test(
+  "Neon's driver, Drizzle and Prisma's adapter get from the lab's Postgres what `pg` gets",
+  needsDocker,
+  async t => {
+    const image = await buildImage(t)
+    const run = engineRun(t, probeEngines()[0])
+    // `md5` takes the current login and the older one, each from who has it. The image itself lets everybody in on 127.0.0.1.
+    const asks = { ...PG, env: ['POSTGRES_PASSWORD=su_pw', 'POSTGRES_INITDB_ARGS=--auth-host=md5'] }
+    const names = [SQL_HOST, DATABASE_HOST, 'decoy.test'].map(
+      host => `--add-host=${host}:127.0.0.1`,
+    )
+    const postgres = await run.startDb(asks, 'pg', { mounts: names })
 
-  const dir = scratchDir(t, 'lab-neon-driver-')
-  const ca = createLabCa('app-a', Date.now())
-  const leaf = issueLeaf(ca, [SQL_HOST, DATABASE_HOST], Date.now())
-  const database = { host: '127.0.0.1', port: 5432, database: 'postgres', user: 'postgres', password: 'su_pw' }
-  const listen = { host: '127.0.0.1', port: 443, certFile: '/lab/cert.pem', keyFile: '/lab/key.pem' }
-  const files = {
-    'ca.pem': ca.cert,
-    'cert.pem': leaf.cert,
-    'key.pem': leaf.key,
-    'settings.json': JSON.stringify({ origin: null, listen, database }),
-  }
-  for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content)
+    const dir = scratchDir(t, 'lab-neon-driver-')
+    const ca = createLabCa('app-a', Date.now())
+    const leaf = issueLeaf(ca, [SQL_HOST, DATABASE_HOST], Date.now())
+    const database = {
+      host: '127.0.0.1',
+      port: 5432,
+      database: 'postgres',
+      user: 'postgres',
+      password: 'su_pw',
+    }
+    const listen = {
+      host: '127.0.0.1',
+      port: 443,
+      certFile: '/lab/cert.pem',
+      keyFile: '/lab/key.pem',
+    }
+    const files = {
+      'ca.pem': ca.cert,
+      'cert.pem': leaf.cert,
+      'key.pem': leaf.key,
+      'settings.json': JSON.stringify({ origin: null, listen, database }),
+    }
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content)
 
-  const out = await run.must([
-    ...['run', '--rm', '--init', '--read-only', '--tmpfs', '/tmp', ...run.labels],
-    ...hardened(`${process.getuid?.()}:${process.getgid?.()}`, `container:${postgres}`),
-    ...['packages/cli/assets', 'scripts', 'tests'].flatMap(path => [
-      '--volume',
-      `${join(ROOT, path)}:/srv/${path}:ro`,
-    ]),
-    ...['--volume', `${dir}:/lab:ro`, '--env', 'NODE_EXTRA_CA_CERTS=/lab/ca.pem', '--env', 'HOME=/tmp'],
-    ...['--', image, 'node', '/srv/tests/helpers/lab-neon-driver-questions.mjs', '/lab/settings.json'],
-  ])
-  const asked = JSON.parse(out.trim().split('\n').at(-1))
+    const out = await run.must([
+      ...['run', '--rm', '--init', '--read-only', '--tmpfs', '/tmp', ...run.labels],
+      ...hardened(`${process.getuid?.()}:${process.getgid?.()}`, `container:${postgres}`),
+      ...['packages/cli/assets', 'scripts', 'tests'].flatMap(path => [
+        '--volume',
+        `${join(ROOT, path)}:/srv/${path}:ro`,
+      ]),
+      ...[
+        '--volume',
+        `${dir}:/lab:ro`,
+        '--env',
+        'NODE_EXTRA_CA_CERTS=/lab/ca.pem',
+        '--env',
+        'HOME=/tmp',
+      ],
+      ...[
+        '--',
+        image,
+        'node',
+        '/srv/tests/helpers/lab-neon-driver-questions.mjs',
+        '/lab/settings.json',
+      ],
+    ])
+    const asked = JSON.parse(out.trim().split('\n').at(-1))
 
-  for (const [version, { 23: wrong, ...answers }] of Object.entries(asked.answers)) {
-    for (const [question, expected] of Object.entries(EXPECTED))
-      await t.test(`driver ${version}, question ${question}`, () => {
-        assert.deepEqual(answers[question], expected)
+    for (const [version, { 23: wrong, ...answers }] of Object.entries(asked.answers)) {
+      for (const [question, expected] of Object.entries(EXPECTED))
+        await t.test(`driver ${version}, question ${question}`, () => {
+          assert.deepEqual(answers[question], expected)
+        })
+      await t.test(`driver ${version}, question 23`, () => {
+        const said = 'password authentication failed for user "postgres"'
+        for (const way of WAYS)
+          assert.deepEqual(
+            [wrong[way].code, wrong[way].message, wrong[way].rows],
+            ['28P01', said, undefined],
+          )
+        assert.equal(wrong.unknownUser, '28P01')
       })
-    await t.test(`driver ${version}, question 23`, () => {
-      const said = 'password authentication failed for user "postgres"'
-      for (const way of WAYS)
-        assert.deepEqual([wrong[way].code, wrong[way].message, wrong[way].rows], ['28P01', said, undefined])
-      assert.equal(wrong.unknownUser, '28P01')
-    })
-  }
+    }
 
-  await t.test('migrations of Drizzle Kit and of `neon-http` make their tables', () => {
-    assert.deepEqual(asked.migrations, { driver: '@neondatabase/serverless', byKit: 1, byHttp: 1 })
-  })
-  await t.test("Prisma's adapter reads, and takes a transaction back", () => {
-    assert.deepEqual(asked.prisma, { rows: [[1], [2]], kept: [] })
-  })
-  await t.test('without Neon Auth in the settings nothing of it is there', () => {
-    assert.equal(asked.schemas, 0)
-    assert.deepEqual(asked.notServed, [404, 404, 404, 404])
-    assert.equal(asked.otherSocket, 'refused')
-  })
-  await t.test('a stop in the middle of two transactions ends the server, and keeps nothing of them', () => {
-    assert.deepEqual(asked.stopped, { code: 0, signal: null, running: 'cut', left: [], kept: [] })
-  })
-  await t.test('the log has the path of each request and no secret, query or value', () => {
-    assert.equal(asked.leaked, 0)
-    const known =
-      /^lab-neon (ready at https:\/\/api\.\S+\/sql|request=N method=[A-Z]+ path="[^"?]*" status=(\d{3}|none)|refused a (query|database connection): .+|a query waits until the database has a connection free|a database connection failed: \w+)$/
-    assert.deepEqual(asked.log.filter(line => !known.test(line)), [])
-    assert.ok(asked.log.includes('lab-neon request=N method=GET path="/v2" status=101'))
-    // 150 at once, and Postgres has 100.
-    assert.ok(asked.log.includes('lab-neon a query waits until the database has a connection free'))
-    assert.ok(asked.log.includes('lab-neon request=N method=POST path="/v1/sql" status=404'))
-  })
-})
+    await t.test('migrations of Drizzle Kit and of `neon-http` make their tables', () => {
+      assert.deepEqual(asked.migrations, {
+        driver: '@neondatabase/serverless',
+        byKit: 1,
+        byHttp: 1,
+      })
+    })
+    await t.test("Prisma's adapter reads, and takes a transaction back", () => {
+      assert.deepEqual(asked.prisma, { rows: [[1], [2]], kept: [] })
+    })
+    await t.test('without Neon Auth in the settings nothing of it is there', () => {
+      assert.equal(asked.schemas, 0)
+      assert.deepEqual(asked.notServed, [404, 404, 404, 404])
+      assert.equal(asked.otherSocket, 'refused')
+    })
+    await t.test(
+      'a stop in the middle of two transactions ends the server, and keeps nothing of them',
+      () => {
+        assert.deepEqual(asked.stopped, {
+          code: 0,
+          signal: null,
+          running: 'cut',
+          left: [],
+          kept: [],
+        })
+      },
+    )
+    await t.test('the log has the path of each request and no secret, query or value', () => {
+      assert.equal(asked.leaked, 0)
+      const known =
+        /^lab-neon (ready at https:\/\/api\.\S+\/sql|request=N method=[A-Z]+ path="[^"?]*" status=(\d{3}|none)|refused a (query|database connection): .+|a query waits until the database has a connection free|a database connection failed: \w+)$/
+      assert.deepEqual(
+        asked.log.filter(line => !known.test(line)),
+        [],
+      )
+      assert.ok(asked.log.includes('lab-neon request=N method=GET path="/v2" status=101'))
+      // 150 at once, and Postgres has 100.
+      assert.ok(
+        asked.log.includes('lab-neon a query waits until the database has a connection free'),
+      )
+      assert.ok(asked.log.includes('lab-neon request=N method=POST path="/v1/sql" status=404'))
+    })
+  },
+)

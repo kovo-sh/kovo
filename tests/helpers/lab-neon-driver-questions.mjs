@@ -9,8 +9,8 @@
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -22,7 +22,8 @@ import { startForTest } from './spawn-async.ts'
 const load = createRequire('/opt/client/package.json')
 const { default: pg } = await import('pg')
 const { eq, getTableColumns, sql: drizzleSql } = load('drizzle-orm')
-const { boolean, doublePrecision, integer, jsonb, numeric, pgTable, text, timestamp } = load('drizzle-orm/pg-core')
+const { boolean, doublePrecision, integer, jsonb, numeric, pgTable, text, timestamp } =
+  load('drizzle-orm/pg-core')
 const { drizzle: drizzleHttp } = load('drizzle-orm/neon-http')
 const { migrate: migrateHttp } = load('drizzle-orm/neon-http/migrator')
 const { drizzle: drizzleSocket } = load('drizzle-orm/neon-serverless')
@@ -46,7 +47,10 @@ async function startServer() {
   const server = startForTest(
     run,
     process.execPath,
-    [new URL('../../packages/cli/assets/lab-neon/server.mjs', import.meta.url).pathname, process.argv[2]],
+    [
+      new URL('../../packages/cli/assets/lab-neon/server.mjs', import.meta.url).pathname,
+      process.argv[2],
+    ],
     { cwd: tmpdir(), env: process.env },
   )
   await new Promise((resolve, reject) => {
@@ -70,8 +74,16 @@ function kindOf(value) {
 }
 /** What an error tells an app, without what only `pg` or only the driver has. */
 const errorOf = error => {
-  const { length: _, name: __, sourceError: ___, message, ...fields } = { ...error, message: error.message }
-  return Object.fromEntries(Object.entries({ message, ...fields }).filter(([, value]) => value !== undefined))
+  const {
+    length: _,
+    name: __,
+    sourceError: ___,
+    message,
+    ...fields
+  } = { ...error, message: error.message }
+  return Object.fromEntries(
+    Object.entries({ message, ...fields }).filter(([, value]) => value !== undefined),
+  )
 }
 const failure = promise =>
   promise.then(
@@ -137,13 +149,17 @@ async function askAll(driver, direct) {
     http: (text, values) => http.query(text, values),
     socket: (text, values) => pool.query(text, values),
   }
-  const shown = ({ command, rowCount, fields, rows }) => kindOf({ command, rowCount, fields: fields.map(f => ({ ...f })), rows })
+  const shown = ({ command, rowCount, fields, rows }) =>
+    kindOf({ command, rowCount, fields: fields.map(f => ({ ...f })), rows })
 
   answers[21] = {}
   for (const [way, query] of Object.entries(ways)) {
     const other = []
     for (const { text, values } of QUERIES) {
-      const [given, expected] = [shown(await query(text, values)), shown(await direct.query(text, values))]
+      const [given, expected] = [
+        shown(await query(text, values)),
+        shown(await direct.query(text, values)),
+      ]
       if (!isDeepStrictEqual(given, expected)) other.push(text)
     }
     answers[21][way] = { asked: QUERIES.length, other }
@@ -165,14 +181,19 @@ async function askAll(driver, direct) {
   }
 
   await direct.query('truncate kept')
-  const kept = async () => (await direct.query('select word from kept order by word')).rows.map(row => row.word)
+  const kept = async () =>
+    (await direct.query('select word from kept order by word')).rows.map(row => row.word)
   const plain = neon(ADDRESS)
   const add = word => plain`insert into kept values (${word}) returning word`
-  const second = await failure(plain.transaction([add('lost'), plain`select * from missing_table`, add('lost too')]))
+  const second = await failure(
+    plain.transaction([add('lost'), plain`select * from missing_table`, add('lost too')]),
+  )
   const afterFailure = await kept()
-  const setting = "select current_setting('transaction_isolation') || ' ' || current_setting('transaction_read_only') || ' ' || " +
+  const setting =
+    "select current_setting('transaction_isolation') || ' ' || current_setting('transaction_read_only') || ' ' || " +
     "current_setting('transaction_deferrable') as is"
-  const settingsOf = async options => (await plain.transaction([plain.query(setting)], options))[0][0].is
+  const settingsOf = async options =>
+    (await plain.transaction([plain.query(setting)], options))[0][0].is
   const whole = await plain.transaction([add('a'), add('b')])
   answers[24] = {
     second: second.code,
@@ -188,7 +209,14 @@ async function askAll(driver, direct) {
       await settingsOf({ isolationLevel: 'Serializable', readOnly: true, deferrable: true }),
     ],
     writeInReadOnly: (await failure(plain.transaction([add('c')], { readOnly: true }))).code,
-    deferred: (await failure(plain.transaction([plain`insert into later values (1)`, plain`insert into later values (1)`]))).code,
+    deferred: (
+      await failure(
+        plain.transaction([
+          plain`insert into later values (1)`,
+          plain`insert into later values (1)`,
+        ]),
+      )
+    ).code,
   }
 
   await direct.query('truncate kept')
@@ -199,7 +227,10 @@ async function askAll(driver, direct) {
   await client.query('rollback')
   client.release()
   // From here on this version's own answers may be other ones: Drizzle changes how the driver reads dates, for the whole process.
-  const orms = { http: drizzleHttp({ client: neon(ADDRESS) }), socket: drizzleSocket({ client: pool }) }
+  const orms = {
+    http: drizzleHttp({ client: neon(ADDRESS) }),
+    socket: drizzleSocket({ client: pool }),
+  }
   await orms.socket
     .transaction(async tx => {
       await tx.execute(drizzleSql`insert into kept values ('by drizzle')`)
@@ -213,7 +244,10 @@ async function askAll(driver, direct) {
   const [read] = (await direct.query(`select ${columns} from kinds where n = 1`)).rows
   for (const [way, orm] of Object.entries(orms)) {
     const [row] = await orm.select().from(kinds).where(eq(kinds.n, 1))
-    const [back] = await orm.insert(kinds).values({ ...row, n: 5 }).returning()
+    const [back] = await orm
+      .insert(kinds)
+      .values({ ...row, n: 5 })
+      .returning()
     const missing = await orm.execute(drizzleSql`select * from missing_table`).catch(error => error)
     answers.drizzle[way] = {
       asPg: isDeepStrictEqual(kindOf(row), kindOf(read)),
@@ -223,8 +257,8 @@ async function askAll(driver, direct) {
   }
 
   /** A database that nobody may dial, though the app names it. */
-  const decoy = net.createServer(socket => void (dialled++, socket.destroy()))
   let dialled = 0
+  const decoy = createServer().on('connection', () => void dialled++)
   decoy.listen(5999, '127.0.0.1')
   await once(decoy, 'listening')
   const toFront = neonConfig.fetchEndpoint
@@ -233,15 +267,22 @@ async function askAll(driver, direct) {
   neonConfig.fetchEndpoint = toFront
   answers[26] = {
     elsewhere,
-    otherProject: (await failure(neon(addressOf({ host: 'ep-other.us-east-1.aws.neon.tech' }))`select 1`)).message,
+    otherProject: (
+      await failure(neon(addressOf({ host: 'ep-other.us-east-1.aws.neon.tech' }))`select 1`)
+    ).message,
     otherDatabase: (await failure(neon(addressOf({ db: 'other' }))`select 1`)).message,
-    otherDatabaseBySocket: await failure(new Pool({ connectionString: addressOf({ db: 'other' }) }).query('select 1')),
+    otherDatabaseBySocket: await failure(
+      new Pool({ connectionString: addressOf({ db: 'other' }) }).query('select 1'),
+    ),
     dialled,
   }
   decoy.close()
+  decoy.closeAllConnections()
 
   neonConfig.fetchEndpoint = `https://${SQL_HOST}/sql`
-  answers.authToken = (await failure(neon(ADDRESS, { authToken: 'a.token.here' })`select 1`)).message
+  answers.authToken = (
+    await failure(neon(ADDRESS, { authToken: 'a.token.here' })`select 1`)
+  ).message
   neonConfig.fetchEndpoint = toFront
   answers.twoInOne = (await failure(plain.query('select 1; select 2'))).code
 
@@ -254,14 +295,24 @@ async function askAll(driver, direct) {
   neonConfig.pipelineConnect = 'password'
   const old = neon(addressOf({ as: 'old', secret: 'old-password' }))
   const oldPool = new Pool({ connectionString: addressOf({ as: 'old', secret: 'old-password' }) })
-  answers.olderLogin = [await old`select current_user as is`, (await oldPool.query('select current_user as is')).rows]
+  answers.olderLogin = [
+    await old`select current_user as is`,
+    (await oldPool.query('select current_user as is')).rows,
+  ]
   await oldPool.end()
 
-  answers.manyAtOnce = (await Promise.all(Array.from({ length: 150 }, (_, n) => plain`select ${n}::int as n, pg_sleep(0.2)`)))
-    .every(([row], n) => row.n === n)
+  answers.manyAtOnce = (
+    await Promise.all(
+      Array.from({ length: 150 }, (_, n) => plain`select ${n}::int as n, pg_sleep(0.2)`),
+    )
+  ).every(([row], n) => row.n === n)
 
   const connections = async () =>
-    (await direct.query("select count(*)::int as n from pg_stat_activity where application_name = 'left'")).rows[0].n
+    (
+      await direct.query(
+        "select count(*)::int as n from pg_stat_activity where application_name = 'left'",
+      )
+    ).rows[0].n
   const goneWithin = async what => {
     for (let n = 0; n < 100 && (await connections()) > 0; n++) await delay(50)
     return `${await connections()} left after ${what}`
@@ -279,16 +330,30 @@ async function askAll(driver, direct) {
   await ended.connect()
   // The driver calls itself connected before the database has answered.
   await ended.query('select 1')
-  await direct.query("select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'left'")
+  await direct.query(
+    "select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'left'",
+  )
   await end
   const stop = new AbortController()
-  const slow = plain.transaction([add('aborted'), plain`select set_config('application_name', 'left', false)`, plain`select pg_sleep(1)`], {
-    fetchOptions: { signal: stop.signal },
-  })
+  const slow = plain.transaction(
+    [
+      add('aborted'),
+      plain`select set_config('application_name', 'left', false)`,
+      plain`select pg_sleep(1)`,
+    ],
+    {
+      fetchOptions: { signal: stop.signal },
+    },
+  )
   while ((await connections()) === 0) await delay(20)
   stop.abort()
   await slow.catch(() => {})
-  answers.closed = { before, byApp, aborted: await goneWithin('the app gave up'), kept: await kept() }
+  answers.closed = {
+    before,
+    byApp,
+    aborted: await goneWithin('the app gave up'),
+    kept: await kept(),
+  }
 
   await pool.end()
   await wrongPool.end()
@@ -300,20 +365,51 @@ async function migrations(direct) {
   const app = mkdtempSync(join(tmpdir(), 'app-'))
   const write = (folder, table) => {
     mkdirSync(join(app, folder, 'meta'), { recursive: true })
-    const entry = { idx: 0, version: '7', when: 1700000000000, tag: '0000_first', breakpoints: true }
-    writeFileSync(join(app, folder, 'meta/_journal.json'), JSON.stringify({ version: '7', dialect: 'postgresql', entries: [entry] }))
-    const statements = [`create table ${table} (id serial primary key, at timestamptz default now())`, `insert into ${table} default values`]
-    writeFileSync(join(app, folder, '0000_first.sql'), statements.join(';\n--> statement-breakpoint\n'))
+    const entry = {
+      idx: 0,
+      version: '7',
+      when: 1700000000000,
+      tag: '0000_first',
+      breakpoints: true,
+    }
+    writeFileSync(
+      join(app, folder, 'meta/_journal.json'),
+      JSON.stringify({ version: '7', dialect: 'postgresql', entries: [entry] }),
+    )
+    const statements = [
+      `create table ${table} (id serial primary key, at timestamptz default now())`,
+      `insert into ${table} default values`,
+    ]
+    writeFileSync(
+      join(app, folder, '0000_first.sql'),
+      statements.join(';\n--> statement-breakpoint\n'),
+    )
   }
   write('by-kit', 'by_kit')
   write('by-http', 'by_http')
-  const config = { dialect: 'postgresql', out: './by-kit', dbCredentials: { url: ADDRESS }, migrations: { table: 'kit' } }
+  const config = {
+    dialect: 'postgresql',
+    out: './by-kit',
+    dbCredentials: { url: ADDRESS },
+    migrations: { table: 'kit' },
+  }
   writeFileSync(join(app, 'drizzle.config.json'), JSON.stringify(config))
   const kit = '/opt/client/node_modules/drizzle-kit/bin.cjs'
-  const { stdout } = await promisify(execFile)(process.execPath, [kit, 'migrate', '--config=drizzle.config.json'], { cwd: app })
-  await migrateHttp(drizzleHttp({ client: VERSIONS['1.2'].neon(ADDRESS) }), { migrationsFolder: join(app, 'by-http') })
-  const count = async table => (await direct.query(`select count(*)::int as n from ${table}`)).rows[0].n
-  return { driver: /Using '([^']+)' driver/.exec(stdout)?.[1], byKit: await count('by_kit'), byHttp: await count('by_http') }
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [kit, 'migrate', '--config=drizzle.config.json'],
+    { cwd: app },
+  )
+  await migrateHttp(drizzleHttp({ client: VERSIONS['1.2'].neon(ADDRESS) }), {
+    migrationsFolder: join(app, 'by-http'),
+  })
+  const count = async table =>
+    (await direct.query(`select count(*)::int as n from ${table}`)).rows[0].n
+  return {
+    driver: /Using '([^']+)' driver/.exec(stdout)?.[1],
+    byKit: await count('by_kit'),
+    byHttp: await count('by_http'),
+  }
 }
 
 async function prisma(direct) {
@@ -333,7 +429,8 @@ const result = {}
 try {
   const direct = new pg.Client({ ...settings.database, host: '127.0.0.1' })
   await direct.connect()
-  for (const text of [KINDS, ROWS, 'create table kept (word text)', 'create database other']) await direct.query(text)
+  for (const text of [KINDS, ROWS, 'create table kept (word text)', 'create database other'])
+    await direct.query(text)
   await direct.query('create table later (n int unique deferrable initially deferred)')
   await direct.query("set password_encryption = 'md5'")
   await direct.query("create role old login password 'old-password'")
@@ -344,8 +441,11 @@ try {
     result.answers[name] = await askAll(driver, direct)
   result.migrations = await migrations(direct)
   result.prisma = await prisma(direct)
-  result.schemas = (await direct.query("select count(*)::int as n from pg_namespace where nspname = 'neon_auth'")).rows[0].n
-  const status = async (path, host, method = 'POST') => (await fetch(`https://${host}${path}`, { method })).status
+  result.schemas = (
+    await direct.query("select count(*)::int as n from pg_namespace where nspname = 'neon_auth'")
+  ).rows[0].n
+  const status = async (path, host, method = 'POST') =>
+    (await fetch(`https://${host}${path}`, { method })).status
   result.notServed = [
     await status('/sql', SQL_HOST, 'GET'),
     await status('/v1/sql', SQL_HOST),
@@ -367,7 +467,9 @@ try {
   await open.query('begin')
   await open.query("insert into kept values ('open')")
   const sql = neon(ADDRESS)
-  const running = sql.transaction([sql`insert into kept values ('running')`, sql`select pg_sleep(1)`]).catch(() => 'cut')
+  const running = sql
+    .transaction([sql`insert into kept values ('running')`, sql`select pg_sleep(1)`])
+    .catch(() => 'cut')
   const others = async () =>
     (
       await direct.query(
@@ -386,8 +488,24 @@ try {
   await direct.end()
 
   const text = server.output()
-  result.log = [...new Set(text.trimEnd().split('\n').map(line => line.replace(/kovo-lab-\d+/, 'N')))]
-  const secrets = [password, encodeURIComponent(password), WRONG, 'old-password', 'a.token.here', 'missing_table', 'taken back', 'ep-other']
+  result.log = [
+    ...new Set(
+      text
+        .trimEnd()
+        .split('\n')
+        .map(line => line.replace(/kovo-lab-\d+/, 'N')),
+    ),
+  ]
+  const secrets = [
+    password,
+    encodeURIComponent(password),
+    WRONG,
+    'old-password',
+    'a.token.here',
+    'missing_table',
+    'taken back',
+    'ep-other',
+  ]
   result.leaked = secrets.filter(secret => text.includes(secret)).length
 } finally {
   for (const cleanUp of cleanUps) await cleanUp()
