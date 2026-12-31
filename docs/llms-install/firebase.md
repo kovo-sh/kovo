@@ -110,6 +110,22 @@ stays untested.
 
 At every boot Kovo proves from the lab's networks that nothing but its own server reaches the emulator.
 
+### How a scan tests it
+
+A boot with `firestore` gives the project a second address, `http://<lab>-firestore:8080`. It has the same data behind the same rules and
+answers plain calls (REST), without listening. **A scan reads and writes there as each test account**, with the token that this account got
+when it signed in to the lab, and as a visitor without one. No other token goes there. Google's own address is never part of the project.
+
+- **An account has only the addresses it was added with.** One that is older than this address is not tested there: the boot warns with
+  `accounts_without_gateway`, names it and gives the commands that remove it and add it again. Run them.
+- When a check of an account cannot tell whether it is signed in, as in an app without a server of its own, `kovo persona test` may name
+  a document with the account's user id in its path. Check with it only if the rules let nobody else read it.
+- **With a `supabase` block beside it** the scan asks Supabase's address and not this one: tell the user that Firestore is not tested by
+  requests. The ready message says so too.
+- A boot without `firestore` takes the address out of the project again (`old_gateway_removed`). Accounts that still name it go on
+  working at the app's address.
+- A finding there comes with a command that asks the lab, and names the address that the app's pages use in production.
+
 ## The app's own server
 
 The app's server gets its rights from a service account key. In the lab it is a file that every service finds at the same place:

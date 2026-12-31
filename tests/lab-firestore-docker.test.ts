@@ -7,6 +7,7 @@
  * - an unchanged Next.js app builds a page with Ada's note on the server, and is refused Bob's;
  * - the 239 plain questions, the 25 of an app's server (gRPC, self-made tokens, transactions that hold a document) and those of group V
  *   get the real service's answers, words included, over the lab's own names, gate and certificates;
+ * - the 239 plain ones get the same from where Kovo's server is, over the address that the boot registered for the project;
  * - the 47 questions a page asks through its two channels do too, but for the messages that may differ, and so do 29 of them in gRPC
  *   streams, as the browser library sends them in Node;
  * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
@@ -121,6 +122,13 @@ const RELAY = `const net = require("net"); net.createServer(from => {
   for (const [a, b] of [[from, to], [to, from]]) a.pipe(b).on("error", () => a.destroy())
 }).listen(4430)`
 
+/** Hands connections on to the project's address of Firestore, from where Kovo's server is. */
+const TO_ADDRESS = `const net = require("net"); const { hostname, port } = new URL(process.argv[1])
+net.createServer(from => {
+  const to = net.connect(port, hostname)
+  for (const [a, b] of [[from, to], [to, from]]) a.pipe(b).on("error", () => a.destroy())
+}).listen(8088)`
+
 /** What both of Kovo's programs read the time from, once this test sets one: `KOVO_TEST_CLOCK` names a file with milliseconds. */
 const CLOCK =
   "import{readFileSync}from'node:fs';const real=Date.now;" +
@@ -193,7 +201,8 @@ async function startLab(t: TestContext) {
   await did(
     ...['run', '-d', ...strangerOwned, '--init', '--name', server],
     ...['--label', `${PROJECT_LABEL}=${server}`, '--label', 'com.docker.compose.service=kovo'],
-    ...['-e', 'KOVO_ALLOW_LOCAL_LAB=1', '-v', `${server}:/data`, server, 'sleep', '1800'],
+    ...['-e', 'KOVO_ALLOW_LOCAL_LAB=1', '-v', `${server}:/data`, '-p', '127.0.0.1::8088'],
+    ...[server, 'sleep', '1800'],
   )
 
   mkdirSync(join(repo, '.kovo'), { recursive: true })
@@ -248,6 +257,8 @@ async function startLab(t: TestContext) {
     createProject: { id: '00000000-0000-4000-8000-0000000000ef' },
     workspaceData: { projects: [] },
   }
+  /** The address of Firestore that each boot gave the project. */
+  const registered: string[] = []
   /** The stages of a start, each with the second it began in. */
   const stages: string[] = []
   let last = ''
@@ -255,7 +266,10 @@ async function startLab(t: TestContext) {
   const input = {
     ...{ repo, home, engine, fetch, knownProjectId: null, learnBuildHosts: false, force: false },
     ...{ sameApp: null, labSource: async () => ({ kind: 'host', path: repo }) },
-    rpc: async (name: string) => answers[name] ?? { hosts: [] },
+    rpc: async (name: string, data: any) => {
+      if (name === 'registerLabGateway') registered.push(data.gateway.origin)
+      return answers[name] ?? { hosts: [] }
+    },
     onProgress: ({ label }: { label: string }) => {
       if (label === last) return
       last = label
@@ -289,6 +303,7 @@ async function startLab(t: TestContext) {
   }
   return {
     ...{ home, project, stages, boot, down, stops, restore, container, inside, writeRules, revise },
+    ...{ server, registered },
     libraryFiles,
   }
 }
@@ -298,6 +313,22 @@ type Lab = Awaited<ReturnType<typeof startLab>>
 async function portInto({ container }: Lab): Promise<number> {
   const published = await did('port', container('kovo-egress'))
   return Number(/127\.0\.0\.1:(\d+)/.exec(published)?.[1])
+}
+
+/** `place`, whose Firestore is asked over the project's address, by a program where Kovo's server is. */
+async function fromKovo({ server, registered }: Lab, place: FirestorePlace) {
+  const [origin] = registered
+  assert.match(origin ?? '', /^http:\/\/app-[0-9a-f]+-[0-9a-f]+-firestore:8080$/)
+  await did('exec', '-d', server, 'node', '-e', TO_ADDRESS, String(origin))
+  const port = Number(/:(\d+)$/m.exec(await did('port', server, '8088'))?.[1])
+  const there = fetchTo(() => ({ protocol: 'http:', port }))
+  const fetch: FirestorePlace['fetch'] = (url, init) =>
+    (new URL(url).host === FIRESTORE ? there : place.fetch)(url, init)
+  for (let i = 0; (await fetch(DOCUMENTS, {}).catch(() => null)) === null; i++) {
+    assert.ok(i < 100, 'the relay in the container of Kovo did not start')
+    await new Promise(done => setTimeout(done, 100))
+  }
+  return { ...place, fetch }
 }
 
 /** The lab as the questions see it: every request goes in through the relay, with the lab's own certificates. */
@@ -654,7 +685,10 @@ test(
       ran = Date.now()
     }
     await inNext(t, lab, place)
-    assert.equal(await tryPorts(lab, [9443, 8080, 8081, 8082]), '["open","open","ECONNREFUSED","ECONNREFUSED"]')
+    assert.equal(
+      await tryPorts(lab, [9443, 8080, 8081, 8082]),
+      '["open","open","ECONNREFUSED","ECONNREFUSED"]',
+    )
 
     await inChromium(t, lab, place, memory)
     await slowReader(place, memory)
@@ -666,6 +700,9 @@ test(
     t.diagnostic(`${rows.length} questions in ${((Date.now() - asked) / 1000).toFixed(1)} s`)
     assert.equal(rows.length, 239 + 25)
     assert.deepEqual(differences(rows), [])
+    const overAddress = await askFirestore(await fromKovo(lab, place), PLAIN_QUESTIONS)
+    assert.equal(overAddress.length, 239)
+    assert.deepEqual(differences(overAddress), [])
     const messages = await askMessages(place)
     assert.equal(messages.length, 35)
     assert.deepEqual(messageDifferences(messages), [])

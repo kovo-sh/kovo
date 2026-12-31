@@ -326,7 +326,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**The Realtime Database, Storage and Functions are not part of it**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
-- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`»
+- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`» «or is named `firestore`»
 - FB-15 [ref:firebase] What Kovo's browser sends to the service, who renews the session during a scan, and the hand-off after the sign-in, which may leave again to the same address. «Its pages may sign the account in once, read the account and read the project's settings.» «Kovo keeps the page of each sign-in open» «After the sign-in the page may hand its token over to the app» «only to the same address with the same method» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
 - FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
 - FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
@@ -339,6 +339,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-24 [ref:firebase] A crash is told at the next start, and the server comes back by itself. «After each of these the next start warns since when changes are lost: tell the user.» «it starts again within seconds and has its data»
 - FB-25 [ref:firebase] The service account in one variable, and in three. «FIREBASE_SERVICE_ACCOUNT=» «the project id, the email address and the private key in three variables» «$$(key private_key)»
 - FB-26 [ref:firebase] An app that insists on https: what a person sees in their own browser, and which settings help. «**Kovo's own browser is not affected**» «`FORCE_HTTPS` or `COOKIE_SECURE`»
+- FB-27 [ref:firebase] A scan tests Firestore by requests at an address of its own, each account with its own token, and Google's address is never the project's. «**A scan reads and writes there as each test account**» «No other token goes there.» «Google's own address is never part of the project.»
+- FB-28 [ref:firebase] Accounts older than that address are added again; what happens with Supabase beside it, and when the block goes. «**An account has only the addresses it was added with.**» «Firestore is not tested by requests» «A boot without `firestore` takes the address out of the project again»
+- FB-29 [ref:firebase] The document that a check may name, and when to use it. «Check with it only if the rules let nobody else read it.»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
