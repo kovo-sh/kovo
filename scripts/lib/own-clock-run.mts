@@ -6,7 +6,8 @@
  * The command leads its own process group, which the watch reads, and has this process's stdin, stdout and stderr. A
  * signal sent here goes on to it, and so does the end of the caller, which may be killed outright. This process ends as
  * the command ended: same exit code, same signal. What the limit had to
- * say goes to fd 3 as one JSON line (`OwnClockReport`), so no output of the command can be taken for it.
+ * say goes to fd 3 as one JSON line (`OwnClockReport`), so no output of the command can be taken for it. An exit
+ * without that line is this process's own fault (the command did not start, say), never the command's exit code.
  */
 import { spawn } from 'node:child_process'
 import { writeSync } from 'node:fs'
