@@ -83,6 +83,7 @@ function longestWidthOf(table: HTMLElement, id: string): number {
   return Math.ceil(widths.reduce((longest, width) => Math.max(longest, width), 0))
 }
 
+/** Writes only what differs: after a drag, React's next render asks for the widths that are already there. */
 function show<Id extends string>(
   table: HTMLElement,
   ids: readonly Id[],
@@ -94,10 +95,14 @@ function show<Id extends string>(
       table.style.removeProperty(id)
     return
   }
-  for (const id of ids) table.style.setProperty(`--column-${id}`, `${widths[id]}px`)
+  const set = (property: string, width: number) => {
+    const value = `${width}px`
+    if (table.style.getPropertyValue(property) !== value) table.style.setProperty(property, value)
+  }
+  for (const id of ids) set(`--column-${id}`, widths[id])
   const sum = ids.reduce((total, id) => total + widths[id], 0)
-  table.style.setProperty('--columns-width', `${sum}px`)
-  table.dataset.resized = ''
+  set('--columns-width', sum)
+  table.dataset.resized ??= ''
 }
 
 /** The line a drag moves over the table, from the headers down to the last row in sight. */

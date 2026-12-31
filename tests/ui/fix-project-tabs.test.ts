@@ -278,7 +278,8 @@ describe('Project tab bar flex-collapse & Settings sticky-header regression guar
             }
           })
 
-          const rectOf = (el: HTMLElement | null | undefined) => {
+          // The callback stays anonymous: tsx's keep-names `__name` helper does not exist in the page.
+          const [mainRect, headerRect, tabStripRect, tabNavRect, scrollPaneRect] = [main, header, tabStrip, tabNav, scrollPane].map(el => {
             if (!el) return null
             const r = el.getBoundingClientRect()
             return {
@@ -294,16 +295,16 @@ describe('Project tab bar flex-collapse & Settings sticky-header regression guar
               scrollWidth: el.scrollWidth,
               scrollTop: el.scrollTop,
             }
-          }
+          })
 
           return {
             viewport: { width: window.innerWidth, height: window.innerHeight },
             docOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            main: rectOf(main),
-            header: rectOf(header),
-            tabStrip: rectOf(tabStrip),
-            tabNav: rectOf(tabNav),
-            scrollPane: rectOf(scrollPane),
+            main: mainRect,
+            header: headerRect,
+            tabStrip: tabStripRect,
+            tabNav: tabNavRect,
+            scrollPane: scrollPaneRect,
             tabs,
           }
         }).then(res => ({ stage, ...res }))
