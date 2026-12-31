@@ -222,6 +222,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'an object the app had already served; every ' +
       'open_operations row has it, one row per distinct set, each proved on its own, and ' +
       'kovo-board open spells each ?name=:id, body ones too; ' +
+      'unvisitedDirs: the topmost source directories with live code and no verified file:line anywhere below them; one that ' +
+      'holds an anchoredDirs entry further down is listed for its own files alone; ' +
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
       'control, sealed for policy review settles it; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; ' +
