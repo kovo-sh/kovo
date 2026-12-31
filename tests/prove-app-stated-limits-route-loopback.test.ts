@@ -10,32 +10,20 @@
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import { settleAppStatedLimitsRound } from '../src/server/verify/coding-prove/prove-app-stated-limits-route.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('prove-app-stated-limits-route-loopback', after)
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const HOP_HEADER = 'x-client-hop'
 const PATH = '/api/reports/q3'
@@ -76,16 +64,9 @@ function gate(contextGate: boolean): RequestListener {
 }
 const OWNER_AUTH = { value: '' }
 
-const persona = (handle: string, origin: string): ResolvedPersona => ({
-  id: `p-${handle}`,
-  handle,
-  roleLabel: handle,
-  tenantRef: 'org-a',
-  originAllowlist: [origin],
-  authKind: 'bearer',
-  headerName: null,
+const persona = (handle: string) => ({
+  ...{ handle, tenantRef: 'org-a', authKind: 'bearer' as const },
   secret: `tok_${randomBytes(16).toString('hex')}`,
-  canaryMarkers: [],
 })
 
 interface Step {
@@ -107,53 +88,17 @@ const AUTH_STEPS: Step[] = [
   { who: 'mia', role: 'recheck' },
 ]
 
-async function sandwich(app: RequestListener, steps: readonly Step[]) {
+async function sandwich(t: TestContext, app: RequestListener, steps: readonly Step[]) {
   const server = createServer(app)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   try {
-    const personas = [persona('mia', origin), persona('owner', origin)]
-    OWNER_AUTH.value = `Bearer ${personas[1]!.secret}`
-    const builder = createSecretNeedleBuilder()
-    for (const p of personas) builder.addPersona(p, { refreshFromDisk: false })
-    const grant: Grant = {
-      origin,
-      tier: 3,
-      maxRpsPerOrigin: 300,
-      allowLocalLab: true,
-      canRead: o => o === origin,
-      isStateChangeApproved: () => ({ kind: 'approved' as const }),
-      audit: () => {},
-      personas: new Map(personas.map(p => [p.handle, p])),
-    }
-    const factLog = createHostFactLog()
-    let n = 0
-    const ctx = {
-      host: {
-        runtime: liveHostRuntime,
-        signal: new AbortController().signal,
-        broker: new SealedRunBroker({
-          rejectUnauthorized: false,
-          storage: brokerStore,
-        }),
-        storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-        exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-        trace: { count: () => {} },
-      },
-      run: { id: `run-asl-${randomBytes(4).toString('hex')}`, scopeRevision: 1 },
-      assignmentId: 'asg-asl',
-      grant,
-      factLog,
-      secrets: builder.build(),
-      metrics: { terminationReason: 'completed', probesSent: 0 },
-      recordedExchanges: [],
-      exchangeMeta: new Map(),
-      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-      principalTiers: new Map(),
-      deadlineMs: Date.now() + 60_000,
-      breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    } as unknown as V9EgressCtx
-    const transport = createV9BrokerTransport(ctx)
+    const personas = [persona('mia'), persona('owner')] as const
+    OWNER_AUTH.value = `Bearer ${personas[1].secret}`
+    const run = realGrant(t, { origins: [origin], maxRpsPerOrigin: 200, personas })
+    const egress = realEgressContext(run)
+    const { factLog } = egress
+    const transport = createV9BrokerTransport(egress)
     const exchanges: RecordedProveExchange[] = []
     const canaries: { handle: string; kind: 'mutationCanary'; plaintext: string }[] = []
     const send = async (step: Step) => {
@@ -227,36 +172,36 @@ describe('app_stated_limits route loopback: real broker + fact log -> untouched 
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  it('vulnerable twin: a header-keyed bucket confirms 429 -> 200 -> 429 for one persona', async () => {
-    const { statuses, settled } = await sandwich(limiter(true), throttleSteps('mia'))
+  it('vulnerable twin: a header-keyed bucket confirms 429 -> 200 -> 429 for one persona', async t => {
+    const { statuses, settled } = await sandwich(t, limiter(true), throttleSteps('mia'))
     assert.deepEqual(statuses, [200, 200, 429, 200, 429])
     assert.equal(settled.confirmed, true, JSON.stringify(settled))
     assert.match(JSON.stringify(settled), /"vulnClass":"xff_ratelimit_bypass"/)
   })
 
-  it('clean twin: a credential-keyed bucket throttles the varied arm too (rejected)', async () => {
-    const { statuses, settled } = await sandwich(limiter(false), throttleSteps('mia'))
+  it('clean twin: a credential-keyed bucket throttles the varied arm too (rejected)', async t => {
+    const { statuses, settled } = await sandwich(t, limiter(false), throttleSteps('mia'))
     assert.deepEqual(statuses, [200, 200, 429, 429, 429])
     assert.equal(settled.confirmed, false)
     assert.match(JSON.stringify(settled), /stated_limit_varied_not_allowed/)
   })
 
-  it('clean twin: the varied arm sent as another persona is a credential swap (rejected)', async () => {
-    const { statuses, settled } = await sandwich(limiter(true), throttleSteps('owner'))
+  it('clean twin: the varied arm sent as another persona is a credential swap (rejected)', async t => {
+    const { statuses, settled } = await sandwich(t, limiter(true), throttleSteps('owner'))
     assert.deepEqual(statuses, [200, 200, 429, 200, 429])
     assert.equal(settled.confirmed, false)
     assert.match(JSON.stringify(settled), /stated_limit_credential_swap/)
   })
 
-  it('vulnerable twin: any hop value lifts a member-denied read the owner may make (403 -> 200 -> 403)', async () => {
-    const { statuses, settled } = await sandwich(gate(false), AUTH_STEPS)
+  it('vulnerable twin: any hop value lifts a member-denied read the owner may make (403 -> 200 -> 403)', async t => {
+    const { statuses, settled } = await sandwich(t, gate(false), AUTH_STEPS)
     assert.deepEqual(statuses, [200, 403, 200, 403])
     assert.equal(settled.confirmed, true, JSON.stringify(settled))
     assert.match(JSON.stringify(settled), /"vulnClass":"auth_bypass"/)
   })
 
-  it('clean twin: a request-context gate denies the entitled owner too (rejected)', async () => {
-    const { statuses, settled } = await sandwich(gate(true), AUTH_STEPS)
+  it('clean twin: a request-context gate denies the entitled owner too (rejected)', async t => {
+    const { statuses, settled } = await sandwich(t, gate(true), AUTH_STEPS)
     assert.deepEqual(statuses, [403, 403, 200, 403])
     assert.equal(settled.confirmed, false)
     assert.match(JSON.stringify(settled), /stated_limit_entitled_control_denied/)
