@@ -1,0 +1,67 @@
+/**
+ * A review of the one call by which a sign-in page tells its own server who signed in, at the judge alone: what a page cannot bring
+ * about in the browser tests beside it, `tests/ui/page-tells-its-server-review.test.ts`. What does not hold yet is marked `todo`.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  SignInCustodyGate,
+  type SignInStepIntent,
+} from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
+import { ADA } from './helpers/firebase-sign-in-lab.ts'
+import { SIGN_IN_URL } from './helpers/firebase-sign-in-review-lab.ts'
+import { tokenOf } from './helpers/page-tells-its-server-review.ts'
+
+const SECRET: SignInStepIntent = { kind: 'secret', typed: ADA.password, account: ADA.email }
+const TELL = 'https://app-a.example/tell'
+
+/** A judge whose service answers with the tokens `given`. */
+function judge() {
+  const gate = new SignInCustodyGate({ allowLocalLab: true })
+  gate.beforeTyping()
+  let hops = 0
+  const send = async (url: string, body: unknown, given: readonly string[] = []) => {
+    const request = await readSignInRequest({
+      ...{ id: `hop-${++hops}`, method: 'POST', url: new URL(url), target: 'subresource' },
+      destination: url === TELL ? 'exact' : 'account_service',
+      headers: asRawCallerHeaders({ 'content-type': 'application/json' }),
+      body: { kind: 'bytes', bytes: Buffer.from(JSON.stringify(body)) },
+      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+    })
+    const ruling = await gate.onBeforeRequest(request)
+    if (ruling.kind === 'refuse') return 'stays'
+    gate.onBeforeResponse(request, {
+      ...{ kind: 'answered', status: 200, redirect: null },
+      delivery: { kind: 'read', setsCookie: false, values: given },
+    })
+    return 'leaves'
+  }
+  const signsIn = (sub: string) =>
+    send(SIGN_IN_URL, { email: ADA.email, password: ADA.password }, [tokenOf(sub)])
+  return { gate, send, signsIn }
+}
+
+test('1: a second sign-in of the same page ends what the id of the first one opened', async () => {
+  const { gate, send, signsIn } = judge()
+  await gate.withSubmit(SECRET, 5, async () => assert.equal(await signsIn('first'), 'leaves'))
+  await gate.withSubmit(SECRET, 5, async () => {
+    assert.equal(await signsIn('second'), 'leaves')
+    assert.equal(await send(TELL, ['first']), 'stays')
+    assert.equal(await send(TELL, ['second']), 'leaves')
+  })
+})
+
+test(
+  '7: a one-time code that Kovo typed does not leave beside the id',
+  { todo: 'nothing asks what else a hand-off carries (`#judge` in `form-login-write-guard.ts`)' },
+  async () => {
+    const { gate, send, signsIn } = judge()
+    await gate.withSubmit(SECRET, 5, async () => assert.equal(await signsIn('ada'), 'leaves'))
+    await gate.withSubmit({ kind: 'mfa', typed: '123456' }, 5, async () => {
+      assert.equal(await send(TELL, { code: '123456' }), 'stays')
+      assert.equal(await send(TELL, { uid: 'ada', code: '123456' }), 'stays')
+    })
+  },
+)
