@@ -55,6 +55,39 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
 
 After a change boot the lab again: `kovo lab boot --json`.
 
+## Organizations
+
+Only when the app uses Auth0's organizations: it sends `organization` with the sign-in, or splits its data by `org_id`. Then add to
+`signIn.auth0`:
+
+```json
+{
+  "signIn": {
+    "auth0": {
+      "domain": "app-a.eu.auth0.com",
+      "clients": [{ "name": "web", "redirectUris": ["/auth/callback"], "organizationUsage": "require" }],
+      "organizations": [{ "tenant": "org-a", "id": "org_9ybsU1dN2dKfDkBi", "name": "acme" }]
+    }
+  }
+}
+```
+
+- `"organizations": true` makes one organization for each `persona.tenant` of the accounts, named like the tenant, and each account is a
+  member of its own. Kovo makes the id (`org_...`) from the name, so it stays the same, also after `kovo lab down`. The Auth0 line in
+  `data.vendors` of the boot says which organization has which id.
+- **When the app's seed has ids already, give the list** with the `tenant`, `id` and `name` of each. An account whose tenant is not in
+  the list is a member of none. A name has lower-case letters, digits, `-` and `_`.
+- `organizationUsage` of a client says what happens to a sign-in that names none: `"allow"`, the default here, signs in without an
+  organization; `"require"` takes the account's first one. `"deny"` refuses the parameter. Auth0's own default is `"deny"`, and with
+  `"require"` it may refuse or ask instead: ask the user what production has.
+- `"organizationNames": true` puts `org_name` beside `org_id`, for a tenant with "Allow Organization Names in Authentication API".
+
+`org_id` is in the ID token and in the access token. Whoever signs in to an organization without being a member comes back to the app with
+`access_denied`, after the sign-in page. A renewal keeps the organization, and is refused when the account is no member any more.
+
+An app that takes the organization from the address of its sign-in needs it in each account's own `--login-url`
+(`<data.origin>/auth/login?organization=org_...`), so add those accounts one by one (`kovo guide test-accounts`).
+
 ## What the app keeps, and what it gets
 
 Only the client id, the client secret and the app's own address change. Kovo makes the first two up once, in `.kovo/.env`:
@@ -102,7 +135,8 @@ session: Auth0 means it that way, so it is no flaw of the app.
 ## What the lab does not have
 
 - **Signing out at Auth0** (`/v2/logout`, `/oidc/logout`) and `/oauth/revoke`: the app ends its own session, and then the browser gets a 404.
-- **Organizations, the Management API (`/api/v2`)** and tokens for a server of its own (`client_credentials`).
+- **The Management API (`/api/v2`)** and tokens for a server of its own (`client_credentials`).
+- Invitations to an organization (`invitation`), and Auth0's own page to choose one.
 - **`response_mode=form_post`.** `express-openid-connect` uses it unless the app asks for a code (`response_type: 'code'`). Do not change
   the app for it.
 - Apps that sign in in the browser alone (`@auth0/auth0-react`, `@auth0/auth0-spa-js`): they need a secure address, which a lab does not

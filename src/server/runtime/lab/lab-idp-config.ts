@@ -29,7 +29,15 @@ const auth0Schema = z.strictObject({
   /** The host the app calls: the tenant's, or its own custom one. */
   domain: z.hostname(),
   /** `clientSecret: null`: a public client, which proves itself by its code challenge alone. */
-  clients: z.array(client.extend({ clientSecret: z.string().min(1).nullable() })).min(1),
+  clients: z
+    .array(
+      client.extend({
+        clientSecret: z.string().min(1).nullable(),
+        /** Whether its accounts sign in to an organization: if the request names one, always, or never. */
+        organizationUsage: z.enum(['allow', 'require', 'deny']).default('allow'),
+      }),
+    )
+    .min(1),
   apis: z.array(
     z.strictObject({
       audience: z.string().min(1),
@@ -45,6 +53,15 @@ const auth0Schema = z.strictObject({
     roles: z.string().min(1).nullable(),
     groups: z.string().min(1).nullable(),
   }),
+  /**
+   * The tenant's organizations; `id` is what `org_id` says. Like the other settings of organizations, absent when the lab file turns
+   * none on, as in every state saved before they existed.
+   */
+  organizations: z
+    .array(z.strictObject({ id: z.string().min(1), name: z.string().min(1) }))
+    .default([]),
+  /** Whether tokens hold `org_name` beside `org_id`. */
+  organizationNames: z.boolean().default(false),
   /** One entry per account of the lab, by its email. `id`: the user id, null to make one up from the email. */
   accounts: z.array(
     z.strictObject({
@@ -52,6 +69,8 @@ const auth0Schema = z.strictObject({
       id: z.string().min(1).nullable(),
       permissions: z.array(z.string().min(1)),
       emailVerified: z.boolean(),
+      /** The ids of the organizations it is a member of. */
+      organizations: z.array(z.string().min(1)).default([]),
     }),
   ),
 })

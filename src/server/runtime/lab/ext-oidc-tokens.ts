@@ -31,17 +31,40 @@ export const hasScope = (scope: string, right: string): boolean => scope.split('
 
 type Claims = Readonly<Record<string, unknown>>
 
-/** What an app was given. `audience`: the API its sign-in request named; null when it named none. */
+/**
+ * What a sign-in request says about an organization, a part of the provider's own with its members: nothing, its number or name, or
+ * nothing though the app needs one (`first`: the account's first).
+ */
+export type OidcOrganizationAsk =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'first' }
+  | { readonly kind: 'named'; readonly named: string }
+
+/** Whether an account may sign in as asked. `organization`: the number of the one it signs in to; null for none. */
+export type OidcAdmission =
+  | { readonly kind: 'admitted'; readonly organization: string | null }
+  | { readonly kind: 'no_member' }
+
+/**
+ * What an app was given. `audience`: the API its sign-in request named; null when it named none. `organization`: the number of the one
+ * the account signed in to, or null.
+ */
 export interface OidcGranted {
   readonly clientId: string
   readonly sub: string
   readonly audience: string | null
+  readonly organization: string | null
   readonly scope: string
 }
 
 /** What a sign-in request asks for, or the error that goes back to the app. */
 export type OidcRequestCheck =
-  | { readonly kind: 'asks'; readonly audience: string | null; readonly scope: string }
+  | {
+      readonly kind: 'asks'
+      readonly audience: string | null
+      readonly organization: OidcOrganizationAsk
+      readonly scope: string
+    }
   | { readonly kind: 'refused'; readonly error: string; readonly description: string }
 
 /** The answer of the token endpoint to one grant, before anything is signed. */
@@ -66,6 +89,8 @@ export interface OidcRules {
   readonly scopes: readonly string[]
   /** Reads a sign-in request whose client and return address are known already. */
   checkRequest(asked: URLSearchParams, isPublic: boolean): OidcRequestCheck
+  /** Asked once the account has proved itself, and again at every token it gets: a code or a renewal ends with the membership. */
+  admission(sub: string, asked: OidcOrganizationAsk): OidcAdmission
   /** The rights a renewal asks for, never more than `given`; null when it asks for another API. */
   renewedScope(given: OidcGranted, form: URLSearchParams): string | null
   /**
@@ -93,8 +118,10 @@ export function plainOidcRules(access: OidcAccess): OidcRules {
     checkRequest: asked => ({
       kind: 'asks',
       audience: null,
+      organization: { kind: 'none' },
       scope: asked.get('scope') ?? 'openid',
     }),
+    admission: () => ({ kind: 'admitted', organization: null }),
     renewedScope: given => given.scope,
     plan: ({ clientId, scope: asked }, { lifetimeSec, jti, subject }) => {
       const scope = grantedScope(asked, access)
