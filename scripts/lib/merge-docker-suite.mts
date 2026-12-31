@@ -55,6 +55,7 @@ import {
 } from './merge-train-manifest-conflict.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
+import { receivedPoolJobId } from './pool-critical-waiter.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { sessionBusSh } from './session-bus-env.mts'
 
@@ -65,6 +66,9 @@ const LANE_PRIORITY = {
 } as const satisfies Readonly<Record<string, TicketPriority>>
 const isLane = (v: string | undefined): v is keyof typeof LANE_PRIORITY =>
   v !== undefined && Object.hasOwn(LANE_PRIORITY, v)
+
+/** The id of the landing or pre-queue check that runs this suite and others (merge-stream.sh makes it); unset: none. */
+const DOCKER_LANE_JOB_ENV = 'KOVO_DOCKER_LANE_JOB_ID'
 
 const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
@@ -303,12 +307,13 @@ function main(argv: readonly string[]): number {
       writes: [],
     },
   }
+  const jobId = receivedPoolJobId(process.env[DOCKER_LANE_JOB_ENV])
   const log = (line: string) => void process.stderr.write(`${line}\n`)
   const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
   const env = withPlacementLane(process.env, LANE_PRIORITY[lane])
   const route = (line: string) => log(`${line} caller=${lane} suite=${test}`)
   const run = (avoid: string | null): RowToolOutcome => {
-    const out = runRowTool(tool, resolve(root), env, avoid, route)
+    const out = runRowTool(tool, resolve(root), env, avoid, route, jobId)
     if (out.kind === 'failed')
       process.stderr.write(
         `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,

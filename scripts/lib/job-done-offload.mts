@@ -22,6 +22,7 @@
  * NOT run here; it folds into a status-null RunResult (a failed check, never a pass), logged `JOB_DONE_OFFLOAD_UNPLACED`. Every local run holds the host-wide
  * post-job lock of its label (concurrency 1), and a local pre-gate oxfmt pass holds `pre-gate-oxfmt`.
  */
+import { newPoolJobId } from './pool-critical-waiter.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { type WaitClock, wallClock } from './post-job-placement.mts'
 import {
@@ -88,9 +89,11 @@ function placeJobDoneHeavy(s: JobDoneHeavySpec): OffloadOutcome {
   const { cwd, env, clock, say } = s
   const waitMs = untilPlaced ? Number.POSITIVE_INFINITY : s.timeoutMs
   const wait = { label, jobKind, cwd, env, timeoutMs: waitMs, clock, say }
+  const jobId = newPoolJobId()
   return offloadWithCapacityWait(wait, held =>
     runOffloadedPostJobCommand({
       wait: held,
+      jobId,
       label,
       jobKind,
       requiredCap: null,

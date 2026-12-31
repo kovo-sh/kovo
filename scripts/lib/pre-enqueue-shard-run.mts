@@ -222,7 +222,8 @@ export const pickRetryNode = (
   signal: AbortSignal,
   leased: (id: string) => void,
 ): Promise<RetryPick> => {
-  const wait = newJobWait(JOB, true)
+  // The check has run already: it asks for a machine beside those it holds.
+  const wait = newJobWait(JOB, true, 'more')
   return withCriticalWaitScope(lib, () =>
     lib.pickWithBoundedWait(
       async (): Promise<RetryPick> => {
