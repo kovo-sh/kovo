@@ -20,6 +20,7 @@
  *   follow-ups send) and wakes execution. For a stored lead the hint and target asset are composed
  *   from the server-side row (client lead strings are ignored) and the `reverify_requested`
  *   disposition commits in the same transaction as the command, so a rejected command leaves it open.
+ *   A stored lead whose host left the approved scope is refused before either write.
  */
 import { randomUUID } from 'node:crypto'
 import type { FindingStatus } from '../../../domain.ts'
@@ -30,7 +31,7 @@ import type { SourceEvidenceDisposition } from '../../storage/schema-source-evid
 import { isStandingAssessment } from '../../storage/repos/policy-corroborated-assessments.ts'
 import { isStandingSourceEvidence } from '../../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
-import type { Store, StorePart } from '../../store.ts'
+import type { Run, Store, StorePart } from '../../store.ts'
 import { redactExportJson } from '../../core/redact/redact-export.ts'
 import { loadExportRedactionPolicy } from '../export/export-redaction-policy.ts'
 import {
@@ -120,6 +121,20 @@ function reverifiableStoredLead(db: Store, runId: string, leadId: string): Store
     throw new Error('This lead was already confirmed as a finding; there is nothing to re-verify.')
   }
   return lead
+}
+
+/** The approved asset on the lead's own host. Throws without one: an untargeted hint would run on another host. */
+function approvedAssetIdOf(run: Run, lead: StoredVerificationLead): string {
+  const asset = run.candidates.find(
+    c => run.approved.includes(c.id) && normalizeOrigin(c.origin) === lead.origin,
+  )
+  if (!asset) {
+    throw new Error(
+      `This lead's host (${originHost(lead.origin) ?? lead.origin}) is no longer in the approved scope; ` +
+        'approve it again before re-verifying the lead.',
+    )
+  }
+  return asset.id
 }
 
 interface ListVerificationLeadsInput {
@@ -262,11 +277,7 @@ function reverifyLead({ runs, execution, store }: ActionContext, data: ReverifyL
       const lead = data.leadId ? reverifiableStoredLead(db, data.runId, data.leadId) : null
       // Stored leads: hint and target come from the server row, never from client-echoed lead strings.
       const run = db.run(data.runId)
-      const targetAssetId = lead
-        ? run.candidates.find(
-            c => run.approved.includes(c.id) && normalizeOrigin(c.origin) === lead.origin,
-          )?.id
-        : data.targetAssetId
+      const targetAssetId = lead ? approvedAssetIdOf(run, lead) : data.targetAssetId
       const queued = runs().command({
         requestId: data.requestId ?? randomUUID(),
         runId: data.runId,
