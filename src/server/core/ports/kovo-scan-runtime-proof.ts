@@ -78,6 +78,17 @@ export type RbacPremiseQueryResult =
       readonly hint: string
     }
 
+/** How a universal proof settled a claim: a candidate's own mode claim (`null`: its default), or a `kovo.chain` composite. */
+export type ClaimSettlement =
+  | { readonly kind: 'mode'; readonly mode: string | null }
+  | { readonly kind: 'chain_composite' }
+
+/** Which claim of a universal proof a confirmation is: the candidate oracle and how it settled. */
+export interface SettledProofClaim {
+  readonly oracle: string
+  readonly settledAs: ClaimSettlement
+}
+
 export interface ProofScriptInput {
   readonly oracle: string
   readonly script: string
@@ -89,6 +100,8 @@ export interface ProofScriptInput {
   readonly rolePremise?: Readonly<Record<string, unknown>> | null
   /** Per-round wall-clock timeout in ms (defaults to >= 30_000 ms). */
   readonly timeoutMs?: number
+  /** Host-supplied retest scope of a universal proof: it judges these claims alone (absent: every claim its facts admit). */
+  readonly onlyClaims?: readonly SettledProofClaim[]
   /** Optional read-only arguments injected into `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
   /** `--dry-run`: static preflight + registry contract listing only (no round, request, verdict or tap). */
@@ -209,6 +222,8 @@ export interface ProofScriptOutcome {
   /** Set only by the prove host's preflight refusal: no round ran and zero requests were sent (`kovo-run` exit 2). */
   readonly preflightRefused?: true
   readonly receipt?: Readonly<Record<string, unknown>>
+  /** Confirmed universal proof only: which claim this verdict is, so a retest of its finding judges that claim alone. */
+  readonly settledClaim?: SettledProofClaim
   /** Host-minted id of the confirmed receipt (`<runId>:<exchangeIds>`); absent unless `confirmed`. */
   readonly receiptId?: string
   /** Rejection only: compact per-exchange lines of the rejecting round (keys and statuses, never values). */

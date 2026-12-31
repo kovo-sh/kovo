@@ -1,8 +1,9 @@
 // `kovo lab boot --plan`: the address Kovo will open the lab at, known before the first boot. It is a pure function of
-// the repo folder and the entry service + port, derived by the same helpers the boot uses, so it needs no engine and no
-// lab file. The caller saves the choice (`saveLabEntry`), as a boot with these flags does.
+// the repo folder, the entry service + port and `secureAddress` in `.kovo/lab.json`, derived by the same helpers the boot uses, so it
+// needs no engine and no lab file. The caller saves the choice (`saveLabEntry`), as a boot with these flags does.
 import { labProjectName } from './lab-engine.mjs'
 import { labOrigin, labSupabaseUrl } from './lab-own-names.mjs'
+import { readAddressForm } from './lab-repo-config.mjs'
 import { CliError } from './util.mjs'
 
 /** The service names Compose accepts. */
@@ -28,6 +29,8 @@ export function planLab(repo, service, port) {
     )
   if (!COMPOSE_SERVICE.test(service))
     throw new CliError('--service must be a Compose service name (letters, digits, ".", "_" and "-").', { exitCode: 8 })
-  const project = labProjectName(repo)
-  return { kind: 'plan', service, port, origin: labOrigin(project, { service, port }), supabase: { url: labSupabaseUrl(project) } }
+  const address = readAddressForm(repo)
+  if (address.kind === 'invalid') throw new CliError(address.reason, { exitCode: 8 })
+  const naming = { project: labProjectName(repo), form: address.form }
+  return { kind: 'plan', service, port, origin: labOrigin(naming, { service, port }), supabase: { url: labSupabaseUrl(naming) } }
 }

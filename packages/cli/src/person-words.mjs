@@ -8,7 +8,7 @@
 export const PERSON_WORDS = Object.freeze([
   // The offer to commit the lab files
   ['Ask the user (and never commit for them): "', ''],
-  ['Do you want to commit them so anyone can boot the same lab?', 'If you commit them, anyone can boot the same lab.'],
+  ['Do you want to commit them, so that anyone can start the same lab?', 'If you commit them, anyone can start the same lab.'],
   ['which git ignores."', 'which git ignores.'],
 
   // A line to type
@@ -29,6 +29,7 @@ export const PERSON_WORDS = Object.freeze([
   [': say so if you prefer one.', ', for example: `kovo setup --model-provider deepinfra`.'],
 
   // What `kovo wait` waits for
+  [', in the background if your tool can do that and tells you when it ends (Claude Code: `run_in_background`)', ''],
   [' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.', ''],
   ["the user's OpenRouter key", 'your OpenRouter key'],
   ["the user's key for the AI model", 'your key for the AI model'],
@@ -68,6 +69,7 @@ export const PERSON_WORDS = Object.freeze([
   ['would be committed. Ask the user to run', 'would be committed. Run'],
   ['If it is a part of the app, the user can turn off', 'If it is a part of the app, you can turn off'],
   ['also one whose index is missing. Leave it out and tell the user', 'also one whose index is missing. Leave it out'],
+  ['yet. Leave it out and tell the user that this is not as in production', 'yet. Leave it out; this is not as in production'],
   ['If the repo has none, ask the user for the text (Firebase console, Firestore, Rules) and save it there',
     'If the repo has none, copy the text (Firebase console, Firestore, Rules) and save it there'],
   ['Leave "google" out and tell the user that sign-in with Google is not tested',

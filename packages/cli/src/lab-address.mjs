@@ -5,7 +5,7 @@
 // Neither asks the user, so both take only what provably is this lab's: the lab file gives a container that name, and inside
 // Kovo the name leads to that very container. Any other address needs what it always did.
 //
-// Two labs may both have an `api`, so a boot adds the container under its lab-unique name (`labAlias`), as it does the app.
+// Two labs may both have an `api`, so a boot adds the container under its lab-unique name (`labHost`), as it does the app.
 // The command takes the plain name too, for an app whose own code calls it: `lab-shared-names.mjs` then keeps a lab with the
 // same name, and any scan beside it, from running.
 import { randomUUID } from 'node:crypto'
@@ -13,7 +13,7 @@ import { gitTopLevel } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { isInsideRoot, isPublicDnsShape, labDnsNames } from './lab-compose-policy.mjs'
 import { emulateServices } from './lab-emulate.mjs'
-import { labAlias, labEngine, labProjectName } from './lab-engine.mjs'
+import { addressFormOf, isOwnLabHost, labEngine, labHost, labHosts, labProjectName } from './lab-engine.mjs'
 import { entryNetwork } from './lab-entry.mjs'
 import { diagnoseReach, kovoContainer, lastLine, probeOrigin } from './lab-network.mjs'
 import { recordedLab } from './lab-own-names.mjs'
@@ -33,8 +33,8 @@ import { assertNever, CliError, isLoopbackHostname } from './util.mjs'
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
  * @typedef {{ service: string, network: string, alias: string, origin: string }} Entry the address Kovo opens the app at
- * @typedef {{ model: any, root: string, project: string, entry: Entry }} Lab `model`: the lab file as compose reads it, without
- *   what Kovo adds; `root`: the repo as the engine sees it
+ * @typedef {import('./lab-engine.mjs').LabNaming & { model: any, root: string, entry: Entry }} Lab `model`: the lab file as compose
+ *   reads it, without what Kovo adds; `root`: the repo as the engine sees it
  * @typedef {{ origin: string, service: string }} LabAddress
  * @typedef {LabAddress & { named: string }} NamedAddress `named`: the origin as the lab file has it
  * @typedef {{ kind: 'container', address: LabAddress } | { kind: 'app' } | { kind: 'same_app' } | { kind: 'fake', service: string }
@@ -46,24 +46,29 @@ import { assertNever, CliError, isLoopbackHostname } from './util.mjs'
 const portOf = (/** @type {URL} */ url) => url.port || (url.protocol === 'https:' ? '443' : '80')
 
 /** @param {Lab} lab @param {string} origin @returns {Owner} */
-function ownerOf({ model, root, project, entry }, origin) {
+function ownerOf({ model, root, project, form, entry }, origin) {
   if (origin === entry.origin) return { kind: 'app' }
   const url = new URL(origin)
   const services = model.services ?? {}
   const isNamed = name =>
-    labAlias(project, name) === url.hostname ||
+    labHosts({ project, form }, name).includes(url.hostname) ||
     labDnsNames(name, services[name] ?? {}).some(({ dns }) => dns.toLowerCase() === url.hostname)
   const service = url.hostname === entry.alias ? entry.service : Object.keys(services).find(isNamed)
   if (service === undefined) return { kind: 'outside' }
   if (emulateServices(model, root).includes(service)) return { kind: 'fake', service }
   if (service === entry.service && portOf(url) === portOf(new URL(entry.origin))) return { kind: 'same_app' }
-  return { kind: 'container', address: { origin, service } }
+  // Of the lab's own names only one is that of its addresses.
+  const named = isOwnLabHost(project, url.hostname) ? uniqueOrigin({ project, form }, { origin, service }) : origin
+  return { kind: 'container', address: { origin: named, service } }
 }
 
-/** The address under the name that only this lab has. @param {Pick<Lab, 'project'>} lab @param {LabAddress} address */
-function uniqueOrigin({ project }, { origin, service }) {
+/**
+ * The address under the name that only this lab has.
+ * @param {import('./lab-engine.mjs').LabNaming} naming @param {LabAddress} address
+ */
+function uniqueOrigin(naming, { origin, service }) {
   const { protocol, port } = new URL(origin)
-  return new URL(`${protocol}//${labAlias(project, service)}${port === '' ? '' : `:${port}`}`).origin
+  return new URL(`${protocol}//${labHost(naming, service)}${port === '' ? '' : `:${port}`}`).origin
 }
 
 /** Whether an origin of the project is this very address, whichever of its names it has. @param {Lab} lab @param {LabAddress} address */
@@ -195,8 +200,8 @@ export async function addNamedAddresses(ctx, engine, rpc, { home, kovoId, projec
     try {
       if ((await addToProject(rpc, projectId, origin, 'kovo lab boot', isSameAddress(lab, address))) === 'already') continue
       const renamed = named === origin ? '' :
-        ` The lab file names it ${named}, but another lab can have that name too. If a page of the app calls it from the browser, ` +
-        `write ${origin} in the lab file instead, or that call fails in a scan.`
+        ` The lab file names it ${named}${isPlainName(lab.project, named) ? ', but another lab can have that name too' : ''}. ` +
+        `If a page of the app calls it from the browser, write ${origin} in the lab file instead, or that call fails in a scan.`
       const message = `Kovo also added ${origin} (service ${service}) to the project, because the lab file names it and the ` +
         `app's own code runs there: scans test it too.${renamed}`
       warnings.push({ code: 'lab_address_added', message })
@@ -224,8 +229,11 @@ export function checkLabAddresses(ctx, { detail, origins, loginUrl }, { repo, se
   if (known.length === 0 || missing.length === 0) return
   // A boot adds a container under the name only this lab has.
   const renamed = missing.flatMap(origin => {
-    const added = uniqueOrigin({ project: labProjectName(repo) }, { origin, service: new URL(origin).hostname })
-    return known.includes(added) ? [`${origin} is ${added} in the project`] : []
+    const project = labProjectName(repo)
+    const added = /** @type {const} */ (['plain', 'secure'])
+      .map(form => uniqueOrigin({ project, form }, { origin, service: new URL(origin).hostname }))
+      .find(name => known.includes(name))
+    return added === undefined ? [] : [`${origin} is ${added} in the project`]
   })
   if (renamed.length > 0) throw new CliError(`${renamed.join(', ')}: use that address.`, { exitCode: 8 })
   throw new CliError(
@@ -283,7 +291,10 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
     const config = await labCompose(engine, recordedLab(repo, { origin: record.origin, restore }))(['config', '--format', 'json'])
     if (config.code !== 0) return emit('error', `Kovo could not read the lab file: ${lastLine(config)}.`, {}, boot)
     /** @type {Lab} */
-    const lab = { model: JSON.parse(config.stdout), root: restore.root, project, entry: { ...restore, origin: record.origin } }
+    const lab = {
+      ...{ model: JSON.parse(config.stdout), root: restore.root, project, form: addressFormOf(record.origin) },
+      entry: { ...restore, origin: record.origin },
+    }
 
     const refused = origins.flatMap(origin => {
       const owner = ownerOf(lab, origin)

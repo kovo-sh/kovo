@@ -42,6 +42,8 @@ export interface SwarmHostFacts {
   readonly labDataStores: readonly string[]
   /** The lab's gateway, one more address of the app, as its last boot before the run said. */
   readonly labGateway: LabGateway
+  /** Sentences about the services Kovo runs in the lab, as its last boot before the run said; `[]`: none. */
+  readonly labNotes: readonly string[]
   /** The custody of the run's explore rounds, read once at run start (the KV-shared prompt never follows a mid-run change). */
   readonly exploreCustody: ExploreRoundCustody['custody']
   /** Every page a marker of an accepted write showed up on so far (`markupTraceOf` the run's fact log; append-only). */
@@ -57,7 +59,7 @@ type HostFactsSeam = Pick<
 > & {
   readonly swarmRuntime?: Pick<
     NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
-    'personas' | 'phase0SpecDocuments' | 'labDataStores' | 'labGateway' | 'factLog'
+    'personas' | 'phase0SpecDocuments' | 'labDataStores' | 'labGateway' | 'labNotes' | 'factLog'
   >
 }
 
@@ -103,6 +105,7 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
     phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],
     labGateway: seam.swarmRuntime?.labGateway ?? { kind: 'none' },
+    labNotes: seam.swarmRuntime?.labNotes ?? [],
     exploreCustody: seamExploreCustodyOf(seam.v9ForkUniverse, target),
     sinkLandings: () => (factLog === null ? [] : markupTraceOf(factLog).landings(vaultSecrets())),
     hostPassiveIntrospect: seam.hostPassiveIntrospect,

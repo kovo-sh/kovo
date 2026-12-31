@@ -205,7 +205,8 @@ export async function settleUniversalSet(
   }
   const names = [...new Set(candidates.map(c => c.oracle))]
   const settled: Confirmation[] = []
-  for (const c of candidates) settled.push({ oracle: c.oracle, result: await c.settle() })
+  for (const { oracle, mode, settle } of candidates)
+    settled.push({ oracle, settledAs: { kind: 'mode', mode }, result: await settle() })
   const confirmed = settled.filter(s => s.result.confirmed)
   const marked = markedProbeIdOf(facts)
   const byClaim = new Map(
@@ -267,10 +268,11 @@ function settledResult(
   unsettled: readonly UniversalCandidateReject[],
   markedProbeId: string | null,
 ): RoundExecutionResult {
-  const { oracle, result } = first
+  const { oracle, settledAs, result } = first
+  const claim = { oracle, settledAs }
   return {
     ...result,
-    witness: { kind: 'settled', oracle, alsoConfirmed, markedProbeId, candidates, unsettled },
+    witness: { kind: 'settled', ...claim, alsoConfirmed, markedProbeId, candidates, unsettled },
   }
 }
 
@@ -323,9 +325,9 @@ export interface ProofRounds {
 /** A settled round's confirmations, each under the probe name both rounds share. */
 function confirmationsOf(r: RoundExecutionResult): ReadonlyMap<ConfirmedClaim, Confirmation> {
   if (r.witness?.kind !== 'settled') return new Map()
-  const { oracle, alsoConfirmed, markedProbeId } = r.witness
+  const { oracle, settledAs, alsoConfirmed, markedProbeId } = r.witness
   return new Map(
-    [{ oracle, result: r }, ...alsoConfirmed].map(c => {
+    [{ oracle, settledAs, result: r }, ...alsoConfirmed].map(c => {
       const isMarked = otherProbeOf(c.result, markedProbeId) === null
       return [confirmedClaimOf(c, isMarked ? MARKED_PROBE : OTHER_PROBE), c]
     }),
@@ -353,7 +355,10 @@ export function universalRoundTwo(
         r: RoundExecutionResult,
         side: 'round1' | 'round2',
       ): RoundExecutionResult => {
-        const stands = kept.map(c => ({ oracle: c.round1.candidate, result: held(c[side]).result }))
+        const stands = kept.map(c => {
+          const { oracle, settledAs } = held(c.round1)
+          return { oracle, settledAs, result: held(c[side]).result }
+        })
         if (r.witness?.kind !== 'settled') return r
         const { markedProbeId, candidates: names, unsettled } = r.witness
         return settledResult([stands[0]!, ...stands.slice(1)], names, unsettled, markedProbeId)

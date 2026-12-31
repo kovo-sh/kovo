@@ -37,6 +37,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
 - GR-13 [core] A yes counts for the question it answers and for nothing else. «A yes to one question is a yes to that one only.»
+- GR-14 [core] An agent that stops before the end tells the user how to go on alone. «If you stop before the end, for whatever reason, tell the user: "Run `kovo setup` in your own terminal; it leads through the rest."»
 - GR-12 [core] A remediation without a command is for the user, and comes before the command after it. «An entry whose `command` is `null`»
 
 ## Step 1: installer
@@ -94,7 +95,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
 - S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; run `kovo wait`. «`data.job.kind` = `running`» «do not ask the user anything» «Run its `next.command`, `kovo wait --json`.»
-- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «it ends as soon as there is something for you to do.» «do not end your turn: wait on it again, until it ends.»
+- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «in the background if your tool can do that and tells you when it ends» «it ends as soon as there is something for you to do.» «do not end your turn: wait on it again, until it ends.»
 - S2-15 [dropped:same rule as GR-08] No call blocks for longer than about 30 seconds.
 - S2-16 [ref:lab-file] One boot of a lab at a time, shared by setup and lab boot. «Only one boot of a lab runs at a time»
 - S2-17 [core] Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
@@ -213,6 +214,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read `kovo guide test-accounts`»
 - S4-23 [ref:lab-file] The app's own public URL: name the service and port before the first boot and set the URL in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to `${KOVO_APP_URL}`»
 - S4-43 [ref:lab-file] Kovo's variables in place of written addresses, so that `.kovo/` fits every folder. «With them `.kovo/` fits every folder» «`KOVO_HOST_<SERVICE>`» «A boot that finds the address of a lab in another folder»
+- S4-44 [ref:lab-file] When to set `secureAddress`, and that the lab stays plain HTTP. «Set `"secureAddress": true` in `.kovo/lab.json` when one of these is true» «names that start with `__Secure-` or `__Host-`» «**Turn off the app's own redirect to HTTPS**»
+- S4-45 [ref:lab-file] With it, calls between containers take the plain service name. «**Between containers, use the plain service name.**» «`extra_hosts` does not help» «cannot use `secureAddress`»
+- S4-46 [ref:lab-file] Switching it gives the lab another project. «**Decide before the first boot.**» «`lab_project_changed` in `warnings`»
+- S4-47 [ref:test-accounts] After a switch, add the accounts again. «with `--login-url` at the new `data.origin`»
+- S4-48 [ref:troubleshooting] An app that needs HTTPS, a server that cannot reach another, and the commands of a report. «`crypto.subtle` is undefined» «Give that setting the plain service name» «publish the port that the report names»
 - S4-42 [ref:lab-file] `--plan` in another repository than the chosen app gives no address, only the command for this folder. «`--plan` gave no address: run the command in `remediation`»
 - S4-41 [ref:troubleshooting] A service that is still starting when the start has waited long enough. «run `kovo lab boot --json` again, which goes on with them»
 - S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»
@@ -347,6 +353,21 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-28 [ref:firebase] Accounts older than that address are added again; what happens with Supabase beside it, and when the block goes. «**An account has only the addresses it was added with.**» «Firestore is not tested by requests» «A boot without `firestore` takes the address out of the project again»
 - FB-29 [ref:firebase] The document that a check may name, and when to use it. «Check with it only if the rules let nobody else read it.»
 
+## Neon (reference)
+
+- NE-01 [core] When the app uses Neon, as its database or for sign-in, read the Neon page. «or to sign people in (Neon Auth), also read `kovo guide neon`»
+- NE-02 [ref:external-services] The vendor page leads there. «is in `kovo guide neon`»
+- NE-03 [ref:neon] Never the user's real project; a plain Postgres is enough for an ordinary client, not for Neon's own driver. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container» «does not reach the container»
+- NE-04 [ref:neon] Kovo's own browser cannot sign in to such an app yet, and what to tell the user. «**Kovo's own browser cannot sign in to such an app yet.**» «Whether one user can reach the data of another stays untested.»
+- NE-05 [ref:neon] The block, the address and the cookie secret for the app. «NEON_AUTH_BASE_URL: https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth» «NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}»
+- NE-06 [ref:neon] Organizations come from the tenants, roles from the privilege. «Each `tenant` is then one» «every other one is `member`»
+- NE-07 [ref:neon] The order of starting; a seed finds accounts and organizations. «**Kovo sets the order.**» «So a seed finds the accounts»
+- NE-08 [ref:neon] What a boot refuses. «which may be the user's real one, or with a database outside the lab»
+- NE-09 [ref:neon] Whose answers the request ids mark, and the copied cookie that works for 5 minutes. «come from Better Auth and not from the app**» «That is by design»
+- NE-10 [ref:neon] What the lab does not have, and the checks at every boot. «Name what the app uses of this to the user as untested» «One that is accepted, or one unclear answer, fails the boot.»
+- NE-11 [ref:lab-file] The reserved names. «a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`»
+- NE-12 [ref:test-accounts-more] Where the accounts are. «has its accounts in `neon.auth.accounts` in `.kovo/lab.json`»
+
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
@@ -362,10 +383,13 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-07 [ref:workos] The two variables, and the app's own address. «WORKOS_API_KEY: ${KOVO_WORKOS_API_KEY}» «NEXT_PUBLIC_WORKOS_REDIRECT_URI: ${KOVO_APP_URL}/callback» «Kovo refuses to boot a lab with another key»
 - WO-08 [ref:workos] New accounts need a boot only; changed ones a new lab. «New `accounts` are made at the next boot»
 - WO-09 [ref:workos] An access token outlives the sign-out by design. «stays good for up to 5 minutes after the sign-out»
-- WO-10 [ref:workos] Which calls of the app's server the lab has. «only `createUser` and `deleteUser`»
+- WO-10 [ref:workos] Which calls of the app's server the lab has. «only `createUser` and `deleteUser`» «beside those of its own sign-in forms»
 - WO-11 [ref:workos] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
 - WO-12 [ref:test-accounts-more] Accounts of a WorkOS app come from `workos.accounts`. «gets its accounts from `workos.accounts`»
 - WO-13 [ref:lab-file] The reserved names. «a service or alias named `kovo-workos` and a volume named `kovo-workos-data`»
+- WO-14 [ref:workos] An app with a sign-in form of its own: how to know it, and what to say in the block. «Look in the app's code for `authenticateWithPassword` or `authenticateWithMagicAuth`» «`"signInPage": "app"` makes Kovo's browser use the app's form»
+- WO-15 [ref:workos] Codes by mail and the link for a new password. «list the account under `signIn.mail` too» «`passwordResetUrl` is the app's page for a new password»
+- WO-16 [ref:workos] An address nobody confirmed is for the app's own step, not for Kovo's accounts. «Kovo cannot sign such an account in with a password»
 
 ## Auth0
 
@@ -414,7 +438,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BT-11 [ref:lab-file] `kovo lab down`. «`kovo lab down --json` stops the lab»
 - BT-12 [ref:lab-file] Which repo `kovo lab` acts on. «`data.labRepo`» «(`source` is `flag`, `cwd` or `setup_app`)»
 - BT-13 [core] After the boot is ok, run setup again. «When it returns `ok` without `data.job`, run `kovo setup --json` again.»
-- BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/` once, only when git has new files there; never commit for the user. «Do you want to commit them so anyone can boot the same lab? » «(and never commit for them)»
+- BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/` once, only when git has new files there; never commit for the user. «Do you want to commit them, so that anyone can start the same lab? » «(and never commit for them)»
 - BT-15 [dropped:the answer at the end of setup asks it itself, once, with the names of the new files] The commit offer comes from the `ok` message, only for a git repo.
 - BT-16 [dropped:expectation prose with no agent action] Step 4 "what the user will see".
 - BT-17 [ref:lab-file] The first image build learns its hosts; later builds are locked. «first image build may reach any public host, once» «show the user `data.buildHosts.message`»
@@ -500,11 +524,11 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 
 - S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
-- S5-03 [core] Before the first scan ask the user about its budget, and start nothing without a yes. «ask the user the question in `data.question`» «start nothing without a yes» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
-- S5-25 [cli:run-first.mjs] The question: the spend cap with the provider that is paid, how long the scan takes, and the other two budgets. «Kovo is ready for the first scan of this app. It spends at most $» «start nothing without a yes»
+- S5-03 [core] Before the first scan ask the user about its budget, and start nothing without a yes. «Do not ask about a scan or a budget yourself» «ask the user the question in `data.question`, also when they have named a budget before» «start nothing without a yes» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-25 [cli:run-first.mjs] The question: the spend cap with the provider that is paid, how long the scan takes, and the other two budgets. «Kovo is ready for the first scan of this app. It spends at most $» «also when they have named a budget before» «start nothing without a yes»
 - S5-26 [core] The user says stop: `kovo runs stop` at once. «When the user says stop, run `kovo runs stop <run-id> --json` at once» «ending the wait does not end the scan»
 - S5-27 [cli:run-stop.mjs] The start of a scan, and a wait that is cut off, say the same. «When the user says stop, run » «ending the wait does not end the scan, which goes on spending.»
-- S5-28 [core] An app where nobody signs in needs no account pages; tell the user. «If nobody signs in to the app, skip both pages»
+- S5-28 [core] Look first whether the app has a sign-in: without one no account page is opened; tell the user. «Look in the app's code whether anybody signs in to the app at all.» «If nobody does, open neither page»
 - S5-29 [core] The parts of the report by their names. «"Found but not requested"» «"Not tested"»
 - S5-21 [cli:run-first.mjs] Say how long a scan takes. «It runs for up to » «25 minutes, and then Kovo checks what it found, which can take as long again.»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
@@ -517,7 +541,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
 - S5-22 [core] Tell the user about the findings seen live and judged, and never call them proven. «Tell the user about the findings in `data.liveVerified` too, also when nothing else was found» «so never call them proven»
 - S5-09 [core] Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
-- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
+- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard, also after a stop: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
 - S5-11 [dropped:a self-describing JSON field; no agent decision depends on it] The scan reports the budget.
 - S5-12 [ref:troubleshooting] The files written to `.kovo/runs/<run-id>/`. «`findings.sarif` (SARIF 2.1.0)»
 - S5-13 [ref:troubleshooting] Re-export a run, with `--repo` when skipped. «`kovo runs export <run-id> --json`» «add `--repo <path>` when `data.export.kind` is `skipped`»
@@ -525,6 +549,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-15 [cli:run-hold.mjs] The hold's commands (raise the cap, resume, stop keeping findings). «If the user agrees to the higher cap» «Stop the run (keeps its findings)»
 - S5-16 [core] No dashboard link before a scan unless the user asks; after one, `kovo login --run` gives the link again, for 24 hours. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «which works once, for 24 hours» «Never say the dashboard is open» «never give the bare dashboard URL»
 - S5-17 [ref:troubleshooting] Remote dashboard port-forward steps. «`data.forwardCommand`» «use your usual SSH host instead» «never suggest a third-party tunnel service»
+- S5-30 [cli:setup-ready.mjs] The end of setup says that `kovo scan` has the question about the budget. «Do not ask about a scan or a budget yourself» «also when they have named a budget before.»
 - S5-18 [cli:setup-ready.mjs] The remote ready message points at the forward command. «Only if the user asks for the dashboard, give them the port-forward command in »
 - S5-19 [dropped:expectation prose; S5-08 already says what the user gets] Step 5 "what the user will see".
 

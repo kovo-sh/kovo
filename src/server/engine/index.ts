@@ -181,6 +181,8 @@ export interface V9Option7ExecutionSeam {
     readonly labDataStores?: readonly string[]
     /** The gateway of the project's lab (`projectLabGateway`), read once per run; absent => none. */
     readonly labGateway?: LabGateway
+    /** What the services Kovo runs in the lab mean for the run (`projectLabNotes`), read once per run; absent => none. */
+    readonly labNotes?: readonly string[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>

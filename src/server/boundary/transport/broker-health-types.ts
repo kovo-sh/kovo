@@ -12,6 +12,8 @@ export type AggregateRateBucket = {
 }
 
 export type OriginHealth = {
+  /** The origin answered an application response at least once (`markOriginAnswered`); never reset by a later outage. */
+  answered: boolean
   errors5xx: number[]
   errors429: number[]
   openReason?: string | undefined

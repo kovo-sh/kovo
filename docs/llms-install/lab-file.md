@@ -49,7 +49,7 @@ API, a payment provider without a fake, an AI model), add an entry to `.kovo/lab
 ```
 
 `why` is a word of your own: `off` for one you switched off, `unsupported` for one nothing in the lab can stand in for. Do not list
-what is in `vendors`, `signIn`, `externalServices`, the `supabase`, `firebase` or `workos` block: Kovo reports those itself. The ready
+what is in `vendors`, `signIn`, `externalServices`, the `supabase`, `firebase`, `neon` or `workos` block: Kovo reports those itself. The ready
 message of `kovo lab boot`, the closing message of `kovo setup`, `data.vendors` (`use` is `not_covered`) and the scan's `report.md`
 then name each as untested. When the app's main purpose is
 on the list, tell the user before the scan.
@@ -114,6 +114,42 @@ not answer. The message names the address, the other lab and two ways out:
 - Stop the other lab with `kovo lab down --repo <its folder> --json`. This deletes that lab's data, so ask the user first.
 
 Then start the scan again, or resume the paused run. A lab also does not start while a running scan tests a name that it has.
+
+## When the app needs a secure address
+
+The lab is plain HTTP, and at its usual address the browser gives a page less than it does over HTTPS. Set `"secureAddress": true` in
+`.kovo/lab.json` when one of these is true:
+
+- the app signs in in the browser, with a library such as `auth0-react` or `authkit-react`;
+- its code, or a library in the page, uses `crypto.subtle` or passkeys;
+- a library gives its cookies names that start with `__Secure-` or `__Host-`.
+
+```json
+{ "secureAddress": true }
+```
+
+Kovo then opens the app at a name that ends in `.localhost` (such as `http://web.shop-0123abcd.localhost:3000`). Browsers take it for a
+secure address, and it is still plain HTTP. `--plan` gives the new address, and `KOVO_APP_URL`, `KOVO_HOST_<SERVICE>` and
+`KOVO_SUPABASE_URL` have the new names, so a lab file that uses them needs no other change. An address that is written out does.
+
+- **Turn off the app's own redirect to HTTPS** (a setting such as `FORCE_HTTPS`): nothing answers there.
+- **Between containers, use the plain service name.** Only an address that the browser sees gets the new form. Where one of the app's
+  servers calls another, write `http://api:3001`, not `http://${KOVO_HOST_API}:3001`. `curl` and PHP's curl extension take every
+  `.localhost` name for their own container, whatever the network says, and `extra_hosts` does not help:
+
+  ```yaml
+  services:
+    web:
+      environment:
+        PUBLIC_API_URL: http://${KOVO_HOST_API}:3001 # the browser calls it
+        INTERNAL_API_URL: http://api:3001 # the server calls it
+  ```
+
+- An app that has one setting for both, and calls through `curl` or PHP's curl extension, cannot use `secureAddress`.
+
+**Decide before the first boot.** A lab that turns the setting on or off later gets another Kovo project, because its address is another
+one: the test accounts and findings stay in the old project. The boot says so (`lab_project_changed` in `warnings`) and names the command
+that adds the accounts again.
 
 ## When the app has no Dockerfile
 
@@ -224,8 +260,8 @@ clone:
 - Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed). With Kovo's Supabase, list a
   lab-only `.kovo/seed.sql` in `supabase.seed` of `lab.json` as `../.kovo/seed.sql`, its path from the `supabase` folder.
 - `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed). Kovo writes `emulate/` next to it.
-- `lab.json`: vendor choices, the `supabase`, `firebase` and `workos` blocks, the real external services the app still needs and what the
-  lab does not have (committed).
+- `lab.json`: vendor choices, the `supabase`, `firebase`, `neon` and `workos` blocks, the real external services the app still needs and
+  what the lab does not have (committed).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
   (committed).
 - `.env`: secrets and test-mode keys for real services, and nothing else. **Never committed.**
@@ -275,6 +311,8 @@ Kovo checks the file before it starts anything. It stops a lab that still runs w
 - a service or alias named `kovo-firestore` or `kovo-firestore-emulator`, and a volume named `kovo-firestore-emulator` or
   `kovo-firestore-data`: Kovo's Firestore (same page), and with it a service that sets `FIRESTORE_EMULATOR_HOST`
   or is named `firestore`;
+- a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`: Kovo's Neon Auth (see `kovo guide neon`), and with it
+  a `NEON_AUTH_BASE_URL` that is not the lab's;
 - a service or alias named `kovo-workos` and a volume named `kovo-workos-data`: Kovo's WorkOS sign-in service (see
   `kovo guide workos`), and with it a service whose `WORKOS_API_KEY` or `WORKOS_CLIENT_ID` is not the lab's;
 - an `emulate` service that breaks the Emulate rules in the external-services page;

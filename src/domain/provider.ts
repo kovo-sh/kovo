@@ -1,5 +1,6 @@
 /** Model provider defaults, context-window policy, provider endpoint validation, and public profiles. */
 import { z } from 'zod'
+import { isPrivacySwitchOn } from './env-switch.ts'
 import { id, shortText } from './primitives.ts'
 import {
   type RoleAffinity,
@@ -73,7 +74,7 @@ export function defaultContextWindowForModel(model: string | undefined | null): 
 export function isLocalModelEnvEnabled(): boolean {
   return (
     typeof process !== 'undefined' &&
-    (process.env?.KOVO_OFFLINE === '1' || process.env?.KOVO_ALLOW_LOCAL_MODEL === '1')
+    (isPrivacySwitchOn(process.env?.KOVO_OFFLINE) || process.env?.KOVO_ALLOW_LOCAL_MODEL === '1')
   )
 }
 

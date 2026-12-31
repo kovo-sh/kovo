@@ -113,6 +113,12 @@ function computer(t, files) {
       },
       docker: async args => {
         const cmd = args.join(' ')
+        // The check of Kovo's WorkOS service, which `lab-workos-check.test.mjs` has.
+        if (cmd.startsWith('ps') && cmd.includes('service=kovo-workos')) return ok('workos\n')
+        if (args[0] === 'exec' && args[2] === 'workos')
+          return ok(
+            '{"kind":"asked","checks":[{"tried":"a made-up key","result":"refused","answered":true}]}',
+          )
         if (cmd.startsWith('ps -q --filter'))
           return ok(cmd.includes('kovo-lab-') ? '' : `${KOVO_ID}\n`)
         if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
@@ -123,7 +129,8 @@ function computer(t, files) {
       },
     })
     const compose = (args, options) => {
-      if (args.includes(project)) calls.push({ args, env: options?.env ?? {} })
+      if (args.includes(project))
+        calls.push({ args, env: options?.env ?? {}, input: options?.input })
       return inner.compose(args, options)
     }
     const both = {
@@ -136,7 +143,7 @@ function computer(t, files) {
       workspaceData: { projects: [] },
     }
     return {
-      ...{ repo, project, at, lab },
+      ...{ repo, project, at, lab, answers },
       write: (rel, text) => {
         mkdirSync(dirname(join(repo, rel)), { recursive: true })
         writeFileSync(join(repo, rel), text)
@@ -228,6 +235,115 @@ test('the same files boot in two folders, each with its own addresses, and every
     assert.ok(without.every(({ args }) => args.includes('--project-directory')))
     assert.ok(!readdirSync(join(repo, '.kovo')).includes('.env'), 'nothing is written there')
   }
+})
+
+test('with `secureAddress` plan, boot, restore and check name the address that browsers take for a secure one', async t => {
+  const { calls, mia, copyTo } = computer(t, {
+    ...EVERYWHERE,
+    '.kovo/lab.json': '{"secureAddress":true}',
+  })
+  const tom = copyTo('tom/shop')
+  for (const { boot, restore, live, at, lab: started, repo, project, write } of [mia, tom]) {
+    const slug = project.slice('kovo-lab-'.length)
+    const app = `http://web.${slug}.localhost:3000`
+    const api = `http://my-api-test.${slug}.localhost:4000`
+    assert.equal(planLab(repo, 'web', 3000).origin, app)
+    assert.equal(planLab(repo, 'web', 3000).supabase.url, `http://supabase.${slug}.localhost:8000`)
+    // The setting is off again before the restart: only the next boot goes by it.
+    for (const [start, setting] of [
+      [boot, '{"secureAddress":true}'],
+      [restore, '{}'],
+    ]) {
+      write('.kovo/lab.json', setting)
+      calls.length = 0
+      const result = await start()
+      isReady(result)
+      assert.equal(result.origin, app)
+      const { web, 'my.api.test': other } = started.up
+      assert.equal(web.environment.APP_URL, app)
+      assert.equal(web.environment.SELF, `web.${slug}.localhost`)
+      assert.deepEqual([web.build.args.NEXT_PUBLIC_API, other.environment.APP], [api, app])
+      const up = calls.find(({ args }) => args.includes('up') && args.includes('--wait'))
+      const { services } = yaml.load(
+        up.input.toString('utf8').replaceAll(/!(?:reset|override)/g, ''),
+      )
+      for (const [service, name] of [
+        ['web', 'web'],
+        ['my.api.test', 'my-api-test'],
+      ])
+        assert.deepEqual(services[service].networks.default.aliases, [
+          at(service),
+          `${name}.${slug}.localhost`,
+        ])
+    }
+    calls.length = 0
+    await live()
+    assert.ok(calls.length > 0)
+    for (const { args, env } of calls.filter(call => call.args.includes('-f')))
+      assert.equal(env.KOVO_APP_URL, app, args.join(' '))
+  }
+})
+
+test('WorkOS leads back to the address the app is opened at, with `secureAddress` to the secure one alone', async t => {
+  const ada = { email: 'ada@app-a.test', password: 'lab-ada', persona: { tenant: 'org-a' } }
+  const workos = { redirectUris: ['/callback'], signOutUris: ['/'], accounts: [ada] }
+  const { calls, mia } = computer(t, EVERYWHERE)
+  const plain = `http://${mia.at('web')}:3000`
+  const secure = `http://web.${mia.project.slice('kovo-lab-'.length)}.localhost:3000`
+  // The setting is off again before the restart: only the next boot goes by it.
+  for (const [start, setting, app] of [
+    [mia.boot, {}, plain],
+    [mia.boot, { secureAddress: true }, secure],
+    [mia.restore, {}, secure],
+  ]) {
+    mia.write('.kovo/lab.json', JSON.stringify({ ...setting, workos }))
+    calls.length = 0
+    const result = await start()
+    isReady(result)
+    assert.equal(result.origin, app)
+    const up = calls.find(({ args }) => args.includes('up') && args.includes('--wait'))
+    const { configs } = yaml.load(up.input.toString('utf8').replaceAll(/!(?:reset|override)/g, ''))
+    const { redirectUris, signOutUris } = JSON.parse(
+      configs['kovo-workos-workos-settings.json'].content.replaceAll('$$', '$'),
+    )
+    assert.deepEqual([redirectUris, signOutUris], [[`${app}/callback`], [`${app}/`, app]])
+  }
+})
+
+test('an address from while `secureAddress` was on starts nothing, and neither does a setting that is no yes or no', async t => {
+  const { mia, copyTo } = computer(t, { [LAB_COMPOSE_FILE]: lab(['URL: x']) })
+  const secure = project => `http://web.${project.slice('kovo-lab-'.length)}.localhost:3000`
+  mia.write(LAB_COMPOSE_FILE, lab([`URL: ${secure(mia.project)}`]))
+  const before = await mia.boot()
+  assert.equal(before.stage, 'validate')
+  assert.match(
+    before.hint,
+    /They are those this lab had while `secureAddress` was on in \.kovo\/lab\.json\./,
+  )
+  assert.match(before.hint, /write `\$\{KOVO_APP_URL\}` in its place/)
+  mia.write('.kovo/lab.json', '{"secureAddress":true}')
+  // The project it had without the setting stays as it is.
+  const old = { id: 'old', environment: 'local-lab', seeds: [`http://${mia.at('web')}:3000`] }
+  mia.answers.workspaceData = { projects: [old], openRuns: [] }
+  const switched = await mia.boot()
+  isReady(switched)
+  assert.equal(switched.projectId, mia.answers.createProject.id)
+  assert.deepEqual(
+    switched.warnings.map(({ code }) => code),
+    ['lab_project_changed'],
+  )
+  // The copy in another folder has other addresses.
+  const other = await copyTo('tom/shop').boot()
+  assert.match(
+    other.hint,
+    /They are those of the lab in another folder: every folder has its own\./,
+  )
+  mia.lab.up = null
+  mia.write('.kovo/lab.json', '{"secureAddress":"yes"}')
+  const wrong = await mia.boot()
+  assert.deepEqual([wrong.stage, wrong.fixBy, mia.lab.up], ['validate', 'compose_file', null])
+  assert.match(wrong.hint, /needs `secureAddress` to be true or false/)
+  assert.throws(() => planLab(mia.repo, 'web', 3000), /needs `secureAddress` to be true or false/)
 })
 
 test('no call of Compose on a lab is made without the names of the lab', () => {
@@ -332,8 +448,11 @@ test('a name that is hashed for its length is known as the lab it is of', () => 
   assert.equal(host.length, 63)
   const model = { services: { [service]: { environment: { URL: `http://${host}` } } } }
   const lab = { repo: '/r', composeFile: 'x.yml', read: { opened: new Map(), names: {} } }
-  assert.deepEqual(foreignAddresses(model, { ...lab, project }), [])
-  const [found] = foreignAddresses(model, { ...lab, project: 'kovo-lab-b-0123abcd' })
+  assert.deepEqual(foreignAddresses(model, { ...lab, naming: { project, form: 'plain' } }), [])
+  const [found] = foreignAddresses(model, {
+    ...lab,
+    naming: { project: 'kovo-lab-b-0123abcd', form: 'plain' },
+  })
   assert.equal(found.write, `http://\${${hostVariable(service)}}`)
 })
 
@@ -424,4 +543,6 @@ test("a sign-in that leads to another folder's lab blames the lab file, and any 
     assert.equal(otherFolderNote(page, url), '')
   assert.equal(otherFolderNote('https://shop.example.com/login', others), '')
   assert.ok(!isOtherLabs(project, 'x-0123abcd-web.example.com'))
+  assert.ok(isOtherLabs(project, 'web.shop-0123abcd.localhost'))
+  assert.ok(!isOtherLabs(project, 'web.shop-89abcdef.localhost'))
 })

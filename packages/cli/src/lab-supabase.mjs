@@ -147,7 +147,7 @@ export function mintLabSupabase(repo, supabase, now) {
       const claims = verifiedClaims(v, jwtSecret)
       return claims !== null && claims.role === role && Number(claims.exp) * 1000 > now
     }
-    keep(name, fits, () => signJwt(jwtSecret, { iss: 'supabase', ref: supabase.alias, role, ...issuedClaims(now, tenYears) }))
+    keep(name, fits, () => signJwt(jwtSecret, { iss: 'supabase', ref: supabase.names[0], role, ...issuedClaims(now, tenYears) }))
   }
   keep(VAR.jwtSecretEncoded, v => v === encodedSecret(jwtSecret), () => encodedSecret(jwtSecret))
   // Kept in parts: the scrub of a result then hides the private part wherever it stands, not only in one spelling of the whole.
@@ -449,7 +449,7 @@ function supabaseServices(supabase, { origin, inRepo, networks }) {
     [KONG]: {
       ...hardened,
       image: SUPABASE_IMAGES.kong,
-      networks: joined([supabase.alias]),
+      networks: joined(supabase.names),
       environment: {
         KONG_DATABASE: 'off',
         KONG_DECLARATIVE_CONFIG_STRING: JSON.stringify(kongConfig()),

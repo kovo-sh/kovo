@@ -233,7 +233,7 @@ test('a flag of one account, an empty lab file and a wrong `persona` add nothing
   assert.equal(
     none.env.data.message,
     '.kovo/lab.json lists no accounts: --all-lab-accounts adds those of `signIn.accounts`, `signIn.mail`, `supabase.accounts`, ' +
-      '`firebase.accounts` and `workos.accounts`. Add any other account by itself.',
+      '`firebase.accounts`, `neon.auth.accounts` and `workos.accounts`. Add any other account by itself.',
   )
   const one = await lab.add(['--tenant', 'org-a'])
   assert.equal(one.code, 8)
@@ -255,7 +255,7 @@ test('`persona` is for Kovo alone: neither the sign-in fake nor Supabase Auth is
     'KOVO_GOOGLE_CLIENT_ID=a\nKOVO_GOOGLE_CLIENT_SECRET=b\n',
   )
   assert.ok(!JSON.stringify(planLabIdp(repo, signIn, [APP]).accounts).includes('persona'))
-  const supabase = readLabSupabase(repo, signIn, 'app-a-supabase')
+  const supabase = readLabSupabase(repo, signIn, ['app-a-supabase'])
   assert.equal(supabase.kind, 'on', supabase.reason)
   assert.ok(!JSON.stringify(supabase.accounts).includes('persona'))
 })
@@ -280,6 +280,24 @@ test('the accounts of the firebase block are added as password accounts; a disab
   assert.deepEqual([bob.secret, bob.loginConfig.signInVia], [BOB, undefined])
   lab.write({ firebase: { ...firebase, accounts: [{ ...accounts[0], persona: { boss: true } }] } })
   assert.match((await lab.add()).out, /firebase\.accounts\[0\]\.persona has \\?"boss/)
+})
+
+test('the accounts of the neon block are added as password accounts', async t => {
+  const persona = { tenant: 'org-a', privilege: 'admin' }
+  const accounts = [
+    { email: 'Ada@app-a.test', password: ADA, persona },
+    { email: 'bob@app-a.test', password: BOB, role: 'admin' },
+  ]
+  const auth = { organizations: true, accounts }
+  const lab = await labOf(t, { neon: { database: 'postgres://app:lab@db:5432/app', auth } })
+  const { code, rows } = await lab.add()
+  assert.equal(code, 0)
+  assert.deepEqual(results(rows), [
+    ['Ada@app-a.test', 'ada', 'added'],
+    ['bob@app-a.test', 'bob', 'added'],
+  ])
+  const [ada] = lab.registered
+  assert.deepEqual([ada.secret, ada.tenantRef, ada.privilege], [ADA, 'org-a', 'admin'])
 })
 
 test("the accounts of the lab's WorkOS are added with their tenant, and sign in on its page", async t => {
@@ -354,7 +372,7 @@ test('the accounts of a second sign-in service are added, for the own form of th
       lab.write({})
       assert.match(
         (await lab.add()).out,
-        /`supabase\.accounts`, `firebase\.accounts`, `workos\.accounts` and `mimic\.accounts`\./,
+        /`firebase\.accounts`, `neon\.auth\.accounts`, `workos\.accounts` and `mimic\.accounts`\./,
       )
       lab.write({ mimic: { accounts: 'x' } })
       const before = lab.registered.length

@@ -19,6 +19,7 @@ import {
   FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_NAME,
   FIRESTORE_SERVICE, SERVICE_ACCOUNT_PATH,
 } from './lab-firebase-names.mjs'
+import { getFirestoreEmulator } from './lab-firestore-emulator.mjs'
 import {
   FIRESTORE_EMULATOR_VARIABLE, FIRESTORE_NOT_COVERED, firestoreFiles, firestoreNote, firestoreServices, rulesRefusal,
 } from './lab-firestore.mjs'
@@ -189,13 +190,17 @@ export const FIREBASE = Object.freeze({
   makeKeys: () => {},
   service: FIREBASE_SERVICE,
   volume: FIREBASE_VOLUME,
+  download: ({ firestore }) => (firestore.kind === 'on' ? { what: "Google's Firestore emulator", get: getFirestoreEmulator } : null),
+  container: () => ({ before: [], service: {}, volumes: {} }),
+  mistake: null,
   program: ['lab-firebase', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],
   settings,
   routes,
   appFolders: [{ folder: APP_FOLDER, at: posix.dirname(SERVICE_ACCOUNT_PATH) }],
   beside,
   more: MORE,
-  signInVia: 'form',
+  signInVia: () => 'form',
+  accountsAt: 'firebase.accounts',
   accounts: labFirebaseAccounts,
   refuses,
   report,

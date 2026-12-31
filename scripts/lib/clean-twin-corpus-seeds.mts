@@ -67,6 +67,7 @@ import {
 import { ENROLLMENT_PIN_KEY, enrollmentSeedsOf } from './clean-twin-corpus-enrollment-seeds.mts'
 import { WIRE_RBAC_PIN_KEY, wireRbacSeedsOf } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import { CRYPTO_SCOPE_KEY, cryptoScopeSeedsOf } from './clean-twin-corpus-crypto-scope-seeds.mts'
+import { SELF_GRANT_REVERSAL_KEY, selfGrantSeedsOf } from './clean-twin-corpus-self-grant-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import type { CausalSealerPin } from './clean-twin-noise-lane.mts'
 import {
@@ -314,6 +315,8 @@ export interface CorpusSeeds {
   readonly multipartCsrf: FuzzFixture[]
   /** Every confirming TP `wireRbacPins` round (`clean-twin-corpus-wire-rbac-seeds.mts`): Family BI's seeds. */
   readonly wireRbac: FuzzFixture[]
+  /** Every confirming TP value-reversal `self_role_grant` round (`clean-twin-corpus-self-grant-seeds.mts`): Family K2's seeds. */
+  readonly selfGrant: FuzzFixture[]
   /** Every confirming TP `cryptographic_scope_replay` case (`clean-twin-corpus-crypto-scope-seeds.mts`): Family CQ's seeds. */
   readonly cryptoScope: FuzzFixture[]
   /** Every confirming TP `Location` round of `causalEvalExecPins` (`clean-twin-corpus-eval-round-seeds.mts`): Family BU's seeds. */
@@ -368,6 +371,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const sqlCanary: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
   const wireRbac: FuzzFixture[] = []
+  const selfGrant: FuzzFixture[] = []
   const cryptoScope: FuzzFixture[] = []
   const evalRound: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
@@ -402,6 +406,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(WIRE_RBAC_PIN_KEY))
       wireRbac.push(...wireRbacSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(SELF_GRANT_REVERSAL_KEY))
+      selfGrant.push(...selfGrantSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CRYPTO_SCOPE_KEY))
       cryptoScope.push(...cryptoScopeSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(EVAL_ROUND_PIN_KEY))
@@ -455,6 +461,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     sqlCanary,
     multipartCsrf,
     wireRbac,
+    selfGrant,
     cryptoScope,
     evalRound,
     browserExecMessage,

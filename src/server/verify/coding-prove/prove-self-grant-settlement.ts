@@ -24,6 +24,7 @@ import type {
   SelfRoleGrantRejectCode,
   TwinReplay,
 } from '../../kernel/oracles/self-role-grant.ts'
+import type { SkeletonCommit } from '../../kernel/oracles/self-grant/types.ts'
 import { assertNever } from '../../run-status.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import {
@@ -33,13 +34,17 @@ import {
   type SchemaDocumentSource,
 } from './prove-field-restriction-premises.ts'
 import type { ProveSourceRepoPort } from './prove-host-core.ts'
+import { captureSelfGrantSnapshot } from '../replay/kis-self-grant-capsule.ts'
+import { judgeKernelWithKis, type JudgePort } from './projector/kernel-kis-judge.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
 const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
+const SELF_GRANT_VALUE_REVERSAL_JUDGED = 'coding_prove.self_grant.value_reversal_judged'
 const SELF_GRANT_SESSION_BRIDGE_VERIFIED = 'coding_prove.self_grant.session_bridge_verified'
 const PRINCIPAL_EPOCH_INVALIDATED = 'rbac.live_denial_ledger.principal_epoch_invalidated'
 export type SelfGrantSettlementCounter =
   | typeof SELF_GRANT_KERNEL_EVALUATED
+  | typeof SELF_GRANT_VALUE_REVERSAL_JUDGED
   | typeof SELF_GRANT_SESSION_BRIDGE_VERIFIED
   | typeof PRINCIPAL_EPOCH_INVALIDATED
 
@@ -128,6 +133,8 @@ export interface SelfGrantPremiseObservation {
    * headers) without the resolved field.
    */
   readonly skeletonControl: string
+  /** How that control is known to have landed: its JSON answer, or `P'`'s own record around a write and its reversal. */
+  readonly skeletonCommit: SkeletonCommit
 }
 
 export interface SelfGrantObservations {
@@ -161,6 +168,8 @@ export interface SelfGrantObservations {
 export interface SelfGrantSettlementPorts {
   /** The run's bound confirmation kernel (never a privately imported oracle entry point). */
   readonly kernel: Pick<BoundKernel, 'evaluateSelfRoleGrant'>
+  /** Where the evaluation is persisted for replay (required: a host without a sink states why). */
+  readonly kis: Pick<JudgePort, 'kernelSnapshots' | 'onCounter'>
   readonly source: ProveSourceRepoPort
   readonly denialLedger: PrincipalEpochLedgerPort
   readonly onCounter: (counter: SelfGrantSettlementCounter) => void
@@ -259,7 +268,7 @@ function resolvePremise(
       schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
       twin,
       skeletonControlId: p.skeletonControl,
-      skeletonCommit: { kind: 'acknowledged' },
+      skeletonCommit: p.skeletonCommit,
     },
   }
 }
@@ -310,8 +319,18 @@ export function settleSelfRoleGrant(
     priorRunGrantedPrincipals: obs.priorGrantEpochs,
     premise: resolved.premise,
   }
-  const verdict = ports.kernel.evaluateSelfRoleGrant(input)
+  const { verdict } = judgeKernelWithKis(ports.kis, {
+    family: 'self_role_grant',
+    evaluate: () => ports.kernel.evaluateSelfRoleGrant(input),
+    veto: () => null,
+    capture: judged => ({
+      kind: 'codec',
+      seal: taps => taps.onProjectorSettled(captureSelfGrantSnapshot(input, judged.verdict)),
+    }),
+  })
   ports.onCounter(SELF_GRANT_KERNEL_EVALUATED)
+  if (obs.premise.skeletonCommit.kind === 'value_reversal')
+    ports.onCounter(SELF_GRANT_VALUE_REVERSAL_JUDGED)
   const { rejectedBy, reason } = verdict
   const relayed = {
     kind: 'evaluated',

@@ -69,12 +69,12 @@ export async function checkService({ settings, ask }) {
     )
   /** Where a browser is led. @param {string} tried @param {ReturnType<typeof get>} asked */
   const leadsTo = async (tried, asked) => {
-    const { location } = await expects(
+    const { headers } = await expects(
       tried,
       asked,
-      reply => reply.status === 302 && reply.location !== null,
+      reply => reply.status === 302 && reply.headers.location !== undefined,
     )
-    return new URL(String(location), origin)
+    return new URL(String(headers.location), origin)
   }
 
   const removeAccount = () =>

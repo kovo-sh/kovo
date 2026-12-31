@@ -28,6 +28,8 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const { createLabCa } = await import('../packages/cli/src/lab-ca.mjs' as string)
+
 const LAB = 'http://app-a-0123abcd-web:3000'
 const LEAD = 'Lab data stores (service and image, from the lab): '
 
@@ -44,7 +46,11 @@ function tempStore(t: TestContext) {
 }
 
 /** What `kovo lab boot` sends; without `dataStores` it is an older CLI. */
-const boot = (storage: Store, projectId: string, more: { dataStores?: readonly string[] }) =>
+const boot = (
+  storage: Store,
+  projectId: string,
+  more: { dataStores?: readonly string[]; routes?: object },
+) =>
   registerLabVendorRoutes(
     storage,
     registerLabVendorRoutesSchema.parse({
@@ -109,7 +115,10 @@ async function promptsOf(
 const lineOf = (prompt: string) => prompt.split('\n').filter(l => l.startsWith('Lab data stores'))
 
 /** The prompts of a run of a fresh lab project, after each of these boots. */
-async function promptsAfter(t: TestContext, ...boots: { dataStores?: readonly string[] }[]) {
+async function promptsAfter(
+  t: TestContext,
+  ...boots: { dataStores?: readonly string[]; routes?: object }[]
+) {
   const { storage } = tempStore(t)
   const { runId, projectId } = await setupApprovedRun(storage, { seeds: [LAB] })
   for (const more of boots) boot(storage, projectId, more)
@@ -144,6 +153,23 @@ test('a lab without data stores, one of an older CLI and one never booted get th
   assert.deepEqual(never.flatMap(lineOf), [])
   assert.deepEqual(await promptsAfter(t, { dataStores: [] }), never)
   assert.deepEqual(await promptsAfter(t, {}), never)
+})
+
+test("a lab with Kovo's Neon Auth says in one line whose answers its request ids mark, until a boot without it", async t => {
+  const without = await promptsAfter(t)
+  const host = { host: 'ep-kovo-lab.neonauth.us-east-1.aws.neon.tech', label: 'Neon Auth' }
+  const routes = (vendor: string) => ({
+    ...{ kind: 'gate', proxy: { host: '10.9.8.254', port: 3128 } },
+    ...{ caPem: createLabCa('app-a', Date.now()).cert, hosts: [{ ...host, vendor }] },
+  })
+  const line =
+    'Answers with `x-neon-ret-request-id: kovo-lab-...` come from Better Auth, which the lab runs as Neon Auth, and not from the app.'
+  for (const [i, prompt] of (await promptsAfter(t, { routes: routes('neon') })).entries()) {
+    assert.ok(prompt.indexOf(line) > prompt.indexOf('\nRun facts:\n'))
+    assert.equal(prompt.replace(`${line}\n`, ''), without[i], 'the rest is the prompt without it')
+  }
+  assert.deepEqual(await promptsAfter(t, { routes: routes('stripe') }), without)
+  assert.deepEqual(await promptsAfter(t, { routes: routes('neon') }, {}), without)
 })
 
 test('a name that is no service name or image reference is left out whole, and the boot goes on', async t => {

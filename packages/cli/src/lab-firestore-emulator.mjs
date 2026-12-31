@@ -1,8 +1,8 @@
 // Google's Firestore emulator in a lab (`firebase.firestore` in `.kovo/lab.json`). It judges security rules as the real service does,
 // and takes any token and the word `owner` as administrator, so only Kovo's own server may reach it (`lab-firestore.mjs`).
 //
-//   file     Kovo never passes it on: a container that runs once gets it from Google into a volume that all labs share, and checks its
-//            size and its SHA-256 at every boot and restart (`assets/lab-firestore/fetch-emulator.mjs`). Size and hash are those that
+//   file     from Google into a volume that all labs share (`lab-shared-downloads.mjs`). Its size and its SHA-256 are checked at every
+//            boot and restart (`assets/lab-firestore/fetch-emulator.mjs`). Size and hash are those that
 //            Google publishes for its own tools (`src/emulator/downloadableEmulatorInfo.json` of `firebase-tools`)
 //   java     a pinned image of Eclipse Temurin, which holds nothing of Kovo's or of the app's
 //   apart    it shares the network space of `kovo-firestore`, listens on 127.0.0.1 there, and on none of that server's ports.
@@ -15,20 +15,18 @@ import { missingImages, ociArch } from './image-prefetch.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride } from './lab-egress.mjs'
 import { HARDENED, HELPER_HEALTH_TIMING } from './lab-ext.mjs'
 import {
-  FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_PLAIN_PORT, FIRESTORE_SERVICE, SHARED_LABEL,
+  FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_PLAIN_PORT, FIRESTORE_SERVICE,
 } from './lab-firebase-names.mjs'
 import { SAVES_MOUNT, savingEntrypoint } from './lab-firestore-save.mjs'
-import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, output, serviceContainer } from './lab-network.mjs'
+import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
 import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
-import { HOST_PROCESSES, isSameProcess, processMark, readProcessIdentity } from './process-identity.mjs'
-import { RETRY_PAUSES_MS } from './stack-release.mjs'
-import { knownAmount } from './terminal-progress.mjs'
+import { getSharedDownload, jsonLine, SHARED_FOLDER } from './lab-shared-downloads.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-own-images.mjs').OnDownload} OnDownload
  * @typedef {import('../assets/lab-firestore/fetch-emulator.mjs').KnownFile} KnownFile
- * @typedef {{ kind: 'ready' } | { kind: 'failed', fixBy: 'network' | 'this_computer' | 'kovo', reason: string }} EmulatorReady
+ * @typedef {import('./lab-shared-downloads.mjs').DownloadReady} DownloadReady
  * @typedef {{ kind: 'hidden' } | { kind: 'reachable' | 'unproven', reason: string }} HiddenProof `reachable`: the lab must not run
  */
 
@@ -84,33 +82,14 @@ export const EMULATOR_VOLUMES = Object.freeze({
   [FIRESTORE_DATA_VOLUME]: {},
 })
 
-/** Its name keeps two starts from writing the same file. */
-const FETCH_CONTAINER = 'kovo-firestore-emulator-download'
-/** On that container: the process of Kovo that made it, as JSON (`RecordedProcess`). */
-const MAKER_LABEL = 'sh.kovo.lab-firestore-download-maker'
+/** The program of the container that gets the file (`lab-shared-downloads.mjs`), and the variable that tells it which. */
+const FETCH_PROGRAM = new URL('../assets/lab-firestore/fetch-emulator.mjs', import.meta.url)
 const FILE_VARIABLE = 'KOVO_KNOWN_FILE'
-/** In the image this folder belongs to the user `node`, and a new volume there takes that over: the container needs no root. */
-const FETCH_FOLDER = '/home/node'
-const FETCH_ARGS = Object.freeze([
-  'run', '--rm', '-i', '--name', FETCH_CONTAINER, '--init', '--user', 'node', '--read-only', '--cap-drop', 'ALL', '--security-opt',
-  'no-new-privileges', '--volume', `${FIRESTORE_EMULATOR_VOLUME}:${FETCH_FOLDER}`,
-  // Docker hands the engine client's proxy to a container as variables, which Node reads only when told to.
-  '--env', 'NODE_USE_ENV_PROXY=1',
-])
-
-/** @param {string} line @returns {any} null: no JSON */
-function jsonLine(line) {
-  try {
-    return JSON.parse(line)
-  } catch {
-    return null
-  }
-}
 
 /**
  * Whatever a lab with this override needs of the emulator: its image, and its file, checked. A lab without it needs nothing.
  * @param {LabEngine} engine @param {string} override what `compose up` gets @param {OnDownload} onDownload
- * @returns {Promise<EmulatorReady>}
+ * @returns {Promise<DownloadReady>}
  */
 export async function getFirestoreEmulator(engine, override, onDownload) {
   const service = readOverride(override).services?.[FIRESTORE_EMULATOR_SERVICE]
@@ -123,99 +102,21 @@ export async function getFirestoreEmulator(engine, override, onDownload) {
   return getFile(engine, JSON.parse(service.labels[FILE_OF_SERVICE]), onDownload)
 }
 
-/** Another user of this computer can share the engine, so the OS says whether a process is there: a signal would be refused. */
-const ANYONES_PROCESSES = { ...HOST_PROCESSES, answers: (/** @type {number} */ pid) => readProcessIdentity(pid).kind !== 'gone' }
-
-/**
- * The container that has the name of the download, while it is made and not started; null for any other state, or none.
- * @param {LabEngine} engine
- * @returns {Promise<{ id: string, maker: import('./process-identity.mjs').RecordedProcess | null } | null>} `maker` null: it does not say
- */
-async function unstartedDownload(engine) {
-  const format = '[{{json .Id}},{{json .State.Status}},{{json .Config.Labels}}]'
-  const said = await engine.docker(['inspect', '--type', 'container', '--format', format, FETCH_CONTAINER])
-  const [id, status, labels] = (said.code === 0 ? jsonLine(said.stdout) : null) ?? []
-  return status === 'created' ? { id, maker: jsonLine(labels?.[MAKER_LABEL] ?? '') } : null
-}
-
-/**
- * Wait for the other lab that downloads the file. Its container goes only when nobody starts it any more, because its Kovo was
- * stopped between making and starting it: else every later start would wait for it.
- * @param {LabEngine} engine
- */
-async function waitForOtherDownload(engine) {
-  const before = await unstartedDownload(engine)
-  // It may have ended meanwhile, and then there is nothing to wait for.
-  await engine.docker(['wait', FETCH_CONTAINER])
-  await engine.sandbox.sleep(LAB_PROBE_PAUSE_MS)
-  const after = before === null ? null : await unstartedDownload(engine)
-  if (after === null || after.id !== before?.id || after.maker === null) return
-  const { maker } = after
-  if (isSameProcess(maker, () => Date.parse(String(maker.startedAt)), ANYONES_PROCESSES)) return
-  // By its id, and without force: Docker keeps one that runs after all.
-  await engine.docker(['rm', after.id])
-}
-
-/** @param {LabEngine} engine @param {KnownFile} file @param {OnDownload} onDownload @returns {Promise<EmulatorReady>} */
-async function getFile(engine, file, onDownload) {
-  const again = 'run `kovo lab boot --json` again'
-  const failed = (fixBy, reason) => ({ kind: /** @type {const} */ ('failed'), fixBy, reason })
-  const { hostname } = new URL(file.url)
-  const head = `Kovo could not get ${FILE_LABEL} from Google (${hostname})`
-  const made = await engine.docker(['volume', 'create', '--label', `${SHARED_LABEL}=firestore-emulator`, FIRESTORE_EMULATOR_VOLUME])
-  if (made.code !== 0) return failed('this_computer', `Kovo could not make the volume for ${WHAT}: ${lastLine(made)}.`)
-  const program = readFileSync(new URL('../assets/lab-firestore/fetch-emulator.mjs', import.meta.url), 'utf8')
-  const input = Buffer.from(`${program}\nawait fetchAsContainer('${FILE_VARIABLE}', '${FETCH_FOLDER}')\n`)
-  const maker = { pid: process.pid, startedAt: new Date().toISOString(), ...processMark(process.pid) }
-  const args = [
-    ...FETCH_ARGS, '--label', `${MAKER_LABEL}=${JSON.stringify(maker)}`, '--env', `${FILE_VARIABLE}=${JSON.stringify(file)}`, '--entrypoint', 'node', GATE_IMAGE, '--input-type=module', '-',
-  ]
-  const onLine = line => {
-    const done = jsonLine(line)?.done
-    if (Number.isInteger(done)) onDownload(`downloading ${FILE_LABEL}`, knownAmount(done, file.size, 'bytes'))
-  }
-  for (let attempt = 0; ; ) {
-    const res = await engine.docker(args, { input, onLine })
-    if (res.code !== 0) {
-      if (/\bis already in use\b/.test(output(res))) {
-        onDownload(`waiting for another lab to download ${FILE_LABEL}`, null)
-        await waitForOtherDownload(engine)
-        continue
-      }
-      const why = `the container for it did not run (${lastLine(res)})`
-      return failed('this_computer', `${head}: ${why}. Nothing is wrong with the lab file: ${again}.`)
-    }
-    /** @type {import('../assets/lab-firestore/fetch-emulator.mjs').Fetched | null} */
-    const result = jsonLine(res.stdout.trim().split('\n').at(-1) ?? '')
-    if (result === null) return failed('kovo', `${head}: the container for it said nothing.`)
-    if (result.kind !== 'failed') return { kind: 'ready' }
-    switch (result.why) {
-      case 'connection':
-        if (attempt < RETRY_PAUSES_MS.length) {
-          onDownload(`downloading ${FILE_LABEL}: the connection failed, trying again`, null)
-          await engine.sandbox.sleep(RETRY_PAUSES_MS[attempt++])
-          continue
-        }
-        return failed(
-          'network',
-          `${head}: ${result.said}. This is a network fault, usually a passing one, and nothing is wrong with the lab file: ${again}. If ` +
-            "it keeps failing the same way, ask the user to check this computer's internet connection (proxy, VPN, firewall).",
-        )
-      case 'refused':
-        return failed('network', `${head}: ${result.said}. Nothing is wrong with the lab file: ${again} later.`)
-      case 'other_file':
-        return failed(
-          'network',
-          `${head}: what came is not the file Kovo knows (${result.said}), so Kovo did not keep it. Something between this computer and ` +
-            `Google may change downloads, such as a proxy or a virus scanner. Nothing is wrong with the lab file: ${again}.`,
-        )
-      case 'folder':
-        return failed('this_computer', `${head}: it could not be written (${result.said}). Check that the disk is not full, then ${again}.`)
-      default:
-        throw new Error(`unexpected download result ${JSON.stringify(result)}`)
-    }
-  }
-}
+/** @param {LabEngine} engine @param {KnownFile} file @param {OnDownload} onDownload */
+const getFile = (engine, file, onDownload) =>
+  getSharedDownload(engine, {
+    volume: FIRESTORE_EMULATOR_VOLUME,
+    shared: 'firestore-emulator',
+    container: 'kovo-firestore-emulator-download',
+    what: WHAT,
+    label: FILE_LABEL,
+    thing: 'the file',
+    publisher: 'Google',
+    host: new URL(file.url).hostname,
+    bytes: file.size,
+    env: [`${FILE_VARIABLE}=${JSON.stringify(file)}`],
+    program: `${readFileSync(FETCH_PROGRAM, 'utf8')}\nawait fetchAsContainer('${FILE_VARIABLE}', '${SHARED_FOLDER}')\n`,
+  }, onDownload)
 
 /** Prints every TCP port that listens in this network space (`/proc/net/tcp`, state 0A). */
 const PORTS_SCRIPT = [

@@ -1,11 +1,13 @@
 // `kovo runs approvals|approve|deny|stop|pause|resume|budget`: steer a live run over the dashboard's own `commandRun`
 // server function. Every command prints one `kovo.agent/v1` envelope with --json, naming the exact next commands.
 import { randomUUID } from 'node:crypto'
-import { dashboardLink, openResults, viewLine } from './dashboard-link.mjs'
+import { waitForRunText } from './agent-wait.mjs'
+import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
 import { liveVerifiedSentence, readLiveVerified } from './live-verified.mjs'
 import { approvalLine, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
-import { rpcCall } from './rpc.mjs'
+import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, connect, requireRunId, summarizeRun } from './runs.mjs'
+import { shownScans } from './scan-overview.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, parseNumberOption, table } from './util.mjs'
 
@@ -16,22 +18,26 @@ const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
 
 /**
  * Report where the run stands after a command: status, hold, pending approvals and next commands.
- * @param {string} message what the command did @param {object} [extra] @param {any} [seen] its `runData`, when it was read since
+ * @param {string} message what the command did @param {object} [extra] @param {any} [stopped] its `runData` after a stop: the
+ *   answer about the end of a scan, with the link also while the server still ends it
  */
-async function reportRun(ctx, conn, emit, runId, message, extra = {}, seen = undefined) {
-  const data = seen ?? await rpcCall(ctx, conn, 'runData', { runId })
+async function reportRun(ctx, conn, emit, runId, message, extra = {}, stopped = undefined) {
+  const data = stopped ?? await rpcCall(ctx, conn, 'runData', { runId })
   const status = data?.run?.status
   const hold = runHold(data)
   const next = nextCommands(runId, status, hold)
   const question = holdQuestion(runId, hold)
   const text = `${message} Run ${runId} is ${status} (phase ${data?.run?.phase}).${question ? ` ${question}` : ''}`
-  const link = runTurn(data).kind === 'over' ? await dashboardLink(ctx, conn, runId) : null
+  const turn = runTurn(data).kind
+  const link = turn === 'over' || stopped !== undefined ? await dashboardLink(ctx, conn, runId) : null
   if (emit) {
+    const waits = turn === 'working' ? ` ${waitForRunText(runId)}` : ''
+    const opens = link === null ? '' : turn === 'over' ? openResults(link) : openScan(link)
     const payload = {
       runId, ...extra, status, phase: data?.run?.phase, hold, pendingApprovals: pendingApprovals(data), nextCommands: next,
       ...(link === null ? {} : { dashboardLink: link.dashboardLink }),
     }
-    return emit('ok', link === null ? text : text + openResults(link), payload, next)
+    return emit('ok', `${text}${waits}${opens}`, payload, next)
   }
   ctx.out(text)
   for (const fix of next) ctx.out(`  ${fix.text}: ${fix.command}`)
@@ -105,7 +111,7 @@ export const cmdRunsApprove = decide('approved')
 export const cmdRunsDeny = decide('denied')
 
 /** After a stop: whether the scan still spends, and what it had until then. */
-async function reportStopped(ctx, conn, emit, runId) {
+async function reportStopped(ctx, flags, conn, emit, runId) {
   const data = await rpcCall(ctx, conn, 'runData', { runId })
   const live = await readLiveVerified(ctx, conn, runId, data)
   const run = summarizeRun(data, live)
@@ -114,7 +120,8 @@ async function reportStopped(ctx, conn, emit, runId) {
   const spent = typeof spentUsd === 'number' ? ` It spent $${spentUsd.toFixed(2)}.` : ''
   const seenLive = liveVerifiedSentence(live, 'data.run.liveVerified.findings')
   const found = ` Found until then, and kept: ${verified} verified finding(s).${seenLive ? ` ${seenLive}` : ''}`
-  return reportRun(ctx, conn, emit, runId, `${ends}${spent}${found}`, { run }, data)
+  const shown = emit ? shownScans(resolveHome(ctx, flags.dir), [data]) : {}
+  return reportRun(ctx, conn, emit, runId, `${ends}${spent}${found}`, { run, ...shown }, data)
 }
 
 /** @param {'stop' | 'pause' | 'resume'} action */
@@ -132,7 +139,7 @@ function lifecycle(action) {
       }
     }
     await command(ctx, conn, runId, { action })
-    if (action === 'stop') return reportStopped(ctx, conn, emit, runId)
+    if (action === 'stop') return reportStopped(ctx, flags, conn, emit, runId)
     return reportRun(ctx, conn, emit, runId, action === 'pause' ? 'Paused the run.' : 'Resumed the run.')
   })
 }

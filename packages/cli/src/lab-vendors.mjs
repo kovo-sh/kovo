@@ -43,7 +43,7 @@ import { readHiddenLine } from './openrouter-auth.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { personText } from './setup-person.mjs'
-import { remediation, waitForKey } from './setup-recovery.mjs'
+import { AFTER_TYPED_KEY, remediation, waitForKey } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { askVendorKey, vendorKeyCame } from './user-steps.mjs'
@@ -431,7 +431,7 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
         if (chosen.inTerminal === undefined || !flags.json) return emit('needs_human', chosen.reason, {}, [line])
         askVendorKey(home, { repo: lab.repo, vendor: name, label: chosen.inTerminal })
         const next = { kind: 'needs_human', step: 'lab_boot', command: WAIT_COMMAND }
-        return emit('needs_human', chosen.reason, { next }, [line, waitForKey('kovo lab boot --json')])
+        return emit('needs_human', chosen.reason, { next }, [line, waitForKey('kovo lab boot --json', AFTER_TYPED_KEY)])
       }
       case 'refused':
         return emit('error', chosen.reason, {}, [])

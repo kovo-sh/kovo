@@ -27,11 +27,12 @@ import { containment, repoFile } from './path-containment.mjs'
  * @typedef {{ version: string, file: string }} Migration `file`: its name in `<dir>/migrations`
  * @typedef {{ email: string, password: string, id: string | null, appMetadata: Record<string, unknown> }} SupabaseAccount
  * @typedef {{ kind: 'none' | 'folder', dir: string }} SupabaseFolder the app's `supabase` folder, repo-relative; `none`: it does not exist
- * @typedef {{ kind: 'on', block: Record<string, unknown>, url: string, alias: string, postgres: 15 | 17, folder: SupabaseFolder,
+ * @typedef {{ kind: 'on', block: Record<string, unknown>, url: string, names: string[], postgres: 15 | 17, folder: SupabaseFolder,
  *   schemaFiles: string[], migrations: Migration[], skipped: Migration[], templates: import('./lab-supabase-mail.mjs').EmailTemplate[],
  *   seeds: string[], settings: SettingReport[], env: Record<SettingTarget, Record<string, string>>, redirectPaths: string[],
  *   signing: import('./lab-supabase-signing.mjs').SupabaseSigning, adminEmail: string, external: ExternalProvider[], hooks: { env: string, uri: string }[], accounts: SupabaseAccount[],
- *   buckets: StorageBucket[], untested: string[], notes: string[] }} SupabaseOn `block`: as the lab file has it; `env`: the
+ *   buckets: StorageBucket[], untested: string[], notes: string[] }} SupabaseOn `block`: as the lab file has it; `names`:
+ *   the gateway's (`labHosts`); `env`: the
  *   settings as each service reads them; `hooks`: `env`, the prefix
  *   of its variables; `seeds`: relative to `folder`, so one in the repo's `.kovo` folder starts with `../`; `schemaFiles`:
  *   repo-relative, run before `migrations`; `skipped`:
@@ -48,8 +49,8 @@ import { containment, repoFile } from './path-containment.mjs'
 
 /** The port of the lab's Supabase gateway. */
 export const GATEWAY_PORT = 8000
-/** The gateway's origin, for browsers and servers alike. @param {string} alias its lab-unique name */
-export const supabaseOrigin = alias => entryOrigin(alias, GATEWAY_PORT)
+/** The gateway's origin, for browsers and servers alike. @param {string} host its name in the lab's addresses (`labHost`) */
+export const supabaseOrigin = host => entryOrigin(host, GATEWAY_PORT)
 /** Where a provider sends the browser back to. @param {string} url the gateway's origin */
 export const authCallback = url => `${url}/auth/v1/callback`
 
@@ -196,9 +197,10 @@ function leaves(value, path, known) {
 
 /**
  * `supabase` of `.kovo/lab.json`, checked against the repo. @param {string} repo host path @param {LabSignIn} signIn the
- * lab's sign-in fake @param {string} alias the gateway's lab-unique name @returns {LabSupabase}
+ * lab's sign-in fake @param {string[]} hosts the gateway's names (`labHosts`) @returns {LabSupabase}
  */
-export function readLabSupabase(repo, signIn, alias) {
+export function readLabSupabase(repo, signIn, hosts) {
+  const url = supabaseOrigin(/** @type {string} */ (hosts.at(-1)))
   const read = readManifestObject(repo)
   if (read.kind === 'invalid') return read
   const block = read.value.supabase
@@ -259,7 +261,7 @@ export function readLabSupabase(repo, signIn, alias) {
   const external = []
   for (const name of new Set(names)) {
     if (name === GITHUB) {
-      const github = githubProvider(repo, read.value.vendors, authCallback(supabaseOrigin(alias)))
+      const github = githubProvider(repo, read.value.vendors, authCallback(url))
       if (github.kind === 'invalid') return invalid(`.auth.external has "github" ${github.why}`)
       external.push(github)
       continue
@@ -310,7 +312,7 @@ export function readLabSupabase(repo, signIn, alias) {
   /** @type {SupabaseFolder} */
   const folder = { kind: isFolder(root) ? 'folder' : 'none', dir: inRepo }
   return {
-    kind: 'on', block, url: supabaseOrigin(alias), alias, postgres, folder, schemaFiles: sql.schemaFiles, migrations: sql.migrations,
+    kind: 'on', block, url, names: hosts, postgres, folder, schemaFiles: sql.schemaFiles, migrations: sql.migrations,
     skipped: sql.skipped, seeds: sql.seeds, templates: mails.templates,
     settings, env, signing, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
     untested: [...new Set([...unmapped, ...sql.untested])], notes: sql.notes,

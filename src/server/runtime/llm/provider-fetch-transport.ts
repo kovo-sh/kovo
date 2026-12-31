@@ -1,6 +1,7 @@
 /**
  * Provider wire transport: `makeFetch`, one attempt over the egress gateway, watchdog-timed and redacted.
  */
+import { isPrivacySwitchOn } from '../../../domain/env-switch.ts'
 import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
 import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
@@ -164,7 +165,7 @@ export function makeFetch(
     if (actual.href !== endpoint || request.method !== 'POST')
       throw new Error('Unexpected model endpoint.')
     if (
-      defaultRuntimeEnv().env.KOVO_OFFLINE === '1' &&
+      isPrivacySwitchOn(defaultRuntimeEnv().env.KOVO_OFFLINE) &&
       actual.hostname !== '127.0.0.1' &&
       actual.hostname !== 'localhost'
     ) {

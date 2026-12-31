@@ -128,6 +128,8 @@ to the scanned environment, and calls `kovo_verify_fix`. `KOVO_MCP_POLL_MS` sets
 | `KOVO_TOKEN`                  | saved session                             | Owner session token (64 hex characters) for a remote server.             |
 | `KOVO_PORT`, `KOVO_BIND_HOST` | `8000`, `127.0.0.1`                       | Port and bind address for `kovo up`.                                     |
 | `KOVO_DISABLE_UPDATE_CHECK`   | unset                                     | Set to `1` to turn off the update hint in `kovo doctor` / `kovo status`. |
+| `KOVO_OFFLINE`                | unset                                     | Set to `1` to allow only a local model, and no target or update lookups. |
+| `KOVO_ZDR_MODE`               | unset                                     | Set to `1` to redact reports, exports and alerts for zero retention.     |
 
 `kovo up` and `kovo upgrade` never touch the Docker volumes, `.env`, or `compose.override.yml` in the Kovo
 home. If you edit one of the CLI-managed stack files, it is backed up before the CLI resyncs it.

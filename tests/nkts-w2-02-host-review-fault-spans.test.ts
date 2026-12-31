@@ -180,7 +180,8 @@ describe('the probe of a span-claim check', () => {
     const { system, user } = messagesOf(input)
     assert.match(system, /PROBE: the recorded HTTP exchange under review/)
     assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
-    const { hostMints: _own, ...shown } = input.review.probe
+    const { hostMints: _own, credentialSignIn, ...shown } = input.review.probe
+    assert.equal(credentialSignIn, 'none')
     assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(shown, null, 2)}`))
     assert.match(system, /literally contradicted by the CITED SPANS or the PROBE:\n/)
   })

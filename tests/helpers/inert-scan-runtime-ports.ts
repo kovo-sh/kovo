@@ -43,6 +43,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'phase0SpecDocuments'
   | 'labDataStores'
   | 'labGateway'
+  | 'labNotes'
   | 'exploreCustody'
   | 'sinkLandings'
   | 'hostPassiveIntrospect'
@@ -62,6 +63,7 @@ export function inertScanRuntimePorts(): Pick<
     phase0SpecDocuments: [],
     labDataStores: [],
     labGateway: { kind: 'none' },
+    labNotes: [],
     exploreCustody: 'shared_recon_readonly',
     sinkLandings: () => [],
     hostPassiveIntrospect: { kind: 'unavailable' },

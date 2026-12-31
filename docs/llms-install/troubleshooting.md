@@ -310,6 +310,22 @@ in through the lab's own sign-in provider gets nowhere there: that provider has 
 browser on this computer cannot look up. Nothing is wrong with the lab file. Kovo's own browsers run inside the lab and
 sign in normally, so check a test account with `kovo persona test <handle> --json`.
 
+## The app says it needs HTTPS, or a sign-in in the browser does nothing
+
+Signs of it: `crypto.subtle` is undefined, a library such as `auth0-react` says that it must run on a secure origin, or the browser drops a
+cookie whose name starts with `__Secure-` or `__Host-`. Set `"secureAddress": true` in `.kovo/lab.json` and boot again (`kovo guide
+lab-file`, "When the app needs a secure address"). If the page then goes to an `https://` address where nothing answers, turn off the app's
+own redirect to HTTPS.
+
+## With `secureAddress`, one of the app's servers cannot reach another
+
+The log says "connection refused", or the server gets an answer of its own. `curl` and PHP's curl extension look for every `.localhost` name
+in their own container. Give that setting the plain service name, such as `http://api:3001`; `extra_hosts` does not help. When the app has
+one setting for the browser and the server, take `secureAddress` out again.
+
+The same holds for the commands in a report that repeat a finding: outside the lab such an address leads to the reader's own computer. Run
+them on the computer that runs the lab, and publish the port that the report names (`"127.0.0.1:3000:3000"` under `ports`) first.
+
 ## A service needs longer than the start waits
 
 A start waits about 5 minutes for the health checks. When a service is still starting then and none has failed, the answer is

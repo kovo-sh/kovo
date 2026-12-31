@@ -270,7 +270,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
           kind: 'graphql_envelope',
           hasData: true,
           hasErrors: false,
-          forbiddenPaths: [],
+          failedFields: [],
           errorReading: null,
         },
         dataKeys: path.split(':').at(-1)!.split(','),

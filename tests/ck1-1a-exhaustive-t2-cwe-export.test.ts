@@ -51,6 +51,7 @@ const SETTLES_AS: Readonly<
   matrix_sweep: 'bola',
   stream_wire_event: 'bola',
   same_tenant_refused_then_done: 'bfla',
+  self_role_grant: 'bfla',
   repeated_transition: 'bfla',
   small_domain_transition: 'bfla',
   exported_artifact_read: 'auth_bypass',

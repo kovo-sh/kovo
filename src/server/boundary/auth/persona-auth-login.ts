@@ -539,6 +539,7 @@ export async function browserLoginStrategy(
           ...{ url: mailed.url, account: persona.handle, timeoutMs: deps.timeoutMs, shown, byHand },
           step: (intent, act) => submitStep(signInBrowser, intent, act, []),
           ...{ settled: settle, held: heldNow },
+          asksAddress: () => isShown(page, emailField.selector),
           onAnswered: status => openedPage({ kind: 'answered', status }),
         })
       } else if (!(await otpVisible(page)))

@@ -32,12 +32,13 @@ export function skippedFixes(state) {
 /** @param {import('./model-providers.mjs').ModelPlace} place */
 const skipModelKey = place =>
   remediation(`Skip for now and add the ${keyName(place)} later in the dashboard`, 'kovo setup --json --skip-model-key')
-const AFTER_SIGN_IN = 'Check again after the browser sign-in'
+export const AFTER_SIGN_IN = 'Check again after the browser sign-in'
+export const AFTER_TYPED_KEY = 'Check again after you typed the key'
 /**
  * What an agent does once the user has the link, or the line for the key. A person at a terminal reads `byHand` instead.
- * @param {string} command the setup call that takes the key up @param {string} [text]
+ * @param {string} command the setup call that takes the key up @param {string} text what a person reads
  */
-export const waitForKey = (command, text = AFTER_SIGN_IN) => ({
+export const waitForKey = (command, text) => ({
   ...remediation('This ends by itself when the key is there', WAIT_COMMAND),
   byHand: remediation(text, command),
 })
@@ -94,7 +95,7 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME, pla
       // Kovo still has to say why the key given to this call was refused, so a wait would end at once.
       fixes: result.url === null
         ? modelKeyFixes(remediation(isOpenRouter(place) ? AFTER_SIGN_IN : `Ask for the ${keyName(place)} again`, command), place)
-        : modelKeyFixes(waitForKey(command), place),
+        : modelKeyFixes(waitForKey(command, AFTER_SIGN_IN), place),
       data: { signInUrl: url, ...(result.url === null ? {} : { next: waitNext(reason, result.action) }) },
     }
   }
@@ -130,7 +131,7 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME, pla
     const reason = `${signInFailureMessage(result.failure)} ${waitingResult(result.url, true).reason}`
     return {
       ...needsHuman(reason, result.action),
-      fixes: modelKeyFixes(waitForKey(command), place),
+      fixes: modelKeyFixes(waitForKey(command, AFTER_SIGN_IN), place),
       data: { signInUrl: result.url, next: waitNext(reason, result.action), signIn: { kind: 'retry', failure: result.failure } },
     }
   }

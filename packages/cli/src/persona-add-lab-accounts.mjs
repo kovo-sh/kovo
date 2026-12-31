@@ -43,9 +43,10 @@ function readLabAccounts(repo) {
   const viaService = SIGN_IN_SERVICES.flatMap(({ accounts, signInVia }) => {
     const read = accounts(repo)
     if (read.kind === 'invalid') throw new CliError(read.reason, { hint: HINT })
-    return read.accounts.map(account => ({ signInVia, account }))
+    const via = signInVia(repo)
+    return read.accounts.map(account => ({ via, account }))
   })
-  const ofServices = (/** @type {'form' | 'sso'} */ via) => viaService.flatMap(({ signInVia, account }) => signInVia === via ? [account] : [])
+  const ofServices = (/** @type {'form' | 'sso'} */ wanted) => viaService.flatMap(({ via, account }) => via === wanted ? [account] : [])
   /** @type {Map<string, LabAccount>} */
   const accounts = new Map()
   const { signIn: { accounts: viaProvider = [], mail = [] } = {}, supabase: { accounts: viaSupabase = [] } = {} } = file.value
@@ -99,7 +100,7 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
   }
   const accounts = readLabAccounts(lab.repo)
   if (accounts.length === 0) {
-    const lists = ['signIn.accounts', 'signIn.mail', 'supabase.accounts', ...SIGN_IN_SERVICES.map(({ name }) => `${name}.accounts`)]
+    const lists = ['signIn.accounts', 'signIn.mail', 'supabase.accounts', ...SIGN_IN_SERVICES.map(({ accountsAt }) => accountsAt)]
       .map(name => `\`${name}\``)
     throw usage(`.kovo/lab.json lists no accounts: --all-lab-accounts adds those of ${lists.slice(0, -1).join(', ')} and ${lists.at(-1)}. `
       + 'Add any other account by itself.', HINT)

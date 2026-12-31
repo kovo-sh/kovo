@@ -77,12 +77,12 @@ export async function viaSignInProvider(ctx, flags, home, project) {
   if (asked !== undefined) return { kind: 'asked', signInVia }
   if (account !== undefined) return { kind: 'listed', signInVia, listedIn: 'signIn.accounts' }
   const service = lab === null || flags.email === undefined ? undefined : serviceWithPageFor(lab.repo, flags.email)
-  return service === undefined ? { kind: 'no' } : { kind: 'listed', signInVia, listedIn: `${service.name}.accounts` }
+  return service === undefined ? { kind: 'no' } : { kind: 'listed', signInVia, listedIn: service.accountsAt }
 }
 
 /** The sign-in service of the lab on whose own page this account signs in. @param {string} repo @param {string} email */
 const serviceWithPageFor = (repo, email) => SIGN_IN_SERVICES.find(({ signInVia, accounts }) => {
-  if (signInVia !== 'sso') return false
+  if (signInVia(repo) !== 'sso') return false
   const read = accounts(repo)
   // Read on, and Kovo would look for the app's own form.
   if (read.kind === 'invalid') throw new CliError(read.reason, { hint: 'kovo lab boot --json' })

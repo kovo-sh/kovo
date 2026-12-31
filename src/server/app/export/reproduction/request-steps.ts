@@ -10,7 +10,7 @@ import {
   type RecordedRequest,
   type SentValue,
 } from './recorded-requests.ts'
-import { redactedCommandOf, sendsKovoCheck } from './redacted-command.ts'
+import { ownComputerNote, redactedCommandOf, sendsKovoCheck } from './redacted-command.ts'
 import { code, HIDDEN, joined, type Redactor, say } from './shown-text.ts'
 
 /** What the proof showed, as far as it changes what the steps say. */
@@ -164,6 +164,7 @@ export function requestStepsOf(
           actionOf(sending, equal, clean),
           equal < 0 ? changeOf(r, earlier, clean) : say``,
           purposeOf(r, proof),
+          earlier.some(e => e.origin === r.origin) ? say`` : ownComputerNote(r.origin, clean),
         ],
         ' ',
       ),

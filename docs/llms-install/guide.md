@@ -4,6 +4,8 @@ Kovo is installed. This guide has everything after the installer, and it belongs
 of their own: a step names the one it needs as `kovo guide <page>`, so run that at that moment. Read the guide and each page
 once: they do not change while this Kovo is installed.
 
+If you stop before the end, for whatever reason, tell the user: "Run `kovo setup` in your own terminal; it leads through the rest."
+
 ## Ground rules
 
 - **The user cannot see Kovo's output.** Coding agents collapse tool output, so only text you write in your own reply
@@ -206,6 +208,7 @@ dependencies. Secrets go only in `.kovo/.env`.
   `kovo guide own-stand-ins`
 - When the app uses Supabase, also read `kovo guide supabase`
 - When the app signs people in with Firebase, also read `kovo guide firebase`
+- When the app uses Neon, as its database or to sign people in (Neon Auth), also read `kovo guide neon`
 - When the app signs people in with WorkOS (AuthKit), also read `kovo guide workos`
 - When the app signs people in with Auth0, also read `kovo guide auth0`
 - When the app's own server runs Better Auth (`better-auth` in its `package.json`), also read `kovo guide better-auth`
@@ -241,13 +244,16 @@ When it returns `ok` without `data.job`, run `kovo setup --json` again.
 Setup ends here in the chat, not in the dashboard. When `kovo setup --json` returns `ok` with `data.complete`:
 
 1. Tell the user: "Kovo is installed and your app is running in its lab."
-2. Set up the test accounts: **read** `kovo guide test-accounts`
+2. Look in the app's code whether anybody signs in to the app at all. If nobody does, open neither page about test accounts, tell the
+   user that the scan needs none, and leave `--persona` out of the next command. Else set up the accounts: **read**
+   `kovo guide test-accounts`
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
    `kovo persona test <handle> --json`. `rate_limited` is not an `error`: keep the account, wait as `data.message` says,
-   then run `remediation[].command`. If nobody signs in to the app, skip both pages about test accounts, tell the user
-   that the scan needs none, and leave `--persona` out of the next command.
-3. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. It starts nothing
-   yet: ask the user the question in `data.question`, about money and time, wait for the answer, and start nothing without a yes. Then run
+   then run `remediation[].command`.
+3. Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums.
+   Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. It starts nothing
+   yet: ask the user the question in `data.question`, also when they have named a budget before, wait for the answer, and start nothing
+   without a yes. Then run
    the command in `remediation` that fits it: they pass the answer as `--budget quick|standard|deep` (a custom amount is
    `--budget-usd <n>`, never with `--budget`). Only a first scan asks. A user who starts a later scan in the dashboard
    can pick the matching `$10`, `$25` or `$50` budget chip.
@@ -270,7 +276,7 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    Tell the user about the findings in `data.liveVerified` too, also when nothing else was found: Kovo saw them on the running app
    and judged them, but did not prove them, so never call them proven. If there are findings, offer to fix them together:
    add Kovo's MCP server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.
-6. End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer. It signs the user in and opens this
+6. End with the one link to the dashboard, also after a stop: `data.dashboardLink.url` of the scan's last answer. It signs the user in and opens this
    scan. Say that it works once, for 24 hours, and until when (`data.dashboardLink.expiresAt`, in the user's own time). Then write
    it as a link of its own on the last line of your reply: "Open the full results: …". Never give a second dashboard link beside
    it. In a remote session it is not this link: see "The dashboard" below.

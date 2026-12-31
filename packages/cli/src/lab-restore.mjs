@@ -35,7 +35,7 @@ import { labRunning } from './lab-helpers.mjs'
 import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-names.mjs'
 import { closeLabToHost, labNetworkNames } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
-import { askComposeVersion } from './lab-engine.mjs'
+import { addressFormOf, askComposeVersion, labHost, labHosts } from './lab-engine.mjs'
 import { labFilesOutside } from './lab-file-reads.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
@@ -52,7 +52,7 @@ import {
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labFirestore } from './lab-firebase.mjs'
 import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
-import { getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
+import { proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import { readLabSignIn, signInReports, signInRoutes } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
 import {
@@ -63,7 +63,9 @@ import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { probeSignInService } from './lab-sign-in-checks.mjs'
-import { checkServicesLab, readSignInServices, recordsSignInServices, serviceReports } from './lab-sign-in-services.mjs'
+import {
+  checkServicesLab, makeServiceKeys, readSignInServices, recordsSignInServices, serviceDownloads, serviceReports,
+} from './lab-sign-in-services.mjs'
 import { engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { setStandingAside, unusualLabFile } from './lab-state.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
@@ -256,6 +258,15 @@ export async function labRestore(ctx, input) {
   }
 }
 
+/**
+ * The lab comes back at the address it was started with. A changed `secureAddress` waits for the next boot.
+ * @param {LabRestoreInput} input
+ */
+function recordedNaming({ home, repo }) {
+  const project = labProjectName(repo)
+  return { project, form: addressFormOf(readLabRecord(home, project)?.origin ?? '') }
+}
+
 /** @param {RestoreContext} ctx @param {LabRestoreInput} input @returns {Promise<LabBootResult>} */
 async function restoreAndReport(ctx, input) {
   /** @param {string} hint @returns {LabBootResult} */
@@ -267,7 +278,7 @@ async function restoreAndReport(ctx, input) {
   if (manifest.kind === 'invalid')
     return refused(manifest.reason)
   const signIn = readLabSignIn(input.repo)
-  const supabase = readLabSupabase(input.repo, signIn, labAlias(labProjectName(input.repo), SUPABASE_NAME))
+  const supabase = readLabSupabase(input.repo, signIn, labHosts(recordedNaming(input), SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused(supabase.reason)
   const standing = readSignInServices(input.repo)
   if (standing.kind === 'invalid') return refused(standing.reason)
@@ -277,6 +288,7 @@ async function restoreAndReport(ctx, input) {
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
   const copyIsDue = trackLabWrites(input.home, labProjectName(input.repo), input.repo)
   mintLabSupabase(input.repo, supabase, ctx.now())
+  makeServiceKeys(input.repo, signInServices)
   const vendors = await settleLabVendors(input.repo, args => ctx.runner('git', args, {}))
   // The last write to `.kovo/` is behind us: a new writer belongs above this line.
   const copyDue = copyIsDue()
@@ -309,7 +321,8 @@ async function restoreAndReport(ctx, input) {
  */
 async function restoreLab(ctx, input, { externalServices, vendors, env }, { signIn, supabase, signInServices, secrets }, copyDue) {
   const { engine } = input
-  const project = labProjectName(input.repo)
+  const naming = recordedNaming(input)
+  const { project } = naming
   const record = readLabRecord(input.home, project)
   /** Kovo refuses the lab for what it could see or do, so what an earlier start left running stops too. @param {any} result */
   const refuse = async result => ({ ...result, hint: result.hint + (await stopRefusedLab(ctx, engine, input.home, project)) })
@@ -355,7 +368,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const file = await readNamedLab(engine, {
     home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload, clock: ctx,
     onWait: label => input.onProgress({ ...starting, label }), copyAgain: input.labSource,
-  }, { origin: record.origin, supabase: supabase.kind === 'on', appOf: () => ({ kind: 'app', origin: record.origin }) })
+  }, {
+    form: naming.form, origin: record.origin, supabase: supabase.kind === 'on', appOf: () => ({ kind: 'app', origin: record.origin }),
+  })
   if (file.kind === 'blocked') return notCopied(file)
   if (file.kind === 'not_ready') return fail('validate', file.fixBy, [], file.hint)
   // Nothing is wrong with the lab, so what runs of it goes on.
@@ -375,9 +390,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return refuse(fail('validate', 'compose_file', policy.services, policy.hint))
-  const strict = checkServicesLab(signInServices, model, service => labAlias(project, service))
+  const strict = checkServicesLab(signInServices, model, name => labHost(naming, name))
   if (strict.kind === 'refused') return refuse(fail('validate', 'compose_file', strict.services, strict.hint))
-  const foreign = foreignAddresses(model, { repo: hostRoot, project, composeFile: spec.composeFile, read: file })
+  const foreign = foreignAddresses(model, { repo: hostRoot, naming, composeFile: spec.composeFile, read: file })
   if (foreign.length > 0) {
     const { services, hint } = foreignRefusal(foreign)
     return fail('validate', 'compose_file', services, hint)
@@ -456,8 +471,10 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (ready.kind === 'failed')
       return fail('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
-  const emulator = await getFirestoreEmulator(engine, override, onDownload)
-  if (emulator.kind === 'failed') return fail('start', emulator.fixBy, [], emulator.reason)
+  for (const { get } of serviceDownloads(signInServices)) {
+    const ready = await get(engine, override, onDownload)
+    if (ready.kind === 'failed') return fail('start', ready.fixBy, [], ready.reason)
+  }
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
   if (downloaded) input.onProgress(starting)

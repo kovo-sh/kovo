@@ -235,6 +235,7 @@ describe('P8A universal terminal class', () => {
     assert.deepEqual(out.witness, {
       kind: 'settled',
       oracle: 'bfla',
+      settledAs: { kind: 'chain_composite' },
       alsoConfirmed: [],
       markedProbeId: null,
       candidates: ['bfla'],
@@ -255,7 +256,14 @@ describe('P8A universal terminal class', () => {
       witness: {
         kind: 'settled',
         oracle: 'query_differential',
-        alsoConfirmed: [{ oracle: 'bfla', result: confirmed('bfla', '/act') }],
+        settledAs: { kind: 'mode', mode: null },
+        alsoConfirmed: [
+          {
+            oracle: 'bfla',
+            settledAs: { kind: 'mode', mode: null },
+            result: confirmed('bfla', '/act'),
+          },
+        ],
         markedProbeId: null,
         candidates: ['query_differential', 'bfla'],
         unsettled: [],
@@ -278,7 +286,9 @@ describe('P8A universal terminal class', () => {
       assert.deepEqual(confirmedOraclesOf('universal', r), ['bfla', 'query_differential', 'bfla'])
       assert.ok(confirmedChainCompositeOf(r.receipt ?? null))
       assert.ok(r.witness?.kind === 'settled')
+      assert.deepEqual(r.witness.settledAs, { kind: 'chain_composite' })
       const [first] = r.witness.alsoConfirmed
+      assert.deepEqual(first?.settledAs, { kind: 'mode', mode: null })
       assert.equal(first?.result.pathTemplate, '/search')
       assert.deepEqual(first?.result.receipt?.['exchangeIds'], [`query_differential:r${i + 1}`])
     }

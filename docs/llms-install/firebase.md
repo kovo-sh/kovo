@@ -112,7 +112,8 @@ At every boot Kovo proves from the lab's networks that nothing but its own serve
 
 ### How a scan tests it
 
-A boot with `firestore` gives the project a second address, `http://<lab>-firestore:8080`. It has the same data behind the same rules and
+A boot with `firestore` gives the project a second address, `http://<lab>-firestore:8080` (with `secureAddress`
+`http://firestore.<lab>.localhost:8080`). It has the same data behind the same rules and
 answers plain calls (REST), without listening. **A scan reads and writes there as each test account**, with the token that this account got
 when it signed in to the lab, and as a visitor without one. No other token goes there. Google's own address is never part of the project.
 

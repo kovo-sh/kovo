@@ -7,8 +7,8 @@ import { readMessageBody } from './read-message.mjs'
 
 /**
  * @typedef {{ host: string, method: 'GET' | 'POST' | 'DELETE', path: string, headers: Record<string, string>, body: string }} Question
- * @typedef {{ status: number, body: any, location: string | null }} Reply `status` 0: no answer; `body`: null when it is no JSON;
- *   `location`: where a redirect leads
+ * @typedef {{ status: number, headers: http.IncomingHttpHeaders, text: string, body: any }} Reply `status` 0: no answer; `body`: null
+ *   when `text` is no JSON
  * @typedef {(question: Question) => Promise<Reply>} Ask
  * @typedef {{ tried: string, result: 'refused' | 'accepted' | 'unproven', said: string, answered: boolean }} Check `said`: the
  *   answer's status and code; `answered`: false when there was none, or one of a server in trouble
@@ -53,7 +53,8 @@ export function bootCheck(codeOf) {
   const refuses = async (tried, asked, status, code) => {
     const reply = await asked
     const isRefusal = reply.status === status && codeOf(reply) === code
-    const result = isTaken(reply) ? 'accepted' : isRefusal ? 'refused' : 'unproven'
+    // The refusal first: a service may say no with a 200.
+    const result = isRefusal ? 'refused' : isTaken(reply) ? 'accepted' : 'unproven'
     checks.push({ tried, result, said: answerText(reply), answered: isAnswer(reply) })
   }
 
@@ -92,7 +93,7 @@ export function throughGate({ gate, caFile, timeoutMs }) {
   const ca = readFileSync(caFile, 'utf8')
   return ({ host, method, path, headers, body }) =>
     new Promise(resolve => {
-      const none = () => resolve({ status: 0, body: null, location: null })
+      const none = () => resolve({ status: 0, headers: {}, text: '', body: null })
       const tunnel = http.request({ ...gate, method: 'CONNECT', path: `${host}:443`, timeout: timeoutMs, agent: false })
       tunnel.on('error', none).on('timeout', () => tunnel.destroy(new Error('timeout')))
       tunnel.on('response', none)
@@ -106,8 +107,8 @@ export function throughGate({ gate, caFile, timeoutMs }) {
           const options = { createConnection: () => secure, method, path, headers: { host, connection: 'close', ...headers, ...length } }
           const asked = http.request({ ...options, timeout: timeoutMs }, async answer => {
             try {
-              const json = jsonOrNull((await readMessageBody(answer, null)).toString('utf8'))
-              resolve({ status: answer.statusCode ?? 0, body: json, location: answer.headers.location ?? null })
+              const text = (await readMessageBody(answer, null)).toString('utf8')
+              resolve({ status: answer.statusCode ?? 0, headers: answer.headers, text, body: jsonOrNull(text) })
             } catch {
               none() // cut short: no answer
             }
