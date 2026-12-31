@@ -211,15 +211,35 @@ function isUnreadAnswer({ servedText, step }: ArmEntry): boolean {
   return servedText === null && (outcomeIsOk(o) || outcomeIsRedirect(o))
 }
 
-/** The hop that may have carried the token before its issuer answered, or whose unread answer cannot show that it did not. */
+/** A hop that rode a broker-attested vault persona, never an anonymous jar or a derived `cap:` credential. */
+function isVaultPersona(e: ArmEntry): boolean {
+  const custody = custodyOf(e)
+  return (
+    e.arm.fact.canonicalActor !== null &&
+    e.arm.fact.actorPersona?.startsWith('cap:') !== true &&
+    custody?.hostPersonaBinding.kind === 'persona' &&
+    custody.livenessAblatedAtomHmac === null
+  )
+}
+
+/** An unbound hop (including an anonymous `kovo.jar()` account) read as anonymous by the content witness. */
+const asAnonymous = (e: ArmEntry): ArmEntry =>
+  isVaultPersona(e)
+    ? e
+    : {
+        ...e,
+        arm: { ...e.arm, fact: { ...e.arm.fact, canonicalActor: null } },
+        step: { ...e.step, actor: { ...e.step.actor, handle: null } },
+      }
+
+/** The hop that may have carried the token before its issuer answered, or any unread answer of the run that may show it. */
 function earlierSighting(round: ContentRound, hmac: WireBindingHmac): ArmEntry | undefined {
   const { p, probe: issuer, ledger, prior, unanswered } = round
   if (carriesToken(issuer, hmac)) return issuer
   return [...ledger, ...prior, ...unanswered.map(u => u.entry)].find(
     e =>
       e.exchangeId !== issuer.exchangeId &&
-      !isBefore(p, issuer, e) &&
-      (carriesToken(e, hmac) || isUnreadAnswer(e)),
+      (isUnreadAnswer(e) || (!isBefore(p, issuer, e) && carriesToken(e, hmac))),
   )
 }
 
@@ -227,15 +247,15 @@ function earlierSighting(round: ContentRound, hmac: WireBindingHmac): ArmEntry |
 const servedWithoutCredential = (round: MintedReachRound, read: ArmEntry): ArmEntry | undefined =>
   [...round.ledger, ...round.prior].find(
     e =>
-      e.arm.fact.canonicalActor === null &&
+      !isVaultPersona(e) &&
       (custodyOf(e)?.wireCredentialAtoms ?? []).length === 0 &&
       outcomeIsOk(foldStatus(e.step.status)) &&
       round.isOneRoute(e, read),
   )
 
 /**
- * The read serves a value of another persona. The probe's own witness is asked of the read: only a hop that rode the
- * minted token is the bypass again, so a value any other anonymous answer shows is public.
+ * The read serves a value of another vault persona. The probe's own witness is asked of the read: only a hop that rode
+ * the minted token is the bypass again, and unbound jar accounts stay anonymous so a guest session never witnesses itself.
  */
 function servesOthersData(
   round: MintedReachRound,
@@ -245,28 +265,31 @@ function servesOthersData(
 ): boolean {
   const again = new Set(
     [...round.ledger, ...round.prior]
-      .filter(
-        e =>
-          carriesToken(e, hmac) ||
-          (e.arm.fact.canonicalActor !== null && round.isOneRoute(e, read)),
-      )
+      .filter(e => carriesToken(e, hmac) || (isVaultPersona(e) && round.isOneRoute(e, read)))
       .map(e => e.exchangeId),
   )
   const isSameOperation: ContentRound['isSameOperation'] = e => again.has(e.exchangeId)
-  const ofRead = { ...round, probe: read, control: denied, added: [], isSameOperation }
+  const ofRead: ContentRound = {
+    ...round,
+    probe: asAnonymous(read),
+    control: asAnonymous(denied),
+    ledger: round.ledger.map(asAnonymous),
+    prior: round.prior.map(asAnonymous),
+    unanswered: round.unanswered.map(u => ({ ...u, entry: asAnonymous(u.entry) })),
+    added: [],
+    isSameOperation,
+  }
   return servedContentWitness(ofRead) !== 'none'
 }
 
 /** A `403` to the read's own request, sent by a persona on nothing but the credentials the host bound to it. */
 function isPersonaRefusal(e: ArmEntry, read: ArmEntry): boolean {
+  if (!isVaultPersona(e)) return false
   const custody = custodyOf(e)
-  if (custody?.hostPersonaBinding.kind !== 'persona' || custody.livenessAblatedAtomHmac !== null)
-    return false
+  if (custody?.hostPersonaBinding.kind !== 'persona') return false
   const bound = new Set<string>(custody.hostPersonaBinding.atomHmacs)
   const atoms = custody.wireCredentialAtoms
   return (
-    e.arm.fact.canonicalActor !== null &&
-    e.arm.fact.actorPersona?.startsWith('cap:') !== true &&
     foldStatus(e.step.status).kind === 'forbidden' &&
     !isThrottledOrWafAnswer(e.step.responseHeaders) &&
     atoms.length > 0 &&

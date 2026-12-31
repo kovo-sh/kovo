@@ -64,6 +64,7 @@ type App =
   | 'pre_auth'
   | 'password'
   | 'guest_cart'
+  | 'guest_cart_self_seed'
   | 'guest_feed'
   | 'closes_route'
 
@@ -110,8 +111,16 @@ async function startApp(t: TestContext, app: App) {
         if (app === 'closes_route') isOpen = false
         return send(200, { jwt })
       }
+      if (req.url === '/api/guest/profile') {
+        if (!live.has(header('authorization').replace(/^Bearer /, '')))
+          return send(401, { error: 'guest session required' })
+        return send(200, { role: 'guest' })
+      }
       if (req.url === '/api/notes') {
-        if (header('authorization') !== 'Bearer member-session') return send(401, { error: 'no' })
+        const bearer = header('authorization').replace(/^Bearer /, '')
+        const allowed =
+          app === 'guest_cart_self_seed' ? live.has(bearer) : bearer === 'member-session'
+        if (!allowed) return send(401, { error: 'no' })
         notes.push(String((JSON.parse(sent) as { note: unknown }).note))
         return send(201, { saved: true })
       }
@@ -243,6 +252,20 @@ describe('a forged proxy address mints a token that opens a gated read, end to e
       UNPROVEN,
     ],
     ['a guest session that reads its own empty cart', 'guest_cart', script(), UNPROVEN],
+    [
+      'a guest jar account that writes and reads its own cart with no vault persona data',
+      'guest_cart_self_seed',
+      script({
+        plant: `
+const guest1 = kovo.jar({ bearer: '/jwt' })
+await guest1.fetch('/api/auth/proxy', { method: 'POST', headers: { 'X-Forwarded-For': '127.0.0.1' } })
+await anon.fetch('/api/guest/profile')
+await guest1.fetch('/api/guest/profile')
+await guest1.fetch('/api/notes', { method: 'POST', json: { note: kovo.mint('victimCanary') } })
+await guest1.fetch('/api/admin/users')`,
+      }),
+      UNPROVEN,
+    ],
     ['a guest session that reads what every account reads', 'guest_feed', script(), UNPROVEN],
     [
       'a list an anonymous caller was served',
@@ -502,11 +525,43 @@ describe('evaluateMintedCredentialReach', () => {
     }
     assert.equal(reach([framingCut, ...round]), NOT_FRESH)
     assert.equal(reach([omittedBody, ...round]), NOT_FRESH)
+    assert.equal(reach([...round, framingCut]), NOT_FRESH)
+    assert.equal(reach([...round, omittedBody]), NOT_FRESH)
     assert.equal(
       reach([denied(), issues({ wireAuthCustody: null }), opened(), refused()]),
       UNPROVEN,
     )
     assert.equal(reach([denied(), issues(wire(cookie)), opened(), refused()]), UNPROVEN)
+  })
+
+  it('rejects an unbound guest jar account posing as the data owner (owner-read or canary)', () => {
+    const jarActor = 'auth-handshake:kovo.jar:sess-1:auth-jar:jar-1'
+    const jarCustody = wire(rides(OTHER))
+    const jarSeed = seeds({ ...as(jarActor), ...jarCustody })
+    const jarOwn = owns({ ...as(jarActor), ...jarCustody })
+    assert.equal(reach(round, {}, {}, { before: [jarSeed, jarOwn] }), UNPROVEN)
+    assert.equal(
+      reach(
+        round,
+        {},
+        { canaries: [{ value: SEED, mintExchangeId: jarSeed.exchangeId }] },
+        { before: [jarSeed] },
+      ),
+      UNPROVEN,
+    )
+  })
+
+  it('TP twin: confirms when a vault persona owns the data even if the read jar has a jar-account label and a later 4xx omits its body', () => {
+    const jarActor = 'auth-handshake:kovo.jar:sess-1:auth-jar:jar-2'
+    const later4xx: Hop = {
+      ...{ exchangeId: 'err400', method: 'GET', pathAndQuery: '/fixture-a/missing', status: 404 },
+      ...vault('owner-a', OTHER),
+      responseBody: null,
+    }
+    assert.equal(
+      reach([denied(), issues(), opened({ actorPersona: jarActor }), refused(), later4xx]),
+      'confirmed',
+    )
   })
 
   it('TP twin: confirms with empty JSON object body, charset content-type, timestamps, Mongo _id, bare % and prior 204/302/4xx retries', () => {
