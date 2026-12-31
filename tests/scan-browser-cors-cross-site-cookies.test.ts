@@ -126,7 +126,10 @@ const FRESH = 'crossSiteFresh7Kq'
 /** One hop to an app where only the renewed login (`…2`) is signed in, for a persona with `cookies` and maybe a token. */
 async function expired(
   t: TestContext,
-  login: { readonly cookies: readonly { name: string; sameSite: string }[]; readonly token: boolean },
+  login: {
+    readonly cookies: readonly { name: string; sameSite: string }[]
+    readonly token: boolean
+  },
   hostCrossSite: BrokerHttpRequest['hostCrossSite'],
 ) {
   const arrivals: string[] = []
