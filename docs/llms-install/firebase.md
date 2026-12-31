@@ -64,7 +64,7 @@ another stays untested."
 
 ## Firestore
 
-An app that keeps its data in Firestore may get that in the lab too: Google's own emulator, which judges the app's security rules as
+**Kovo supports Firestore**: the lab has it, and a scan tests the app's security rules. It is Google's own emulator, which judges the app's security rules as
 production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when all that asks Firestore is
 one of these**: the app's server, with Google's libraries (`firebase-admin`, `@google-cloud/firestore`, Python's `google-cloud-firestore`),
 with `firebase/firestore` or `firebase/firestore/lite`, or by REST; or the app's pages (`firebase/firestore`). Listening (`onSnapshot`)
@@ -136,6 +136,19 @@ never part of the project.
 - A boot without `firestore` takes the address out of the project again (`old_gateway_removed`). Accounts that still name it go on
   working at the app's address.
 - A finding there comes with a command that asks the lab, and names the address that the app's pages use in production.
+
+**A finding about a rule is seen live and judged against the source.** Kovo sent the request as a test account and the lab answered it,
+such as a member of one organization who reads a task of another. That the app did not mean to allow it is a judgment: Kovo's reviewer
+reads the rules file and the rest of the app's code, such as a server that gives the same tasks to members only. So these findings are in
+`data.liveVerified` and not among the proven ones. Tell the user both halves: what was seen, and which lines it was judged by.
+
+What a scan does not find there, or not surely:
+
+- **Data that nothing in the app says is private.** If the rules let everybody who is signed in read a collection, and no other rule, no
+  server code and no page treats it as private, there is nothing to judge by. Ask the user which collections are private.
+- **A session that has ended.** After signing out, and when an account is switched off or deleted, a token opens Firestore until its hour is
+  over. The real service does the same, so that alone is no finding.
+- What the list above names as not working yet, and what the app's pages save during a scan.
 
 ## The app's own server
 

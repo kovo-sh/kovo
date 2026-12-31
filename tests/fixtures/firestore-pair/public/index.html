@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Teamlist</title>
+  </head>
+  <body>
+    <h1>Teamlist</h1>
+    <ul id="notices"></ul>
+    <p id="error" role="alert"></p>
+    <form id="login" hidden>
+      <label>Email <input id="email" type="email" name="email" autocomplete="username" /></label>
+      <label>
+        Password
+        <input id="password" type="password" name="password" autocomplete="current-password" />
+      </label>
+      <button type="submit">Sign in</button>
+    </form>
+    <main id="home" hidden>
+      <p id="who"></p>
+      <p id="plan"></p>
+      <form id="add"><input id="title" name="title" /><button type="submit">Add</button></form>
+      <ul id="tasks"></ul>
+      <button id="leave">Sign out</button>
+    </main>
+    <script type="module" src="/page.js"></script>
+  </body>
+</html>
