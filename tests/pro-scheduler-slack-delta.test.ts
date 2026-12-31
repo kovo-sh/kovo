@@ -183,6 +183,7 @@ function schedulerFor(t: TestContext, store: Store, over: Partial<ProjectSchedul
     isSchedulerEnabled: () => true,
     dashboardOrigin: () => DASHBOARD,
     webhookPolicy: TEST_POLICY,
+    redactionPolicy: () => ({ zdr: false, secrets: [] }),
     now: () => NOW,
     ...over,
   })
@@ -299,6 +300,7 @@ describe('finding delta', () => {
       projectName: 'Acme Corp '.repeat(40),
       runUrl: `${DASHBOARD}/runs/r1`,
       delta: computeFindingDelta(rows, null),
+      policy: { zdr: false, secrets: [] },
     })
     const sections = message.blocks.flatMap(b =>
       b.type === 'section' && 'text' in b ? [b.text.text] : [],
@@ -540,6 +542,27 @@ describe('schedule RPC on the real runtime', () => {
     })
     assert.deepEqual(removed.webhook, { kind: 'none' })
     assert.throws(() => schedulesRpc.getSchedule(ctx, { projectId: randomUUID() }), /not found/i)
+  })
+
+  it('cleans the project name in the test alert under ZDR, before and after the first scan', async t => {
+    const { runtime, ctx } = rpcHarness(t)
+    const zdr = withEnv({ KOVO_ZDR_MODE: '1' })
+    t.after(() => zdr[Symbol.dispose]())
+    const slack = await mockSlack(t, 200)
+    const projectId = newProjectId(runtime.store, 'Portal of jane.doe@customer-mail.com')
+    schedulesRpc.saveSchedule(ctx, {
+      ...settings,
+      projectId,
+      webhook: { kind: 'replace', url: slack.url },
+    })
+    assert.deepEqual(await schedulesRpc.sendTestAlert(ctx, { projectId }), { kind: 'ok' })
+    addRun(runtime.store, projectId, 'complete')
+    assert.deepEqual(await schedulesRpc.sendTestAlert(ctx, { projectId }), { kind: 'ok' })
+    assert.equal(slack.received.length, 2)
+    for (const message of slack.received) {
+      assert.match(message.text, /Portal of \[pii:email\]/)
+      assert.doesNotMatch(JSON.stringify(message), /jane\.doe/)
+    }
   })
 
   it('runs only while a stored license unlocks the scheduler, without a restart', async t => {
