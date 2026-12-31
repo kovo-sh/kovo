@@ -53,7 +53,7 @@ import {
   placeDeclaredRoute,
   type PlacedDeclaredRoute,
 } from '../../discovery/graph/world-graph-openapi.ts'
-import { multiplexSuffixOf, unionSlots } from '../../discovery/route-ir/declared-spec-routes.ts'
+import { multiplexSuffixOf, unionInputs } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
@@ -86,6 +86,7 @@ export interface OpenapiRouteRow {
   readonly line: number
   readonly security: RouteGuardIRRecord['security']
   readonly paramSlots: RouteGuardIRRecord['paramSlots']
+  readonly paramRead: RouteGuardIRRecord['paramRead']
 }
 
 /** `sourceFile` directory of a row read from a spec stored on the project (a served spec names its exchange body). */
@@ -110,6 +111,7 @@ export function openapiRouteRow(
     line: r.line,
     security: r.security,
     paramSlots: r.paramSlots,
+    paramRead: r.paramRead,
   }
 }
 
@@ -125,10 +127,7 @@ function distinctDeclaredRoutes(routes: readonly OpenapiRouteRow[]): OpenapiRout
   for (const route of routes) {
     const key = `${route.opKey}@${route.sourceFile}:${route.line}`
     const held = byLocation.get(key)
-    byLocation.set(
-      key,
-      held ? { ...held, paramSlots: unionSlots(held.paramSlots, route.paramSlots) } : route,
-    )
+    byLocation.set(key, held ? { ...held, ...unionInputs(held, route) } : route)
   }
   return [...byLocation.values()]
 }
