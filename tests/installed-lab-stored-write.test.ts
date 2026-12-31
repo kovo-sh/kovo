@@ -113,9 +113,7 @@ const appOver =
     req.on('data', chunk => (raw += String(chunk)))
     req.on('end', () => {
       const send = (status: number, body: unknown): void =>
-        void res
-          .writeHead(status, { 'content-type': 'application/json' })
-          .end(JSON.stringify(body))
+        void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       const { pathname } = new URL(req.url ?? '/', 'http://app')
       if (pathname === '/') return send(200, { shop: 'open' })
       const me = PERSONAS.find(p => p.token === req.headers['x-fixture-session'])?.handle as
@@ -213,8 +211,9 @@ describe('a stored-only write is settled by the rows of an installed lab’s cop
       assert.equal(r.out.confirmed, true, r.dump)
       assert.ok(r.count('causal_write.db_row_diff.confirmed') >= 1, r.dump)
       const [effect] = r.effects
-      assert.equal(effect?.table, 'records', r.dump)
-      assert.deepEqual(effect?.changedColumns, ['exported'], r.dump)
+      assert.ok(effect?.kind === 'db_row_mutation', r.dump)
+      assert.equal(effect.table, 'records', r.dump)
+      assert.deepEqual(effect.changedColumns, ['exported'], r.dump)
     })
     for (const app of ['refuses', 'inert'] as const)
       test(`${name}: the clean twin (${app}) never confirms`, async t => {
