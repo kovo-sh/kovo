@@ -37,6 +37,7 @@ export const SMALL_CORPUS = [
   'r305-qa-c60-a316122738-clickjack-twin-prestate-e713498c9405-fp.json',
   'r305-r6k1-path-query-diff-tp.json',
   'r305-r6k2-binary-part-fp.json',
+  'r305-sql-canary.json',
   'r305-strict-invariants-family-tampered-control-arm-tp.json',
   'r305-wru-gap1-missing-auth-read-private-note-tp.json',
 ] as const
