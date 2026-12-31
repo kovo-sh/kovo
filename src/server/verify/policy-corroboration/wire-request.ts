@@ -16,7 +16,11 @@ import {
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
+import type {
+  DecodedRequest,
+  ProtocolRequestInput,
+  RequestStateEffect,
+} from '../../protocol/operation-types.ts'
 import { readRequestArgs } from '../../protocol/request-args-reading.ts'
 import { exactObjectArgs } from './exact-object-args.ts'
 import { perFact } from './per-fact-memo.ts'
@@ -74,18 +78,33 @@ function isOwnAnswer(carrier: MintCarrier): boolean {
 }
 
 /**
- * Whether a request that is no decoded read says itself that it writes: a `PUT`, `PATCH` or `DELETE`, or a GraphQL document
- * read whole. Any other one (a `POST`, an RPC call) may be a search as well as a write.
+ * What the recorded request itself says it does. A write is only ever read off a stated write: a `PUT`, `PATCH` or `DELETE`,
+ * or a GraphQL operation whose own document parsed as a `mutation`. Every other request that is no decoded read stays
+ * `unknown`: a `POST` or RPC call may be a search, a persisted GraphQL operation names a document nobody read (however
+ * exactly its id did decode), and a `subscription` only fetches.
  */
-function declaresWrite(probe: KisFact, { transport, fidelity }: DecodedRequest): boolean {
-  if (transport === 'graphql') return fidelity.kind === 'exact'
-  return !isSafeMethod(probe.method) && !mayTargetAction(probe.method)
+function statedEffectOf(probe: KisFact): RequestStateEffect {
+  const { isReadOperation, transport } = decodedRequestOf(probe)
+  if (isReadOperation) return 'read'
+  const statesWrite =
+    transport === 'graphql'
+      ? (inspectGraphqlRequestSlots(protocolInputOf(probe)) ?? []).some(
+          slot => slot.type === 'mutation' && !slot.truncated,
+        )
+      : !isSafeMethod(probe.method) && !mayTargetAction(probe.method)
+  return statesWrite ? 'write' : 'unknown'
 }
 
+/** Whether all the probe is shown to have done is disclose data in its own answer. */
+const onlyDisclosed = (settled: ThinWireSettlement): boolean =>
+  settled.kind === 'live_effect' &&
+  settled.effect.kind === 'disclosure' &&
+  isOwnAnswer(settled.effect.carrier)
+
 /**
- * The operation a review of `settled` is opened on: what the probe's protocol decodes to (a GraphQL query over `POST` is a
- * read). A request that does not say whether it writes (a `POST` search) is a read too where its only live effect is what
- * its own answer disclosed: an attested change would have settled as a `state_delta` instead.
+ * The operation a review of `settled` is opened on: what the probe's request states (a GraphQL query over `POST` is a read).
+ * One that does not say whether it writes (a `POST` search, a persisted operation) is a read where its only live effect is
+ * what its own answer disclosed: an attested change would have settled as a `state_delta` instead.
  */
 export function reviewedOperationOf(
   snapshot: KernelInputSnapshotV1,
@@ -93,13 +112,16 @@ export function reviewedOperationOf(
 ): ReviewedOperation {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined) return { kind: 'unstated' }
-  const decoded = decodedRequestOf(probe)
-  const onlyDisclosed =
-    settled.kind === 'live_effect' &&
-    settled.effect.kind === 'disclosure' &&
-    isOwnAnswer(settled.effect.carrier)
-  const isRead = decoded.isReadOperation || (onlyDisclosed && !declaresWrite(probe, decoded))
-  return { kind: 'decoded', effect: isRead ? 'read' : 'write' }
+  const stated = statedEffectOf(probe)
+  switch (stated) {
+    case 'read':
+    case 'write':
+      return { kind: 'decoded', effect: stated }
+    case 'unknown':
+      return { kind: 'decoded', effect: onlyDisclosed(settled) ? 'read' : 'write' }
+    default:
+      return assertNever(stated, 'RequestStateEffect')
+  }
 }
 
 /** The canonical keys of one fact, by the operation id each was read under. */
