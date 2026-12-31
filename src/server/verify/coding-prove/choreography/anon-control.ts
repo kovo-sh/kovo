@@ -19,7 +19,6 @@
  *     ({@link sendMadeUpTwin}), since a page any cookie opens is public too.
  */
 import { randomInt, randomUUID } from 'node:crypto'
-import type { RuntimeHostCookieCustody } from '../../../core/ports/kovo-scan-runtime-http.ts'
 import {
   attestedCsrfDigestOf,
   csrfTokenDigest,
@@ -50,6 +49,12 @@ import {
   anonReplayBodyOf,
   type AnonControlPlan,
 } from './control-arm-builders.ts'
+import {
+  madeUpTwinLaneOf,
+  noteUnobservedTwin,
+  SESSION_ENDED,
+  type MadeUpTwinLane,
+} from './made-up-twin-lane.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { HopDial } from '../prove-fork-universe.ts'
@@ -276,9 +281,6 @@ function withoutForeignJsonKeys(body: string, foreign: (value: string) => boolea
   return kept.length === entries.length ? body : JSON.stringify(Object.fromEntries(kept))
 }
 
-/** The lane of a read sent as an account nobody has, in the form of a persona's. */
-type MadeUpTwinLane = Extract<RuntimeHostCookieCustody, { readonly kind: 'made_up_twin' }>
-
 /** What an anonymous control rides: a credential-free ephemeral jar of the round, or made-up credentials. */
 export type AnonControlLane = RoundEphemeralJarClass | MadeUpTwinLane
 
@@ -350,8 +352,8 @@ function anonCallsOf(
  * A page that turns away a visitor without a cookie may still open to any cookie, a made-up one included: what a signed-in
  * persona reads there is public. So a read the persona was served and every cookie-less call was refused is sent once more
  * with the persona's credentials made up. It carries no role tag and never stands in for the cookie-less control. One twin
- * answers for every candidate of the round; one that was lost, throttled or answered `5xx` is recorded `unobserved`, never
- * asked again, and ends each claim it could refute unjudged (`prepared-arm-settlement.ts`). Only a read that shows the
+ * answers for every candidate of the round; one that was refused by the broker, lost, throttled or answered `5xx` is
+ * recorded `unobserved`, never asked again, and ends each claim it could refute unjudged (`prepared-arm-settlement.ts`). Only a read that shows the
  * owner's planted value is asked again: no other claim turns on who else is served it, and a revocation or CORS proof
  * counts the anonymous reads of its surface.
  */
@@ -377,15 +379,9 @@ async function sendMadeUpTwin(
   const answers = (e: RecordedRoundExchange): boolean =>
     (isMadeUpTwin(e) && isSettledStatus(e.status)) || is2xx(e)
   if (calls.length === 0 || calls.some(answers)) return
-  const unobserved = (reason: string): void => {
-    madeUpTwins.set(probe.exchangeId, {
-      kind: 'unobserved',
-      probeExchangeId: probe.exchangeId,
-      reason,
-    })
-    core.onCounter?.('coding_prove.anon_control.made_up_twin_unobserved')
-  }
-  const lane: MadeUpTwinLane = { kind: 'made_up_twin', personaHandle: probe.actorPersona }
+  const unobserved = (reason: string): void => noteUnobservedTwin(core, state, probe, reason)
+  const lane = madeUpTwinLaneOf(core, probe)
+  if (lane === null) return unobserved(SESSION_ENDED)
   const url = `${probe.origin}${probe.pathAndQuery}`
   let failure = 'send_failed'
   const twin = await sendCounted(
@@ -398,15 +394,13 @@ async function sendMadeUpTwin(
       if (err instanceof ProveHttpTransportError) failure = err.reasonCode
     },
   )
-  // Refused before any request: an account the script signed in itself has no made-up twin, so no answer was lost.
-  if (twin === null && failure === 'BROKER_DENIED')
-    return core.onCounter?.('coding_prove.anon_control.made_up_twin_unsendable')
   if (twin === null) return unobserved(failure)
   state.choreography.transcript.rewrite(state, e =>
     e.exchangeId === twin.exchangeId ? { ...e, [MADE_UP_TWIN]: true } : e,
   )
   if (!isSettledStatus(twin.status)) return unobserved(`http_${twin.status}`)
-  madeUpTwins.set(probe.exchangeId, { kind: 'settled', exchangeId: twin.exchangeId })
+  const isPublic = is2xx(twin) && planted.some(value => responseShows(twin, value))
+  madeUpTwins.set(probe.exchangeId, { kind: 'settled', exchangeId: twin.exchangeId, isPublic })
   core.onCounter?.('coding_prove.anon_control.made_up_twin_sent')
 }
 
@@ -566,9 +560,13 @@ async function sendAbsentObjectControls(
     }
     const { headers } = probeAnonReplayHeaders(core, anon)
     // The three replies are compared, so a made-up twin's controls carry made-up credentials as well.
-    const lane: AnonControlLane = isMadeUpTwin(anon)
-      ? { kind: 'made_up_twin', personaHandle: probe.actorPersona }
+    const lane: AnonControlLane | null = isMadeUpTwin(anon)
+      ? madeUpTwinLaneOf(core, probe)
       : 'absent'
+    if (lane === null) {
+      noteUnobservedTwin(core, state, probe, SESSION_ENDED)
+      continue
+    }
     const ask = (id: string): Promise<RecordedRoundExchange | null> =>
       sendCounted(core, () =>
         send({ method: 'GET', url: `${anon.origin}${slot.addressOf(id)}`, headers }, lane),

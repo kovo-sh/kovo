@@ -19,6 +19,8 @@ export interface MadeUpAccount {
   readonly secrets: readonly NamedSecret[]
 }
 
+type HeaderPair = readonly [name: string, value: string]
+
 /** A cookie value that is a word (`de`, `dark`): beside a cookie that may be a session it is a preference. */
 const isWord = (value: string): boolean => value.length < 16 && !hasDigit(value)
 
@@ -62,22 +64,44 @@ export function madeUpAccountOf(
   })
   // When no header looks like the credential, any of them may be it.
   const replaced = credentials.length > 0 ? credentials : candidates
-  const made = replaced.map(([name, value]): [string, string] => [
+  return madeUpFrom(
+    persona,
+    replaced,
+    sent.filter(header => !replaced.includes(header)),
+  )
+}
+
+/**
+ * The made-up twin of an account no vault holds: one a script signed in itself, known by what it sends to `origin`. Each of
+ * `credentials` (header name and value, `Cookie` included) is made up; null when it sends none there.
+ */
+export const madeUpCredentialsAccountOf = (
+  label: string,
+  origin: CanonicalOrigin,
+  credentials: readonly HeaderPair[],
+): MadeUpAccount | null =>
+  madeUpFrom({ id: label, handle: label, originAllowlist: [origin] }, credentials, [])
+
+/** The account that sends `replaced` with made-up values and `kept` as they are. */
+function madeUpFrom(
+  real: Pick<ResolvedPersona, 'id' | 'handle' | 'originAllowlist'>,
+  replaced: readonly HeaderPair[],
+  kept: readonly HeaderPair[],
+): MadeUpAccount | null {
+  const made = replaced.map(([name, value]): HeaderPair => [
     name,
     name.toLowerCase() === 'cookie' ? madeUpCookies(value) : madeUpHeaderLike(value),
   ])
   const [first, ...rest] = made
   if (first === undefined) return null
   const twin: ResolvedPersona = {
-    ...{ id: persona.id, handle: `${persona.handle}:made-up`, roleLabel: '', canaryMarkers: [] },
-    ...{ originAllowlist: persona.originAllowlist, authKind: 'header' },
+    ...{ id: real.id, handle: `${real.handle}:made-up`, roleLabel: '', canaryMarkers: [] },
+    ...{ originAllowlist: real.originAllowlist, authKind: 'header' },
     ...{ headerName: first[0], secret: first[1] },
     extraHeaders: custodyHeaderMap(Object.fromEntries(rest)),
-    routingHeaders: custodyHeaderMap(
-      Object.fromEntries(sent.filter(header => !replaced.includes(header))),
-    ),
+    routingHeaders: custodyHeaderMap(Object.fromEntries(kept)),
   }
-  const placeholderFor = () => `[persona:${persona.handle}:secret]`
+  const placeholderFor = () => `[persona:${real.handle}:secret]`
   const secrets = buildPersonaSecretNeedles(new Map([[twin.handle, twin]]), { placeholderFor })
   return { persona: twin, secrets }
 }

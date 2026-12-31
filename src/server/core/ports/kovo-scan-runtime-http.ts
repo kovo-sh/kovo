@@ -201,6 +201,20 @@ export interface RuntimeJarSnapshotHandle {
 }
 
 /**
+ * Whose credentials a made-up twin has the form of. `persona`: those of a persona the grant holds. `session_jar`: those of
+ * an account a script signed in on an anonymous jar, i.e. the cookies the jar `sourceJarId` sends to the page and the
+ * credential headers the sign-in captured (`sourceHeaders`); `label` names it in the made-up account's own handle.
+ */
+export type RuntimeMadeUpTwinSource =
+  | { readonly kind: 'persona'; readonly personaHandle: string }
+  | {
+      readonly kind: 'session_jar'
+      readonly label: string
+      readonly sourceJarId: string
+      readonly sourceHeaders: ReadonlyMap<string, string>
+    }
+
+/**
  * DJ-AFL S3b host cookie custody of one prove hop: `raw_cookie` records the hop's raw outbound `Cookie` on its fact;
  * `slot_swap` does too, and sends `swap` in place of that jar cookie on a frozen fork of the `frozenForkFromJarId`
  * round session key's jar (the hop's own session is the round's frozen readback jar). `jar_snapshot` (recall-074ad9ed52)
@@ -208,8 +222,8 @@ export interface RuntimeJarSnapshotHandle {
  * `vault_atom` (recall-a86a57f88a) records none either: the persona read presents that one vault credential alone.
  * `omit_atoms` records none either: the hop leaves the `omit` credentials out, on a frozen fork of the
  * `frozenForkFromJarId` round session key's jar and with that session's own login.
- * `made_up_twin` records none either: an anonymous read carries the credentials of the persona `personaHandle` with
- * made-up values, on a jar of its own. Whatever it is served, anyone who sends any credential is served.
+ * `made_up_twin` records none either: an anonymous read carries the credentials `source` names with made-up values, on a
+ * jar of its own. Whatever it is served, anyone who sends any credential is served.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -225,7 +239,7 @@ export type RuntimeHostCookieCustody =
       readonly omit: readonly RuntimeHostOmitCredentialAtom[]
       readonly frozenForkFromJarId: string
     }
-  | { readonly kind: 'made_up_twin'; readonly personaHandle: string }
+  | { readonly kind: 'made_up_twin'; readonly source: RuntimeMadeUpTwinSource }
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof

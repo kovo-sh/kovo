@@ -76,7 +76,7 @@ import {
   sealedRoundFactsOf,
 } from './prove-sealed-round-facts.ts'
 import { roundSensorDigestOf } from './prove-host-sensor-digest.ts'
-import { openPolicyClaimsOf } from './scoped-candidate-veto.ts'
+import { openPolicyClaimsOf, withMadeUpTwinVeto } from './scoped-candidate-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { verifyRoundSessions } from './prove-session-gap.ts'
 import { burstReleasesOf } from './prove-burst.ts'
@@ -299,7 +299,11 @@ async function settleUniversal(
       all.length === 0 && facts.proveCalls > 0 ? ambiguousProbeTagOf(state.exchanges) : null
     const out: RoundExecutionResult =
       ambiguous === null
-        ? await settleSet(c => results.get(c.key)!)
+        ? withMadeUpTwinVeto(
+            await settleSet(c => results.get(c.key)!),
+            facts.arms,
+            state.choreography.madeUpTwins,
+          )
         : {
             ...ambiguousProbeTagRejection(ambiguous, undefined),
             witness: { kind: 'no_candidate', facts },
