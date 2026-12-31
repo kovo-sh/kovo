@@ -271,7 +271,9 @@ describe('(c) finish facts name every unproved served write', () => {
   }
   const ALL = '(authz,input_execution,header_contract)'
   const linesOf = (root: RootOrchestrator) => renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
-  const NAMED = `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${ALL}; POST /notes ${ALL}]`
+  /** Declared beside the served `PATCH`, and never sent. */
+  const UNSENT = '\n[host facts] unsent_mutating_ops=1 [PUT /orders/:id (sibling_2xx=alice)]'
+  const NAMED = `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${ALL}; POST /notes ${ALL}]${UNSENT}`
 
   it('on every turn, a held finish_scan or not, until each write is judged', async () => {
     const { adapter, judge, settle } = served()
@@ -286,12 +288,15 @@ describe('(c) finish facts name every unproved served write', () => {
     const LEFT = '(input_execution,header_contract)'
     assert.equal(
       linesOf(h.root),
-      `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${LEFT}; POST /notes ${ALL}]`,
+      `\n[host facts] unproved_served_claims=2 [PATCH /orders/:id ${LEFT}; POST /notes ${ALL}]${UNSENT}`,
     )
     settle('PATCH', '/orders/7', 'alice')
-    assert.equal(linesOf(h.root), `\n[host facts] unproved_served_claims=1 [POST /notes ${ALL}]`)
+    assert.equal(
+      linesOf(h.root),
+      `\n[host facts] unproved_served_claims=1 [POST /notes ${ALL}]${UNSENT}`,
+    )
     for (const persona of ['alice', 'bob']) settle('POST', '/notes', persona)
-    assert.equal(linesOf(h.root), '')
+    assert.equal(linesOf(h.root), UNSENT)
   })
 
   it('on a call paired with an unread tool result; the next call is accepted with both open', async () => {

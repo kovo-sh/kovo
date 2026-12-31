@@ -13,6 +13,7 @@ import {
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { renderRouteLedgerDiff } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { renderWorkerEvents } from '../src/server/engine/coding-swarm/root-session.ts'
+import { rootOpenWorkOf } from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
@@ -163,11 +164,12 @@ async function fixture(t: TestContext, clean: boolean) {
     prior = frontier
     return text
   }
-  return { adapter, anomalies, exercise, ledger, push, target }
+  const unsentReads = () => [...rootOpenWorkOf(adapter.tally(), []).unsent_source_reads.keys()]
+  return { adapter, anomalies, exercise, ledger, push, target, unsentReads }
 }
 
 test('served twin reports only frontier changes and shows raw facts for untouched work', async t => {
-  const { adapter, anomalies, exercise, push } = await fixture(t, false)
+  const { adapter, anomalies, exercise, push, unsentReads } = await fixture(t, false)
   for (const path of BACKGROUND) await exercise('GET', path, 'anonymous')
   const initial = push()
   assert.equal(rootFrontierOf(adapter.tally()).unprovedServedReads.length, BACKGROUND.length)
@@ -216,18 +218,17 @@ test('served twin reports only frontier changes and shows raw facts for untouche
     renderOpenWorkCounts({ ...tally.openWork, openLeadsCount: 0 }) ?? '',
     /\bunsent_source_reads=1\b/,
   )
+  assert.deepEqual(unsentReads(), [`GET ${ADMIN}`])
   await exercise('GET', ADMIN, 'member')
-  assert.equal(
-    push(),
-    `[worker events e4] reports=0 running=0\nfrontier_removed {"unsentSourceReads":["GET ${ADMIN}"]}\n${COVERAGE}`,
-  )
+  assert.deepEqual(unsentReads(), [])
+  assert.equal(push(), `[worker events e4] reports=0 running=0\n${COVERAGE}`)
 })
 
 test('clean twin reports refusals and attachment headers as coverage and clears exercised work', async t => {
-  const { adapter, anomalies, exercise, ledger, push, target } = await fixture(t, true)
+  const { adapter, anomalies, exercise, ledger, target, unsentReads } = await fixture(t, true)
   for (const path of BACKGROUND)
     assert.deepEqual((await exercise('GET', path, 'anonymous')).delta.facts, [])
-  assert.match(push(), /"unsentSourceReads":\["GET \/admin\/list"\]/)
+  assert.deepEqual(unsentReads(), ['GET /admin/list'])
   const backgroundWork = rootFrontierOf(adapter.tally()).unprovedNonAuthzOps
   for (const { id } of PERSONAS) {
     const { response, delta } = await exercise('POST', SHIPMENTS, id)
@@ -255,7 +256,7 @@ test('clean twin reports refusals and attachment headers as coverage and clears 
     ...backgroundWork,
     `PUT /api/items/:id ${FAMILIES}`,
   ])
-  assert.deepEqual(frontier.unsentSourceReads, [])
+  assert.deepEqual(unsentReads(), [])
   assert.doesNotMatch(
     renderOpenWorkCounts({ ...adapter.tally().openWork, openLeadsCount: 0 }) ?? '',
     /unsent_source_reads/,

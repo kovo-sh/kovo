@@ -217,7 +217,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       'unsentParams: {names: [{plane, name, sources}], unreadRequests}, exploredOnlyParams: [{plane, name, sources}]}], ' +
       'anchoredDirs, unvisitedDirs, declared_spec_ops, ' +
-      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], ' +
+      'unsent_mutating_ops: [{op, origin, sibling2xxPersonas}], unsent_source_reads: [{op, origin}], ' +
       'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
       'unplaced_graphql_operations: [{opType, field, args, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], ' +
@@ -234,7 +234,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'control, sealed for policy review settles it; a reject that faults only its own attempt settles nothing): the OP ' +
       'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
       'protocol_state only where a 2xx or redirect issued a credential, cross_site only where a redirect or a write stored a cookie; ' +
-      'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
+      'unsent_mutating_ops: discovered state-changing operations no request has reached; unsent_source_reads: the other ones; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
       'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +

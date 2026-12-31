@@ -49,6 +49,7 @@ import {
 } from '../../run-safety-budgets.ts'
 import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import { coordinatorWindowSec, renderNarrationOnlyNotice } from './coordinator-prompts.ts'
+import { unvisitedSourceDirsOf } from './live-source-dirs.ts'
 import type { LeadWireRead } from './board-lead-lifecycle.ts'
 import {
   boardLeadRows,
@@ -403,7 +404,9 @@ export class RootOrchestrator {
 
   /** The open work named under the `[host progress]` line, as of now. */
   openWork(): RootOpenWork {
-    return rootOpenWorkOf(this.o.host.surfaceTally())
+    const { host } = this.o
+    const unvisited = unvisitedSourceDirsOf(host.anchoredDirs(), host.liveSourceDirs())
+    return rootOpenWorkOf(host.surfaceTally(), unvisited)
   }
 
   private liveFooterFacts(): RootFooterFacts {

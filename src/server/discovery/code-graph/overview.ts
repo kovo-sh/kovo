@@ -1,6 +1,6 @@
 /**
- * `kovo-graph overview`: a frequency-derived (~200-300 token) topology summary of the indexed repo — languages,
- * leaf-directory buckets, most frequent decorators and base types (each with its first `file:line`), fan-in hubs, ambiguous call names — plus
+ * `kovo-graph overview`: a frequency-derived topology summary of the indexed repo — languages,
+ * every leaf directory, most frequent decorators and base types (each with its first `file:line`), fan-in hubs, ambiguous call names — plus
  * ready-to-run example commands built from those frequencies. Pure counting over the graph; no heuristics.
  */
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
@@ -101,21 +101,20 @@ export function renderOverview(db: DatabaseSync): string {
       .all(),
     { grammar: 'str', c: 'int', l: 'int' },
   )
-  // Leaf directory = path up to its last `/` (works for deep package trees and flat repos alike); `total` = every
-  // leaf directory before the LIMIT, so the line states how many it leaves out.
+  // Leaf directory = path up to its last `/` (works for deep package trees and flat repos alike). Every one is named: a
+  // small proxy or middleware directory sorts last and is the one a reader must not miss.
   const dirs = rowsOf(
     db
       .prepare(
         `SELECT CASE WHEN instr(f.path, '/') = 0 THEN '.'
                    ELSE rtrim(rtrim(f.path, replace(f.path, '/', '')), '/') END AS dir,
-              count(DISTINCT f.id) AS files, count(d.id) AS defs, count(*) OVER () AS total
+              count(DISTINCT f.id) AS files, count(d.id) AS defs
        FROM files f LEFT JOIN defs d ON d.file_id = f.id
-       GROUP BY dir ORDER BY defs DESC, dir LIMIT 8`,
+       GROUP BY dir ORDER BY defs DESC, dir`,
       )
       .all(),
-    { dir: 'str', files: 'int', defs: 'int', total: 'int' },
+    { dir: 'str', files: 'int', defs: 'int' },
   )
-  const dirsCut = (dirs[0]?.total ?? 0) - dirs.length
   const heads = headerHeads(db)
   const allDecs = heads.filter(h => h.role === 'decoration')
   const allBases = heads.filter(h => h.role === 'heritage')
@@ -146,7 +145,7 @@ export function renderOverview(db: DatabaseSync): string {
     `# code graph · ${totals.c} files · ${totals.d} defs · ${totals.e} parse-error files`,
     ...(gaps === null ? [] : [`coverage    PARTIAL: ${gaps}; no match is not proof of absence`]),
     `languages   ${langs.map(x => `${x.grammar} ${x.c} (${kl(x.l)}kL)`).join(' · ')}`,
-    `top dirs    ${dirs.map(x => `${x.dir} (${x.files}f/${x.defs}d)`).join(' · ')}${dirsCut > 0 ? ` (+${dirsCut} more)` : ''}`,
+    `dirs        ${dirs.map(x => `${x.dir} (${x.files}f/${x.defs}d)`).join(' · ')}`,
   ]
   if (decs.length > 0) lines.push(`decorators  ${headsLine(decs, allDecs.length)}`)
   if (bases.length > 0) lines.push(`bases       ${headsLine(bases, allBases.length)}`)

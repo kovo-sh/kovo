@@ -142,7 +142,7 @@ export function surfaceCoverageOf({
   sourceReads,
 }: SurfaceReading): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
-  const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
+  const { unsentMutating, unsentSourceReads, getOnlyPaths, unsentAllowed } = siblings
   const declaredNamesOf = declaredNamesReader(operations)
   return {
     operations: operations.map(o => ({
@@ -158,6 +158,7 @@ export function surfaceCoverageOf({
     mounts,
     open_operations: openOperationsOf(operations, mounts, params, personas),
     unsent_mutating_ops: unsentMutating,
+    unsent_source_reads: unsentSourceReads,
     get_only_paths: getOnlyPaths,
     unsent_allowed_methods: unsentAllowed,
     declared_spec_ops: declaredSpecOps + unplaced.length,

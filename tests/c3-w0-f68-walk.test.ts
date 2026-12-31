@@ -1,7 +1,7 @@
 /**
  * Discovery cut / skip honesty (`$0`, unmocked, < 5s):
  *   - `*Test.java` / `*Test.php` files stay excluded while `Latest.java` / `Contest.php` are indexed;
- *   - the code-graph overview states how many directories its bounded line leaves out;
+ *   - the code-graph overview names every directory that holds an indexed file;
  *   - directories skipped by name are listed in `repo-tree.md` and never become `coverage_gaps` rows.
  */
 import assert from 'node:assert/strict'
@@ -69,10 +69,13 @@ describe('code graph walk and overview', () => {
     assert.equal(g.overview.includes('PARTIAL'), false)
   })
 
-  test('the top-dirs line counts the directories beyond its bound', async () => {
-    const dirsLine = (text: string) => text.split('\n').find(l => l.startsWith('top dirs')) ?? ''
-    assert.match(dirsLine((await graph(modules(11))).overview), / \(\+3 more\)$/)
-    assert.equal(dirsLine((await graph(modules(8))).overview).includes('more)'), false)
+  test('the dirs line names every directory', async () => {
+    const dirsLine = (text: string) => text.split('\n').find(l => /^dirs\s/.test(l)) ?? ''
+    for (const n of [8, 11])
+      assert.deepEqual(
+        dirsLine((await graph(modules(n))).overview).match(/d\d+ \(1f\/1d\)/g),
+        Object.keys(modules(n)).map(path => `${dirname(path)} (1f/1d)`).sort(),
+      )
   })
 })
 

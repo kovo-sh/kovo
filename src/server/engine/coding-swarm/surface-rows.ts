@@ -20,6 +20,7 @@ import type {
   MethodSiblings,
   UnsentAllowedRow,
   UnsentMutatingRow,
+  UnsentReadRow,
 } from './method-sibling-frontier.ts'
 import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
 import type { SourceRead } from './source-read-ranges.ts'
@@ -62,6 +63,8 @@ export interface SurfaceCoverage {
   readonly open_operations: readonly OpenOperationRow[]
   /** `MethodSiblings`: writes nobody sent, paths only `GET` tried, and server-declared methods nobody tried. */
   readonly unsent_mutating_ops: readonly UnsentMutatingRow[]
+  /** Every other operation something named and no request reached, spelled as `unsent_mutating_ops` spells its rows. */
+  readonly unsent_source_reads: readonly UnsentReadRow[]
   readonly get_only_paths: readonly GetOnlyPathRow[]
   readonly unsent_allowed_methods: readonly UnsentAllowedRow[]
   /** `RunSurfaceSnapshot.declaredSpecOps` plus the unplaced GraphQL operations, spelled as the footer spells it. */

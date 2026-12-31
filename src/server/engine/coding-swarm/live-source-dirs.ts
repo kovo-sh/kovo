@@ -108,6 +108,15 @@ export function unvisitedRootsOf(
   return [...new Set(unvisited.map(dir => lineageOf(dir).find(d => !opened.has(d)) ?? dir))].sort()
 }
 
+/** The {@link unvisitedRootsOf} of a run (`null`: no file in the checkout). */
+export function unvisitedSourceDirsOf(
+  anchored: readonly string[],
+  live: LiveSourceDirs,
+): readonly string[] | null {
+  const { unvisited } = anchoredDirShareOf(anchored, live)
+  return unvisited === null ? null : unvisitedRootsOf(anchored, unvisited)
+}
+
 /** `a/b/` as `a/`, `a/b/`; the repo root is its own only entry, since every directory lies below it. */
 const lineageOf = (dir: string): string[] => {
   if (dir === './') return [dir]

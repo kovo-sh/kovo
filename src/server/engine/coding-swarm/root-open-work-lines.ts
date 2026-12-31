@@ -1,13 +1,17 @@
 /**
- * The Root's named open work, on `[host facts]` lines of their own under each `[host progress]` line: which operations
- * the app acted on still owe a verdict, and how much of each route file was read. The footer above keeps counts.
- * This is the one place either list is rendered. Facts, never a reason to hold a `finish_scan` (Harness Law 3), so
- * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards.
+ * The Root's open work, on `[host facts]` lines of their own under each `[host progress]` line: which operations the app
+ * acted on still owe a verdict, how much of each route file was read, and what no request or anchor reached yet.
+ * This is the one place these lists are rendered. Facts, never a reason to hold a `finish_scan` (Harness Law 3), so
+ * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The two that grow
+ * with an app's whole schema are stated by count and by the `route-coverage.json` field that holds every row.
  */
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isTracedRow } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
-import type { RouteFileRow, RouteLedgerTally } from './surface-rows.ts'
+import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
+import { assertNever } from './seam-contracts.ts'
+import type { RouteFileRow, RouteLedgerTally, SurfaceCoverage } from './surface-rows.ts'
 import {
   namedOpenRowsOf,
   opNamesOf,
@@ -17,7 +21,7 @@ import {
   type OpenOperationRow,
 } from './unproved-operations.ts'
 
-/** One list: each row's name and its facts, as the line spells them. */
+/** One list: each row's name and its facts, as the line spells them (`''`: the name says it all). */
 type NamedRows = ReadonlyMap<string, string>
 
 /** Every list as of one moment, or as a session was last shown it. */
@@ -27,7 +31,35 @@ export type RootOpenWork = Readonly<Record<RootOpenWorkKey, NamedRows>>
 export const FRESH_OPEN_WORK: RootOpenWork = {
   unproved_served_claims: new Map(),
   route_files: new Map(),
+  unsent_mutating_ops: new Map(),
+  unvisited_source_dirs: new Map(),
+  unsent_source_reads: new Map(),
+  unplaced_graphql_ops: new Map(),
 }
+
+/** How a list is stated. */
+type OpenWorkSpelling =
+  | { readonly kind: 'named' }
+  /** By count: `field` of `route-coverage.json` holds its rows. */
+  | { readonly kind: 'counted'; readonly field: keyof SurfaceCoverage }
+
+/** Every list's spelling, in line order. */
+const OPEN_WORK_SPELLING: Readonly<Record<RootOpenWorkKey, OpenWorkSpelling>> = {
+  unproved_served_claims: { kind: 'named' },
+  route_files: { kind: 'named' },
+  unsent_mutating_ops: { kind: 'named' },
+  unvisited_source_dirs: { kind: 'named' },
+  unsent_source_reads: { kind: 'counted', field: 'unsent_source_reads' },
+  unplaced_graphql_ops: { kind: 'counted', field: 'unplaced_graphql_operations' },
+}
+
+/** The names of operations no request reached: none has shown a served-id parameter. */
+export const unsentNamesOf = (
+  rows: readonly { readonly op: string; readonly origin: CanonicalOrigin }[],
+): string[] =>
+  opNamesOf(rows.map(({ op, origin }) => ({ op, origin, wireObservedServedIdParams: [] })))
+
+const bareRows = (names: readonly string[]): NamedRows => new Map(names.map(name => [name, '']))
 
 /** Two personas were answered `2xx` there in one state universe, or one was served an object the host attests is another's. */
 const isServedAcrossPersonas = (r: OpenOperationRow): boolean =>
@@ -63,19 +95,45 @@ function readOf({ read }: RouteFileRow): string {
   return `${ranges.join(',')}/${read.totalLines}`
 }
 
-export const rootOpenWorkOf = ({
-  open,
-  routeFiles,
-  tracedSinks,
-}: Pick<RouteLedgerTally, 'open' | 'routeFiles' | 'tracedSinks'>): RootOpenWork => ({
+/** Each unsent write, with the personas another operation on its path answered `2xx`. */
+function unsentWritesOf(rows: RouteLedgerTally['siblings']['unsentMutating']): NamedRows {
+  const factsOf = (personas: readonly string[]): string =>
+    personas.length === 0 ? '' : `(sibling_2xx=${personas.join(',')})`
+  return new Map(
+    unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!.sibling2xxPersonas)]),
+  )
+}
+
+/** `unvisitedDirs`: `unvisitedSourceDirsOf` (`null`, no file in the checkout, names no directory). */
+export const rootOpenWorkOf = (
+  {
+    open,
+    routeFiles,
+    siblings,
+    tracedSinks,
+    unplacedGraphql,
+  }: Pick<
+    RouteLedgerTally,
+    'open' | 'routeFiles' | 'siblings' | 'tracedSinks' | 'unplacedGraphql'
+  >,
+  unvisitedDirs: readonly string[] | null,
+): RootOpenWork => ({
   unproved_served_claims: unprovedServedClaimsOf({ open, tracedSinks }),
   route_files: new Map(
     routeFiles.map(f => [f.path, `ops=${f.registeredOperations} read=${readOf(f)}`]),
   ),
+  unsent_mutating_ops: unsentWritesOf(siblings.unsentMutating),
+  unvisited_source_dirs: bareRows(unvisitedDirs ?? []),
+  unsent_source_reads: bareRows(unsentNamesOf(siblings.unsentSourceReads)),
+  unplaced_graphql_ops: bareRows(
+    unplacedGraphql.map(
+      ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,
+    ),
+  ),
 })
 
 const rowTextsOf = (rows: Iterable<readonly [string, string]>): string =>
-  [...rows].map(([name, facts]) => `${name} ${facts}`).join('; ')
+  [...rows].map(([name, facts]) => (facts === '' ? name : `${name} ${facts}`)).join('; ')
 
 /** One list's line against what was `shown` of it (`''`: nothing changed). */
 function openWorkLine(key: RootOpenWorkKey, rows: NamedRows, shown: NamedRows): string {
@@ -84,13 +142,34 @@ function openWorkLine(key: RootOpenWorkKey, rows: NamedRows, shown: NamedRows): 
   if (changed.length === 0 && closed.length === 0) return ''
   const head = `\n[host facts] ${key}`
   if (rows.size === 0) return `${head}=none`
-  if (shown.size === 0) return `${head}=${rows.size} [${rowTextsOf(rows)}]`
+  const spelling = OPEN_WORK_SPELLING[key]
+  switch (spelling.kind) {
+    case 'named':
+      return `${head}=${rows.size}${namedChange(rows, shown, changed, closed)}`
+    case 'counted':
+      return shown.size === 0
+        ? `${head}=${rows.size} (rows: .${spelling.field} in ${ROUTE_COVERAGE_FILE})`
+        : `${head}=${rows.size} +${changed.length} -${closed.length}`
+    default:
+      return assertNever(spelling, 'OpenWorkSpelling')
+  }
+}
+
+/** The rows of a named list: all of them the first time, then the changed and the closed ones. */
+function namedChange(
+  rows: NamedRows,
+  shown: NamedRows,
+  changed: readonly (readonly [string, string])[],
+  closed: readonly string[],
+): string {
+  if (shown.size === 0) return ` [${rowTextsOf(rows)}]`
   const added = changed.length === 0 ? '' : ` +[${rowTextsOf(changed)}]`
   const removed = closed.length === 0 ? '' : ` -[${closed.join('; ')}]`
-  return `${head}=${rows.size}${added}${removed}`
+  return `${added}${removed}`
 }
 
 /** The lines that take a session from `shown` to `now`, each on a line of its own (`''`: nothing changed). */
 export const renderRootOpenWork = (now: RootOpenWork, shown: RootOpenWork): string =>
-  openWorkLine('unproved_served_claims', now.unproved_served_claims, shown.unproved_served_claims) +
-  openWorkLine('route_files', now.route_files, shown.route_files)
+  (Object.keys(OPEN_WORK_SPELLING) as RootOpenWorkKey[])
+    .map(key => openWorkLine(key, now[key], shown[key]))
+    .join('')

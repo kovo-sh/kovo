@@ -3,7 +3,6 @@
  * and its two projections, the per-turn `[host progress]` footer facts and the named frontier lists on every
  * `[worker events]` push. Pure reads of live host state: no counter is merged, no list is clipped and nothing here gates a tool call.
  */
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
@@ -26,6 +25,7 @@ import type { RefusedWriteRow } from './refused-write-lead.ts'
 import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
+import { unsentNamesOf } from './root-open-work-lines.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import {
   namedOpenRowsOf,
@@ -41,7 +41,8 @@ import {
 
 /**
  * What is left to try, by name: the lists whose changes each `[worker events]` push carries. Their counts, and other
- * facts, are on the `[host progress]` line. Facts, never a hold.
+ * facts, are on the `[host progress]` line; the operations no request reached are on the `[host facts]` lines of every
+ * turn (`RootOpenWork`), so no push repeats them. Facts, never a hold.
  */
 export interface RootFrontier {
   /** Every write answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
@@ -53,18 +54,12 @@ export interface RootFrontier {
   readonly untriedFamilyWrites: readonly string[]
   /** Every read answered `2xx` whose access claim is still open. */
   readonly unprovedServedReads: readonly string[]
-  /** Every state-changing operation something named and no request reached (`MethodSiblings.unsentMutating`). */
-  readonly unsentMutatingOps: readonly string[]
-  /** Every other operation something named and no request reached (`MethodSiblings.unsentSourceReads`). */
-  readonly unsentSourceReads: readonly string[]
   /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`). */
   readonly unsentForms: readonly string[]
   /** Every method an `Allow` header declared that no request used on that path (`MethodSiblings.unsentAllowed`). */
   readonly unsentAllowed: readonly string[]
   /** The operations answered by a redirect and never `2xx` whose access claim is still open. */
   readonly unprovedRedirectOps: readonly string[]
-  /** `<kind> <field> (<file>:<line>)` of every declared GraphQL root field no answered request has shown a path for. */
-  readonly unplacedGraphqlOps: readonly string[]
   /**
    * Every operation with an open family beside access control that acted on a request or issued a credential, or where a
    * prove round ran and left it open, a marker crossed personas or a declared parameter is unsent, and those families.
@@ -188,17 +183,10 @@ function unprovedNonAuthzOf({
   )
 }
 
-/** The names of operations no request reached: none has shown a served-id parameter. */
-const unsentNamesOf = (
-  rows: readonly { readonly op: string; readonly origin: CanonicalOrigin }[],
-): string[] =>
-  opNamesOf(rows.map(({ op, origin }) => ({ op, origin, wireObservedServedIdParams: [] })))
-
 /** The named lists of one surface tally, unclipped. */
 export function rootFrontierOf({
   open,
   siblings,
-  unplacedGraphql,
   tracedSinks,
 }: RouteLedgerTally): RootFrontier {
   const untried = namedOpenRowsOf(untriedWritesOf(open))
@@ -214,8 +202,6 @@ export function rootFrontierOf({
         owingOf(openServedOf(open), 'authz').filter(r => !isStateChangingMethod(r.method)),
       ),
     ),
-    unsentMutatingOps: unsentNamesOf(siblings.unsentMutating),
-    unsentSourceReads: unsentNamesOf(siblings.unsentSourceReads),
     unsentForms: unsentNamesOf(siblings.unsentForms),
     unsentAllowed: unsentNamesOf(
       siblings.unsentAllowed.flatMap(({ origin, path, methods }) =>
@@ -223,9 +209,6 @@ export function rootFrontierOf({
       ),
     ),
     unprovedRedirectOps: opNamesOf(namedOpenRowsOf(owingOf(openRedirectedOf(open), 'authz'))),
-    unplacedGraphqlOps: unplacedGraphql.map(
-      ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,
-    ),
     unprovedNonAuthzOps: unprovedNonAuthzOf({ open, tracedSinks }),
   }
 }
