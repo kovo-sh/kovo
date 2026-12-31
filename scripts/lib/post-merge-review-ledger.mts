@@ -72,7 +72,10 @@ import { dirname, join } from 'node:path'
 import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import type { ProvenAbsence } from './post-merge-review-absence-proof.mts'
-import { type AbsenceProofRecord, parseAbsenceProof } from './post-merge-review-absence-proof-record.mts'
+import {
+  type AbsenceProofRecord,
+  parseAbsenceProof,
+} from './post-merge-review-absence-proof-record.mts'
 import type { ReviewReplayStoppedRecord } from './post-merge-review-replay-stop.mts'
 import { type ReviewAttempt, foldReviewStates } from './post-merge-review-state.mts'
 
