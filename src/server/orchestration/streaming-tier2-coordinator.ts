@@ -53,6 +53,7 @@ import {
 } from '../verify/policy-corroboration/intake-pin.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { prepare } from '../verify/policy-corroboration/prepared-pass.ts'
+import { canonicalSealedEffectKeyOf } from '../verify/policy-corroboration/sealed-effect-claims.ts'
 import type { SettledChoice } from '../verify/policy-corroboration/unified-intake.ts'
 import { judgingPricesOf, judgingRequestBytes, seriousnessOf } from './judging-money.ts'
 import { reviewEvent, type ReviewerProviderHealth } from './pinned-repo-reviewer.ts'
@@ -117,6 +118,8 @@ export type StreamingAttorneyBinder = (
 
 interface StreamedReview {
   readonly sealed: BriefedCase
+  /** The sealed effect it argues (`canonicalSealedEffectKeyOf`): no other lead opens a review of it. */
+  readonly canonicalEffectKey: string
   readonly cut: AbortController
   readonly ended: Promise<AnsweredFirstReview | null>
   /** `void`: cut, failed or superseded, so it answers nothing. `convicted`: it answered, with a conviction. */
@@ -150,8 +153,9 @@ function abortWith(source: AbortSignal, target: AbortController): () => void {
   return () => source.removeEventListener('abort', onAbort)
 }
 
-const probeOf = ({ choice }: SettledChoice): string | null =>
-  choice.kind === 'argued' ? choice.settled.effect.probeExchangeId : null
+/** `null`: the intake settled the lead without a review. */
+const effectKeyOf = (lead: StoredVerificationLead, { choice }: SettledChoice): string | null =>
+  choice.kind === 'argued' ? canonicalSealedEffectKeyOf(lead, choice.settled.effect) : null
 
 /** The first request of the conversation that judges the case. */
 const sizeOf = ({ brief }: BriefedCase): number => judgingRequestBytes(brief)
@@ -428,7 +432,10 @@ export function createStreamingTier2Coordinator(
         money.ended(sealed.leadId)
         return answered
       })
-    const review: StreamedReview = { sealed, cut, ended, state: 'open', claimed: false }
+    const canonicalEffectKey = canonicalSealedEffectKeyOf(sealed.lead, sealed.effect)
+    const review: StreamedReview = {
+      ...{ sealed, canonicalEffectKey, cut, ended, state: 'open', claimed: false },
+    }
     reviews.set(sealed.leadId, review)
   }
 
@@ -519,8 +526,8 @@ export function createStreamingTier2Coordinator(
   }
 
   /**
-   * The leads to argue now: one per operation, none under review, confirmed or asked on a probe already argued. `busy`: those
-   * that wait for the review of their operation.
+   * The leads to argue now: one per operation, none under review, confirmed or resting on an effect already argued.
+   * `busy`: those that wait for the review of their operation.
    */
   const unreviewedOf = (
     leads: readonly StoredVerificationLead[],
@@ -535,16 +542,11 @@ export function createStreamingTier2Coordinator(
       known.flatMap(r => (r.state === 'open' ? [operationIdOf(r.sealed.lead)] : [])),
     )
     const busy: StoredVerificationLead[] = []
-    // One batched exchange may carry several operations: the question is the probe of this one.
-    const questionOf = (lead: ReviewedLead, probe: string): string =>
-      JSON.stringify([operationIdOf(lead), probe])
-    const argued = new Set(
-      known.map(({ sealed: { lead, effect } }) => questionOf(lead, effect.probeExchangeId)),
-    )
+    const argued = new Set(known.map(r => r.canonicalEffectKey))
     const next = leads.filter(lead => {
       const choice = settledChoices.get(lead)
-      const probe = choice === undefined ? null : probeOf(choice)
-      if (probe === null || argued.has(questionOf(lead, probe))) return false
+      const key = choice === undefined ? null : effectKeyOf(lead, choice)
+      if (key === null || argued.has(key)) return false
       if (isConfirmed(lead, confirmed)) return false
       const operation = operationIdOf(lead)
       if (taken.has(operation)) {

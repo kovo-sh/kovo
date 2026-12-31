@@ -51,11 +51,11 @@ export function sealedEffectAxisOf({ kind }: Pick<LiveEffectWitness, 'kind'>): S
 }
 
 /**
- * The one effect a lead is argued on, whatever class or oracle it is stored under. A batched exchange holds several, and
- * one page load may both disclose a record and run a stored script: two questions, so two reviews.
+ * The one effect a lead is argued on, whatever class or oracle it is stored under: the key both the streaming review and
+ * the close deduplicate on. A batched exchange holds several operations, and one exchange may show effects of several
+ * kinds (it discloses a record and changes one): each is its own question, so its own review.
  */
-export const sealedEffectKeyOf = (
-  lead: StoredVerificationLead,
+export const canonicalSealedEffectKeyOf = (
+  lead: Pick<StoredVerificationLead, 'origin' | 'operationKey'>,
   effect: Pick<LiveEffectWitness, 'kind' | 'probeExchangeId'>,
-): string =>
-  JSON.stringify([effectOperationOf(lead), effect.probeExchangeId, sealedEffectAxisOf(effect)])
+): string => JSON.stringify([effectOperationOf(lead), effect.probeExchangeId, effect.kind])

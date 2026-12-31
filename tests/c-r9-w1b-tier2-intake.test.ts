@@ -18,8 +18,8 @@ import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboratio
 import { credentialTakeoverEffectOf } from '../src/server/verify/policy-corroboration/credential-takeover-effect.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
+  canonicalSealedEffectKeyOf,
   sealedEffectAxisOf,
-  sealedEffectKeyOf,
 } from '../src/server/verify/policy-corroboration/sealed-effect-claims.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import {
@@ -241,7 +241,11 @@ describe('an attested takeover', () => {
     const other = { ...delta, probeExchangeId: 'write' }
     assert.equal(seriousnessOf({ effect: WITNESS }), seriousnessOf({ effect: other }))
     assert.equal(sealedEffectAxisOf(WITNESS), 'state')
-    assert.equal(sealedEffectKeyOf(LEAD, WITNESS), sealedEffectKeyOf(LEAD, other))
+    // Two kinds of effect on one exchange are two questions.
+    assert.notEqual(
+      canonicalSealedEffectKeyOf(LEAD, WITNESS),
+      canonicalSealedEffectKeyOf(LEAD, other),
+    )
   })
 
   test('crosses a tenant only where the target belongs to another one', async () => {
