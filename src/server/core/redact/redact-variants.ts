@@ -23,12 +23,12 @@ function jsonUnicodeEscape(value: string): string {
   )
 }
 
-/** The `application/x-www-form-urlencoded` serializer's spelling: `encodeURIComponent` leaves `!'()~` bare, it does not. */
-function formUrlEncode(encoded: string): string {
-  return encoded
-    .replace(/[!'()~]/g, ch => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)
-    .replaceAll('%20', '+')
-}
+const lowerPercentHex = (encoded: string): string =>
+  encoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
+
+/** `value` as the form serializer spells it: `+` for a space, and `!'()~` escaped where `encodeURIComponent` is not. */
+const formUrlEncode = (value: string): string =>
+  new URLSearchParams([['', value]]).toString().slice('='.length)
 
 /** ASCII-only JSON output (`\uXXXX` for every other UTF-16 unit), as many server JSON encoders write it. */
 function jsonAsciiEscape(jsonEscaped: string): string {
@@ -51,7 +51,7 @@ function collectEncodingForms(
   const encoded = encodeURIComponent(value)
   if (encoded !== value) {
     add(encoded, Math.max(6, minEncodedLength))
-    const lowerEncoded = encoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
+    const lowerEncoded = lowerPercentHex(encoded)
     add(lowerEncoded, Math.max(6, minEncodedLength))
     if (encoded.includes('%20')) {
       add(encoded.replaceAll('%20', '+'), Math.max(6, minEncodedLength))
@@ -60,15 +60,12 @@ function collectEncodingForms(
     // Double URL-encoding (upper & lower hex) catches double-encoded reflection/redirect channels.
     const doubleEncoded = encodeURIComponent(encoded)
     add(doubleEncoded, Math.max(8, minEncodedLength))
-    const lowerDoubleEncoded = doubleEncoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
+    const lowerDoubleEncoded = lowerPercentHex(doubleEncoded)
     add(lowerDoubleEncoded, Math.max(8, minEncodedLength))
   }
-  const formEncoded = formUrlEncode(encoded)
+  const formEncoded = formUrlEncode(value)
   add(formEncoded, Math.max(6, minEncodedLength))
-  add(
-    formEncoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase()),
-    Math.max(6, minEncodedLength),
-  )
+  add(lowerPercentHex(formEncoded), Math.max(6, minEncodedLength))
   const buf = Buffer.from(value, 'utf8')
   const b64 = buf.toString('base64')
   add(b64)
