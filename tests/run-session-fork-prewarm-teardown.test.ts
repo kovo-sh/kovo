@@ -137,7 +137,8 @@ if (a[0] === 'run' && a.includes('dev.kovo.role=attach-proxy')) {
 }
 if (fmt === '{{.Name}}\\t{{.State.Status}}')
   ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
-if (fmt.startsWith('[{{json .Id}},{{json .State.StartedAt}}')) ok('["c1","2026-01-01T00:00:00Z"]\\n')
+if (fmt.startsWith('[{{json .Id}},{{json .State.StartedAt}}'))
+  ok(JSON.stringify(['e'.repeat(64), '2026-01-01T00:00:00Z']) + '\\n')
 const argv = a
 ${shimListings(['/data/app.db'])}
 if (a[0] === 'pause') { fs.writeFileSync(FROZEN, ''); ok('') }

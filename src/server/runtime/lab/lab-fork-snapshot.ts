@@ -295,6 +295,7 @@ export class RunForkTemplate {
     const fsSentinel = sentinelSiteOf(witness, clone)
     const universe: LaunchedForkUniverse = {
       ...{ forkId, backend, entropy, heap },
+      coldRestart: async () => Object.freeze({ kind: 'unsupported', reason: 'template_clone' }),
       sql: boundSqlOf(sql, () => executor),
       origin: forkOriginAt(target.originBase, Number(new URL(clone.appOrigin).port)),
       containerName: containers[0],

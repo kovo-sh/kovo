@@ -8,14 +8,18 @@
  * alone would not.
  */
 import type { HostEngineEndpoint } from './engine-endpoint.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 declare const INDEPENDENT_BOOT_BRAND: unique symbol
 
+type Restartability = 'restartable_container' | 'boot_only'
+
 /** Its processes started for this universe alone. Only {@link independentBootOf} mints one. */
-export interface IndependentBoot {
+export interface IndependentBoot<R extends Restartability = Restartability> {
   readonly kind: 'independent_boot'
   /** The app container and the start of its current process: a restart is another boot. */
   readonly bootId: string
+  readonly restartability: R
   readonly [INDEPENDENT_BOOT_BRAND]: true
 }
 
@@ -48,10 +52,48 @@ export type ForkNeed =
       readonly kind: 'independent_boot'
       readonly why: 'round_two' | 'host_bound_sensor_or_fs_sentinel'
     }
+  | { readonly kind: 'cold_restart_container' }
+
+interface ForkProcessBoot {
+  readonly bootId: string
+  readonly containerId: string
+  readonly pid: number
+  /** Engine-reported start time, including sub-millisecond precision. */
+  readonly startedAt: string
+}
+
+export type ForkColdRestartOutcome =
+  | {
+      readonly kind: 'restarted'
+      readonly before: ForkProcessBoot
+      readonly after: ForkProcessBoot
+      /** Milliseconds on the host's monotonic clock. */
+      readonly requestedAtMs: number
+      readonly attestedAtMs: number
+    }
+  | { readonly kind: 'unsupported'; readonly reason: 'template_clone' | 'installed_copy' }
+  | {
+      readonly kind: 'failed'
+      readonly stage:
+        | 'busy'
+        | 'before'
+        | 'stop'
+        | 'start'
+        | 'network'
+        | 'boot'
+        | 'ingress'
+        | 'sensors'
+        | 'health'
+      readonly detail: string
+    }
+  | { readonly kind: 'aborted'; readonly detail: string }
+
+/** Restart the host-owned app of this fork, in place. */
+export type ForkColdRestartPort = (signal: AbortSignal) => Promise<ForkColdRestartOutcome>
 
 /** `F` as a checkout for `N` serves it. */
 export type ForkServing<N extends ForkNeed, F> = F & {
-  readonly entropy: N extends { readonly kind: 'independent_boot' }
+  readonly entropy: N extends { readonly kind: 'independent_boot' | 'cold_restart_container' }
     ? IndependentBoot
     : CheckedOutForkEntropy
 }
@@ -62,8 +104,19 @@ export type ForkCheckoutOutcome<N extends ForkNeed, F, Refusal> =
   | Refusal
 
 /** Whether a fork of `entropy` may serve `need`. */
-export function entropyServes(entropy: CheckedOutForkEntropy, need: ForkNeed): boolean {
-  return need.kind === 'fresh_state' || isDecisiveEntropy(entropy)
+export function entropyServes(entropy: ForkEntropy, need: ForkNeed): boolean {
+  switch (need.kind) {
+    case 'fresh_state':
+      return entropy.kind !== 'canonical_live'
+    case 'independent_boot':
+      return entropy.kind === 'independent_boot'
+    case 'cold_restart_container':
+      return (
+        entropy.kind === 'independent_boot' && entropy.restartability === 'restartable_container'
+      )
+    default:
+      return assertNever(need)
+  }
 }
 
 export const isDecisiveEntropy = (entropy: ForkEntropy): entropy is DecisiveRound2Entropy =>
@@ -78,11 +131,14 @@ export const templateIdOf = (entropy: CheckedOutForkEntropy): string | null =>
  * host's own `boot_id`, which every container of the host shares, and never a guest engine's container: that one may
  * have been resumed with its VM. Throws when either is missing.
  */
-export function independentBootOf(container: {
-  readonly engine: HostEngineEndpoint
-  readonly containerId: unknown
-  readonly startedAt: unknown
-}): IndependentBoot {
+export function independentBootOf<R extends Restartability>(
+  container: {
+    readonly engine: HostEngineEndpoint
+    readonly containerId: unknown
+    readonly startedAt: unknown
+  },
+  restartability: R,
+): IndependentBoot<R> {
   const { containerId, startedAt } = container
   if (typeof containerId !== 'string' || containerId === '')
     throw new Error('fork boot identity: the engine named no container id')
@@ -91,5 +147,6 @@ export function independentBootOf(container: {
   return Object.freeze({
     kind: 'independent_boot',
     bootId: `${containerId}@${startedAt}`,
-  }) as IndependentBoot
+    restartability,
+  }) as IndependentBoot<R>
 }

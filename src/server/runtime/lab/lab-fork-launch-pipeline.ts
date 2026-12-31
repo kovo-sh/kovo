@@ -17,10 +17,11 @@ import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
-import type { IndependentBoot } from '../../core/ports/fork-entropy.ts'
 import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
+import { isFullContainerId } from '../sandbox/container-supervisor-contract.ts'
 import { createLabDbExecutor } from './db-plant-read-session.ts'
 import { waitForForkHealthOrExit, type AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
+import { bindForkColdRestart } from './lab-fork-cold-restart.ts'
 import { bindColdDockerWitness } from './lab-fork-cold-witness.ts'
 import { checkUniverseTupleAligned } from './lab-fork-contracts.ts'
 import {
@@ -245,13 +246,19 @@ async function runLaunchStages(
   const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
   const own = [containerName, ...clonesIn(whole)]
-  const { entropy, oobPeers } = await timed('attest', async () => {
-    const boot = await readForkBoot(pod, containerName, signal)
+  const { entropy, oobPeers, coldRestart } = await timed('attest', async () => {
+    const { entropy, containerId } = await readLaunchedForkBoot(pod, containerName, signal)
     const senders = { mode, peers, containerName, siblings: whole.siblings }
-    const oob = await attestForkOobPeers(pod, senders, signal)
+    const oobPeers = await attestForkOobPeers(pod, senders, signal)
     launch.sampleRss(own)
-    lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
-    return { entropy: boot, oobPeers: oob }
+    const releaseSensors = await deps.watchForkSensors(runId, containerName, signal)
+    const coldRestart = bindForkColdRestart(
+      { docker, containerId, forkId, isolation, proxyDir: binding.proxyDir, port, health },
+      lifetime,
+      signal => deps.watchForkSensors(runId, containerId, signal),
+      releaseSensors,
+    )
+    return { entropy, oobPeers, coldRestart }
   })
   const executor = createLabDbExecutor(runtimeConfigEnv(), lifetime.signal)
   const witnessed = {
@@ -260,6 +267,7 @@ async function runLaunchStages(
   }
   const universe: LaunchedForkUniverse = {
     ...{ forkId, backend: backendOf(s0), origin, containerName, oobPeers, entropy },
+    coldRestart,
     fsSentinel: forkFsSentinelOf(sentinel),
     heap: attestCleanS0Heap({ kind: 'independent_boot', boot: entropy }),
     sql: boundSqlOf(forkSqlOf({ runId, forkId, s0, containerName }, whole), () => ({
@@ -275,11 +283,11 @@ async function runLaunchStages(
 }
 
 /** The boot of a launched fork's app container, as the host's engine reports it. */
-async function readForkBoot(
+async function readLaunchedForkBoot(
   { endpoint, docker }: ForkIo['pod'],
   container: string,
   signal: AbortSignal,
-): Promise<IndependentBoot> {
+) {
   if (endpoint.kind !== 'host')
     throw new Error(
       `lab fork: ${container} runs on a guest's engine, so its boot is no independent one`,
@@ -287,7 +295,13 @@ async function readForkBoot(
   const argv = ['inspect', '--type', 'container', '--format', LAUNCHED_FORK_FORMAT, container]
   assertSandboxRuleArgv(argv, 'lab')
   const [containerId, startedAt] = JSON.parse(await docker(argv, signal)) as unknown[]
-  return independentBootOf({ engine: endpoint, containerId, startedAt })
+  if (!isFullContainerId(containerId))
+    throw new Error(`lab fork: the engine named no full container ID for ${container}`)
+  const entropy = independentBootOf(
+    { engine: endpoint, containerId, startedAt },
+    'restartable_container',
+  )
+  return { containerId, entropy }
 }
 
 export const LAUNCHED_FORK_FORMAT = '[{{json .Id}},{{json .State.StartedAt}}]'

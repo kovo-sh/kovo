@@ -368,7 +368,14 @@ describe('a kvm_snapshot host', () => {
     const kvm = kvmHost(t)
     const lab = await attachedSqliteLab(t, RUN, sequentialApp(), kvm.snapshots)
     assert.deepEqual(await lab.port.prewarm(signal()), { kind: 'ready' })
-    const needs: ForkNeed[] = [ROUND_TWO, FRESH_STATE, ROUND_TWO, FRESH_STATE, FRESH_STATE]
+    const needs: ForkNeed[] = [
+      ROUND_TWO,
+      FRESH_STATE,
+      { kind: 'cold_restart_container' },
+      ROUND_TWO,
+      FRESH_STATE,
+      FRESH_STATE,
+    ]
     const forks = await Promise.all(
       needs.map(async need => {
         const out = await lab.port.fork(signal(), need)
@@ -384,6 +391,14 @@ describe('a kvm_snapshot host', () => {
       needs.map(need => [0, need.kind === 'fresh_state' ? 'snapshot_clone' : 'independent_boot']),
     )
     assert.equal(new Set(forks.map(fork => fork.forkId)).size, needs.length)
+    for (const fork of forks) {
+      if (fork.entropy.kind === 'template_clone')
+        assert.deepEqual(await fork.coldRestart(signal()), {
+          kind: 'unsupported',
+          reason: 'template_clone',
+        })
+      else assert.equal(fork.entropy.restartability, 'restartable_container')
+    }
   })
 
   it("reads each fork's databases on the engine that runs them", async t => {
