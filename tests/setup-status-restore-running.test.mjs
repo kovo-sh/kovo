@@ -9,6 +9,7 @@ import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { keepStartedFiles } from './helpers/started-files.mjs'
 
 const WAIT = 'kovo wait --json'
 const SETUP = 'kovo setup --json'
@@ -168,6 +169,7 @@ for (const lab of ['down', 'unrecorded']) {
 test('a first lab boot takes the unread "ready" of a lab that still runs', async t => {
   const h = labWorld(t)
   h.publish('lab_boot', { kind: 'finished', result: STALE }, h.bootTask)
+  keepStartedFiles(h.home, h.repo, STALE)
   const out = await h.runSetup()
   assert.deepEqual(h.world.did, [])
   assert.equal(out.data.complete, true, out.stdout)

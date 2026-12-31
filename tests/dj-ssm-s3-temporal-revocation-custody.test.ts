@@ -21,6 +21,7 @@
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -507,6 +508,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       bindings: newProveRoundBindings({ revocationKind: opts.kind ?? 'grant_revoke' }),
       seq: 100,
       deltaMints: new Map(),
+      fork: newSharedRoundForkLedger(),
     } as unknown as RoundState
     // The round's own external-flow sign-ins, registered exactly as `user.loginAs` registers them.
     const hostPersonaSessions = new Map(

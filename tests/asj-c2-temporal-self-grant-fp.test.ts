@@ -10,6 +10,7 @@
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
@@ -126,6 +127,7 @@ function temporalRound(hops: readonly Hop[]) {
     hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),
+    fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   return settleTemporalSameSurface(core, state, {
     oracle: 'temporal_revocation',

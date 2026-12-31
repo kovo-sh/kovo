@@ -3,17 +3,24 @@
 // The server saves a copy of its database before it changes the database to a new form (`PRAGMA user_version`), and only it knows
 // the forms: `src/server/storage/store-before-migration.ts`, which this file runs in a container of its image. What the server
 // cannot know is which Kovo ran before. `formerServers` in `kovo-cli.json` has that: for each form the last server that used it.
+//
+// On Windows an older Kovo needs more than its database: it reads its files through the drives, which this one has turned off in Kovo's
+// WSL distro (`runtime/windows-folders.mjs`). So the way back ends with that. Cut off before the database is back, this version works as
+// before; after it, this version still does (it updates the database again), and `--back` once more does what is left.
 import { refuseWhileScanning } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { earlierKovo } from './install-behind.mjs'
 import { checkHealth, resolveHome } from './rpc.mjs'
+import { olderNeedsFolders } from './runtime/index.mjs'
+import { machineHere } from './runtime/own-machine.mjs'
+import { openSandboxFolders, whyNotNow } from './sandbox-folders.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { withJsonFlag } from './setup-state.mjs'
-import { compose, dockerFailure, requireStack, resolveStackConfig } from './stack-engine.mjs'
+import { compose, dockerFailure, requireStack, resolveStackConfig, stackRuntime } from './stack-engine.mjs'
 import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { CliError, readState } from './util.mjs'
+import { capital, CliError, readState } from './util.mjs'
 
 /** The server's name in the Compose file; Compose knows its image. */
 const [SERVER] = SERVICES
@@ -77,6 +84,19 @@ export function newServerWorks(home) {
   if (former.from !== null) writeState(home, { formerServers: { ...former, from: null } })
 }
 
+/** Is this the Kovo that used the database in this form last? @param {ReturnType<typeof resolveStackConfig>} config @param {number} form */
+const isThisOne = (config, form) => JSON.stringify(formerServers(config.home).byForm[form]) === JSON.stringify(config.pin)
+
+/** Can the Kovo to go back to read its files only once its machine is as it was then? */
+const needsFolders = async (ctx, config, form) =>
+  !isThisOne(config, form) && olderNeedsFolders(ctx, (await stackRuntime(ctx, config)).engine)
+
+/** Is there an update to take back that left the database in this form: known, not healthy yet, or taken back but for the machine? */
+function isUpdated({ home }, form) {
+  const { from, byForm } = formerServers(home)
+  return byForm[form] !== undefined || from !== null || readState(home).server === null
+}
+
 /**
  * How to get the Kovo that used the database in this form, as a sentence and its commands.
  * @param {object} ctx @param {ReturnType<typeof resolveStackConfig>} config @param {{ dir?: string }} flags @param {number} form
@@ -87,7 +107,7 @@ function installEarlier(ctx, config, flags, form) {
   const pin = formerServers(config.home).byForm[form]
   if (pin === undefined) return { text: `Install the version you had before, then run \`${start}\`.`, fixes: [] }
   const { name, command, starts } = earlierKovo(ctx, pin)
-  if (JSON.stringify(pin) === JSON.stringify(config.pin)) {
+  if (isThisOne(config, form)) {
     return { text: `This is ${name}, which fits: start it with \`${start}\`.`, fixes: [{ text: 'Start Kovo', command: start }] }
   }
   const install = { text: `Install ${name}`, command: starts ? `${command}${start.slice('kovo up'.length)}` : command }
@@ -117,6 +137,11 @@ export async function unhealthyError(ctx, config, flags, failure, hint) {
     const text = `The update changed Kovo's database, so the version before cannot open it as it is. To go back, run \`${back}\`.`
     return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
   }
+  if (await needsFolders(ctx, config, look.form)) {
+    const text = `The update did not change Kovo's database, but ${machineHere(ctx)} has to be made ready for the version before. ` +
+      `To go back, run \`${back}\`.`
+    return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
+  }
   const { text, fixes } = installEarlier(ctx, config, flags, look.form)
   const remediation = fixes.map(fix => next(fix.text, fix.command))
   const unchanged = "The update did not change Kovo's database, so going back needs no more than the version before."
@@ -139,14 +164,30 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
   const say = emit === null ? ctx.err : () => {}
   const look = await onDatabase(ctx, config, 'look')
   if (look.kind === 'failed') throw new CliError(look.reason)
-  if (look.kind === 'none' || look.copy === null || look.copy.form >= look.form) {
+  const copy = look.kind === 'none' || look.copy === null || look.copy.form >= look.form ? null : look.copy
+  const opens = look.kind === 'database' && (await needsFolders(ctx, config, (copy ?? look).form))
+  if (copy === null && !(opens && isUpdated(config, look.form))) {
     const { text, fixes } = look.kind === 'none' ? { text: '', fixes: [] } : installEarlier(ctx, config, flags, look.form)
     const earlier = fixes.length === 0 ? '' : ` The version before can open the database as it is. ${text}`
     throw new CliError(`There is no copy of an older database to go back to, so Kovo changed nothing.${earlier}`)
   }
   await refuseWhileScanning(ctx, config, flags, { verb: 'go back', doing: 'going back', does: 'Going back stops Kovo', say })
+  if (opens) {
+    const busy = await whyNotNow(ctx, config, async () => ({ kind: 'none' }))
+    if (busy !== null) {
+      throw new CliError(`Kovo changed nothing: going back ends ${machineHere(ctx)}, and ${busy}.`, {
+        hint: 'When that is over, go back again.',
+      })
+    }
+  }
+  if (copy === null) {
+    say('[kovo] Stopping the Kovo server ...')
+    await stopServer(ctx, config)
+    noServerNow(home)
+    return leaveToEarlier(ctx, config, flags, emit, { form: look.form, kept: null, opens })
+  }
 
-  const lost = `This puts Kovo's database back as it was on ${minute(look.copy.madeAt)}, before the update. What was done in Kovo since ` +
+  const lost = `This puts Kovo's database back as it was on ${minute(copy.madeAt)}, before the update. What was done in Kovo since ` +
     'then is lost to the older version: scans, findings, accounts, settings and model keys.'
   if (!flags.yes) {
     const same = [...(flags.force ? ['--force'] : []), ...(flags.dir ? ['--dir', flags.dir] : [])]
@@ -165,8 +206,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
   }
 
   say('[kovo] Stopping the Kovo server ...')
-  const stopped = await compose(ctx, config, ['stop', SERVER])
-  if (stopped.code !== 0) throw dockerFailure('`docker compose stop`', stopped)
+  await stopServer(ctx, config)
   const back = await onDatabase(ctx, config, 'back')
   if (back.kind !== 'back') {
     const why = back.kind === 'failed' ? back.reason : 'The copy is gone.'
@@ -174,12 +214,44 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
       hint: 'To start this version again, run `kovo up`.',
     })
   }
-  // The next start is a new server's for this database, whichever it is.
-  writeState(home, { server: null, formerServers: { ...formerServers(home), from: null } })
-  const { text, fixes } = installEarlier(ctx, config, flags, back.form)
-  const message = "Kovo's database is as it was before the update, and the server is stopped. The newer database stays beside it as " +
-    `${back.kept}, in Kovo's data. ${text} This version would update the database again, so do not start it before that.`
-  if (emit !== null) return emit('ok', message, { kind: 'back', form: back.form, kept: back.kept }, fixes)
+  noServerNow(home)
+  return leaveToEarlier(ctx, config, flags, emit, { form: back.form, kept: back.kept, opens })
+}
+
+/** The next start is a new server's for this database, whichever it is. @param {string} home */
+const noServerNow = home => writeState(home, { server: null, formerServers: { ...formerServers(home), from: null } })
+
+async function stopServer(ctx, config) {
+  const stopped = await compose(ctx, config, ['stop', SERVER])
+  if (stopped.code !== 0) throw dockerFailure('`docker compose stop`', stopped)
+}
+
+/**
+ * The last part of the way back, with the database in its earlier form and the server stopped: the machine, and what is left to do.
+ * @param {{ form: number, kept: string | null, opens: boolean }} at `kept`: the newer database, where this call put it aside
+ */
+async function leaveToEarlier(ctx, config, flags, emit, { form, kept, opens }) {
+  const database = "Kovo's database is as it was before the update, and the server is stopped."
+  if (opens) {
+    const opened = await openSandboxFolders(ctx, config)
+    if (opened.kind === 'failed') {
+      const again = kovoCommand(['upgrade', '--back', ...(flags.dir ? ['--dir', flags.dir] : [])], ctx)
+      const todo = 'Go back once more before you install the version before'
+      throw new CliError(`${database} But ${machineHere(ctx)} is not ready for the version before: ${opened.reason}. ${todo}.`, {
+        hint: again,
+        remediation: [{ code: 'next_step', message: todo, command: again }],
+      })
+    }
+  }
+  const { text, fixes } = installEarlier(ctx, config, flags, form)
+  const message = [
+    database,
+    ...(kept === null ? [] : [`The newer database stays beside it as ${kept}, in Kovo's data.`]),
+    ...(opens ? [`${capital(machineHere(ctx))} is off, and set as the version before needs it.`] : []),
+    text,
+    kept === null ? 'Do not start this version before that.' : 'This version would update the database again, so do not start it before that.',
+  ].join(' ')
+  if (emit !== null) return emit('ok', message, { kind: 'back', form, kept }, fixes)
   ctx.out(message)
   return 0
 }

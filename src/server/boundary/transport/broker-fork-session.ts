@@ -249,6 +249,9 @@ async function signInToFork(
   noteBounceOutcome(x, signal, result)
   switch (result.kind) {
     case 'recovered':
+    // Outcomes of the live session's renewal: they teach nothing about the clones.
+    case 'throttled':
+    case 'session_lives':
       return result
     case 'failed':
       host.event(

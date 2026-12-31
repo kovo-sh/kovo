@@ -2,6 +2,7 @@
  * Generation-tracked re-auth ledger: the real broker, persona auth manager, session pool and custody binding, with only
  * the app's and the identity provider's wire answers scripted. Every expiry names the generation its request carried, so
  * a rejected fresh credential is never reported healed, and every real renewal reaches the pool, the custody and the jars.
+ * A refusal of an address that turns everybody away renews nothing: the page the account is checked on says who is signed in.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -12,6 +13,7 @@ import test, { type TestContext } from 'node:test'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import {
+  PersonaRateLimitedError,
   type PersonaSessionClone,
   type PersonaSessionRegistration,
   UNATTRIBUTED_GENERATION,
@@ -59,6 +61,8 @@ function pooledLab(
   opts: {
     readonly refresh: NonNullable<PersonaSessionRegistration['refresh']>
     readonly route: (req: LabWireRequest) => LabWireReply | Promise<LabWireReply>
+    /** The page the account's sign-in is checked on. */
+    readonly checkedOn?: string
   },
 ) {
   let now = 1_000_000
@@ -68,8 +72,12 @@ function pooledLab(
   const alice: ResolvedPersona = {
     ...labPersona('alice', 'cookie', 'unused'),
     authKind: 'login',
+    ...(opts.checkedOn === undefined ? {} : { verifyPath: opts.checkedOn }),
     session: {
       ...{ headerType: 'cookie', adapterUsed: 'json' },
+      get expiresAt() {
+        return pool.session('alice', lab.runId)?.expiresAt
+      },
       get value() {
         return clone?.headersFor(LAB_ORIGIN)?.Cookie ?? ''
       },
@@ -133,6 +141,109 @@ test('16 concurrent expiries: one renewal and one heal; a dead second generation
   assert.equal(lab.count(ROTATION), 1)
   assert.equal(lab.count(HEALED), 0, 'nothing healed the dead credential')
   assert.equal(lab.count(DEGRADED), 1, 'the confirmed death is reported at once')
+})
+
+/** An app that checks sessions at `/api/me` and `/api/notes`; its image service and its gateway page turn everybody away. */
+function appWithClosedAddresses(t: TestContext, expiresAt?: number) {
+  const live = new Set(['sid=g1'])
+  let renewals = 0
+  const lab = pooledLab(t, {
+    checkedOn: '/api/me',
+    refresh: async () => {
+      live.add(`sid=g${(renewals += 1) + 1}`)
+      return cookie(`g${renewals + 1}`)
+    },
+    route: ({ pathname, cookie: sent }) =>
+      pathname === '/_next/image' || pathname === '/rest/v1/' || !live.has(sent)
+        ? DENIED
+        : { status: 200 },
+  })
+  if (expiresAt !== undefined) lab.pool.rotate('alice', { ...cookie('g1'), expiresAt }, lab.runId)
+  return {
+    ...{ lab, live, renewals: () => renewals },
+    status: async (path: string) => (await lab.send('alice', 'GET', path)).status,
+    /** How often the check page was asked as the account, and signed out. */
+    asked: () => {
+      const asks = lab.wire.filter(({ pathname }) => pathname === '/api/me')
+      const signedOut = asks.filter(({ cookie: sent }) => sent === '').length
+      return { asAccount: asks.length - signedOut, signedOut }
+    },
+  }
+}
+const IMAGE = '/_next/image?url=%2Fapi%2Fme&w=64&q=75'
+
+test('an address that turns everybody away renews nothing and is asked about once, from the first request on', async t => {
+  const { status, asked, renewals, lab, live } = appWithClosedAddresses(t)
+  for (let i = 0; i < 20; i += 1) assert.equal(await status(IMAGE), 401)
+  assert.deepEqual([renewals(), asked()], [0, { asAccount: 1, signedOut: 1 }])
+  // Another address is another question; many at once share one.
+  const burst = await Promise.all(Array.from({ length: 5 }, () => status('/rest/v1/')))
+  assert.deepEqual(burst, Array(5).fill(401))
+  assert.deepEqual([renewals(), asked()], [0, { asAccount: 2, signedOut: 1 }])
+  assert.equal(lab.count('broker.persona_auth.refusal_of_address'), 2)
+  assert.equal(lab.count(DEGRADED), 0)
+
+  // The session is switched off: the next request that needs it renews it.
+  live.clear()
+  assert.equal(await status('/api/notes'), 200)
+  assert.equal(renewals(), 1)
+  // Of the new session nothing is known yet.
+  const before = asked().asAccount
+  for (let i = 0; i < 3; i += 1) assert.equal(await status(IMAGE), 401)
+  assert.deepEqual([renewals(), asked().asAccount - before], [1, 1])
+})
+
+test('an address that served the session is asked about again, and a refusal by the check page itself is an answer', async t => {
+  const { status, asked, renewals, live } = appWithClosedAddresses(t)
+  assert.equal(await status('/api/notes'), 200)
+  live.clear()
+  assert.equal(await status('/api/me'), 200, 'renewed')
+  assert.equal(renewals(), 1)
+  assert.deepEqual(
+    asked(),
+    { asAccount: 2, signedOut: 0 },
+    'the request and its retry: no question',
+  )
+})
+
+test('a token whose end has passed is renewed without a question', async t => {
+  const { status, asked, renewals } = appWithClosedAddresses(t, Date.now() - 1_000)
+  await status(IMAGE)
+  assert.deepEqual([renewals(), asked()], [1, { asAccount: 0, signedOut: 0 }])
+})
+
+test('a check page that is open to everyone, or fails, proves nothing: the session is renewed as before', async t => {
+  for (const page of [{ status: 200 }, { status: 503 }]) {
+    let renewals = 0
+    const lab = pooledLab(t, {
+      checkedOn: '/api/me',
+      refresh: async () => cookie(`g${(renewals += 1) + 1}`),
+      route: ({ pathname }) => (pathname === '/api/me' ? page : DENIED),
+    })
+    await lab.send('alice', 'GET', '/api/notes')
+    assert.equal(renewals, 1, `check page answers ${page.status}`)
+  }
+})
+
+test('a throttled renewal gives no account up: it is made once the wait the app named is over', async t => {
+  let tries = 0
+  const live = new Set(['sid=g1'])
+  const lab = pooledLab(t, {
+    checkedOn: '/api/me',
+    refresh: async () => {
+      if ((tries += 1) === 1) throw new PersonaRateLimitedError('Too many requests.', 7)
+      live.add('sid=g2')
+      return cookie('g2')
+    },
+    route: ({ cookie: sent }) => (live.has(sent) ? { status: 200 } : DENIED),
+  })
+  const status = async () => (await lab.send('alice', 'GET', '/api/notes')).status
+  assert.equal(await status(), 200)
+  live.clear()
+  assert.deepEqual([await status(), await status(), tries], [401, 401, 1])
+  assert.equal(lab.count(DEGRADED), 0)
+  lab.advancePool(7_000)
+  assert.deepEqual([await status(), tries], [200, 2])
 })
 
 test('pool: 16 concurrent callers get one refreshed and 15 already-fresh; same bytes from the wire still renew', async () => {
@@ -352,14 +463,15 @@ test('a throttled refresh grant waits as asked and never posts the password', as
   const run = vaultRun(t, JSON_LOGIN, idp.fetchImpl)
   await run.start()
   const reauth = () => run.manager.requestReauthOutcome('alice', expiredAt(1), run.runId)
-  assert.equal((await reauth()).kind, 'failed')
+  const waits = { kind: 'skipped', reason: 'throttled' }
+  assert.deepEqual(await reauth(), waits)
   assert.deepEqual(
     idp.calls,
     { login: 1, grant: 1 },
     'no password login reached the throttled server',
   )
   run.advance(29_999)
-  assert.deepEqual(await reauth(), { kind: 'skipped', reason: 'paced' })
+  assert.deepEqual(await reauth(), waits)
   assert.deepEqual(idp.calls, { login: 1, grant: 1 })
   throttled = false
   run.advance(1)

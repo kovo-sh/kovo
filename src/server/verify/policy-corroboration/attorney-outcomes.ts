@@ -33,6 +33,7 @@ const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unkno
   acquittalGrant: reply?.acquittalGrant ?? null,
   primaryEntity: reply?.primaryEntity ?? null,
   effectDataClass: reply?.effectDataClass ?? null,
+  citedDefectClass: reply?.citedDefectClass ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
   missingFact: reply?.missingFact ?? null,
   citations: reply?.citations ?? null,
@@ -125,6 +126,7 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'acquittal_uncited':
     case 'acquittal_grant_unstated':
     case 'acquittal_grant_off_claim':
+    case 'acquittal_privilege_ceiling_unverified':
     case 'acquittal_policy_disclaimer_unverified':
       return { kind: 'not_enough_evidence' }
     case 'attorney_failed':

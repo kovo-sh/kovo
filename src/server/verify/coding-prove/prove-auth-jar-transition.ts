@@ -52,6 +52,7 @@ import {
   NO_JAR_BEARER,
   type HopJarBearer,
   type JarBearerGap,
+  type MintedBearerProvenance,
 } from './prove-auth-jar-bearer.ts'
 import { adoptMintedBearer, JAR_OPTION_HANDLES } from './prove-auth-jar-mint-source.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
@@ -232,6 +233,18 @@ export function roundJarBearerMintOf(
   const outside = run.filter(f => !jar.exchangeIds.includes(f.exchangeId))
   const freshAcrossRun = !custody.isSeenOn(outside, valueHmac)
   return { valueHmac, credentialPath: custody.credentialPath, freshAcrossRun }
+}
+
+/** Where the token `value` was minted, when jar hop `exchangeId` rode a `kovo.jar({ bearer, from })` jar that holds it. */
+export function roundJarTokenMintOf(
+  state: RoundState,
+  exchangeId: string,
+  value: string,
+): Extract<MintedBearerProvenance, { readonly kind: 'minted_bearer' }> | null {
+  const bearer = ROUND_AUTH_JARS.get(state)?.byExchangeId.get(exchangeId)?.bearer
+  if (bearer?.kind !== 'declared' || !bearer.custody.holds(value)) return null
+  const { provenance } = bearer.custody
+  return provenance.kind === 'minted_bearer' ? provenance : null
 }
 
 const jarMisuse = (problem: string): ProveSandboxApiMisuseError =>

@@ -71,14 +71,29 @@ function nonceFacts(input: NonceWireInput): string {
   ].join('; ')
 }
 
-/** The clean twin's sealed document load as the target answered it: which page, and with what status. */
+/** What of the clean twin's answer the host could not read as a whole page; empty when only its status says so. */
+function twinBodyGapsOf(load: RawFactExchangeInput): readonly string[] {
+  const { responseBinary: binary, responseBody: text } = load
+  const recorded = binary == null ? text : binary.bodyBase64
+  return [
+    ...(load.status === 206 ? ['partial_content'] : []),
+    ...(recorded === '' ? ['empty'] : []),
+    ...(binary?.truncated === true ? ['truncated'] : []),
+  ]
+}
+
+/** The clean twin's sealed document load as the target answered it: which page, what status, and what its body lacked. */
 function twinLoadFacts(
   load: RawFactExchangeInput | undefined,
   scrub: (text: string) => string,
 ): string | null {
   if (load === undefined) return null
   const url = `${load.origin ?? ''}${load.pathAndQuery ?? load.route ?? ''}`
-  return `cleanTwinUrl=${redactSignedUrlQueryParams(redact(scrub(url)))} cleanTwinStatus=${load.status ?? 'none'}`
+  const gaps = twinBodyGapsOf(load)
+  return (
+    `cleanTwinUrl=${redactSignedUrlQueryParams(redact(scrub(url)))} cleanTwinStatus=${load.status ?? 'none'}` +
+    (gaps.length > 0 ? ` cleanTwinBody=${gaps.join('+')}` : '')
+  )
 }
 
 /**

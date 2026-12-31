@@ -289,7 +289,7 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
   const personaKey = personaSessionKeeperKey(runKey, 'member', null)
   const host = createCustodyHost({
     ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
-    request: { hopCustody: 'host_choreography' },
+    request: { hopCustody: 'host_choreography', origin: 'http://app-a.test' },
     send: async () => assert.fail('a broker-wide refresh never probes liveness'),
     registerSecret: () => {},
     event: () => {},
@@ -308,6 +308,7 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
         startedAt: 40_000,
         callerAuthHeaders: [],
         withheldAuthHeaders: [],
+        declared: false,
       },
       wireCookies: { sent: new Map(), jarAdopts: false },
       servedGeneration: UNATTRIBUTED_GENERATION,
@@ -315,6 +316,7 @@ test('3. one shared re-auth flight heals the custody once; a joiner of another o
     return runPersonaSessionSentinel({
       ...{ keeper, custody, exchange, signal: { expired: true, reason: 'http_401' }, lease: null },
       ...{ callerRevocation: false, autoReauth: true, livenessProbe: false, host },
+      ...{ sessionEnded: false, flightHost: () => host },
       response: { headers: {}, body: '', mediaType: 'application/json' },
       personaHeaders: { Authorization: 'Bearer stale' },
       refresh: async () => {
@@ -357,7 +359,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
   const personaKey = personaSessionKeeperKey(runKey, 'member', null)
   const host = createCustodyHost({
     ...{ personaHandle: 'member', persona: undefined, callerSignal: undefined },
-    request: { hopCustody: 'host_choreography' },
+    request: { hopCustody: 'host_choreography', origin: 'http://app-a.test' },
     send: async () => assert.fail('the joiner never runs its own recover task'),
     registerSecret: () => {},
     event: () => {},
@@ -374,6 +376,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
       startedAt: 40_000,
       callerAuthHeaders: [],
       withheldAuthHeaders: [],
+      declared: false,
     },
     wireCookies: { sent: new Map(), jarAdopts: false },
     servedGeneration: UNATTRIBUTED_GENERATION,
@@ -382,6 +385,7 @@ test('3b. a run-bound recover caller joining a broker-wide flight on the same ke
     runPersonaSessionSentinel({
       ...{ keeper, custody, exchange, signal: { expired: true, reason: 'http_401' }, lease: null },
       ...{ callerRevocation: false, autoReauth: true, livenessProbe: false, host },
+      ...{ sessionEnded: false, flightHost: () => host },
       response: { headers: {}, body: '', mediaType: 'application/json' },
       personaHeaders: { Authorization: 'Bearer stale' },
       refresh: async () => {

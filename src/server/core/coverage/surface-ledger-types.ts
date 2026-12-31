@@ -1,6 +1,7 @@
 /** The raw facts `RunSurfaceLedger` records and the snapshot it returns: never a verdict, a rank or a rewritten key. */
 import type { DeclaredParam, ParamName } from '../../protocol/param-name-types.ts'
 import type { EgressUniverse } from '../ids/exchange-universe.ts'
+import type { RecordedCredentialIssuance } from '../http/credential-response-types.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { CanonicalOrigin } from '../ports/floor-and-load.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
@@ -35,7 +36,7 @@ export type SightingUniverse = EgressUniverse | { readonly kind: 'unattested' }
 /** What the host read off the full `Location` of a redirect to a route, which its template alone no longer tells. */
 export type RedirectReading = Pick<
   Extract<RedirectTargetFact, { readonly kind: 'route' }>,
-  'relation' | 'bounce'
+  'relation' | 'effect'
 >
 
 /**
@@ -62,6 +63,11 @@ export interface SurfaceSighting {
   readonly locationCarriesValue?: true | undefined
   /** Left out: no redirect to a route, no tapped hop shows it, or the row predates the field. */
   readonly redirectTarget?: RedirectReading | undefined
+  /**
+   * How the answers of this row handed over a credential (`responseCredentialIssuance`), never its value. Left out: none
+   * did, no tapped hop shows it, or the row predates the field.
+   */
+  readonly credentialIssued?: RecordedCredentialIssuance | undefined
   /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
   readonly graphqlErrors?: GraphqlErrorReading | undefined
   /**
@@ -235,7 +241,7 @@ export interface SurfaceOperationRecord extends OperationParams {
    * session's only: a resumed run reads its specs again.
    */
   readonly paramSlots: readonly DeclaredParamSlot[]
-  /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */
+  /** The first concrete path this run saw answer `2xx`, including the transport of a placed GraphQL operation. */
   readonly liveExemplar: string | null
 }
 

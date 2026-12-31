@@ -3,6 +3,7 @@
  * (`saveKernelInputSnapshot`, `readKernelInputSnapshot`) and the unchanged kernel (`evaluateSnapshot`).
  */
 import assert from 'node:assert/strict'
+import { kisExchanges } from '../../src/server/storage/schema.ts'
 import type { SelfGrantSettlementPorts } from '../../src/server/verify/coding-prove/prove-self-grant-settlement.ts'
 import {
   readKernelInputSnapshot,
@@ -12,24 +13,21 @@ import {
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import { kisParityOf } from '../../src/server/verify/replay/kis-live-parity.ts'
-import { kisInsertExchangeResolver } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
+import { realRunStore } from './real-run-store.ts'
 
-/** `live` persisted through the one save path and read back; `json`: everything the store was handed. */
+/** `live` persisted in the run store through the one save path and read back; `json`: everything the store holds of it. */
 export function persistCapsule(live: KernelInputSnapshotV1) {
-  let read: ReturnType<typeof readKernelInputSnapshot> | undefined
-  let json = ''
-  const saved = saveKernelInputSnapshot(
-    {
-      insertKernelInputSnapshot: row => {
-        json = [row.snapshotJson, ...row.exchanges.map(e => e.body)].join('\n')
-        read = readKernelInputSnapshot(row.snapshotJson, kisInsertExchangeResolver(row.exchanges))
-        return { ...row, id: 1, attemptIndex: 0, createdAt: '' } as never
-      },
-    },
-    live,
-    { runId: 'r' },
+  using teardown = new DisposableStack()
+  const { store } = realRunStore(fn => teardown.defer(fn), { runs: ['r'] })
+  const saved = saveKernelInputSnapshot(store, live, { runId: 'r' })
+  const [row, ...more] = store.listKernelInputSnapshots('r')
+  assert.ok(saved.saved && row !== undefined && more.length === 0, 'the capsule persists once')
+  const read = readKernelInputSnapshot(row.snapshotJson, sha256 =>
+    store.readKisExchange('r', sha256),
   )
-  assert.ok(saved.saved && read?.ok, 'the capsule persists and reads back')
+  assert.ok(read.ok, 'the capsule reads back')
+  const bodies = store.db.select({ body: kisExchanges.body }).from(kisExchanges).all()
+  const json = [row.snapshotJson, ...bodies.map(e => e.body)].join('\n')
   return { read, json }
 }
 

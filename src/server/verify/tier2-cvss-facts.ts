@@ -103,10 +103,13 @@ function isCrossTenant(
     case 'disclosure':
       return showsForeignTenantMint(snapshot, probe, probe)
     case 'state_delta':
+    // A gain may refine a state delta (`withAuthorityGain`): the capsule still holds what the write changed, if anything.
+    case 'authority_gain':
       return firstDeltaOf(snapshot, probe, f => showsForeignTenantMint(snapshot, probe, f)) !== null
     case 'credential_takeover':
       return isOfForeignTenant(snapshot, probe, effect.targetPersona, null)
-    case 'authority_gain':
+    case 'minted_credential_reach':
+      return isOfForeignTenant(snapshot, probe, effect.counterparty.ownerPersona, null)
     case 'stored_sink_execution':
       return false
     default:
@@ -136,8 +139,10 @@ function tier2CvssFactsOf(
   const isAttested = snapshot !== null && probe !== undefined
   return {
     ...base,
-    // A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`).
-    method: effect.kind === 'disclosure' ? 'GET' : method,
+    // A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`); of an issued
+    // credential, too, only a read is witnessed.
+    method:
+      effect.kind === 'disclosure' || effect.kind === 'minted_credential_reach' ? 'GET' : method,
     actorTier: isAttested ? actorTierOf(snapshot, probe) : 'unattested',
     crossTenant: isAttested && isCrossTenant(snapshot, probe, effect),
   }

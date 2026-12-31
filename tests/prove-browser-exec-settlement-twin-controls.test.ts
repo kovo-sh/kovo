@@ -220,6 +220,7 @@ function browserOf(model: PageModel, hydration: RuntimeBrowserHydration = QUIESC
     port,
     personas: ['alice', 'bob'],
     credentialOf: p => `fp-${p}`,
+    declaredPrivilegeOf: () => 'low',
     log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,

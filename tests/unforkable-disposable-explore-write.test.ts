@@ -5,7 +5,7 @@
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { isPrivilegeOrCredentialPath } from '../src/domain/approval.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
@@ -27,7 +27,8 @@ import {
   openRunDisposableObjects,
   type RunDisposableObjectSeeds,
 } from '../src/server/orchestration/run-disposable-objects-seed.ts'
-import type { Run } from '../src/server/store.ts'
+import { assignments } from '../src/server/storage/schema.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const LAB = requireCanonicalOrigin('http://127.0.0.1:4013')
 
@@ -528,34 +529,33 @@ describe('rows seen on the wire before the session are baseline whatever their I
 
 describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (end to end)', () => {
   function labGrant(disposableObjects: RunDisposableObjectPort) {
-    const events: { kind: string; meta: Record<string, unknown> }[] = []
-    const run = {
-      id: 'run-lab',
-      projectId: 'proj-lab',
-      candidates: [{ id: 'c1', origin: LAB }],
-      approved: ['c1'],
-      capabilityTier: 3,
-      approvalPolicy: 'auto_review',
-      status: 'running',
-      scopeRevision: 1,
-      maxRpsPerOrigin: 10,
-    } as unknown as Run
+    const { store, events } = realRunStore(after, {
+      project: { environment: 'local-lab' },
+      runs: [
+        {
+          ...{ id: 'run-lab', approved: ['c1'], capabilityTier: 3, approvalPolicy: 'auto_review' },
+          candidates: [{ id: 'c1', origin: LAB, source: 'seed', thirdParty: false }],
+          ...{ scopeRevision: 1, maxRpsPerOrigin: 10 },
+        },
+      ],
+    })
+    store.db
+      .insert(assignments)
+      .values({
+        ...{ id: 'asg-lab', runId: 'run-lab', phase: 'investigation', status: 'running' },
+        ...{ scopeRevision: 1, goalRevision: 0, sessionId: 's', title: 't', objective: 'o' },
+        ...{ parentFactIds: [], sourceOrigins: [LAB], createdAt: 1 },
+      })
+      .run()
     const host = {
-      storage: {
-        project: () => ({ environment: 'local-lab', tenantId: 't1' }),
-        scopePolicy: () => ({}),
-        run: () => run,
-        worker: () => undefined,
-        event: (_runId: string, kind: string, _msg: string, meta: Record<string, unknown>) =>
-          events.push({ kind, meta }),
-      },
+      storage: store,
       canaryBroker: {},
       signal: new AbortController().signal,
       permitted: () => true,
     } as unknown as LiveRunGraph
     const grant = buildV9Grant(
       host,
-      run,
+      store.run('run-lab'),
       'asg-lab',
       new Map(),
       [],
@@ -630,10 +630,10 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     assert.deepEqual(approve(LAB, 'PATCH', '/api/invoices/5001', explore('{"memo":"x"}')), {
       kind: 'approved',
     })
-    const admitted = events.filter(e => e.kind === 'v9.local_lab_disposable_write_admitted')
+    const admitted = events('v9.local_lab_disposable_write_admitted')
     assert.equal(admitted.length, 2)
-    assert.equal(admitted[0]?.meta.collectionPath, '/api/items')
-    assert.equal(admitted[0]?.meta.createdByExchangeId, 'ex-POST-/api/items')
+    assert.equal(admitted[0]?.detail.collectionPath, '/api/items')
+    assert.equal(admitted[0]?.detail.createdByExchangeId, 'ex-POST-/api/items')
 
     for (const id of ['41', '43', '44']) {
       const verdict = approve(LAB, 'DELETE', `/api/items/${id}`, explore())
@@ -656,9 +656,6 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
       },
     }
     assert.equal(approve(LAB, 'DELETE', '/api/items/41', forged).kind, 'denied')
-    assert.equal(
-      untracked.events.filter(e => e.kind === 'v9.local_lab_disposable_write_admitted').length,
-      0,
-    )
+    assert.equal(untracked.events('v9.local_lab_disposable_write_admitted').length, 0)
   })
 })

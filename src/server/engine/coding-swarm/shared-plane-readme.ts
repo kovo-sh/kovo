@@ -181,8 +181,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "graphqlErrors?: {kind: 'refused'|'partial', erroredFields}} (graphqlErrors: a 2xx GraphQL answer held errors; " +
       'refused: none of the fields asked for, so not served; wireRoute: the path as sent, ids ' +
       "unfolded; redirectTarget: null | {kind: 'route', status, relation: 'same_origin'|'cross_origin', origin, pathTemplate, " +
-      "dispatch, queryKeys, carriesValue, bounce: 'sign_in'|'none'} | {kind: 'opaque', status, scheme, carriesValue} | " +
-      "{kind: 'unparsable', status}; dispatch: the query pairs a script of this origin routes by, '' when none)",
+      "dispatch, queryKeys, carriesValue, effect: 'sign_in_bounce'|'session_cookie_issued'|'none'} | " +
+      "{kind: 'opaque', status, scheme, carriesValue} | " +
+      "{kind: 'unparsable', status}; dispatch: the query pairs a script of this origin routes by, '' when none; " +
+      'effect session_cookie_issued: the redirect stored a cookie, whatever its name)',
     oneLiner: `jq -r '[.origin, .method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {
@@ -201,7 +203,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'|'auth_custody'], paramSlots: [{name, location}], " +
       "authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, bounce}, graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
+      'locationTemplate, locationCarriesValue?, redirectTarget?: {relation, effect}, credentialIssued?, ' +
+      'graphqlErrors?: {kind, erroredFields}, wireObservedServedIdParams, ' +
       "attestedOwners, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
       'proofs: [{phase, oracle, persona, attestedOwners, wireObservedServedIdParams, ' +
       "verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
@@ -209,7 +212,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, ' +
-      'graphqlRefusedPersonas?, noWriteCarriedOut?, redirectLocations, ' +
+      'graphqlRefusedPersonas?, noWriteCarriedOut?, attestedPrgWrite?, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       'unsentParams: {names: [{plane, name, sources}], unreadRequests}, exploredOnlyParams: [{plane, name, sources}]}], ' +
@@ -226,7 +229,8 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'holds an anchoredDirs entry further down is listed for its own files alone; ' +
       'open_operations: a proof family no prove of this run settled is still open there (confirmed, refuted or, for access ' +
       'control, sealed for policy review settles it; a reject that faults only its own attempt settles nothing): the OP ' +
-      'rows of kovo-board open, claimed ones included; ' +
+      'rows of kovo-board open, claimed ones included; every row is asked authz, input_execution and header_contract; ' +
+      'protocol_state only where a 2xx or redirect issued a credential, cross_site only where a redirect or a write stored a cookie; ' +
       'unsent_mutating_ops: discovered state-changing operations no request has reached; ' +
       'sibling2xxPersonas: answered 2xx by another operation on the same path; ' +
       'get_only_paths: GET was sent there and no state-changing method was; ' +
@@ -243,8 +247,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'graphqlRefusedPersonas: every 2xx they drew there held GraphQL errors and none of the fields asked for, so they count ' +
       'as refused ((graphql_errors) in kovo-board open); noWriteCarriedOut: its 302 / 303 answers show no write done, as one to a sign-in; ' +
+      'attestedPrgWrite: one of them, by its Location, shows the write done; ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
-      'redirectTarget: whether the Location leaves the origin, and whether its full URL reads as a sign-in; ' +
+      'redirectTarget: whether the Location leaves the origin, and what its answer did (effect, as in route-ledger.jsonl); ' +
+      "credentialIssued: 'cookie'|'non_cookie'|'both', how its answers handed over a credential (left out: none did); " +
       'paramSlots: the request parameters a spec declares; ' +
       'probedInput: the parameters a prove round tested; unattributed: the host cannot tell which; ' +
       'unsentParams: parameters a spec, GraphQL schema or page form declares there that no ' +

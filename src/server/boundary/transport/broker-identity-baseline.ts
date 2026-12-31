@@ -69,6 +69,11 @@ export interface IdentityBaselineInput {
   readonly from: BrokerHttpRequest
   readonly releaseVisitorJar: (session: string) => void
   readonly note: (pathAndQuery: string, reader: IdentityReader, answer: IdentityAnswer) => void
+  /** Every page was read: settle what `persona`'s jar holds since, before any other jar is cloned from it. */
+  readonly settlePersona: (
+    persona: ResolvedPersona,
+    page: BrokerHttpRequest & JarIsolationScope,
+  ) => Promise<void>
   readonly event: (kind: string, message: string, detail: Record<string, unknown>) => void
 }
 
@@ -251,6 +256,13 @@ export class IdentityBaselines {
         const x = inputOf(signal)
         let read = 0
         for (const path of paths) if (await readPage(x, handles, path, signal)) read += 1
+        for (const handle of read > 0 ? handles : []) {
+          const persona = x.personas.get(handle)
+          const page = paths[0]
+          if (persona === undefined || page === undefined) continue
+          signal.throwIfAborted()
+          await x.settlePersona(persona, baselineRequest(x, page, { kind: 'persona', handle }))
+        }
         const detail = { origin: x.origin, personas: handles.length, pages: paths.length, read }
         x.event(IDENTITY_BASELINE_EVENT, 'Identity pages read as every caller.', detail)
         return !stop.aborted

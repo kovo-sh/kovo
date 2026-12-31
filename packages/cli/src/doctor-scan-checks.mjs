@@ -144,6 +144,9 @@ export async function foldersCheck(ctx, config) {
         ...(folders.programs ? ['can start programs of this computer'] : []),
       ].join(', and ')}`,
         'Run `kovo up` when no scan is running: it restarts the sandbox once without them and keeps all data.')
+    case 'shares_next':
+      return row(true, FAIL, `${machineHere(ctx)} is set to see the folders of this computer again from its next start`,
+        'Run `kovo up` when no scan is running: it restarts the sandbox once without them and keeps all data.')
     case 'unknown':
       return row(false, WARN, `could not tell: ${redactText(folders.reason)}`, 'Run `kovo setup --json`, then re-run `kovo doctor`.')
     default:

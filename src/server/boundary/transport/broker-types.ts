@@ -6,6 +6,7 @@
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import type { ReauthOutcome } from '../auth/session-liveness.ts'
 import type { RefreshTrigger } from '../auth/persona-auth-types.ts'
@@ -250,6 +251,12 @@ export interface BrokerHttpRequest {
    * the request settles, whatever its outcome.
    */
   slotTurn?: { readonly before: Promise<void>; readonly taken: () => void }
+  /**
+   * Host-only (a page's write, `open-page-writes.ts`): aborts once nobody waits for the answer any more. Up to the wire
+   * that cancels the exchange. A request the app may have received runs to its own end (the caller's signal and
+   * `timeoutMs` still end it): its answer is recorded, nothing more is sent for it, and no quiesce lease's end retires it.
+   */
+  readonly askedBy?: AbortSignal
   runId?: string
   assignmentId?: string
   scopeRevision?: number
@@ -458,6 +465,8 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
    * it is session loss, never a role denial (`sessionExpiredOf`).
    */
   readonly sessionDoubt?: true
+  /** Where the hop stands beside the persona's last unasked session end; absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
   /**
    * C91 M2: the final hop's bounded `text/event-stream` capture (dispatched events secret-redacted, horizon, host ticks);
    * absent for other media and on exchanges no H1/H2 dispatch projected.

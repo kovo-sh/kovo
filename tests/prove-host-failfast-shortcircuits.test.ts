@@ -4,9 +4,7 @@
  *
  * - SC-1 lazy hop-1 quiesce lease: a quiet-window (`tenancy_canary`) round whose script crashes before any traffic
  *   acquires 0 `OriginQuiesceBarrier` leases, so it neither queues behind nor blocks a sibling worker's hold.
- * - SC-4 dry quiesce check: only a race-rejected tenancy evaluation the pure kernel would confirm on a clean window
- *   earns the real-HTTP replay; its kernel results are never a verdict (the end-to-end vuln / clean twin pins over the
- *   real kernel live in `prove-origin-quiesce-quiet-window.test.ts`).
+ * - The settlement tap records a round's kernel evaluations and never changes a verdict.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
@@ -19,17 +17,9 @@ import { createKernel, witnessAuthzVerdict, type BoundKernel } from '../src/serv
 import { originQuiesceReject } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
-  dryQuiesceEligibilityOf,
-  noteQuietWindowRace,
-  QUIET_WINDOW_RACE_REJECT,
-  type QuietWindowRace,
-  takeQuietWindowRace,
-} from '../src/server/verify/coding-prove/prove-quiet-window.ts'
-import {
   tappedSettlementKernel,
   openSettlementTap,
   tapSettlement,
-  type TappedTenancyEvaluation,
 } from '../src/server/verify/coding-prove/prove-settlement-tenancy-tap.ts'
 import {
   barrierQuiescePort,
@@ -119,8 +109,7 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
-// SC-4: the dry check over a recording kernel whose tenancy verdict is the window-soundness leaf (`originQuiesceReject`)
-// AND a fixed post-window outcome (`wouldConfirm`): it models "a quiet wire would / would not flip this round".
+// The tap over a kernel whose tenancy verdict is the window-soundness leaf (`originQuiesceReject`).
 
 type TenancyInput = Parameters<BoundKernel['evaluateAnonymousPrivateRead']>[0]
 type TenancyVerdict = ReturnType<BoundKernel['evaluateAnonymousPrivateRead']>
@@ -160,84 +149,16 @@ const racedInput = (foreignMutationsInWindow: number): TenancyInput =>
     },
   }) as TenancyInput
 
-/** One tapped settlement phase over `kernel` evaluating `input`: the evaluations the dry check reads. */
-function settleTapped(kernel: BoundKernel, input: TenancyInput): TappedTenancyEvaluation[] {
-  const sink = openSettlementTap()
-  tapSettlement(sink, () => tappedSettlementKernel(kernel).evaluateAnonymousPrivateRead(input))
-  return sink.tenancy
-}
-
-describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => {
+describe('the settlement tap', () => {
   it('the settlement tap delegates verbatim and records only inside a tapped phase', () => {
     const { kernel } = windowKernel(true)
     const tapped = tappedSettlementKernel(kernel)
     const sink = openSettlementTap()
     const verdict = tapSettlement(sink, () => tapped.evaluateAnonymousPrivateRead(racedInput(1)))
-    assert.equal(verdict.rejectedBy, QUIET_WINDOW_RACE_REJECT)
+    assert.equal(verdict.rejectedBy, 'foreign_mutations_in_window')
     assert.equal(sink.tenancy.length, 1)
     assert.equal(sink.tenancy[0]!.verdict, verdict, 'the settlement reads the kernel verdict as-is')
     tapped.evaluateAnonymousPrivateRead(racedInput(1))
     assert.equal(sink.tenancy.length, 1, 'outside a tapped settlement phase nothing is recorded')
-  })
-
-  it('replays when a quiet wire would flip the race reject to confirmed (eligible)', () => {
-    const { kernel, judged } = windowKernel(true)
-    const evaluations = settleTapped(kernel, racedInput(2))
-    assert.equal(
-      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'),
-      'eligible',
-    )
-    const quiet = judged.at(-1)!.originQuiesceProof
-    assert.deepEqual(quiet, {
-      ...racedInput(2).originQuiesceProof,
-      foreignMutationsInWindow: 0,
-      epochEnd: 4,
-    })
-  })
-
-  it('skips the replay when the round would still reject on a quiet wire (ineligible)', () => {
-    const { kernel } = windowKernel(false)
-    const evaluations = settleTapped(kernel, racedInput(1))
-    assert.equal(
-      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'),
-      'ineligible',
-    )
-  })
-
-  it('a race settled with no tenancy kernel input stays unprobed (the replay runs as before)', () => {
-    const { kernel } = windowKernel(false)
-    const evaluations = settleTapped(kernel, racedInput(0))
-    assert.equal(
-      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }, 'kernel_input'),
-      'unprobed',
-      'non-race rejects never probe',
-    )
-    assert.equal(
-      dryQuiesceEligibilityOf(kernel, { tenancy: [], causal: [] }, 'kernel_input'),
-      'unprobed',
-    )
-  })
-
-  it('a host-window race beside a re-judged tenancy reject still replays (never ineligible)', () => {
-    const evaluations = settleTapped(windowKernel(false).kernel, racedInput(1))
-    const core = { quietWindowRaces: new Map<string, QuietWindowRace>() }
-    const raceOf = (...sources: readonly QuietWindowRace[]) => {
-      for (const source of sources)
-        noteQuietWindowRace(core, 'round', QUIET_WINDOW_RACE_REJECT, source)
-      const race = takeQuietWindowRace(core, 'round')
-      assert.ok(race !== null)
-      const tap = { tenancy: evaluations, causal: [] }
-      return dryQuiesceEligibilityOf(windowKernel(false).kernel, tap, race)
-    }
-    assert.equal(raceOf('kernel_input', 'host_window'), 'unprobed')
-    assert.equal(raceOf('host_window', 'kernel_input'), 'unprobed')
-    assert.equal(raceOf('kernel_input'), 'ineligible', 'the mark never outlives its round')
-  })
-
-  it('a reject that is no race leaves no mark', () => {
-    const core = { quietWindowRaces: new Map<string, QuietWindowRace>() }
-    noteQuietWindowRace(core, 'round', 'uncertain_epoch', 'host_window')
-    noteQuietWindowRace(core, 'round', null, 'kernel_input')
-    assert.equal(takeQuietWindowRace(core, 'round'), null)
   })
 })

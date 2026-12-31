@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { after } from 'node:test'
 import type { SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import type { SynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type {
@@ -44,7 +45,8 @@ import type {
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { inertScanRuntimePorts } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
-import { synthProfile, testRunHorizon, type SynthDriverEvent } from './synth-turn-driver.ts'
+import { realRunStore, type RealRunStore } from './real-run-store.ts'
+import { synthProfile, testRunHorizon } from './synth-turn-driver.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import { inlineSandboxExecResult } from './sandbox-exec-result.ts'
 import { checkoutFailureText } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
@@ -133,29 +135,18 @@ export function synthPool(
   return { pool, policies }
 }
 
-/** The production seam port over a live turn driver serving `pool` (driver events recorded). */
+/** The production seam port over a live turn driver serving `pool`; `events` reads what the driver stored so far. */
 export function seamLlm(
   runId: string,
   pool: readonly ResolvedModelProfile[],
   turnTimeouts?: V9TurnTimeoutOverrides,
-): { readonly llm: SwarmLlmPort; readonly events: SynthDriverEvent[] } {
-  const events: SynthDriverEvent[] = []
+): { readonly llm: SwarmLlmPort; readonly events: RealRunStore['events'] } {
+  const { store, events } = realRunStore(after, { runs: [{ id: runId, budgetUsd: 10 }] })
   const driver = createV9TurnDriver({
     runtime: liveHostRuntime,
-    storage: {
-      event: (_runId: string, kind: string, _message: string, detail?: Record<string, unknown>) =>
-        void events.push({ kind, detail }),
-      recordLlmSpend: () => undefined,
-      reserveLlmSpend: () => ({ kind: 'reserved' }),
-    } as never,
+    storage: store,
     signal: new AbortController().signal,
-    run: {
-      id: runId,
-      projectId: `project-${runId}`,
-      budgetUsd: 10,
-      candidates: [],
-      approved: [],
-    } as never,
+    run: store.run(runId),
     pool,
     secrets: [],
     metrics: { costUsd: 0, tokens: 0, terminationReason: 'completed' },

@@ -35,8 +35,8 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
-import { bodylessExchange, wireSummariesOf } from './helpers/run-wire-summaries.ts'
-import { reviewedWitness, leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
+import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
+import { leadWitness, leadWitnessesOf, reviewedAmong } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -210,18 +210,13 @@ describe('2. a persona authority flip', () => {
   })
 
   test('through the production snapshot source: only the reached lead carries the flip', () => {
-    const judge = (rows: readonly AuthorityRow[], sealed: KernelInputSnapshotV1 = capsule()) => {
-      const storage = {
-        findingsRepo: { listRunBrokerOriginRows: () => rows },
-        getExchange: bodylessExchange,
-        listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
-        createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-      }
-      return reviewedWitness(storage, 'run-1', {
-        kisSnapshotId: 'kis-1',
-        admitClass: 'premise_gap',
-      })
-    }
+    const judge = (rows: readonly AuthorityRow[], sealed: KernelInputSnapshotV1 = capsule()) =>
+      reviewedAmong(
+        rows.map(({ origin, method, pathAndQuery: path, personaHandle: who, status }, i) => ({
+          ...{ id: `x${i}`, origin, method, path, who, status },
+        })),
+        sealed,
+      )
     assert.equal(judge(flipOn(DOC)).pollution?.code, PERSONA_AUTHORITY_CHANGED)
     assert.equal(judge(flipOn('/api/billing/2')).pollution, null)
     assert.equal(judge(flipOn(DOC, 'member_b')).pollution, null)

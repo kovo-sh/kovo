@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -20,6 +20,7 @@ import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
@@ -88,7 +89,11 @@ async function appWithAssets(
     scopePolicy: { mode: 'staging_isolated', targetOrigins, runId },
   } as unknown as Grant
   const browser = bindLiveSeamBrowser(scoped, grant, targetOrigins, () => 'ex')
-  const seam = createTestExecutionSeam({ v9ProveRoundBroker: { workerId: 'w1', broker }, browser })
+  const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: [runId] }).store,
+    v9ProveRoundBroker: { workerId: 'w1', broker },
+    browser,
+  })
   const custody = createSeamRoundCustody(createTestSeamBridgeState(runId, seam), async () =>
     assert.fail('the script sends no user.fetch'),
   )

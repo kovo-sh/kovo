@@ -7,6 +7,7 @@ import { labBootConsent } from './lab-boot-consent.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { folderNow, hasNoStartRecord, hasOtherFolder, isRestorable, isStoppedByUser, keptLabBootedAt } from './lab-folders.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { dropReadyOfOlderFiles } from './lab-standing.mjs'
 import { labFileOf } from './lab-state.mjs'
 import { whyHeld, whyNoBoot, whyOff } from './nested-labs.mjs'
 import { machineSetToShare, offSinceDown } from './runtime/index.mjs'
@@ -232,19 +233,22 @@ async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
 
 /**
  * Before a lab boot (`kovo lab boot`, or setup's first) takes the "ready" an earlier job left unread: forget it when that
- * lab is down by now (e.g. a reboot), so the caller boots afresh. That "ready" proves `repo`'s lab was booted even where
- * setup recorded no boot of it (another `--repo`, or a first boot nobody polled to its end), so {@link labLiveness} is
- * asked about `repo` as a booted app. Without such a "ready" nothing is probed. `kovo lab boot` has forgotten the end of a restore
+ * lab is down by now (e.g. a reboot) or is made of older files (`dropReadyOfOlderFiles`), so the caller boots afresh. That "ready" proves
+ * `repo`'s lab was booted even where setup recorded no boot of it (another `--repo`, or a first boot nobody polled to its end), so
+ * {@link labLiveness} is asked about `repo` as a booted app. Without such a "ready" nothing is probed. `kovo lab boot` has forgotten the end of a restore
  * by now (`dropEndedRestore`); setup's lab step may be waiting on that very restore ({@link setupLabTask}).
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
  * @param {number} deadline
+ * @returns {Promise<'boot_anew' | 'as_it_is'>} `boot_anew`: it was of older files, which a restore would bring back
  */
 export async function dropReadyOfDownLab(ctx, home, state, repo, deps, deadline) {
   const left = peekJob(home, labJobName(repo), ctx.now())
-  if (left?.kind !== 'finished' || left.result.kind !== 'ready') return
+  if (left?.kind !== 'finished' || left.result.kind !== 'ready') return 'as_it_is'
+  if (dropReadyOfOlderFiles(ctx, home, repo)) return 'boot_anew'
   /** @type {SetupState['steps']} */
   const steps = { ...state.steps, lab_boot: { status: 'done', at: new Date(ctx.now()).toISOString(), details: {} } }
   await labLivenessDroppingReady(ctx, home, { ...state, app: { kind: 'repo', path: repo }, steps }, deps, deadline)
+  return 'as_it_is'
 }
 
 /** A start job poll as a stack revival. @param {JobPoll<StartResult>} poll @returns {StartRevival} */
@@ -333,13 +337,14 @@ export async function setupLabWay(ctx, home, state, repo, deps) {
  * Docker does not say whether they are, nothing starts. A job that runs or ended unread is what the caller polls, so Docker is
  * not asked.
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {string} repo @param {JobDeps} deps
+ * @param {Awaited<ReturnType<typeof dropReadyOfDownLab>>} left
  * @returns {Promise<Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }> | AskFirst | StoppedLab | JobError>}
  */
-export async function setupLabTask(ctx, home, state, repo, deps) {
+export async function setupLabTask(ctx, home, state, repo, deps, left) {
   const way = await setupLabWay(ctx, home, state, repo, deps)
   if (way.kind === 'ask' || way.kind === 'stopped' || way.kind === 'error') return way
   const sameApp = yesFor(ctx, home, repo)
-  if (way.kind === 'boot') return setupLabBoot(home, state, repo, sameApp)
+  if (way.kind === 'boot' || left === 'boot_anew') return setupLabBoot(home, state, repo, sameApp)
   const project = labProjectName(repo)
   const job = peekJob(home, labJobName(repo), ctx.now())
   if (job !== null && job.kind !== 'crashed') return { kind: 'lab_restore', repo, sameApp }

@@ -17,7 +17,7 @@ import type {
 } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import { assertNever } from '../../src/server/engine/coding-swarm/seam-contracts.ts'
 import type { SeamBridgeState } from '../../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import type { V9Option7ExecutionSeam, V9Option7StorageSeam } from '../../src/server/engine/index.ts'
+import type { V9Option7ExecutionSeam } from '../../src/server/engine/index.ts'
 
 /** The `frontierStore` member of a seam whose test reads no checkpoint. */
 export const NO_FRONTIER_STORE: V9Option7ExecutionSeam['frontierStore'] = {
@@ -99,24 +99,18 @@ export function seamFieldsFor(
   }
 }
 
-/** A run storage seam that records no events and reads every run as approved for no persona. */
-export const INERT_TEST_SEAM_STORAGE: V9Option7StorageSeam = {
-  event: () => undefined,
-  run: id => ({ id, approvedPersonaIds: [] }),
-}
-
 /**
- * The ONE canonical typed test `V9Option7ExecutionSeam`: every required member is an explicit, legal binding (an
- * inert storage seam, no browser / cross-site reads, a refusing adjudicator egress, `unavailable` lab ports), so a
- * test overrides exactly the members its subject reads and never forges a partial seam through `unknown`. Adding a
- * required seam member breaks compilation HERE, once.
+ * The ONE canonical typed test `V9Option7ExecutionSeam`: every required member is an explicit, legal binding (no
+ * browser / cross-site reads, a refusing adjudicator egress, `unavailable` lab ports), so a test overrides exactly the
+ * members its subject reads and never forges a partial seam through `unknown`. Adding a required seam member breaks
+ * compilation HERE, once. The store has no default: a test names its own, holding the run it drives
+ * (`realRunStore`).
  */
 export function createTestExecutionSeam(
-  overrides: Partial<V9Option7ExecutionSeam> = {},
+  overrides: Partial<V9Option7ExecutionSeam> & Pick<V9Option7ExecutionSeam, 'storage'>,
 ): V9Option7ExecutionSeam {
-  const defaults: V9Option7ExecutionSeam = {
+  const defaults: Omit<V9Option7ExecutionSeam, 'storage'> = {
     ...NO_SEAM_RUN_CONTROLS,
-    storage: INERT_TEST_SEAM_STORAGE,
     hostRuntime: liveHostRuntime,
     frontierStore: NO_FRONTIER_STORE,
     getMetrics: ZERO_SEAM_METRICS,

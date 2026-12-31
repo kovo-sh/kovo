@@ -463,7 +463,9 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     selection: objectSelectionOf(s, probe),
     probeExchangeId: probe.exchangeId,
     attempt: objectAttemptOf(s, probe, cls),
-    reached: isLivePrgProbe(s, probe, anon) ? { kind: 'committed_prg' } : wireReachabilityOf(probe),
+    reached: isLivePrgProbe(s, probe, anon)
+      ? { kind: 'committed_prg' }
+      : wireReachabilityOf(probe, s),
     probeIsAnon: isAnonymousKisFact(s, probe),
     isProvenAnonCrossing:
       anonymousWriteEffect ||
@@ -584,6 +586,7 @@ function wireRowVetoEffectOf(b: BoundRowSummary): WireRowVetoEffect {
       return b.isAccessControl && b.reached.reason !== 'throttled'
         ? { kind: 'refutes_alone', target: b.target }
         : { kind: 'none' }
+    case 'attested_deletion':
     case 'sink_reached_non_2xx':
       return { kind: 'none' }
     default:
@@ -718,7 +721,8 @@ function selectFromSummaries(
     const veto = (reason: 'operation_kernel_refuted' | 'operation_anon_2xx'): void => {
       drop(r, reason)
       // An attempt answered without a 2xx never vetoes: another request on the object may still reach the sink.
-      if (b.reached.kind !== 'sink_reached_non_2xx') recordVeto(b.target)
+      if (b.reached.kind !== 'sink_reached_non_2xx' && b.reached.kind !== 'attested_deletion')
+        recordVeto(b.target)
     }
     // Recorded apart from the admission below: whether the probe was served only decides if the row can carry a lead.
     const effect = wireRowVetoEffectOf(b)

@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { GRAPHQL_DOCUMENT_PARSE_BUDGETS } from '../src/server/core/graphql/lexer.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { actorOwnerRelationOf } from '../src/server/verify/policy-corroboration/actor-standing.ts'
@@ -108,8 +109,24 @@ const record = (who: string, id: number, body?: unknown): Hit =>
 const records = (who: string, body: unknown): Hit => ask(who, '{ records { id } }', body)
 const LISTED = { data: { records: [{ id: '5' }] } }
 const ROUTES = [LEAD.pathTemplate, '/graphql#gql:query:record', '/graphql#gql:query:records']
+const oversized = (query: string): string =>
+  `${'#'.repeat(GRAPHQL_DOCUMENT_PARSE_BUDGETS.maxDocumentChars)}\n${query}`
 
 describe('a typed refusal inside a 200', () => {
+  test('an outlined read pairs only with a serve of its whole recorded document', () => {
+    const query = oversized('{ records { id } }')
+    const refused = ask(ACTOR!, query, REFUSED)
+    const served = ask(OWNER!, query, LISTED)
+    assert.deepEqual(
+      denialsIn([refused, served], ROUTES).map(d => d.kind),
+      ['route_denial'],
+    )
+    const other = ask(OWNER!, oversized('{ records { title } }'), LISTED)
+    assert.deepEqual(
+      denialsIn([refused, other], ROUTES).map(d => d.kind),
+      ['unpaired_denial'],
+    )
+  })
   test('TP: it is indexed as a denial of the object another persona was served', () => {
     const facts = denialsIn([record(ACTOR, 5, REFUSED), record(OWNER, 5)], ROUTES)
     assert.deepEqual(
@@ -369,5 +386,15 @@ describe('a persona read of its own record by its id', () => {
     assert.deepEqual(readsOf([user(8)]), [])
     const beside = ask(ACTOR!, '{ user(id: 7, orgId: 3) { id } }', { data: { user: { id: '7' } } })
     assert.deepEqual(readsOf([beside]), [])
+  })
+
+  test('only a complete, selectorless outlined answer enters the identity wire rows', () => {
+    const body = { data: { profile: { id: '7', login: ACTOR } } }
+    const match = ask(ACTOR!, oversized('{ profile: me { id login } }'), body)
+    const mismatched = ask(ACTOR!, oversized('{ profile: me { id login } }'), {
+      data: { me: body.data.profile },
+    })
+    const addressed = ask(ACTOR!, oversized('{ profile: me { details(id: 7) } }'), body)
+    assert.deepEqual(readsOf([mismatched, addressed, match]), ['x2'])
   })
 })

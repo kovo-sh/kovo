@@ -206,6 +206,18 @@ function searchFailure(
 
 type SearchEnd = 'all_tried' | 'out_of_time' | 'signed_in'
 
+/** What was refused since the press on this page cost the sign-in nothing, once the page is left. */
+interface PressedPage<Tab> {
+  readonly tab: Tab
+  readonly forgetRefusals: () => void
+}
+
+/** The page the search has open: as it opened, or a control was pressed on it. `form` is the key of the one it shows (`shownForm`). */
+type SearchPage<Tab> =
+  | { readonly phase: 'as_opened'; readonly tab: Tab }
+  | ({ readonly phase: 'shows_no_form' } & PressedPage<Tab>)
+  | ({ readonly phase: 'shows_form'; readonly form: string } & PressedPage<Tab>)
+
 async function openForm<Tab extends SignInTab>(
   first: Tab,
   search: FormSearch<Tab>,
@@ -219,34 +231,26 @@ async function openForm<Tab extends SignInTab>(
   let cover: ClickCover | null = null
   let closed: string | null = null
   let ended: SearchEnd = 'all_tried'
-  let tab = first
-  /** The page of `tab` is as it opened: no control was pressed on it. */
-  let untouched = true
-  /** The form `tab` shows now. */
-  let showing: string | null = null
+  let open = { phase: 'as_opened', tab: first } as SearchPage<Tab>
   /** The longest that one press, and that opening the page in a new browser, took so far; null before it was done. */
   let pressMs = 0
   let openMs: number | null = null
   /** How long the first page took until its controls could be tried. */
   const settledMs = Date.now() - (deadlineMs - timeoutMs)
-  /** What was refused since the last press cost the sign-in nothing, once its page is left. */
-  let forgetRefusals = (): void => {}
   const left = (): number => Math.max(1, deadlineMs - Date.now())
 
   const openAgain = async (): Promise<void> => {
     const startedMs = Date.now()
-    forgetRefusals()
-    tab = await openSignInPage()
-    await settled(tab, groups, left())
-    untouched = true
-    showing = null
+    if (open.phase !== 'as_opened') open.forgetRefusals()
+    open = { phase: 'as_opened', tab: await openSignInPage() }
+    await settled(open.tab, groups, left())
     openMs = Math.max(openMs ?? 0, Date.now() - startedMs)
   }
   /** Whether one more control can be tried from here, and a form already found be opened again after it. */
   const timeForNext = (): boolean => {
     // A form is not given up on a guess: a new browser is taken to be as slow as the first page was, until one was opened.
     const openingMs = openMs ?? (forms.size > 0 ? settledMs : 0)
-    const nextMs = (untouched ? 0 : openingMs) + pressMs
+    const nextMs = (open.phase === 'as_opened' ? 0 : openingMs) + pressMs
     const againMs = forms.size > 0 ? openingMs + pressMs : 0
     return Date.now() + nextMs + againMs <= deadlineMs
   }
@@ -254,29 +258,31 @@ async function openForm<Tab extends SignInTab>(
     ({ kind: 'covered', cover: { element, escape: 'not_pressed' } }) as const
   /** Press `control` on a page nothing was pressed on, and see which form that shows. */
   const press = async ({ control }: PageControl) => {
+    const { tab } = open
     const path = await clearPath(tab.page, tab.page.locator(control), 'none')
     if (path.kind === 'covered') return path
     if (path.kind === 'opened') closed ??= path.closed
-    untouched = false
     let shows = false
-    const at = tab
     // Beside the forms of the page itself, only the look at all of them tells a new one.
     const opened: readonly StepWait[] =
       before === 'no_form'
         ? [visible(identifier), visible(password)]
-        : [visible({ shown: async () => (await shownForm(at, search, before)) !== null })]
-    void firstReached(at.page, opened, left()).then(reached => (shows = reached !== null))
+        : [visible({ shown: async () => (await shownForm(tab, search, before)) !== null })]
+    void firstReached(tab.page, opened, left()).then(reached => (shows = reached !== null))
     const limits = {
       clickMs: Math.min(5_000, left()),
       quietMs: SIGN_IN_STEP_BUDGET.quietSettleMs,
       timeoutMs: left(),
     }
     const went = await followControl(tab, control, search, limits, () => shows)
-    forgetRefusals = went.forgetRefusals
+    const { forgetRefusals } = went
+    open = { phase: 'shows_no_form', tab, forgetRefusals }
     if (!went.clicked && went.provider !== null) return { kind: 'led_on' } as const
     const form = await shownForm(tab, search, before)
-    showing = form?.key ?? null
-    if (form !== null) return { kind: 'form', form } as const
+    if (form !== null) {
+      open = { phase: 'shows_form', form: form.key, tab, forgetRefusals }
+      return { kind: 'form', form } as const
+    }
     // A window that came after the look above took the click.
     const over = went.clicked ? null : await coverOf(tab.page.locator(control))
     if (over !== null) return covered(over)
@@ -289,11 +295,11 @@ async function openForm<Tab extends SignInTab>(
   }
 
   search: for (const group of groups) {
-    if (!untouched) await openAgain()
-    for (const next of await controlsOf(tab.page, group)) {
+    if (open.phase !== 'as_opened') await openAgain()
+    for (const next of await controlsOf(open.tab.page, group)) {
       assertLive()
       let inTime = timeForNext()
-      if (inTime && !untouched) {
+      if (inTime && open.phase !== 'as_opened') {
         await openAgain()
         // Only now is it known what opening costs here. The form found before can still be opened on this page.
         inTime = timeForNext()
@@ -301,7 +307,8 @@ async function openForm<Tab extends SignInTab>(
       if (!inTime) {
         ended = 'out_of_time'
         // Nothing was pressed on this page, so what lies over it came by itself.
-        const over = untouched ? await coverOf(tab.page.locator(next.control)) : null
+        const over =
+          open.phase === 'as_opened' ? await coverOf(open.tab.page.locator(next.control)) : null
         if (over !== null) ({ cover } = covered(over))
         break search
       }
@@ -309,7 +316,7 @@ async function openForm<Tab extends SignInTab>(
       const outcome = await press(next)
       pressMs = Math.max(pressMs, Date.now() - startedMs)
       // The page went on to the sign-in provider by itself, as it does for every visitor who is not signed in.
-      if (outcome.kind === 'led_on') return { tab, by: 'itself' }
+      if (outcome.kind === 'led_on') return { tab: open.tab, by: 'itself' }
       if (outcome.kind === 'covered') {
         cover = outcome.cover
         continue
@@ -327,14 +334,14 @@ async function openForm<Tab extends SignInTab>(
     if (forms.size > 0) break
     if (group !== groups.at(-1) || search.handOff.kind === 'none') continue
     // No control leads anywhere, but the page may go on to the sign-in provider by itself a little later.
-    if (!untouched) await openAgain()
-    await firstReached(tab.page, search.starts, left())
+    if (open.phase !== 'as_opened') await openAgain()
+    await firstReached(open.tab.page, search.starts, left())
     for (const { selector } of search.starts)
-      if (await isShown(tab.page, selector)) return { tab, by: 'itself' }
+      if (await isShown(open.tab.page, selector)) return { tab: open.tab, by: 'itself' }
   }
   if (forms.size === 0 && before === 'password_forms') {
-    if (!untouched) await openAgain()
-    return { tab, by: 'itself' }
+    if (open.phase !== 'as_opened') await openAgain()
+    return { tab: open.tab, by: 'itself' }
   }
   const own = [...forms].filter(([, { fit }]) => fit === 'account')
   // To an account with a password, an address field alone may be a newsletter's or the first step of a sign-in.
@@ -360,10 +367,10 @@ async function openForm<Tab extends SignInTab>(
       ...{ type: 'auth.sign_in_form.opened', control: by.name, pressed: pressed.length, ended },
     }),
   )
-  if (showing === key) return { tab, by: 'pressed' }
-  if (!untouched) await openAgain()
+  if (open.phase === 'shows_form' && open.form === key) return { tab: open.tab, by: 'pressed' }
+  if (open.phase !== 'as_opened') await openAgain()
   const again = await press(by)
-  if (again.kind === 'form') return { tab, by: 'pressed' }
+  if (again.kind === 'form') return { tab: open.tab, by: 'pressed' }
   if (again.kind === 'covered') cover = again.cover
   throw failed()
 }

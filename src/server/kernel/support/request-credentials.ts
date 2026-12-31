@@ -624,11 +624,14 @@ function headerPlaneParity(a: FactExchange, b: FactExchange): 'distinct' | 'unkn
   return contrast === 'disjoint' ? 'distinct' : 'unknown'
 }
 
-/** Run-scoped HMACs of the credential atoms the persona vault put on this hop (empty when `unbound`). */
-const vaultAtomHmacs = (
-  c: NonNullable<FactExchange['wireAuthCustody']>,
-): readonly WireBindingHmac[] =>
-  c.hostPersonaBinding.kind === 'persona' ? c.hostPersonaBinding.atomHmacs : []
+/**
+ * Run-scoped HMACs of the credential atoms the persona vault put on this hop, and of the session cookies proven to be
+ * renewed beside them (empty when `unbound`).
+ */
+const vaultAtomHmacs = ({
+  hostPersonaBinding: b,
+}: NonNullable<FactExchange['wireAuthCustody']>): readonly WireBindingHmac[] =>
+  b.kind === 'persona' ? [...b.atomHmacs, ...(b.companionRenewal?.atomHmacs ?? [])] : []
 
 /**
  * R3-05 P0 017735a066ce: two keyed custody sides whose atom sets differ. The run-scoped HMAC is the credential value,

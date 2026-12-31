@@ -25,6 +25,7 @@ import type {
   RefreshTrigger,
 } from './persona-auth-types.ts'
 import {
+  asksForRequest,
   credentialGeneration,
   PersonaRateLimitedError,
   PersonaUnreachableError,
@@ -92,6 +93,8 @@ interface PersonaSessionPoolEntry {
   onRefreshError?: (error: unknown) => void
   /** The renewal in progress (`null` = none). */
   renewing: Promise<PersonaSessionRefreshOutcome> | null
+  /** Of the last renewal: whether a request waits for it. */
+  requestAsks: AbortController
   /** What the last renewal was started for. */
   renewingFor: RefreshTrigger['kind'] | null
   /** Announces a committed renewal to the run's observers. */
@@ -100,6 +103,8 @@ interface PersonaSessionPoolEntry {
   lastRefreshedAt: number
   consecutiveFailures: number
   nextRetryAt: number
+  /** Until when the app lets nobody sign in, by its own answer to the last renewal. */
+  throttledUntil: number
   circuitOpenUntil: number
   /** Generation minted by the last successful upstream refresh (`0` = none yet). */
   refreshedGeneration: number
@@ -336,6 +341,7 @@ export class PersonaSessionPool {
       existing.generation += 1
       existing.consecutiveFailures = 0
       existing.nextRetryAt = 0
+      existing.throttledUntil = 0
       existing.circuitOpenUntil = 0
       return
     }
@@ -347,6 +353,7 @@ export class PersonaSessionPool {
       session: registration.session,
       allowlist: [...registration.allowlist],
       renewing: null,
+      requestAsks: new AbortController(),
       renewingFor: null,
       announce: rotation => {
         for (const observer of this.observers.get(effectiveRunId ?? '') ?? []) observer(rotation)
@@ -358,6 +365,7 @@ export class PersonaSessionPool {
       lastRefreshedAt: 0,
       consecutiveFailures: 0,
       nextRetryAt: 0,
+      throttledUntil: 0,
       circuitOpenUntil: 0,
       refreshedGeneration: 0,
       succeededGeneration: 0,
@@ -413,6 +421,11 @@ export class PersonaSessionPool {
     return this.resolveEntry(handle, runId)?.refreshCount ?? 0
   }
 
+  /** The app throttled the last renewal, and its wait is not over: that renewal did not fail, it is still to come. */
+  isThrottled(handle: string, runId?: string): boolean {
+    return (this.resolveEntry(handle, runId)?.throttledUntil ?? 0) > this.policy.now()
+  }
+
   isExpired(handle: string, runId?: string, skewMs = 5_000): boolean {
     const entry = this.resolveEntry(handle, runId)
     if (!entry) return true
@@ -433,6 +446,7 @@ export class PersonaSessionPool {
     entry.generation += 1
     entry.consecutiveFailures = 0
     entry.nextRetryAt = 0
+    entry.throttledUntil = 0
     entry.circuitOpenUntil = 0
     return entry.generation
   }
@@ -472,6 +486,7 @@ export class PersonaSessionPool {
     if (error instanceof PersonaRateLimitedError) {
       const askedMs = (error.retryAfterSec ?? 0) * 1_000
       entry.nextRetryAt = now + Math.max(policy.failureBackoffBaseMs, askedMs)
+      entry.throttledUntil = entry.nextRetryAt
       return
     }
     entry.consecutiveFailures += 1
@@ -497,6 +512,8 @@ export class PersonaSessionPool {
     const joined = entry.renewing !== null
     const joinedFor = joined ? entry.renewingFor : trigger.kind
     entry.renewingFor = joinedFor
+    if (!joined) entry.requestAsks = new AbortController()
+    if (asksForRequest(trigger)) entry.requestAsks.abort()
     entry.renewing ??= PersonaSessionPool.runRefresh(entry, refresh, trigger).finally(() => {
       entry.renewing = null
     })
@@ -563,7 +580,7 @@ export class PersonaSessionPool {
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
     try {
-      const next = await refresh(trigger)
+      const next = await refresh(trigger, entry.requestAsks.signal)
       const stale = superseded()
       if (stale) return stale
       if (next === 'unchanged') return 'unchanged'
@@ -580,6 +597,7 @@ export class PersonaSessionPool {
       entry.lastRefreshedAt = policy.now()
       if (!priorRefreshDead) entry.consecutiveFailures = 0
       entry.nextRetryAt = 0
+      entry.throttledUntil = 0
       entry.circuitOpenUntil = 0
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err

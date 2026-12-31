@@ -174,7 +174,12 @@ const get = (
   ...{ runKey: 'run', ...X, persona: labPersona('m', 'bearer', 'tok_mmmmmmmmmmmm') },
   ...page(template, search),
   ...{ method: 'GET', mutating: false, status: 200, startedAt: 50 },
-  ...{ servedGeneration: credentialGeneration(0), callerAuthHeaders: [], withheldAuthHeaders: [] },
+  ...{
+    servedGeneration: credentialGeneration(0),
+    callerAuthHeaders: [],
+    withheldAuthHeaders: [],
+    declared: false,
+  },
   wireCookies: { sent: new Map(cookies), jarAdopts: false },
 })
 const keyOf = (pathAndQuery: string) => `run\0m\0${pathAndQuery}`

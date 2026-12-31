@@ -1,10 +1,14 @@
 /**
  * Whom a credential minted on a `kovo.jar()` signs in (`layer: verify`, pure over recorded exchanges). The jar seal
  * (`prove-auth-jar-transition.ts`) proves that a fresh credential rode a read, never whose it is; the read's own answer
- * says that, at a JSON leaf that serves an identity the host attests for one persona. Shared by the login-stage step-up
+ * says that, at a JSON or HTML leaf that serves an identity the host attests for one persona. Shared by the login-stage step-up
  * settlement and the account takeover producer (`prove-auth-jar-takeover.ts`).
  */
+import { hasMediaType } from '../../core/http/header-read.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { responseLeaves } from '../../kernel/support/response-leaves.ts'
+import { assertNever } from '../../run-status.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -27,8 +31,41 @@ function readJsonLeaf(root: unknown, segs: readonly string[]): unknown {
   return cur
 }
 
+/** A recorded answer as the principal binding reads it; `unread`: neither a JSON object nor a whole HTML page. */
+type AccountAnswer =
+  | { readonly kind: 'json'; readonly root: Readonly<Record<string, unknown>> }
+  /** The page's text nodes and attribute values, each by its place in the markup. */
+  | { readonly kind: 'html'; readonly leaves: ReadonlyMap<string, string> }
+  | { readonly kind: 'unread' }
+
+function accountAnswerOf(factLog: HostFactLog, exchangeId: string): AccountAnswer {
+  const step = factLog.toImpactStep(exchangeId)
+  if (isRecord(step?.json)) return { kind: 'json', root: step.json }
+  const { responseHeaders: headers, body } = step ?? {}
+  if (body === undefined || step?.json !== undefined || carriesBrokerCutMark(headers))
+    return { kind: 'unread' }
+  if (!hasMediaType(headers, 'text/html')) return { kind: 'unread' }
+  const page = responseLeaves({ body, json: undefined }, 'exact')
+  return page.kind === 'markup' ? { kind: 'html', leaves: page.leaves } : { kind: 'unread' }
+}
+
+/** The leaf `answer` serves at `path`: an own-property path of a JSON answer, or the one place of an HTML leaf. */
+function leafAt(answer: AccountAnswer, path: readonly string[]): unknown {
+  switch (answer.kind) {
+    case 'json':
+      return readJsonLeaf(answer.root, path)
+    case 'html':
+      return path.length === 1 ? answer.leaves.get(path[0]!) : undefined
+    case 'unread':
+      return undefined
+    default:
+      return assertNever(answer, 'AccountAnswer')
+  }
+}
+
 /**
- * Every own-property path of the exchange's JSON answer that serves an identity the host attests for `persona`: the leaves
+ * Every place of the exchange's answer that serves an identity the host attests for `persona`: an own-property path of a
+ * JSON object, or a whole text node or attribute value of an HTML page. These are the leaves
  * {@link resolveElevatedPrincipal} can bind that persona at (`[]`: none, or the host attests no identity for it).
  */
 export function principalLeafPathsOf(
@@ -37,10 +74,15 @@ export function principalLeafPathsOf(
   { exchangeId }: Pick<RecordedProveExchange, 'exchangeId'>,
 ): readonly (readonly string[])[] {
   const identity = proberIdentityAttestationOf(factLog, persona)
-  const root = factLog.toImpactStep(exchangeId)?.json
-  if (identity.kind !== 'attested' || !isRecord(root)) return []
+  if (identity.kind !== 'attested') return []
+  const answer = accountAnswerOf(factLog, exchangeId)
+  if (answer.kind === 'unread') return []
+  if (answer.kind === 'html')
+    return [...answer.leaves].flatMap(([at, v]) => (identity.identities.has(v) ? [[at]] : []))
   const paths: (readonly string[])[] = []
-  const stack: (readonly [Readonly<Record<string, unknown>>, readonly string[]])[] = [[root, []]]
+  const stack: (readonly [Readonly<Record<string, unknown>>, readonly string[]])[] = [
+    [answer.root, []],
+  ]
   for (let next = stack.pop(); next; next = stack.pop()) {
     const [node, at] = next
     for (const [key, value] of Object.entries(node)) {
@@ -51,6 +93,17 @@ export function principalLeafPathsOf(
   }
   return paths
 }
+
+/** {@link hasPrincipalLeafMismatch} over two pages: a place that names the enrolled principal now names another. */
+const hasPageMismatch = (
+  enroll: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+  identities: ReadonlySet<string>,
+): boolean =>
+  [...enroll].some(([at, v]) => {
+    const shown = after.get(at)?.toLowerCase()
+    return identities.has(v.toLowerCase()) && shown !== undefined && shown !== v.toLowerCase()
+  })
 
 /**
  * True iff `enroll` carries a leaf equal to one of `identities` (the enrolled persona id / named tenant) at some
@@ -106,12 +159,14 @@ export function resolveElevatedPrincipal(
   const unmatched = { kind: 'unmatched' } as const
   const enrollInfo = personaInfoOf(core, enroll.actorPersona)
   if (!enrollInfo.authenticated) return unmatched
-  const enrollJson = factLog.toImpactStep(enroll.exchangeId)?.json
-  const afterJson = factLog.toImpactStep(after.exchangeId)?.json
-  const eLeaf = readJsonLeaf(enrollJson, identityPath)
-  if (!isNonEmptyScalar(eLeaf) || readJsonLeaf(afterJson, identityPath) !== eLeaf) return unmatched
-  if (readJsonLeaf(factLog.toImpactStep(before.exchangeId)?.json, identityPath) === eLeaf)
-    return unmatched
+  const [enrolled, prior, shown] = [enroll, before, after].map(e =>
+    accountAnswerOf(factLog, e.exchangeId),
+  ) as [AccountAnswer, AccountAnswer, AccountAnswer]
+  const eLeaf = leafAt(enrolled, identityPath)
+  if (!isNonEmptyScalar(eLeaf) || leafAt(shown, identityPath) !== eLeaf) return unmatched
+  if (leafAt(prior, identityPath) === eLeaf) return unmatched
+  // One more element above it moves every later place of a page, so a page may name the principal nowhere at all.
+  if (prior.kind === 'html' && [...prior.leaves.values()].includes(String(eLeaf))) return unmatched
   const identity = proberIdentityAttestationOf(factLog, enroll.actorPersona)
   if (identity.kind !== 'attested' || !identity.identities.has(String(eLeaf)))
     return { kind: 'unattested' }
@@ -120,6 +175,12 @@ export function resolveElevatedPrincipal(
     identities.add(enrollInfo.tenant.trim().toLowerCase())
   }
   for (const id of identity.identities) identities.add(id.toLowerCase())
-  if (hasPrincipalLeafMismatch(enrollJson, afterJson, identities)) return unmatched
+  const isMismatch =
+    enrolled.kind === 'html' && shown.kind === 'html'
+      ? hasPageMismatch(enrolled.leaves, shown.leaves, identities)
+      : enrolled.kind !== 'json' ||
+        shown.kind !== 'json' ||
+        hasPrincipalLeafMismatch(enrolled.root, shown.root, identities)
+  if (isMismatch) return unmatched
   return { kind: 'bound', principal: enroll.actorPersona }
 }

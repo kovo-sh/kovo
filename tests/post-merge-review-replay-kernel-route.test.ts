@@ -80,6 +80,7 @@ function fixture(t: TestContext, routed: boolean) {
   const bin = join(dir, 'bin')
   mkdirSync(gate, { recursive: true })
   mkdirSync(bin, { recursive: true })
+  writeFileSync(join(gate, 'coord-backlog.jsonl'), '')
   const shim = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
     chmodSync(join(bin, name), 0o755)

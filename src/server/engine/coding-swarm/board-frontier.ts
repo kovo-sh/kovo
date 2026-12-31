@@ -43,7 +43,8 @@ import {
   unplacedGraphqlNameOf,
   type UnplacedGraphqlRow,
 } from './unplaced-graphql-frontier.ts'
-import { is2xx, type OpenOperationRow, type ProberOwnerPair } from './unproved-operations.ts'
+import { is2xx } from './catch-all-projection.ts'
+import type { OpenOperationRow, ProberOwnerPair } from './unproved-operations.ts'
 
 /** One exchange as the ledger sighted it: the operation it reached and the persona that sent it. */
 interface SightedOperation extends FrontierOperation {
@@ -318,11 +319,9 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
       const facts = [
         `answered=${answeredOf(item.row, Object.keys(answeringPersonas))}`,
         // Whom it refused, and who has not been tried: one persona's refusal is no answer for another.
-        ...(refused.length > 0
-          ? [
-              `refusedPersonas=${answeredOf(item.row, refused)}`,
-              `untestedPersonas=${item.untestedPersonas.join(',') || 'none'}`,
-            ]
+        ...(refused.length > 0 ? [`refusedPersonas=${answeredOf(item.row, refused)}`] : []),
+        ...(item.untestedPersonas.length > 0
+          ? [`untestedPersonas=${item.untestedPersonas.join(',')}`]
           : []),
         `coverage=${personaCoverage}`,
         `proveAttempts=${proveAttempts}`,

@@ -12,6 +12,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   readSignInRequest,
   type SignInDestination,
@@ -42,7 +43,7 @@ const RIGHT = JSON.stringify({ email: ADA.email, password: ADA.password, returnS
 const signInBrowser = (
   lab: { readonly routes: LabVendorRoutes },
   typed: () => TypedFirebaseAccount | null = () => TYPED,
-) => vendorBrowser(lab, { kind: 'sign_in', typed })
+) => vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed })
 const right: Asked = { url: SIGN_IN_URL, body: RIGHT }
 
 describe('the password at the service', () => {
@@ -207,10 +208,10 @@ describe('the password at the service', () => {
     test(`one that also stands in ${what} still signs in`, async t => {
       const lab = await startReviewLab(t)
       const typed = () => ({ password, account: ADA.email })
-      const send = vendorBrowser(lab, { kind: 'sign_in', typed }, [password])
+      const send = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed }, [password])
       const body = JSON.stringify({ email: ADA.email, password, returnSecureToken: true })
       assert.equal(await send({ url: SIGN_IN_URL, body }), 'answered 200', 'without the header')
-      const next = vendorBrowser(lab, { kind: 'sign_in', typed }, [password])
+      const next = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed }, [password])
       assert.equal(await next({ url: SIGN_IN_URL, headers: header, body }), 'answered 200')
     })
 

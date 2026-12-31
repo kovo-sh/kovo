@@ -36,6 +36,7 @@ import {
   authBypassDenies,
   isAnonymousPathLeavingRedirect,
   transcriptEntryToControlExchange,
+  type SelfSabotageCause,
 } from '../../../proof-kernel/control-legitimacy.ts'
 import { normalizeRoutePath } from '../../../proof-kernel/control-route-template.ts'
 import { evaluateMustBeNonPublicStage } from '../../../proof-kernel/publicness.ts'
@@ -162,6 +163,8 @@ export type AuthBypassCausalVerdict =
       /** The code of the shared kernel stage that refused the pair (`null`: a guard of this adapter did). */
       readonly stageCode: string | null
       readonly reason: string
+      /** The typed cause behind the `self_sabotaged_control` stage code (`null`: any other refusal). */
+      readonly selfSabotageCause: SelfSabotageCause | null
     }
 
 type Miss = Extract<AuthBypassCausalVerdict, { readonly confirmed: false }>
@@ -169,7 +172,8 @@ const no = (
   rejectedBy: AuthBypassCausalReject,
   reason: string,
   stageCode: string | null = null,
-): Miss => Object.freeze({ confirmed: false, rejectedBy, stageCode, reason })
+  selfSabotageCause: SelfSabotageCause | null = null,
+): Miss => Object.freeze({ confirmed: false, rejectedBy, stageCode, reason, selfSabotageCause })
 
 // ---- One sealed arm in the entry shape the shared control-legitimacy and evidence-binding readers take. ----
 
@@ -295,7 +299,10 @@ function controlMiss(control: ArmEntry, probe: ArmEntry, run: readonly RunEntry[
     allEntries: run.map(transcriptEntryToControlExchange),
     requireAnonymousAblation: true,
   })
-  if (!legit.ok) return no('auth_bypass_control_illegitimate', legit.reason, legit.rejectedBy)
+  if (!legit.ok) {
+    const { reason, rejectedBy, selfSabotageCause } = legit
+    return no('auth_bypass_control_illegitimate', reason, rejectedBy, selfSabotageCause)
+  }
   // A surface any bare anonymous caller of the run already reached is public: its denied control gates nothing. A replay
   // of a request the query or body of which carries the bypass is the probe again, never a bare caller.
   const isBypassReplay = (e: RunEntry): boolean => isReplay(probe, e) && !isReplay(control, probe)

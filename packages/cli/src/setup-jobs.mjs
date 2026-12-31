@@ -23,7 +23,7 @@ import { clearKeptByUninstall, clearStoppedByDown, hasNoStartRecord, lastStart, 
 import { newsOf, takeLabNews, tellLabNews } from './lab-news.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { shutdownWarning } from './lab-shutdown-warning.mjs'
-import { labMadeOf, recordStanding } from './lab-standing.mjs'
+import { changedMeanwhile, labFilesNow, labMadeOf, recordStanding } from './lab-standing.mjs'
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { loadVendorServices } from './lab-vendor-catalog.mjs'
 import { labVmDeps } from './lab-vm.mjs'
@@ -451,18 +451,20 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         const moved = await enableLocalLabAnswering(local, home, deps)
         if (moved.kind === 'failed') return { kind: 'error', reason: moved.reason, fixes: moved.fixes }
       }
-      /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, source: import('./setup-windows.mjs').LabCopy }[]} */
+      /** @type {{ madeOf: import('./lab-standing.mjs').MadeOf, files: import('./lab-app-files.mjs').AppFiles,
+       *   source: import('./setup-windows.mjs').LabCopy }[]} */
       const read = []
       let last = JOB_STARTING
       const onStage = progress => onProgress((last = progress))
       const booted = await withHostPorts(ctx, home, task.repo, deps, await deps.labBoot(ctx, {
         repo: task.repo,
         labSource: async () => {
-          const madeOf = labMadeOf(ctx, task)
+          const files = labFilesNow(task)
+          const madeOf = labMadeOf(ctx, task, files)
           const source = await copyForEngine(ctx, deps, task.repo, onProgress)
           if (source.kind !== 'blocked') {
             onSource(source)
-            read.push({ madeOf, source })
+            read.push({ madeOf, files, source })
           }
           return source
         },
@@ -484,7 +486,11 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
         sameApp: task.sameApp ?? null,
         fetch: outsideFetch,
       }))
-      if (booted.kind === 'ready') for (const { madeOf, source } of read) recordStanding(home, task.repo, madeOf, { ...booted, source })
+      const started = read.at(-1)
+      if (booted.kind === 'ready' && started !== undefined) {
+        const { madeOf, files, source } = started
+        recordStanding(home, task.repo, madeOf, { ...booted, source }, changedMeanwhile(files, labFilesNow(task)))
+      }
       return withShutdownWarning(ctx, home, task.repo, deps, booted)
     }
     case 'lab_restore': {

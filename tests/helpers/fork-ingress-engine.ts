@@ -106,7 +106,7 @@ const VITALITY_FORMAT = '{{.Name}}\t{{.State.Status}}'
 
 /** What the engine says of a container launched with `run`: its boot. */
 const bootAnswer = (run: readonly string[]): string =>
-  JSON.stringify([`${nameOf(run)}-id`, '2026-01-01T00:00:00Z'])
+  JSON.stringify([idOf(nameOf(run)), '2026-01-01T00:00:00Z'])
 
 /** `inner` plus the attach runs' proxies; every fork they reach is answered by `app`. */
 export function withForkIngress(

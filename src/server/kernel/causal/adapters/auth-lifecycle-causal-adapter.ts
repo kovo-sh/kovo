@@ -69,6 +69,10 @@ export {
   type RevocationScope,
   type TemporalRevocationEvidence,
 } from './temporal-revocation-adapter.ts'
+export type {
+  ColdRestartAttestation,
+  TemporalRestartBoundary,
+} from './temporal-revocation-restart.ts'
 
 // ---- jwt_oauth_bypass ----
 

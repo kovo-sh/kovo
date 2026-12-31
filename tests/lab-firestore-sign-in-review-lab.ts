@@ -14,6 +14,7 @@ import {
   LabVendorSession,
   matchLabVendorHost,
 } from '../src/server/boundary/egress/lab-vendor-route.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { ADA, WEB_KEY, type FirebaseLab } from './helpers/firebase-sign-in-lab.ts'
 import type { Came } from './helpers/firebase-sign-in-review-lab.ts'
@@ -134,7 +135,7 @@ export interface Answered {
 /** One sign-in browser of Kovo's without the browser: the production route, from `exchange` on. */
 export function signInBrowser({ routes }: { readonly routes: LabVendorRoutes }) {
   const typed = { password: ADA.password, account: ADA.email }
-  const session = new LabVendorSession({ kind: 'sign_in', typed: () => typed })
+  const session = new LabVendorSession({ kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => typed })
   const over = new AbortController()
   const send = async ({ url: href, method, headers = {}, body }: Asked): Promise<Answered> => {
     const url = new URL(href)

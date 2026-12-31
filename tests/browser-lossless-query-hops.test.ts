@@ -224,6 +224,21 @@ describe('BG: an unanswered background read never aborts an attributed phase', (
     assert.equal(r.count(BACKGROUND), 2)
   })
 
+  test('a lost GraphQL query by POST is a background read; a lost mutation still refuses', async () => {
+    const lostBesideWrite = (query: string) => {
+      const r = openRound()
+      const probe = async () => {
+        const page = r.page('outsider')
+        const body: TappedBody = { kind: 'text', text: JSON.stringify({ query }) }
+        page.lost({ method: 'POST', path: '/graphql', body })
+        await page.hop({ method: 'POST', path: '/notes/9/archive', resourceType: 'fetch' })
+      }
+      return r.diff({ probe })
+    }
+    assert.equal((await lostBesideWrite('query { me { id } }')).probe, 'POST /notes/9/archive')
+    await assert.rejects(lostBesideWrite('mutation { signOut { id } }'), isNoLedgerRow)
+  })
+
   test("beside a page visit's document, but never when the lost hop is itself a document", async () => {
     const visit: BrowserArmReceiptOf = recorded => ({ kind: 'visit', exchange: recorded[0]! })
     const run = (resourceType: string) => {

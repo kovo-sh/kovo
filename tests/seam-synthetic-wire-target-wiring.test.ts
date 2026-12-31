@@ -32,6 +32,7 @@ import { matchedFact } from '../src/server/verify/coding-prove/prove-prior-run-g
 import { decodedRequestOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -107,6 +108,7 @@ function harness() {
   } as unknown as V9EgressCtx
   const transport = createV9BrokerTransport(ctx)
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: [runId] }).store,
     swarmRuntime: { factLog, persistSwarmLead: () => {} },
     v9Transport: transport,
   })

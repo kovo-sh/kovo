@@ -63,7 +63,7 @@ function exclusiveWindowOf(
     core.evidence,
     state.exchanges,
     judgedQuiesceSpan(state.exchanges),
-    roundQuiesceScopeOf(core, state.session),
+    roundQuiesceScopeOf(core, state.session, 'none'),
   )
   const isQuiet = quiesce.kind === 'run_window' && quiesce.proof.kind === 'broker_origin_quiesced'
   return isQuiet && !quiesce.proof.uncertainEpoch && quiesce.proof.foreignMutationsInWindow === 0

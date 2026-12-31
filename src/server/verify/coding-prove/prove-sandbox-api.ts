@@ -13,7 +13,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { type CsrfBinding, parseCsrfBinding } from './prove-csrf-binding.ts'
-import { type FetchRedirectMode, normalizeFetchInit } from './prove-fetch-init.ts'
+import { type FetchRedirectMode, KOVO_HTTP_USAGE, normalizeFetchInit } from './prove-fetch-init.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import {
@@ -37,19 +37,12 @@ import {
 } from '../../protocol/request-body-encoder.ts'
 
 export * from './prove-handle-subst.ts'
+export { KOVO_HTTP_OPTION_KEYS } from './prove-fetch-init.ts'
 export { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 export {
   buildProveSandboxGlobals,
   type ProveScriptGlobals,
 } from './prove-sandbox-realm-membrane.ts'
-
-const KOVO_HTTP_REQ_FIELDS =
-  'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
-  'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
-  "skipOrigin?, csrf?: 'omit' | { from, to }, raw429?, redirect?: 'manual' | 'error' | 'follow'"
-const KOVO_HTTP_USAGE =
-  `user.fetch(url: string | URL, { ${KOVO_HTTP_REQ_FIELDS} }); ` +
-  'user = kovo.user(id) or a kovo.users member'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
@@ -81,25 +74,6 @@ interface NormalizedProveHttpCall {
 interface NormalizedUserFetchCall extends NormalizedProveHttpCall {
   readonly csrf: RuntimeCsrfMode | CsrfBinding | undefined
 }
-
-/** Every option key a `kovo.http` request object may carry; anything else is a misuse (never silently dropped). */
-const KOVO_HTTP_OPTIONS = {
-  url: true,
-  method: true,
-  headers: true,
-  query: true,
-  cookies: true,
-  body: true,
-  json: true,
-  form: true,
-  bodyBase64: true,
-  multipart: true,
-  skipOrigin: true,
-  csrf: true,
-  raw429: true,
-  redirect: true,
-}
-export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
   return val !== null && typeof val === 'object' && !Array.isArray(val)
@@ -246,8 +220,6 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
     throw misuse('persona must be a non-empty string')
   }
   const raw = normalizeFetchInit(shaped, misuse)
-  const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
-  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']
   if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0)
     throw misuse('url must be a non-empty string')
@@ -270,9 +242,10 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedUserFetchCall {
   }
   const headerFields = new Map<string, string>()
   for (const [k, v] of realmHeaders ?? Object.entries(rawHeaders ?? {})) {
+    if (v === undefined) continue
     // Only a host primitive is ever coerced; a record (a structured mint, a nested object, a function stand-in) never
     // is (its `toString` / `valueOf` would run here): name the field to send instead.
-    if (v === null || v === undefined || isPrimitive(v)) headerFields.set(k, String(v))
+    if (v === null || isPrimitive(v)) headerFields.set(k, String(v))
     else throw misuse(`"headers.${k}" must be a string, number, or boolean`)
   }
   const headers = Object.fromEntries(headerFields)

@@ -2,7 +2,9 @@
  * Always-on shared-persona auth custody (Council #46 S1): the run-scoped liveness sentinel, in-band rotation escrow,
  * self-brick quarantine and `[auth_degraded]` health the broker keeps for every shared persona session, re-auth or not.
  *
- * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Death is CONFIRMED only when the
+ * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Every recovery of a shared session, the
+ *   broker-wide re-auth included, first asks the page the account's sign-in is checked on ({@link sessionLives},
+ *   `persona-session-standing.ts`). Without such an answer death is CONFIRMED only when the
  *   persona's known-2xx liveness template (its first `2xx` GET) now answers 401 / 419 / 440. A GET template that answered
  *   `2xx` earlier in the run and now answers 401 / 419 / 440 is promoted to the liveness template. Every witness must
  *   answer non-`2xx` to ONE anonymous GET first (`persona-liveness-gate.ts`): a public route never proves a session.
@@ -66,6 +68,8 @@ import {
 } from './persona-auth-lifecycle.ts'
 import { PersonaIdentityReads } from './persona-identity-reads.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
+import { PersonaSessionStanding } from './persona-session-standing.ts'
+import { noteUncheckedEnd, PersonaSessionWindows } from './persona-session-window.ts'
 import {
   credentialDependentResponse,
   PersonaDeathAttribution,
@@ -162,6 +166,9 @@ export class PersonaAuthCustody {
   readonly witnesses = new PersonaWitnessStore()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
+  /** When each session was last named by its check page, and whether that page found it over. */
+  readonly sessionWindows = new PersonaSessionWindows()
+  private readonly standing = new PersonaSessionStanding(this.gate, this.sessionWindows)
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
   private witnessesOmitted = 0
@@ -195,6 +202,11 @@ export class PersonaAuthCustody {
   ): CustodyDenial | null {
     const degraded = (handle: string) => this.degradedDenial(hop.runKey, handle, req, now)
     return custodyDenialOf(this, this.attribution, hop, req, degraded)
+  }
+
+  /** What refuses `hop` for its address alone. The account's fence is not asked: its one try is for the call that leaves. */
+  addressDenial(hop: CustodyPreWireHop, req: CustodyPreWireRequest): CustodyDenial | null {
+    return custodyDenialOf(this, this.attribution, hop, req, () => null)
   }
 
   /**
@@ -246,9 +258,11 @@ export class PersonaAuthCustody {
 
   /**
    * An isolated session's re-login settled. Success lifts the account's fence and heals a degrade a failed isolated
-   * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it.
+   * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it. A
+   * throttled one judged nothing: it changes no state.
    */
   isolatedRelogin(x: CustodyExchange, result: PersonaRecoveryOutcome, host: CustodyHost): void {
+    if (result.kind === 'throttled') return
     const shared = { ...x, personaKey: personaSessionKeeperKey(x.runKey, x.handle, null) }
     const error = result.kind === 'failed' ? result.errorClass : null
     if (error !== null)
@@ -291,6 +305,7 @@ export class PersonaAuthCustody {
     if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (evidence) this.lifecycle.noteAuthenticated(x)
     if (evidence) this.witnesses.clearWalk(pk)
+    if (ok) this.standing.noteServed(x)
     this.principalTargets.noteObserved(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
@@ -328,6 +343,12 @@ export class PersonaAuthCustody {
     if (candidates.length > 0) this.escrow.set(pk, candidates)
   }
 
+  /** The account's check page still serves the session `x` rode: its refusal is the address's own (a degraded one is over). */
+  async sessionLives(x: CustodyExchange, host: CustodyHost): Promise<boolean> {
+    const { kind, generation } = this.lifecycle.state(x.personaKey)
+    return kind === 'authenticated' && (await this.standing.lives(x, generation, host))
+  }
+
   /**
    * Expired-session signal (`expiry`: its classified reason, so the exchange's own verdict is dead, never `alive`)
    * with no successful refresh: a stale-generation expiry retries with the current credential;
@@ -362,10 +383,11 @@ export class PersonaAuthCustody {
     if (isGet && ownVerdict === 'dead' && this.witnesses.markRefused(livenessKey(pk, x)))
       promoteLiveness(this.liveness, x, host)
     const template = await this.gatedLiveness(x, host)
-    if (!template)
-      return ownVerdict === 'dead'
-        ? this.pacedRemint(x, personaHeaders, reauth, host)
-        : NOT_RECOVERED
+    if (!template) {
+      if (ownVerdict !== 'dead') return NOT_RECOVERED
+      noteUncheckedEnd(this.sessionWindows, x)
+      return this.pacedRemint(x, personaHeaders, reauth, host)
+    }
     let verdict: LivenessProbeOutcome
     if (isGet && sameLivenessRequest(template, x)) verdict = ownVerdict
     else {
@@ -396,6 +418,8 @@ export class PersonaAuthCustody {
     }
     const decision = await this.decideDeath(x, { liveness: template, verdict }, reauth, host)
     if (decision.kind === 'kept') return NOT_RECOVERED
+    // Before a new login: what the old one was served stays unverified.
+    if (ownVerdict === 'dead') noteUncheckedEnd(this.sessionWindows, x)
     // No page can tell: the exchange's own refusal decides, as for a persona without a liveness template.
     if (decision.kind === 'no_say') return this.pacedRemint(x, personaHeaders, reauth, host)
     const { liveness } = decision
@@ -698,6 +722,7 @@ export class PersonaAuthCustody {
   ): number {
     // Answers to the credential just replaced prove nothing about its successor.
     this.witnesses.clearWalk(x.personaKey)
+    if (via !== 'liveness_success') this.sessionWindows.renewed(x.personaKey)
     const t = { kind: 'credential_healed', at: host.now(), poolGeneration } as const
     return this.lifecycle.heal(x, via, t, host)
   }
@@ -741,6 +766,8 @@ export class PersonaAuthCustody {
     this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)
     this.gate.disposeRun(runKey)
+    this.standing.disposeRun(runKey)
+    this.sessionWindows.disposeRun(runKey)
     this.witnesses.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [

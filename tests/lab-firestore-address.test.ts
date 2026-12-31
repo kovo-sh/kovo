@@ -315,6 +315,7 @@ test('an account that a script signs in sends its token there, or none, also in 
       manager
         .mintIsolatedPersonaSession('ada', undefined, {
           ...{ ...ids, origin, universe: CANONICAL_LOGIN },
+          waiting: new AbortController().signal,
         })
         .catch((error: Error) => ({ kind: 'failed', message: error.message }))
     const there = await mint(one.data)

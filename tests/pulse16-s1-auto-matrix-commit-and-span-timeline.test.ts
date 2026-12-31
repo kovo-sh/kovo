@@ -40,6 +40,8 @@ const leadDoc: DefenseCaseDoc = {
   mintedCredential: 'none',
   hostMints: [],
   suspectedGrants: [],
+  authorityGain: 'none',
+  presentedValueSources: [],
   siblingSpans: NO_SIBLING_SPANS,
   timeline: [
     {

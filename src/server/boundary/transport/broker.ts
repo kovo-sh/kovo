@@ -8,7 +8,7 @@
 import { requireCanonicalOrigin, toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
-  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabVendorRoutes,
+  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabGateway, type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -66,6 +66,7 @@ import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
 import type { WireBindingHmac } from './wire-auth-atoms.ts'
 import type { RedeemedTokenRegistration, RedeemedTokenScope } from './broker-redeemed-tokens.ts'
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
+import type { CompanionProofHop } from './broker-renewal-proof.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
@@ -151,6 +152,11 @@ export type Grant = {
    * hosts keep their ordinary (out-of-scope) verdict.
    */
   labVendorRoutes?: LabVendorRoutes
+  /**
+   * Local-lab only: where a scan asks for what the app keeps at a service that its pages call elsewhere (`domain/lab-gateway.ts`).
+   * Absent = nowhere: no page of the scan changes anything there.
+   */
+  labGateway?: LabGateway
   /**
    * Durable, route-scoped operator lease (Run approval_leases). A match authorizes the normalized
    * route across probe iterations and replays; it never widens origin scope.
@@ -355,7 +361,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     if (admitted.stamp.leaseMode !== 'exclusive') return admitted
     const lane = quiesceLaneOf({ origin: hop.url.origin, forkDial: req.forkDial ?? null })
     const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), lane)
-    return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
+    return { ...admitted, release: () => (drop(), admitted.release()) }
   }
 
   /** The single exchange chokepoint (H1 / WS): a hop's lab fork dial rewrites only its own wire request. */
@@ -657,8 +663,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       renewalProof?: boolean
       /** The cookies that read asks about: it carries them, by exact value, and no other credential. */
       renewalProofOnlyCookies?: readonly { readonly name: string; readonly valueHmac: string }[]
+      /** That read asks which of the persona's cookies sign it in (`settleCompanionRenewal`). */
+      companionProof?: CompanionProofHop
       /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
       identityBaseline?: boolean
+      /** The request goes out as an account nobody has (`broker-refused-session.ts`): no ledger compares it with a real one. */
+      madeUpTwin?: boolean
     },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.

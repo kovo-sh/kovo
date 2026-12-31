@@ -12,13 +12,19 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import type { ForkNeed } from '../src/server/core/ports/fork-entropy.ts'
+import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import {
   labFsSentinelPortOf,
   type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  includesUniverse,
+  originDispatchLedgerOf,
+} from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { LabTapStatementLog } from '../src/server/runtime/lab/lab-tap-statement-log.ts'
 import { couponApp, couponForkPort, listen, MEMBER, type Twin } from './helpers/coupon-fork-lab.ts'
 import { boundForkUniverse } from './helpers/fork-db-ports.ts'
@@ -70,6 +76,45 @@ describe('a coupon race met mid-round replays on two fresh forks', () => {
         assert.ok(!lab.live.some(h => h.startsWith('POST')), 'the live target sees no write')
         assert.deepEqual(lab.ledger.disposed.toSorted(), lab.ledger.checkouts.toSorted())
       })
+})
+
+describe('a race whose twins each have a fork of their own', () => {
+  for (const [name, isMarked] of [
+    ['confirmed when nobody signs in', false],
+    ['not confirmed after a sign-in that only the first twin had', true],
+  ] as const)
+    it(name, async t => {
+      const lab = await couponLab(t, 'vulnerable')
+      const rt = await createSeamScanRuntime({
+        ...{ target: lab.origin, personas: MEMBER, forkUniverse: lab.forkUniverse },
+      })
+      t.after(() => rt.dispose())
+      const factLog = rt.cell.seam.swarmRuntime?.factLog ?? assert.fail('the scan has a fact log')
+      const dispatches = originDispatchLedgerOf(factLog)
+      const isWrite = (f: HostExchangeFact, forkId: string) =>
+        f.method === 'POST' && includesUniverse(dispatches.universesOf([f]), forkId)
+      // Each round checks out a fork for its script, then one for each twin. The mark is set while the script waits.
+      const signedIn = new Set<string>()
+      const watch = setInterval(() => {
+        for (const [i, forkId] of lab.ledger.checkouts.entries()) {
+          if (!isMarked || i % 3 !== 1 || signedIn.has(forkId)) continue
+          if (!factLog.orderedExchanges().some(f => isWrite(f, forkId))) continue
+          signedIn.add(forkId)
+          const owner = { kind: 'somebody_else' } as const
+          const mark = dispatches.signIn(lab.origin, egressUniverseOf({ forkId }), owner)
+          mark.admitted()
+          mark.settle('answered')
+        }
+      }, 1)
+      t.after(() => clearInterval(watch))
+      const waits = 'await new Promise(done => setTimeout(done, 60))'
+      const script = MET_RACE.replace('await create()\n', `await create()\n  ${waits}\n`)
+      const out = await rt.kernel.runProofScript({ oracle: 'protocol_state', script })
+      const dump = JSON.stringify(out)
+      assert.equal(signedIn.size > 0, isMarked, dump)
+      assert.equal(out.confirmed, !isMarked, dump)
+      if (isMarked) assert.match(dump, /twins each have a fork of their own/)
+    })
 })
 
 /** `bound`, answering a clone of one VM template wherever a clone may serve; `needs`: what each checkout asked for. */

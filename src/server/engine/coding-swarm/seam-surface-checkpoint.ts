@@ -38,6 +38,18 @@ const phase = z.enum(['live', 'resumed', 'prior_run'])
 const wireObservedServedIdParams = z.array(text).readonly().default([])
 /** A row saved before it named the object's owners attests none. */
 const attestedOwners = z.array(text).readonly().default([])
+const relation = z.enum(['same_origin', 'cross_origin'])
+const redirectReading = z.strictObject({
+  relation,
+  effect: z.enum(['sign_in_bounce', 'session_cookie_issued', 'none']),
+})
+/** A row saved before it named a stored cookie: its `none` may hide one, and is never read as one. */
+const legacyRedirectReading = z
+  .strictObject({ relation, bounce: z.enum(['sign_in', 'none']) })
+  .transform(({ relation, bounce }) => ({
+    relation,
+    effect: bounce === 'sign_in' ? ('sign_in_bounce' as const) : ('none' as const),
+  }))
 const legacyAnswerFields = {
   phase,
   exchangeId: text,
@@ -47,12 +59,9 @@ const legacyAnswerFields = {
   locationTemplate: z.string().nullable(),
   locationCarriesValue: z.literal(true).optional(),
   /** A row saved before it named what its redirect points at holds none. */
-  redirectTarget: z
-    .strictObject({
-      relation: z.enum(['same_origin', 'cross_origin']),
-      bounce: z.enum(['sign_in', 'none']),
-    })
-    .optional(),
+  redirectTarget: z.union([redirectReading, legacyRedirectReading]).optional(),
+  /** A row saved before it named an issued credential holds none. */
+  credentialIssued: z.enum(['cookie', 'non_cookie', 'both']).optional(),
   /** A row saved before it read a GraphQL answer's errors holds none. */
   graphqlErrors: z
     .strictObject({ kind: z.enum(['refused', 'partial']), erroredFields: z.array(text).readonly() })

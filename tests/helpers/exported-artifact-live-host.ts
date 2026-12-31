@@ -4,6 +4,7 @@
  * Only the outer process edges are faked (the loopback target, the exchange recorder id source).
  */
 import { randomUUID } from 'node:crypto'
+import { after } from 'node:test'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { createSecretNeedleBuilder } from '../../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
@@ -22,6 +23,7 @@ import {
 } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './prove-host-test-ports.ts'
+import { realRunStore } from './real-run-store.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 
 /**
@@ -36,6 +38,7 @@ export function exportedArtifactLiveHost<Who extends string>(
 ) {
   const TENANT = tenantOf
   const runId = `ku4-live-${randomUUID()}`
+  const { store } = realRunStore(after, { runs: [{ id: runId, scopeRevision: 1 }] })
   const personas = (Object.keys(TENANT) as Who[]).map((who): ResolvedPersona => ({
     id: `p-${who}`,
     handle: who,
@@ -70,7 +73,7 @@ export function exportedArtifactLiveHost<Who extends string>(
       runtime: liveHostRuntime,
       signal: new AbortController().signal,
       broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
+      storage: store,
       exchangeRecorder: { record: () => ({ id: `${runId}:bx-${++n}` }) },
       trace: { count: () => {} },
     },

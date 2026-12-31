@@ -13,7 +13,9 @@
  *     `404` / `410`: a whole binary body is served state too, though it shows no leaf (`servedStateOf`);
  *   - a leaf of that object, or of another principal's object that an earlier write put into the container the probe acted
  *     on (`isHeldByActedContainer`), that stood still over two reads before the probe, with no write between them, and shows
- *     another value after it (`movedLeavesOf`): one read before attests nothing about a leaf that drifts on its own.
+ *     another value after it (`movedLeavesOf`);
+ *   - an entry appended to a counterparty's unchanged collection when the probe passed its destination path and the two
+ *     pre-probe views agree in full (`quietAppendOf`).
  *
  * Under an access-control claim the principal must not be the prober reading what may be its own row
  * (`showsCounterpartyState`): such a round only shows that the write landed (`landedOnReadback`).
@@ -21,10 +23,18 @@
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { splitPathTail } from '../../core/url/host-marker-path.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
+import { isRecord } from '../../protocol/wire-error.ts'
 import type { DecodedRequest } from '../../protocol/operation-types.ts'
-import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import {
+  foldStatus,
+  isPlainOkStatus,
+  outcomeIsNotFound,
+  outcomeIsOk,
+} from '../../protocol/wire-outcome.ts'
+import { wireBodyOf } from '../../protocol/wire-payload.ts'
 import {
   NonAuthzLeafDepthExceededError,
   scalarLeaves,
@@ -35,6 +45,10 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import {
+  attestsPostRead,
+  type KisZeroMutationPostPlane,
+} from '../replay/kis-zero-mutation-post-codec.ts'
 import { clockOf } from './counterparty-witness.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
 import { completeBinaryOf } from './opaque-mint-carrier.ts'
@@ -60,6 +74,8 @@ import {
   leafCarries,
   mintsOf,
   objectArgsOf,
+  pathAndQueryOf,
+  principalOf,
   probeReachOf,
   requestTextOf,
   responseLeavesOf,
@@ -67,18 +83,60 @@ import {
 } from './wire-facts.ts'
 
 /**
+ * A `POST` the host saw change nothing: every database of its fork had one digest right before and right after it. The
+ * wire codec still reads it as a write; only this sealed fact makes it a read.
+ */
+export const isZeroMutationPostRead = (
+  { zeroMutationPostReads = [] }: KisZeroMutationPostPlane,
+  f: KisFact,
+): boolean => zeroMutationPostReads.some(read => attestsPostRead(read, f))
+
+/** `f` changed no state: a read by its protocol, or one the host attested. */
+export const isStateRead = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
+  decodedRequestOf(f).isReadOperation || isZeroMutationPostRead(snapshot, f)
+
+/**
  * What one read asked, as a key: two reads share it only when they show the same view of the same state to one
- * principal (path and query; on a multiplexed endpoint the operation, its arguments and its document, never a request
- * id). `null`: the request cannot be decoded in full.
+ * principal (path and query, and the whole body of a `POST`; on a multiplexed endpoint the operation, its arguments and
+ * its document, never a request id). `null`: the request cannot be decoded in full.
  */
 function readTargetOf(f: KisFact): string | null {
   const decoded = decodedRequestOf(f)
   const base = [f.actorPersona, f.method, f.path]
-  if (decoded.transport === 'rest') return JSON.stringify([...base, f.queryPairs ?? f.query ?? {}])
+  if (decoded.transport === 'rest') {
+    const asked = [...base, f.queryPairs ?? f.query ?? {}]
+    return decoded.isReadOperation ? JSON.stringify(asked) : postTargetOf(f, decoded, asked)
+  }
   const args = objectArgsOf(f, decoded)
   const documents = decoded.transport === 'graphql' ? graphqlDocumentsOf(f) : []
   if (args === null || documents === null) return null
   return stableCanonicalJson([...base, decoded.opId, args, documents])
+}
+
+/** The key of a REST `POST` read: what it `asked` by path and query, with its body. `null`: a body no key can hold whole. */
+function postTargetOf(
+  f: KisFact,
+  decoded: Extract<DecodedRequest, { readonly transport: 'rest' }>,
+  asked: readonly unknown[],
+): string | null {
+  const { bodyRead } = decoded
+  switch (bodyRead.kind) {
+    case 'none':
+      return stableCanonicalJson([...asked, bodyRead.kind])
+    case 'fields':
+    case 'document': {
+      // A repeated key keeps one of its values alone, and a body parsed before it was recorded may have lost one.
+      const { kind } = wireBodyOf(f.requestBody)
+      if (kind === 'json_duplicate_key' || kind === 'pre_parsed_lossy') return null
+      // The arguments keep every numeral by its wire text, and hold a document whole.
+      const args = objectArgsOf(f, decoded)
+      return args === null ? null : stableCanonicalJson([...asked, bodyRead.kind, args])
+    }
+    case 'unread':
+      return null
+    default:
+      return assertNever(bodyRead, 'RestBodyRead')
+  }
 }
 
 /** The concrete ids a path names, each with its position; its query names none. */
@@ -120,7 +178,8 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
   const [mine, theirs] = [decodedRequestOf(read), decodedRequestOf(probe)]
   if (mine.transport !== theirs.transport) return false
   if (mine.transport === 'rest') {
-    if (read.path === probe.path) return true
+    // One path may serve every operation of an attested read, so there it names an object only by an id it carries.
+    if (read.path === probe.path && mine.isReadOperation) return true
     const ids = pathIdsOf(read)
     const [shown, acted] = [read, probe].map(f => pathSegmentsOf(f.path).join('/')) as [
       string,
@@ -171,6 +230,37 @@ export function actedObjectOf(
   return tie === 'stated' || tie === least ? 'sent_id' : 'unnamed'
 }
 
+/** A sent absolute path names the collection view, directly or through its query selector. */
+function namesReadDestination(read: KisFact, probe: KisFact): boolean {
+  const decoded = decodedRequestOf(probe)
+  if (decoded.transport !== 'rest' || decoded.fidelity.kind !== 'exact') return false
+  if (decodedRequestOf(read).transport !== 'rest' || carriesBrokerCutMark(probe.requestHeaders))
+    return false
+  const args = objectArgsOf(probe, decoded)
+  if (args === null) return false
+  const queryOf = (f: KisFact) => new URLSearchParams(splitPathTail(pathAndQueryOf(f))[1])
+  const hasRepeatedNames = (query: URLSearchParams): boolean =>
+    new Set(query.keys()).size !== query.size
+  const query = queryOf(read)
+  if (hasRepeatedNames(query) || hasRepeatedNames(queryOf(probe))) return false
+  const isPath = (value: unknown): value is string =>
+    typeof value === 'string' &&
+    value.length > 1 &&
+    value.startsWith('/') &&
+    !value.startsWith('//')
+  const selectors = [...new Set([...query.values()].filter(isPath))]
+  const destination =
+    selectors.length === 0
+      ? pathAndQueryOf(read)
+      : selectors.length === 1
+        ? selectors[0]
+        : undefined
+  return (
+    isPath(destination) &&
+    scalarsWithinCeiling(args)?.some(([, value]) => value === destination) === true
+  )
+}
+
 /** The path of the innermost record a REST request addresses (`/carts/9` of `/carts/9/checkout`); `null`: it names none. */
 function containerPathOf(f: KisFact): string | null {
   if (decodedRequestOf(f).transport !== 'rest') return null
@@ -202,7 +292,7 @@ function isHeldByActedContainer(
       inRound(w) &&
       w.origin === probe.origin &&
       comparableReadWith(probe, w) &&
-      !decodedRequestOf(w).isReadOperation &&
+      !isStateRead(snapshot, w) &&
       outcomeIsOk(foldStatus(w.status)) &&
       precedes(w, probe) &&
       containerPathOf(w) === container &&
@@ -296,6 +386,50 @@ function movedLeavesOf(
         clockOf(text) === null
       )
     })
+    .map(([path]) => path.join('.'))
+}
+
+/** The complete JSON state of a served read, with exact numerals or duplicate keys left uncredited. */
+function appendViewOf(f: KisFact): unknown {
+  if (
+    !isPlainOkStatus(f.status) ||
+    carriesBrokerCutMark(f.responseHeaders) ||
+    f.responseBinary !== undefined
+  )
+    return undefined
+  const body = wireBodyOf(f.responseBody ?? f.responseJson)
+  if (body.kind === 'json_unique' && body.wire.exactNumerals.size === 0) return body.wire.value
+  if (body.kind === 'pre_parsed_lossy') return body.value
+  return undefined
+}
+
+/** The new entries at the end of existing arrays, provided the rest of the document is intact. */
+function appendedLeavesOf(was: unknown, now: unknown): string[] {
+  const appended: ScalarLeaf[] = []
+  const sameExceptAppend = (before: unknown, after: unknown, path: ScalarLeaf[0]): boolean => {
+    if (isDeepStrictEqual(before, after)) return true
+    if (Array.isArray(before) && Array.isArray(after)) {
+      if (
+        before.length > after.length ||
+        !before.every((item, i) => isDeepStrictEqual(item, after[i]))
+      )
+        return false
+      for (let i = before.length; i < after.length; i++)
+        scalarLeaves(after[i], [...path, String(i)], appended)
+      return true
+    }
+    if (!isRecord(before) || !isRecord(after)) return false
+    const keys = Object.keys(before)
+    return (
+      keys.length === Object.keys(after).length &&
+      keys.every(
+        k => Object.hasOwn(after, k) && sameExceptAppend(before[k], after[k], [...path, k]),
+      )
+    )
+  }
+  if (!sameExceptAppend(was, now, [])) return []
+  return appended
+    .filter(([, value]) => clockOf(textOf(value)) === null)
     .map(([path]) => path.join('.'))
 }
 
@@ -437,7 +571,7 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
       f.origin === probe.origin &&
       inRound(f) &&
       comparableReadWith(probe, f) &&
-      decodedRequestOf(f).isReadOperation &&
+      isStateRead(snapshot, f) &&
       !isAnonymousKisFact(snapshot, f),
   )
   const writes = snapshot.facts.filter(
@@ -445,7 +579,7 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
       f !== probe &&
       f.origin === probe.origin &&
       statusMayHaveLanded(f.status) &&
-      !decodedRequestOf(f).isReadOperation &&
+      !isStateRead(snapshot, f) &&
       !isBouncedControl(snapshot, f, probe) &&
       // Every read kept above shares the probe's universe, so a write foreign to the probe is foreign to them all.
       !ranOnForeignFork(f, [probe]) &&
@@ -497,6 +631,53 @@ function isDeleted(acted: GoneObject, window: ReadWindow): boolean {
   }
 }
 
+function quietAppendOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  window: ReadWindow,
+): string[] {
+  const { before, after, befores, afters } = window
+  const reader = principalOf(snapshot, before)
+  if (
+    reader.handle === null ||
+    (probe.actorPersona !== null && reader.account.has(probe.actorPersona))
+  )
+    return []
+  if (!namesReadDestination(before, probe)) return []
+  // An append supplies no value from the write itself, so sequence numbers alone cannot establish causation.
+  const precedes = (a: KisFact, b: KisFact): boolean => surelyBefore(a, b, false)
+  if (!precedes(before, probe) || !precedes(probe, after)) return []
+
+  // A write may have changed state even if its response claims failure. Refuse an unordered write as well.
+  const writes = snapshot.facts.filter(
+    f =>
+      f !== probe &&
+      f.origin === probe.origin &&
+      !ranOnForeignFork(f, [probe]) &&
+      !isStateRead(snapshot, f),
+  )
+  const quiet = (first: KisFact, last: KisFact): boolean =>
+    writes.every(w => precedes(w, first) || precedes(last, w))
+  if (!quiet(before, after)) return []
+  const earlier = befores.filter(f => f !== before && quiet(f, after))
+  if (!earlier.some(f => precedes(f, before))) return []
+  const was = appendViewOf(before)
+  const now = appendViewOf(after)
+  if (
+    was === undefined ||
+    now === undefined ||
+    scalarsWithinCeiling(was) === null ||
+    scalarsWithinCeiling(now) === null
+  )
+    return []
+  if (!earlier.every(f => isDeepStrictEqual(appendViewOf(f), was))) return []
+  if (
+    !afters.every(f => f === after || !quiet(before, f) || isDeepStrictEqual(appendViewOf(f), now))
+  )
+    return []
+  return appendedLeavesOf(was, now)
+}
+
 /** The first delta among the read targets whose view before the probe `bears` on the question asked. */
 export function firstDeltaOf(
   snapshot: KernelInputSnapshotV1,
@@ -512,7 +693,16 @@ export function firstDeltaOf(
     // The target must show the probed object: its own path, or a view that names it before or after the write.
     const isNamed = window.reads.some(f => f.path === probe.path || reach.statedObject(f))
     const isHeld = between.length === 0 && isHeldByActedContainer(snapshot, window, probe)
-    if (!isNamed && !isHeld) continue
+    const append = (): ReadbackChange | null => {
+      if (between.length !== 0) return null
+      const [first, ...rest] = quietAppendOf(snapshot, probe, window)
+      return first === undefined ? null : { before, after, changed: [first, ...rest] }
+    }
+    if (!isNamed && !isHeld) {
+      const change = append()
+      if (change !== null) return change
+      continue
+    }
     const cannotExplainMint = (w: KisFact): boolean =>
       precedes(w, probe)
         ? isPlainServedWrite(w)
@@ -555,6 +745,8 @@ export function firstDeltaOf(
     }
     const [first, ...rest] = deltaOf()
     if (first !== undefined) return { before, after, changed: [first, ...rest] }
+    const change = append()
+    if (change !== null) return change
   }
   return null
 }

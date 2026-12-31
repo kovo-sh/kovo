@@ -217,6 +217,9 @@ judge by the code alone.
 DATA CLASS. With EXPLICIT_RESTRICTION_VIOLATED you may state effectDataClass sensitive, when an executable model or handler
 line you cite itself shows that the fields this exchange exposed or changed hold ${SENSITIVE_DATA_TEXT}.
 Otherwise leave it out. It rates impact alone and is no reason for or against any label.
+DEFECT CLASS. When the executable lines you cite for a violation show a defect of another class than the one under review (e.g.
+an injection or command execution found through a cross-tenant read), you may record it as citedDefectClass; otherwise leave it
+out. It only names the defect and is no reason for or against any label.
 SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself; for

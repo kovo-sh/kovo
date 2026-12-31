@@ -467,10 +467,11 @@ describe('4. an invite redeemed by its holder', () => {
     const intake = await over('/api/outbox')
     assert.ok(intake.kind === 'review', JSON.stringify(intake))
     assert.equal(intake.case.effect.kind, 'authority_gain')
-    assert.deepEqual(intake.suspectedGrantIds, ['issue'])
+    assert.deepEqual(intake.suspectedGrantIds, [])
     const [prior] = intake.case.doc.exchanges.filter(x => x.slot === 'prior')
     assert.ok(prior?.response.kind === 'full' && prior.response.text.includes(INVITE))
-    assert.equal(intake.case.doc.suspectedGrants.length, 1)
+    assert.deepEqual(intake.case.doc.suspectedGrants, [])
+    assert.deepEqual(intake.case.doc.presentedValueSources, ['x1'])
   })
   test('CLEAN: one the host reads as a grant on the same team is never argued', async () => {
     const intake = await over('/api/teams/7/invites')

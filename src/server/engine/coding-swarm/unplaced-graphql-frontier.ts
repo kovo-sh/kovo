@@ -5,16 +5,15 @@
  */
 import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { CanonicalRouteTemplate } from '../../core/url/route-template.ts'
 import { paramNamesOf } from '../../protocol/param-name.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { groupUnsentParamNames, parentsOf } from './param-frontier.ts'
-import { is2xx } from './unproved-operations.ts'
+import { is2xx } from './catch-all-projection.ts'
 
 /** One path that answered a GraphQL request. */
 export interface GraphqlEndpoint {
   readonly origin: CanonicalOrigin
-  readonly template: CanonicalRouteTemplate
+  readonly path: string
 }
 
 export interface UnplacedGraphqlRow extends DeclaredGraphqlRow {
@@ -27,10 +26,11 @@ function graphqlEndpointsOf(
   operations: readonly SurfaceOperationRecord[],
 ): readonly GraphqlEndpoint[] {
   const seen = new Map<string, GraphqlEndpoint>()
-  for (const { identity, answers } of operations) {
+  for (const { identity, answers, liveExemplar } of operations) {
     const { origin, operation } = identity
     if (!operation.opId.startsWith('gql:') || !answers.some(a => is2xx(a.status))) continue
-    seen.set(`${origin} ${operation.template}`, { origin, template: operation.template })
+    const path = liveExemplar ?? operation.template
+    seen.set(`${origin} ${path}`, { origin, path })
   }
   return [...seen.values()]
 }
@@ -59,7 +59,7 @@ export function unplacedGraphqlNameOf(
 
 /** The raw facts of a row: where GraphQL was answered, then its arguments, an object named by its fields alone. */
 export function unplacedGraphqlCells(row: UnplacedGraphqlRow): readonly string[] {
-  const seenAt = row.seenAt.map(({ origin, template }) => `POST ${template} @${origin}`)
+  const seenAt = row.seenAt.map(({ origin, path }) => `POST ${path} @${origin}`)
   const objects = new Set(row.args.flatMap(arg => [...parentsOf(arg)]))
   const leafArgs = row.args.filter(arg => !objects.has(arg))
   const names = groupUnsentParamNames(paramNamesOf('graphql_arg', leafArgs))

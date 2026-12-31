@@ -25,6 +25,7 @@ import {
   actedObjectOf,
   flipped,
   isGone,
+  isStateRead,
   pathIdsOf,
   readWindowsOf,
   servedStateOf,
@@ -33,13 +34,7 @@ import {
   type ReadWindow,
 } from './readback-delta.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
-import {
-  decodedRequestOf,
-  isSameOperation,
-  outcomeExchangeOf,
-  probeReachOf,
-  type ProbeReach,
-} from './wire-facts.ts'
+import { isSameOperation, outcomeExchangeOf, probeReachOf, type ProbeReach } from './wire-facts.ts'
 
 type StateDelta = Extract<SealedEffectWitness, { kind: 'state_delta' }>
 
@@ -59,8 +54,8 @@ function namesObjectOf(
 
 /**
  * Another exchange of the window that may have deleted the object as well as the probe. A status acquits none here, as it
- * does not acquit the probe: only an authentication or authorization denial does. Where the probe is a read, so may be its
- * rival: the owner's own `GET /items/7/remove`.
+ * does not acquit the probe: only an authentication or authorization denial does. A read (`isStateRead`: a `POST` the host
+ * attested counts) is one only on the probe's own operation: the owner's own `GET /items/7/remove`.
  */
 function isRivalOf(
   snapshot: KernelInputSnapshotV1,
@@ -72,7 +67,7 @@ function isRivalOf(
     f.origin === probe.origin &&
     !ranOnForeignFork(f, [probe]) &&
     wireAuthDenialOf(outcomeExchangeOf(f)).kind !== 'denied' &&
-    (!decodedRequestOf(f).isReadOperation || isSameOperation(f, probe, snapshot.opId)) &&
+    (!isStateRead(snapshot, f) || isSameOperation(f, probe, snapshot.opId)) &&
     reach.object(f)
 }
 
@@ -89,23 +84,26 @@ function isProbeAlone(
   )
 }
 
+/** A readback predicate, when supplied, selects HTTP witnesses only and qualifies their reader. */
 export function counterpartyDeletionOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
+  readbackOnly?: (before: KisFact, after: KisFact) => boolean,
 ): StateDelta | null {
   const oracle = kisOracleIdentityOf(snapshot)
   if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
     return null
   const { exchangeId: probeExchangeId } = probe
-  const row = dbRowDeletionOf(snapshot)
+  const row = readbackOnly === undefined ? dbRowDeletionOf(snapshot) : null
   if (row?.kind === 'db_row_mutation' && row.probeExchangeId === probeExchangeId)
     return { kind: 'state_delta', probeExchangeId, plane: row.plane, changed: row.changedColumns }
   const reach = probeReachOf(snapshot, probe)
   const isRival = isRivalOf(snapshot, probe, reach)
   for (const window of readWindowsOf(snapshot, probe)) {
-    const { before } = window
+    const { before, after } = window
     if (!flipped(window, isServed, isGone)) continue
-    if (!showsCounterpartyState(snapshot, before, probe)) continue
+    if (!(readbackOnly?.(before, after) ?? showsCounterpartyState(snapshot, before, probe)))
+      continue
     if (!namesObjectOf(snapshot, before, probe, reach)) continue
     if (!isProbeAlone(snapshot, window, isRival)) continue
     const [first, ...rest] = servedStateOf(before, stateLeavesOf(before))

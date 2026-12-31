@@ -39,6 +39,7 @@ export function stubRoundEnvelope(
     probeAdjudication: null,
     canaries: [],
     mintedCanaries: [],
+    stateUniverses: new Map(),
     factExchanges: exchanges.map(ex => ({
       ...kernelWireCoreOf(ex, kernelBodySourceOf(undefined)),
       pathAndQuery: ex.pathAndQuery,

@@ -38,6 +38,7 @@ interface OpenWireRows {
   /** `openOperationsOf`: each family's counts are read off it, whatever another family's verdict was. */
   readonly open: readonly OpenOperationRow[]
   readonly unsentMutating: MethodSiblings['unsentMutating']
+  readonly unsentSourceReads: MethodSiblings['unsentSourceReads']
   readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
 }
 
@@ -54,12 +55,16 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
   return {
     untriedWritesCount: untriedCount('authz'),
     unsentMutatingCount: r.unsentMutating.length,
+    unsentSourceReadsCount: r.unsentSourceReads.length,
     unsettledWritesCount: writes,
     unprovedReadsCount: access.length - writes,
     unprovedRedirectsCount: owing(redirected, 'authz').length,
     unprovedInputExecutionCount: owing(openActedOf(r.open), 'input_execution').length,
     // An open redirect answers `3xx` and never `2xx`: the `Location` is the header to prove.
     unprovedHeaderContractCount: owing([...served, ...redirected], 'header_contract').length,
+    // Asked on the answer that issued the credential alone, so every row that owes one was answered.
+    unprovedCrossSiteCount: owing(r.open, 'cross_site').length,
+    unprovedProtocolStateCount: owing(r.open, 'protocol_state').length,
     untriedInputExecutionWritesCount: untriedCount('input_execution'),
     untriedHeaderContractWritesCount: untriedCount('header_contract'),
     unplacedGraphqlCount: r.unplacedGraphql.length,
@@ -99,6 +104,7 @@ export function surfaceTallyOf({
     openWork: openWorkCountsOf({
       open,
       unsentMutating: siblings.unsentMutating,
+      unsentSourceReads: siblings.unsentSourceReads,
       unplacedGraphql: unplaced,
     }),
   }

@@ -8,6 +8,7 @@ import {
   firebaseTokensOf,
   type FirebaseBrowser,
 } from '../../src/server/boundary/egress/lab-firebase-service.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   LabVendorSession,
   matchLabVendorHost,
@@ -85,7 +86,11 @@ export const idIn = (opening: string): string =>
   /"c","([^"]+)"/.exec(opening)?.[1] ?? assert.fail(opening)
 
 const SIGNS_ADA_IN: FirebaseBrowser = {
-  ...{ kind: 'sign_in', typed: () => ({ password: ADA.password, account: ADA.email }) },
+  ...{
+    kind: 'sign_in',
+    turns: OUTSIDE_SCAN,
+    typed: () => ({ password: ADA.password, account: ADA.email }),
+  },
 }
 
 export async function startLab(t: TestContext) {

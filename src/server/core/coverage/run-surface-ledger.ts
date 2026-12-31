@@ -53,7 +53,7 @@ interface OperationEntry {
   readonly sources: Set<SurfaceDiscoverySource>
   spelledInSource: boolean
   readonly handlers: Set<string>
-  /** First answer per `answerSlot`. */
+  /** First answer per `answerSlot`, with the credentials any answer of that slot issued (`addAnswer`). */
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
   readonly proofs: Map<string, SurfaceProof>
@@ -116,12 +116,28 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.status,
     a.locationTemplate,
     a.locationCarriesValue === true,
-    a.redirectTarget?.bounce ?? null,
+    a.redirectTarget?.effect ?? null,
     a.graphqlErrors?.kind ?? null,
     a.graphqlErrors?.erroredFields.toSorted() ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
+
+/** Keep `answer` unless its slot has one, which then also names how `answer` issued a credential. `true`: it was kept. */
+function addAnswer(answers: Map<string, SurfaceAnswer>, answer: SurfaceAnswer): boolean {
+  const slot = answerSlot(answer)
+  const first = answers.get(slot)
+  if (first === undefined) {
+    answers.set(slot, answer)
+    return true
+  }
+  const { credentialIssued: issued } = answer
+  if (issued === undefined || issued === first.credentialIssued) return false
+  const credentialIssued = first.credentialIssued === undefined ? issued : 'both'
+  answers.set(slot, { ...first, credentialIssued })
+  return false
+}
+
 const proofSlot = (p: SurfaceProof): string =>
   JSON.stringify([
     p.phase,
@@ -192,10 +208,16 @@ export class RunSurfaceLedger {
     return new Set([...this.templates.values()].flatMap(t => t.declaredPairsOf(method, path)))
   }
 
-  recordDiscovery(discovery: SurfaceDiscovery): SurfaceRecordResult {
+  /** A GraphQL schema discovery can carry the live path of its transport before an operation is sent there. */
+  recordDiscovery(
+    discovery: SurfaceDiscovery,
+    liveExemplar: string | null = null,
+  ): SurfaceRecordResult {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    this.addSource(this.entryOf(result.identity), discovery.source)
+    const entry = this.entryOf(result.identity)
+    this.addSource(entry, discovery.source)
+    entry.liveExemplar ??= liveExemplar
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -293,9 +315,7 @@ export class RunSurfaceLedger {
       : null
     if (action !== null) entry.undeclared2xxActions.add(action)
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
-    const slot = answerSlot(answer)
-    const fresh = !entry.answers.has(slot)
-    if (fresh) entry.answers.set(slot, answer)
+    const fresh = addAnswer(entry.answers, answer)
     return { kind: 'recorded', key: result.identity.key, fresh }
   }
 
@@ -360,11 +380,7 @@ export class RunSurfaceLedger {
       for (const at of handlers) entry.handlers.add(at)
       for (const s of sources) this.addSource(entry, s)
       entry.spelledInSource ||= spelledInSource
-      for (const a of answers) {
-        const answer: SurfaceAnswer = { ...a, phase: restoredPhaseOf(a.phase) }
-        const slot = answerSlot(answer)
-        if (!entry.answers.has(slot)) entry.answers.set(slot, answer)
-      }
+      for (const a of answers) addAnswer(entry.answers, { ...a, phase: restoredPhaseOf(a.phase) })
       for (const p of proofs) {
         const proof: SurfaceProof = { ...p, phase: restoredPhaseOf(p.phase) }
         const slot = proofSlot(proof)

@@ -110,6 +110,7 @@ async function visitHarness(
   denials.recordExchange = ex => void ledger.push(ex)
   const records: WireTapRecord[] = []
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: { personas: new Map() },
     count: () => undefined,
     factLog,
@@ -202,6 +203,7 @@ describe('rendered-visit host facts keep the wire body length', () => {
     const { persisted, recorder } = await visitHarness(t, formPage(TOKEN))
     const factLog = new HostFactLog()
     const again = createBrowserVisitRecorder({
+      chargeUnrecorded: () => undefined,
       grant: { personas: new Map() },
       count: () => undefined,
       factLog,

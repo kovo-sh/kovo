@@ -110,8 +110,8 @@ const slotsOf = ({ out }: Proved, request: string): readonly string[] =>
     return slot !== undefined && `${method} ${path}`.startsWith(request) ? [slot] : []
   })
 
-function assertMisuse(r: Proved, says: RegExp): void {
-  assert.deepEqual([r.out.confirmed, r.out.reasonCode], [false, 'sandbox_api_misuse'], r.dump)
+function assertMisuse(r: Proved, says: RegExp, code = 'sandbox_api_misuse'): void {
+  assert.deepEqual([r.out.confirmed, r.out.reasonCode], [false, code], r.dump)
   assert.match(r.out.hint ?? '', says)
 }
 function assertSettled(r: Proved, twin: Twin): void {
@@ -348,6 +348,7 @@ describe('4. what a refused block leaves behind', () => {
       'a setup refused after its request',
       `kovo.setup(async () => { await share(id, 'share'); await owner.fetch('/x', Object.fromEntries([['role', 'probe']])) })`,
       /no role option/,
+      'misuse_legacy_role_option',
     ],
     [
       'a control whose one write got no answer, so the ledger has no row for it',
@@ -355,14 +356,14 @@ describe('4. what a refused block leaves behind', () => {
       /control must await at least one request/,
     ],
   ] as const
-  for (const [name, call, says] of tainted)
+  for (const [name, call, says, code] of tainted)
     it(`post-wire: ${name} refuses every later block, though caught (clean twin)`, async t => {
       const r = await prove(
         t,
         `${SETUP}\n${caught(call)}\n${caught(CONTROL.slice(6))}\n${PROBE}`,
         'clean',
       )
-      assertMisuse(r, says)
+      assertMisuse(r, says, code)
       assert.ok(!sent(r, 'c') && !sent(r, 'p'), r.dump)
     })
 })

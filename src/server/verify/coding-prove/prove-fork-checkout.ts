@@ -293,6 +293,7 @@ function refusalPersistenceOf(
     case 'db_discovery_incomplete':
     case 'db_sibling_discovery_gap':
     case 'not_started':
+    case 's0_quiesce_broken':
       return 'passing'
     case 's0_freeze_refused':
     case 'run_disposed':

@@ -58,6 +58,7 @@ import {
 } from './prove-fork-universe.ts'
 import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { admitPageHop } from './prove-live-page-write-seal.ts'
+import { sessionFieldsOf, voidSessionGap } from './prove-session-gap.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -335,8 +336,12 @@ export function openPlaywrightRoundRecorder(
       core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
       noteUncommittedHop(core, state, hop, senderOf('other'), hop.sentAtMs)
       const { method, resourceType } = hop
-      const actorPersona = hop.persona ?? ANONYMOUS_PERSONA
-      noteDiffArmUnrecordedPageHop({ cause: 'unanswered', method, resourceType, actorPersona })
+      const requestBody = pageHopBodyOf(hop).text
+      noteDiffArmUnrecordedPageHop({
+        ...{ cause: 'unanswered', method, resourceType, ...recordedTargetOf(hop.url) },
+        ...{ requestHeaders: hop.headers, requestBody, requestJson: tryParseJson(requestBody) },
+        actorPersona: hop.persona ?? ANONYMOUS_PERSONA,
+      })
     },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
@@ -386,6 +391,9 @@ export function openPlaywrightRoundRecorder(
           responseJson: parseStructuredProveResponse(resBody, resHeaders),
           ...responseBinaryCustodyOf(exchange),
           ...(typeof exchange.egressIp === 'string' ? { egressIp: exchange.egressIp } : {}),
+          ...(exchange.evidenceInvalid ? { evidenceInvalid: exchange.evidenceInvalid } : {}),
+          ...(exchange.sessionDoubt ? { sessionDoubt: true } : {}),
+          ...sessionFieldsOf(exchange.personaSession, undefined),
           actorPersona: persona,
           actorTenant: pInfo.tenant,
           actorRole: pInfo.role,
@@ -394,6 +402,8 @@ export function openPlaywrightRoundRecorder(
         }),
       })
       settlePageReleases(state, persona, usedHandles, recorded.exchangeId)
+      const actor = { persona, origin: url.origin }
+      voidSessionGap(state.exchanges, actor, exchange.personaSession, core.onCounter)
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
       recordDiffArmPageHop(recorded, hop.redirectedFrom)

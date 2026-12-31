@@ -32,6 +32,7 @@ import {
   type DefenseCaseDoc,
 } from './case-file.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
+import { CITED_DEFECT_QUOTE_KEY, citedDefectQuestionOf } from './cited-defect-class.ts'
 import { SENSITIVE_CLAIM_QUESTION, SENSITIVE_QUOTE_KEY } from './effect-data-class.ts'
 import {
   FACT_CHECK_READ_TOOLS,
@@ -133,6 +134,10 @@ export interface SpanClaimProbe {
   readonly credentialSignIn: DefenseCaseDoc['credentialSignIn']
   /** Where the bearer token the probe rode was minted, as the case file states it; the shown JSON names it only when there is one. */
   readonly mintedCredential: DefenseCaseDoc['mintedCredential']
+  /** The read that the credential issued by the probe opened, as the case file states it; present only when there is one. */
+  readonly mintedReach?: NonNullable<DefenseCaseDoc['mintedReach']>
+  /** The access the probe gave, as the case file states it; the shown JSON names it only when there is one. */
+  readonly authorityGain: DefenseCaseDoc['authorityGain']
   /** Which values the host planted. The check is shown the bytes around them, never this list. */
   readonly hostMints: DefenseCaseDoc['hostMints']
 }
@@ -150,6 +155,8 @@ export interface ConvictionClaims extends SourceReviewFacts {
   readonly steelmanDefense: string
   /** `sensitive` alone is asked about (`SENSITIVE_CLAIM_QUESTION`), and the answer withholds no verdict. */
   readonly effectDataClass: EffectDataClass
+  /** Asked about only when the reviewer proposed one (`citedDefectQuestionOf`), and the answer withholds no verdict. */
+  readonly citedDefectClass?: string
   readonly citedSpans: readonly SpanClaimSpan[]
 }
 
@@ -164,6 +171,8 @@ export type SpanClaimFinding =
       readonly kind: 'consistent'
       /** The line it copied out for a `sensitive` claim, unchecked until `attestedDataClassOf`. */
       readonly sensitiveQuote?: string
+      /** The line it copied out for a proposed defect class, unchecked until `verifiedCitedDefectClassOf`. */
+      readonly citedDefectQuote?: string
       /** The policy text that disclaims the boundary, held verbatim by a cited span. An acquittal's check alone states it. */
       readonly disclaimedBoundaryQuote?: string
     }
@@ -238,6 +247,8 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     delivery: doc.delivery,
     credentialSignIn: doc.credentialSignIn,
     mintedCredential: doc.mintedCredential,
+    ...(doc.mintedReach === undefined ? {} : { mintedReach: doc.mintedReach }),
+    authorityGain: doc.authorityGain,
     hostMints: doc.hostMints,
   }
 }
@@ -329,22 +340,34 @@ export const SPAN_CLAIM_TOOL = spanClaimToolOf({})
 export const SPAN_CLAIM_TOOLS = [SPAN_CLAIM_TOOL, ...FACT_CHECK_READ_TOOLS] as const
 export type SpanClaimTools = typeof SPAN_CLAIM_TOOLS
 
-const SENSITIVE_CLAIM_TOOLS: SpanClaimTools = [
-  spanClaimToolOf({
-    may: {
-      [SENSITIVE_QUOTE_KEY]: {
-        type: 'string',
-        description:
-          'Only as DATA CLASS asks: the exact bytes of one CITED SPANS line that names a sensitive field.',
-      },
-    },
-  }),
-  ...FACT_CHECK_READ_TOOLS,
-]
+const SENSITIVE_QUOTE: Readonly<Record<string, QuoteProperty>> = {
+  [SENSITIVE_QUOTE_KEY]: {
+    type: 'string',
+    description:
+      'Only as DATA CLASS asks: the exact bytes of one CITED SPANS line that names a sensitive field.',
+  },
+}
+const CITED_DEFECT_QUOTE: Readonly<Record<string, QuoteProperty>> = {
+  [CITED_DEFECT_QUOTE_KEY]: {
+    type: 'string',
+    description:
+      'Only as DEFECT CLASS asks: the exact bytes of one CITED SPANS line that shows the defect.',
+  },
+}
 
-/** The tools of one check: only a `sensitive` claim lets a consistent report add its quote. */
-export const spanClaimToolsOf = (claimed: EffectDataClass): SpanClaimTools =>
-  claimed === 'sensitive' ? SENSITIVE_CLAIM_TOOLS : SPAN_CLAIM_TOOLS
+/** The tools of one check: only a `sensitive` claim, or a proposed defect class, lets a consistent report add its quote. */
+export const spanClaimToolsOf = (
+  claimed: EffectDataClass,
+  citedDefectClass?: string,
+): SpanClaimTools => {
+  const may = {
+    ...(claimed === 'sensitive' ? SENSITIVE_QUOTE : {}),
+    ...(citedDefectClass === undefined ? {} : CITED_DEFECT_QUOTE),
+  }
+  return Object.keys(may).length === 0
+    ? SPAN_CLAIM_TOOLS
+    : [spanClaimToolOf({ may }), ...FACT_CHECK_READ_TOOLS]
+}
 
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
 export const PROBE_GUIDE = `\
@@ -597,10 +620,17 @@ export function spanClaimPromptOf(
     ...(input.effectDataClass === 'sensitive'
       ? ['effectDataClass: sensitive', '', SENSITIVE_CLAIM_QUESTION]
       : []),
+    ...(input.citedDefectClass === undefined
+      ? []
+      : [
+          `citedDefectClass: ${input.citedDefectClass}`,
+          '',
+          citedDefectQuestionOf(input.citedDefectClass),
+        ]),
     '',
     ...citedSpanLinesOf(input.citedSpans),
   ].join('\n')
-  const tools = spanClaimToolsOf(input.effectDataClass)
+  const tools = spanClaimToolsOf(input.effectDataClass, input.citedDefectClass)
   return withProbe({ system: SPAN_CLAIM_SYSTEM_PROMPT, tools, rest }, input, projection)
 }
 
@@ -655,7 +685,8 @@ export function decodeSpanClaimReport(
   const parsed = parseReport(rawArguments)
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
   const {
-    [SENSITIVE_QUOTE_KEY]: quoted,
+    [SENSITIVE_QUOTE_KEY]: sensitiveQuote,
+    [CITED_DEFECT_QUOTE_KEY]: citedDefectQuote,
     verdict,
     contradictions = [],
     unestablished = [],
@@ -692,8 +723,10 @@ export function decodeSpanClaimReport(
     return { kind: 'not_established', detail: lines.join('; ') || '(no detail)' }
   }
   if (verdict !== 'consistent') return undecoded(`verdict ${String(verdict)}`)
-  // Whatever stands there, it only rates impact: it never costs the report its verdict.
-  return typeof quoted === 'string'
-    ? { kind: 'consistent', sensitiveQuote: quoted }
-    : { kind: 'consistent' }
+  // Whatever stands there, it only rates impact or names the defect: it never costs the report its verdict.
+  return {
+    kind: 'consistent',
+    ...(typeof sensitiveQuote === 'string' ? { sensitiveQuote } : {}),
+    ...(typeof citedDefectQuote === 'string' ? { citedDefectQuote } : {}),
+  }
 }

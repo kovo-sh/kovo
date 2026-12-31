@@ -497,6 +497,7 @@ describe('write-side guard basis', () => {
   const READ = offerOf(LABELS, {
     operation: { kind: 'decoded', effect: 'read' },
     effectPlane: 'state',
+    authorityRaised: false,
     conflictingDenials: [],
   })
   const reasonOf = (args: object, offer = WRITE): string => {
@@ -639,6 +640,7 @@ test('the pass: a served-only write is never argued; a sensor-attested one settl
     disclosure: 0,
     authority_gain: 0,
     credential_takeover: 0,
+    minted_credential_reach: 0,
     stored_sink_execution: 0,
     admin_equals_member_identical_body: 0,
     db_row: 1,

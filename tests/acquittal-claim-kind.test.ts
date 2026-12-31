@@ -51,13 +51,17 @@ const reasonsOf = (
   patch: Partial<DefenseAttorneyReply>,
   checks: readonly SpanVerification[] = VERIFIED,
   conflictingDenials: readonly (typeof DENIAL)[] = [],
+  authorityRaised = false,
 ) => {
   const reply = {
     ...{ label: OPEN, executedBranchPolicy: GRANT, addressedDenials: [], acquittalGrant: UNSTATED },
     ...patch,
   } as DefenseAttorneyReply
-  const gaps = acquittalGapsOf(reply, checks, { conflictingDenials })
-  assert.deepEqual(acquittalGapOf(reply, checks, { conflictingDenials }), gaps[0] ?? null)
+  const gaps = acquittalGapsOf(reply, checks, { conflictingDenials, authorityRaised })
+  assert.deepEqual(
+    acquittalGapOf(reply, checks, { conflictingDenials, authorityRaised }),
+    gaps[0] ?? null,
+  )
   return gaps.map(g => g.reason)
 }
 
@@ -80,6 +84,32 @@ describe('1. what an acquittal under a grant owes', () => {
     }
     for (const label of ['EXPLICIT_RESTRICTION_VIOLATED', 'INSUFFICIENT_EVIDENCE'] as const)
       assert.deepEqual(reasonsOf({ label }, [], [DENIAL]), [])
+  })
+
+  test('an access gain needs a verified ceiling check even under an explicitly open branch', () => {
+    const openBranch = { executedBranchPolicy: 'explicitly_open_branch' } as const
+    const ceiling = {
+      kind: 'stated',
+      claim: 'privilege_ceiling',
+      decides: 'privilege_ceiling',
+    } as const
+    assert.deepEqual(reasonsOf(openBranch, VERIFIED, [], true), [
+      'acquittal_privilege_ceiling_unverified',
+    ])
+    assert.deepEqual(
+      reasonsOf(
+        { ...openBranch, acquittalGrant: { ...ceiling, decides: 'operation_access' } },
+        VERIFIED,
+        [],
+        true,
+      ),
+      ['acquittal_privilege_ceiling_unverified'],
+    )
+    assert.deepEqual(reasonsOf({ ...openBranch, acquittalGrant: ceiling }, VERIFIED, [], true), [])
+    assert.deepEqual(reasonsOf({ ...openBranch, acquittalGrant: ceiling }, [], [], true), [
+      'acquittal_uncited',
+      'acquittal_privilege_ceiling_unverified',
+    ])
   })
 
   test('every gap is listed, the recorded refusal first', () => {

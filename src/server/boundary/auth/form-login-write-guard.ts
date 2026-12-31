@@ -68,6 +68,7 @@ import { asksFirestore } from '../egress/lab-firestore-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
 import { LabIdpProofCustody } from './lab-idp-proof-custody.ts'
 import { ACCOUNT_SERVICE_ASKED, AccountServiceTokens } from './sign-in-account-service.ts'
+import type { SignInEnd } from './sign-in-marks.ts'
 import { SecretAtProvider } from './sign-in-secret-at-provider.ts'
 import {
   carriesTyped,
@@ -196,6 +197,8 @@ export class SignInCustodyGate {
   /** Values the app's answers to writes that committed nothing gave it. Reads are left out: a CSRF token is no session. */
   readonly #fromApp = new Set<string>()
   readonly #dispatched = new Map<string, Dispatched>()
+  /** How the writes to the app ended so far. One without an answer decides it: the app may have it, and apply it at any time. */
+  #ended: SignInEnd = 'answered'
   /** Resolved, and replaced, whenever what a held request waits for may have changed. */
   #changed = Promise.withResolvers<void>()
 
@@ -259,6 +262,12 @@ export class SignInCustodyGate {
     this.#phase = { kind: 'signed_in' }
     if (ended.kind === 'submitting') this.#release(ended)
     else this.#wake()
+  }
+
+  /** Settles once no write to the app is under way, with how they ended. After {@link markSignedIn} none follows. */
+  async writesEnded(): Promise<SignInEnd> {
+    while (this.#underWay().length > 0) await this.#changed.promise
+    return this.#ended
   }
 
   /** Only a completed sign-in on a local lab is handed to the operator's command. */
@@ -684,6 +693,12 @@ export class SignInCustodyGate {
     return sent === undefined && back ? 'cookies' : 'nothing'
   }
 
+  /** The app never answered `request`, whatever the page is told: Kovo's proxy answers in its place when a connection breaks. */
+  onNoAppAnswer(request: SignInRequest): void {
+    const sent = this.#dispatched.get(request.id)
+    if (sent !== undefined && toApp(sent) && !sent.answered) this.#ended = 'unknown'
+  }
+
   /** The answer to `request` has begun: it no longer waits for a connection, however long its body takes to read. */
   onAnswerHead(request: SignInRequest): void {
     const sent = this.#dispatched.get(request.id)
@@ -695,6 +710,7 @@ export class SignInCustodyGate {
 
   /** The answer to `request` is here and the page does not have it: what it changes, and whether the page may. */
   onBeforeResponse(request: SignInRequest, answer: SignInAnswer): SignInAnswerRuling {
+    if (answer.kind === 'lost') this.onNoAppAnswer(request)
     const sent = this.#dispatched.get(request.id)
     this.#dispatched.delete(request.id)
     const step = sent !== undefined && this.#phase === sent.step ? sent.step : null

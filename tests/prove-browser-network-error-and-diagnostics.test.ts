@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { describe, test, type TestContext } from 'node:test'
+import { after, describe, test, type TestContext } from 'node:test'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
@@ -41,6 +41,7 @@ import { kernelReasonFacts } from '../src/server/verify/coding-prove/prove-brows
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
@@ -98,7 +99,11 @@ async function proveHostOn(
   const custody = createSeamRoundCustody(
     createTestSeamBridgeState(
       runId,
-      createTestExecutionSeam({ v9ProveRoundBroker: { workerId: 'w1', broker }, browser }),
+      createTestExecutionSeam({
+        storage: realRunStore(after, { runs: [runId] }).store,
+        v9ProveRoundBroker: { workerId: 'w1', broker },
+        browser,
+      }),
     ),
     async () => assert.fail('the script sends no user.fetch'),
   )
@@ -245,7 +250,9 @@ const routeOpen = () => new BrokerCircuitOpen(APP, 'route tripped', 'unsent', 'r
 
 describe('a failure keeps its concrete cause', () => {
   test('BROKER_CIRCUIT_OPEN names the scope and route it covers', async () => {
-    const seam = createTestExecutionSeam()
+    const seam = createTestExecutionSeam({
+      storage: realRunStore(after, { runs: ['run-circuit-scope'] }).store,
+    })
     const st = createTestSeamBridgeState('run-circuit-scope', seam)
     const { send } = createSeamSend(
       st,

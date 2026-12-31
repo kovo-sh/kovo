@@ -303,6 +303,7 @@ test(
     const mint = (handle: string, personaId: string, origin: string, by = manager) =>
       by.mintIsolatedPersonaSession(handle, undefined, {
         ...{ storage: store(), projectId, personaId, origin, universe: CANONICAL_LOGIN },
+        waiting: new AbortController().signal,
       })
     /** Nobody first, then the token once between two decoys that a login believes no token without. */
     const assertLogin = async () =>

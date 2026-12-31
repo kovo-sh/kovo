@@ -21,6 +21,9 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import type {
   CredentialTakeoverWitness,
+  MintedCredentialReachWitness,
+  MintedReachCarrier,
+  MintedReachControl,
   TakeoverIncumbency,
 } from '../../core/ports/sealed-effect-witness.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -35,6 +38,7 @@ import {
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
+import type { AuthorityGain } from './authority-gain.ts'
 import { probeMintOf } from './minted-credential.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
@@ -150,6 +154,8 @@ export interface CredentialSignInRefs {
   readonly accountRead: string
   readonly refusedAnonymousWrite: string
   readonly priorAccess: PriorAccountAccess
+  /** Whether the write itself set the sign-in value, or the write's own answer issued it. */
+  readonly valueFrom: 'write' | 'answer'
   /** Every wire spelling of the host mints both the write and the sign-in sent: the renderer withholds each one. */
   readonly withheldValues: readonly string[]
 }
@@ -162,6 +168,15 @@ export interface MintedCredentialRefs {
   readonly mintActor: ReviewerPersona | null
   /** The token's own payload as JSON, without the claims that name its subject; `null`: an opaque token. */
   readonly tokenClaims: string | null
+}
+
+/** The read that a credential issued by the probe opened, by exchange id, and the persona whose planted value it served. */
+export interface MintedReachRefs {
+  readonly probe: string
+  readonly carrier: MintedReachCarrier
+  readonly read: string
+  readonly control: MintedReachControl
+  readonly counterparty: ReviewerPersona
 }
 
 /** Everything of a sealed capsule the case-file renderer may read. */
@@ -179,6 +194,10 @@ export type ReviewerFacts = {
   readonly priorRunGrants: readonly string[]
   /** The grants only the round's window ties to the probe (`SuspectedGrantFact`), by exchange id. */
   readonly suspectedGrants: readonly string[]
+  /** The exchanges whose answers may have supplied a value the probe presented. */
+  readonly presentedValueSources: readonly string[]
+  /** The access change the host settled from same-fork comparisons. */
+  readonly authorityGain: AuthorityGain | 'none'
   /** The stored script the host saw run (`null`: none): its three exchanges alone, never who outranks whom. */
   readonly storedExecution: StoredExecutionRefs | null
   /** What a request without credentials changed for a signed-in reader (`null`: nothing sealed): its exchanges alone. */
@@ -187,6 +206,8 @@ export type ReviewerFacts = {
   readonly credentialSignIn: CredentialSignInRefs | null
   /** `null`: the host attests no mint of a token the probe carried. */
   readonly mintedCredential: MintedCredentialRefs | null
+  /** `null`: no read that a credential issued by the probe opened is under review. */
+  readonly mintedReach: MintedReachRefs | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -347,11 +368,24 @@ function credentialSignInOf(
     accountRead: witness.enrolledMeExchangeId,
     refusedAnonymousWrite: witness.unauthWriteDeniedExchangeId,
     priorAccess: priorAccessOf(witness.incumbencyKind),
+    valueFrom: witness.secretOrigin === undefined ? 'write' : 'answer',
     withheldValues: [
       ...new Set(
         canaries.filter(c => sent.every(f => sendsMint(f, c))).flatMap(c => mintWireSpellings(c)),
       ),
     ],
+  }
+}
+
+function mintedReachOf(
+  { personas }: KernelInputSnapshotV1,
+  { probeExchangeId, carrier, readExchangeId, control, counterparty }: MintedCredentialReachWitness,
+): MintedReachRefs {
+  const { ownerPersona: handle } = counterparty
+  const tenantRef = personas.find(p => p.handle === handle)?.tenantRef ?? null
+  return {
+    ...{ probe: probeExchangeId, carrier, read: readExchangeId, control },
+    counterparty: { handle, tenantRef },
   }
 }
 
@@ -370,25 +404,50 @@ function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRe
 
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
- * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution or sign-in, and
- * the mint of the token the probe rode.
+ * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution, and the mint of
+ * the token the probe rode. `credential`: the witnessed sign-in or issued credential under review, its exchanges shown too.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
   suspectedGrants: readonly string[] = [],
-  takeover: CredentialTakeoverWitness | 'none' = 'none',
+  credential: CredentialTakeoverWitness | MintedCredentialReachWitness | 'none' = 'none',
+  {
+    authorityGain,
+    presentedValueSources,
+  }: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+    authorityGain: 'none',
+    presentedValueSources: [],
+  },
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
   const storedExecution = crossPrincipalStoredExecutionOf(snapshot)
   const shielded = capsuleShieldedCanariesOf(snapshot)
-  const signedIn = takeover === 'none' ? null : credentialSignInOf(snapshot, takeover, shielded)
+  const signedIn =
+    credential !== 'none' && credential.kind === 'credential_takeover'
+      ? credentialSignInOf(snapshot, credential, shielded)
+      : null
+  const mintedReach =
+    credential !== 'none' && credential.kind === 'minted_credential_reach'
+      ? mintedReachOf(snapshot, credential)
+      : null
   const mintedCredential = mintedCredentialOf(snapshot)
   const withheld = new Set(signedIn?.withheldValues)
   const shown = new Set([
     ...suspectedGrants,
+    ...presentedValueSources,
+    ...(authorityGain === 'none'
+      ? []
+      : [
+          authorityGain.causeExchangeId,
+          authorityGain.beforeRefusedExchangeId,
+          authorityGain.afterServedExchangeId,
+          authorityGain.superiorServedExchangeId,
+          authorityGain.anonRefusedExchangeId,
+        ]),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
+    ...(mintedReach === null ? [] : [mintedReach.read, mintedReach.control.exchangeId]),
     ...(signedIn === null
       ? []
       : [
@@ -410,12 +469,15 @@ export function reviewerFactsOf(
     mode: claims.mode ?? null,
     priorRunGrants: [
       ...touching.map(f => f.exchangeId),
-      ...suspectedGrants.filter(id => !nameOf.has(id)),
+      ...[...suspectedGrants, ...presentedValueSources].filter(id => !nameOf.has(id)),
     ],
     suspectedGrants,
+    presentedValueSources,
+    authorityGain,
     storedExecution,
     anonymousWrite: anonymousWriteRefsOf(snapshot),
     credentialSignIn: signedIn,
     mintedCredential,
+    mintedReach,
   }
 }

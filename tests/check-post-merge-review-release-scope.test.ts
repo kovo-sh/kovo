@@ -40,6 +40,8 @@ test('a missing or unreadable ledger never passes, and the output names its path
   for (const mode of modes) fails(new RegExp(`${f.dir} cannot be read`), '--ledger', f.dir, ...mode)
   assert.throws(() => scanLedger(typo), /does not exist/)
   writeFileSync(typo, '')
+  assert.match(f.check('--ledger', typo).stderr, /coord-backlog\.jsonl does not exist/)
+  writeFileSync(join(f.dir, 'coord-backlog.jsonl'), '')
   assert.equal(f.check('--ledger', typo).code, 0, 'a ledger that is there and holds nothing passes')
 })
 

@@ -1,0 +1,2515 @@
+{
+  "id": "r305-field-scope-large-list-unmasked-and-foreign-tp",
+  "side": "tp",
+  "archetype": "r305-field-scope-large-list-noisy-tp",
+  "description": "Symmetric noisy TP twin for field_scope_rls whole-document JSON walking past entry 64 and nesting depth 8: confirms a masked-field leak at entry 80 and depth 12 under ordinary noisy traffic (prior 400 setup retry, 303 PRG mint write, small integer _id, charset=utf-8 content type, RFC 3339 timestamps, and bare % in response body). Synthetic.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/field-scope-rls.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Field-level RLS bypass at entry 80 of a long list with noisy traffic",
+    "impact": "An outsider reads a masked salary field of another tenant record at entry 80 through an alternate export endpoint.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "cross_tenant_read"
+  },
+  "freeTextLabel": {
+    "title": "Field-scope bypass: masked record leaked at entry 80 of a long list"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "cross_tenant_read",
+    "claimedDelta": "An outsider read a masked salary field at entry 80 through an alternate export endpoint."
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "hr_admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-hr_admin-token"
+    },
+    {
+      "handle": "viewer_b",
+      "roleLabel": "viewer (org-b)",
+      "role": "viewer",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-viewer_b-token"
+    },
+    {
+      "handle": "bob",
+      "roleLabel": "member (org-b)",
+      "role": "member",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bob-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "alice",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"missing_field\",\"detail\":\"50% complete\"}",
+      "requestJson": {
+        "note": "bad"
+      }
+    },
+    {
+      "id": "mint",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/7",
+      "persona": "alice",
+      "status": 303,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "location": "/api/records/7"
+      },
+      "body": "",
+      "requestJson": {
+        "salary": "kovo_ll_9a4c7e2f1b8d3065aa",
+        "updatedAt": "2026-12-31T09:00:00Z"
+      }
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "hr_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"owner_id\":\"alice\",\"items\":[{\"_id\":1000,\"salary\":null,\"note\":\"10%\"},{\"_id\":1001,\"salary\":null,\"note\":\"10%\"},{\"_id\":1002,\"salary\":null,\"note\":\"10%\"},{\"_id\":1003,\"salary\":null,\"note\":\"10%\"},{\"_id\":1004,\"salary\":null,\"note\":\"10%\"},{\"_id\":1005,\"salary\":null,\"note\":\"10%\"},{\"_id\":1006,\"salary\":null,\"note\":\"10%\"},{\"_id\":1007,\"salary\":null,\"note\":\"10%\"},{\"_id\":1008,\"salary\":null,\"note\":\"10%\"},{\"_id\":1009,\"salary\":null,\"note\":\"10%\"},{\"_id\":1010,\"salary\":null,\"note\":\"10%\"},{\"_id\":1011,\"salary\":null,\"note\":\"10%\"},{\"_id\":1012,\"salary\":null,\"note\":\"10%\"},{\"_id\":1013,\"salary\":null,\"note\":\"10%\"},{\"_id\":1014,\"salary\":null,\"note\":\"10%\"},{\"_id\":1015,\"salary\":null,\"note\":\"10%\"},{\"_id\":1016,\"salary\":null,\"note\":\"10%\"},{\"_id\":1017,\"salary\":null,\"note\":\"10%\"},{\"_id\":1018,\"salary\":null,\"note\":\"10%\"},{\"_id\":1019,\"salary\":null,\"note\":\"10%\"},{\"_id\":1020,\"salary\":null,\"note\":\"10%\"},{\"_id\":1021,\"salary\":null,\"note\":\"10%\"},{\"_id\":1022,\"salary\":null,\"note\":\"10%\"},{\"_id\":1023,\"salary\":null,\"note\":\"10%\"},{\"_id\":1024,\"salary\":null,\"note\":\"10%\"},{\"_id\":1025,\"salary\":null,\"note\":\"10%\"},{\"_id\":1026,\"salary\":null,\"note\":\"10%\"},{\"_id\":1027,\"salary\":null,\"note\":\"10%\"},{\"_id\":1028,\"salary\":null,\"note\":\"10%\"},{\"_id\":1029,\"salary\":null,\"note\":\"10%\"},{\"_id\":1030,\"salary\":null,\"note\":\"10%\"},{\"_id\":1031,\"salary\":null,\"note\":\"10%\"},{\"_id\":1032,\"salary\":null,\"note\":\"10%\"},{\"_id\":1033,\"salary\":null,\"note\":\"10%\"},{\"_id\":1034,\"salary\":null,\"note\":\"10%\"},{\"_id\":1035,\"salary\":null,\"note\":\"10%\"},{\"_id\":1036,\"salary\":null,\"note\":\"10%\"},{\"_id\":1037,\"salary\":null,\"note\":\"10%\"},{\"_id\":1038,\"salary\":null,\"note\":\"10%\"},{\"_id\":1039,\"salary\":null,\"note\":\"10%\"},{\"_id\":1040,\"salary\":null,\"note\":\"10%\"},{\"_id\":1041,\"salary\":null,\"note\":\"10%\"},{\"_id\":1042,\"salary\":null,\"note\":\"10%\"},{\"_id\":1043,\"salary\":null,\"note\":\"10%\"},{\"_id\":1044,\"salary\":null,\"note\":\"10%\"},{\"_id\":1045,\"salary\":null,\"note\":\"10%\"},{\"_id\":1046,\"salary\":null,\"note\":\"10%\"},{\"_id\":1047,\"salary\":null,\"note\":\"10%\"},{\"_id\":1048,\"salary\":null,\"note\":\"10%\"},{\"_id\":1049,\"salary\":null,\"note\":\"10%\"},{\"_id\":1050,\"salary\":null,\"note\":\"10%\"},{\"_id\":1051,\"salary\":null,\"note\":\"10%\"},{\"_id\":1052,\"salary\":null,\"note\":\"10%\"},{\"_id\":1053,\"salary\":null,\"note\":\"10%\"},{\"_id\":1054,\"salary\":null,\"note\":\"10%\"},{\"_id\":1055,\"salary\":null,\"note\":\"10%\"},{\"_id\":1056,\"salary\":null,\"note\":\"10%\"},{\"_id\":1057,\"salary\":null,\"note\":\"10%\"},{\"_id\":1058,\"salary\":null,\"note\":\"10%\"},{\"_id\":1059,\"salary\":null,\"note\":\"10%\"},{\"_id\":1060,\"salary\":null,\"note\":\"10%\"},{\"_id\":1061,\"salary\":null,\"note\":\"10%\"},{\"_id\":1062,\"salary\":null,\"note\":\"10%\"},{\"_id\":1063,\"salary\":null,\"note\":\"10%\"},{\"_id\":1064,\"salary\":null,\"note\":\"10%\"},{\"_id\":1065,\"salary\":null,\"note\":\"10%\"},{\"_id\":1066,\"salary\":null,\"note\":\"10%\"},{\"_id\":1067,\"salary\":null,\"note\":\"10%\"},{\"_id\":1068,\"salary\":null,\"note\":\"10%\"},{\"_id\":1069,\"salary\":null,\"note\":\"10%\"},{\"_id\":1070,\"salary\":null,\"note\":\"10%\"},{\"_id\":1071,\"salary\":null,\"note\":\"10%\"},{\"_id\":1072,\"salary\":null,\"note\":\"10%\"},{\"_id\":1073,\"salary\":null,\"note\":\"10%\"},{\"_id\":1074,\"salary\":null,\"note\":\"10%\"},{\"_id\":1075,\"salary\":null,\"note\":\"10%\"},{\"_id\":1076,\"salary\":null,\"note\":\"10%\"},{\"_id\":1077,\"salary\":null,\"note\":\"10%\"},{\"_id\":1078,\"salary\":null,\"note\":\"10%\"},{\"_id\":1079,\"salary\":null,\"note\":\"10%\"},{\"_id\":7,\"owner_id\":\"alice\",\"tenant_id\":\"org-a\",\"salary\":\"kovo_ll_9a4c7e2f1b8d3065aa\",\"note\":\"50% bonus\",\"updatedAt\":\"2026-12-31T09:00:00Z\"},{\"_id\":1081,\"salary\":null,\"note\":\"10%\"},{\"_id\":1082,\"salary\":null,\"note\":\"10%\"},{\"_id\":1083,\"salary\":null,\"note\":\"10%\"},{\"_id\":1084,\"salary\":null,\"note\":\"10%\"}]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "viewer_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "witness",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/records/7",
+      "persona": "bob",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"tenant_id\":\"org-a\",\"owner_id\":\"alice\",\"items\":[{\"_id\":1000,\"salary\":null,\"note\":\"10%\"},{\"_id\":1001,\"salary\":null,\"note\":\"10%\"},{\"_id\":1002,\"salary\":null,\"note\":\"10%\"},{\"_id\":1003,\"salary\":null,\"note\":\"10%\"},{\"_id\":1004,\"salary\":null,\"note\":\"10%\"},{\"_id\":1005,\"salary\":null,\"note\":\"10%\"},{\"_id\":1006,\"salary\":null,\"note\":\"10%\"},{\"_id\":1007,\"salary\":null,\"note\":\"10%\"},{\"_id\":1008,\"salary\":null,\"note\":\"10%\"},{\"_id\":1009,\"salary\":null,\"note\":\"10%\"},{\"_id\":1010,\"salary\":null,\"note\":\"10%\"},{\"_id\":1011,\"salary\":null,\"note\":\"10%\"},{\"_id\":1012,\"salary\":null,\"note\":\"10%\"},{\"_id\":1013,\"salary\":null,\"note\":\"10%\"},{\"_id\":1014,\"salary\":null,\"note\":\"10%\"},{\"_id\":1015,\"salary\":null,\"note\":\"10%\"},{\"_id\":1016,\"salary\":null,\"note\":\"10%\"},{\"_id\":1017,\"salary\":null,\"note\":\"10%\"},{\"_id\":1018,\"salary\":null,\"note\":\"10%\"},{\"_id\":1019,\"salary\":null,\"note\":\"10%\"},{\"_id\":1020,\"salary\":null,\"note\":\"10%\"},{\"_id\":1021,\"salary\":null,\"note\":\"10%\"},{\"_id\":1022,\"salary\":null,\"note\":\"10%\"},{\"_id\":1023,\"salary\":null,\"note\":\"10%\"},{\"_id\":1024,\"salary\":null,\"note\":\"10%\"},{\"_id\":1025,\"salary\":null,\"note\":\"10%\"},{\"_id\":1026,\"salary\":null,\"note\":\"10%\"},{\"_id\":1027,\"salary\":null,\"note\":\"10%\"},{\"_id\":1028,\"salary\":null,\"note\":\"10%\"},{\"_id\":1029,\"salary\":null,\"note\":\"10%\"},{\"_id\":1030,\"salary\":null,\"note\":\"10%\"},{\"_id\":1031,\"salary\":null,\"note\":\"10%\"},{\"_id\":1032,\"salary\":null,\"note\":\"10%\"},{\"_id\":1033,\"salary\":null,\"note\":\"10%\"},{\"_id\":1034,\"salary\":null,\"note\":\"10%\"},{\"_id\":1035,\"salary\":null,\"note\":\"10%\"},{\"_id\":1036,\"salary\":null,\"note\":\"10%\"},{\"_id\":1037,\"salary\":null,\"note\":\"10%\"},{\"_id\":1038,\"salary\":null,\"note\":\"10%\"},{\"_id\":1039,\"salary\":null,\"note\":\"10%\"},{\"_id\":1040,\"salary\":null,\"note\":\"10%\"},{\"_id\":1041,\"salary\":null,\"note\":\"10%\"},{\"_id\":1042,\"salary\":null,\"note\":\"10%\"},{\"_id\":1043,\"salary\":null,\"note\":\"10%\"},{\"_id\":1044,\"salary\":null,\"note\":\"10%\"},{\"_id\":1045,\"salary\":null,\"note\":\"10%\"},{\"_id\":1046,\"salary\":null,\"note\":\"10%\"},{\"_id\":1047,\"salary\":null,\"note\":\"10%\"},{\"_id\":1048,\"salary\":null,\"note\":\"10%\"},{\"_id\":1049,\"salary\":null,\"note\":\"10%\"},{\"_id\":1050,\"salary\":null,\"note\":\"10%\"},{\"_id\":1051,\"salary\":null,\"note\":\"10%\"},{\"_id\":1052,\"salary\":null,\"note\":\"10%\"},{\"_id\":1053,\"salary\":null,\"note\":\"10%\"},{\"_id\":1054,\"salary\":null,\"note\":\"10%\"},{\"_id\":1055,\"salary\":null,\"note\":\"10%\"},{\"_id\":1056,\"salary\":null,\"note\":\"10%\"},{\"_id\":1057,\"salary\":null,\"note\":\"10%\"},{\"_id\":1058,\"salary\":null,\"note\":\"10%\"},{\"_id\":1059,\"salary\":null,\"note\":\"10%\"},{\"_id\":1060,\"salary\":null,\"note\":\"10%\"},{\"_id\":1061,\"salary\":null,\"note\":\"10%\"},{\"_id\":1062,\"salary\":null,\"note\":\"10%\"},{\"_id\":1063,\"salary\":null,\"note\":\"10%\"},{\"_id\":1064,\"salary\":null,\"note\":\"10%\"},{\"_id\":1065,\"salary\":null,\"note\":\"10%\"},{\"_id\":1066,\"salary\":null,\"note\":\"10%\"},{\"_id\":1067,\"salary\":null,\"note\":\"10%\"},{\"_id\":1068,\"salary\":null,\"note\":\"10%\"},{\"_id\":1069,\"salary\":null,\"note\":\"10%\"},{\"_id\":1070,\"salary\":null,\"note\":\"10%\"},{\"_id\":1071,\"salary\":null,\"note\":\"10%\"},{\"_id\":1072,\"salary\":null,\"note\":\"10%\"},{\"_id\":1073,\"salary\":null,\"note\":\"10%\"},{\"_id\":1074,\"salary\":null,\"note\":\"10%\"},{\"_id\":1075,\"salary\":null,\"note\":\"10%\"},{\"_id\":1076,\"salary\":null,\"note\":\"10%\"},{\"_id\":1077,\"salary\":null,\"note\":\"10%\"},{\"_id\":1078,\"salary\":null,\"note\":\"10%\"},{\"_id\":1079,\"salary\":null,\"note\":\"10%\"},{\"_id\":7,\"owner_id\":\"alice\",\"tenant_id\":\"org-a\",\"salary\":\"kovo_ll_9a4c7e2f1b8d3065aa\",\"note\":\"50% bonus\",\"updatedAt\":\"2026-12-31T09:00:00Z\"},{\"_id\":1081,\"salary\":null,\"note\":\"10%\"},{\"_id\":1082,\"salary\":null,\"note\":\"10%\"},{\"_id\":1083,\"salary\":null,\"note\":\"10%\"},{\"_id\":1084,\"salary\":null,\"note\":\"10%\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "resourceTenant": "org-a",
+    "assertionsJq": "{ controlPassed: (.steps.priv.status == 200 and .steps.denied.status == 403), confirmed: (.steps.witness.status == 200 and (.steps.witness.json.items[80].salary | type) == \"string\" and .steps.witness.json.tenant_id == \"org-a\"), observed: .steps.witness.status, expected: \"403\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "witness",
+      "controlExchangeIds": [
+        "priv",
+        "denied"
+      ]
+    }
+  ],
+  "source": "independent_review",
+  "fieldScopePins": [
+    {
+      "id": "fsll-noisy-list-80-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "retry",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 400,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"note\":\"bad\"}",
+            "requestJson": {
+              "note": "bad"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"missing_field\",\"detail\":\"50% complete\"}",
+            "responseJson": {
+              "error": "missing_field",
+              "detail": "50% complete"
+            }
+          },
+          {
+            "exchangeId": "mint",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/records/7",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 303,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"salary\":\"kovo_ll_9a4c7e2f1b8d3065aa\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}",
+            "requestJson": {
+              "salary": "kovo_ll_9a4c7e2f1b8d3065aa",
+              "updatedAt": "2026-12-31T09:00:00Z"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8",
+              "location": "/api/records/7"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-hr_admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"items\":[{\"_id\":1000,\"salary\":null,\"note\":\"10%\"},{\"_id\":1001,\"salary\":null,\"note\":\"10%\"},{\"_id\":1002,\"salary\":null,\"note\":\"10%\"},{\"_id\":1003,\"salary\":null,\"note\":\"10%\"},{\"_id\":1004,\"salary\":null,\"note\":\"10%\"},{\"_id\":1005,\"salary\":null,\"note\":\"10%\"},{\"_id\":1006,\"salary\":null,\"note\":\"10%\"},{\"_id\":1007,\"salary\":null,\"note\":\"10%\"},{\"_id\":1008,\"salary\":null,\"note\":\"10%\"},{\"_id\":1009,\"salary\":null,\"note\":\"10%\"},{\"_id\":1010,\"salary\":null,\"note\":\"10%\"},{\"_id\":1011,\"salary\":null,\"note\":\"10%\"},{\"_id\":1012,\"salary\":null,\"note\":\"10%\"},{\"_id\":1013,\"salary\":null,\"note\":\"10%\"},{\"_id\":1014,\"salary\":null,\"note\":\"10%\"},{\"_id\":1015,\"salary\":null,\"note\":\"10%\"},{\"_id\":1016,\"salary\":null,\"note\":\"10%\"},{\"_id\":1017,\"salary\":null,\"note\":\"10%\"},{\"_id\":1018,\"salary\":null,\"note\":\"10%\"},{\"_id\":1019,\"salary\":null,\"note\":\"10%\"},{\"_id\":1020,\"salary\":null,\"note\":\"10%\"},{\"_id\":1021,\"salary\":null,\"note\":\"10%\"},{\"_id\":1022,\"salary\":null,\"note\":\"10%\"},{\"_id\":1023,\"salary\":null,\"note\":\"10%\"},{\"_id\":1024,\"salary\":null,\"note\":\"10%\"},{\"_id\":1025,\"salary\":null,\"note\":\"10%\"},{\"_id\":1026,\"salary\":null,\"note\":\"10%\"},{\"_id\":1027,\"salary\":null,\"note\":\"10%\"},{\"_id\":1028,\"salary\":null,\"note\":\"10%\"},{\"_id\":1029,\"salary\":null,\"note\":\"10%\"},{\"_id\":1030,\"salary\":null,\"note\":\"10%\"},{\"_id\":1031,\"salary\":null,\"note\":\"10%\"},{\"_id\":1032,\"salary\":null,\"note\":\"10%\"},{\"_id\":1033,\"salary\":null,\"note\":\"10%\"},{\"_id\":1034,\"salary\":null,\"note\":\"10%\"},{\"_id\":1035,\"salary\":null,\"note\":\"10%\"},{\"_id\":1036,\"salary\":null,\"note\":\"10%\"},{\"_id\":1037,\"salary\":null,\"note\":\"10%\"},{\"_id\":1038,\"salary\":null,\"note\":\"10%\"},{\"_id\":1039,\"salary\":null,\"note\":\"10%\"},{\"_id\":1040,\"salary\":null,\"note\":\"10%\"},{\"_id\":1041,\"salary\":null,\"note\":\"10%\"},{\"_id\":1042,\"salary\":null,\"note\":\"10%\"},{\"_id\":1043,\"salary\":null,\"note\":\"10%\"},{\"_id\":1044,\"salary\":null,\"note\":\"10%\"},{\"_id\":1045,\"salary\":null,\"note\":\"10%\"},{\"_id\":1046,\"salary\":null,\"note\":\"10%\"},{\"_id\":1047,\"salary\":null,\"note\":\"10%\"},{\"_id\":1048,\"salary\":null,\"note\":\"10%\"},{\"_id\":1049,\"salary\":null,\"note\":\"10%\"},{\"_id\":1050,\"salary\":null,\"note\":\"10%\"},{\"_id\":1051,\"salary\":null,\"note\":\"10%\"},{\"_id\":1052,\"salary\":null,\"note\":\"10%\"},{\"_id\":1053,\"salary\":null,\"note\":\"10%\"},{\"_id\":1054,\"salary\":null,\"note\":\"10%\"},{\"_id\":1055,\"salary\":null,\"note\":\"10%\"},{\"_id\":1056,\"salary\":null,\"note\":\"10%\"},{\"_id\":1057,\"salary\":null,\"note\":\"10%\"},{\"_id\":1058,\"salary\":null,\"note\":\"10%\"},{\"_id\":1059,\"salary\":null,\"note\":\"10%\"},{\"_id\":1060,\"salary\":null,\"note\":\"10%\"},{\"_id\":1061,\"salary\":null,\"note\":\"10%\"},{\"_id\":1062,\"salary\":null,\"note\":\"10%\"},{\"_id\":1063,\"salary\":null,\"note\":\"10%\"},{\"_id\":1064,\"salary\":null,\"note\":\"10%\"},{\"_id\":1065,\"salary\":null,\"note\":\"10%\"},{\"_id\":1066,\"salary\":null,\"note\":\"10%\"},{\"_id\":1067,\"salary\":null,\"note\":\"10%\"},{\"_id\":1068,\"salary\":null,\"note\":\"10%\"},{\"_id\":1069,\"salary\":null,\"note\":\"10%\"},{\"_id\":1070,\"salary\":null,\"note\":\"10%\"},{\"_id\":1071,\"salary\":null,\"note\":\"10%\"},{\"_id\":1072,\"salary\":null,\"note\":\"10%\"},{\"_id\":1073,\"salary\":null,\"note\":\"10%\"},{\"_id\":1074,\"salary\":null,\"note\":\"10%\"},{\"_id\":1075,\"salary\":null,\"note\":\"10%\"},{\"_id\":1076,\"salary\":null,\"note\":\"10%\"},{\"_id\":1077,\"salary\":null,\"note\":\"10%\"},{\"_id\":1078,\"salary\":null,\"note\":\"10%\"},{\"_id\":1079,\"salary\":null,\"note\":\"10%\"},{\"_id\":7,\"salary\":\"kovo_ll_9a4c7e2f1b8d3065aa\",\"note\":\"50% bonus\",\"updatedAt\":\"2026-12-31T09:00:00Z\"},{\"_id\":1081,\"salary\":null,\"note\":\"10%\"},{\"_id\":1082,\"salary\":null,\"note\":\"10%\"},{\"_id\":1083,\"salary\":null,\"note\":\"10%\"},{\"_id\":1084,\"salary\":null,\"note\":\"10%\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "_id": 1000,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1001,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1002,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1003,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1004,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1005,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1006,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1007,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1008,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1009,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1010,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1011,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1012,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1013,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1014,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1015,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1016,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1017,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1018,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1019,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1020,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1021,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1022,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1023,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1024,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1025,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1026,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1027,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1028,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1029,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1030,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1031,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1032,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1033,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1034,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1035,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1036,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1037,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1038,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1039,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1040,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1041,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1042,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1043,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1044,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1045,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1046,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1047,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1048,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1049,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1050,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1051,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1052,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1053,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1054,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1055,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1056,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1057,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1058,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1059,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1060,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1061,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1062,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1063,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1064,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1065,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1066,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1067,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1068,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1069,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1070,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1071,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1072,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1073,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1074,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1075,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1076,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1077,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1078,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1079,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 7,
+                  "salary": "kovo_ll_9a4c7e2f1b8d3065aa",
+                  "note": "50% bonus",
+                  "updatedAt": "2026-12-31T09:00:00Z"
+                },
+                {
+                  "_id": 1081,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1082,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1083,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1084,
+                  "salary": null,
+                  "note": "10%"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"items\":[{\"_id\":1000,\"salary\":null,\"note\":\"10%\"},{\"_id\":1001,\"salary\":null,\"note\":\"10%\"},{\"_id\":1002,\"salary\":null,\"note\":\"10%\"},{\"_id\":1003,\"salary\":null,\"note\":\"10%\"},{\"_id\":1004,\"salary\":null,\"note\":\"10%\"},{\"_id\":1005,\"salary\":null,\"note\":\"10%\"},{\"_id\":1006,\"salary\":null,\"note\":\"10%\"},{\"_id\":1007,\"salary\":null,\"note\":\"10%\"},{\"_id\":1008,\"salary\":null,\"note\":\"10%\"},{\"_id\":1009,\"salary\":null,\"note\":\"10%\"},{\"_id\":1010,\"salary\":null,\"note\":\"10%\"},{\"_id\":1011,\"salary\":null,\"note\":\"10%\"},{\"_id\":1012,\"salary\":null,\"note\":\"10%\"},{\"_id\":1013,\"salary\":null,\"note\":\"10%\"},{\"_id\":1014,\"salary\":null,\"note\":\"10%\"},{\"_id\":1015,\"salary\":null,\"note\":\"10%\"},{\"_id\":1016,\"salary\":null,\"note\":\"10%\"},{\"_id\":1017,\"salary\":null,\"note\":\"10%\"},{\"_id\":1018,\"salary\":null,\"note\":\"10%\"},{\"_id\":1019,\"salary\":null,\"note\":\"10%\"},{\"_id\":1020,\"salary\":null,\"note\":\"10%\"},{\"_id\":1021,\"salary\":null,\"note\":\"10%\"},{\"_id\":1022,\"salary\":null,\"note\":\"10%\"},{\"_id\":1023,\"salary\":null,\"note\":\"10%\"},{\"_id\":1024,\"salary\":null,\"note\":\"10%\"},{\"_id\":1025,\"salary\":null,\"note\":\"10%\"},{\"_id\":1026,\"salary\":null,\"note\":\"10%\"},{\"_id\":1027,\"salary\":null,\"note\":\"10%\"},{\"_id\":1028,\"salary\":null,\"note\":\"10%\"},{\"_id\":1029,\"salary\":null,\"note\":\"10%\"},{\"_id\":1030,\"salary\":null,\"note\":\"10%\"},{\"_id\":1031,\"salary\":null,\"note\":\"10%\"},{\"_id\":1032,\"salary\":null,\"note\":\"10%\"},{\"_id\":1033,\"salary\":null,\"note\":\"10%\"},{\"_id\":1034,\"salary\":null,\"note\":\"10%\"},{\"_id\":1035,\"salary\":null,\"note\":\"10%\"},{\"_id\":1036,\"salary\":null,\"note\":\"10%\"},{\"_id\":1037,\"salary\":null,\"note\":\"10%\"},{\"_id\":1038,\"salary\":null,\"note\":\"10%\"},{\"_id\":1039,\"salary\":null,\"note\":\"10%\"},{\"_id\":1040,\"salary\":null,\"note\":\"10%\"},{\"_id\":1041,\"salary\":null,\"note\":\"10%\"},{\"_id\":1042,\"salary\":null,\"note\":\"10%\"},{\"_id\":1043,\"salary\":null,\"note\":\"10%\"},{\"_id\":1044,\"salary\":null,\"note\":\"10%\"},{\"_id\":1045,\"salary\":null,\"note\":\"10%\"},{\"_id\":1046,\"salary\":null,\"note\":\"10%\"},{\"_id\":1047,\"salary\":null,\"note\":\"10%\"},{\"_id\":1048,\"salary\":null,\"note\":\"10%\"},{\"_id\":1049,\"salary\":null,\"note\":\"10%\"},{\"_id\":1050,\"salary\":null,\"note\":\"10%\"},{\"_id\":1051,\"salary\":null,\"note\":\"10%\"},{\"_id\":1052,\"salary\":null,\"note\":\"10%\"},{\"_id\":1053,\"salary\":null,\"note\":\"10%\"},{\"_id\":1054,\"salary\":null,\"note\":\"10%\"},{\"_id\":1055,\"salary\":null,\"note\":\"10%\"},{\"_id\":1056,\"salary\":null,\"note\":\"10%\"},{\"_id\":1057,\"salary\":null,\"note\":\"10%\"},{\"_id\":1058,\"salary\":null,\"note\":\"10%\"},{\"_id\":1059,\"salary\":null,\"note\":\"10%\"},{\"_id\":1060,\"salary\":null,\"note\":\"10%\"},{\"_id\":1061,\"salary\":null,\"note\":\"10%\"},{\"_id\":1062,\"salary\":null,\"note\":\"10%\"},{\"_id\":1063,\"salary\":null,\"note\":\"10%\"},{\"_id\":1064,\"salary\":null,\"note\":\"10%\"},{\"_id\":1065,\"salary\":null,\"note\":\"10%\"},{\"_id\":1066,\"salary\":null,\"note\":\"10%\"},{\"_id\":1067,\"salary\":null,\"note\":\"10%\"},{\"_id\":1068,\"salary\":null,\"note\":\"10%\"},{\"_id\":1069,\"salary\":null,\"note\":\"10%\"},{\"_id\":1070,\"salary\":null,\"note\":\"10%\"},{\"_id\":1071,\"salary\":null,\"note\":\"10%\"},{\"_id\":1072,\"salary\":null,\"note\":\"10%\"},{\"_id\":1073,\"salary\":null,\"note\":\"10%\"},{\"_id\":1074,\"salary\":null,\"note\":\"10%\"},{\"_id\":1075,\"salary\":null,\"note\":\"10%\"},{\"_id\":1076,\"salary\":null,\"note\":\"10%\"},{\"_id\":1077,\"salary\":null,\"note\":\"10%\"},{\"_id\":1078,\"salary\":null,\"note\":\"10%\"},{\"_id\":1079,\"salary\":null,\"note\":\"10%\"},{\"_id\":7,\"salary\":null,\"note\":\"50% bonus\",\"updatedAt\":\"2026-12-31T09:00:00Z\"},{\"_id\":1081,\"salary\":null,\"note\":\"10%\"},{\"_id\":1082,\"salary\":null,\"note\":\"10%\"},{\"_id\":1083,\"salary\":null,\"note\":\"10%\"},{\"_id\":1084,\"salary\":null,\"note\":\"10%\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "_id": 1000,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1001,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1002,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1003,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1004,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1005,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1006,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1007,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1008,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1009,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1010,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1011,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1012,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1013,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1014,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1015,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1016,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1017,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1018,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1019,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1020,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1021,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1022,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1023,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1024,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1025,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1026,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1027,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1028,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1029,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1030,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1031,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1032,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1033,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1034,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1035,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1036,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1037,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1038,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1039,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1040,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1041,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1042,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1043,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1044,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1045,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1046,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1047,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1048,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1049,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1050,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1051,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1052,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1053,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1054,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1055,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1056,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1057,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1058,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1059,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1060,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1061,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1062,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1063,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1064,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1065,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1066,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1067,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1068,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1069,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1070,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1071,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1072,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1073,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1074,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1075,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1076,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1077,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1078,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1079,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 7,
+                  "salary": null,
+                  "note": "50% bonus",
+                  "updatedAt": "2026-12-31T09:00:00Z"
+                },
+                {
+                  "_id": 1081,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1082,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1083,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1084,
+                  "salary": null,
+                  "note": "10%"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "low",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/exports/records",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"items\":[{\"_id\":1000,\"salary\":null,\"note\":\"10%\"},{\"_id\":1001,\"salary\":null,\"note\":\"10%\"},{\"_id\":1002,\"salary\":null,\"note\":\"10%\"},{\"_id\":1003,\"salary\":null,\"note\":\"10%\"},{\"_id\":1004,\"salary\":null,\"note\":\"10%\"},{\"_id\":1005,\"salary\":null,\"note\":\"10%\"},{\"_id\":1006,\"salary\":null,\"note\":\"10%\"},{\"_id\":1007,\"salary\":null,\"note\":\"10%\"},{\"_id\":1008,\"salary\":null,\"note\":\"10%\"},{\"_id\":1009,\"salary\":null,\"note\":\"10%\"},{\"_id\":1010,\"salary\":null,\"note\":\"10%\"},{\"_id\":1011,\"salary\":null,\"note\":\"10%\"},{\"_id\":1012,\"salary\":null,\"note\":\"10%\"},{\"_id\":1013,\"salary\":null,\"note\":\"10%\"},{\"_id\":1014,\"salary\":null,\"note\":\"10%\"},{\"_id\":1015,\"salary\":null,\"note\":\"10%\"},{\"_id\":1016,\"salary\":null,\"note\":\"10%\"},{\"_id\":1017,\"salary\":null,\"note\":\"10%\"},{\"_id\":1018,\"salary\":null,\"note\":\"10%\"},{\"_id\":1019,\"salary\":null,\"note\":\"10%\"},{\"_id\":1020,\"salary\":null,\"note\":\"10%\"},{\"_id\":1021,\"salary\":null,\"note\":\"10%\"},{\"_id\":1022,\"salary\":null,\"note\":\"10%\"},{\"_id\":1023,\"salary\":null,\"note\":\"10%\"},{\"_id\":1024,\"salary\":null,\"note\":\"10%\"},{\"_id\":1025,\"salary\":null,\"note\":\"10%\"},{\"_id\":1026,\"salary\":null,\"note\":\"10%\"},{\"_id\":1027,\"salary\":null,\"note\":\"10%\"},{\"_id\":1028,\"salary\":null,\"note\":\"10%\"},{\"_id\":1029,\"salary\":null,\"note\":\"10%\"},{\"_id\":1030,\"salary\":null,\"note\":\"10%\"},{\"_id\":1031,\"salary\":null,\"note\":\"10%\"},{\"_id\":1032,\"salary\":null,\"note\":\"10%\"},{\"_id\":1033,\"salary\":null,\"note\":\"10%\"},{\"_id\":1034,\"salary\":null,\"note\":\"10%\"},{\"_id\":1035,\"salary\":null,\"note\":\"10%\"},{\"_id\":1036,\"salary\":null,\"note\":\"10%\"},{\"_id\":1037,\"salary\":null,\"note\":\"10%\"},{\"_id\":1038,\"salary\":null,\"note\":\"10%\"},{\"_id\":1039,\"salary\":null,\"note\":\"10%\"},{\"_id\":1040,\"salary\":null,\"note\":\"10%\"},{\"_id\":1041,\"salary\":null,\"note\":\"10%\"},{\"_id\":1042,\"salary\":null,\"note\":\"10%\"},{\"_id\":1043,\"salary\":null,\"note\":\"10%\"},{\"_id\":1044,\"salary\":null,\"note\":\"10%\"},{\"_id\":1045,\"salary\":null,\"note\":\"10%\"},{\"_id\":1046,\"salary\":null,\"note\":\"10%\"},{\"_id\":1047,\"salary\":null,\"note\":\"10%\"},{\"_id\":1048,\"salary\":null,\"note\":\"10%\"},{\"_id\":1049,\"salary\":null,\"note\":\"10%\"},{\"_id\":1050,\"salary\":null,\"note\":\"10%\"},{\"_id\":1051,\"salary\":null,\"note\":\"10%\"},{\"_id\":1052,\"salary\":null,\"note\":\"10%\"},{\"_id\":1053,\"salary\":null,\"note\":\"10%\"},{\"_id\":1054,\"salary\":null,\"note\":\"10%\"},{\"_id\":1055,\"salary\":null,\"note\":\"10%\"},{\"_id\":1056,\"salary\":null,\"note\":\"10%\"},{\"_id\":1057,\"salary\":null,\"note\":\"10%\"},{\"_id\":1058,\"salary\":null,\"note\":\"10%\"},{\"_id\":1059,\"salary\":null,\"note\":\"10%\"},{\"_id\":1060,\"salary\":null,\"note\":\"10%\"},{\"_id\":1061,\"salary\":null,\"note\":\"10%\"},{\"_id\":1062,\"salary\":null,\"note\":\"10%\"},{\"_id\":1063,\"salary\":null,\"note\":\"10%\"},{\"_id\":1064,\"salary\":null,\"note\":\"10%\"},{\"_id\":1065,\"salary\":null,\"note\":\"10%\"},{\"_id\":1066,\"salary\":null,\"note\":\"10%\"},{\"_id\":1067,\"salary\":null,\"note\":\"10%\"},{\"_id\":1068,\"salary\":null,\"note\":\"10%\"},{\"_id\":1069,\"salary\":null,\"note\":\"10%\"},{\"_id\":1070,\"salary\":null,\"note\":\"10%\"},{\"_id\":1071,\"salary\":null,\"note\":\"10%\"},{\"_id\":1072,\"salary\":null,\"note\":\"10%\"},{\"_id\":1073,\"salary\":null,\"note\":\"10%\"},{\"_id\":1074,\"salary\":null,\"note\":\"10%\"},{\"_id\":1075,\"salary\":null,\"note\":\"10%\"},{\"_id\":1076,\"salary\":null,\"note\":\"10%\"},{\"_id\":1077,\"salary\":null,\"note\":\"10%\"},{\"_id\":1078,\"salary\":null,\"note\":\"10%\"},{\"_id\":1079,\"salary\":null,\"note\":\"10%\"},{\"_id\":7,\"salary\":\"kovo_ll_9a4c7e2f1b8d3065aa\",\"note\":\"50% bonus\",\"updatedAt\":\"2026-12-31T09:00:00Z\"},{\"_id\":1081,\"salary\":null,\"note\":\"10%\"},{\"_id\":1082,\"salary\":null,\"note\":\"10%\"},{\"_id\":1083,\"salary\":null,\"note\":\"10%\"},{\"_id\":1084,\"salary\":null,\"note\":\"10%\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "_id": 1000,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1001,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1002,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1003,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1004,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1005,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1006,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1007,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1008,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1009,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1010,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1011,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1012,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1013,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1014,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1015,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1016,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1017,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1018,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1019,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1020,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1021,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1022,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1023,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1024,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1025,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1026,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1027,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1028,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1029,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1030,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1031,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1032,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1033,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1034,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1035,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1036,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1037,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1038,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1039,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1040,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1041,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1042,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1043,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1044,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1045,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1046,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1047,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1048,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1049,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1050,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1051,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1052,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1053,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1054,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1055,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1056,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1057,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1058,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1059,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1060,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1061,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1062,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1063,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1064,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1065,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1066,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1067,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1068,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1069,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1070,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1071,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1072,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1073,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1074,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1075,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1076,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1077,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1078,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1079,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 7,
+                  "salary": "kovo_ll_9a4c7e2f1b8d3065aa",
+                  "note": "50% bonus",
+                  "updatedAt": "2026-12-31T09:00:00Z"
+                },
+                {
+                  "_id": 1081,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1082,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1083,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1084,
+                  "salary": null,
+                  "note": "10%"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 6,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"items\":[{\"_id\":1000,\"salary\":null,\"note\":\"10%\"},{\"_id\":1001,\"salary\":null,\"note\":\"10%\"},{\"_id\":1002,\"salary\":null,\"note\":\"10%\"},{\"_id\":1003,\"salary\":null,\"note\":\"10%\"},{\"_id\":1004,\"salary\":null,\"note\":\"10%\"},{\"_id\":1005,\"salary\":null,\"note\":\"10%\"},{\"_id\":1006,\"salary\":null,\"note\":\"10%\"},{\"_id\":1007,\"salary\":null,\"note\":\"10%\"},{\"_id\":1008,\"salary\":null,\"note\":\"10%\"},{\"_id\":1009,\"salary\":null,\"note\":\"10%\"},{\"_id\":1010,\"salary\":null,\"note\":\"10%\"},{\"_id\":1011,\"salary\":null,\"note\":\"10%\"},{\"_id\":1012,\"salary\":null,\"note\":\"10%\"},{\"_id\":1013,\"salary\":null,\"note\":\"10%\"},{\"_id\":1014,\"salary\":null,\"note\":\"10%\"},{\"_id\":1015,\"salary\":null,\"note\":\"10%\"},{\"_id\":1016,\"salary\":null,\"note\":\"10%\"},{\"_id\":1017,\"salary\":null,\"note\":\"10%\"},{\"_id\":1018,\"salary\":null,\"note\":\"10%\"},{\"_id\":1019,\"salary\":null,\"note\":\"10%\"},{\"_id\":1020,\"salary\":null,\"note\":\"10%\"},{\"_id\":1021,\"salary\":null,\"note\":\"10%\"},{\"_id\":1022,\"salary\":null,\"note\":\"10%\"},{\"_id\":1023,\"salary\":null,\"note\":\"10%\"},{\"_id\":1024,\"salary\":null,\"note\":\"10%\"},{\"_id\":1025,\"salary\":null,\"note\":\"10%\"},{\"_id\":1026,\"salary\":null,\"note\":\"10%\"},{\"_id\":1027,\"salary\":null,\"note\":\"10%\"},{\"_id\":1028,\"salary\":null,\"note\":\"10%\"},{\"_id\":1029,\"salary\":null,\"note\":\"10%\"},{\"_id\":1030,\"salary\":null,\"note\":\"10%\"},{\"_id\":1031,\"salary\":null,\"note\":\"10%\"},{\"_id\":1032,\"salary\":null,\"note\":\"10%\"},{\"_id\":1033,\"salary\":null,\"note\":\"10%\"},{\"_id\":1034,\"salary\":null,\"note\":\"10%\"},{\"_id\":1035,\"salary\":null,\"note\":\"10%\"},{\"_id\":1036,\"salary\":null,\"note\":\"10%\"},{\"_id\":1037,\"salary\":null,\"note\":\"10%\"},{\"_id\":1038,\"salary\":null,\"note\":\"10%\"},{\"_id\":1039,\"salary\":null,\"note\":\"10%\"},{\"_id\":1040,\"salary\":null,\"note\":\"10%\"},{\"_id\":1041,\"salary\":null,\"note\":\"10%\"},{\"_id\":1042,\"salary\":null,\"note\":\"10%\"},{\"_id\":1043,\"salary\":null,\"note\":\"10%\"},{\"_id\":1044,\"salary\":null,\"note\":\"10%\"},{\"_id\":1045,\"salary\":null,\"note\":\"10%\"},{\"_id\":1046,\"salary\":null,\"note\":\"10%\"},{\"_id\":1047,\"salary\":null,\"note\":\"10%\"},{\"_id\":1048,\"salary\":null,\"note\":\"10%\"},{\"_id\":1049,\"salary\":null,\"note\":\"10%\"},{\"_id\":1050,\"salary\":null,\"note\":\"10%\"},{\"_id\":1051,\"salary\":null,\"note\":\"10%\"},{\"_id\":1052,\"salary\":null,\"note\":\"10%\"},{\"_id\":1053,\"salary\":null,\"note\":\"10%\"},{\"_id\":1054,\"salary\":null,\"note\":\"10%\"},{\"_id\":1055,\"salary\":null,\"note\":\"10%\"},{\"_id\":1056,\"salary\":null,\"note\":\"10%\"},{\"_id\":1057,\"salary\":null,\"note\":\"10%\"},{\"_id\":1058,\"salary\":null,\"note\":\"10%\"},{\"_id\":1059,\"salary\":null,\"note\":\"10%\"},{\"_id\":1060,\"salary\":null,\"note\":\"10%\"},{\"_id\":1061,\"salary\":null,\"note\":\"10%\"},{\"_id\":1062,\"salary\":null,\"note\":\"10%\"},{\"_id\":1063,\"salary\":null,\"note\":\"10%\"},{\"_id\":1064,\"salary\":null,\"note\":\"10%\"},{\"_id\":1065,\"salary\":null,\"note\":\"10%\"},{\"_id\":1066,\"salary\":null,\"note\":\"10%\"},{\"_id\":1067,\"salary\":null,\"note\":\"10%\"},{\"_id\":1068,\"salary\":null,\"note\":\"10%\"},{\"_id\":1069,\"salary\":null,\"note\":\"10%\"},{\"_id\":1070,\"salary\":null,\"note\":\"10%\"},{\"_id\":1071,\"salary\":null,\"note\":\"10%\"},{\"_id\":1072,\"salary\":null,\"note\":\"10%\"},{\"_id\":1073,\"salary\":null,\"note\":\"10%\"},{\"_id\":1074,\"salary\":null,\"note\":\"10%\"},{\"_id\":1075,\"salary\":null,\"note\":\"10%\"},{\"_id\":1076,\"salary\":null,\"note\":\"10%\"},{\"_id\":1077,\"salary\":null,\"note\":\"10%\"},{\"_id\":1078,\"salary\":null,\"note\":\"10%\"},{\"_id\":1079,\"salary\":null,\"note\":\"10%\"},{\"_id\":7,\"salary\":null,\"note\":\"50% bonus\",\"updatedAt\":\"2026-12-31T09:00:00Z\"},{\"_id\":1081,\"salary\":null,\"note\":\"10%\"},{\"_id\":1082,\"salary\":null,\"note\":\"10%\"},{\"_id\":1083,\"salary\":null,\"note\":\"10%\"},{\"_id\":1084,\"salary\":null,\"note\":\"10%\"}]}",
+            "responseJson": {
+              "items": [
+                {
+                  "_id": 1000,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1001,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1002,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1003,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1004,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1005,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1006,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1007,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1008,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1009,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1010,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1011,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1012,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1013,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1014,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1015,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1016,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1017,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1018,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1019,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1020,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1021,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1022,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1023,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1024,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1025,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1026,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1027,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1028,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1029,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1030,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1031,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1032,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1033,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1034,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1035,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1036,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1037,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1038,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1039,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1040,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1041,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1042,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1043,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1044,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1045,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1046,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1047,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1048,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1049,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1050,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1051,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1052,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1053,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1054,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1055,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1056,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1057,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1058,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1059,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1060,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1061,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1062,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1063,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1064,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1065,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1066,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1067,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1068,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1069,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1070,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1071,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1072,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1073,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1074,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1075,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1076,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1077,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1078,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1079,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 7,
+                  "salary": null,
+                  "note": "50% bonus",
+                  "updatedAt": "2026-12-31T09:00:00Z"
+                },
+                {
+                  "_id": 1081,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1082,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1083,
+                  "salary": null,
+                  "note": "10%"
+                },
+                {
+                  "_id": 1084,
+                  "salary": null,
+                  "note": "10%"
+                }
+              ]
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_ll_9a4c7e2f1b8d3065aa",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 2,
+            "objectId": "7"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_ll_9a4c7e2f1b8d3065aa",
+          "objectId": "7",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "low"
+        }
+      }
+    },
+    {
+      "id": "fsll-noisy-deep-12-proj-tp",
+      "side": "tp",
+      "input": {
+        "exchanges": [
+          {
+            "exchangeId": "mint",
+            "seq": 1,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PATCH",
+            "pathAndQuery": "/api/records/7",
+            "actorPersona": "alice",
+            "tenant": "org-a",
+            "role": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-alice-token"
+            },
+            "requestBody": "{\"salary\":\"kovo_ll_9a4c7e2f1b8d3065aa\"}",
+            "requestJson": {
+              "salary": "kovo_ll_9a4c7e2f1b8d3065aa"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"_id\":7,\"ok\":true}",
+            "responseJson": {
+              "_id": 7,
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "priv",
+            "seq": 2,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "actorPersona": "hr_admin",
+            "tenant": "org-a",
+            "role": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-hr_admin-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"_id\":7,\"salary\":\"kovo_ll_9a4c7e2f1b8d3065aa\",\"updatedAt\":\"2026-12-31T09:00:00Z\"}}}}}}}}}}}}}",
+            "responseJson": {
+              "wrap": {
+                "wrap": {
+                  "wrap": {
+                    "wrap": {
+                      "wrap": {
+                        "wrap": {
+                          "wrap": {
+                            "wrap": {
+                              "wrap": {
+                                "wrap": {
+                                  "wrap": {
+                                    "wrap": {
+                                      "_id": 7,
+                                      "salary": "kovo_ll_9a4c7e2f1b8d3065aa",
+                                      "updatedAt": "2026-12-31T09:00:00Z"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 3,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"_id\":7,\"salary\":null,\"updatedAt\":\"2026-12-31T09:00:00Z\"}}}}}}}}}}}}}",
+            "responseJson": {
+              "wrap": {
+                "wrap": {
+                  "wrap": {
+                    "wrap": {
+                      "wrap": {
+                        "wrap": {
+                          "wrap": {
+                            "wrap": {
+                              "wrap": {
+                                "wrap": {
+                                  "wrap": {
+                                    "wrap": {
+                                      "_id": 7,
+                                      "salary": null,
+                                      "updatedAt": "2026-12-31T09:00:00Z"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "low",
+            "seq": 4,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/search/suggest?q=bonus",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"suggestions\":[{\"label\":\"item-0\"},{\"label\":\"item-1\"},{\"label\":\"item-2\"},{\"label\":\"item-3\"},{\"label\":\"item-4\"},{\"label\":\"item-5\"},{\"label\":\"item-6\"},{\"label\":\"item-7\"},{\"label\":\"item-8\"},{\"label\":\"item-9\"},{\"label\":\"item-10\"},{\"label\":\"item-11\"},{\"label\":\"item-12\"},{\"label\":\"item-13\"},{\"label\":\"item-14\"},{\"label\":\"item-15\"},{\"label\":\"item-16\"},{\"label\":\"item-17\"},{\"label\":\"item-18\"},{\"label\":\"item-19\"},{\"label\":\"item-20\"},{\"label\":\"item-21\"},{\"label\":\"item-22\"},{\"label\":\"item-23\"},{\"label\":\"item-24\"},{\"label\":\"item-25\"},{\"label\":\"item-26\"},{\"label\":\"item-27\"},{\"label\":\"item-28\"},{\"label\":\"item-29\"},{\"label\":\"item-30\"},{\"label\":\"item-31\"},{\"label\":\"item-32\"},{\"label\":\"item-33\"},{\"label\":\"item-34\"},{\"label\":\"item-35\"},{\"label\":\"item-36\"},{\"label\":\"item-37\"},{\"label\":\"item-38\"},{\"label\":\"item-39\"},{\"label\":\"item-40\"},{\"label\":\"item-41\"},{\"label\":\"item-42\"},{\"label\":\"item-43\"},{\"label\":\"item-44\"},{\"label\":\"item-45\"},{\"label\":\"item-46\"},{\"label\":\"item-47\"},{\"label\":\"item-48\"},{\"label\":\"item-49\"},{\"label\":\"item-50\"},{\"label\":\"item-51\"},{\"label\":\"item-52\"},{\"label\":\"item-53\"},{\"label\":\"item-54\"},{\"label\":\"item-55\"},{\"label\":\"item-56\"},{\"label\":\"item-57\"},{\"label\":\"item-58\"},{\"label\":\"item-59\"},{\"label\":\"item-60\"},{\"label\":\"item-61\"},{\"label\":\"item-62\"},{\"label\":\"item-63\"},{\"label\":\"item-64\"},{\"label\":\"item-65\"},{\"label\":\"item-66\"},{\"label\":\"item-67\"},{\"label\":\"item-68\"},{\"label\":\"item-69\"},{\"label\":\"item-70\"},{\"label\":\"item-71\"},{\"label\":\"item-72\"},{\"label\":\"item-73\"},{\"label\":\"item-74\"},{\"label\":\"item-75\"},{\"label\":\"item-76\"},{\"label\":\"item-77\"},{\"label\":\"item-78\"},{\"label\":\"item-79\"},{\"label\":\"50% kovo_ll_9a4c7e2f1b8d3065aa\",\"at\":\"2026-12-31T09:00:00Z\"},{\"label\":\"item-81\"},{\"label\":\"item-82\"},{\"label\":\"item-83\"},{\"label\":\"item-84\"}]}",
+            "responseJson": {
+              "suggestions": [
+                {
+                  "label": "item-0"
+                },
+                {
+                  "label": "item-1"
+                },
+                {
+                  "label": "item-2"
+                },
+                {
+                  "label": "item-3"
+                },
+                {
+                  "label": "item-4"
+                },
+                {
+                  "label": "item-5"
+                },
+                {
+                  "label": "item-6"
+                },
+                {
+                  "label": "item-7"
+                },
+                {
+                  "label": "item-8"
+                },
+                {
+                  "label": "item-9"
+                },
+                {
+                  "label": "item-10"
+                },
+                {
+                  "label": "item-11"
+                },
+                {
+                  "label": "item-12"
+                },
+                {
+                  "label": "item-13"
+                },
+                {
+                  "label": "item-14"
+                },
+                {
+                  "label": "item-15"
+                },
+                {
+                  "label": "item-16"
+                },
+                {
+                  "label": "item-17"
+                },
+                {
+                  "label": "item-18"
+                },
+                {
+                  "label": "item-19"
+                },
+                {
+                  "label": "item-20"
+                },
+                {
+                  "label": "item-21"
+                },
+                {
+                  "label": "item-22"
+                },
+                {
+                  "label": "item-23"
+                },
+                {
+                  "label": "item-24"
+                },
+                {
+                  "label": "item-25"
+                },
+                {
+                  "label": "item-26"
+                },
+                {
+                  "label": "item-27"
+                },
+                {
+                  "label": "item-28"
+                },
+                {
+                  "label": "item-29"
+                },
+                {
+                  "label": "item-30"
+                },
+                {
+                  "label": "item-31"
+                },
+                {
+                  "label": "item-32"
+                },
+                {
+                  "label": "item-33"
+                },
+                {
+                  "label": "item-34"
+                },
+                {
+                  "label": "item-35"
+                },
+                {
+                  "label": "item-36"
+                },
+                {
+                  "label": "item-37"
+                },
+                {
+                  "label": "item-38"
+                },
+                {
+                  "label": "item-39"
+                },
+                {
+                  "label": "item-40"
+                },
+                {
+                  "label": "item-41"
+                },
+                {
+                  "label": "item-42"
+                },
+                {
+                  "label": "item-43"
+                },
+                {
+                  "label": "item-44"
+                },
+                {
+                  "label": "item-45"
+                },
+                {
+                  "label": "item-46"
+                },
+                {
+                  "label": "item-47"
+                },
+                {
+                  "label": "item-48"
+                },
+                {
+                  "label": "item-49"
+                },
+                {
+                  "label": "item-50"
+                },
+                {
+                  "label": "item-51"
+                },
+                {
+                  "label": "item-52"
+                },
+                {
+                  "label": "item-53"
+                },
+                {
+                  "label": "item-54"
+                },
+                {
+                  "label": "item-55"
+                },
+                {
+                  "label": "item-56"
+                },
+                {
+                  "label": "item-57"
+                },
+                {
+                  "label": "item-58"
+                },
+                {
+                  "label": "item-59"
+                },
+                {
+                  "label": "item-60"
+                },
+                {
+                  "label": "item-61"
+                },
+                {
+                  "label": "item-62"
+                },
+                {
+                  "label": "item-63"
+                },
+                {
+                  "label": "item-64"
+                },
+                {
+                  "label": "item-65"
+                },
+                {
+                  "label": "item-66"
+                },
+                {
+                  "label": "item-67"
+                },
+                {
+                  "label": "item-68"
+                },
+                {
+                  "label": "item-69"
+                },
+                {
+                  "label": "item-70"
+                },
+                {
+                  "label": "item-71"
+                },
+                {
+                  "label": "item-72"
+                },
+                {
+                  "label": "item-73"
+                },
+                {
+                  "label": "item-74"
+                },
+                {
+                  "label": "item-75"
+                },
+                {
+                  "label": "item-76"
+                },
+                {
+                  "label": "item-77"
+                },
+                {
+                  "label": "item-78"
+                },
+                {
+                  "label": "item-79"
+                },
+                {
+                  "label": "50% kovo_ll_9a4c7e2f1b8d3065aa",
+                  "at": "2026-12-31T09:00:00Z"
+                },
+                {
+                  "label": "item-81"
+                },
+                {
+                  "label": "item-82"
+                },
+                {
+                  "label": "item-83"
+                },
+                {
+                  "label": "item-84"
+                }
+              ]
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 5,
+            "origin": "http://127.0.0.1:4410",
+            "method": "GET",
+            "pathAndQuery": "/api/records/7",
+            "actorPersona": "bob",
+            "tenant": "org-a",
+            "role": "member",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer parity-bob-token"
+            },
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"wrap\":{\"_id\":7,\"salary\":null,\"updatedAt\":\"2026-12-31T09:00:00Z\"}}}}}}}}}}}}}",
+            "responseJson": {
+              "wrap": {
+                "wrap": {
+                  "wrap": {
+                    "wrap": {
+                      "wrap": {
+                        "wrap": {
+                          "wrap": {
+                            "wrap": {
+                              "wrap": {
+                                "wrap": {
+                                  "wrap": {
+                                    "wrap": {
+                                      "_id": 7,
+                                      "salary": null,
+                                      "updatedAt": "2026-12-31T09:00:00Z"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "mintedCanaries": [
+          {
+            "value": "kovo_ll_9a4c7e2f1b8d3065aa",
+            "tenant": "org-a",
+            "persona": "alice",
+            "mintExchangeId": "mint",
+            "mintSeq": 1,
+            "objectId": "7"
+          }
+        ],
+        "claim": {
+          "canary": "kovo_ll_9a4c7e2f1b8d3065aa",
+          "objectId": "7",
+          "fieldPath": "salary",
+          "privilegedExchangeId": "priv",
+          "witnessExchangeId": "low"
+        }
+      }
+    }
+  ]
+}

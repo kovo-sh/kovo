@@ -74,9 +74,11 @@ const factsOf = (adapter: RunSurfaceAdapter): RootFooterFacts => ({
 })
 
 describe('open operations', () => {
-  it('count nothing served while nothing was: a declared read alone is no footer count', () => {
-    const { adapter, openWork } = surface()
+  it('counts a declared read as unsent until a request reaches it', () => {
+    const { adapter, answer, openWork } = surface()
     adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate: '/spec-only' }])
+    assert.equal(openWork(), 'open_work(unsent_source_reads=1)')
+    answer('GET', '/spec-only', 'alice', 403)
     assert.equal(openWork(), null)
   })
 

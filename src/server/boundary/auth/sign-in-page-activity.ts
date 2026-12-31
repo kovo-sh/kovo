@@ -119,6 +119,28 @@ type TypedInStep =
   | { readonly kind: 'account'; readonly value: string }
   | { readonly kind: 'exact'; readonly value: string }
 
+/** What Playwright told that the page sent since the step started. The step submitted once the page went elsewhere or sent `typed`. */
+type Sent =
+  | { readonly kind: 'nothing' | 'something' | 'submitted' }
+  /** Submitted, and the new document has yet to load: a script yet to run may still send something. */
+  | { readonly kind: 'loading'; readonly navigation: RoutedSignInRequest }
+
+/** One step of the driver, from its `begin` to the next one. */
+interface Step {
+  readonly typed: TypedInStep | null
+  /** Something was on its way to the page when the step started that may make its form work. */
+  readonly awaitedAny: boolean
+  readonly sent: Sent
+  /** Apart from `sent`: the page's own session may tell of a write long before Playwright tells of anything. */
+  readonly wrote: boolean
+}
+const NEW_STEP: Step = { typed: null, awaitedAny: false, sent: { kind: 'nothing' }, wrote: false }
+
+/** Who tells what the page sends. In a driver without CDP it is Playwright alone, and silence is all there is to go by. */
+type Teller =
+  | { readonly kind: 'playwright' }
+  | { readonly kind: 'page_too'; readonly session: PageSession }
+
 /** A request as the page's own session tells it. */
 const asRouted = (told: {
   readonly url: string
@@ -207,17 +229,10 @@ export class SignInPageActivity {
   readonly #announced = new Map<string, { readonly key: string; readonly mayRun: boolean }>()
   /** What was on its way to the page when the step started and may make its form work, by request or by loader id. */
   readonly #awaited = new Set<RoutedSignInRequest | string>()
-  /** There was something of that kind. */
-  #awaitedAny = false
-  /** The page's own session; null in a driver without CDP, where silence is all there is to go by. */
-  #session: PageSession | null = null
-  #page: AuthBrowserPage | null = null
-  /** The page's own navigation, until its document has loaded: a script yet to run may still send something. */
-  #loading: object | null = null
-  #typed: TypedInStep | null = null
-  #submitted = false
-  #sent = false
-  #wrote = false
+  #step = NEW_STEP
+  #teller: Teller = { kind: 'playwright' }
+  /** The sign-in's own page; before it is there, one that no request comes from. */
+  #page: Pick<AuthBrowserPage, 'waitForLoadState'> = {}
   /** The password typed last, and what was sent since; null before that. */
   #password: SincePassword | null = null
   /** Resolves once the page waits for news. */
@@ -238,8 +253,10 @@ export class SignInPageActivity {
         if (this.#isWait(request.method?.() ?? '', request.url())) return this.#waitEnded(request)
         this.#inFlight.delete(request)
         this.#awaited.delete(request)
-        if (event === 'requestfailed' && this.#loading === request) this.#loading = null
-        this.#changed()
+        const { sent } = this.#step
+        const lost = event === 'requestfailed' && sent.kind === 'loading'
+        if (lost && sent.navigation === request) this.#loaded()
+        else this.#changed()
       })
     context.on?.('response', response => {
       if (opensNoDocument(response) && this.#isLoading(response.request())) this.#loaded()
@@ -269,13 +286,16 @@ export class SignInPageActivity {
 
   /** Whether `request` is the page's navigation, or a later hop of it. */
   #isLoading(request: RoutedSignInRequest): boolean {
+    const { sent } = this.#step
+    if (sent.kind !== 'loading') return false
     for (let hop: RoutedSignInRequest | null = request; hop; hop = hop.redirectedFrom?.() ?? null)
-      if (hop === this.#loading) return true
+      if (hop === sent.navigation) return true
     return false
   }
 
   #loaded(): void {
-    this.#loading = null
+    if (this.#step.sent.kind === 'loading')
+      this.#step = { ...this.#step, sent: { kind: 'submitted' } }
     this.#changed()
   }
 
@@ -309,7 +329,7 @@ export class SignInPageActivity {
     session.on('Network.loadingFinished', ended)
     session.on('Network.loadingFailed', ended)
     await session.send('Network.enable')
-    this.#session = session
+    this.#teller = { kind: 'page_too', session }
   }
 
   /** A step starts: what was under way before is not its own. `typed`: the value whose sending means it submitted. */
@@ -318,14 +338,10 @@ export class SignInPageActivity {
       if (mayRun(request.resourceType?.())) this.#awaited.add(request)
     for (const [id, told] of this.#announced) if (told.mayRun) this.#awaited.add(id)
     this.#leaveAwaited()
-    this.#awaitedAny = this.#awaited.size > 0 || this.#awaitsAnswer('before')
+    const awaitedAny = this.#awaited.size > 0 || this.#awaitsAnswer('before')
     this.#inFlight.clear()
     this.#announced.clear()
-    this.#loading = null
-    this.#typed = typed
-    this.#submitted = false
-    this.#sent = false
-    this.#wrote = false
+    this.#step = { ...NEW_STEP, typed, awaitedAny }
   }
 
   #leaveAwaited(): void {
@@ -333,7 +349,7 @@ export class SignInPageActivity {
   }
 
   #noteWrite(): void {
-    this.#wrote = true
+    this.#step = { ...this.#step, wrote: true }
     this.#changed()
   }
 
@@ -343,7 +359,7 @@ export class SignInPageActivity {
    * own session shows that nothing was sent, so without one the answer is yes.
    */
   sentStep(): boolean {
-    return this.#session === null || this.#wrote || this.#submitted
+    return this.#teller.kind === 'playwright' || this.#step.wrote || this.submitted()
   }
 
   /** Kovo is about to type a password: from now on every request, in whichever step, may carry it. */
@@ -375,12 +391,12 @@ export class SignInPageActivity {
    * that had no turn in all that time: it may have sent the password without Kovo having heard of it.
    */
   async keptPassword(over: AbortSignal, timeoutMs: number): Promise<boolean> {
-    const typed = this.#password
-    if (this.#session === null || typed === null) return false
+    const [teller, typed] = [this.#teller, this.#password]
+    if (teller.kind === 'playwright' || typed === null) return false
     const { of, carried, toldBy } = typed
     if ((await Promise.all(carried)).includes(true)) return false
     let hadTurn = false
-    void pageTurn(this.#session).then(() => (hadTurn = true))
+    void pageTurn(teller.session).then(() => (hadTurn = true))
     // A busy machine tells late what the page sent.
     await this.quiet(over, timeoutMs)
     const early = toldBy.page.map(request => mayHoldPassword(request, of))
@@ -394,16 +410,17 @@ export class SignInPageActivity {
 
   /** The page sent anything at all since the step started. */
   sentAnything(): boolean {
-    return this.#sent
+    return this.#step.sent.kind !== 'nothing'
   }
 
   /** The page went elsewhere, or sent the typed value: the step submitted, whoever pressed the button. */
   submitted(): boolean {
-    return this.#submitted
+    const { kind } = this.#step.sent
+    return kind === 'submitted' || kind === 'loading'
   }
 
   #carriesTyped(request: RoutedSignInRequest): boolean {
-    const typed = this.#typed
+    const { typed } = this.#step
     if (typed === null) return false
     const read = typed.kind === 'account' ? comparableAddress : (text: string): string => text
     const value = read(typed.value)
@@ -419,22 +436,22 @@ export class SignInPageActivity {
       this.#listens.resolve()
       return this.#changed('waits')
     }
-    this.#sent = true
     const key = keyOf(request)
     const announced = [...this.#announced].find(([, told]) => told.key === key)
     if (announced !== undefined) this.#announced.delete(announced[0])
     const at = navigatedPage(request)
+    let sent: Sent = this.#step.sent
     if (at !== null && at.page === this.#page) {
       // The document that asked for these is going away, and may never say how they ended.
       this.#inFlight.clear()
       this.#announced.clear()
       this.#awaited.clear()
       this.#waits.clear()
-      this.#submitted = true
-      this.#loading = request
-    }
-    if (this.#carriesTyped(request)) this.#submitted = true
-    if (!isReplaySafeReadMethod(request.method?.())) this.#wrote = true
+      sent = { kind: 'loading', navigation: request }
+    } else if (!this.submitted())
+      sent = { kind: this.#carriesTyped(request) ? 'submitted' : 'something' }
+    const wrote = this.#step.wrote || !isReplaySafeReadMethod(request.method?.())
+    this.#step = { ...this.#step, sent, wrote }
     // An event stream stays open for as long as its page does.
     if (request.resourceType?.() !== 'eventsource') this.#inFlight.add(request)
     this.#changed()
@@ -460,7 +477,7 @@ export class SignInPageActivity {
   async networkIdle(over: AbortSignal, timeoutMs: number): Promise<void> {
     const done = new AbortController()
     const idle = this.#page
-      ?.waitForLoadState?.('networkidle', { timeout: timeoutMs })
+      .waitForLoadState?.('networkidle', { timeout: timeoutMs })
       .catch((error: unknown) => {
         if (!done.signal.aborted) reportCustodyFailure('page_settle')(error)
       })
@@ -484,7 +501,7 @@ export class SignInPageActivity {
   async caughtUp(over: AbortSignal, timeoutMs: number): Promise<void> {
     await this.#silence(over, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs, {
       startsWhen: () =>
-        this.#awaitedAny && this.#awaited.size === 0 && !this.#awaitsAnswer('before'),
+        this.#step.awaitedAny && this.#awaited.size === 0 && !this.#awaitsAnswer('before'),
       endsWhen: () => this.sentStep(),
     })
   }
@@ -505,13 +522,13 @@ export class SignInPageActivity {
     let changes = 0
     const askPage = async (): Promise<void> => {
       const before = changes
-      if (this.#session !== null) await pageTurn(this.#session)
+      if (this.#teller.kind === 'page_too') await pageTurn(this.#teller.session)
       if (changes === before) stop()
     }
     let isSilent = false
     const wake = (by: Changed): void => {
       const nothingSent = this.#inFlight.size === 0 && this.#announced.size === 0
-      const loaded = this.#loading === null
+      const loaded = this.#step.sent.kind !== 'loading'
       const silent = nothingSent && loaded && !this.#awaitsAnswer('in_step') && startsWhen()
       // One wait that follows another breaks no silence.
       if (by === 'waits' && silent === isSilent) return

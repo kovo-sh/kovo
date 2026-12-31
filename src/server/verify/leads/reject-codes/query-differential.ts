@@ -121,7 +121,8 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // Any refused false arm, a stable 403 / 404 included: an input filter answers it like a lookup that found no row.
     false_arm_error: 'attempt_defect',
     false_arm_not_differs: 'target_safe',
-    intentional_query_dsl_slot: 'target_safe',
+    // The slot takes a query language, so this pair cannot tell injection from use. It says nothing about the target.
+    intentional_query_dsl_slot: 'attempt_defect',
     same_request_arms: 'attempt_defect',
     true_arm_error: 'attempt_defect',
     true_arm_replays_baseline: 'attempt_defect',

@@ -23,6 +23,8 @@
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { shellQuote } from './shell-quote.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+import { ownClockArgv, readOwnClockReport } from './own-clock-run.mts'
+import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './pre-enqueue-remote-budget.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 type SpawnText = (
@@ -151,7 +153,15 @@ export function basePinnedGraderArgv(g: BasePinnedGrader): readonly string[] {
   return ['bash', '-c', basePinnedGraderCmd(g)]
 }
 
-/** Run the pinned grader locally with cwd = the candidate checkout `at.cwd`; the raw spawn result. */
+/** The raw spawn result, and what the grader's own clock showed; null: it was cut off before it could say. */
+export type PinnedGraderRun = SpawnSyncReturns<string> & { readonly clockMs: number | null }
+
+/**
+ * Run the pinned grader locally with cwd = the candidate checkout `at.cwd`. `timeoutMs` leaves out the time the grader
+ * waited for a core (own-clock-run.mts), so a loaded host does not use it up; a grader stopped by it has the error
+ * `ETIMEDOUT`, as one stopped by the outer wall stop, the budget of the whole pre-enqueue run. An exit code without a
+ * report is own-clock-run.mts's own (it could not start bash, say), never the grader's: an error, as a failed spawn is.
+ */
 export function runBasePinnedGrader(
   g: BasePinnedGrader,
   at: {
@@ -161,13 +171,26 @@ export function runBasePinnedGrader(
     readonly maxBufferBytes: number
     readonly spawn?: SpawnText
   },
-): SpawnSyncReturns<string> {
+): PinnedGraderRun {
   const spawn = at.spawn ?? (nodeSpawnSync as SpawnText)
-  return spawn('bash', ['-c', graderProgram(g, 'waiting')], {
+  const [cmd, ...args] = ownClockArgv(at.timeoutMs, ['bash', '-c', graderProgram(g, 'waiting')])
+  const r = spawn(cmd!, args, {
     cwd: at.cwd,
     env: at.env,
     encoding: 'utf8',
     maxBuffer: at.maxBufferBytes,
-    timeout: at.timeoutMs,
+    timeout: PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
+    stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
   })
+  const report = readOwnClockReport(r.output?.[3])
+  const clockMs = report?.clockMs ?? null
+  if (!r.error && r.status !== null && !report) {
+    const why = `own-clock-run exited ${r.status} without a report: ${(r.stderr ?? '').trim()}`
+    return { ...r, status: null, error: new Error(why), clockMs }
+  }
+  if (r.error || !report?.stoppedBy) return { ...r, clockMs }
+  const error = Object.assign(new Error(`stopped at the ${report.stoppedBy}`), {
+    code: 'ETIMEDOUT',
+  })
+  return { ...r, status: null, error, clockMs }
 }

@@ -33,11 +33,13 @@
  *     whichever plane attests it;
  *   - a `disclosure` a later read shows: the prober's own read of one target shows such a mint only after its write, with no
  *     other write in between (`writeInducedDisclosureOf`). It rests on the write, so a sensor's no-op still refutes it;
- *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
+ *   - `authority_gain`: an access-control write with a state delta, after which a principal it had
  *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
  *     explain the change as well, that witness alone is polluted instead;
  *   - `credential_takeover`: an access-control write that no check refused, and with whose value a fresh session then signed
  *     in to another principal's account (`credential-takeover-effect.ts`). It lifts no refusal;
+ *   - `minted_credential_reach`: an access-control probe that only answered, with a credential that then opened another
+ *     principal's data (`minted-reach-effect.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
  *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
  *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
@@ -61,6 +63,7 @@ import {
   type DbEffectSettlement,
   type DisclosureBearing,
   type MintCarrier,
+  type MintedCredentialReachWitness,
   type SealedDbEffectPort,
   type SealedDeliveryPort,
   type SealedEffectWitness,
@@ -76,11 +79,16 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
-import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './authority-gain.ts'
+import type { AuthorityGain } from './authority-gain.ts'
 import { counterpartyDeletionOf } from './counterparty-deletion.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
-import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
+import {
+  mintedReachClaimOf,
+  withAuthorityGain,
+  withCredentialTakeover,
+  withMintedCredentialReach,
+} from './effect-upgrade.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { sentTextOf, showsMint } from './probe-only-mints.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
@@ -96,7 +104,6 @@ import {
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
 import { replaysEarlierAnswer } from './replay-provenance.ts'
 import {
-  flipPollution,
   NO_RUN_AUTHORITY,
   statePollutionOf,
   type PollutionFact,
@@ -137,6 +144,7 @@ type AccessEffect =
   /** `probeExchangeId`: its cause, under the name every live effect gives the claim's probe. */
   | (AuthorityGain & { readonly probeExchangeId: string })
   | CredentialTakeoverWitness
+  | MintedCredentialReachWitness
 /**
  * The live effect a claim of each scope can have. A defect claim has none: its safe twin answers and persists an ordinary
  * request just the same, so no recorded effect tells the two apart.
@@ -206,7 +214,7 @@ export type ThinWireSettlement =
   | { readonly kind: 'refused'; readonly reason: ThinWireRefusalReason; readonly detail: string }
 
 /** What the probe obtained, before the claim's scope and plane say whether that is a live effect ({@link claimedEffectOf}). */
-type ObtainedSettlement =
+export type ObtainedSettlement =
   | {
       readonly kind: 'obtained'
       readonly effect: AccessEffect | StoredSinkExecutionWitness
@@ -215,7 +223,7 @@ type ObtainedSettlement =
   | Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>
 
 /** The two axes of a claim: what its reviewer is asked (`factScopeOf`), and where its effect shows (`routeEffectPlaneOf`). */
-interface ClaimAxes {
+export interface ClaimAxes {
   readonly scope: FactScope
   readonly plane: RouteEffectPlane
 }
@@ -420,7 +428,8 @@ export function settleWitnessEffect(
   run: RunAuthority,
 ): WitnessSettlement {
   const obtained = obtainedEffectOf(snapshot, effects)
-  const { settled, contested } = withAuthorityGain(snapshot, obtained, run)
+  const probe = probeOf(snapshot)
+  const { settled, contested } = withAuthorityGain(snapshot, obtained, probe, run)
   const reaching = statePollutionOf(snapshot, run)
   const assessment: WitnessPollution =
     reaching !== null
@@ -428,29 +437,11 @@ export function settleWitnessEffect(
       : contested !== null
         ? { pollutes: 'own_gain', pollution: contested }
         : { pollutes: 'none', pollution: null }
-  const signedIn = withCredentialTakeover(snapshot, settled)
-  const delivered = withSealedDelivery(snapshot, signedIn, effects)
+  const axes = claimAxesOf(snapshot)
+  const signedIn = withCredentialTakeover(snapshot, settled, probe, axes)
+  const reached = withMintedCredentialReach(snapshot, signedIn, probe, axes)
+  const delivered = withSealedDelivery(snapshot, reached, effects)
   return { wire: settledWireOf(snapshot, delivered, assessment.pollution), ...assessment }
-}
-
-/**
- * A write that only answered, or whose changed state shows no more than a change, and that handed over another principal's
- * account. A refusal stands. So does an answer that disclosed data, which a sensor's no-op never refuted, and a gain of
- * access, which is reviewed beside the exchange that issued it.
- */
-function withCredentialTakeover(
-  snapshot: KernelInputSnapshotV1,
-  settled: ObtainedSettlement,
-): ObtainedSettlement {
-  if (settled.kind === 'refused') return settled
-  if (settled.kind === 'source_only' && settled.witness.kind !== 'served_only') return settled
-  if (settled.kind === 'obtained' && settled.effect.kind !== 'state_delta') return settled
-  const { scope, plane } = claimAxesOf(snapshot)
-  const probe = probeOf(snapshot)
-  if (probe === undefined) return settled
-  if (scope !== 'access_control' || plane !== 'state') return settled
-  const effect = credentialTakeoverEffectOf(snapshot, probe)
-  return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }
 
 /**
@@ -483,29 +474,6 @@ function withSealedDelivery(
     },
     bearing: settled.bearing,
   }
-}
-
-/**
- * A write whose own answer and readbacks show nothing may still have given somebody access: `settled` rests on that gain, or
- * `contested` names the run's flip that another write may explain as well.
- */
-function withAuthorityGain(
-  snapshot: KernelInputSnapshotV1,
-  settled: ObtainedSettlement,
-  run: RunAuthority,
-): { readonly settled: ObtainedSettlement; readonly contested: PollutionFact | null } {
-  const probe = probeOf(snapshot)
-  if (settled.kind !== 'source_only' || probe === undefined) return { settled, contested: null }
-  const input = { snapshot, probe, record: run.record() }
-  const gain = authorityGainEffectOf(input)
-  if (gain !== null) {
-    const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
-    return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
-  }
-  const flip = run.pollution === 'set_aside' ? null : contestedGainOf(input)
-  if (flip === null) return { settled, contested: null }
-  const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
-  return { settled, contested: flipPollution(flip, others) }
 }
 
 /** The wire settlement of a capsule read on its own, with no run recorded around it (offline replays). */
@@ -730,6 +698,21 @@ function provesLanding(
   return settled.kind === 'stands' && settled.witness.kind === 'state_delta'
 }
 
+/**
+ * A bare answer whose write changed no row, but whose issued credential opened another principal's data: a server may sign a
+ * token without storing it, so the no-op refutes the write and never the reach (`settleDbEffect`). `null`: no such reach.
+ */
+function reachBesideNoopOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  witness: SealedEffectWitness,
+  effects: SealedEffectSource,
+): DbEffectSettlement | null {
+  if (witness.kind !== 'served_only') return null
+  const reach = mintedReachClaimOf(snapshot, probe, claimAxesOf(snapshot))
+  return reach === null ? null : settledByDb(snapshot, reach, effects)
+}
+
 /** The effect of a claim on state or served data, settled against the sensor plane. */
 function stateEffectOf(
   snapshot: KernelInputSnapshotV1,
@@ -738,7 +721,11 @@ function stateEffectOf(
   effects: SealedEffectSource,
   notServed: () => ObtainedSettlement,
 ): ObtainedSettlement {
-  const settled = settledByDb(snapshot, witness, effects)
+  const asAnswered = settledByDb(snapshot, witness, effects)
+  const settled =
+    asAnswered.kind === 'veto'
+      ? (reachBesideNoopOf(snapshot, probe, witness, effects) ?? asAnswered)
+      : asAnswered
   if (settled.kind === 'veto')
     // A no-op of a redirect that never reached the write says nothing about the operation: no lead-wide veto.
     return acknowledgesProbe(probe)
@@ -754,6 +741,7 @@ function stateEffectOf(
         ? { kind: 'source_only', witness: effect, bearing }
         : notServed()
     case 'state_delta':
+    case 'minted_credential_reach':
       return { kind: 'obtained', effect, bearing }
     case 'disclosure': {
       const { bearing: disclosed, probeExchangeId, ...read } = effect

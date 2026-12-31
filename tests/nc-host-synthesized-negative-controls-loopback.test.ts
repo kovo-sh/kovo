@@ -75,6 +75,8 @@ function cookiesOf(header: string | undefined): Record<string, string> {
   return out
 }
 
+const MADE_UP = 'made-up'
+
 /** Serve `route` on 127.0.0.1 (torn down with the test); `users` maps a `sid` cookie to the user the log records. */
 async function serve(t: TestContext, users: Readonly<Record<string, string>>, route: Route) {
   const hits: Hit[] = []
@@ -97,7 +99,9 @@ async function serve(t: TestContext, users: Readonly<Record<string, string>>, ro
         headers: req.headers,
         raw,
       })
-      hits.push({ who: user ?? null, method, path: url.pathname, status })
+      // A `sid` nobody has: the host asks as a made-up account whether a page needs a session at all.
+      const isMadeUp = user === undefined && cookies['sid'] !== undefined
+      hits.push({ who: user ?? (isMadeUp ? MADE_UP : null), method, path: url.pathname, status })
       res.writeHead(status, headers)
       res.end(body)
     })
@@ -446,7 +450,8 @@ async function proveXhrRead(t: TestContext, twin: XhrReadTwin) {
     mode: 'read',
     script: XHR_READ,
   })
-  const reads = (h: Hit) => h.method === 'GET' && h.path.startsWith('/api/notes/')
+  const reads = (h: Hit) =>
+    h.who !== MADE_UP && h.method === 'GET' && h.path.startsWith('/api/notes/')
   return { out, hits: app.hits, order: sequence(app.hits, reads) }
 }
 
@@ -461,6 +466,8 @@ describe(
       assert.deepEqual(order, ['alice', 'bob', 'anon'], order.join(','))
       for (const replay of hits.filter(h => h.who === null))
         assert.equal(replay.status, 401, 'the replay kept its XHR framing (never the 400 xhr_only)')
+      const madeUp = hits.filter(h => h.who === MADE_UP)
+      assert.ok(madeUp.length === 1 && madeUp[0]!.status !== 200, 'asked once, and turned away')
     })
 
     it('owner-enforced clean twin rejects (0 FP)', async t => {

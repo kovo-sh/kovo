@@ -78,6 +78,12 @@ export function isMultiStepAuthRound(
   )
 }
 
+/** How a transition whose readback was itself a write shows what it gained. */
+const AUTHORITY_READBACK_RECIPE =
+  "Next move: make the baseline and the afterRead one same read that only the gained authority opens: kovo.control('baseline', " +
+  'read) refused, then kovo.probe(transition, { after: read }) answered 2xx. For a credential takeover, let read be a GET ' +
+  'of the account the issued or changed credential signs in to, sent as the attacker.'
+
 /** The kernel input over the four recorded steps -> the untouched kernel -> its verdict, relayed. */
 function settleStateMachine({
   core,
@@ -152,7 +158,14 @@ function settleStateMachine({
   if (!verdict.confirmed) {
     const code = machineCode('auth_state_machine_rejected', verdict.rejectedBy)
     return withRejectFacts(
-      rejectedSettlement(resolvedPath, code, verdict.reason, 'auth_state_machine'),
+      rejectedSettlement(
+        resolvedPath,
+        code,
+        code === 'readback_not_read'
+          ? `${verdict.reason}. ${AUTHORITY_READBACK_RECIPE}`
+          : verdict.reason,
+        'auth_state_machine',
+      ),
       readbackShapeRejectFactsOf(code, state.exchanges, baseline, readback),
     )
   }

@@ -78,7 +78,7 @@ test('B2: slow-drip siblings stream to completion while a sibling stalls on the 
       driver(turnReq('asset_stall')),
       ...drips.map(id => driver(turnReq(id))),
     ])
-    const failovers = events.filter(e => e.kind === 'v9.option7.provider_failover')
+    const failovers = events('v9.option7.provider_failover')
     const stallTripped = failovers.some(
       e => e.detail?.assetId === 'asset_stall' && e.detail.failureKind === 'stall_timeout',
     )

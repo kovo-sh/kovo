@@ -5,7 +5,9 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
@@ -39,7 +41,7 @@ const SKIP = await launchDefaultChromium(undefined, {
 
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 
@@ -106,6 +108,7 @@ async function signIn(t: TestContext, landing: string, emailCode: PersonaSignIn[
         gateway: { kind: 'none' },
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signal: undefined,
       tenantId: null,
       persist: false,

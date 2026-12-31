@@ -166,11 +166,12 @@ export function seedLiveVerified(
   { store, runId }: AdvisoryFixture,
   pathTemplate: string,
   score: number,
+  vulnClass = 'bola',
 ): string {
   const digest = 'a'.repeat(64)
   const lead = store.upsertVerificationLead({
     ...{ runId, origin: ORIGIN, method: 'GET', pathTemplate, operationKey: `GET ${pathTemplate}` },
-    ...{ vulnClass: 'bola', oracle: 'bola', rejectCode: 'missing_victim_canary' },
+    ...{ vulnClass, oracle: vulnClass, rejectCode: 'missing_victim_canary' },
     ...{ admitClass: 'premise_gap', kisSnapshotId: 'kis-1' },
   })
   const span = { spanId: 's1', path: `${REPO}/src/notes.js`, startLine: 6, endLine: 6 }

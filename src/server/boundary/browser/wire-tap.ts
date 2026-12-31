@@ -53,7 +53,8 @@ import { hopFailureOf } from './wire-tap-hop-failure.ts'
 import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, tokenPersonaOf } from './cors-fulfill-parity.ts'
 import { attachedCookiesOf, brokerCookieFieldsOf, shownHeadersOf, withoutMarkers } from './browser-credentials-mode.ts'
 import { sendPageHop } from './wire-tap-hop-recovery.ts'
-import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
+import { pageHopLifetime } from './open-page-writes.ts'
+import { brokerLeaseOf, openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
   bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, tappedNavigationOf,
   type NavigationRequestFacts, type TappedNavigation,
@@ -173,7 +174,7 @@ export interface WireTapHopFacts {
   readonly resourceType: string
   readonly headers: RawCallerHeaders
   readonly body: TappedBody
-  /** The very admission object `site.quiesceOf` resolved for this hop (`null`: refused before admission). */
+  /** The very object `site.quiesceOf` resolved (`null`: refused before it, or an answer that came after the page ended). */
   readonly admission: BrowserHopQuiesce | null
 }
 
@@ -223,18 +224,6 @@ export const HOP_LEASE_ONLY: BrowserQuiesceOf = () =>
     hopCustody: 'shared_explore',
     round: { kind: 'no_round', reason: 'visit_outside_round' },
   })
-
-/** Broker request fields of an admission: a round lease rides its worker (the barrier refuses any other) and token. */
-function brokerLeaseOf(quiesce: BrowserHopQuiesce): { readonly assignmentId?: string; readonly leaseToken?: string } {
-  switch (quiesce.kind) {
-    case 'hop_lease':
-      return {}
-    case 'round_lease':
-      return { assignmentId: quiesce.hold.workerId, leaseToken: quiesce.hold.leaseToken }
-    default:
-      return assertNever(quiesce, 'BrowserHopQuiesce')
-  }
-}
 
 /** {@link WireTapBrokerScope} after its `undefined` entries are stripped (the broker request shape). */
 export type DefinedBrokerScope = { readonly [K in keyof WireTapBrokerScope]?: Exclude<WireTapBrokerScope[K], undefined> }
@@ -563,6 +552,16 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   if (await serveCachedStaticChunk(route, site, req, cacheKey)) return
   const capture: { raw: RawUpstreamResponse | null } = { raw: null }
   const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration, universe: egressUniverseOf(scope.forkDial) })
+  const lifetime = pageHopLifetime({
+    method, runId: scope.runId, pageEnd: site.signal, settle: () => hop.settle(),
+    scrub: text => redact(text, site.secrets),
+    recordLate: exchange => { // for the run's recorder alone: of no resource type or admission, so of no page and no round
+      hop.bind(exchange)
+      site.onRecord({ ...base, resourceType: 'other', url: redact(url.href, site.secrets), status: exchange.status }, {
+        url, exchange, assetHydration, redirect: null, hop: { ...facts, admission: null },
+      }, capture.raw)
+    },
+  })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
     const admitted = (admission = await site.quiesceOf(url.origin))
@@ -616,13 +615,14 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         timeoutMs: site.timeoutMs,
         // Fail closed: raw bytes without their redaction set could never be re-redacted at DOM egress.
         onRawResponse: raw => { capture.raw = Array.isArray(raw.redactionSecrets) ? raw : null },
-      }, hopGrant, site.signal)
+        ...lifetime.asked,
+      }, hopGrant, lifetime.signal)
     }
-    const exchange = await sendPageHop({
+    const exchange = await lifetime.answer(sendPageHop({
       runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method,
       pageOrigin: site.pageOrigin, navigation: req.navigation, hasOriginAnswered: o => site.broker.hasOriginAnswered(o),
       admission: admitted, signal: site.signal, onWait: err => site.onHopWait?.(url.href, err),
-    }, send)
+    }, send))
     // Only responses that rotate the jar (`Set-Cookie`) need a Playwright cookie mirror; a guarded
     // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
@@ -687,7 +687,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       url, exchange: null, assetHydration, redirect: null, error: err, hop: { ...facts, admission },
     }, null)
     await route.abort('blockedbyclient').catch(onAbortFailed)
-  } finally { hop.settle() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
+  } finally { lifetime.end() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
 }
 
 /** The single interception pipeline shared by every scoped-browser context (see module doc). */

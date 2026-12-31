@@ -68,6 +68,8 @@ export interface SurfaceWorkCounts {
   readonly untriedWritesCount: number
   /** State-changing operations something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingCount: number
+  /** Source-declared non-mutating operations no request reached (`MethodSiblings.unsentSourceReads`). */
+  readonly unsentSourceReadsCount: number
   /** Every write answered `2xx` whose access claim is still open, the untried ones so answered included. */
   readonly unsettledWritesCount: number
   /** Every read answered `2xx` whose access claim is still open. */
@@ -78,7 +80,10 @@ export interface SurfaceWorkCounts {
   readonly unprovedInputExecutionCount: number
   /** Every operation answered `2xx`, or only by a redirect, whose response headers no prove settled, whether or not its access claim is. */
   readonly unprovedHeaderContractCount: number
-  /** The writes among each of the two on which no prove round of that family reached a verdict. */
+  /** Every operation an answer of which issued a credential, with that family still open (`askedProofFamiliesOf`). */
+  readonly unprovedCrossSiteCount: number
+  readonly unprovedProtocolStateCount: number
+  /** The writes with an open input or header claim on which no prove round of that family reached a verdict. */
   readonly untriedInputExecutionWritesCount: number
   readonly untriedHeaderContractWritesCount: number
   /** Declared GraphQL root fields no answered request has shown a path for. */
@@ -100,11 +105,14 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
   const segments = [
     counted('untried_2xx_writes', c.untriedWritesCount),
     counted('unsent_mutating_ops', c.unsentMutatingCount),
+    counted('unsent_source_reads', c.unsentSourceReadsCount),
     counted('unsettled_2xx_writes', c.unsettledWritesCount),
     counted('unproved_2xx_reads', c.unprovedReadsCount),
     counted('unproved_3xx_ops', c.unprovedRedirectsCount),
     counted('unproved_input_execution', c.unprovedInputExecutionCount),
     counted('unproved_header_contract', c.unprovedHeaderContractCount),
+    counted('unproved_cross_site', c.unprovedCrossSiteCount),
+    counted('unproved_protocol_state', c.unprovedProtocolStateCount),
     counted('untried_input_execution_writes', c.untriedInputExecutionWritesCount),
     counted('untried_header_contract_writes', c.untriedHeaderContractWritesCount),
     counted('unplaced_graphql_ops', c.unplacedGraphqlCount),

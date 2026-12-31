@@ -27,9 +27,18 @@
  * its own universes ({@link DispatchUniverses}): a write on a sibling fork never touched its state. A fact no dispatch
  * covered attests no universe, so it counts in every window (fail closed).
  *
- * c111 W0-A: abandoned spans are a registered physical ceiling (`ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES`). Past it the
- * oldest span is evicted into its universe's one conservative overflow span (earliest dispatch, latest settle); a window that span may
- * overlap reports `abandonedOverflowed` so its quiesce witness fails closed instead of losing an in-flight mutation.
+ * A sign-in of the host stands here too ({@link UnrecordedDispatch.sentBy}). Nobody records its writes one by one, so it
+ * always ends without a fact. Two questions are asked of the unrecorded dispatches, each by a method of its own: did
+ * somebody change the app ({@link OriginDispatchLedger.unrecordedInWindow}: requests and sign-ins), and may the script
+ * have written content ({@link OriginDispatchLedger.unansweredRequestsInWindow}: requests only).
+ *
+ * A retest's ledger also holds the requests its run sends meanwhile ({@link OriginDispatchLedger.mirrorRequestsTo}). Their
+ * facts land in the run's log, so here each one ends without a fact, whether or not the app answered it.
+ *
+ * c111 W0-A: abandoned spans of either kind are a registered physical ceiling (`ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES`),
+ * so sign-ins never push a request out. Past it the oldest span of the kind is evicted into its universe's one conservative
+ * overflow span (earliest dispatch, latest settle); a window that span may overlap reports `abandonedOverflowed`,
+ * so its quiesce witness fails closed instead of losing an in-flight mutation.
  */
 import {
   CANONICAL_UNIVERSE,
@@ -39,6 +48,7 @@ import {
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../run-status.ts'
+import type { SignInEnd } from '../../boundary/auth/sign-in-marks.ts'
 import type { RoundDbUniverse } from './prove-fork-round-ledger.ts'
 
 type RecordedStamp = Pick<HostExchangeFact, 'exchangeId' | 'seq'>
@@ -114,14 +124,41 @@ export function dbDispatchUniversesOf(db: RoundDbUniverse): DispatchUniverses {
   }
 }
 
+/** Whose sign-in it is: the round of this run whose script asked for it (its session), or anybody else. */
+export type SignInOwner =
+  | { readonly kind: 'round'; readonly session: string }
+  | { readonly kind: 'somebody_else' }
+
+/** What an unrecorded dispatch is: a request (it may carry the script's content), or a sign-in of the host (it carries none). */
+export type DispatchSender =
+  | { readonly kind: 'request' }
+  | { readonly kind: 'sign_in'; readonly owner: SignInOwner }
+
+const A_REQUEST: DispatchSender = Object.freeze({ kind: 'request' })
+
+/** A sign-in is a series of writes that nobody lists one by one: one dispatch stands for all of them. */
+const SIGN_IN_METHOD = 'POST'
+
 /** A dispatch with no fact: `settledAfterSeq` is `null` while still in flight. */
 export interface UnrecordedDispatch {
   /** The universe it reached (`exchangeUniverseIdOf`). */
   readonly universe: string
   readonly origin: string
   readonly method: string
+  readonly sentBy: DispatchSender
   readonly dispatchedAfterSeq: number
   readonly settledAfterSeq: number | null
+  /**
+   * The ledger step since which it certainly writes nothing ({@link OriginDispatchLedger.placeOf}). `null` while still in
+   * flight, and for good once it ended without an answer: the app may apply it at any time after.
+   */
+  readonly endedAtStep: number | null
+}
+
+/** The two recorded reads that bracket a proof's state: open from the send of `first` until `last` has landed. */
+export interface ReadWindow {
+  readonly first: RecordedStamp
+  readonly last: RecordedStamp
 }
 
 /** A proof window on the fact-log axis: the anchor's fact `seq` through the readback's fact `seq`. */
@@ -151,25 +188,69 @@ interface OpenEntry {
   readonly universe: string
   readonly origin: string
   readonly method: string
+  readonly sentBy: DispatchSender
   /** Fact-log high-water when the request left the egress (the fail-closed mark of an unadmitted record). */
   readonly sentAfterSeq: number
   /** High-water at barrier admission; `null` while `queued` (parked before the barrier, nothing on the wire). */
   admittedAfterSeq: number | null
+  /** The ledger step of the admission; of the send while `queued`. */
+  sentAtStep: number
+  /** The same request on the lists of the retests that hear this ledger. */
+  readonly mirrors: MirroredRequest[]
+}
+
+/** A request of another ledger's run, as this one lists it: no fact ever records it here. */
+interface MirroredRequest {
+  admitted(): void
+  /** `reached`: the app answered it, so it was on the wire even if no barrier ever admitted it. */
+  settle(end: 'reached' | 'unknown'): void
+}
+
+/** The abandoned spans of one {@link DispatchSender} kind, up to the ceiling. */
+class AbandonedSpans {
+  readonly kept: UnrecordedDispatch[] = []
+  /** Per universe, the conservative hull of every span evicted past the ceiling. */
+  readonly #evicted = new Map<
+    string,
+    { readonly dispatchedAfterSeq: number; readonly settledAfterSeq: number }
+  >()
+
+  /** Retain one span that settled at `settledAfterSeq`; past the ceiling the oldest folds into its universe's hull. */
+  retain(span: UnrecordedDispatch & { readonly settledAfterSeq: number }): void {
+    this.kept.push(span)
+    if (this.kept.length <= ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES) return
+    const oldest = this.kept.shift()!
+    const settled = oldest.settledAfterSeq ?? span.settledAfterSeq
+    const hull = this.#evicted.get(oldest.universe)
+    this.#evicted.set(oldest.universe, {
+      dispatchedAfterSeq: Math.min(hull?.dispatchedAfterSeq ?? Infinity, oldest.dispatchedAfterSeq),
+      settledAfterSeq: Math.max(hull?.settledAfterSeq ?? -Infinity, settled),
+    })
+  }
+
+  /** Whether an evicted span may overlap `window` (the hull holds every evicted span: a miss is exact, a hit fails closed). */
+  overflowedInto(window: DispatchWindow, universes: DispatchUniverses): boolean {
+    return [...this.#evicted].some(
+      ([id, hull]) => includesUniverse(universes, id) && overlapsWindow(hull, window),
+    )
+  }
 }
 
 export class OriginDispatchLedger {
   private highWater = 0
+  /** Counts sends, admissions and ends in the order they happen. Marks on the seq axis tie while no answer lands. */
+  private step = 0
   private readonly open = new Set<OpenEntry>()
-  private readonly abandoned: UnrecordedDispatch[] = []
-  /** Per universe, the conservative hull of every abandoned span evicted past the ceiling. */
-  private readonly evicted = new Map<
-    string,
-    { readonly dispatchedAfterSeq: number; readonly settledAfterSeq: number }
-  >()
-  /** Each covered fact's send mark and the universe its dispatch reached. */
+  /** The ledgers of the retests that hear this run's requests now. */
+  private readonly listeners = new Set<OriginDispatchLedger>()
+  private readonly abandoned: Readonly<Record<DispatchSender['kind'], AbandonedSpans>> = {
+    request: new AbandonedSpans(),
+    sign_in: new AbandonedSpans(),
+  }
+  /** Each covered fact's send mark, on both axes, and the universe its dispatch reached. */
   private readonly dispatched = new Map<
     string,
-    { readonly afterSeq: number; readonly universe: string }
+    { readonly afterSeq: number; readonly atStep: number; readonly universe: string }
   >()
   private observedMode: OriginDispatchMode = 'serial_retest'
 
@@ -180,54 +261,111 @@ export class OriginDispatchLedger {
 
   /** A request is leaving the egress now, `queued` until its barrier admission (call immediately before the send). */
   dispatch(origin: string, method: string, universe: EgressUniverse): OriginDispatch {
+    const { admitted, recorded, close } = this.openDispatch(origin, method, universe, A_REQUEST)
+    return { admitted, recorded, settle: () => close('unknown') }
+  }
+
+  /** A sign-in of the host may write to `origin` from its admission until it settles; no fact ever records it. */
+  signIn(
+    origin: string,
+    universe: EgressUniverse,
+    owner: SignInOwner,
+  ): { admitted(): void; settle(end: SignInEnd): void } {
+    const { admitted, close } = this.openDispatch(origin, SIGN_IN_METHOD, universe, {
+      kind: 'sign_in',
+      owner,
+    })
+    return { admitted, settle: close }
+  }
+
+  /**
+   * Until the returned (idempotent) call, every request of this ledger also stands on `retest`'s list, those in flight now
+   * included. One already listed there stays until it ends. Sign-ins are left out: `retest` has marks of its own for them.
+   */
+  mirrorRequestsTo(retest: OriginDispatchLedger): () => void {
+    this.listeners.add(retest)
+    for (const entry of this.open) if (entry.sentBy.kind === 'request') retest.mirror(entry)
+    return () => void this.listeners.delete(retest)
+  }
+
+  /** List `entry` of another ledger here, on this ledger's own marks, from now until it ends there. */
+  private mirror(entry: OpenEntry): void {
+    const { admitted, close } = this.openListed(
+      entry.origin,
+      entry.method,
+      entry.universe,
+      A_REQUEST,
+    )
+    if (entry.admittedAfterSeq !== null) admitted()
+    entry.mirrors.push({
+      admitted,
+      settle: end => (end === 'reached' ? close('answered', true) : close(end)),
+    })
+  }
+
+  private openDispatch(
+    origin: string,
+    method: string,
+    universe: EgressUniverse,
+    sentBy: DispatchSender,
+  ): Omit<OriginDispatch, 'settle'> & { close(end: SignInEnd): void } {
+    return this.openListed(origin, method, exchangeUniverseIdOf(universe), sentBy)
+  }
+
+  private openListed(
+    origin: string,
+    method: string,
+    universe: string,
+    sentBy: DispatchSender,
+  ): Omit<OriginDispatch, 'settle'> & { close(end: SignInEnd, reached?: true): void } {
     const entry: OpenEntry = {
-      universe: exchangeUniverseIdOf(universe),
+      universe,
       origin,
       method: method.toUpperCase(),
+      sentBy,
       sentAfterSeq: this.highWater,
       admittedAfterSeq: null,
+      sentAtStep: ++this.step,
+      mirrors: [],
     }
     this.open.add(entry)
     // Every admission happens on an open entry, so an overlap at any admit was first observed at a dispatch open.
     if (this.open.size > 1) this.observedMode = 'concurrent_live'
+    if (sentBy.kind === 'request') for (const retest of this.listeners) retest.mirror(entry)
     return {
       admitted: () => {
-        if (this.open.has(entry) && entry.admittedAfterSeq === null)
-          entry.admittedAfterSeq = this.highWater
+        if (!this.open.has(entry) || entry.admittedAfterSeq !== null) return
+        entry.admittedAfterSeq = this.highWater
+        entry.sentAtStep = ++this.step
+        for (const m of entry.mirrors) m.admitted()
       },
       recorded: fact => {
         if (!this.open.delete(entry)) return 'not_open'
         const afterSeq = entry.admittedAfterSeq ?? entry.sentAfterSeq
-        this.dispatched.set(fact.exchangeId, { afterSeq, universe: entry.universe })
+        const { universe: reached, sentAtStep: atStep } = entry
+        this.dispatched.set(fact.exchangeId, { afterSeq, atStep, universe: reached })
         this.observe(fact)
+        for (const m of entry.mirrors) m.settle('reached')
         return entry.admittedAfterSeq === null ? 'recorded_unadmitted' : 'recorded'
       },
-      settle: () => {
+      close: (end, reached) => {
+        if (!this.open.delete(entry)) return
+        for (const m of entry.mirrors) m.settle('unknown')
         // A `queued` dispatch refused / timed out / aborted at the barrier never reached the target: no trace.
-        if (!this.open.delete(entry) || entry.admittedAfterSeq === null) return
-        const { origin: o, method: m, admittedAfterSeq } = entry
-        this.retainAbandoned({
+        const sentAfterSeq = entry.admittedAfterSeq ?? (reached ? entry.sentAfterSeq : null)
+        if (sentAfterSeq === null) return
+        const { origin: o, method: m } = entry
+        this.abandoned[sentBy.kind].retain({
           universe: entry.universe,
           origin: o,
           method: m,
-          dispatchedAfterSeq: admittedAfterSeq,
+          sentBy,
+          dispatchedAfterSeq: sentAfterSeq,
           settledAfterSeq: this.highWater,
+          endedAtStep: end === 'answered' ? ++this.step : null,
         })
       },
     }
-  }
-
-  /** Retain one abandoned span; past the ceiling the oldest folds into its universe's evicted hull. */
-  private retainAbandoned(span: UnrecordedDispatch): void {
-    this.abandoned.push(span)
-    if (this.abandoned.length <= ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES) return
-    const oldest = this.abandoned.shift()!
-    const settled = oldest.settledAfterSeq ?? this.highWater
-    const hull = this.evicted.get(oldest.universe)
-    this.evicted.set(oldest.universe, {
-      dispatchedAfterSeq: Math.min(hull?.dispatchedAfterSeq ?? Infinity, oldest.dispatchedAfterSeq),
-      settledAfterSeq: Math.max(hull?.settledAfterSeq ?? -Infinity, settled),
-    })
   }
 
   /** A fact recorded into the run log without a dispatch of its own (it still advances the seq high-water). */
@@ -281,26 +419,61 @@ export class OriginDispatchLedger {
         universe: e.universe,
         origin: e.origin,
         method: e.method,
+        sentBy: e.sentBy,
         dispatchedAfterSeq: e.admittedAfterSeq,
         settledAfterSeq: null,
+        endedAtStep: null,
       })
     }
-    return [...this.abandoned, ...inFlight]
+    return [...this.abandoned.request.kept, ...this.abandoned.sign_in.kept, ...inFlight]
   }
 
   /**
-   * Only the unrecorded dispatches of `universes` overlapping `window` (every other span is outside it), plus whether an evicted
-   * abandoned span may overlap it (its hull is a superset of every evicted span, so a miss is exact, a hit fails closed).
+   * Did somebody change the app during `window`? Every unrecorded dispatch of `universes` that overlaps it, sign-ins
+   * included (every other span is outside it), plus whether an evicted abandoned span may overlap it.
    */
   unrecordedInWindow(window: DispatchWindow, universes: DispatchUniverses): UnrecordedWindowSpans {
+    const requests = this.unansweredRequestsInWindow(window, universes)
     return {
-      spans: this.unrecorded().filter(
-        d => includesUniverse(universes, d.universe) && overlapsWindow(d, window),
-      ),
-      abandonedOverflowed: [...this.evicted].some(
-        ([id, hull]) => includesUniverse(universes, id) && overlapsWindow(hull, window),
-      ),
+      spans: [...requests.spans, ...this.spansInWindow('sign_in', window, universes)],
+      abandonedOverflowed:
+        requests.abandonedOverflowed || this.abandoned.sign_in.overflowedInto(window, universes),
     }
+  }
+
+  /** May the script have written content during `window`? As {@link unrecordedInWindow}, without the sign-ins of the host. */
+  unansweredRequestsInWindow(
+    window: DispatchWindow,
+    universes: DispatchUniverses,
+  ): UnrecordedWindowSpans {
+    return {
+      spans: this.spansInWindow('request', window, universes),
+      abandonedOverflowed: this.abandoned.request.overflowedInto(window, universes),
+    }
+  }
+
+  /**
+   * Where `d` wrote, seen from the two reads of `window`: `before` the first was sent, `after` the last landed, or perhaps
+   * `during`. A first read that no dispatch covered has no known send, so nothing is known to have ended before it.
+   */
+  placeOf(d: UnrecordedDispatch, { first, last }: ReadWindow): 'before' | 'during' | 'after' {
+    if (d.dispatchedAfterSeq >= last.seq) return 'after'
+    const sent = this.dispatched.get(first.exchangeId)
+    const endedBefore = sent !== undefined && d.endedAtStep !== null && d.endedAtStep < sent.atStep
+    return endedBefore ? 'before' : 'during'
+  }
+
+  private spansInWindow(
+    kind: DispatchSender['kind'],
+    window: DispatchWindow,
+    universes: DispatchUniverses,
+  ): readonly UnrecordedDispatch[] {
+    return this.unrecorded().filter(
+      d =>
+        d.sentBy.kind === kind &&
+        includesUniverse(universes, d.universe) &&
+        overlapsWindow(d, window),
+    )
   }
 }
 

@@ -173,6 +173,7 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
     case 'acquittal_uncited':
     case 'acquittal_grant_unstated':
     case 'acquittal_grant_off_claim':
+    case 'acquittal_privilege_ceiling_unverified':
     case 'acquittal_policy_disclaimer_unverified':
     case 'label_insufficient_evidence':
     case 'empty_steelman':

@@ -345,7 +345,11 @@ export async function runIsolatedVisit(
   const labVendor: LabVendorCustody = {
     session: new LabVendorSession(
       scanFirebaseBrowser({
-        ...{ grant, persona: req.persona },
+        visit: {
+          ...{ broker: host.broker, grant, persona: req.persona, runId, assignmentId, secrets },
+          ...{ requestGuard: req.requestGuard, quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY },
+          onLeaving: () => undefined,
+        },
         onHeldBack: reason => subresources.recordHeldBack(reason),
       }),
     ),
@@ -511,6 +515,11 @@ export async function runIsolatedVisit(
           if (deniesOrigin(denied)) onDenied(denied.origin)
         },
         onRecord: (rec, ev, raw) => {
+          // The answer to a write that outlived the visit: a fact of the run, not of the visit's result.
+          if (ev.exchange && ev.hop.admission === null) {
+            req.onExchange?.(ev.exchange, raw)
+            return
+          }
           // Recorded before the document is fulfilled: its references are known before Chromium requests them. They
           // are parsed from the bytes Chromium executes (the redacted projection rewrites `<script src>` URLs).
           const doc = ev.exchange
@@ -649,6 +658,10 @@ export async function runIsolatedVisit(
     deadline.removeEventListener('abort', onAbort)
     try {
       wsTap.flush()
+      // What the page changed may be made after it is gone, and then nobody would know when.
+      await disposeBounded('isolated visit changes', async () => {
+        await labVendor.session.endChanges(deadline)
+      })
     } finally {
       await forceClose()
     }

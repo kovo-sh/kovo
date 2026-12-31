@@ -153,6 +153,10 @@ export {
   type RevocationKind,
   type TemporalCredentialAblation,
 } from './causal/adapters/temporal-revocation-adapter.ts'
+export type {
+  ColdRestartAttestation,
+  TemporalRestartBoundary,
+} from './causal/adapters/temporal-revocation-restart.ts'
 // Production settles conservation through the witnessed `kernel.evaluateUniversalImpact`; this stays the raw oracle.
 export {
   evaluateEconomicConservation,

@@ -179,11 +179,14 @@ const fullFacts: RootFooterFacts = {
     openWork: {
       untriedWritesCount: 1,
       unsentMutatingCount: 1,
+      unsentSourceReadsCount: 0,
       unsettledWritesCount: 1,
       unprovedReadsCount: 3,
       unprovedRedirectsCount: 1,
       unprovedInputExecutionCount: 0,
       unprovedHeaderContractCount: 0,
+      unprovedCrossSiteCount: 0,
+      unprovedProtocolStateCount: 0,
       untriedInputExecutionWritesCount: 0,
       untriedHeaderContractWritesCount: 0,
       unplacedGraphqlCount: 0,
@@ -251,6 +254,7 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
   const live = { workerId: 'w2', area: 'src/b', status: 'running', ...counts } as const
   const push: RootEventPush = {
     batchId: 'e1',
+    routeCoverageFile: '/kovo-shared/route-coverage.json',
     reports: [{ ...live, workerId: 'w1', status: 'finished', summary: 'covered' }],
     workers: [live],
     quietWorkers: [{ workerId: 'w2', silentSec: 300 }],
@@ -276,7 +280,14 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
   const [head, ...rows] = renderWorkerEvents(push).split('\n')
   assert.equal(head, '[worker events e1] reports=1 running=1')
   const names = rows.map(row => /^\w+/.exec(row)![0])
-  assert.deepEqual(names, ['report', 'quiet_worker', 'running', 'open_lead', 'frontier'])
+  assert.deepEqual(names, [
+    'report',
+    'quiet_worker',
+    'running',
+    'open_lead',
+    'frontier_added',
+    'route_coverage',
+  ])
   const { description } = SPAWN_WORKER_PI_TOOL
   const fields = [push.reports[0]!, push.frontier]
   for (const word of ['[worker events]', ...names, ...fields.flatMap(Object.keys)])

@@ -482,6 +482,7 @@ function chromiumPort(
   t.after(() => scoped.close())
   let seq = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: run.grant,
     factLog: run.factLog,
     persist: () => {

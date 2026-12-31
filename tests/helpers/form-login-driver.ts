@@ -2,6 +2,7 @@
 import type { LabVendorRoutes, PersonaLoginConfig, StoredLabGateway } from '../../src/domain.ts'
 import { labGatewayOf } from '../../src/domain.ts'
 import { labPublicHeadersOf } from '../../src/server/boundary/custody/lab-gateway.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import type { SignInMail } from '../../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import {
@@ -9,6 +10,7 @@ import {
   type AfterSignIn,
 } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
   PersonaAuthManager,
@@ -22,7 +24,7 @@ import type {
 /** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
 class LabManager extends PersonaAuthManager {
   deps(timers: SignInTimers | undefined, upstreams: VirtualUpstreamMap) {
-    const { strategyDeps } = this
+    const strategyDeps = this.strategyDepsFor(ASKED_BY_HOST)
     return {
       ...strategyDeps,
       ...(timers === undefined ? {} : { signInTimers: timers }),
@@ -124,6 +126,7 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
       },
       ...{ targetOrigin: origin, plaintext },
       afterSignIn: keeps?.afterSignIn ?? CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signIn: {
         ...{ idpOrigins: options.idpOrigins ?? [], assetOrigins: [], vendorRoutes },
         listedOrigins: options.listedOrigins ?? [],
