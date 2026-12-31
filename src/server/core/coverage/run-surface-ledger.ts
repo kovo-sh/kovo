@@ -192,10 +192,16 @@ export class RunSurfaceLedger {
     return new Set([...this.templates.values()].flatMap(t => t.declaredPairsOf(method, path)))
   }
 
-  recordDiscovery(discovery: SurfaceDiscovery): SurfaceRecordResult {
+  /** A GraphQL schema discovery can carry the live path of its transport before an operation is sent there. */
+  recordDiscovery(
+    discovery: SurfaceDiscovery,
+    liveExemplar: string | null = null,
+  ): SurfaceRecordResult {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    this.addSource(this.entryOf(result.identity), discovery.source)
+    const entry = this.entryOf(result.identity)
+    this.addSource(entry, discovery.source)
+    entry.liveExemplar ??= liveExemplar
     return { kind: 'recorded', key: result.identity.key }
   }
 

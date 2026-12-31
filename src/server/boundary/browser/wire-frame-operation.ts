@@ -3,12 +3,16 @@
  * A clipped GraphQL document no longer parses, so a reader of the frame could only name it as a bare `POST /graphql`.
  */
 import { hasMediaType } from '../../core/http/header-read.ts'
-import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { wireTemplateIdentity } from '../../protocol/operation-key.ts'
 import {
   canonicalArgShape,
   decodeProtocolRequest,
+  decodeRequestArgsMeta,
+  inspectGraphqlRequestSlots,
   type DecodedRequest,
+  type GraphqlSlotInfo,
   type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
 import { isRecord } from '../../protocol/wire-error.ts'
@@ -32,31 +36,90 @@ export interface WireFrameRequest {
   readonly body: string | null
 }
 
-const outlinedEnvelope = (env: unknown): unknown =>
-  isRecord(env) && typeof env.query === 'string'
-    ? { ...env, query: graphqlRootOutline(env.query) ?? env.query }
-    : env
-
-/** The body with each GraphQL document cut to its root selections (`null`: it carries none). */
-function outlinedBodyOf(req: ProtocolRequestInput, body: string): unknown {
-  if (hasMediaType(req.headers, 'application/graphql')) return graphqlRootOutline(body)
-  const wire = parseWireJsonText(body.trim())
-  if (wire.kind !== 'unique') return null
-  return Array.isArray(wire.value) ? wire.value.map(outlinedEnvelope) : outlinedEnvelope(wire.value)
-}
-
-/** A GraphQL request past the codec's or the parser's bound, read by its root selections; `null`: no exact reading. */
-function decodedByOutline(
+/** A complete wire request read at root-selection depth, for discovery and recorded-wire joins. */
+export function graphqlRequestByOutline(
   req: ProtocolRequestInput,
-  body: string,
   { fidelity }: DecodedRequest,
-): DecodedRequest | null {
+): {
+  readonly decoded: DecodedRequest
+  readonly slots: readonly GraphqlSlotInfo[]
+  readonly namesNoObject: boolean
+} | null {
   if (fidelity.kind !== 'opaque') return null
   if (fidelity.reason !== 'graphql_truncated' && fidelity.reason !== 'oversized_body') return null
-  const outlined = outlinedBodyOf(req, body)
-  if (outlined === null) return null
-  const decoded = decodeProtocolRequest({ ...req, body: outlined })
-  return decoded.transport === 'graphql' && decoded.fidelity.kind === 'exact' ? decoded : null
+  let recovered = false
+  let hasArgumentGroups = false
+  const documentOf = (text: string): string => {
+    const parsed = parseGraphqlExecutableDocument(text, null)
+    if (parsed.ok) {
+      // Large variables can trip the body limit even when the document itself fits.
+      recovered ||= fidelity.reason === 'oversized_body'
+      return text
+    }
+    if (!parsed.truncated) return text
+    const root = graphqlRootOutline(text)
+    if (root === null) return text
+    recovered = true
+    hasArgumentGroups ||= root.hasArgumentGroups
+    return root.document
+  }
+  const target = URL.parse(req.path, 'http://wire.invalid')
+  if (target === null) return null
+  const { searchParams } = target
+  const { body } = req
+  let request: ProtocolRequestInput
+  if (body === undefined || body === null || body === '') {
+    const [query, ...copies] = searchParams.getAll('query')
+    if (query === undefined || copies.length > 0 || Object.hasOwn(req.query ?? {}, 'query'))
+      return null
+    searchParams.set('query', documentOf(query))
+    request = { ...req, path: `${target.pathname}${target.search}` }
+  } else {
+    // A rewritten carrier must never mask a conflict with a second document in the URL.
+    if (searchParams.has('query') || Object.hasOwn(req.query ?? {}, 'query')) return null
+    let next: unknown
+    if (typeof body === 'string' && hasMediaType(req.headers, 'application/graphql')) {
+      next = documentOf(body)
+    } else {
+      const wire = typeof body === 'string' ? parseWireJsonText(body.trim()) : null
+      if (wire !== null && wire.kind !== 'unique') return null
+      const source = wire?.value ?? body
+      const envelope = (env: unknown): unknown =>
+        isRecord(env) && typeof env.query === 'string'
+          ? { ...env, query: documentOf(env.query) }
+          : env
+      next = Array.isArray(source) ? source.map(envelope) : envelope(source)
+    }
+    request = { ...req, body: next }
+  }
+  if (!recovered) return null
+  const decoded = decodeProtocolRequest(request)
+  if (decoded.transport !== 'graphql' || decoded.fidelity.kind !== 'exact') return null
+  const slots = inspectGraphqlRequestSlots(request)
+  if (slots === null) return null
+  const args =
+    !hasArgumentGroups && !decoded.isBatch ? decodeRequestArgsMeta(request, decoded) : null
+  const namesNoObject = args !== null && args.decodeSucceeded && Object.keys(args.args).length === 0
+  return { decoded: { ...decoded, fidelity }, slots, namesNoObject }
+}
+
+// GraphQL spec §7.1: execution results carry data, errors, or both, plus optional extensions.
+const GRAPHQL_RESULT_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
+
+export const isGraphqlResult = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  isRecord(v) &&
+  Object.keys(v).every(k => GRAPHQL_RESULT_KEYS.has(k)) &&
+  (isRecord(v.data) || (Array.isArray(v.errors) && v.errors.length > 0))
+
+export function graphqlSlotResultsOf(
+  body: string,
+  isBatch: boolean,
+  slotCount: number,
+): readonly Readonly<Record<string, unknown>>[] | null {
+  const reading = creditReading(parseWireJsonText(body))
+  if (reading === null || Array.isArray(reading.value) !== isBatch) return null
+  const results: readonly unknown[] = Array.isArray(reading.value) ? reading.value : [reading.value]
+  return results.length === slotCount && results.every(isGraphqlResult) ? results : null
 }
 
 export function wireFrameOperationOf(r: WireFrameRequest): WireFrameOperation {
@@ -67,7 +130,7 @@ export function wireFrameOperationOf(r: WireFrameRequest): WireFrameOperation {
     headers: Object.fromEntries(r.headers),
   }
   const whole = decodeProtocolRequest(r.body === null ? req : { ...req, body: r.body })
-  const decoded = (r.body === null ? null : decodedByOutline(req, r.body, whole)) ?? whole
+  const decoded = graphqlRequestByOutline({ ...req, body: r.body }, whole)?.decoded ?? whole
   return {
     operationKey: wireTemplateIdentity({
       method: decoded.key.method,

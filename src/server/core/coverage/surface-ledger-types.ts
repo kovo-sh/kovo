@@ -235,7 +235,7 @@ export interface SurfaceOperationRecord extends OperationParams {
    * session's only: a resumed run reads its specs again.
    */
   readonly paramSlots: readonly DeclaredParamSlot[]
-  /** The first concrete path this run saw answer `2xx` (`null`: none it may send again). */
+  /** The first concrete path this run saw answer `2xx`, including the transport of a placed GraphQL operation. */
   readonly liveExemplar: string | null
 }
 
