@@ -96,8 +96,11 @@ export function personaHeaders(
 
 /** What Node's `fetch` says of itself when the recipe says nothing: apps may ask for it. */
 const FETCH_HEADERS = { accept: '*/*', 'accept-language': '*', 'user-agent': 'node' }
-/** How long Node's `fetch` waits for an answer. Most seed steps are an app's first request, which it may still compile for. */
-const ANSWER_WAIT_MS = 300_000
+/**
+ * The limits of Node's `fetch`, which sent seed steps before: for the connection with its lookup, and for each silence
+ * after it (before the answer's head, between two pieces of its body). An app may still compile for its first request.
+ */
+const NODE_FETCH_LIMITS = { connectTimeoutMs: 10_000, timeoutMs: 300_000 } as const
 
 /**
  * The one seed HTTP primitive: allowlisted origin, one lookup whose answer it connects to, manual redirects, bounded body,
@@ -147,7 +150,7 @@ export async function sendSeedRequest(
       url,
       { method: req.method, headers: wire, body, signal: state.signal },
       {
-        ...{ allowLocalLab: true, allowedOrigins: [url.origin], timeoutMs: ANSWER_WAIT_MS },
+        ...{ allowLocalLab: true, allowedOrigins: [url.origin], ...NODE_FETCH_LIMITS },
         maxResponseBytes: CAPTURED_WIRE_VAULT_MAX_BYTES,
       },
     )

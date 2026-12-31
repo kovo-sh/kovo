@@ -62,8 +62,10 @@ import {
   dialPinnedRawHttp1,
   dialSinglePinnedHttp1,
   resolveEgressDialFloors,
+  startConnectWait,
   urlDialPort,
 } from './gateway-http1.ts'
+import type { ConnectWait } from './gateway-http1.ts'
 import { startLoopbackProxy } from './gateway-loopback-proxy.ts'
 import { openedPolicyOf } from './gateway-target-dial.ts'
 import { nextRedirectHop } from './redirect-transition.ts'
@@ -148,6 +150,8 @@ export interface EgressPolicy {
   maxRedirects?: number
   /** Per-request timeout in milliseconds (default 15_000). */
   timeoutMs?: number
+  /** Limit in milliseconds for one hop's lookup, TCP connection and TLS handshake together (default: none of its own). */
+  connectTimeoutMs?: number
   /** Maximum buffered response body size in bytes (default `DEFAULT_MAX_RESPONSE_BYTES`). */
   maxResponseBytes?: number
   /** TLS certificate verification (default `true`). */
@@ -196,7 +200,10 @@ export interface EgressRawHttp1Options<TTls = unknown> {
  * it. What Kovo records of a response is bounded where it is recorded, never by failing the page's load.
  */
 export interface LoopbackProxyPolicy
-  extends Omit<EgressPolicy, 'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'maxResponseBytes'> {
+  extends Omit<
+    EgressPolicy,
+    'allowLocalLab' | 'allowOrigin' | 'allowedOrigins' | 'maxResponseBytes' | 'connectTimeoutMs'
+  > {
   /**
    * Which copy of the target the proxy's sockets reach (`gateway-target-dial.ts`), fixed for its life. Every check reads
    * the canonical URL first; a fork's dial refuses each destination but its canonical origin and `virtualUpstreams`.
@@ -386,6 +393,7 @@ export async function egressFetch(
   let headers = headersToRecord(init.headers)
   let body = await normalizeRequestBody(init.body)
   const ksBound = bindEgressKillSwitchSignal(ks, init.signal, tenantId)
+  let connect: ConnectWait | null = null
 
   try {
     for (let hop = 0; ; hop += 1) {
@@ -393,7 +401,8 @@ export async function egressFetch(
       // Only the initial hop may use caller-supplied `pinnedAddresses`; redirect hops MUST resolve fresh.
       const { pinnedAddresses: _initialHopPins, ...freshHopPolicy } = policy
       const hopPolicy: EgressPolicy = hop === 0 ? policy : freshHopPolicy
-      const validated = await untilAborted(resolveAndValidateHost(currentUrl, hopPolicy, method), ksBound.signal)
+      connect = startConnectWait(policy, ksBound.signal)
+      const validated = await untilAborted(resolveAndValidateHost(currentUrl, hopPolicy, method), connect.signal)
       ks.assertAllowed(tenantId)
       announcePinnedDial(policy, validated.url, validated.addresses[0]!)
       const response = await dialSinglePinnedHttp1(GATEWAY_HOST, {
@@ -402,7 +411,8 @@ export async function egressFetch(
         method,
         headers,
         body,
-        signal: ksBound.signal,
+        signal: connect.signal,
+        onConnected: connect.over,
       })
 
       if (!followRedirects) return response
@@ -440,6 +450,7 @@ export async function egressFetch(
   } catch (err) {
     throw killSwitchAwareEgressError(ks, tenantId, ksBound.signal, err)
   } finally {
+    connect?.over()
     ksBound.release()
   }
 }

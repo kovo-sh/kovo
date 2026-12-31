@@ -4,11 +4,19 @@
  * test's own and changes its answer between two requests; counted is what arrived at the program on this computer.
  */
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import type { IncomingMessage } from 'node:http'
+import {
+  createServer as createPlainServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
+import { type AddressInfo, createServer, type Server, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { setImmediate as turn } from 'node:timers/promises'
 import { CredentialTransport } from '../src/server/boundary/auth/credential-transport.ts'
 import {
   defaultResolveHost,
@@ -22,6 +30,7 @@ import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../src/server/run-safety-budgets.
 import type { SeedApplyState } from '../src/server/runtime/lab/seed-apply.ts'
 import { sendSeedRequest } from '../src/server/runtime/lab/seed-apply-http.ts'
 import { fakeLabCopyGate, plainAnswer } from './helpers/fake-lab-copy-gate.ts'
+import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import {
   API,
   brokerOf,
@@ -193,12 +202,149 @@ const seedStateAt = (baseOrigin: string) =>
     // Nothing answers at the lab's address, so a step lasts until this ends; a program here would be reached at once.
     ...{ allowedOrigins: new Set([baseOrigin]), signal: AbortSignal.timeout(1_000) },
   }) as unknown as SeedApplyState
-const seedStep = (origin: string) =>
-  sendSeedRequest(seedStateAt(origin), {
+const seedStep = (origin: string, over: Partial<SeedApplyState> = {}) =>
+  sendSeedRequest({ ...seedStateAt(origin), ...over }, {
     ...{ identity: { kind: 'persona', handle: 'ann', headers: 'strict' }, method: 'POST' },
     ...{ target: '/users', headers: {}, path: '$.steps[0]', stage: 'step' },
     body: { json: { password: 'password-of-ann' } },
   } as Parameters<typeof sendSeedRequest>[1])
+
+/**
+ * A clock that only the test moves, for Kovo's timers and for the time limit of a socket, which Node counts on a clock of its
+ * own: it starts anew whenever the socket sends or receives (`_unrefTimer`).
+ */
+function clockOf(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const limits = new Map<Socket, { ms: number; timer: NodeJS.Timeout }>()
+  const arm = (socket: Socket, ms: number) => {
+    clearTimeout(limits.get(socket)?.timer)
+    limits.delete(socket)
+    if (ms > 0)
+      limits.set(socket, { ms, timer: setTimeout(() => socket.emit('timeout'), ms) })
+  }
+  t.mock.method(Socket.prototype, 'setTimeout', function (this: Socket, ms: number, done?: () => void) {
+    arm(this, ms)
+    if (done) this.once('timeout', done)
+    return this
+  })
+  t.mock.method(Socket.prototype as never, '_unrefTimer' as never, function (this: Socket) {
+    const limit = limits.get(this)
+    if (limit) arm(this, limit.ms)
+  } as never)
+  return {
+    /** Moves the clock, then lets what ended come out. */
+    async passes(seconds: number) {
+      t.mock.timers.tick(seconds * 1_000)
+      for (let i = 0; i < 5; i += 1) await turn()
+    },
+    /** Writes a piece of the answer, and waits until Kovo's side of the connection has read it. */
+    async send(res: ServerResponse, piece: string) {
+      await new Promise<unknown>(done => res.write(piece, done))
+      const app = res.socket!
+      const reader = [...limits.keys()].find(socket => socket.localPort === app.remotePort)!
+      while (reader.bytesRead < app.bytesWritten) await turn()
+    },
+  }
+}
+
+describe("a seed step waits as long as Node's own `fetch` did", () => {
+  const signal = new AbortController().signal
+  /** Sends one step, and says whether it is over. */
+  function sent(origin: string) {
+    const step = { over: false, result: seedStep(origin, { signal }) }
+    const end = () => void (step.over = true)
+    step.result.then(end, end)
+    return step
+  }
+  async function portOf(t: TestContext, server: Server): Promise<number> {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => void server.close())
+    return (server.address() as AddressInfo).port
+  }
+  /** An app whose answers the test writes, and one step that arrived there. */
+  async function arrived(t: TestContext, scheme = 'http') {
+    const asked = Promise.withResolvers<ServerResponse>()
+    const answer = (_req: IncomingMessage, res: ServerResponse) => asked.resolve(res)
+    const app =
+      scheme === 'https'
+        ? createSecureServer(trustedLoopbackCert(t, 'IP:127.0.0.1'), answer)
+        : createPlainServer(answer)
+    const port = await portOf(t, app)
+    const clock = clockOf(t)
+    const step = sent(`${scheme}://127.0.0.1:${port}`)
+    // A step that fails before it arrives says why.
+    const failed = step.result.then(() => assert.fail('nothing was answered yet'))
+    return { clock, step, res: await Promise.race([asked.promise, failed]) }
+  }
+
+  test('10 seconds for a connection that nobody answers', async t => {
+    const clock = clockOf(t)
+    const dialed = Promise.withResolvers<void>()
+    const { mock } = t.mock.method(Socket.prototype, 'connect', function (this: Socket & { connecting: boolean }) {
+      this.connecting = true
+      dialed.resolve()
+      return this
+    })
+    const step = sent('http://127.0.0.1:9')
+    await dialed.promise
+    mock.restore()
+    await clock.passes(9.999)
+    assert.equal(step.over, false)
+    await clock.passes(0.001)
+    assert.equal(step.over, true)
+    await assert.rejects(step.result, /TRANSPORT_FAILED.*connection timed out after 10000ms/s)
+  })
+
+  test('10 seconds for a connection whose TLS handshake nobody answers', async t => {
+    const reached = Promise.withResolvers<void>()
+    const silent = createServer(socket => {
+      socket.on('error', () => {})
+      socket.once('data', () => reached.resolve())
+    })
+    const port = await portOf(t, silent)
+    const clock = clockOf(t)
+    const step = sent(`https://127.0.0.1:${port}`)
+    await reached.promise
+    await clock.passes(9.999)
+    assert.equal(step.over, false)
+    await clock.passes(0.001)
+    await assert.rejects(step.result, /connection timed out after 10000ms/)
+  })
+
+  for (const scheme of ['http', 'https'])
+    test(`300 seconds for the first answer: one after 200 is read, over ${scheme}`, async t => {
+      const { clock, step, res } = await arrived(t, scheme)
+      await clock.passes(200)
+      assert.equal(step.over, false)
+      res.end('compiled')
+      assert.equal((await step.result).text, 'compiled')
+    })
+
+  test('300 seconds and no more, before the first answer and between two pieces', async t => {
+    for (const pieces of [0, 1]) {
+      await t.test(`after ${pieces} pieces`, async t => {
+        const { clock, step, res } = await arrived(t)
+        if (pieces > 0) await clock.send(res, 'piece')
+        await clock.passes(299.999)
+        assert.equal(step.over, false)
+        await clock.passes(0.001)
+        await assert.rejects(step.result, /timed out after 300000ms/)
+      })
+    }
+  })
+
+  test('for ten minutes, when the app sends a piece every minute', async t => {
+    const { clock, step, res } = await arrived(t)
+    for (let minute = 0; minute < 10; minute += 1) {
+      await clock.send(res, `${minute}`)
+      await clock.passes(60)
+      assert.equal(step.over, false, `minute ${minute}`)
+    }
+    res.end()
+    assert.equal((await step.result).text, '0123456789')
+  })
+})
 
 describe('a seed step, the question whether the lab is up again, and a private copy', () => {
   test('are not sent when the name leads here at both lookups', async t => {
