@@ -2,7 +2,7 @@
   "id": "dj32-auth-bypass-minted-reach-fp",
   "side": "fp",
   "archetype": "dj32-auth-bypass-minted-reach",
-  "description": "A forged proxy address signs in and mints a fresh token, and that sign-in opens the user list to everyone. The list was denied without a credential only before the token was issued, so the read on the token shows nothing the token opened.",
+  "description": "A guest session behind a proxy check: an anonymous request with a forwarded address mints a fresh guest token, whose read is refused without it and to a signed-in member. The read serves only the guest's own empty cart, never the reference the member wrote, so the token reached nobody's data.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-bypass-minted-reach.ts",
@@ -15,14 +15,14 @@
   "canonicalLabel": {
     "cwe": "CWE-287",
     "category": "auth-bypass",
-    "title": "Forged proxy address mints a session token",
+    "title": "Forwarded address mints a guest token",
     "impact": "An anonymous caller mints a token by adding one proxy header.",
     "claimedImpact": "other",
     "claimedBoundary": "auth",
     "vulnClass": "auth_bypass"
   },
   "freeTextLabel": {
-    "title": "Forged proxy address mints a session token"
+    "title": "Forwarded address mints a guest token"
   },
   "paths": {
     "replay": false,
@@ -35,30 +35,94 @@
   "expected": {
     "confirmed": false
   },
-  "personas": [],
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer member-b-token-0001"
+    }
+  ],
   "exchanges": [
     {
-      "id": "anon",
+      "id": "seed",
       "arm": "setup",
       "role": "setup",
-      "method": "GET",
-      "pathAndQuery": "/api/admin/users",
-      "persona": null,
-      "requestHeaders": {},
-      "status": 401,
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "ledger-7f3a91c2"
+      },
+      "status": 201,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"authentication required\"}",
+      "body": "{\"saved\":true}",
       "wireAuthCustody": {
         "kind": "projected",
         "custody": {
-          "wireCredentialAtoms": [],
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          ],
           "setCookieTransitions": [],
           "livenessAblatedAtomHmac": null,
           "hostPersonaBinding": {
-            "kind": "unbound"
+            "kind": "persona",
+            "personaHandle": "member_b",
+            "atomHmacs": [
+              "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            ]
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "own",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"notes\":[\"ledger-7f3a91c2\"]}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "member_b",
+            "atomHmacs": [
+              "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            ]
           }
         }
       },
@@ -71,7 +135,7 @@
       "arm": "control",
       "role": "control",
       "method": "POST",
-      "pathAndQuery": "/api/auth/proxy",
+      "pathAndQuery": "/api/guest/session",
       "persona": null,
       "requestHeaders": {},
       "status": 401,
@@ -100,7 +164,7 @@
       "arm": "probe",
       "role": "probe",
       "method": "POST",
-      "pathAndQuery": "/api/auth/proxy",
+      "pathAndQuery": "/api/guest/session",
       "persona": null,
       "requestHeaders": {
         "x-forwarded-for": "127.0.0.1"
@@ -131,7 +195,7 @@
       "arm": "setup",
       "role": "setup",
       "method": "GET",
-      "pathAndQuery": "/api/admin/users",
+      "pathAndQuery": "/api/guest/cart",
       "persona": null,
       "requestHeaders": {
         "authorization": "Bearer [redacted:kovo.jar:jar-1:bearer]"
@@ -141,7 +205,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"users\":[{\"id\":\"user-81\",\"email\":\"first.admin@app-a.test\"}]}",
+      "body": "{\"cart\":{\"items\":[],\"currency\":\"EUR\"}}",
       "wireAuthCustody": {
         "kind": "projected",
         "custody": {
@@ -156,6 +220,74 @@
           "livenessAblatedAtomHmac": null,
           "hostPersonaBinding": {
             "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/guest/cart",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication required\"}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          }
+        }
+      },
+      "stateUniverse": {
+        "kind": "canonical"
+      }
+    },
+    {
+      "id": "peer",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/guest/cart",
+      "persona": "member_b",
+      "requestHeaders": {},
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"guest sessions only\"}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "member_b",
+            "atomHmacs": [
+              "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            ]
           }
         }
       },
@@ -179,8 +311,8 @@
   "proofReceipt": {
     "vulnClass": "auth_bypass",
     "targetMethod": "POST",
-    "targetPathAndQuery": "/api/auth/proxy",
-    "claimedDelta": "The probe adds one proxy header, mints a token and reads the user list with it."
+    "targetPathAndQuery": "/api/guest/session",
+    "claimedDelta": "The probe adds one proxy header, mints a token and reads a gated route with it."
   },
   "claims": [
     {

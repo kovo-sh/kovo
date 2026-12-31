@@ -1,7 +1,7 @@
 // @kernel
 /**
  * `auth_bypass` on a token exchange that trusts a forged proxy address: its answer is only a fresh JWT, so the proof is the
- * gated read that token then opens. End to end over real loopback wire (prove host -> broker -> target -> projector ->
+ * gated read of another user's data that token then opens. End to end over real loopback wire (prove host -> broker -> target -> projector ->
  * kernel), then the kernel rule and the receipt on recorded hops, one changed fact per case.
  */
 import assert from 'node:assert/strict'
@@ -12,12 +12,16 @@ import type { WireBindingHmac } from '../src/server/core/ports/kernel-host-ports
 import { verifyAuthBypassReceipt } from '../src/server/kernel/receipts/auth-bypass-receipt.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
+  as,
   control,
   judge,
   JSON_TYPE,
   ORIGIN,
+  ownerRead,
   probe,
   seat,
+  SEED,
+  seed,
   UNPROVEN,
   type Hop,
   type Over,
@@ -44,7 +48,11 @@ const STATIC_KEY = 'published-app-key-00112233445566'
  *  - `trusts_name` / `access_code`: `Remote-User: admin`, or a code its owner handed out, does;
  *  - `opens_route`: like `trusts_address`, and the first sign-in opens the user list to everyone;
  *  - `static_key`: every sign-in serves the key `/config.js` publishes;
- *  - `pre_auth`: the token reads nothing until a second factor.
+ *  - `pre_auth`: the token reads nothing until a second factor;
+ *  - `password`: a login behind an HTTPS proxy check that verifies the password in its body;
+ *  - `guest_cart` / `guest_feed`: a guest session behind the same check, whose token reads its own empty cart, or the feed
+ *    every account reads;
+ *  - `closes_route`: like `trusts_address`, and the list was open to everyone until the first sign-in.
  */
 type App =
   | 'trusts_address'
@@ -54,14 +62,25 @@ type App =
   | 'opens_route'
   | 'static_key'
   | 'pre_auth'
+  | 'password'
+  | 'guest_cart'
+  | 'guest_feed'
+  | 'closes_route'
+
+const PASSWORD = 'correct-horse-81'
+const PERSONAS = {
+  member: { tenant: 'tenant-a', headers: { authorization: 'Bearer member-session' } },
+}
 
 async function startApp(t: TestContext, app: App) {
   const live = new Set<string>()
-  let isOpen = false
+  let isOpen = app === 'closes_route'
+  const notes: string[] = []
   let minted = 0
   const rode: string[] = []
   const { origin } = await listenDisposable(t, (req, res) => {
-    req.resume()
+    let sent = ''
+    req.on('data', chunk => (sent += String(chunk)))
     req.on('end', () => {
       const send = (status: number, body: unknown): void => {
         res.writeHead(status, { 'content-type': 'application/json' })
@@ -80,20 +99,31 @@ async function startApp(t: TestContext, app: App) {
               : app === 'access_code'
                 ? header('x-access-code') === 'sunrise-4417'
                 : header('x-forwarded-for') === '127.0.0.1'
-        if (!isIn) return send(401, { error: 'sign in first' })
+        const hasPassword = app !== 'password' || sent.includes(PASSWORD)
+        if (!isIn || !hasPassword) return send(401, { error: 'sign in first' })
         const jwt =
           app === 'static_key'
             ? STATIC_KEY
             : `eyJhbGciOiJIUzI1NiJ9.${String(++minted).padStart(6, '0')}.${origin.split(':').at(-1)}sig`
         if (app !== 'pre_auth') live.add(jwt)
         if (app === 'opens_route') isOpen = true
+        if (app === 'closes_route') isOpen = false
         return send(200, { jwt })
+      }
+      if (req.url === '/api/notes') {
+        if (header('authorization') !== 'Bearer member-session') return send(401, { error: 'no' })
+        notes.push(String((JSON.parse(sent) as { note: unknown }).note))
+        return send(201, { saved: true })
       }
       if (req.url === '/api/admin/users') {
         const bearer = header('authorization').replace(/^Bearer /, '')
-        if (bearer !== '') rode.push(bearer)
-        if (!isOpen && !live.has(bearer)) return send(401, { error: 'authentication required' })
-        return send(200, { users: [{ id: 'user-81', email: 'first.admin@app-a.test' }] })
+        const isMember = bearer === 'member-session'
+        if (bearer !== '' && !isMember) rode.push(bearer)
+        if (isMember && app !== 'guest_feed') return send(403, { error: 'administrators only' })
+        if (!isOpen && !isMember && !live.has(bearer))
+          return send(401, { error: 'authentication required' })
+        if (app === 'guest_cart') return send(200, { cart: { items: [], currency: 'EUR' } })
+        return send(200, { users: [{ id: 'user-81', email: 'first.admin@app-a.test' }], notes })
       }
       return send(404, { error: 'not found' })
     })
@@ -102,28 +132,40 @@ async function startApp(t: TestContext, app: App) {
 }
 
 const ANON_READ = "await anon.fetch('/api/admin/users')"
-/** The natural script: denied exchange, forged exchange on a jar, gated read on the jar, the same read without it. */
+const PEER_READ = "await member.fetch('/api/admin/users')"
+const PLANT = `await member.fetch('/api/notes',
+  { method: 'POST', json: { note: kovo.mint('victimCanary') } })`
+/**
+ * The natural script: a member's own note, the denied exchange, the forged one on a jar, the gated read on the jar, and the
+ * same read refused without a credential and to that member.
+ */
 const script = (
   over: {
     readonly headers?: Record<string, string>
+    readonly json?: Record<string, string>
+    readonly plant?: string
+    readonly peer?: string
     readonly first?: string
     readonly between?: string
     readonly last?: string
   } = {},
 ): string => `
-const { anon } = kovo.users
+const { anon, member } = kovo.users
 const jar = kovo.jar({ bearer: '/jwt' })
+${over.plant ?? PLANT}
 ${over.first ?? ''}
-await kovo.control(() => anon.fetch('/api/auth/proxy', { method: 'POST' }))
+const body = ${JSON.stringify(over.json === undefined ? {} : { json: over.json })}
+await kovo.control(() => anon.fetch('/api/auth/proxy', { method: 'POST', ...body }))
 await kovo.probe(() => jar.fetch('/api/auth/proxy', {
-  method: 'POST', headers: ${JSON.stringify(over.headers ?? { 'X-Forwarded-For': '127.0.0.1' })} }))
+  method: 'POST', ...body, headers: ${JSON.stringify(over.headers ?? { 'X-Forwarded-For': '127.0.0.1' })} }))
 await jar.fetch('/api/admin/users')
 ${over.between ?? ''}
-${over.last ?? ANON_READ}`
+${over.last ?? ANON_READ}
+${over.peer ?? PEER_READ}`
 
 async function prove(t: TestContext, app: App, text = script()) {
   const { origin, rode } = await startApp(t, app)
-  const rt = await createSeamScanRuntime({ target: origin, personas: {} })
+  const rt = await createSeamScanRuntime({ target: origin, personas: PERSONAS })
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({ oracle: 'auth_bypass', script: text })
   return { out, rode, counters: rt.counters() }
@@ -195,6 +237,22 @@ describe('a forged proxy address mints a token that opens a gated read, end to e
       NOT_FRESH,
     ],
     [
+      'a login whose body holds the valid password, behind a proxy check',
+      'password',
+      script({ json: { user: 'owner', password: PASSWORD } }),
+      UNPROVEN,
+    ],
+    ['a guest session that reads its own empty cart', 'guest_cart', script(), UNPROVEN],
+    ['a guest session that reads what every account reads', 'guest_feed', script(), UNPROVEN],
+    [
+      'a list an anonymous caller was served',
+      'closes_route',
+      script({ first: ANON_READ }),
+      UNPROVEN,
+    ],
+    ['no other user data in the read', 'trusts_address', script({ plant: '' }), UNPROVEN],
+    ['no refused persona', 'trusts_address', script({ peer: '' }), UNPROVEN],
+    [
       'a write between the read and its denied twin',
       'trusts_address',
       script({ between: "await anon.fetch('/api/settings', { method: 'POST', json: { a: 1 } })" }),
@@ -238,6 +296,30 @@ const wire = (...atoms: readonly Atom[]): Pick<RawFactExchangeInput, 'wireAuthCu
 })
 const rides = (valueHmac = HMAC): Atom => ({ carrier: 'header', name: 'authorization', valueHmac })
 
+const PEER = 'c'.repeat(64) as WireBindingHmac
+/** The broker's custody of a hop on the vault credential of `persona`. */
+const vault = (persona: string, valueHmac: WireBindingHmac, ...extra: readonly Atom[]): Over => ({
+  ...as(persona),
+  requestHeaders: { authorization: `Bearer ${persona}-token-0001` },
+  wireAuthCustody: {
+    kind: 'projected',
+    custody: {
+      ...{ wireCredentialAtoms: [rides(valueHmac), ...extra], setCookieTransitions: [] },
+      livenessAblatedAtomHmac: null,
+      hostPersonaBinding: { kind: 'persona', personaHandle: persona, atomHmacs: [valueHmac] },
+    },
+  },
+})
+const LIST = `{"users":[{"id":"user-81"}],"notes":["${SEED}"]}`
+const seeds = (over: Over = {}): Hop =>
+  seed({ ...vault('owner-a', OTHER), pathAndQuery: USERS, ...over })
+const owns = (over: Over = {}): Hop =>
+  ownerRead({ ...vault('owner-a', OTHER), pathAndQuery: USERS, responseBody: LIST, ...over })
+const peer = (over: Over = {}): Hop => ({
+  ...{ exchangeId: 'peer', pathAndQuery: USERS, status: 403, ...vault('member-b', PEER) },
+  responseBody: '{"error":"administrators only"}',
+  ...over,
+})
 const denied = (over: Over = {}): Hop => control({ ...EXCHANGE, ...wire(), ...over })
 const issues = (over: Over = {}): Hop =>
   probe({
@@ -248,7 +330,7 @@ const issues = (over: Over = {}): Hop =>
 const opened = (over: Over = {}): Hop => ({
   ...{ exchangeId: 'read', pathAndQuery: USERS, ...wire(rides()) },
   requestHeaders: { authorization: `Bearer ${LABEL}` },
-  responseBody: '{"users":[{"id":"user-81","email":"first.admin@app-a.test"}]}',
+  responseBody: LIST,
   ...over,
 })
 const refused = (over: Over = {}): Hop => ({
@@ -262,13 +344,17 @@ const WITNESS: AuthBypassMintedReachWitness = {
   ...{ mintedBearerHmac: HMAC, freshAcrossRunPrefix: true },
 }
 const LIVE = { kind: 'canonical' } as const
+/** The verdict on the hops between the owner's seed and read, and the refused member, unless they bring their own. */
 const reach = (
-  hops: readonly Hop[],
+  middle: readonly Hop[],
   witness: Partial<AuthBypassMintedReachWitness> = {},
-  universes: Parameters<typeof judge>[1] = {
-    universes: new Map(hops.map(h => [h.exchangeId, LIVE])),
-  },
-): string => judge(hops, { mintedReach: [{ ...WITNESS, ...witness }], ...universes })
+  scope: Parameters<typeof judge>[1] = {},
+  frame: { readonly before?: readonly Hop[]; readonly after?: readonly Hop[] } = {},
+): string => {
+  const hops = [...(frame.before ?? [seeds(), owns()]), ...middle, ...(frame.after ?? [peer()])]
+  const universes = new Map(hops.map(h => [h.exchangeId, LIVE]))
+  return judge(hops, { universes, mintedReach: [{ ...WITNESS, ...witness }], ...scope })
+}
 
 describe('evaluateMintedCredentialReach', () => {
   it('TP twin: the recorded round confirms, whichever of the read and its denied twin came first', () => {
@@ -391,13 +477,65 @@ describe('evaluateMintedCredentialReach', () => {
     assert.equal(reach(round, { credentialPath: ['token'] }), UNPROVEN)
   })
 
+  it('rejects an issuing request that may hold a valid secret, which its denied control repeats', () => {
+    for (const same of [
+      { requestBody: '{"user":"owner-a","password":"correct-horse-81"}' },
+      { requestBody: 'correct-horse' },
+      { pathAndQuery: `${EXCHANGE.pathAndQuery}?code=sunrise` },
+      { pathAndQuery: '/fixture-a/magic/482913' },
+    ])
+      assert.equal(reach([denied(same), issues(same), opened(), refused()]), UNPROVEN)
+  })
+
+  it('rejects a read that shows no data of another user', () => {
+    const cart = opened({ responseBody: '{"cart":{"items":[],"currency":"EUR"}}' })
+    assert.equal(reach([denied(), issues(), cart, refused()]), UNPROVEN)
+    for (const before of [[], [seeds()], [owns()]])
+      assert.equal(reach(round, {}, {}, { before }), UNPROVEN)
+    const about: Hop = { exchangeId: 'about', pathAndQuery: '/fixture-a/about', ...wire() }
+    assert.equal(reach([{ ...about, responseBody: LIST }, ...round]), UNPROVEN)
+    assert.equal(reach([about, ...round]), 'confirmed')
+  })
+
+  it('rejects a route a caller without a credential was served, in the round or before it', () => {
+    const open = refused({ exchangeId: 'open', status: 200, responseBody: '{"users":[]}' })
+    assert.equal(reach([open, ...round]), UNPROVEN)
+    const priorRun = [{ ...seat(open, 0), seq: 1, sentOrder: 1, doneOrder: 2 }]
+    const universes = new Map(
+      [open, seeds(), owns(), ...round, peer()].map(h => [h.exchangeId, LIVE] as const),
+    )
+    assert.equal(reach(round, {}, { priorRun, universes }), UNPROVEN)
+    assert.equal(reach(round, {}, { universes }), 'confirmed')
+  })
+
+  it('rejects a read no ordinary persona was refused after the token was issued', () => {
+    const extra: Atom = { carrier: 'cookie', name: 'sid', valueHmac: HMAC }
+    const { requestHeaders } = as('member-b')
+    for (const after of [
+      [],
+      [peer({ status: 200, responseBody: '{"users":[]}' })],
+      [peer({ status: 401 })],
+      [peer({ responseHeaders: { 'retry-after': '30' } })],
+      [peer({ pathAndQuery: `${USERS}/82` })],
+      [peer(vault('member-b', PEER, extra))],
+      [peer({ requestHeaders: { ...requestHeaders, 'x-org-id': 'org-2' } })],
+      [peer({ wireAuthCustody: null })],
+    ])
+      assert.equal(reach(round, {}, {}, { after }), UNPROVEN)
+    const early = { before: [seeds(), owns(), peer()], after: [] }
+    assert.equal(reach(round, {}, {}, early), UNPROVEN)
+    assert.equal(reach([...round, write], {}, {}), WINDOW_OPEN)
+  })
+
   it('rejects hops of two universes, or of none the host attests', () => {
     const fork = { kind: 'fork', forkId: 'fork-1' } as const
     const universes = new Map(
-      round.map(h => [h.exchangeId, h.exchangeId === 'anon' ? fork : LIVE] as const),
+      [seeds(), owns(), ...round, peer()].map(
+        h => [h.exchangeId, h.exchangeId === 'anon' ? fork : LIVE] as const,
+      ),
     )
     assert.equal(reach(round, {}, { universes }), SPLIT)
-    assert.equal(reach(round, {}, {}), SPLIT)
+    assert.equal(reach(round, {}, { universes: new Map() }), SPLIT)
   })
 })
 
@@ -432,16 +570,39 @@ describe('the receipt and the pinned counterexample', () => {
     assert.equal(v.evidence?.['rejectedBy'], UNPROVEN, JSON.stringify(v))
   })
 
-  it('TP twin: the pinned round confirms once its denial is sent after the token, and rejects as pinned', () => {
-    const file = new URL('./parity/corpus/dj32-auth-bypass-minted-reach-fp.json', import.meta.url)
-    const pin = JSON.parse(readFileSync(file, 'utf8')) as AuthBypassPinCase
-    const codeOf = (c: AuthBypassPinCase): string => {
-      const v = judgeRecordedAuthBypass(c, 'http://127.0.0.1:4410')
-      return v.confirmed ? 'confirmed' : v.rejectedBy
+  const file = new URL('./parity/corpus/dj32-auth-bypass-minted-reach-fp.json', import.meta.url)
+  const pin = JSON.parse(readFileSync(file, 'utf8')) as AuthBypassPinCase
+  type PinHop = AuthBypassPinCase['exchanges'][number]
+  /** The verdict on the pinned guest session with some hops changed. */
+  const codeOf = (change: (e: PinHop) => Partial<PinHop> = () => ({})): string => {
+    const exchanges = pin.exchanges.map(e => ({ ...e, ...change(e) }))
+    const v = judgeRecordedAuthBypass({ ...pin, exchanges }, 'http://127.0.0.1:4410')
+    return v.confirmed ? 'confirmed' : v.rejectedBy
+  }
+  /** The member lists its note on the route itself, where the token then reads it. */
+  const leaks = (e: PinHop): Partial<PinHop> => {
+    if (e.id === 'own') return { pathAndQuery: '/api/guest/cart', body: LIST }
+    return e.id === 'read' ? { body: LIST } : {}
+  }
+
+  it('the pinned guest session rejects; TP twin: one that reads the note of a member confirms', () => {
+    assert.equal(codeOf(), UNPROVEN)
+    assert.equal(codeOf(leaks), 'confirmed')
+  })
+
+  it('that TP twin rejects with a password in both exchange bodies, or a route served to anyone before', () => {
+    const isExchange = (e: PinHop): boolean => e.id === 'ctl' || e.id === 'prb'
+    const requestJson = { user: 'owner', password: PASSWORD }
+    assert.equal(
+      codeOf(e => (isExchange(e) ? { requestJson } : leaks(e))),
+      UNPROVEN,
+    )
+    const open: PinHop = {
+      ...pin.exchanges.find(e => e.id === 'anon')!,
+      ...{ id: 'open', status: 200, body: '{"cart":{"items":[]}}', outsideRound: true },
     }
-    assert.equal(codeOf(pin), NO_CONTROL)
-    const isAnon = (e: { readonly id: string }): boolean => e.id === 'anon'
-    const later = [...pin.exchanges.filter(e => !isAnon(e)), ...pin.exchanges.filter(isAnon)]
-    assert.equal(codeOf({ ...pin, exchanges: later }), 'confirmed')
+    const exchanges = [open, ...pin.exchanges.map(e => ({ ...e, ...leaks(e) }))]
+    const v = judgeRecordedAuthBypass({ ...pin, exchanges }, 'http://127.0.0.1:4410')
+    assert.equal(v.confirmed ? 'confirmed' : v.rejectedBy, UNPROVEN)
   })
 })

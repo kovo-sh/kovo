@@ -17,7 +17,7 @@
  *  5. Content: the served body has one whole host reading, and a wire fact of the round shows whose data or state the
  *     probe reached (`auth-bypass-content-witness.ts`). No body shape confirms by itself: a crossed gate without that
  *     fact is `auth_bypass_content_unproven`, an open premise for policy review. A body that only mints a token is shown
- *     by the gated read the token then opens (`auth-bypass-minted-reach.ts`).
+ *     by another user's data in the gated read the token then opens (`auth-bypass-minted-reach.ts`).
  *
  * The adapter alone decides the class, so it also owns the round's scope: every exchange sits on the target origin, no
  * bare anonymous caller reaches the operation, and the probe rides no derived `cap:` credential.
@@ -628,8 +628,8 @@ function contentProof(
     return { kind: 'reached', mintedReach: null }
   let miss = no(
     'auth_bypass_content_unproven',
-    'no host canary, owner-seeded value of an authenticated read, readback change, or token the probe minted and a ' +
-      'gated read then rode shows what the probe reached',
+    'no host canary, owner-seeded value of an authenticated read, readback change, or data of another user that a token ' +
+      'the probe minted then opened shows what the probe reached',
   )
   for (const witness of witnesses) {
     if (witness.issuerExchangeId !== round.probe.exchangeId) continue

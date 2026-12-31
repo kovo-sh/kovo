@@ -276,7 +276,7 @@ export function settleAuthBypassRound(
   const { controlExchangeId, probeExchangeId } = verdict
   if (verdict.mintedReach !== null)
     core.onCounter?.('coding_prove.auth_bypass.minted_reach_confirmed')
-  // The proof rests on each of these, so an over-long round still cites them all.
+  // Each is a hop of the differential, so an over-long round still cites them all.
   const anchors = new Set([
     controlExchangeId,
     probeExchangeId,
