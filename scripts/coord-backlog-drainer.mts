@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // @coord-callable: drain the coord backlog into dispatch waves, or set its war-room / pause policy
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, watch } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
@@ -30,6 +30,7 @@ import type { StartingWave, WaveFeed } from './lib/coord-backlog-drainer.mts'
 import { planSkipReporter } from './lib/coord-backlog-drainer-brief.mts'
 import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
+import { startDispatch } from './lib/coord-backlog-drainer-launch.mts'
 import { finishedStreams } from './lib/coord-backlog-drainer-live-dag.mts'
 import { quietDrops } from './lib/coord-backlog-drainer-timer.mts'
 import {
@@ -406,20 +407,17 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       if (!published) subsystem.release()
     }
     if (!published) return { reason: 'backlog-changed', detail: {} } as const
-    const [program, ...args] = command
-    // The lock fd stays in this holder only (no stdio[3]): kovo-dispatch and every detached review / P0 dispatch it
-    // starts would inherit it and hold the drainer lock forever. The claim is already published, so a successor
-    // drainer that wins the lock while this dispatch still registers its DAG cannot plan the same items again.
-    // stdout (the DAG / job summaries the requeue settles on) goes to a file, never a pipe: an orphaned dispatch
-    // must outlive a dead drainer. It is relayed to stderr (the journal) once the dispatch closes.
     const stdoutPath = join(dirname(manifestPath), 'dispatch.stdout.log')
-    const out = openSync(stdoutPath, 'w', 0o600)
-    let child: ChildProcess
-    try {
-      child = spawn(program, args, { cwd: REPO_DIR, env, stdio: ['ignore', out, 2] })
-    } finally {
-      closeSync(out)
-    }
+    const child = startDispatch({
+      command,
+      stdoutPath,
+      cwd: REPO_DIR,
+      env,
+      backlog,
+      ids,
+      launches,
+      releaseLocks: subsystem.release,
+    })
     const closed = new Promise<void>(resolve => {
       let launchError: string | undefined
       child.on('error', err => {
