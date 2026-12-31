@@ -1,7 +1,7 @@
 import { NODATA, NOTFOUND } from 'node:dns'
 import { resolveCname } from 'node:dns/promises'
 import { normalizeHostname } from './subdomain-discovery-hosts.ts'
-import type { DnsLookupResult } from './subdomain-discovery-types.ts'
+import type { DnsLookupFailure, DnsLookupResult } from './subdomain-discovery-types.ts'
 
 const MAX_CNAME_CHAIN_DEPTH = 5
 
@@ -48,9 +48,7 @@ export async function withTimeout<T>(
 }
 
 /** One record-type lookup. `failed` (SERVFAIL, REFUSED, timeout, transport error) is never an empty answer. */
-export type DnsRecordLookup =
-  | { kind: 'answered'; records: string[] }
-  | { kind: 'failed'; reason: string }
+export type DnsRecordLookup = { kind: 'answered'; records: string[] } | DnsLookupFailure
 
 /** Settles one query: NXDOMAIN (`NOTFOUND`) and `NODATA` are real empty answers, any other error is `failed`. */
 export async function lookupDnsRecords(
@@ -73,21 +71,21 @@ export async function lookupDnsRecords(
 
 /**
  * Merges the per-type lookups of one host. Any record proves the host live, so a partial failure keeps the
- * records found; with no record at all, a single failed lookup makes the answer unknown and throws, so a
- * caller can never read a resolver outage as NXDOMAIN.
+ * records found, and a failed CNAME lookup stays `failed` in `cnames` so it never reads as "no CNAME". With no
+ * record at all, a single failed lookup makes the answer unknown and throws, so a caller can never read a
+ * resolver outage as NXDOMAIN.
  */
 export function mergeDnsLookups(
   cname: DnsRecordLookup,
   addressLookups: readonly DnsRecordLookup[],
 ): DnsLookupResult {
-  const cnames = cname.kind === 'answered' ? cname.records : []
   const addresses = addressLookups.flatMap(l => (l.kind === 'answered' ? l.records : []))
-  if (cnames.length === 0 && addresses.length === 0) {
+  if (addresses.length === 0 && (cname.kind === 'failed' || cname.records.length === 0)) {
     const reasons = [cname, ...addressLookups].flatMap(l => (l.kind === 'failed' ? [l.reason] : []))
     if (reasons.length > 0)
       throw new Error(`DNS lookup failed: ${[...new Set(reasons)].join('; ')}`)
   }
-  return { cnames, addresses }
+  return { cnames: cname.kind === 'failed' ? cname : cname.records, addresses }
 }
 
 /** Follows the CNAME chain; `failed` only when the first hop fails (a later failure keeps the hops found). */

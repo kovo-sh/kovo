@@ -110,7 +110,11 @@ export async function probeWildcardDns(
   if (probe === PROBE_TIMED_OUT) {
     return { kind: 'unresolved', reason: `${probeHost}: timed out after ${pass.dnsTimeoutMs}ms` }
   }
-  const probeCnames = (probe.cnames ?? []).map(normalizeHostname).filter(Boolean)
+  if (!Array.isArray(probe.cnames)) {
+    // Without the CNAME half there is no signature to compare hosts against: wildcard status is unknown.
+    return { kind: 'unresolved', reason: `${probeHost}: CNAME ${probe.cnames.reason}` }
+  }
+  const probeCnames = probe.cnames.map(normalizeHostname).filter(Boolean)
   const probeAddrs = (probe.addresses ?? []).filter(Boolean)
   if (probeCnames.length === 0 && probeAddrs.length === 0) {
     // A resolver cut short by the abort may answer empty: that is not NXDOMAIN either.
@@ -166,8 +170,13 @@ function resolveHostCached(state: ApexDiscoveryState, hostname: string): Promise
         addresses: [],
       })
       const normalized: DnsLookupResult = {
-        cnames: (raw.cnames ?? []).map(normalizeHostname).filter(Boolean),
+        cnames: Array.isArray(raw.cnames)
+          ? raw.cnames.map(normalizeHostname).filter(Boolean)
+          : raw.cnames,
         addresses: (raw.addresses ?? []).filter(Boolean),
+      }
+      if (!Array.isArray(normalized.cnames)) {
+        state.apexErrors.push(`CNAME lookup failed on ${hostname}: ${normalized.cnames.reason}`)
       }
       state.resolvedDns.set(hostname, normalized)
       return normalized
@@ -183,7 +192,7 @@ function resolveHostCached(state: ApexDiscoveryState, hostname: string): Promise
 
 function isWildcardEquivalentDns(state: ApexDiscoveryState, dns: DnsLookupResult): boolean {
   const signature = state.wildcardProbeSignature
-  if (!signature) return false
+  if (!signature || !Array.isArray(dns.cnames)) return false
   const cnamesKey = [...dns.cnames].sort().join(',')
   const addressesKey = [...dns.addresses].sort().join(',')
   return cnamesKey === signature.cnamesKey && addressesKey === signature.addressesKey
@@ -207,7 +216,8 @@ function emitLiveHosts(
   for (const hostname of hosts) {
     if (hostname === state.probeHost || pass.excludedHosts.has(hostname)) continue
     const dns = state.resolvedDns.get(hostname)
-    if (!dns || (dns.cnames.length === 0 && dns.addresses.length === 0)) continue
+    if (!dns) continue
+    if (Array.isArray(dns.cnames) && dns.cnames.length === 0 && dns.addresses.length === 0) continue
     liveHosts.push(hostname)
   }
   if (liveHosts.length === 0) return
@@ -226,7 +236,10 @@ function emitLiveHosts(
     if (seenOrigins.has(originKey) || state.apexEmittedCount >= maxCandidates) continue
     const dns = state.resolvedDns.get(hostname)
     if (!dns) continue
-    const classification = classifyThirdPartyCname(dns.cnames, hostname)
+    const classification = classifyThirdPartyCname(
+      Array.isArray(dns.cnames) ? dns.cnames : [],
+      hostname,
+    )
     const entry: DiscoveredSubdomain = {
       hostname,
       origin,
