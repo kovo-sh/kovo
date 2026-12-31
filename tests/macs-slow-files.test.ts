@@ -56,10 +56,7 @@ describe('the longest work that pays', () => {
   })
 
   test('a file it may not run is passed over', () => {
-    assert.equal(
-      take(queue(1200), f => f !== LONG)?.[0],
-      SHORT,
-    )
+    assert.equal(take(queue(1200), f => f !== LONG)?.[0], SHORT)
   })
 
   test('after a long file it gets only what leaves time for the second run of that file', () => {
@@ -91,7 +88,11 @@ describe('a gate on a fake clock', () => {
   const may = (f: string) => !/0\.test\.ts$/.test(f)
   const gate = (o: Partial<FakeGate>) => {
     const g = fakeClockGate({ seconds, pool: [4, 4, 4], machines: [4, 4], may, ...o })
-    assert.deepEqual([...g.onPool, ...g.onMachines].sort(), [...seconds.keys()].sort(), 'exact cover')
+    assert.deepEqual(
+      [...g.onPool, ...g.onMachines].sort(),
+      [...seconds.keys()].sort(),
+      'exact cover',
+    )
     assert.equal(g.queued, 0)
     assert.ok(g.onMachines.every(may))
     return g

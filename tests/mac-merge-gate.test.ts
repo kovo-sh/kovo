@@ -253,7 +253,7 @@ describe('who joins', { concurrency: 4 }, () => {
         [FILES[9]!]: from(`../${file}`),
         [FILES[7]!]: from('./helper.ts'),
         // Nobody can tell what this one loads.
-        [FILES[6]!]: 'const name = process.argv[2] ?? \'\'\nawait import(name)\n',
+        [FILES[6]!]: "const name = process.argv[2] ?? ''\nawait import(name)\n",
       })
       const g = await rig.gate(pool('mac-gone'))
       green(g)
@@ -268,14 +268,18 @@ describe('who joins', { concurrency: 4 }, () => {
     const rig = macGateRig(t)
     const file = 'src/server/kernel/a.ts'
     const skipped = (why: string) =>
-      new RegExp(`TESTS_ONLY_GATE_SKIPPED reason=kernel_reach_unknown files=\\S*${file}\\S* \\(.*${why}`)
+      new RegExp(
+        `TESTS_ONLY_GATE_SKIPPED reason=kernel_reach_unknown files=\\S*${file}\\S* \\(.*${why}`,
+      )
     rig.batch({ [file]: 'export const a = 1\n' })
     const g = await rig.gate({}, { kernelReach: 'missing' })
     alone(g)
     assert.match(g.stderr, skipped('the plan does not say'))
     // The selection itself gives up on a diff like this one.
     rig.batch({ [file]: 'export const a = 2\n', 'src/server/execution.ts': 'export {}\n' })
-    rig.change({ 'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/server/execution.ts'] }) })
+    rig.change({
+      'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/server/execution.ts'] }),
+    })
     const full = await rig.gate({})
     alone(full)
     assert.match(full.stderr, skipped('execution hub'))

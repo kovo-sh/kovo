@@ -138,7 +138,14 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
     const logPath = join(rig.dir, `gate-${++gates}.log`)
     const ms = Object.fromEntries(Object.entries(seconds).map(([f, s]) => [f, s * 1000]))
     writeFileSync(`${logPath}.timings.json`, JSON.stringify({ version: 1, files: ms }))
-    const plan = { heads: HEADS, batches: BATCHES, local: null, ownPlan: false, kernelReach: 'read' as const, ...at }
+    const plan = {
+      heads: HEADS,
+      batches: BATCHES,
+      local: null,
+      ownPlan: false,
+      kernelReach: 'read' as const,
+      ...at,
+    }
     const req: DriverRequest = { repo: rig.local, base, tip: rig.tip(), logPath, ...plan }
     const reqPath = join(rig.dir, 'request.json')
     writeFileSync(reqPath, JSON.stringify(req))

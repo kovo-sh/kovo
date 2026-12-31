@@ -452,7 +452,9 @@ export async function openTestsOnlySide(
   const clear =
     kernel.length > 0 && kernelClear?.kind === 'read' ? new Set(kernelClear.files) : null
   if (clear)
-    say(`TESTS_ONLY_KERNEL_GATE clear=${clear.size}/${selection.files.length} files=${kernel.join(',')}`)
+    say(
+      `TESTS_ONLY_KERNEL_GATE clear=${clear.size}/${selection.files.length} files=${kernel.join(',')}`,
+    )
   const poolOnly = await gitOut(
     repo,
     ['grep', '-lzE', '--full-name', POOL_ONLY_RE, tip, '--', 'tests'],
@@ -475,7 +477,9 @@ export async function openTestsOnlySide(
     may: f => !barred.has(f) && !f.startsWith(UI_SUITES) && (clear === null || clear.has(f)),
     async place(taken) {
       const rest = entries.filter(n => !taken.includes(n.name))
-      const online = (await lib.probePool({ nodes: rowsOf(rest) })).nodes.filter(n => n.online === true)
+      const online = (await lib.probePool({ nodes: rowsOf(rest) })).nodes.filter(
+        n => n.online === true,
+      )
       const picked: TestsOnlyNode[] = []
       try {
         await withCriticalWaitScope(lib, async () => {
@@ -489,7 +493,8 @@ export async function openTestsOnlySide(
             const host = entry ? hostOf(entry) : ''
             const capacity = shardPickCapacity(next.decision, 0)
             picked.push({ name: String(name), host, os, leaseId: next.lease.id, capacity })
-            if (!(capacity > 0)) throw new Error(`pick for ${String(name)} carries no free capacity`)
+            if (!(capacity > 0))
+              throw new Error(`pick for ${String(name)} carries no free capacity`)
             if (!entry) throw new Error(`pick leased an unknown tests-only node ${String(name)}`)
           }
         })

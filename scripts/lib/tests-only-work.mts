@@ -58,8 +58,7 @@ export function longestThatPays(
   pays: (files: readonly string[]) => boolean,
   msOf: MsOf,
 ): string[] | null {
-  const slowest = (files: readonly string[]) =>
-    files.filter(may).sort((a, b) => msOf(b) - msOf(a))
+  const slowest = (files: readonly string[]) => files.filter(may).sort((a, b) => msOf(b) - msOf(a))
   const first = slowest(queued.flat()).find(f => pays([f]))
   if (first === undefined) return null
   const out = [first]
