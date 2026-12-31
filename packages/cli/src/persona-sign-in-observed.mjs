@@ -8,6 +8,7 @@
 
 import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { pinnedNote } from './install-behind.mjs'
+import { isOtherLabs } from './lab-own-names.mjs'
 import { removeEach } from './persona-test-output.mjs'
 import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
 import { assertNever } from './util.mjs'
@@ -30,12 +31,13 @@ import { assertNever } from './util.mjs'
  * @typedef {{ text: string, command: string | null }} Fix
  * @typedef {{ kind: 'read', hosts: string[] } | { kind: 'unread', reason: string }} RefusedToApp the outside
  *   hosts the lab's gate refused to the app's own server while Kovo signed in
- * @typedef {{ firebase: boolean, refusedToApp: RefusedToApp }} SignInLab `firebase`: Google's sign-in addresses lead to Kovo's
+ * @typedef {{ project: string | null, firebase: boolean, refusedToApp: RefusedToApp }} SignInLab `project`: the lab's compose project,
+ *   null without a lab; `firebase`: Google's sign-in addresses lead to Kovo's
  *   service, and only inside the lab
  */
 
 /** Of a project without a lab, or one whose cause does not ask. @type {SignInLab} */
-export const NO_LAB = Object.freeze({ firebase: false, refusedToApp: Object.freeze({ kind: 'read', hosts: [] }) })
+export const NO_LAB = Object.freeze({ project: null, firebase: false, refusedToApp: Object.freeze({ kind: 'read', hosts: [] }) })
 
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
@@ -483,6 +485,22 @@ function originToAllow(url, ctx) {
 }
 
 /**
+ * The app led to the address of a lab in another folder: no account can sign in there from here, and no --origin helps.
+ * @param {string | null} url where it led @param {string | null} project this lab's @returns {Fix[] | null} null for any other address
+ */
+function otherFolderFix(url, project) {
+  const at = url === null ? null : URL.parse(url)
+  if (at === null || project === null || !isOtherLabs(project, at.hostname)) return null
+  return [{
+    text: `The account and its secret are not the problem, so do not remove the persona: the app leads to ${at.origin}, `
+      + 'the address of a lab in another folder. Look for that address in .kovo/lab.compose.yml and the env files, and write Kovo\'s variable in its place: '
+      + '`${KOVO_APP_URL}` for the app, `${KOVO_HOST_<SERVICE>}` for the name of another container, `${KOVO_SUPABASE_URL}` for Supabase. '
+      + 'Boot the lab, then test again',
+    command: 'kovo lab boot --json',
+  }]
+}
+
+/**
  * The concrete next step for the cause of a failed sign-in. `null`: the outcome's own remediation applies (a refusal of the
  * credentials is what `rejected` already handles, and a cause this CLI cannot read has only the server's message).
  * @param {SignInObservation} o @param {string[]} handles every persona that stopped this way @param {string} projectId
@@ -536,6 +554,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
     case 'error_answer':
       return errorResponseFix(cause.answer, again)
     case 'redirect_not_allowed': {
+      const otherFolder = otherFolderFix(cause.refused.url, lab.project)
+      if (otherFolder !== null) return otherFolder
       const { at, flag } = originToAllow(cause.refused.url, ctx)
       return remove(`A redirect of the sign-in page led to ${at}, where Kovo does not let this persona go; its reason is in `
         + 'data.check.signIn.blockedRequests. Do not change the secret or --login-url for that. If the app should not lead '
@@ -543,6 +563,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         + `the persona, then add it again with --origin for the app first and another ${flag}`)
     }
     case 'origin_not_allowed': {
+      const otherFolder = otherFolderFix(cause.refused.url, lab.project)
+      if (otherFolder !== null) return otherFolder
       const { at, flag } = originToAllow(cause.refused.url, ctx)
       return remove(`The secret is not the problem: the persona was added without ${at}, where the app sends it. Remove the persona, then add `
         + 'it again without --origin (Kovo then uses every origin of the project), or with --origin for the app first and another '

@@ -55,6 +55,7 @@ export async function signInLab(ctx, flags, project, signIn, since) {
   const lab = await personaLab(ctx, home, project)
   if (lab === null) return NO_LAB
   const firebase = readLabFirebase(lab.repo).kind === 'on'
-  if (signIn.cause?.kind !== 'app_did_not_finish') return { ...NO_LAB, firebase }
-  return { firebase, refusedToApp: await hostsRefusedToApp(labEngine(ctx, home), labProjectName(lab.repo), since) }
+  const name = labProjectName(lab.repo)
+  if (signIn.cause?.kind !== 'app_did_not_finish') return { ...NO_LAB, project: name, firebase }
+  return { project: name, firebase, refusedToApp: await hostsRefusedToApp(labEngine(ctx, home), name, since) }
 }

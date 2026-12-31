@@ -6,8 +6,11 @@ import { parseDotenv } from './dotenv-read.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 
-/** Compose's warning for a variable no env file sets (its log line escapes the quotes, its terminal line does not). */
-const UNSET = /The \\?"(KOVO_\w+)\\?" variable is not set/g
+/**
+ * Compose's words for a variable no env file sets: a warning (its log line escapes the quotes, its terminal line does not), or for
+ * `${NAME:?}` an error.
+ */
+const UNSET = /The \\?"(KOVO_\w+)\\?" variable is not set|required variable (KOVO_\w+) is missing a value/g
 /** `$$` (an escaped dollar), `${NAME}`, `${NAME-default}` (the default does not cover an empty value) or `$NAME`. */
 const REFERENCE = /\$(?:\$|\{(\w+)[}-]|(\w+))/g
 const YAML_COMMENT = /(^|\s)#.*$/gm
@@ -15,12 +18,13 @@ const YAML_COMMENT = /(^|\s)#.*$/gm
 /**
  * The normalized model, or why the boot stops here.
  * @param {import('./lab-network.mjs').RunResult} normalized the `compose config` run
- * @param {{ text: string, shown: string, envFiles: string[] }} lab `text`: the lab file; `shown`: its repo-relative path;
- *   `envFiles`: host paths of the env files compose got, lowest precedence first
+ * @param {{ text: string, shown: string, envFiles: string[], names: Record<string, string> }} lab `text`: the lab file; `shown`: its
+ *   repo-relative path; `envFiles`: host paths of the env files compose got, lowest precedence first; `names`: the variables whose value
+ *   Kovo gave Compose itself, whatever the env files say (`lab-own-names.mjs`)
  * @returns {{ kind: 'model', model: any } | { kind: 'refused', fixBy: 'compose_file' | 'kovo',
  *   services: import('./lab-boot.mjs').FailedLabService[], hint: string }}
  */
-export function readLabModel(normalized, { text, shown, envFiles }) {
+export function readLabModel(normalized, { text, shown, envFiles, names }) {
   const compose = log => [{ name: 'compose', healthy: false, logTail: boundedLogTail(log) }]
   const rejected = normalized.code !== 0
   let model = null
@@ -33,7 +37,8 @@ export function readLabModel(normalized, { text, shown, envFiles }) {
     }
   }
   // First: a blank value can also be why compose rejects the file.
-  const blank = blankKovoVariables({ stderr: normalized.stderr, text, empty: emptyVariables(envFiles), model })
+  const empty = new Set([...emptyVariables(envFiles)].filter(name => !Object.hasOwn(names, name)))
+  const blank = blankKovoVariables({ stderr: normalized.stderr, text, empty, model })
   if (blank.length > 0) {
     const [names, have] = [blank.join(', '), blank.length === 1 ? 'has' : 'have']
     const hint =
@@ -63,8 +68,8 @@ function emptyVariables(envFiles) {
  * @param {{ stderr: string, text: string, empty: Set<string>, model: any }} lab `model`: null when compose gave none
  * @returns {string[]}
  */
-function blankKovoVariables({ stderr, text, empty, model }) {
-  const blank = new Set([...stderr.matchAll(UNSET)].map(m => m[1]))
+export function blankKovoVariables({ stderr, text, empty, model }) {
+  const blank = new Set([...stderr.matchAll(UNSET)].map(m => m[1] ?? m[2]))
   for (const [, braced, bare] of text.replace(YAML_COMMENT, '').matchAll(REFERENCE)) {
     const name = braced ?? bare
     if (name !== undefined && empty.has(name)) blank.add(name)

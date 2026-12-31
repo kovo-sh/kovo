@@ -46,9 +46,15 @@ interface OpenPage {
   subject: string
   crashed: boolean
   /** What the page is answered with when Kovo opens it again. */
-  answer: { readonly status: number; readonly headers?: Record<string, string> }
-  tell: Parameters<NonNullable<NonNullable<PageScript['staysOpen']>['answers']>>[0]
+  answer: ReturnType<Page['openedAgain']>
+  /** Its server cannot renew either, as it asks the same provider. */
+  providerDown: boolean
+  /** What the page asks for while Kovo opens it again. */
+  asks: () => void
+  tell: Parameters<NonNullable<Page['answers']>>[0]
+  lose: Parameters<NonNullable<Page['answers']>>[1]
 }
+type Page = NonNullable<PageScript['staysOpen']>
 
 async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['ada']) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -103,7 +109,8 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     }
     const page: OpenPage = {
       ...{ account: '', open: true, openings: 0, subject: '', crashed: false },
-      ...{ answer: { status: 200 }, tell: () => assert.fail('no browser yet') },
+      ...{ answer: { status: 200 }, asks: () => {}, providerDown: false },
+      ...{ tell: () => assert.fail('no browser yet'), lose: () => assert.fail('no browser yet') },
     }
     /** What a timer of the page would have done by now. */
     const current = (): string => {
@@ -137,13 +144,15 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
         openedAgain: () => {
           if (page.crashed) throw new Error(`page.goto: Page crashed at ${origin}/app?t=${token}`)
           page.openings += 1
+          page.asks()
+          if ('unanswered' in page.answer) return page.answer
           const over = Date.now() >= mintedAt + app.lifeMs
-          if (page.answer.status < 400 && app.serverRenews && over && !ended.has(page.subject))
-            renew(Date.now())
+          const renews = app.serverRenews && !page.providerDown && page.answer.status < 400
+          if (renews && over && !ended.has(page.subject)) renew(Date.now())
           return page.answer
         },
         closed: () => void (page.open = false),
-        answers: tell => void (page.tell = tell),
+        answers: (tell, lose) => void Object.assign(page, { tell, lose }),
       },
     }
   }
@@ -207,7 +216,10 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
   const ask = async (handle: string): Promise<number> => {
     const generation = manager.sessions.generation(handle, runId)
     const { sub, exp } = claimsOf(tokenOf(handle))
-    if (exp * 1_000 > Date.now() && !ended.has(sub)) return 200
+    if (exp * 1_000 > Date.now() && !ended.has(sub)) {
+      manager.sessions.noteSuccess(handle, generation, runId)
+      return 200
+    }
     refused += 1
     const asked = manager.requestReauthOutcome(handle, expiredAt(generation), runId)
     await settled()
@@ -281,6 +293,133 @@ test('a page that renews only in the last five seconds is asked again when the t
   assert.equal(scan.pages[0]?.openings, 0)
   assert.deepEqual(scan.warnings(), [])
 })
+
+for (const [name, tells] of [
+  [
+    'the provider answered it',
+    (page: OpenPage) => page.tell(`${PROVIDER}/tokens`, { status: 200 }),
+  ],
+  [
+    'the app set a cookie',
+    (page: OpenPage, origin: string) =>
+      page.tell(`${origin}/renew`, { status: 200, headers: { 'set-cookie': 'a=1' } }),
+  ],
+] as const)
+  test(`a page that renews 2 s after Kovo looked is read at once: ${name}`, async t => {
+    const scan = await scanOf(t, { ...CLERK_LIKE, pageRenewsAtMs: 47 * SECOND })
+    await scan.start()
+    const [page] = scan.pages
+    assert.ok(page)
+    const token = scan.tokenOf('ada')
+    await scan.pass(46 * SECOND)
+    tells(page, scan.origin)
+    await scan.settled()
+    assert.equal(scan.tokenOf('ada'), token, 'nothing newer was there yet')
+    await scan.pass(SECOND)
+    page.tell(`${scan.origin}/api/me`, { status: 200 })
+    await scan.settled()
+    assert.equal(scan.tokenOf('ada'), token, 'an answer that stored nothing')
+    tells(page, scan.origin)
+    await scan.settled()
+    assert.notEqual(scan.tokenOf('ada'), token)
+    // The timer goes on with the new token.
+    await scan.pass(5 * MINUTE)
+    assert.deepEqual([scan.signIns.length, scan.refused(), page.openings], [1, 0, 0])
+    assert.deepEqual(scan.warnings(), [])
+  })
+
+/** What a page meets that Kovo opens while the network is down, and who then could not be reached. */
+const UNREACHABLE = [
+  [
+    'the provider, where the app sends the page',
+    (page: OpenPage) =>
+      void (page.answer = { unanswered: `${PROVIDER}/v1/client/handshake?token=in-the-address` }),
+    'the sign-in provider \\(idp\\.example\\.test\\)',
+  ],
+  [
+    'the provider, from where the page loads its script',
+    (page: OpenPage) => {
+      page.providerDown = true
+      page.asks = () =>
+        page.lose(`${PROVIDER}/clerk.js?token=in-the-address`, 'net::ERR_BLOCKED_BY_CLIENT')
+    },
+    'the sign-in provider \\(idp\\.example\\.test\\)',
+  ],
+  [
+    'the app, over https',
+    (page: OpenPage, origin: string) => void (page.answer = { unanswered: `${origin}/app` }),
+    'the app \\(127\\.0\\.0\\.1:\\d+\\)',
+  ],
+  [
+    "the app, for which Kovo's proxy answers",
+    (page: OpenPage) =>
+      void (page.answer = {
+        status: 502,
+        headers: { 'x-kovo-own-answer': 'connection_refused' },
+      }),
+    'the app \\(127\\.0\\.0\\.1:\\d+\\)',
+  ],
+] as const
+for (const [name, breaks, who] of UNREACHABLE)
+  test(`two minutes without ${name}: three accounts go on without a new sign-in`, async t => {
+    const handles = ['ada', 'bea', 'cleo']
+    const scan = await scanOf(t, { ...CLERK_LIKE, pageRenewsAtMs: null }, handles)
+    await scan.start()
+    for (const page of scan.pages) page.tell(`${PROVIDER}/tokens`, { status: 200 })
+    await scan.pass(30 * SECOND)
+    for (const page of scan.pages) breaks(page, scan.origin)
+    await scan.pass(2 * MINUTE)
+    assert.ok(scan.refused() > 0)
+    const back = { answer: { status: 200 }, asks: () => {}, providerDown: false }
+    for (const page of scan.pages) Object.assign(page, back)
+    for (const handle of handles) {
+      await scan.ask(handle)
+      assert.equal(await scan.ask(handle), 200)
+    }
+    const refused = scan.refused()
+    await scan.pass(5 * MINUTE)
+    assert.deepEqual([scan.signIns.length, scan.refused()], [3, refused])
+    const said = scan.warnings().map(({ message }) => message)
+    assert.equal(said.length, 3, 'one for each account')
+    for (const handle of handles)
+      assert.match(
+        said.find(message => message.includes(`persona ${handle}:`)) ?? '',
+        new RegExp(
+          `^Session refresh warning for persona ${handle}: The session of ${handle} was not renewed: ${who} could not be ` +
+            `reached\\. ${handle} goes on as soon as it can be reached again\\.$`,
+        ),
+      )
+    scan.assertNothingLeaked()
+  })
+
+for (const [name, breaks] of [
+  [
+    'a provider that answers and refuses',
+    (page: OpenPage) => page.tell(`${PROVIDER}/tokens`, { status: 401 }),
+  ],
+  [
+    'a provider that never answered the page, not even at its sign-in',
+    (page: OpenPage) =>
+      page.lose('https://idp.example.test/x', 'net::ERR_TUNNEL_CONNECTION_FAILED'),
+  ],
+  [
+    'a provider that answered one request, while Kovo refused another',
+    (page: OpenPage) => {
+      page.tell(`${PROVIDER}/tokens`, { status: 401 })
+      page.lose(`${PROVIDER}/beacon`, 'net::ERR_BLOCKED_BY_CLIENT')
+    },
+  ],
+] as const)
+  test(`${name}: one new sign-in`, async t => {
+    const scan = await scanOf(t, { ...CLERK_LIKE, pageRenewsAtMs: null, serverRenews: false })
+    await scan.start()
+    const [page] = scan.pages
+    assert.ok(page)
+    page.asks = () => breaks(page)
+    await scan.pass(65 * SECOND)
+    assert.deepEqual([scan.signIns.length, page.open], [2, false])
+    assert.match(scan.warnings()[0]?.message ?? '', /brought no newer one, also when Kovo opened/)
+  })
 
 test('when only the server renews, and only a token that is over, Kovo opens the page again', async t => {
   const scan = await scanOf(t, { ...CLERK_LIKE, pageRenewsAtMs: null })

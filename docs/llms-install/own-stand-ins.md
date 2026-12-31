@@ -168,7 +168,7 @@ services:
       DATA_FILE: /home/node/grants.json
       CLIENT_ID: lab-crm-client
       CLIENT_SECRET: lab-crm-secret
-      REDIRECT_URI: http://shop-0123abcd-web:3000/integrations/crm/callback # data.origin, then the app's callback path
+      REDIRECT_URI: ${KOVO_APP_URL}/integrations/crm/callback # then the app's callback path
     volumes:
       - ./stand-ins/crm.mjs:/srv/crm.mjs:ro
       - crm-data:/home/node

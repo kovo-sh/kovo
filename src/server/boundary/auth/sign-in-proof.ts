@@ -34,6 +34,28 @@ export type SignInProof =
   /** The password or code was given on the page of the provider the account belongs to (`signInVia`). */
   | { readonly kind: 'provider_page' }
 
+/** `<name>-<8 hex digits>` at the start of a lab name such as `shop-0123abcd-web`: which folder's lab it is. */
+// @syntactic-regex: wire-grammar `labProjectName` of packages/cli/src/lab-engine.mjs — the form Kovo itself gives these names
+const LAB_OF_FOLDER = /-[0-9a-f]{8}(?=-)/g
+
+/**
+ * What to add when a sign-in in a lab led to an address of the lab in another folder: the lab file names it, and neither the
+ * account nor its origins are the cause. '' for every other address. Kovo names each container after the path of the app's
+ * folder (`labAlias` of the CLI), so the start of the sign-in page's own name says which lab this is.
+ */
+export function otherFolderNote(loginUrl: string, refused: string | null): string {
+  const own = URL.parse(loginUrl)?.hostname ?? ''
+  const other = refused === null ? null : URL.parse(refused)
+  const labs = (host: string) =>
+    [...host.matchAll(LAB_OF_FOLDER)].map(at => host.slice(0, at.index + at[0].length))
+  if (other === null || labs(own).length === 0 || labs(other.hostname).length === 0) return ''
+  if (labs(own).some(lab => other.hostname.startsWith(`${lab}-`))) return ''
+  return (
+    ` ${other.origin} is the address of a lab in another folder, so the cause is the lab file, not the account: write ` +
+    "Kovo's variable, such as `${KOVO_APP_URL}`, in place of that address in .kovo/lab.compose.yml, and boot the lab again."
+  )
+}
+
 /** What a sign-in has until its end: a proof, or the reason why there is none yet. */
 export type SoFar =
   | SignInProof

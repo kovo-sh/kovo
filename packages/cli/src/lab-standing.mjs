@@ -14,6 +14,7 @@ import { readyServices } from './lab-boot.mjs'
 import { forgottenUsersNow, withoutForgottenUsers } from './lab-clerk-events.mjs'
 import { readOverride } from './lab-egress.mjs'
 import { labProjectName } from './lab-engine.mjs'
+import { recordedLab } from './lab-own-names.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose, readManifestObject } from './lab-repo-config.mjs'
 import { savedLabEntry, saveLabEntry, standingFile } from './lab-state.mjs'
@@ -100,7 +101,7 @@ export async function standingLab(ctx, home, task, deps, deadline) {
   if (!sameEntry || JSON.stringify(labMadeOf(ctx, task)) !== JSON.stringify(standing.madeOf)) return null
 
   const engine = deps.labEngine(ctx, home)
-  const states = await serviceStates(labCompose(engine, { repo, project, args: restore.args, env: {} }))
+  const states = await serviceStates(labCompose(engine, recordedLab(repo, { origin: record.origin, restore })))
   const services = readyServices(states)
   const isHealthy = name => services.some(s => s.name === name && s.healthy)
   if (services.length === 0 || !standing.result.services.every(s => !s.healthy || isHealthy(s.name))) return null

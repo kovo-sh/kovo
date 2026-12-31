@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url'
 const cli = (file: string) =>
   import(pathToFileURL(resolve(import.meta.dirname, '../packages/cli/src', file)).href)
 const { readLabFirebase }: any = await cli('lab-firebase-config.mjs')
-const { firebaseReports }: any = await cli('lab-firebase.mjs')
+const { FIREBASE }: any = await cli('lab-firebase.mjs')
 const { signInObservationFix }: any = await cli('persona-sign-in-observed.mjs')
 const { hostsRefusedToApp }: any = await cli('persona-sign-in-lab.mjs')
 
@@ -34,7 +34,7 @@ test('what the lab file says of an account to Kovo alone is no part of what the 
   assert.deepEqual(labelled, plain)
   const wrong = read(t, [{ ...ADA, persona: { privilege: 'boss' } }])
   assert.match(wrong.reason, /firebase\.accounts\[0\]\.persona\.privilege must be one of/)
-  const [{ note }] = firebaseReports(plain, [])
+  const { note } = FIREBASE.report(plain)
   assert.match(note, /`kovo persona add --all-lab-accounts` adds them/)
   assert.doesNotMatch(note, /cannot sign in/)
 })

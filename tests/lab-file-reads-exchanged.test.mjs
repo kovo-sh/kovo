@@ -90,7 +90,10 @@ function lab(t, { text = LAB, isCopy = false } = {}) {
   const args = ['-p', PROJECT, '-f', join(root, SHOWN), '--env-file', join(root, '.env')]
   const bound = { repo, project: PROJECT, args, env: {} }
   const read = () =>
-    readLabFile(engine, { home, bound, root, composeFile: SHOWN, onDownload: () => {} })
+    readLabFile(engine, {
+      ...{ home, bound, root, composeFile: SHOWN, onDownload: () => {} },
+      namesFor: () => ({}),
+    })
   const model = { services: { web: { environment: { MARK: 'app' }, build: null } } }
   model.services.web.build = { context: join(root, 'src') }
   return { top, repo, root, home, state, read, model }

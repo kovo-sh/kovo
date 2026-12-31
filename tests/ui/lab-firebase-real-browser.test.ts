@@ -33,9 +33,10 @@ import { idleSandbox } from '../helpers/idle-sandbox.ts'
 
 const SRC = resolve(import.meta.dirname, '..', '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
-const firebaseLab: any = await cli('lab-firebase.mjs')
+const { FIREBASE: ENTRY }: any = await cli('lab-firebase.mjs')
+const services: any = await cli('lab-sign-in-services.mjs')
 const { readLabFirebase }: any = await cli('lab-firebase-config.mjs')
-const { probeLabFirebase }: any = await cli('lab-firebase-checks.mjs')
+const { probeSignInService }: any = await cli('lab-sign-in-checks.mjs')
 const { signInRoutes }: any = await cli('lab-idp.mjs')
 const egress: any = await cli('lab-egress.mjs')
 const { planTransparentMode }: any = await cli('lab-ca.mjs')
@@ -268,10 +269,11 @@ async function startLab(t: TestContext) {
   const normalized = await lab(['config', '--format', 'json'])
   assert.equal(normalized.code, 0, normalized.stderr)
   const model = JSON.parse(normalized.stdout)
-  const routes = firebaseLab.withFirebaseRoutes(firebase, signInRoutes(GOOGLE))
-  const transparent = firebaseLab.withFirebaseFiles(
+  const on = [{ entry: ENTRY, on: firebase }]
+  const routes = services.withServiceRoutes(on, signInRoutes(GOOGLE))
+  const transparent = services.withServiceFiles(
     planTransparentMode(home, project, routes, Date.now()),
-    firebase,
+    on,
     { appHosts: [alias], signIn: GOOGLE },
   )
   const ext = {
@@ -279,10 +281,10 @@ async function startLab(t: TestContext) {
     init: true,
     entrypoint: ['node', '-e', egress.composeLiteral(KOVO_EXT)],
   }
-  const aliases = firebaseLab.withLabFirebase(
+  const aliases = services.withSignInServices(
     JSON.stringify({ services: { 'kovo-ext': ext } }),
     model,
-    firebase,
+    on,
     transparent,
   )
   const slot = `10.214.${randomBytes(1)[0]}`
@@ -321,7 +323,7 @@ async function startLab(t: TestContext) {
     logs,
     inApp,
     prove: () =>
-      probeLabFirebase({ now: Date.now, sleep: delay }, engine, {
+      probeSignInService({ now: Date.now, sleep: delay }, engine, ENTRY, {
         project,
         deadline: Date.now() + 30_000,
       }),
