@@ -855,7 +855,8 @@ test('with --json a lab boot reports the job as before, and never waits for it',
         labRepo: { source: 'cwd', path: lab.h.repo },
         message:
           'Lab boot in progress: building web (step 2 of 6). Run `kovo wait --json`: it ends as soon as there is ' +
-          `something for you to do. Lab folder: ${lab.h.repo}.`,
+          'something for you to do. If your tool comes back while it still runs, do not end your turn: wait on it ' +
+          `again, until it ends. Lab folder: ${lab.h.repo}.`,
       },
       warnings: [],
       remediation: [
