@@ -4,7 +4,7 @@
  *   TP     the capsule the production prove host seals carries the probe's own token mint, the thin wire upgrades the bare
  *          answer to `minted_credential_reach`, and the reviewer and the span-claim check are told the same exchanges;
  *   CLEAN  each twin differs in one recorded fact (a write in between, the sender's own data, a public read, an ordinary
- *          sign-in with a vault secret, a polluted run) and never carries that effect.
+ *          sign-in with a vault secret, a sender ranked above the data's owner, a polluted run) and never carries that effect.
  */
 import assert from 'node:assert/strict'
 import { after, before, describe, test, type TestContext } from 'node:test'
@@ -23,6 +23,7 @@ import {
   type ObtainedSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
+import { principalOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -42,6 +43,9 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const EXCHANGE = '/api/token-exchange'
 const NOTES = '/api/notes'
+/** Reads that name no object, each served to one persona and refused to the other: what the wire ranks them on. */
+const MEMBER_ONLY = '/api/roster'
+const OWNER_ONLY = '/api/billing'
 const OWNER = 'owner-vault-session-51c0'
 const MEMBER = 'member-vault-session-82d7'
 
@@ -70,6 +74,10 @@ async function startApp(t: TestContext, notesArePublic: boolean): Promise<string
           : send(200, { ok: true }, { 'set-cookie': `sid=${token}; Path=/; HttpOnly` })
       }
       if (req.url === '/api/settings') return send(200, { saved: true })
+      if (req.url === MEMBER_ONLY || req.url === OWNER_ONLY) {
+        const isServed = bearer === (req.url === MEMBER_ONLY ? MEMBER : OWNER)
+        return isServed ? send(200, { entries: 3 }) : send(403, { error: 'not your role' })
+      }
       if (req.url !== NOTES) return send(404, { error: 'not found' })
       if (req.method === 'POST') {
         if (bearer !== OWNER && bearer !== MEMBER) return send(401, { error: 'sign in first' })
@@ -124,17 +132,34 @@ ${between}
 ${read}
 ${late}`
 
+/** The member swaps its own session for a token, whose read shows what the member's session was refused. */
+const SWAP: Script = {
+  early: `await member.fetch('${NOTES}')`,
+  probe: `let minted
+await kovo.probe(async () => (minted = await member.fetch('${EXCHANGE}', { method: 'POST' })))
+const narrow = kovo.jar({ bearer: '/token', from: minted })`,
+  read: `await narrow.fetch('${NOTES}')`,
+}
+
 /** The capsule the production host sealed for the round's token exchange, and the run's counters. */
-async function sealed(t: TestContext, script: Script = {}, notesArePublic = false) {
+async function sealed(
+  t: TestContext,
+  script: Script = {},
+  notesArePublic = false,
+  memberTenant = 'org-a',
+) {
   const target = await startApp(t, notesArePublic)
-  const personaOn = (session: string) => ({
+  const personaOn = (session: string, tenant: string) => ({
     headers: { authorization: `Bearer ${session}` },
-    tenant: 'org-a',
+    tenant,
     role: 'member',
   })
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host },
-    { target, personas: { owner: personaOn(OWNER), member: personaOn(MEMBER) } },
+    {
+      target,
+      personas: { owner: personaOn(OWNER, 'org-a'), member: personaOn(MEMBER, memberTenant) },
+    },
   )
   t.after(() => rt.dispose())
   const out = await rt.kernel.runProofScript({ oracle: 'auth_bypass', script: scriptOf(script) })
@@ -340,24 +365,50 @@ describe('one recorded fact changed', () => {
   })
 
   test('a signed-in sender: refused before its token was issued is the TP, its own data never is', async t => {
-    // The member swaps its own session for a token, whose read shows what the member's session was refused.
-    const swap: Script = {
-      early: `await member.fetch('${NOTES}')`,
-      probe: `let minted
-await kovo.probe(async () => (minted = await member.fetch('${EXCHANGE}', { method: 'POST' })))
-const narrow = kovo.jar({ bearer: '/token', from: minted })`,
-      read: `await narrow.fetch('${NOTES}')`,
-    }
-    const { snapshot: s } = await sealed(t, swap)
+    const { snapshot: s } = await sealed(t, SWAP)
     const effect = effectOf(s)
     assert.equal(effect?.control.kind, 'refused_before_issuance')
     assert.equal(effect.counterparty.ownerPersona, 'owner')
-    const own = await sealed(t, { ...swap, plant: plantAs('member') })
+    const own = await sealed(t, { ...SWAP, plant: plantAs('member') })
     assert.equal(effectOf(own.snapshot), null, 'the member reads its own note')
     // An anonymous refusal only shows that the read needs an account, which the member has.
-    const anonymous = await sealed(t, { ...swap, early: PRE_READ })
+    const anonymous = await sealed(t, { ...SWAP, early: PRE_READ })
     assert.equal(effectOf(anonymous.snapshot), null, 'the member itself was never refused')
   })
+
+  for (const [where, tenant] of [
+    ['the same tenant', 'org-a'],
+    ['another tenant', 'org-b'],
+  ] as const) {
+    /** The swap, after `readers` each asked for `path`; the member is of `tenant`, the data's owner of `org-a`. */
+    const swapAfter = async (t: TestContext, path: string, readers: readonly string[]) => {
+      const asked = readers.map(who => `await ${who}.fetch('${path}')`)
+      const early = [SWAP.early, ...asked].join('\n')
+      const { snapshot } = await sealed(t, { ...SWAP, early }, false, tenant)
+      assert.equal(principalOf(snapshot, probeOf(snapshot)).tenant, tenant)
+      const statuses = snapshot.facts.filter(f => f.path === path).map(f => f.status)
+      return { snapshot, statuses }
+    }
+
+    test(`CLEAN: a sender of ${where} the wire ranks above the data owner may be meant to read it`, async t => {
+      const { snapshot: s, statuses } = await swapAfter(t, MEMBER_ONLY, ['member', 'owner'])
+      assert.deepEqual(statuses, [200, 403])
+      neverReached(s, 'the sender outranks the owner')
+      // SYNTHETIC: the owner was served that read as well, so nothing ranks the two and the effect is back.
+      const refused = s.facts.find(f => f.path === MEMBER_ONLY && f.status === 403)
+      assert.ok(refused)
+      reached(withFact(s, refused.exchangeId, { status: 200 }))
+    })
+
+    test(`TP: a sender of ${where} the wire ranks below the data owner, or not at all`, async t => {
+      const below = await swapAfter(t, OWNER_ONLY, ['owner', 'member'])
+      assert.deepEqual(below.statuses, [200, 403])
+      reached(below.snapshot)
+      const unranked = await swapAfter(t, MEMBER_ONLY, ['member'])
+      assert.deepEqual(unranked.statuses, [200])
+      reached(unranked.snapshot)
+    })
+  }
 
   test('CLEAN: a refusal, a disclosure and a polluted run each stand as they are', async t => {
     const { snapshot: s } = await sealed(t)
