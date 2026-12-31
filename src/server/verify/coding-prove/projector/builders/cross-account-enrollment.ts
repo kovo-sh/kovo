@@ -309,18 +309,6 @@ function claimOf(raw: unknown): EnrollmentClaim | null {
   }
 }
 
-/** True iff `value` is a JSON object whose leaves are exclusively host-format canaries distinct from `canary`. */
-function isPureCanaryPlantJson(value: unknown, canary: string, depth = 0): boolean {
-  if (depth > 32 || !isRec(value)) return false
-  const entries = Object.values(value)
-  if (entries.length === 0) return false
-  return entries.every(v =>
-    typeof v === 'string'
-      ? v !== canary && isHighEntropyTenancyCanary(v)
-      : isRec(v) && isPureCanaryPlantJson(v, canary, depth + 1),
-  )
-}
-
 /** True iff `prior` is `current` with only its `canary` leaves replaced by a distinct host-format canary. */
 function isPriorCanaryPlantBody(
   current: unknown,
@@ -496,7 +484,8 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
     factLog?.getExchange(plantEx.exchangeId)?.rawRequestBody ?? plantEx.requestBody,
   )
   // Keep every non-read, non-refused prior-run exchange from owner B's persona/tenant on this origin,
-  // excluding only an earlier round's canary-plant write (pure canary JSON or identical canary-swapped copy).
+  // excluding only an earlier round's canary plant: this round's plant request with just the canary swapped. A body
+  // holding nothing but canaries on any other route or shape stays, because its path can name the grantee.
   const priorRunGrants = prepared.priorRunGrants
     .filter(g => {
       if (g.origin !== enrollEx.origin) return false
@@ -508,7 +497,6 @@ export const settle: ProjectorSettle<EnrollmentEvidence> = ({ core, state, input
       if (fact?.operation.isReadOperation === true) return false
       if (sameOwner && g.method.toUpperCase() === 'POST' && g.status >= 200 && g.status < 300) {
         const priorJson = parseJsonBody(fact?.rawRequestBody ?? g.requestBody)
-        if (isPureCanaryPlantJson(priorJson, canaries[0]!.value)) return false
         if (
           g.method.toUpperCase() === plantEx.method.toUpperCase() &&
           (fact?.pathAndQuery ?? g.path) === plantEx.pathAndQuery &&
