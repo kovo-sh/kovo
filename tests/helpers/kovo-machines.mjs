@@ -109,6 +109,7 @@ export function computer(t, platform, system) {
   }
   const answer = system(world, homedir)
   world.runner = async (cmd, argv, options) => {
+    await world.settled?.()
     world.calls.push([cmd, ...argv].join(' '))
     if (cmd === 'docker' && world.system) return dockerIn(world.system)(argv)
     return answer(cmd, argv, options)
@@ -118,7 +119,7 @@ export function computer(t, platform, system) {
     const code = await runCli(args, {
       env: { PATH: join(homedir, 'no-programs'), KOVO_DISABLE_UPDATE_CHECK: '1', ...env },
       ...{ homedir, cwd: homedir, platform },
-      sleep: () => delay(5),
+      sleep: () => world.ending?.() ?? delay(5),
       readTextFile: () => {
         throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
       },
@@ -138,7 +139,8 @@ export function computer(t, platform, system) {
 }
 
 /**
- * What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. The ports of
+ * What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there; before it
+ * answers that, a file beside the socket says that it ends. The ports of
  * this computer that it holds are in a file beside the socket, and as QEMU does it, it also says so when it gave one back. A port that
  * another program holds has a file there too (`world.takePort`).
  */
@@ -166,8 +168,10 @@ require('node:net').createServer(client => {
     const lines = (text += chunk).split('\\n')
     text = lines.pop()
     for (const { execute, id, arguments: asked } of lines.map(line => JSON.parse(line))) {
+      const ends = execute === 'system_powerdown' && !existsSync(stays)
+      if (ends) writeFileSync(socket + '.ends', '')
       say({ id, return: execute === 'query-status' ? { status: 'running' } : execute === 'human-monitor-command' ? monitor(asked['command-line']) : {} })
-      if (execute === 'system_powerdown' && !existsSync(stays)) client.end(() => process.exit())
+      if (ends) client.end(() => process.exit())
     }
   })
 }).listen(socket)`
@@ -213,11 +217,15 @@ function linux(t) {
     mkdirSync(vm.run, { recursive: true })
     let qemu = null
     let ended = Promise.resolve()
+    const ends = `${vm.qmpSocket}.ends`
     // Kovo sees that the process has ended, and removes its pidfile, before this process gets the `exit` event.
     world.settled = async () => {
       if (!existsSync(vm.pidfile)) await ended
     }
+    // Kovo counts its sleeps while it waits for that end. On a busy computer the process can need longer than all of them.
+    world.ending = () => (existsSync(ends) ? ended : undefined)
     const start = () => {
+      rmSync(ends, { force: true })
       const args = ['-e', FAKE_QEMU, vm.qmpSocket, stays, vm.disk]
       const { child } = startForTest(t, process.execPath, args, {
         ...{ cwd: tmpdir(), env: process.env, stdin: 'pipe' },
@@ -260,7 +268,6 @@ function linux(t) {
       if (cmd === 'id') return ok(args[0] === '-u' ? '1000\n' : 'ana\n')
       if (cmd.includes('ld-musl')) {
         if (args.some(arg => arg.endsWith('/qemu-img'))) return ok('file format: qcow2')
-        await world.settled()
         world.did.push('the machine started')
         start()
         await world.ready()
@@ -273,7 +280,10 @@ function linux(t) {
       }
       // A process that not even SIGKILL ends hangs in the kernel.
       if (cmd === 'kill') {
-        if (!existsSync(stays)) qemu.kill('SIGKILL')
+        if (!existsSync(stays)) {
+          put(ends)
+          qemu.kill('SIGKILL')
+        }
         return ok()
       }
       return failed('not here', 127)

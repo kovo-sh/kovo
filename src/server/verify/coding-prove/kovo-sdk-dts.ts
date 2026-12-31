@@ -168,7 +168,7 @@ function sdkDts(personaIds: string): string {
     members.join('\n'),
     '}',
     '',
-    'const kovo: KovoSandbox',
+    'const kovo: KovoSandbox & KovoMintedTokenJar',
     '/**',
     ' * Register a cleanup that runs AFTER the host settles the verdict (LIFO, on every round). Its requests never join',
     ' * the settled transcript; a non-2xx response or a throw is reported in `cleanup_warnings`, never swallowed. Undo',

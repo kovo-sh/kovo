@@ -28,6 +28,7 @@ import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { LAB_FILE_GONE } from './lab-boot-result.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
+import { forgetEndedSessions } from './lab-down.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { labRunning } from './lab-helpers.mjs'
@@ -495,6 +496,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // A lab of an older Kovo has no link yet, and without it the server takes this lab's containers for another app's.
   const linked = await linkLabExt(engine, kovo.id, project, record.projectId)
   if (linked.kind === 'failed') return fail('register', 'kovo', [], linked.reason)
+  // A `kovo lab down` that failed halfway leaves the record, and may have deleted the data.
+  const forgot = await forgetEndedSessions(input.rpc, input.home, project, record.projectId)
+  if (forgot.kind === 'failed') return fail('register', 'kovo', [], redactText(forgot.reason))
   // A move took Kovo off every network it was on, those of the lab's fakes too.
   const networks = new Map([spec.network, ...(moved?.kovoOn ?? [])].map(name => [name, spec.alias]))
   for (const p of probes)

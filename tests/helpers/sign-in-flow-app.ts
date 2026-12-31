@@ -10,7 +10,6 @@ import type { LabVendorRoutes } from '../../src/domain.ts'
 import {
   LAB_IDP_FIELDS,
   LAB_IDP_SIGN_IN_PATH,
-  LAB_IDP_VENDOR,
 } from '../../src/server/core/auth/lab-idp-challenge.ts'
 import { serveWriteLedger } from './chatty-login-app.ts'
 import { connectGate } from './lab-idp-lab.ts'
@@ -47,16 +46,22 @@ async function send(
   res.end(json === undefined ? `<!doctype html>${body}` : JSON.stringify(json))
 }
 
+/** A request as a server got it: its address, its headers and its body. */
+const asArrived = (req: IncomingMessage, body: string): string =>
+  [`${req.method} ${req.url}`, ...req.rawHeaders, body].join('\n')
+
 /** An app answering `METHOD /path` from `routes`; `writes` reached it, `seen` is what its pages reported. */
 export async function signInFlowApp(t: TestContext, routes: Readonly<Record<string, FlowRoute>>) {
   const seen: string[] = []
+  const arrived: string[] = []
   const app = await serveWriteLedger(t, async (req, res, body) => {
+    arrived.push(asArrived(req, body))
     const { pathname, search } = new URL(req.url ?? '/', 'http://app-a.test')
     if (pathname === '/seen') seen.push(search.slice(1))
     const route = routes[`${req.method} ${pathname}`] ?? {}
     await send(res, typeof route === 'function' ? await route(req, body) : route)
   })
-  return { ...app, seen }
+  return { ...app, seen, arrived }
 }
 
 const labCa: any = await import(
@@ -92,8 +97,10 @@ export async function routedProvider(
 /** An HTTPS provider with the lab provider's sign-in form; `handBack` is its answer to every sign-in. */
 export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) => FlowAnswer) {
   const signIns: string[] = []
+  const arrived: string[] = []
   let appOrigin = ''
-  const { routes, origin } = await routedProvider(t, LAB_IDP_VENDOR, (req, form) => {
+  const { routes, origin } = await routedProvider(t, 'mock-idp', (req, form) => {
+    arrived.push(asArrived(req, form))
     if (req.method === 'POST') {
       signIns.push(new URLSearchParams(form).get(LAB_IDP_FIELDS.account) ?? form)
       return handBack(appOrigin)
@@ -104,7 +111,7 @@ export async function formPostIdp(t: TestContext, handBack: (appOrigin: string) 
     }
   })
   return {
-    ...{ routes, signIns },
+    ...{ routes, signIns, arrived },
     signInUrl: `${origin}${LAB_IDP_SIGN_IN_PATH}?request=r-1`,
     returnTo: (app: string) => void (appOrigin = app),
   }

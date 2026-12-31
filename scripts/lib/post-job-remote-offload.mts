@@ -34,6 +34,7 @@ import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import type { NodeCapability } from './pool-capabilities.mts'
+import { costArgs, type JobCost } from './pool-job-cost.mts'
 import {
   dropUnheldCriticalWait,
   type JobWait,
@@ -107,6 +108,8 @@ export interface OffloadedPostJobCommand {
   readonly wait: JobWait | null
   /** Shared by all picks of the job this command is part of (`newPoolJobId`); absent: the caller knows no such job. */
   readonly jobId?: string
+  /** What one run costs, for the pick and its lease; absent: the profile of `jobKind`. */
+  readonly cost?: JobCost
   readonly timeoutMs: number
   readonly env: Env
   readonly runLocal: LocalRunner
@@ -228,6 +231,7 @@ function pickOnce(o: PoolCommandAtRef): PoolPlacement {
     String(process.pid),
     ...(o.wait ? waitArgs(o.wait) : []),
     ...(o.jobId === undefined ? [] : ['--job-id', o.jobId]),
+    ...(o.cost === undefined ? [] : costArgs(o.cost)),
     '--json',
   ]
   const r = o.scheduler(args, { cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs })

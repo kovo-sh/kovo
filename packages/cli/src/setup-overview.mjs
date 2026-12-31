@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { blockLines, blockRoom, keepShown, lastShown } from './overview-block.mjs'
 import { UAC_WAITING } from './runtime/windows-features.mjs'
 import { keyStepTitle, wantedPlace } from './model-providers.mjs'
+import { withLastStart } from './setup-job-report.mjs'
 import { STEP_TITLES } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, nextStep, SETUP_STEPS, setupStatePath } from './setup-state.mjs'
 import { barText, elapsedText, percentOf } from './terminal-progress.mjs'
@@ -56,7 +57,7 @@ export function standingOf(status, data, state) {
 export function setupOverview(ctx, home, command, status, data) {
   let state
   try {
-    state = loadSetupState(home, ctx.now())
+    state = withLastStart(home, loadSetupState(home, ctx.now())).state
   } catch (error) {
     // The answer is the error about that file.
     if (error instanceof CliError) return null

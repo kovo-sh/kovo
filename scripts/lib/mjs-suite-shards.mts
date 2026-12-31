@@ -15,7 +15,7 @@ import { join } from 'node:path'
 /** The file that runs the suites with a `@linux-only` line. */
 const LINUX_SHARD_FILE = /^tests\/mjs-suites-linux\.test\.ts$/
 const SHARD_FILE = /^tests\/mjs-suites-shard-(0|[1-9][0-9]*)\.test\.ts$/
-export const MJS_SHARD_COUNT = 12
+export const MJS_SHARD_COUNT = 20
 
 /** Every `.test.mjs` file under `<root>/tests`, repo-relative and sorted. */
 export const mjsSuites = (root: string): string[] =>

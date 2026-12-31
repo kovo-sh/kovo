@@ -1,8 +1,8 @@
 // Sign-in with Google's identity: takes an ID token of the one issuer the lab names, checked with the keys that issuer
 // publishes, made for the app's client ID. Codes and access tokens of Google are refused: the record shows no accepted one.
 import { createHash, createPublicKey, randomBytes } from 'node:crypto'
-import { isObject, Refusal } from './answers.mjs'
-import { isSignedBy, readJwt } from './jwt.mjs'
+import { isObject, isSignedBy, readJwt } from '../lab-sign-in/jwt.mjs'
+import { Refusal } from './answers.mjs'
 import { CLOCK_SECONDS } from './sessions.mjs'
 
 /** @typedef {{ sub: string, email: string, emailVerified: boolean, displayName: string | null }} GoogleIdentity */

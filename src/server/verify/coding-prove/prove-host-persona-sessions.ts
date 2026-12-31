@@ -14,6 +14,7 @@ import type {
   CodingProvePersonaInfo,
   ProveHostCore,
 } from './prove-host-core.ts'
+import type { MintedBearerProvenance } from './prove-auth-jar-bearer.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
 import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
@@ -62,6 +63,8 @@ export interface HostPersonaIncarnation {
   readonly fingerprint: string | null
   readonly creationSeq: number
   readonly previous: HostPersonaIncarnation | null
+  /** The recorded mint of the token a `kovo.jar({ bearer, from })` account rides; `none` for every other sign-in. */
+  readonly mintedBearer: MintedBearerProvenance
 }
 
 export interface HostPersonaSession {

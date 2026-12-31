@@ -1,13 +1,13 @@
 // Where the model key of this install stands, worked out from what is on disk. Every answer of `kovo setup` and `kovo status`
 // carries it (`setup-envelope.mjs`), so an agent sees at once that a key arrived, also while Kovo itself cannot run yet.
 import { existsSync } from 'node:fs'
-import { keyLineGivenAt } from './key-line.mjs'
+import { keyLine } from './key-line.mjs'
 import { keyName, wantedPlace } from './model-providers.mjs'
 import { listenerFailure, pendingKeyFile, pendingKeyPlace, signInNow, signInStatePath } from './openrouter-signin.mjs'
 import { activeSetupRun, mtimeOrNull } from './setup-lock.mjs'
 import { isPassed, loadSetupState, setupStatePath } from './setup-state.mjs'
 import { settleSkippedSignIn, signInFailureMessage } from './signin-failure.mjs'
-import { nameEnd, toldMark } from './told.mjs'
+import { isTold, nameEnd, toldMark } from './told.mjs'
 import { assertNever, CliError } from './util.mjs'
 
 /**
@@ -106,11 +106,18 @@ export function keyTurn(ctx, home, waited) {
   const signIn = signInNow(home, ctx.now())
   // Of a new sign-in after the step has passed, too: the key of before still counts then.
   const ended = signIn && listenerFailure(signIn)
-  if (ended) return { kind: 'failed', failure: ended, end: keyEnd('failed', ended.at) }
   // Whatever the step says: it may not be next yet, or have passed. One that passed after the line was given has settled it.
   const passedAt = step.status === 'done' || step.status === 'skipped' ? Date.parse(step.at) : 0
-  const line = keyLineGivenAt(home)
-  if (line !== null && line >= passedAt) return { kind: 'waiting' }
+  const line = keyLine(home)
+  // The newest of all, and no sign-in has brought a key since.
+  const settledAt = ended ? Math.max(passedAt, Date.parse(ended.at)) : passedAt
+  if (line?.kind === 'refused' && signIn?.kind !== 'saved' && Date.parse(line.failure.at) >= settledAt) {
+    const end = keyEnd('failed', line.failure.at)
+    if (!isTold(home, end)) return { kind: 'failed', failure: line.failure, end }
+    return { kind: signIn?.kind === 'waiting' ? 'waiting' : 'nothing' }
+  }
+  if (ended) return { kind: 'failed', failure: ended, end: keyEnd('failed', ended.at) }
+  if (line?.kind === 'given' && line.at >= passedAt) return { kind: 'waiting' }
   // A key was refused since setup last asked: setup asks again. Its `needs_human` is newer than the refusal.
   if (key.kind === 'refused' && step.status !== 'needs_human')
     return { kind: 'failed', failure: key.failure, end: keyEnd('failed', key.failure.at) }

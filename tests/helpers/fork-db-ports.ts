@@ -51,11 +51,12 @@ export const OWN_BOOT = independentBootOf({
   startedAt: '2026-01-01T00:00:00Z',
 })
 
-/** What a fake fork's own sensors attest: it holds no database server and no witness. */
+/** What a fake fork's own sensors attest: it holds no database server and no witness, and no host sink names its senders. */
 export const NO_FORK_SENSORS = Object.freeze({
+  oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
   statementJournal: { kind: 'unavailable', reason: 'test_fork_db_unbound' },
   witness: { kind: 'unavailable', reason: 'no_lab' },
-} satisfies Pick<LaunchedForkUniverse, 'statementJournal' | 'witness'>)
+} satisfies Pick<LaunchedForkUniverse, 'oobPeers' | 'statementJournal' | 'witness'>)
 
 /** A fake fork's pod facts: it booted on the host's engine and nobody dialed it. */
 export const FRESH_FORK_POD = Object.freeze({

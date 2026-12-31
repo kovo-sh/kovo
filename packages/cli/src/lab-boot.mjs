@@ -79,6 +79,7 @@ import { clerkWebhookProblem, forgottenClerkUsers, noteNewData } from './lab-cle
 import { clerkSignIn, KOVO_CLERK_KEYS, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
+import { forgetEndedSessions } from './lab-down.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
 import { askComposeVersion, labAlias, labProjectName } from './lab-engine.mjs'
@@ -634,6 +635,8 @@ async function bootLab(ctx, input, secrets, egress) {
   stage('registering the lab with Kovo')
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabaseGateway(repoDir, supabase))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
+  const forgot = await forgetEndedSessions(input.rpc, input.home, project, registered.projectId)
+  if (forgot.kind === 'failed') return failed('register', 'kovo', [], redactText(forgot.reason))
   // The lab's Clerk Frontend API is the project's sign-in provider: personas sign in there, Kovo never scans it.
   const signIn = clerkSignIn(clerk)
   if (signIn !== null) {

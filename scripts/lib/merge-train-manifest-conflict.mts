@@ -341,6 +341,7 @@ function runOnRowHost(
       argv: tool.argv,
       writes: host.writes,
       requiredCap: host.requiredCap,
+      ...(host.cost === null ? {} : { cost: host.cost }),
       runLocal: (_attested, cwd) => {
         // the raw tool: spawnSync observes its exit directly
         const r = spawnTool(argv, [], cwd, { ...env, [ROW_TOOL_DEADLINE_ENV]: rowToolDeadline() })

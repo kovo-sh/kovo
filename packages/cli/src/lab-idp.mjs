@@ -69,7 +69,7 @@ import { saveLabSecret } from './lab-vendors.mjs'
 
 /** The fake's sign-in page (`LAB_IDP_SIGN_IN_PATH` in `src/server/core/auth/lab-idp-challenge.ts`). */
 const SIGN_IN_PAGE = '/kovo/sign-in'
-/** Vendor id of the routed hosts (`LAB_IDP_VENDOR` in `src/server/core/auth/lab-idp-challenge.ts`). */
+/** Vendor id of the routed hosts (one of `LAB_IDP_VENDORS` in `src/server/core/auth/lab-idp-challenge.ts`). */
 const IDP_VENDOR = 'mock-idp'
 /** The tenant a Microsoft-shaped fake signs for, in URLs that take the tenant id. */
 const TENANT = '{tenant}'

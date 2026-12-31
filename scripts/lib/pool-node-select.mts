@@ -52,6 +52,8 @@ interface SelectNodeOpts {
   readonly lightweight?: boolean
   /** This one job takes the `cpuFloor` rule its kind does not have (run-batch: a session resumed on its pinned node). */
   readonly cpuFloor?: boolean
+  /** One of many alike (a stated cost, pool-job-cost): the node with the fewest live `cpuFloor` leases takes it. */
+  readonly evenly?: boolean
 }
 type DecisionHeadroom = { readonly freeCores: number; readonly effectiveFreeRatio: number }
 type PlacementDecision = {
@@ -174,6 +176,8 @@ export function roleAdmittedNodes<N extends PlacementNode>(
  * rules above. When no tier has, the whole capable set decides, a floor place or the wait / refusal reason included.
  * A `cpuFloor` kind (`merge-train-check`) whose whole capable set lacks only CPU headroom is placed on the least loaded
  * such node, reason `floor` (lib/pool-cpu-floor.mts), instead of waiting; `opts.cpuFloor` gives one job the same rule.
+ * `opts.evenly`: the machine order still comes first; inside it the job goes to the fitting node with the fewest live
+ * `cpuFloor` leases, with no node-role preference, as a floor place already does.
  */
 export function selectNode(
   poolState:
@@ -237,7 +241,9 @@ export function selectNode(
   const place = (cands: readonly PlacementNode[]) => {
     // Merge checks try the idle (no live merge-gate lease) merge_checks_first nodes first; the full candidate set decides
     // when none admits (spill) or each already runs a gate (a concurrent sharded gate spreads, lib/pool-gate-rank.mts).
-    const preferred = roles.preferred.filter(n => cands.some(c => c.name === n.name))
+    const preferred = (rest.evenly ? [] : roles.preferred).filter(n =>
+      cands.some(c => c.name === n.name),
+    )
     const first = idlePreferredGateNodes(preferred, inflightByNode)
     const roleFirst = first.length > 0 && first.length < cands.length ? decide(first) : null
     // A pre-queue check running on such a node yields its CPU to the merge check (advisory lane), so its load never sends

@@ -317,6 +317,35 @@ test('a yes to a found key before a Windows restart chooses its provider', async
   assert.deepEqual(inUse(h), ['https://api.together.ai/v1'])
 })
 
+test('a no before a Windows restart removes the found key of another provider, too', async t => {
+  const parked = parkedWindows(t)
+  const h = withProviders(t, parked, { env: { TOGETHER_API_KEY: KEY } })
+  await h.agent('--app-current', '--model-provider', 'together')
+  assert.ok(existsSync(pendingKeyFile(h.home)))
+  const no = await h.agent('--found-key', 'no')
+  assert.match(no.data.message, /--model-provider together --key-prompt/)
+  assert.ok(!existsSync(pendingKeyFile(h.home)))
+  parked.state.rebooted = true
+  assert.match((await h.agent()).envelope.remediation[0].command, /together --key-prompt$/)
+  assert.deepEqual(h.models, [])
+})
+
+test('`--model-key` takes a new key of the provider in use from the environment, once', async t => {
+  const h = withProviders(t, harness(t))
+  const keys = () => h.models.map(({ key }) => key)
+  const setup = (key, ...more) =>
+    h.run(['setup', '--json', ...more], { env: { TOGETHER_API_KEY: key } })
+  wentOn(await setup(KEY, '--model-provider', 'together'))
+  for (const [key, saved] of [
+    [KEY, [KEY]],
+    [SECOND, [KEY, SECOND]],
+    [SECOND, [KEY, SECOND]],
+  ]) {
+    wentOn(await setup(key, '--model-key'))
+    assert.deepEqual(keys(), saved)
+  }
+})
+
 test('a change to OpenRouter goes through its sign-in, and is taken up by the next plain call', async t => {
   const h = withProviders(t, harness(t))
   await h.pipe(KEY, '--app-current', '--model-provider', 'deepinfra')

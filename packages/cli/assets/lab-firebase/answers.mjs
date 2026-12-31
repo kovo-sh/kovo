@@ -2,6 +2,7 @@
 // recorded answers of the real service (`tests/fixtures/firebase-expected.json`, `firebase-administrator-expected.json`). A
 // field Google knows but the record says nothing about is refused by name, so an app that needs it fails where it can be seen.
 // No answer repeats text of the request: where the real service does, the text is left out here.
+import { isObject } from '../lab-sign-in/jwt.mjs'
 
 /** A refusal: thrown by a call, sent by the server. `code` is the word libraries read, `detail` the fixed text after it. */
 export class Refusal extends Error {
@@ -51,9 +52,6 @@ const NOT_RECORDED = new Set([
   'pendingIdToken', 'pendingToken', 'phoneNumber', 'photoUrl', 'provider', 'recaptchaVersion', 'targetProjectId', 'tenantId',
   'upgradeToFederatedLogin', 'userIp',
 ])
-
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-export const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** What a field may hold. `whole`: a whole number, also as a string of digits. `any`: refused or ignored whatever it holds. */
 const KINDS = {

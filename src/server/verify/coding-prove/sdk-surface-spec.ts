@@ -356,7 +356,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'Open an isolated, host-custodied anonymous session for login or step-up transitions (refuses manual cookies, auth',
     "headers and `redirect: 'follow'`: every jar credential comes from the wire). Cookies are automatic. When the login",
     "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
-    'every later same-origin fetch of that jar.',
+    'every later same-origin fetch of that jar. To act as a token another request minted (an API token user `a` created,',
+    "an OAuth code exchange), pass that response: `kovo.jar({ bearer: '/token', from: mint })`.",
   ),
   sync: member(
     'KovoSync',

@@ -5,6 +5,8 @@
  *  - is served whole (`2xx`) carrying a credential a response minted on this jar (a cookie, or the jar's JSON bearer), and
  *  - was answered `401` in this round, same request and same copy of the target, when sent without that credential.
  *
+ * A `kovo.jar({ bearer, from })` jar is signed in from the start: the host saw its token minted ({@link JarAccountCustody.adopt}).
+ *
  * The host then registers a round persona of its own ({@link jarAccountPersonaOf}, no tenant or role) beside the
  * `user.loginAs` sign-ins, and the jar's later hops are recorded as it. Only the record changes: on the wire a jar hop
  * stays an anonymous-plane request on the jar's own session, so the broker's admission and vault guards still apply.
@@ -25,7 +27,11 @@ import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/k
 import { isWholeOkStatus } from '../../protocol/wire-outcome.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { wireAtomsFingerprint } from './prove-auth-jar-atom-algebra.ts'
-import type { JarBearerOutcome } from './prove-auth-jar-bearer.ts'
+import {
+  NO_MINTED_BEARER,
+  type JarBearerOutcome,
+  type MintedBearerProvenance,
+} from './prove-auth-jar-bearer.ts'
 import { EXCHANGE_ID_HEADER } from './prove-exchange-views.ts'
 import { forkFreshStateOf } from './prove-fork-universe.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
@@ -146,6 +152,17 @@ export class JarAccountCustody {
     return persona
   }
 
+  /** Sign the jar in, before its first hop, as the account of the token `origin` minted (`provenance`). */
+  adopt(
+    origin: string,
+    provenance: Extract<MintedBearerProvenance, { readonly kind: 'minted_bearer' }>,
+  ): void {
+    const { tokenHmac: valueHmac } = provenance
+    const bearer: WireCredentialAtom = { carrier: 'header', name: 'authorization', valueHmac }
+    this.#minted.add(atomKey(bearer))
+    this.#signIn(origin, [bearer], [bearer], provenance)
+  }
+
   /** Read one recorded hop: it may prove the jar's account, or end it. */
   settle({ exchange, personaSecret, bearer }: JarAccountHop): void {
     this.#hopIds.add(exchange.exchangeId)
@@ -155,7 +172,8 @@ export class JarAccountCustody {
     const account = this.#live()
     if (account === undefined) {
       const proven = this.#provenBy(exchange, fact)
-      if (proven !== null) this.#signIn(exchange, proven.presented, proven.fresh)
+      if (proven !== null)
+        this.#signIn(exchange.origin, proven.presented, proven.fresh, NO_MINTED_BEARER)
     }
     const minted = this.#noteMints(fact, bearer)
     const standing = this.#live()
@@ -245,9 +263,10 @@ export class JarAccountCustody {
   }
 
   #signIn(
-    ex: RecordedProveExchange,
+    headerOrigin: string,
     presented: readonly WireCredentialAtom[],
     fresh: readonly WireCredentialAtom[],
+    mintedBearer: MintedBearerProvenance,
   ): void {
     const { hostPersonaSessions: sessions, personaMap } = this.#core
     const persona = jarAccountPersonaOf(this.#sessionKey)
@@ -261,6 +280,7 @@ export class JarAccountCustody {
       fingerprint,
       creationSeq: this.#factLog()?.orderedExchanges().at(-1)?.seq ?? 0,
       previous: reoccupiedIncarnationOf(sessions, persona),
+      mintedBearer,
     })
     const headers = this.#bearerHeaders()
     registry.set(persona, {
@@ -270,7 +290,7 @@ export class JarAccountCustody {
     // A host replay as this persona rides the jar itself, as an external `user.loginAs` persona rides its flow jar.
     sessions.set(persona, {
       ...{ kind: 'registered', incarnation, rides: { kind: 'anonymous_jar' } },
-      ...{ jarKey: this.#sessionKey, headerOrigin: ex.origin, headers, owner: this.#state },
+      ...{ jarKey: this.#sessionKey, headerOrigin, headers, owner: this.#state },
       secrets: new Set([...headers.values()].flatMap(v => [v, v.split(' ').at(-1) ?? v])),
     })
     const cookies = new Map<string, Set<string>>()

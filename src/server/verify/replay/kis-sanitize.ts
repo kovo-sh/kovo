@@ -730,7 +730,15 @@ export function sanitizeKernelInputSnapshotWith(
     verdict: { ...s.verdict, reason: str(s.verdict.reason) },
     ...(bindingLedger ? { bindingLedger } : {}),
     // PGI E5: vault atoms are run-scoped HMACs; a prober identity redaction would rewrite is withheld whole.
-    ...(s.runGrantCustody ? { runGrantCustody: sanitizeCustodyPlane(s.runGrantCustody, str) } : {}),
+    ...(s.runGrantCustody
+      ? {
+          runGrantCustody: sanitizeCustodyPlane(
+            s.runGrantCustody,
+            str,
+            claims => sanitizeValue(claims, shield) as object,
+          ),
+        }
+      : {}),
     ...(payload.kind === 'scenario' &&
     payload.capsule.scenario.family === 'cross_account_enrollment' &&
     arms.scenario?.family === 'cross_account_enrollment'

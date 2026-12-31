@@ -10,7 +10,7 @@ import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceCont
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-emulate.mjs').CredentialCheck} CredentialCheck
- * @typedef {import('../assets/lab-firebase/check.mjs').Report} Report
+ * @typedef {import('../assets/lab-sign-in/boot-check.mjs').Report} Report
  * @typedef {{ kind: 'proven', checks: CredentialCheck[] } | { kind: 'failed', checks: CredentialCheck[], hint: string }} FirebaseProof
  */
 

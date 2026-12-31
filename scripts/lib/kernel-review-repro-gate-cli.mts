@@ -20,6 +20,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { capInvocation, type CappedInvocation } from './child-mem-cap.mts'
 import { runProcess } from './kernel-review-dispatch-process.mts'
 import { gateRepros } from './kernel-review-repro-gate.mts'
 import { parseVerdict, renderFindings } from './kernel-review-verdict.mts'
@@ -27,6 +28,7 @@ import { hostPackagesMissing } from './link-worktree-deps.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { type PoolOpPorts, poolOpPorts, runPoolOp } from './pool-op.mts'
 import { poolOpMain } from './pool-op-main.mts'
+import { withoutBusOverrides } from './session-bus-env.mts'
 
 const SELF = fileURLToPath(import.meta.url)
 /** Bound of the gate's own `git ls-tree` probe of the base. */
@@ -109,21 +111,40 @@ export function gateSessionFindings(
   }
 }
 
-/** The gate in one child of this process (it awaits its scripts; the chain is synchronous). */
+/** The gate in one memory-capped child of this process (it awaits its scripts; the chain is synchronous). */
 function gateInChild(
   req: ReproGateRequest,
   { env, spawnSync }: { env: NodeJS.ProcessEnv; spawnSync: typeof nodeSpawnSync },
 ): ReproGateOutcome {
-  const r = spawnSync(process.execPath, [SELF], {
-    env,
+  let cap: CappedInvocation
+  try {
+    cap = capInvocation(
+      {
+        command: process.execPath,
+        args: [SELF],
+        // The gate caps its scripts itself: it keeps the address of the bus its own scope turns off.
+        env: { ...env, ...withoutBusOverrides(env) },
+      },
+      { role: 'repro-gate', cwd: req.worktree, hostEnv: env },
+    )
+  } catch (err) {
+    return {
+      kind: 'fault',
+      detail: `host repro gate has no usable memory cap: ${(err as Error).message}`,
+    }
+  }
+  const r = spawnSync(cap.command, cap.args, {
+    env: cap.env,
     input: JSON.stringify(req),
     encoding: 'utf8',
     maxBuffer: 64 << 20,
   })
+  const memKill = cap.finish({ exitCode: r.status, signal: r.signal })
   const fault = (why: string): ReproGateOutcome => ({
     kind: 'fault',
     detail: `host repro gate reached no verdict (exit=${r.status ?? r.signal ?? 'signal'}): ${why}`,
   })
+  if (r.status !== 0 && memKill) return fault(memKill)
   if (r.status !== 0)
     return fault(
       String(r.stderr ?? r.error?.message ?? '')

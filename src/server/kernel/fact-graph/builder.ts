@@ -78,9 +78,11 @@ import {
 import {
   canonicalAttestedAuthHeaders,
   exchangeAuthHeaderPredicate,
+  hasNoCredential,
 } from '../support/request-credentials.ts'
 import { classifySessionBoundary } from '../support/session-boundary.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
+import { attestedActorStateOf } from '../support/attested-actor.ts'
 import {
   canonicalActorOf,
   sealWireAuthCustody,
@@ -611,7 +613,9 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
       : null
   // C104a W0-A1: legacy (unattested) anonymity is the host's one unauthenticated-persona id table, never a regex.
   const legacy = actorPersona && !isUnauthenticatedPersonaId(actorPersona) ? actorPersona : null,
-    canonicalActor = canonicalActorOf(wireAuthCustody, legacy)
+    canonicalActor = canonicalActorOf(wireAuthCustody, legacy),
+    credentialFree =
+      lReq.recorded && hasNoCredential({ requestHeaders, attestedAuthHeaders, wireAuthCustody })
   const fact: FactExchange = Object.freeze({
     exchangeId: raw.exchangeId,
     seq: raw.seq,
@@ -635,6 +639,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     arm: isFactExchangeArm(raw.arm) ? raw.arm : 'other',
     actorPersona,
     canonicalActor,
+    attestedActorState: attestedActorStateOf(wireAuthCustody, actorPersona, credentialFree),
     tenant: normLower(raw.tenant),
     role: normLower(raw.role),
     isAnonymous: canonicalActor === null && !hasAuthHeaders,

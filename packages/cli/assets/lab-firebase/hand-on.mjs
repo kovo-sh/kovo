@@ -1,7 +1,7 @@
 // Hands a request that is not this service's on to the lab's stand-in for Google, which knows by the `Host` header whom it
 // was meant for. The request and the answer pass as they are.
 import http from 'node:http'
-import { readMessageBody } from './read-message.mjs'
+import { readMessageBody } from '../lab-sign-in/read-message.mjs'
 
 /** Headers of one connection, not of the message (RFC 9110 7.6.1). */
 const OF_THE_CONNECTION = ['connection', 'keep-alive', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade']

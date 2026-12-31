@@ -105,7 +105,7 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
     return locationOf(
       post(page.pathname + page.search, {
         [LAB_IDP_FIELDS.account]: who.email,
-        [LAB_IDP_FIELDS.proof]: labIdpProof(who.password, request, who.email),
+        [LAB_IDP_FIELDS.proof]: labIdpProof(who.password, { origin: ORIGIN, request }, who.email),
       }),
     )
   }
@@ -279,6 +279,19 @@ test('an app of an Auth0 tenant signs in', async t => {
       assert.equal(lab.read(parse(spa)['id_token'])['aud'], SPA_ID)
     },
   )
+
+  await t.test('the proof is for the page of the tenant, and one page gives one code', () => {
+    const page = locationOf(lab.authorize())
+    const request = page.searchParams.get('request') ?? ''
+    const answer = (origin: string) =>
+      lab.post(page.pathname + page.search, {
+        [LAB_IDP_FIELDS.account]: ADA.email,
+        [LAB_IDP_FIELDS.proof]: labIdpProof(ADA.password, { origin, request }, ADA.email),
+      })
+    assert.equal(answer('https://accounts.google.com').status, 403, 'made for another service')
+    assert.ok(locationOf(answer(ORIGIN)).searchParams.get('code'))
+    assert.equal(answer(ORIGIN).status, 400, 'used up')
+  })
 
   await t.test('a refused sign-in request goes back to the app, or nowhere', () => {
     const back = (query: Query) => {

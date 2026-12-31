@@ -50,6 +50,7 @@
  *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the
  *     hand-off after an identity provider, tried again after an error too. Once the app took it the same request may leave again,
  *     between the steps too, until the sign-in is over.
+ * - The proof for the lab's own sign-in page leaves once, for the origin of that page (`lab-idp-proof-custody.ts`).
  *
  * What still passes:
  * 1. After a login the gate cannot recognise (SRP, a client-side hash) in one step, which upgrades a cookie or a token the
@@ -61,6 +62,7 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
+import { LabIdpProofCustody } from './lab-idp-proof-custody.ts'
 import { ACCOUNT_SERVICE_ASKED, AccountServiceTokens } from './sign-in-account-service.ts'
 import { SecretAtProvider } from './sign-in-secret-at-provider.ts'
 import {
@@ -76,29 +78,12 @@ import {
   fragmentValues,
   headerCarriedValues,
   repeatsWrite,
-  type SignInDestination,
+  type SignInAnswer,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
 
 export type { SignInStepIntent } from './sign-in-step.ts'
-
-/** What an answer gave the page; the gate is told only what {@link SignInCustodyGate.inspects} asked for. */
-export type SignInDelivery =
-  | { readonly kind: 'not_inspected' }
-  | { readonly kind: 'unreadable' }
-  /** `setsCookie`: also when the browser did not tell. */
-  | { readonly kind: 'read'; readonly setsCookie: boolean; readonly values: readonly string[] }
-
-export type SignInAnswer =
-  /** The request ended without an answer; the app may have acted on it all the same. */
-  | { readonly kind: 'lost' }
-  | {
-      readonly kind: 'answered'
-      readonly status: number
-      /** Where a redirect leads; null for any other answer. */
-      readonly redirect: { readonly url: URL; readonly destination: SignInDestination } | null
-      readonly delivery: SignInDelivery
-    }
+export type { SignInAnswer, SignInDelivery } from './sign-in-write-surface.ts'
 
 /**
  * `reason`: why it may not leave. `lostSignIn`: the same when the refused write may have been the sign-in itself, or null
@@ -200,6 +185,8 @@ export class SignInCustodyGate {
   readonly #sent = new Set<string>()
   /** What the app's own sign-in service in the lab gave the page. */
   readonly #accountService = new AccountServiceTokens()
+  /** The proof the host typed into the lab's own sign-in page. */
+  readonly proof = new LabIdpProofCustody()
   /** Values an identity provider or a URL fragment gave the page. */
   readonly #fromIdp = new Set<string>()
   /** Values the app's answers to writes that committed nothing gave it. Reads are left out: a CSRF token is no session. */
@@ -401,6 +388,8 @@ export class SignInCustodyGate {
     // A fragment arrives with the navigation, before any script of the page it opens.
     if (request.target === 'page_navigation' || request.target === 'foreign_navigation')
       this.observeFragment(request.url.hash)
+    const kept = this.proof.admit(request)
+    if (kept !== null) return this.#refuse(kept.isSignIn ? kept.reason : null, kept.reason)
     if (request.destination === 'idp' || request.destination === 'other') {
       const leak = this.#accountService.leakIn(request)
       if (leak !== null) return this.#refuse(null, leak)

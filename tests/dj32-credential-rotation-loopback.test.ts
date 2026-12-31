@@ -163,6 +163,7 @@ describe('credential_rotation never confirms from a session the round just opene
     ['requires_recent_sign_in', 'email_link', 'bearer'],
     // The vulnerable target gives the same answers, so it is refused by the same named gap, never by a kernel verdict.
     ['no_check', 'email_link', 'cookie'],
+    ['no_check', 'email_link', 'bearer'],
   ]
   for (const [rotation, signIn, carrier] of cases)
     it(`${rotation}, signed in by ${signIn} (${carrier})`, async t => {

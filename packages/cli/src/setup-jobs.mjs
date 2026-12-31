@@ -66,8 +66,8 @@ export {
   liveLabBoot, pollLabTask, pollTask, readQuestion, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 export {
-  askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
-  markFailureShown, progressText, runningJobData, stepJobStatus, UAC_THEN, workNow,
+  askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, LAB_STARTED, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
+  markFailureShown, progressText, runningJobData, stepJobStatus, UAC_THEN, withLastStart, workNow,
 } from './setup-job-report.mjs'
 export {
   dropReadyOfDownLab, labHeld, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, setupLabWay, startRevival,

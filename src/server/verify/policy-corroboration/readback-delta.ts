@@ -326,7 +326,7 @@ export interface ReadWindow {
   readonly precedes: (a: KisFact, b: KisFact) => boolean
 }
 
-const isGone = (f: KisFact): boolean => outcomeIsNotFound(foldStatus(f.status))
+export const isGone = (f: KisFact): boolean => outcomeIsNotFound(foldStatus(f.status))
 
 /** The answer flipped from `was` to `is` across the probe, with nothing else to blame and no read that disagrees. */
 export function flipped(
@@ -371,7 +371,7 @@ export const landedOnReadback = (snapshot: KernelInputSnapshotV1, probe: KisFact
  * prober's view of the very object it then acted on, already carrying a counterparty's host mint. The path never says
  * so: a route may ignore the id it names.
  */
-function showsCounterpartyState(
+export function showsCounterpartyState(
   snapshot: KernelInputSnapshotV1,
   before: KisFact,
   probe: KisFact,
@@ -473,7 +473,10 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
 type GoneObject = ActedObject | 'part'
 
 /** What `before` served, by the names of its leaves; a whole binary body has none. `[]`: nothing that can be read whole. */
-const servedStateOf = (before: KisFact, was: readonly ScalarLeaf[] | null): readonly string[] =>
+export const servedStateOf = (
+  before: KisFact,
+  was: readonly ScalarLeaf[] | null,
+): readonly string[] =>
   was?.map(([path]) => path.join('.')) ?? (completeBinaryOf(before) === null ? [] : ['$binary'])
 
 /**

@@ -20,6 +20,6 @@ export type RedirectTargetFact =
       readonly queryKeys: readonly string[]
       /** The target holds a query, or a fragment of `name=value` pairs. */
       readonly carriesValue: boolean
-      /** `sign_in`: the shared wire grammar reads the target as an auth page or an identity provider's request. */
+      /** `sign_in`: the shared wire grammar reads the target as an auth page or an identity provider's request, and the answer set no cookie. */
       readonly bounce: 'sign_in' | 'none'
     }
