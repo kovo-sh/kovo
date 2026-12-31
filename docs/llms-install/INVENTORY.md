@@ -368,7 +368,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BA-05 [ref:better-auth] Mail goes to the catcher, Google through `signIn.google`. «Point the mailer they use at Kovo's mail catcher» «`/api/auth/callback/google`»
 - BA-06 [ref:better-auth] Three sign-ins in 10 seconds in production; a seed has to wait. «then answers 429 with `X-Retry-After`» «wait 10 seconds after every third one»
 - BA-07 [ref:better-auth] What a request without `Origin` says about a guard. «**A request without `Origin` that is refused proves no guard.**» «**One that passes is no flaw of the app.**»
-- BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `data.warnings`»
+- BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `warnings`»
 - BA-09 [ref:external-services] Better Auth needs no fake. «Better Auth is no service but a library in the app»
 - BA-10 [ref:test-accounts] Its accounts come from the seed. «An app that runs Better Auth itself keeps its accounts in its own database»
 
@@ -443,7 +443,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this» «does not warn of that POST»
 - PA-48 [cli:persona-sign-in-check.mjs] A session the app refused, of an account in no Clerk organization while Clerk has them on: the likely cause, and how it joins one. «a new Clerk app treats such a user as signed out» «while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`»
 - PA-51 [ref:test-accounts] When the app's code compares the Clerk role with a word of its own: `--clerk-role`, and what it does in whose Clerk app; permissions are not guessed. «When one is neither `org:admin` nor `org:member`» «--clerk-role org:manager» «Kovo adds no role and leaves members the role they have» «a role that Kovo made has none»
-- PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the answers of boot and setup name the command that tells it again, until the app took the event. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `data.warnings`» «until the app took `user.created` for it» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
+- PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the answers of boot and setup name the command that tells it again, until the app took the event. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `warnings`» «until the app took `user.created` for it» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
 - PA-50 [ref:test-accounts] The first sentence of a test of several accounts counts what Kovo knows; "cannot tell yet" is no failed sign-in. «is no failed sign-in»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»

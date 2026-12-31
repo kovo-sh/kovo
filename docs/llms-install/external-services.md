@@ -495,7 +495,7 @@ An app may answer at more than one address of its lab: the pages in one containe
 only the addresses the project has. `kovo lab boot` adds a second one by itself when a setting in the lab file (`environment` or
 `build.args`) names its URL and the container is built from the app's folder, with a Dockerfile of the app or the one its main container
 uses. It adds the container under a name that only this lab has (`http://shop-0123abcd-api:4000` for `http://api:4000`).
-`data.warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). When a page calls the plain name from the
+`warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). When a page calls the plain name from the
 browser, write the added address in the lab file instead, or that call fails in a scan. Add the address of any other container of the
 lab, such as a ready-made sign-in service, yourself:
 
@@ -803,5 +803,5 @@ using a build arg whose value comes from `.kovo/.env` is refused. If buildx cann
 with Docker's own error lines instead of building with open network access. When a build fails after the gate
 blocked a host, `data.fixBy` is `build_hosts`, not `compose_file`, and `message` gives the exact `buildHosts` value for
 `.kovo/lab.json`. When an allowed host answers a plain HTTP download with a redirect to another public host, the build may
-follow that redirect chain (reported in `data.warnings` as `build_redirect_followed`). Kovo cannot see a redirect inside
+follow that redirect chain (reported in `warnings` as `build_redirect_followed`). Kovo cannot see a redirect inside
 HTTPS, so list the host it leads to in `buildHosts`. Kovo's own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.

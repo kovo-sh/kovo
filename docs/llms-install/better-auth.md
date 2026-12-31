@@ -53,5 +53,5 @@ Better Auth compares `Origin` (else `Referer`) with `trustedOrigins` on requests
 
 ## An old version
 
-`old_better_auth` in `data.warnings` means that a lockfile names a version before 1.7.16. The lab runs all the same. Tell the user, and
+`old_better_auth` in `warnings` means that a lockfile names a version before 1.7.16. The lab runs all the same. Tell the user, and
 offer to update the library before the scan: a finding may come from the library and not from the app.

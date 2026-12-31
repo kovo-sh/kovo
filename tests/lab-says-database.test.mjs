@@ -130,7 +130,7 @@ async function bootOf(t, services, { answer, sqlite = false, files = {} } = {}) 
       labBoot: (ctx, input) => labBoot(ctx, { ...input, rpc, fetch: fakeRegistry }),
     },
   })
-  const { status, data, message } = JSON.parse(stdout)
+  const { status, data, message, warnings } = JSON.parse(stdout)
   assert.equal(status, 'ok', stdout)
   const written = await exportRunToRepo({
     live: { kind: 'given', findings: [], sourceOnly: 0 },
@@ -141,7 +141,7 @@ async function bootOf(t, services, { answer, sqlite = false, files = {} } = {}) 
   })
   const report = readFileSync(written.report, 'utf8')
   const said = message ?? data.message
-  return { data, said, report, store, record: readLabRecord(h.home, project) }
+  return { data, said, warnings, report, store, record: readLabRecord(h.home, project) }
 }
 
 const LABS = {
@@ -164,7 +164,7 @@ const LABS = {
 
 for (const [name, [services, where, more]] of Object.entries(LABS))
   test(`${name}: the ready message and the report name it, and say what a scan without a copy can prove`, async t => {
-    const { said, report, data, record } = await bootOf(t, services, more)
+    const { said, report, data, warnings, record } = await bootOf(t, services, more)
     const sentence = `The lab's data is in ${where}. Kovo makes no private copy`
     assert.ok(said.includes(sentence), said)
     assert.match(said, NO_COPY)
@@ -173,7 +173,7 @@ for (const [name, [services, where, more]] of Object.entries(LABS))
     assert.match(notTested, NO_COPY)
     assert.equal(data.database.copies, 'none')
     assert.deepEqual(record.database, data.database)
-    assert.deepEqual(data.warnings, [], 'it is no warning')
+    assert.deepEqual(warnings, [], 'it is no warning')
   })
 
 test('a boot tells the server the places it names itself, for the facts of a scan', async t => {
@@ -190,9 +190,13 @@ test('a boot tells the server the places it names itself, for the facts of a sca
 test('an app without a database gets no such sentence, also when it keeps other files', async t => {
   // The same start says that the app's own sign-in library is old, and is ready all the same.
   const files = { 'yarn.lock': 'better-auth@^1.7.0:\n  version "1.7.12"\n' }
-  const { said, report, data } = await bootOf(t, { web: web(['/uploads']) }, { files })
+  const { said, report, data, warnings } = await bootOf(
+    t,
+    { web: web(['/uploads']) },
+    { files },
+  )
   assert.deepEqual(
-    data.warnings.filter(w => w.code === 'old_better_auth').map(w => w.message),
+    warnings.filter(w => w.code === 'old_better_auth').map(w => w.message),
     [
       'This app has Better Auth 1.7.12. Security problems in it were repaired in 1.7.16. ' +
         'A finding may come from the library: update it first.',
