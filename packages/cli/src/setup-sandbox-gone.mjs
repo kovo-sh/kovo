@@ -14,7 +14,7 @@ import { appendSetupLog } from './setup-log.mjs'
 import { localConnection, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { isPassed, reopenLostSandbox, saveSetupState } from './setup-state.mjs'
 import { recordStartedStack } from './stack-fingerprint.mjs'
-import { CliError } from './util.mjs'
+import { CliError, lookAtState } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
@@ -86,6 +86,12 @@ async function installAgain(ctx, home, state, install) {
  */
 export async function recoverSandbox(ctx, home, state, deps, install, say) {
   let left = await sandboxLeft(ctx, home, state)
+  const stateFile = lookAtState(home)
+  // Only that file says where to ask, and no repair can start the sandbox that would tell.
+  if (stateFile.kind === 'damaged' && (left === RUNS_WITHOUT_FILES || (left.kind === 'gone' && isPassed(state.steps.start)))) {
+    left = kept(`Files of Kovo's sandbox are gone, and ${stateFile.file} is damaged (${stateFile.why}), so Kovo cannot tell whether its ` +
+      `server still runs, and setup installed nothing over it. Restart this computer, delete that file, ${AGAIN}.`)
+  }
   // Files can be deleted under a server that still runs.
   if (left.kind === 'gone' && isPassed(state.steps.start) && (await deps.checkHealth(ctx, localConnection(ctx, home))).ok)
     left = RUNS_WITHOUT_FILES

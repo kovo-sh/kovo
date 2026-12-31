@@ -20,7 +20,7 @@ import { localConnection } from './setup-recovery.mjs'
 import { isPassed, labBootedAt, labProjectId, lastLabBoot } from './setup-state.mjs'
 import { stackFingerprint, startedStackUnchanged } from './stack-fingerprint.mjs'
 import { startedEngine } from './stack-started.mjs'
-import { assertNever } from './util.mjs'
+import { assertNever, lookAtState } from './util.mjs'
 
 /**
  * @template {JobResult} [R=JobResult]
@@ -89,6 +89,11 @@ export async function reviveStack(local, home, state, deps, deadline, announce, 
   const recorded = labRecorded(state)
   const repo = appRepo(state)
   const jobRuns = repo !== null && labJobRunning(home, repo, local.now())
+  // The start job repairs it, or asks: until then nothing says where the server is.
+  if (lookAtState(home).kind === 'damaged') {
+    announce('start')
+    return start()
+  }
   // The start job also moves the sandbox of an older Kovo to one that shares no folders (`sandbox-folders.mjs`).
   const outdated = !jobRuns && (serverOutdated(local, home) || (await machineSetToShare(local, startedEngine(home))))
   const [health, proven] = await Promise.all([
@@ -257,7 +262,7 @@ export function startRevival(poll) {
         case 'runtime_issue':
           return { kind: 'issue', result: result.result }
         case 'error':
-          return { kind: 'error', reason: result.reason, fixes: kovoFixes(result) }
+          return { kind: 'error', reason: result.reason, fixes: kovoFixes(result), ...(result.status ? { status: result.status } : {}) }
         default:
           return assertNever(result, 'start job result')
       }

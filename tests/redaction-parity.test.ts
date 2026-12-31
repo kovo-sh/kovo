@@ -382,6 +382,7 @@ describe('write-time redact() header lines follow the canonical SENSITIVE_HTTP_H
       'Kovo could not save the key: HTTP 500 from the provider',
       'error getting credentials: exec: "docker-credential-desktop": executable file not found',
       'Kovo could not check that the lab refuses forged credentials: connect ECONNREFUSED 127.0.0.1:5432',
+      'Supabase PostgREST did not refuse a made-up sb_secret_ key: HTTP 200 OK',
       'primary_key: 42',
       'http://127.0.0.1:8000/x: 404',
     ]) {

@@ -292,7 +292,8 @@ function withDisk(t, { list, registered, wsl = true }) {
     const line = args.join(' ')
     if (cmd === 'wsl' && args[0] === '--list') return list
     if (cmd === 'wsl') did.push(line)
-    if (line.includes('KOVO_LISTED=')) return registered ? ok(registered.map(name => `KOVO_LISTED=${name}\r\n`).join('')) : fail('Access is denied.')
+    if (line.includes('KOVO_LISTED='))
+      return registered ? ok(registered.map(name => `KOVO_LISTED=${name}\r\n`).join('')) : fail('Access is denied.')
     if (line.includes('KOVO_WSL=')) return ok(`${wsl ? 'KOVO_WSL=service WSLService\r\n' : ''}KOVO_WSL=looked\r\n`)
     return cmd === 'docker' ? fail() : ok()
   }

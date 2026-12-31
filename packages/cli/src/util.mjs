@@ -8,6 +8,7 @@ import { feedInput } from './feed-input.mjs'
 import { newestLines } from './newest-lines.mjs'
 import { textWriter } from './plain-characters.mjs'
 import { readPrivateFile } from './private-file.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { windowsExe } from './windows-exe.mjs'
 
 const WIN = process.platform === 'win32'
@@ -54,14 +55,41 @@ export function redactSecrets(text) {
 /** Non-secret CLI stack state file in the Kovo home (tag, port, bind, managed file hashes). */
 export const STATE_FILE = 'kovo-cli.json'
 
-/** `<home>/kovo-cli.json` as an object (`{}` when absent or unreadable). */
-export function readState(home) {
+/**
+ * `<home>/kovo-cli.json`. A file that is not there is one thing, a file Kovo cannot read another: it held the settings of a stack.
+ * @param {string} home
+ * @returns {{ kind: 'none' } | { kind: 'read', state: Record<string, any> } | { kind: 'damaged', file: string, why: string }}
+ */
+export function lookAtState(home) {
+  const file = join(home, STATE_FILE)
+  const damaged = (/** @type {string} */ why) => ({ kind: /** @type {const} */ ('damaged'), file, why })
+  let text
   try {
-    const parsed = JSON.parse(readPrivateFile(join(home, STATE_FILE)))
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
+    text = readPrivateFile(file)
+  } catch (error) {
+    const { code } = /** @type {NodeJS.ErrnoException} */ (error)
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'none' } : damaged(`it cannot be read: ${code}`)
   }
+  if (text.trim() === '') return damaged('it is empty')
+  try {
+    const state = JSON.parse(text)
+    return state !== null && typeof state === 'object' && !Array.isArray(state) ? { kind: 'read', state } : damaged('it holds no settings')
+  } catch {
+    return damaged('it is not valid JSON')
+  }
+}
+
+/** The settings in `<home>/kovo-cli.json`: `{}` when it is not there. Throws when it is damaged, so nothing writes over it. */
+export function readState(home) {
+  const look = lookAtState(home)
+  if (look.kind === 'none') return {}
+  if (look.kind === 'read') return look.state
+  const isUsual = home === (process.env.KOVO_HOME ?? join(homedir(), '.kovo'))
+  const command = kovoCommand(['up', ...(isUsual ? [] : ['--dir', home])])
+  throw new CliError(`${look.file} is damaged (${look.why}). \`${command}\` repairs it.`, {
+    hint: command,
+    remediation: [{ code: 'state_file_damaged', message: 'Repair the file and start Kovo', command }],
+  })
 }
 
 /**

@@ -29,6 +29,8 @@ const SHOW_IT = 'Agent: the user cannot see the text above until you write it, a
 
 /** Error hints that are themselves the exact command to run. */
 const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json', 'kovo setup --runtime native --json'])
+/** @param {string} hint */
+const isCommand = hint => COMMAND_HINTS.includes(hint) || /^kovo up(?: --dir |$)/.test(hint)
 
 /** The same one-line wire envelope is used by the package and the server CLI. */
 function emitOnboarding(
@@ -136,7 +138,7 @@ async function answered(emit, run, onError) {
       redactText(error?.message ?? error),
       {},
       hint
-        ? [remediation(redactText(hint), COMMAND_HINTS.includes(hint) ? hint : null)]
+        ? [remediation(redactText(hint), isCommand(hint) ? hint : null)]
         : [],
     )
   }

@@ -148,10 +148,11 @@ export function redactPemBlocks(text) {
   return out + text.slice(pos)
 }
 
+/** Does a word, or the end of a quote, stand before it on the line? A log's time, `|` or `[info]` does not make a sentence. */
 function inSentence(text, start) {
   let before = start - 1
   while (text[before] === ' ' || text[before] === '\t') before -= 1
-  return before < start - 1 && /\p{L}/u.test(text[before] ?? '')
+  return before < start - 1 && /[\p{L}_'"`)]/u.test(text[before] ?? '')
 }
 
 /** End of the secret value of `name` that starts at `from`, or `from` when nothing there is to be masked. */
