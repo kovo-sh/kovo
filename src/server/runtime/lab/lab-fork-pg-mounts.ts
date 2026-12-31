@@ -130,27 +130,24 @@ export async function inspectVolume(
   return readVolume(doc, name)
 }
 
-/** What `mount(8)` takes for a tmpfs without giving it a source: its own sizes and owner, and access flags. */
-const TMPFS_OPTIONS: ReadonlySet<string> = new Set([
-  ...['size', 'nr_blocks', 'nr_inodes', 'mode', 'uid', 'gid', 'defaults', 'rw', 'ro'],
-  ...['suid', 'nosuid', 'dev', 'nodev', 'exec', 'noexec', 'sync', 'async', 'dirsync'],
-  ...['atime', 'noatime', 'diratime', 'nodiratime', 'relatime', 'norelatime', 'strictatime'],
-])
-
-/** What Podman lists beside `o`: the size and the owner it read out of it. */
-const TMPFS_ECHOES: ReadonlySet<string> = new Set(['SIZE', 'UID', 'GID'])
+/** One option of a tmpfs: its size and owner, or an access flag any file system takes. */
+const TMPFS_OPTION =
+  // @syntactic-regex: wire-grammar OCI runtime-spec Linux mount options — one item of the `o=` of a tmpfs volume
+  /^(?:(?:size|nr_blocks|nr_inodes|mode|uid|gid)=\w+%?|defaults|r[ow]|a?sync|dirsync|(?:no)?(?:suid|dev|exec|(?:dir|rel)?atime)|strictatime)$/
 
 /**
  * Whether a local volume of these `Options` is a tmpfs and nothing else. The kernel ignores its `device` then, but only
- * then: `bind` and `rbind` mount that device whatever the type is, so an option not known here says no.
+ * then: `bind` and `rbind` mount that device whatever the type is, so an option not known here says no. Podman lists the
+ * size and the owner it read out of `o` once more.
  */
-const isInMemory = (opts: Readonly<Record<string, unknown>>): boolean => {
-  const { type, device, o = '', ...others } = opts
-  if (type !== 'tmpfs' || typeof device !== 'string' || typeof o !== 'string') return false
-  const given = o === '' ? [] : o.split(',')
+function isInMemory(opts: Readonly<Record<string, unknown>>): boolean {
+  const { type, device, o = '', SIZE: _size, UID: _uid, GID: _gid, ...others } = opts
   return (
-    Object.keys(others).every(key => TMPFS_ECHOES.has(key)) &&
-    given.every(option => TMPFS_OPTIONS.has(option.split('=')[0] ?? ''))
+    type === 'tmpfs' &&
+    typeof device === 'string' &&
+    typeof o === 'string' &&
+    o.split(',').every(option => option === '' || TMPFS_OPTION.test(option)) &&
+    Object.keys(others).length === 0
   )
 }
 
