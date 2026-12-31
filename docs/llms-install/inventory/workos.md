@@ -14,5 +14,5 @@
 - An address nobody confirmed is for the app's own step, not for Kovo's accounts. «Kovo cannot sign such an account in with a password»
 - An app that fills its tables from WorkOS's events: how to know it, the block, what the boot says. «Look in the app's code for `webhooks.constructEvent`» «Pass it to the service in the lab file» «Fix it and boot again: Kovo sends those once more.»
 - The wrong address after the sign-in: how one sees it, and the way without a change of the app. «the last address in the browser is `0.0.0.0` or `localhost`» «npx next start -H ${KOVO_HOST_WEB}»
-- The address of a second app service, for every folder. «An address of a second app service has the name the lab file gives it»
+- The address of a second app service, for every folder. «An address of another service of the lab has the variable of that service for its host» «a boot refuses any other variable there»
 - Whose pages may call WorkOS from the browser, how a refused one shows, and that a reload may ask again. «`webOrigins` is WorkOS's list under "Configure CORS"» «has a line with `origin_not_listed`» «a page that is loaded anew may ask for the sign-in again»

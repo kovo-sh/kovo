@@ -102,6 +102,8 @@ services:
 - `"role": "admin"` beside the email makes an account Neon's administrator of the whole app. `id` (a UUID) is for an app whose seed has
   rows with it. `name` and `emailVerified` (without `confirmAddress` `false` when left out, as at Neon) may be given too.
 - `trustedOrigins`: more addresses from which the app signs in, as listed at Neon. The app's address in the lab is in already.
+  An address of another service of the lab has the variable of that service for its host, as in
+  `http://${KOVO_HOST_ADMIN}:4000` for service `admin`: that fits every folder, and a boot refuses any other variable there.
 - `confirmAddress`: set `true` when the user's Neon project has "Verify at Sign-up" on. A sign-in with a password then needs a confirmed
   address: without one it gets 403 `EMAIL_NOT_VERIFIED`, and a new code by mail. The accounts here have a confirmed one, but for those with
   `"emailVerified": false`, which `--all-lab-accounts` leaves out.

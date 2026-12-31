@@ -140,6 +140,11 @@ test('a wrong block is refused with words that say what is possible, and without
     [auth({ signUp: false }), /signUp can only be true yet.*tell the user/],
     [auth({ confirmAddress: 'yes' }), /confirmAddress must be true or false/],
     [auth({ trustedOrigins: ['https://app-a.test/x'] }), /"trustedOrigins\[0\]".*without a path/],
+    [auth({ trustedOrigins: 'https://app-a.test' }), /trustedOrigins must be a list/],
+    [
+      auth({ trustedOrigins: ['https://app-a.test', '${KOVO_APP_URL}'] }),
+      /neon\.auth\.trustedOrigins\[1\] has \$\{KOVO_APP_URL\}, .*Only \$\{KOVO_HOST_<SERVICE>\} may/,
+    ],
     [auth({ accounts: {} }), /accounts must be a list/],
     [
       account({ claims: {} }),
@@ -166,6 +171,33 @@ test('a wrong block is refused with words that say what is possible, and without
   const externalServices = [{ name: 'Neon', host: HOST, mode: 'test' }]
   const both = read(t, { neon: NEON_BLOCK, externalServices })
   assert.match(both.reason, /answers for ep-kovo-lab.*which externalServices also lists/)
+})
+
+test('a trusted origin has the name of a service of the lab, and the block stays as it is written', t => {
+  const trustedOrigins = ['https://*.app-a.test', 'http://${KOVO_HOST_APP}:4000']
+  const [{ entry, on }] = servicesOf(t, {
+    neon: { ...NEON_BLOCK, auth: { ...AUTH, trustedOrigins } },
+  })
+  assert.deepEqual(
+    [on.block, on.written.auth].map(own => own.trustedOrigins),
+    [trustedOrigins, trustedOrigins],
+  )
+  const listen = { host: '0.0.0.0', port: 443, certFile: 'cert', keyFile: 'key' }
+  const settings = entry.settings(on, {
+    appOrigins: [],
+    listen,
+    names: { KOVO_HOST_APP: 'app-b-app' },
+  })
+  assert.deepEqual(parseSettings(settings).trustedOrigins, [
+    'https://*.app-a.test',
+    'http://app-b-app:4000',
+  ])
+  assert.throws(() => entry.settings(on, { appOrigins: [], listen, names: {} }), /no KOVO_HOST_APP/)
+  assert.deepEqual(checkServicesLab([{ entry, on }], MODEL), { kind: 'fine' })
+  assert.match(
+    checkServicesLab([{ entry, on }], { services: { db: MODEL.services.db } }).hint,
+    /neon\.auth\.trustedOrigins\[1\] has \$\{KOVO_HOST_APP\}, .*It has \$\{KOVO_HOST_DB\}\. Fix it/,
+  )
 })
 
 const healthcheck = { test: ['CMD', 'pg_isready'] }

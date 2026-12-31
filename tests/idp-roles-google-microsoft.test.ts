@@ -410,6 +410,10 @@ describe('the lab file', () => {
       [{ accounts: ACCOUNTS }, /names no provider/],
       [{ google: {}, accounts: ACCOUNTS }, /google\.redirectUris/],
       [{ google: { redirectUris: ['//elsewhere.test/cb'] }, accounts: ACCOUNTS }, /redirectUris/],
+      ...['google', 'microsoft', 'oidc'].map((kind): [unknown, RegExp] => [
+        { [kind]: { redirectUris: ['/cb', 'http://${KOVO_HOST_WEB:?}/cb'] }, accounts: ACCOUNTS },
+        new RegExp(`signIn\\.${kind}\\.redirectUris\\[1\\] has \\$\\{KOVO_HOST_WEB:\\?\\}`),
+      ]),
       [{ google, accounts: [] }, /accounts must list/],
       [{ google, accounts: [{ email: ADA.email }] }, /accounts\[0\] needs an `email`/],
       [{ google, accounts: [ADA, ADA] }, /twice/],

@@ -35,15 +35,18 @@ import { EVENT_TYPES, parseSettings } from '../assets/lab-workos/settings.mjs'
 import { randomBytes } from 'node:crypto'
 import { accountsAsWritten, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { hostVariable } from './lab-engine.mjs'
 import {
+  anyHost,
   atOrigins,
+  hostIn,
   isHostName,
   isWebOrigin,
   readLabSecrets,
   readManifestObject,
   WEB_ORIGINS_RULE,
   webOriginsAt,
+  withHosts,
+  wrongVariable,
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { ENV_NAME, webhookAddress } from './lab-vendor-catalog.mjs'
@@ -118,19 +121,16 @@ const ORGANIZATION_KEYS = ['id', 'name']
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isPath = uri => /^\/(?!\/)/.test(uri)
-const HOST_NAMES = /\$\{(KOVO_HOST_[A-Z0-9_]+)\}/g
-/** An address with the names of the lab's services filled in. @param {string} uri @param {(name: string) => string} hostOf */
-const withHosts = (uri, hostOf) => uri.replace(HOST_NAMES, (_, name) => hostOf(name))
-/** Stands in for such a name while nobody asks for the real one. */
-const anyHost = () => 'app-a'
-/** Another variable stays as it is written, so nobody could ever meet the address. */
 const isUri = uri =>
   isText(uri) &&
-  !withHosts(uri, anyHost).includes('${') &&
   (uri.startsWith('/') ? isPath(uri) : URL.canParse(withHosts(uri, anyHost)))
-/** The addresses of a block that may have one. @param {Block} block */
-const addressesOf = ({ redirectUris, signOutUris, webOrigins, passwordResetUrl = [] }) =>
-  [redirectUris, signOutUris, webOrigins, passwordResetUrl].flat()
+/** The addresses of a block by their place, for `wrongVariable`. @param {Record<string, unknown>} block */
+const addressesOf = ({ redirectUris, signOutUris, webOrigins, passwordResetUrl }) => ({
+  '.redirectUris': redirectUris,
+  '.signOutUris': signOutUris,
+  '.webOrigins': webOrigins,
+  '.passwordResetUrl': passwordResetUrl,
+})
 
 /** Why the block is wrong, as the end of a sentence that begins with its place. */
 class Wrong extends Error {}
@@ -238,11 +238,12 @@ function readEvents(given) {
 /** @param {unknown} given @param {unknown} externalServices @returns {Pick<WorkosOn, 'block' | 'signInPage'>} */
 function readBlock(given, externalServices) {
   const block = objectWith(given, '', KEYS)
+  const variable = wrongVariable(addressesOf(block), null)
+  if (variable !== null) throw new Wrong(variable)
   const redirectUris = readUris(block.redirectUris, '.redirectUris')
   const signOutUris = readUris(block.signOutUris ?? ['/'], '.signOutUris')
   const webOrigins = listOf(block.webOrigins ?? ['/'], '.webOrigins', 'addresses')
-  if (!webOrigins.every(uri => isText(uri) && isWebOrigin(withHosts(uri, anyHost))))
-    throw new Wrong(`.webOrigins ${WEB_ORIGINS_RULE}`)
+  if (!webOrigins.every(isWebOrigin)) throw new Wrong(`.webOrigins ${WEB_ORIGINS_RULE}`)
   const { clientId = null, apiHostname = API_HOST, signInPage = 'workos', passwordResetUrl } = block
   if (signInPage !== 'app' && signInPage !== 'workos')
     throw new Wrong(
@@ -313,15 +314,12 @@ const settingsOf = (
   ...lab,
   ...rest,
   host: apiHostname,
-  redirectUris: atOrigins(redirectUris, origins).map(uri => withHosts(uri, hostOf)),
-  signOutUris: atOrigins(signOutUris, origins).map(uri => withHosts(uri, hostOf)),
-  webOrigins: webOriginsAt(
-    webOrigins.map(uri => withHosts(uri, hostOf)),
-    origins,
-  ),
+  redirectUris: atOrigins(redirectUris, origins, hostOf),
+  signOutUris: atOrigins(signOutUris, origins, hostOf),
+  webOrigins: webOriginsAt(webOrigins, origins, hostOf),
   // A mail has one link, so the app's first address counts.
   ...(passwordResetUrl !== undefined && {
-    passwordResetUrl: withHosts(atOrigins([passwordResetUrl], origins)[0], hostOf),
+    passwordResetUrl: atOrigins([passwordResetUrl], origins, hostOf)[0],
   }),
   ...(events !== undefined && {
     events: { url: events.url, types: events.types, secret: eventsSecret },
@@ -392,10 +390,7 @@ function settings(workos, { appOrigins, home, listen, names }) {
     clientId,
     apiKey,
     eventsSecret,
-    hostOf(name) {
-      if (names[name] === undefined) throw new Error(`the lab has no ${name}`)
-      return names[name]
-    },
+    hostOf: hostIn(names),
     origins: appOrigins,
     dataDir: `${home}/data`,
     listen,
@@ -416,13 +411,8 @@ function unknownService(block, services) {
       `workos.events.url names ${address.service}, which is no service of the lab file. Kovo sends the events only to a service of the ` +
       `lab: ${services.join(', ')}`
     )
-  const variables = services.map(hostVariable)
-  const named = addressesOf(block).flatMap(uri => [...uri.matchAll(HOST_NAMES)].map(([, name]) => name))
-  // A name that two services would have is none.
-  const other = named.find(name => variables.filter(own => own === name).length !== 1)
-  if (other === undefined) return null
-  const known = variables.map(name => `\${${name}}`).join(', ')
-  return `workos has an address with \${${other}}, which names no one service of the lab file. It has ${known}`
+  const variable = wrongVariable(addressesOf(block), services)
+  return variable === null ? null : `workos${variable}`
 }
 
 /**

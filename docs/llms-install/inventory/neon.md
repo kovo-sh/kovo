@@ -17,6 +17,7 @@
 - What a boot refuses. «which may be the user's real one, or with a database outside the lab»
 - Whose answers the request ids mark, and the copied cookie that works for 5 minutes. «come from Better Auth and not from the app**» «That is by design»
 - What the lab does not have, and the checks at every boot. «Name what the app uses of this to the user as untested» «One that is accepted, or one unclear answer, fails the boot.»
+- The address of another service of the lab, for every folder. «An address of another service of the lab has the variable of that service for its host» «a boot refuses any other variable there»
 - When a password needs a confirmed address, and which accounts have one. «set `true` when the user's Neon project has "Verify at Sign-up" on» «403 `EMAIL_NOT_VERIFIED`, and a new code by mail» «which `--all-lab-accounts` leaves out»
 - Where the mail is, and how an account signs in with a code. «`kovo lab mail --to <address> --latest --json`» «A code has six digits, is good for 5 minutes, three tries and one use» «"via": "mail-code"» «Better Auth takes the password from one whose address was not»
 - The link for a new password, and when the lab cannot open it. «**A link for a new password** leads through the app's own `/api/auth`» «The lab cannot open it in two cases»
