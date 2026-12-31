@@ -167,6 +167,7 @@ const fullFacts: RootFooterFacts = {
     unsentAllowedPaths: 1,
     siblings: {
       unsentMutating: [{ op: 'POST /e', origin, sibling2xxPersonas: ['alice'] }],
+      unsentSourceReads: [],
       getOnlyPaths: [{ path: '/a', origin, statuses: [200, 404] }],
       unsentAllowed: [{ path: '/b', origin, methods: ['PUT', 'DELETE'], exchangeId: 'x1' }],
       unsentForms: [],
@@ -264,6 +265,9 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
       untriedFamilyWrites: [],
       unprovedServedReads: [],
       unsentMutatingOps: ['POST /e'],
+      unsentSourceReads: [],
+      unsentForms: [],
+      unsentAllowed: [],
       unprovedRedirectOps: [],
       unplacedGraphqlOps: [],
       unprovedNonAuthzOps: [],

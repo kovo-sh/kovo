@@ -109,6 +109,9 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
   unsentMutatingOps: 'discovered state-changing operations no request has reached',
+  unsentSourceReads: 'the other discovered operations no request has reached',
+  unsentForms: 'operations a served page submits a <form> to that no request has reached',
+  unsentAllowed: 'methods a 405 / OPTIONS Allow header named that no request used on that path',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
   unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
   unprovedNonAuthzOps:

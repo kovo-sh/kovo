@@ -3,6 +3,7 @@
  * and its two projections, the per-turn `[host progress]` footer facts and the named frontier lists on every
  * `[worker events]` push. Pure reads of live host state: no counter is merged, no list is clipped and nothing here gates a tool call.
  */
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
@@ -52,6 +53,12 @@ export interface RootFrontier {
   readonly unprovedServedReads: readonly string[]
   /** Every state-changing operation something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingOps: readonly string[]
+  /** Every other operation something named and no request reached (`MethodSiblings.unsentSourceReads`). */
+  readonly unsentSourceReads: readonly string[]
+  /** Every operation an answered page's `<form>` submits to that no request reached (`MethodSiblings.unsentForms`). */
+  readonly unsentForms: readonly string[]
+  /** Every method an `Allow` header declared that no request used on that path (`MethodSiblings.unsentAllowed`). */
+  readonly unsentAllowed: readonly string[]
   /** The operations answered by a redirect and never `2xx` whose access claim is still open. */
   readonly unprovedRedirectOps: readonly string[]
   /** `<kind> <field> (<file>:<line>)` of every declared GraphQL root field no answered request has shown a path for. */
@@ -182,6 +189,12 @@ function unprovedNonAuthzOf({
   )
 }
 
+/** The names of operations no request reached: none has shown a served-id parameter. */
+const unsentNamesOf = (
+  rows: readonly { readonly op: string; readonly origin: CanonicalOrigin }[],
+): string[] =>
+  opNamesOf(rows.map(({ op, origin }) => ({ op, origin, wireObservedServedIdParams: [] })))
+
 /** The named lists of one surface tally, unclipped. */
 export function rootFrontierOf({
   open,
@@ -200,8 +213,13 @@ export function rootFrontierOf({
     unprovedServedReads: opNamesOf(
       namedOpenRowsOf(unprovedServedOf(open).filter(r => !isStateChangingMethod(r.method))),
     ),
-    unsentMutatingOps: opNamesOf(
-      siblings.unsentMutating.map(row => ({ ...row, wireObservedServedIdParams: [] })),
+    unsentMutatingOps: unsentNamesOf(siblings.unsentMutating),
+    unsentSourceReads: unsentNamesOf(siblings.unsentSourceReads),
+    unsentForms: unsentNamesOf(siblings.unsentForms),
+    unsentAllowed: unsentNamesOf(
+      siblings.unsentAllowed.flatMap(({ origin, path, methods }) =>
+        methods.map(method => ({ op: `${method} ${path}`, origin })),
+      ),
     ),
     unprovedRedirectOps: opNamesOf(
       namedOpenRowsOf(

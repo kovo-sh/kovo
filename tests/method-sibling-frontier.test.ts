@@ -19,6 +19,7 @@ import {
   type RouteCoverageFacts,
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SeamCodingSwarmRuntime } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
+import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
@@ -77,6 +78,12 @@ function harness(t: TestContext) {
       })
       adapter.recordHop(hop)
       return hop
+    },
+    /** What the Root's `[worker events]` push names of the operations no request reached. */
+    unsent: () => {
+      const f = rootFrontierOf(adapter.tally())
+      const { unsentMutatingOps: writes, unsentSourceReads: reads } = f
+      return { writes, reads, forms: f.unsentForms, allowed: f.unsentAllowed }
     },
     states: () => adapter.coverage().operations.map(o => `${o.op} ${o.state}`),
     spilled: async (): Promise<RouteCoverageFacts> => {
@@ -243,6 +250,36 @@ describe('forms that name their handler by a bracketed key', () => {
     assert.deepEqual(open(), [exporting, purging])
     h.hop('POST', '/index.php?task%5Bexport%5D=run', 200)
     assert.deepEqual(open(), [purging])
+  })
+})
+
+describe('the Root frontier names what no request reached', () => {
+  it('lists source reads beside source writes, and drops a read once it is sent', t => {
+    const h = harness(t)
+    h.route(`GET,POST /items/:id --at ${AT}`)
+    h.route(`GET /reports --at ${AT}`)
+    const none = { forms: [], allowed: [] }
+    const writes = ['POST /items/:id']
+    assert.deepEqual(h.unsent(), { writes, reads: ['GET /items/:id', 'GET /reports'], ...none })
+    h.hop('GET', '/items/7', 404)
+    assert.deepEqual(h.unsent(), { writes, reads: ['GET /reports'], ...none })
+    h.hop('GET', '/reports', 200)
+    h.hop('POST', '/items/7', 403)
+    assert.deepEqual(h.unsent(), { writes: [], reads: [], ...none })
+  })
+
+  it('lists the forms and the Allow methods until each is sent', t => {
+    const h = harness(t)
+    h.hop('GET', '/tasks', 200, { html: '<form method="post" action="/tasks/purge"></form>' })
+    h.hop('OPTIONS', '/orders', 204, { allow: 'GET, DELETE' })
+    const none = { writes: [], reads: [] }
+    const forms = ['POST /tasks/purge']
+    assert.deepEqual(h.unsent(), { ...none, forms, allowed: ['GET /orders', 'DELETE /orders'] })
+    h.hop('GET', '/orders', 200)
+    assert.deepEqual(h.unsent(), { ...none, forms, allowed: ['DELETE /orders'] })
+    h.hop('DELETE', '/orders', 403)
+    h.hop('POST', '/tasks/purge', 403)
+    assert.deepEqual(h.unsent(), { ...none, forms: [], allowed: [] })
   })
 })
 

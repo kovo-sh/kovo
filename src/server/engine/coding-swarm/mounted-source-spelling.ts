@@ -9,6 +9,8 @@
  * only for themselves: the answer on the spelling and the one on its mounted twin count as a pair within one universe.
  * A source route whose path nobody asked for needs no `404` there first: a live answer on its mounted path is enough, as
  * long as nothing has the mounted operation itself on record: until then only the open work moves, and nothing closes.
+ * Nor does its mounted path need an answer of its own while nobody asked for that one either: the one mount the whole origin
+ * showed (its spec's base path, its root redirect, its invariant number) is enough once the app answers beneath it.
  */
 import { isQueryVariant } from '../../core/coverage/operation-identity.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
@@ -216,8 +218,9 @@ const withCollection = (template: string): string[] =>
 /**
  * Reads the mounted spellings of each operation: the one the app redirected it to, else, for a source spelling the app
  * does not serve as spelled, every operation an observed mount of its origin or of its handler file joins it to, where a
- * universe that was asked for the spelling (any universe, for a path nobody asked for) answered with any method. Each is
- * a route of its own: what was sent or proved under one mount says nothing of another. `[]`: it stands as spelled (no such
+ * universe that was asked for the spelling (any universe, for a path nobody asked for) answered with any method; else the
+ * one operation the origin's own mount joins it to, while nobody asked for that path (`originMounts`). Each is a route of
+ * its own: what was sent or proved under one mount says nothing of another. `[]`: it stands as spelled (no such
  * operation, or no word yet that the path is not served there).
  */
 export function mountedSpellingsOf(
@@ -247,24 +250,46 @@ export function mountedSpellingsOf(
       ),
     )
   const prefixes = new Map<CanonicalOrigin, Set<string>>()
-  const observe = (origin: CanonicalOrigin, path: string): void => {
+  /** The places of the mounts that hold for a whole origin, `''` the root: a served spec's base, a root redirect's directory, the number. */
+  const originMounts = new Set<string>()
+  const observe = (origin: CanonicalOrigin, path: string, isOriginMount: boolean): void => {
     const prefix = path.endsWith('/') ? path.slice(0, -1) : path
+    if (isOriginMount) originMounts.add(placeOf(origin, prefix))
     if (prefix !== '') prefixes.set(origin, (prefixes.get(origin) ?? new Set()).add(prefix))
   }
   // A `root_redirect` / `auth_path` sighting counts as the path it is, never the directory above it: `/ctx/login` names a
   // page, `/ctx/` a mount. Either way only an answer beneath it (`isObservedPair`) makes it one.
-  for (const m of mounts) observe(m.origin, m.path)
+  for (const m of mounts) {
+    const isDirectory = m.kind === 'root_redirect' && m.path.endsWith('/')
+    observe(m.origin, m.path, m.kind === 'served_spec' || isDirectory)
+  }
   // The ledger spells the number `:id`, in templates and redirect targets alike.
   const numericMounts = numericMountsOf(operations)
   for (const [origin, mount] of numericMounts)
-    if (mount.length > 0) observe(origin, `/${[...mount.slice(0, -1), ':id'].join('/')}`)
+    if (mount.length > 0) observe(origin, `/${[...mount.slice(0, -1), ':id'].join('/')}`, true)
   const redirected = new Map<SurfaceOperationRecord, SurfaceOperationRecord>()
   for (const o of operations) {
     const record = redirectedRecordOf(o, byKey, numericMounts.get(o.identity.origin))
     if (record === null) continue
     redirected.set(o, record)
     const { origin, operation } = record.identity
-    observe(origin, operation.template.slice(0, -o.identity.operation.template.length))
+    observe(origin, operation.template.slice(0, -o.identity.operation.template.length), false)
+  }
+  const beneath = new Map<string, readonly SurfaceAnswer[]>()
+  /** Every answer on a path beneath a mount, whatever the method. */
+  const answersBeneath = (origin: CanonicalOrigin, prefix: string): readonly SurfaceAnswer[] => {
+    const place = placeOf(origin, prefix)
+    const known = beneath.get(place)
+    if (known !== undefined) return known
+    // The ledger spells an id in the mount `:id`, as it does in every template.
+    const mount = surfaceOperationOf('GET', prefix, 'source')?.template
+    const under = operations.flatMap(({ identity, answers }) =>
+      identity.origin === origin && identity.operation.template.startsWith(`${mount}/`)
+        ? answers
+        : [],
+    )
+    beneath.set(place, under)
+    return under
   }
   const mountsOfHandler = handlerMountsOf(operations)
   return o => {
@@ -275,23 +300,44 @@ export function mountedSpellingsOf(
     const spelled = answersOn(origin, operation.template)
     // Once any method drew an answer on the bare path, only a universe that gave one speaks for its mounted twin.
     const isUnasked = spelled.length === 0 && hasLiteral(operation.template)
+    const isServedUnder = (answers: readonly SurfaceAnswer[]): boolean =>
+      isUnasked ? answers.some(isLive) : isObservedPair(spelled, answers)
     // Nested mounts (`/x`, `/x/api`) can join one spelling to the same operation: that is one match, not two.
     const matches = new Map<string, MountedSpelling>()
+    /** Every operation a mount the app answers beneath joins it to, nobody having asked for that path. */
+    const candidates = new Map<string, { readonly at: SurfaceOperation; isOriginMount: boolean }>()
+    let isMountedAsSpelled = originMounts.has(placeOf(origin, ''))
     for (const prefix of new Set([...(prefixes.get(origin) ?? []), ...mountsOfHandler(o)])) {
       const variant = operation.dispatch === '' ? '' : `?${operation.dispatch}`
       const path = `${joinMountPath(prefix, operation.template)}${variant}`
       const at = surfaceOperationOf(operation.method, path, 'source')
       // A template that already spells the whole mount is no other operation.
-      if (at === null || at.template === operation.template) continue
+      if (at === null) continue
+      if (at.template === operation.template) {
+        isMountedAsSpelled = true
+        continue
+      }
       const record = byKey.get(placeOf(origin, at.key)) ?? null
       const mounted = answersOn(origin, at.template)
       // Open work alone moves: with no `404` on the bare path, a mounted operation on record may be another route, and what
       // was sent or proved there never closes this one.
-      const isProjected = isUnasked && record === null && mounted.some(isLive)
-      if (!isProjected && !isObservedPair(spelled, mounted)) continue
+      const isShown =
+        (isUnasked && record === null && mounted.some(isLive)) || isObservedPair(spelled, mounted)
+      const isOpen = record === null && mounted.length === 0 && hasLiteral(operation.template)
+      if (!isShown && !(isOpen && isServedUnder(answersBeneath(origin, prefix)))) continue
       if (!isOnlyUnder(origin, prefix, operation.template)) continue
-      matches.set(at.key, { operation: at, record })
+      if (isShown) {
+        matches.set(at.key, { operation: at, record })
+        continue
+      }
+      const isOriginMount =
+        originMounts.has(placeOf(origin, prefix)) || candidates.get(at.key)?.isOriginMount === true
+      candidates.set(at.key, { at, isOriginMount })
     }
-    return [...matches.values()]
+    if (matches.size > 0) return [...matches.values()]
+    // Two mounts that spell it differently, or a root that is one itself, leave its place open: it stands as spelled.
+    const [only, ...others] = candidates.values()
+    if (only === undefined || others.length > 0 || isMountedAsSpelled) return []
+    return only.isOriginMount ? [{ operation: only.at, record: null }] : []
   }
 }
