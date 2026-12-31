@@ -46,7 +46,11 @@ export function redirectTargetOf(
     dispatch: pairs.length === 0 ? '' : `?${pairs.join('&')}`,
     queryKeys: [...new Set(queryKeys)].sort(),
     carriesValue,
-    bounce: isAuthRedirectTarget(location, requestOrigin) ? 'sign_in' : 'none',
+    // An answer that sets a cookie did more than turn the client away (a sign-in callback issues its session this way).
+    bounce:
+      headerCI(r.headers, 'set-cookie') === '' && isAuthRedirectTarget(location, requestOrigin)
+        ? 'sign_in'
+        : 'none',
   }
 }
 

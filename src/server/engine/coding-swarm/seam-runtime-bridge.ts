@@ -77,6 +77,7 @@ import {
   untestedIn,
   writeSurfaceCheckpoint,
 } from './seam-surface-checkpoint.ts'
+import { vaultAuthRedirectTargets } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import { seedAuthCustodyRoutes } from './mounted-source-spelling.ts'
 import { recordProveVerdict } from './seam-surface-adapter.ts'
 import {
@@ -491,7 +492,12 @@ export function buildCodingSwarmRuntimeFromSeam(
   const factLog = seam.swarmRuntime!.factLog!
   st.bump(
     'surface.auth_custody_routes_seeded',
-    seedAuthCustodyRoutes(surfaceLedger, factLog.authCustody(), allowedOrigins),
+    seedAuthCustodyRoutes(
+      surfaceLedger,
+      factLog.authCustody(),
+      vaultAuthRedirectTargets(seam.swarmRuntime?.personas ?? new Map()),
+      allowedOrigins,
+    ),
   )
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
   const duplicates = createConfirmedDuplicateTracker(st.bump)

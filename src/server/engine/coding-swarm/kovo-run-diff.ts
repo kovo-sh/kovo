@@ -13,6 +13,7 @@ import { callerWorkerIdOf } from './seam-worker-identity.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
 import type { SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
+import { isRedirect } from './mounted-source-spelling.ts'
 import type { RouteLedgerDelta, RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
@@ -20,14 +21,16 @@ import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.t
 const sightingOf = (s: SurfaceAnswer): string =>
   `${s.persona} ${s.status}${s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`} ${s.workerId}:${s.roundId}`
 
-function factLabelOf(kind: RouteLedgerFactKind): string {
+function factLabelOf(kind: RouteLedgerFactKind, sightings: readonly SurfaceAnswer[]): string {
   switch (kind) {
     case 'authentication_split':
       return 'authentication status split'
     case 'principal_split':
       return 'principal status split'
     case 'multi_persona_write':
-      return 'multi-persona 2xx write'
+      return sightings.some(s => isRedirect(s.status))
+        ? 'multi-persona write'
+        : 'multi-persona 2xx write'
     default:
       return assertNever(kind, 'RouteLedgerFactKind')
   }
@@ -38,7 +41,7 @@ export function renderRouteLedgerDiff(delta: RouteLedgerDelta): string | null {
   if (delta.facts.length === 0) return null
   return delta.facts
     .map(f => {
-      return `${f.route}: ${factLabelOf(f.kind)} (${f.sightings.map(sightingOf).join(', ')})`
+      return `${f.route}: ${factLabelOf(f.kind, f.sightings)} (${f.sightings.map(sightingOf).join(', ')})`
     })
     .join('; ')
 }

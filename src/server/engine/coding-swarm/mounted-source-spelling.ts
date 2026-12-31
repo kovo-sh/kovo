@@ -12,13 +12,14 @@
  * Nor does its mounted path need an answer of its own while nobody asked for that one either: the one mount the whole origin
  * showed (its spec's base path, its root redirect, its invariant number) is enough once the app answers beneath it.
  */
-import { isQueryVariant } from '../../core/coverage/operation-identity.ts'
+import { isQueryVariant, type ScopedOperationKey } from '../../core/coverage/operation-identity.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   ObservedMountFact,
   SurfaceAnswer,
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
+import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -33,25 +34,32 @@ import type { HostAuthCustody } from '../../host-fact-log.ts'
 /**
  * Open the sign-in and refresh routes the host itself used before the run, each with its path as an `auth_path` sighting, on
  * the run's own origins (an outside identity provider is none of its surface). Method and path alone: an id-shaped segment
- * reads `:id`, and no credential, query or answer is recorded. Returns how many the ledger took.
+ * reads `:id`, and no credential, query or answer is recorded. `redirectTargets`, where those sign-ins were sent on, open the
+ * same way but show no mount: such a page need not sit beside the auth routes. Returns how many routes the ledger took.
  */
 export function seedAuthCustodyRoutes(
   ledger: RunSurfaceLedger,
   custody: HostAuthCustody,
+  redirectTargets: readonly AuthCustodyRoute[],
   allowedOrigins: readonly string[],
 ): number {
-  if (custody.kind === 'unobserved') return 0
   const allowed = new Set(allowedOrigins.map(toCanonicalOrigin))
-  let opened = 0
-  for (const { origin, method, path } of custody.facts.verifiedLoginTargets) {
-    if (!allowed.has(toCanonicalOrigin(origin))) continue
+  const opened = new Set<ScopedOperationKey>()
+  const open = ({ origin, method, path }: AuthCustodyRoute): SurfaceOperationRecord | null => {
+    if (!allowed.has(toCanonicalOrigin(origin))) return null
     const out = ledger.recordDiscovery({ source: 'auth_custody', origin, method, path })
-    const record = out.kind === 'recorded' ? ledger.operation(out.key) : null
-    if (record === null) continue
-    ledger.recordMount({ kind: 'auth_path', origin, path: record.identity.operation.template })
-    opened += 1
+    if (out.kind !== 'recorded') return null
+    opened.add(out.key)
+    return ledger.operation(out.key)
   }
-  return opened
+  const loginTargets = custody.kind === 'observed' ? custody.facts.verifiedLoginTargets : []
+  for (const target of loginTargets) {
+    const template = open(target)?.identity.operation.template
+    if (template !== undefined)
+      ledger.recordMount({ kind: 'auth_path', origin: target.origin, path: template })
+  }
+  for (const target of redirectTargets) open(target)
+  return opened.size
 }
 
 /** One mounted operation a source spelling stands for; `record` is `null` while nothing named or sent that method there. */
