@@ -300,7 +300,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       },
       'session-binding': async ctx => {
         const { prepared } = s
-        s.signal = boundSignal(ctx)
+        const bound = boundSignal(ctx)
+        s.signal = req.askedBy ? AbortSignal.any([bound, req.askedBy]) : bound
         s.ks = ctx.deps.killSwitch
         ;({
           initialOrigin: s.initialOrigin,
@@ -471,6 +472,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const persona = grant.personas?.get(personaHandle ?? '')
     const asks = sent !== null && mayAskAfter(sent) && options.credentialPlace === undefined
     if (!asks || s.response.status !== 401 || !persona || !personaHeaders) return false
+    if (signal.aborted) return false
     if (
       options.raceBurst ||
       req.forkDial ||
@@ -536,7 +538,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       s.deadline,
       () => learnPlace(refused, read).catch(goneOr),
     )
-    return learned.kind === 'learned' && learned.place !== sent.place
+    return learned.kind === 'learned' && learned.place !== sent.place && !signal.aborted
   }
 
   /** What a `method` request of `persona` to `url` carries now, for a host check that sends none itself (outside any run). */
@@ -750,6 +752,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           plane: s.redirect === 0 ? req.egress.plane : 'broker_redirect',
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
+        // On the wire the app may act on it, whoever still waits for the answer.
+        if (req.askedBy) s.deadline = s.wireDeadline.arm(boundSignal(ctx), s.timeoutMs)
         const hopRawPath = s.redirect === 0 ? rawWirePathOf(s.prepared.target) : undefined
         ctx.hop.method = s.activeMethod
         if (s.redirect === 0) s.wireRequestBody = s.hopBody ?? null
@@ -786,7 +790,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         // Before the session is blamed: the app may only refuse a credential it does not expect there.
         if (await this.askCredentialPlace(s, req, grant, options)) {
           const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }
-          ctx.result = await this.executePreparedHttp(again, req, grant, s.signal, options)
+          ctx.result = await this.executePreparedHttp(again, req, grant, boundSignal(ctx), options)
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'the app takes other credentials there; exchange retried once',
@@ -802,7 +806,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           grant,
           options.reauthAttempted,
         )
-        if (refreshed?.kind === 'recovered') {
+        if (refreshed?.kind === 'recovered' && !s.signal.aborted) {
           const refreshedPrepared = {
             ...s.prepared,
             secrets: this.collectRequestSecrets(req, grant),
@@ -810,7 +814,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
               ? { servedGeneration: this.servedGenerationOf(grant, s.personaHandle) }
               : {}),
           }
-          ctx.result = await this.executePreparedHttp(refreshedPrepared, req, grant, s.signal, {
+          ctx.result = await this.executePreparedHttp(refreshedPrepared, req, grant, boundSignal(ctx), {
             ...options,
             reauthAttempted: true,
             ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
