@@ -27,7 +27,7 @@ const KINDS: Readonly<Record<string, readonly string[]>> = {
   assets: ['mjs', 'd.mts', 'json', 'yml', 'sh', 'ps1'],
 }
 /** Every page has a lower-case name; `INVENTORY.md` is for the people who write the guide. */
-const GUIDE_PAGE = /^[a-z]+(?:-[a-z]+)*\.md$/
+const GUIDE_PAGE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.md$/
 const PLAIN_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const TEST_FOLDER = /^(?:tests?|fixtures?)$/
 

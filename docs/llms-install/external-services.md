@@ -28,7 +28,7 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`. Firebase sign-in is not one either: read `kovo guide firebase`. Better Auth is no service but a library in
+   `kovo guide supabase`. Firebase and Auth0 are not either: read `kovo guide firebase` or `kovo guide auth0`. Better Auth is no service but a library in
    the app, so it needs no fake: read `kovo guide better-auth`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
@@ -73,7 +73,9 @@ Microsoft, with roles and groups:
 }
 ```
 
-For any other OpenID Connect provider (Okta, Auth0, Keycloak), use `"oidc"` the same way and set the app's issuer to
+Auth0 has a page of its own, because the app keeps its tenant's address: read `kovo guide auth0`.
+
+For any other OpenID Connect provider (Okta, Keycloak), use `"oidc"` the same way and set the app's issuer to
 `http://mock-idp:8080`. It is plain HTTP inside the lab: a client library that refuses an `http` issuer needs its own setting
 that allows one. `"claimNames": { "roles": "roles", "groups": "https://app-a.test/groups" }` renames the role and
 group claims; Google sends neither.
