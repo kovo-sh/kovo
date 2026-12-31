@@ -4,8 +4,9 @@
  * change of a page is, for the scan, the plain call `POST <data address>/documents:commit`:
  *
  *   asked    a page of the scan, what every write of a page is asked: the guard of its visit, the approval of the scan, the judge of
- *            the live target. Most of them go by paths, so they are asked of each changed document too: the address of a `commit` names none.
- *            It is one list for every write that leaves (`askBeforeWire` in `transport/broker-exchange-hop-custody.ts`). A `guarded` visit only reads. Its guard is not asked, as for a message on a WebSocket: a veto of it would end the visit
+ *            the live target. Most of them go by paths, so they are asked of each changed document too: the address of a `commit` names
+ *            none. It is one list for every write that leaves (`askBeforeWire` in `transport/broker-exchange-hop-custody.ts`). A `guarded`
+ *            visit only reads. Its guard is not asked, as for a message on a WebSocket: a veto of it would end the visit
  *   waits    until no proof of another worker holds the address, as a write that the broker sends does
  *   counted  toward the rate of the scan at that address, and toward its budget of requests, as every write of a page is
  *   marked   as sent and without a record in the run's list of requests (`wire-tap-dispatch-span.ts`): a proof whose time it falls into

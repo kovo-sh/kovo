@@ -142,9 +142,9 @@ export class SchemaDowngradeError extends Error {
 
   constructor(dbVersion: number, supportedVersion: number) {
     super(
-      `A newer Kovo changed this database (form ${dbVersion}; this Kovo reads forms up to ${supportedVersion}), ` +
-        'so this Kovo did not open it. ' +
-        'Install the newer Kovo again, or run `kovo upgrade --back`, which puts back the copy from before that update.',
+      `A newer Kovo changed this database (form ${dbVersion}; this Kovo reads forms up to ${supportedVersion}), `
+      + 'so this Kovo did not open it. '
+      + 'Install the newer Kovo again, or run `kovo upgrade --back`, which puts back the copy from before that update.',
     )
     this.name = 'SchemaDowngradeError'
     this.dbVersion = dbVersion
@@ -182,9 +182,9 @@ export function sqliteMigrationContext(client: DatabaseSync): MigrationContext {
   return {
     client,
     tableExists(table: string): boolean {
-      const row = client
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
-        .get(table) as { name?: string } | undefined
+      const row = client.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+      ).get(table) as { name?: string } | undefined
       return Boolean(row?.name)
     },
     existingColumns(table: string): Set<string> {
@@ -218,8 +218,7 @@ export function runSqliteMigrations(
   }
   const targetVersion = steps.length > 0 ? steps[steps.length - 1]!.version : 0
   const currentVersion = Number(
-    (client.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined)
-      ?.user_version ?? 0,
+    (client.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined)?.user_version ?? 0,
   )
   if (currentVersion > targetVersion) {
     throw new SchemaDowngradeError(currentVersion, targetVersion)
@@ -228,11 +227,7 @@ export function runSqliteMigrations(
   const ctx = sqliteMigrationContext(client)
   // In a transaction of the caller each step is a savepoint, and only the caller's commit keeps any of them.
   const [begin, commit, rollback] = client.isTransaction
-    ? [
-        'SAVEPOINT migration_step',
-        'RELEASE migration_step',
-        'ROLLBACK TO migration_step; RELEASE migration_step',
-      ]
+    ? ['SAVEPOINT migration_step', 'RELEASE migration_step', 'ROLLBACK TO migration_step; RELEASE migration_step']
     : ['BEGIN EXCLUSIVE', 'COMMIT', 'ROLLBACK']
 
   const applied: Array<{ version: number; name: string }> = []
@@ -247,11 +242,7 @@ export function runSqliteMigrations(
       activeVersion = step.version
       applied.push({ version: step.version, name: step.name })
     } catch (error) {
-      try {
-        client.exec(rollback)
-      } catch {
-        /* ignore rollback error */
-      }
+      try { client.exec(rollback) } catch { /* ignore rollback error */ }
       const detail = error instanceof Error ? error.message : String(error)
       const wrapped = new Error(`Migration v${step.version} (${step.name}) failed: ${detail}`)
       ;(wrapped as Error & { cause?: unknown }).cause = error
@@ -288,6 +279,7 @@ export function replayVerdictConfirmsRuntime(verdict: string | null | undefined)
   return verdict === 'confirmed'
 }
 
+
 export const ftsModes: readonly FtsMode[] = ['off', 'preview', 'full']
 export const DEFAULT_FTS_MODE: FtsMode = 'preview'
 /** Hard per-exchange cap on the bytes of body text handed to the FTS index (default 8 KiB). */
@@ -319,8 +311,8 @@ export class FtsModeRefusedError extends Error {
   readonly maxFullFtsDbBytes: number
   constructor(dbBytes: number, maxFullFtsDbBytes: number) {
     super(
-      `ftsMode 'full' refused: database is ${dbBytes} bytes (cap ${maxFullFtsDbBytes}). ` +
-        'Pass { forceFullFts: true } or raise maxFullFtsDbBytes to opt in.',
+      `ftsMode 'full' refused: database is ${dbBytes} bytes (cap ${maxFullFtsDbBytes}). `
+      + 'Pass { forceFullFts: true } or raise maxFullFtsDbBytes to opt in.',
     )
     this.name = 'FtsModeRefusedError'
     this.dbBytes = dbBytes
@@ -331,22 +323,12 @@ export class FtsModeRefusedError extends Error {
 export const untestedReason = 'Verification had no saved result when this report was created.'
 
 export function untestedCoverage(asset: Candidate, selection: SelectedChecks): CheckCoverage[] {
-  const reviews = responseReview(
-    null,
-    undefined,
-    selection.checks.filter(id => id !== 'access-policy'),
-  )
+  const reviews = responseReview(null, undefined, selection.checks.filter(id => id !== 'access-policy'))
   if (selection.checks.includes('access-policy')) {
-    reviews.push(
-      ...accessPolicyReviews(
-        asset.accessPolicy?.origin === asset.origin ? asset.accessPolicy : undefined,
-      ),
-    )
+    reviews.push(...accessPolicyReviews(asset.accessPolicy?.origin === asset.origin ? asset.accessPolicy : undefined))
   }
   return reviews.map(({ coverage }) => ({
-    ...coverage,
-    observed: null,
-    status: 'untested',
+    ...coverage, observed: null, status: 'untested',
     reason: untestedReason,
   }))
 }
@@ -382,15 +364,12 @@ export function sanitizeSecretMatches(
     if (!secretMatchKindSet.has(match.kind)) continue
     const sha256Prefix = typeof match.sha256Prefix === 'string' ? match.sha256Prefix : ''
     if (!/^[0-9a-f]{12}$/.test(sha256Prefix)) continue
-    let fieldPath =
-      typeof match.fieldPath === 'string'
-        ? match.fieldPath.replace(/[^\x20-\x7e]/g, '').slice(0, 256)
-        : ''
+    let fieldPath = typeof match.fieldPath === 'string'
+      ? match.fieldPath.replace(/[^\x20-\x7e]/g, '').slice(0, 256)
+      : ''
     // Field paths are attacker-influenced. Drop the path rather than persist a secret-shaped key.
     if (fieldPath && !isSafeMetadataPath(fieldPath, secrets)) fieldPath = ''
-    const count = Number.isFinite(match.count)
-      ? Math.max(1, Math.min(1_000, Math.round(match.count)))
-      : 1
+    const count = Number.isFinite(match.count) ? Math.max(1, Math.min(1_000, Math.round(match.count))) : 1
     out.push({
       kind: match.kind,
       sha256Prefix,
@@ -434,15 +413,8 @@ export function openSqliteDatabase(
 ): DatabaseSync {
   const isMemory = path === ':memory:'
   const readOnly = Boolean(options.readOnly)
-  const busyTimeoutMs = clampInteger(
-    options.busyTimeoutMs ?? SQLITE_DEFAULT_BUSY_TIMEOUT_MS,
-    500,
-    60_000,
-  )
-  const journalSizeLimitBytes = Math.max(
-    0,
-    Math.trunc(options.journalSizeLimitBytes ?? SQLITE_JOURNAL_SIZE_LIMIT_BYTES),
-  )
+  const busyTimeoutMs = clampInteger(options.busyTimeoutMs ?? SQLITE_DEFAULT_BUSY_TIMEOUT_MS, 500, 60_000)
+  const journalSizeLimitBytes = Math.max(0, Math.trunc(options.journalSizeLimitBytes ?? SQLITE_JOURNAL_SIZE_LIMIT_BYTES))
 
   if (!isMemory && !readOnly) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -461,11 +433,7 @@ export function openSqliteDatabase(
   })
   try {
     if (!isMemory && !readOnly && options.createOwnerOnlyFile !== false) {
-      try {
-        chmodSync(path, 0o600)
-      } catch {
-        /* best-effort owner-only permissions */
-      }
+      try { chmodSync(path, 0o600) } catch { /* best-effort owner-only permissions */ }
     }
     if (readOnly) {
       withBusyRetry(() => client.exec(`PRAGMA busy_timeout = ${busyTimeoutMs};`))
@@ -474,9 +442,7 @@ export function openSqliteDatabase(
       if (!isMemory) {
         // Enable incremental auto_vacuum on brand-new databases before the first page is allocated
         // so idle `PRAGMA incremental_vacuum` can reclaim freed pages without a blocking VACUUM.
-        const pageRow = withBusyRetry(() => client.prepare('PRAGMA page_count').get()) as
-          | { page_count?: number }
-          | undefined
+        const pageRow = withBusyRetry(() => client.prepare('PRAGMA page_count').get()) as { page_count?: number } | undefined
         if (Number(pageRow?.page_count ?? 0) === 0) {
           pragmas.push('PRAGMA auto_vacuum = INCREMENTAL;')
         }
@@ -490,11 +456,7 @@ export function openSqliteDatabase(
     }
     return client
   } catch (error) {
-    try {
-      client.close()
-    } catch {
-      /* ignore */
-    }
+    try { client.close() } catch { /* ignore */ }
     throw error
   }
 }
@@ -510,28 +472,18 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     busyTimeoutMs: number
   } {
     const targetTimeout = clampInteger(minBusyTimeoutMs, 10_000, 60_000)
-    const journalRow = this.client.prepare('PRAGMA journal_mode').get() as
-      | { journal_mode?: string }
-      | undefined
+    const journalRow = this.client.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined
     let journalMode = String(journalRow?.journal_mode ?? '').toLowerCase()
     if (journalMode && journalMode !== 'wal' && journalMode !== 'memory') {
-      withBusyRetry(() =>
-        this.client.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;'),
-      )
-      const updated = this.client.prepare('PRAGMA journal_mode').get() as
-        | { journal_mode?: string }
-        | undefined
+      withBusyRetry(() => this.client.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;'))
+      const updated = this.client.prepare('PRAGMA journal_mode').get() as { journal_mode?: string } | undefined
       journalMode = String(updated?.journal_mode ?? journalMode).toLowerCase()
     }
-    const busyRow = this.client.prepare('PRAGMA busy_timeout').get() as
-      | { timeout?: number }
-      | undefined
+    const busyRow = this.client.prepare('PRAGMA busy_timeout').get() as { timeout?: number } | undefined
     let busyTimeoutMs = Number(busyRow?.timeout ?? 0)
     if (!Number.isFinite(busyTimeoutMs) || busyTimeoutMs < targetTimeout) {
       withBusyRetry(() => this.client.exec(`PRAGMA busy_timeout = ${targetTimeout};`))
-      const updatedBusy = this.client.prepare('PRAGMA busy_timeout').get() as
-        | { timeout?: number }
-        | undefined
+      const updatedBusy = this.client.prepare('PRAGMA busy_timeout').get() as { timeout?: number } | undefined
       busyTimeoutMs = Number(updatedBusy?.timeout ?? targetTimeout)
     }
     return { journalMode, busyTimeoutMs }
@@ -544,10 +496,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
   protected applyExchangeBatch(batch: readonly PendingExchangeWrite[]): void {
     if (!batch.length) return
     const rows = batch.map(item => item.row)
-    this.db
-      .insert(tables.brokerExchanges)
-      .values(rows as (typeof tables.brokerExchanges.$inferInsert)[])
-      .run()
+    this.db.insert(tables.brokerExchanges).values(rows as typeof tables.brokerExchanges.$inferInsert[]).run()
     if (this.ftsAvailable) {
       const fts = this.client.prepare(
         `INSERT INTO broker_exchanges_fts (exchange_id, run_id, origin, method, path_and_query, req_headers, resp_headers, body_preview)
@@ -557,16 +506,8 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         // `ftsBody` is capped at `ftsMaxBodyBytes` by recordExchange(); a null means FTS is off.
         const ftsBody = batch[index]?.ftsBody
         if (ftsBody == null) continue
-        fts.run(
-          row.id,
-          row.runId,
-          row.origin,
-          row.method,
-          row.pathAndQuery,
-          JSON.stringify(row.reqHeaders ?? {}),
-          JSON.stringify(row.respHeaders ?? {}),
-          ftsBody,
-        )
+        fts.run(row.id, row.runId, row.origin, row.method, row.pathAndQuery,
+          JSON.stringify(row.reqHeaders ?? {}), JSON.stringify(row.respHeaders ?? {}), ftsBody)
       }
     }
     const byRun = new Map<string, number>()
@@ -575,24 +516,18 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
       byRun.set(row.runId, (byRun.get(row.runId) ?? 0) + 1)
       byAssignment.set(row.assignmentId, (byAssignment.get(row.assignmentId) ?? 0) + 1)
     }
-    const bumpRun = this.client.prepare(
-      'UPDATE runs SET spent_requests = spent_requests + ? WHERE id = ?',
-    )
+    const bumpRun = this.client.prepare('UPDATE runs SET spent_requests = spent_requests + ? WHERE id = ?')
     for (const [runId, count] of byRun) bumpRun.run(count, runId)
-    const bumpAssignment = this.client.prepare(
-      'UPDATE assignments SET requests_used = requests_used + ? WHERE id = ?',
-    )
+    const bumpAssignment = this.client.prepare('UPDATE assignments SET requests_used = requests_used + ? WHERE id = ?')
     for (const [assignmentId, count] of byAssignment) bumpAssignment.run(count, assignmentId)
 
-    this.runEvents.appendMany(
-      batch.map(item => ({
-        runId: item.row.runId,
-        kind: 'broker.exchange',
-        message: redact(item.eventMessage),
-        detail: item.eventDetail,
-        createdAt: item.row.createdAt ?? Date.now(),
-      })),
-    )
+    this.runEvents.appendMany(batch.map(item => ({
+      runId: item.row.runId,
+      kind: 'broker.exchange',
+      message: redact(item.eventMessage),
+      detail: item.eventDetail,
+      createdAt: item.row.createdAt ?? Date.now(),
+    })))
   }
 
   protected applyDeadLetterAccounting(item: PendingExchangeWrite, error: string): void {
@@ -606,56 +541,31 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
   }
 
   private bumpRequests(runId: string, assignmentId: string): void {
-    this.client
-      .prepare('UPDATE runs SET spent_requests = spent_requests + 1 WHERE id = ?')
-      .run(runId)
-    this.client
-      .prepare('UPDATE assignments SET requests_used = requests_used + 1 WHERE id = ?')
-      .run(assignmentId)
+    this.client.prepare('UPDATE runs SET spent_requests = spent_requests + 1 WHERE id = ?').run(runId)
+    this.client.prepare('UPDATE assignments SET requests_used = requests_used + 1 WHERE id = ?').run(assignmentId)
   }
 
   chargeRequest(runId: string, assignmentId: string): void {
     this.dbContext.write(() => this.bumpRequests(runId, assignmentId))
   }
 
-  operate<Result extends { id: string }>(
-    input: { requestId: string },
-    apply: () => Result,
-  ): Result {
+  operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result {
     const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex')
-    return this.transaction(
-      () => {
-        const existing = this.db
-          .select()
-          .from(tables.operations)
-          .where(
-            and(
-              eq(tables.operations.id, input.requestId),
-              eq(tables.operations.workspaceId, this.workspace.id),
-            ),
-          )
-          .get()
-        if (existing) {
-          if (existing.fingerprint !== fingerprint)
-            throw new Error('This action ID was already used.')
-          return JSON.parse(existing.result) as Result
-        }
-        const result = apply()
-        // Migration v10 guarantees `operations.created_at` (TTL pruning key) on every opened DB.
-        this.db
-          .insert(tables.operations)
-          .values({
-            id: input.requestId,
-            workspaceId: this.workspace.id,
-            fingerprint,
-            result: JSON.stringify(result),
-            createdAt: Date.now(),
-          })
-          .run()
-        return result
-      },
-      { behavior: 'immediate' },
-    )
+    return this.transaction(() => {
+      const existing = this.db.select().from(tables.operations).where(and(
+        eq(tables.operations.id, input.requestId), eq(tables.operations.workspaceId, this.workspace.id),
+      )).get()
+      if (existing) {
+        if (existing.fingerprint !== fingerprint) throw new Error('This action ID was already used.')
+        return JSON.parse(existing.result) as Result
+      }
+      const result = apply()
+      // Migration v10 guarantees `operations.created_at` (TTL pruning key) on every opened DB.
+      this.db.insert(tables.operations).values({
+        id: input.requestId, workspaceId: this.workspace.id, fingerprint, result: JSON.stringify(result), createdAt: Date.now(),
+      }).run()
+      return result
+    }, { behavior: 'immediate' })
   }
 
   message(
@@ -668,28 +578,14 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
     secrets: readonly NamedSecret[] = [],
   ): string {
     const id = randomUUID()
-    this.db
-      .insert(tables.messages)
-      .values({
-        id,
-        runId,
-        threadId,
-        role,
-        content: redact(content, secrets),
-        replyTo,
-        evidenceIds,
-        createdAt: Date.now(),
-      })
-      .onConflictDoNothing()
-      .run()
+    this.db.insert(tables.messages).values({
+      id, runId, threadId, role, content: redact(content, secrets), replyTo, evidenceIds, createdAt: Date.now(),
+    }).onConflictDoNothing().run()
     this.runEvents.notifyMessage(runId, threadId, role)
     return id
   }
 
-  deleteRunRowsInTx(
-    runId: string,
-    cascade = this.hasCascadeSchema(),
-  ): {
+  deleteRunRowsInTx(runId: string, cascade = this.hasCascadeSchema()): {
     sessionIds: string[]
     flatArtifactIds: string[]
     tenantBlobFiles: string[]
@@ -743,9 +639,7 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
         this.client.prepare(`DELETE FROM ${table} WHERE run_id = ?`).run(runId)
       }
     }
-    this.client
-      .prepare(`DELETE FROM runs WHERE id = ? AND workspace_id = ?`)
-      .run(runId, this.workspace.id)
+    this.client.prepare(`DELETE FROM runs WHERE id = ? AND workspace_id = ?`).run(runId, this.workspace.id)
     return {
       sessionIds,
       flatArtifactIds: this.filterUnreferencedFlatArtifacts(artifactIds),

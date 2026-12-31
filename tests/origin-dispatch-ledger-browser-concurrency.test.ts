@@ -199,7 +199,7 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
 })
 
 describe('a finding tried again while the run goes on', () => {
-  /** A retest goes through the grant of `execution.ts`, and `verify/replay/replay-prove-retest.ts` makes a fresh list of requests for it. */
+  /** It goes through the grant of `execution.ts`, and `verify/replay/replay-prove-retest.ts` makes a fresh list of requests for it. */
   const RETEST =
     'a retest has a list of requests of its own (`retestFactLogOf` in src/server/verify), so it hears of no write of the running scan: ' +
     'neither a change of a page at Firestore nor an ordinary one'

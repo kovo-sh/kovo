@@ -2,7 +2,8 @@
  * What the pages of a scan may ask of the lab's Firestore (`lab-firestore-service.ts`), without a browser: the production route,
  * against the real sign-in service and Kovo's real Firestore server, in front of a stand-in for Google's emulator. Ada's pages read
  * and listen as Ada, a visitor's as a visitor. A change waits for its turn, which is over when the answer to it is here, and one that
- * gets none is told. Whatever is refused is counted where it would have arrived. In a real browser: `tests/ui/firestore-scan-pages.test.ts`. Pages of a sign-in: `tests/firestore-sign-in-rules.test.ts`.
+ * gets none is told. Whatever is refused is counted where it would have arrived. In a real browser:
+ * `tests/ui/firestore-scan-pages.test.ts`. Pages of a sign-in: `tests/firestore-sign-in-rules.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'

@@ -6,7 +6,7 @@
  * A vendor hop never enters the broker: it is not recorded, never evidence, never a finding, and carries no persona
  * credential (credentialless headers, and a hop holding any of the visit's secrets is refused before it is sent), except
  * that a saved session may be read at the lab's Firebase sign-in service (`boundary/egress/lab-firebase-service.ts`), and that
- * the pages of an account read and listen as that account at the lab's Firestore (`boundary/egress/lab-firestore-service.ts`).
+ * the pages of an account read, listen and save as that account at the lab's Firestore (`boundary/egress/lab-firestore-service.ts`).
  *
  * The visit's pre-send request guard judges every hop but those to that Firestore. A page reads there by `POST` too, which a
  * guard that knows only the method takes for a write. It is asked of each change there instead, before that begins its turn

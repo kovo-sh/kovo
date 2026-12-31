@@ -24,7 +24,8 @@
  *            same. The caller is let go as ever, and the request goes on until its answer is here, whoever is gone by then; only whoever
  *            gives the turns (`lab-firestore-turns.ts`) may cut it, when the run ends. What still waits for its turn does not leave then.
  *            The turn is over when the answer is here, which in a channel is later than the answer to the request. When no page
- *            listens for that one, the session does so itself, at once. `endChanges` lets no new change leave, and waits for those that did.
+ *            listens for that one, the session does so itself, at once. `endChanges` lets no new change leave, and waits for those that
+ *            did.
  *            One limit: when the gate or the server breaks the connection, the turn ends with it although the server may still make the
  *            change, as for every write of a page that the broker sends (systemic-05bfd04083).
  *
@@ -646,7 +647,10 @@ function vendorPageBody(
   }
 }
 
-/** `letGo` is asked once the connection stands, and what it says then is what leaves. `hears`, if anybody does, gets all of the answer so far. */
+/**
+ * `letGo` is asked once the connection stands, and what it says then is what leaves. `hears`, if anybody does, gets all of the answer so
+ * far.
+ */
 async function exchangeThroughGate(
   match: VendorMatch,
   req: Pick<LabVendorRequest, 'method'>,

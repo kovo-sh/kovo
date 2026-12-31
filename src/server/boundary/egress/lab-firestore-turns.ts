@@ -18,9 +18,10 @@ export interface AskedChange {
 /**
  * Why a change does not leave. `no_address`: the scan has no address for this data; `visit`: the visit allows no such change;
  * `not_allowed`: the scan has no approval for it, or its account none for the address; `shared_account`: it names an account that every
- * test of the scan uses; `own_account`: it names the account of its page; `ended_session`: a change like it ended a session of the scan before; `signed_out`: its account cannot sign in
- * any more; `no_turn`: a test held the data for too long; `no_room`: the scan sends nothing more there for now, as the answers were
- * errors or it has sent too much; `stopped`: the run or the round was stopped; `over`: the page is gone.
+ * test of the scan uses; `own_account`: it names the account of its page; `ended_session`: a change like it ended a session of the scan
+ * before; `signed_out`: its account cannot sign in any more; `no_turn`: a test held the data for too long; `no_room`: the scan sends
+ * nothing more there for now, as the answers were errors or it has sent too much; `stopped`: the run or the round was stopped; `over`:
+ * the page is gone.
  */
 export type WhyNoTurn =
   | 'no_address'

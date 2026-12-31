@@ -22,16 +22,8 @@ import type {
   RunRefresherStopScope,
 } from './persona-auth-types.ts'
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth.ts'
-import {
-  commitPersonaSessionSnapshot,
-  isBrowserSessionConfig,
-  resolveRunPersonas,
-} from '../custody/vault.ts'
-import type {
-  BrowserSessionLoginConfig,
-  MintedPersonaSession,
-  ResolvedPersona,
-} from '../custody/vault.ts'
+import { commitPersonaSessionSnapshot, isBrowserSessionConfig, resolveRunPersonas } from '../custody/vault.ts'
+import type { BrowserSessionLoginConfig, MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import { peerHeaderCredentials } from '../custody/vault-peer-credentials.ts'
 import { personaSignIn, type PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import { defaultCustodyVault } from '../custody/spi.ts'
@@ -67,10 +59,7 @@ import type { RunSignInTurns } from '../browser/lab-data-turns.ts'
 import { OUTSIDE_SCAN, type ChangeTurns } from '../egress/lab-firestore-turns.ts'
 import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
 import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
-import {
-  JOINED_INDEPENDENT_SIGNAL_COUNTER,
-  drainJoinedIndependentSignalCount,
-} from './persona-refresh-flight.ts'
+import { JOINED_INDEPENDENT_SIGNAL_COUNTER, drainJoinedIndependentSignalCount } from './persona-refresh-flight.ts'
 import { poolRefreshToReauthOutcome, reauthErrorClass } from './session-liveness.ts'
 import type { ReauthOutcome } from './session-liveness.ts'
 import { custodyTelemetrySnapshot } from './observed-custody-manifest.ts'
@@ -109,9 +98,7 @@ export interface PersonaAuthManagerOptions {
    * (default fetch) always resolves and connects to the validated address.
    */
   fetchImpl?: typeof fetch
-  launchBrowser?: (
-    pinnedHosts?: ReadonlyMap<string, readonly string[]>,
-  ) => Promise<AuthBrowserDriver>
+  launchBrowser?: (pinnedHosts?: ReadonlyMap<string, readonly string[]>) => Promise<AuthBrowserDriver>
   /** Injectable Chromium launcher for universal `browser_session` refresh (deterministic contract tests). */
   launchBrowserSession?: (opts: BrowserSessionChromiumLaunchOptions) => Promise<AuthBrowserDriver>
   timeoutMs?: number
@@ -136,42 +123,24 @@ export interface PersonaAuthManagerOptions {
 export interface LabHostTransport {
   /** Whether `url`'s hostname is a bound lab alias (all such traffic goes to {@link fetch}, never to DNS). */
   handles(url: URL): boolean
-  fetch(
-    url: URL,
-    init: RequestInit,
-    limits: { timeoutMs: number; maxResponseBytes: number },
-  ): Promise<Response>
+  fetch(url: URL, init: RequestInit, limits: { timeoutMs: number; maxResponseBytes: number }): Promise<Response>
 }
 
 /** Routes bound lab-alias URLs through `labHosts` (kill-switch bound) and every other URL through `base`. */
-function labAwareEgress(
-  base: EgressBoundary,
-  labHosts: LabHostTransport,
-  killSwitch: GlobalKillSwitch,
-): EgressBoundary {
+function labAwareEgress(base: EgressBoundary, labHosts: LabHostTransport, killSwitch: GlobalKillSwitch): EgressBoundary {
   return createEgressBoundary({
     createLoopbackProxy: base.createLoopbackProxy,
     fetch: async (urlInput, init = {}, policy = {}) => {
       const url = new URL(urlInput)
       if (!labHosts.handles(url)) return await base.fetch(urlInput, init, policy)
       if (policy.followRedirects === true && init.redirect !== 'manual')
-        throw new PersonaAuthError(
-          'AUTH_FAILED',
-          `Lab alias ${url.host} never follows redirects; use redirect: 'manual'.`,
-        )
-      const bound = (policy.killSwitch ?? killSwitch).bindSignal(
-        init.signal ?? new AbortController().signal,
-        policy.tenantId ?? null,
-      )
+        throw new PersonaAuthError('AUTH_FAILED', `Lab alias ${url.host} never follows redirects; use redirect: 'manual'.`)
+      const bound = (policy.killSwitch ?? killSwitch).bindSignal(init.signal ?? new AbortController().signal, policy.tenantId ?? null)
       try {
-        return await labHosts.fetch(
-          url,
-          { ...init, signal: bound.signal },
-          {
-            timeoutMs: policy.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-            maxResponseBytes: policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
-          },
-        )
+        return await labHosts.fetch(url, { ...init, signal: bound.signal }, {
+          timeoutMs: policy.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          maxResponseBytes: policy.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES,
+        })
       } finally {
         bound.release()
       }
@@ -184,20 +153,14 @@ function mfaAbortMessage(email: string): string {
 }
 
 export { fingerprintLoginShell } from './session-liveness.ts'
-export type {
-  ReauthOutcome,
-  SessionExpiryReason,
-  SessionExpiryResponseInput,
-  SessionExpirySignal,
-} from './session-liveness.ts'
+export type { ReauthOutcome, SessionExpiryReason, SessionExpiryResponseInput, SessionExpirySignal } from './session-liveness.ts'
 
-const LOGIN_ADAPTER_LABELS: Readonly<Record<AuthenticateResult['adapterUsed'], string>> =
-  Object.freeze({
-    browser_session: 'Browser Session',
-    json: 'JSON API',
-    imported: 'Imported Cookie/Token',
-    import: 'Imported Session State',
-  })
+const LOGIN_ADAPTER_LABELS: Readonly<Record<AuthenticateResult['adapterUsed'], string>> = Object.freeze({
+  browser_session: 'Browser Session',
+  json: 'JSON API',
+  imported: 'Imported Cookie/Token',
+  import: 'Imported Session State',
+})
 
 /** Operator-facing adapter label plus the custody telemetry this authentication produced (counter deltas). */
 export function describeLoginAdapter(
@@ -212,19 +175,13 @@ export function describeLoginAdapter(
     ...(enforced > 0 ? [`custody manifest enforced ${enforced}× (${denied} denied)`] : []),
     ...(scheduled > 0 ? ['JWT exp refresh scheduled'] : []),
   ]
-  return custody.length
-    ? `${LOGIN_ADAPTER_LABELS[adapterUsed]} · ${custody.join(', ')}`
-    : LOGIN_ADAPTER_LABELS[adapterUsed]
+  return custody.length ? `${LOGIN_ADAPTER_LABELS[adapterUsed]} · ${custody.join(', ')}` : LOGIN_ADAPTER_LABELS[adapterUsed]
 }
 
 /** Operator-facing hint of a check that reused the stored session an adapter (`MintedPersonaSession.adapterUsed`) minted. */
 export function describeHeldSession(adapterUsed: string): string {
-  const label = Object.entries(LOGIN_ADAPTER_LABELS).find(
-    ([adapter]) => adapter === adapterUsed,
-  )?.[1]
-  return [label, 'reused the session Kovo already holds (no new sign-in)']
-    .filter(Boolean)
-    .join(' · ')
+  const label = Object.entries(LOGIN_ADAPTER_LABELS).find(([adapter]) => adapter === adapterUsed)?.[1]
+  return [label, 'reused the session Kovo already holds (no new sign-in)'].filter(Boolean).join(' · ')
 }
 
 const DEFAULT_LOGIN_TIMEOUT_MS = 15_000
@@ -239,23 +196,15 @@ function finishSession(
 }
 
 /** The configured `verifyOrigin`, only when it is exactly one of the persona's allowlisted origins. */
-function preferredVerifyOrigin(
-  persona: ResolvedPersona,
-  config: BrowserSessionLoginConfig,
-): string | null {
-  const configured =
-    typeof config.verifyOrigin === 'string' ? URL.parse(config.verifyOrigin.trim()) : null
+function preferredVerifyOrigin(persona: ResolvedPersona, config: BrowserSessionLoginConfig): string | null {
+  const configured = typeof config.verifyOrigin === 'string' ? URL.parse(config.verifyOrigin.trim()) : null
   if (configured === null) return null
-  const allowlisted = persona.originAllowlist.some(
-    allowed => URL.parse(allowed)?.origin === configured.origin,
-  )
+  const allowlisted = persona.originAllowlist.some(allowed => URL.parse(allowed)?.origin === configured.origin)
   return allowlisted ? configured.origin : null
 }
 
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
-type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown
-  ? A
-  : never
+type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
 
 export class PersonaAuthManager {
   private readonly options: PersonaAuthManagerOptions
@@ -376,9 +325,7 @@ export class PersonaAuthManager {
     const tenantId = project.tenantId ?? null
     this.killSwitch.assertAllowed(tenantId)
     if (signal?.aborted) {
-      throw signal.reason instanceof Error
-        ? signal.reason
-        : new PersonaAuthError('AUTH_FAILED', 'Persona authentication aborted.')
+      throw (signal.reason instanceof Error ? signal.reason : new PersonaAuthError('AUTH_FAILED', 'Persona authentication aborted.'))
     }
     const resolve = (): ResolvedPersona => {
       const [found] = this.custody.resolvePersonas(storage, projectId, [personaId]).values()
@@ -387,33 +334,21 @@ export class PersonaAuthManager {
     }
     const persona = resolve()
     if (persona.authKind !== 'login') {
-      throw new PersonaAuthError(
-        'UNSUPPORTED_ADAPTER',
-        `Persona "${persona.handle}" uses static ${persona.authKind} auth, not email+password login.`,
-      )
+      throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Persona "${persona.handle}" uses static ${persona.authKind} auth, not email+password login.`)
     }
     if (!persona.secretPath || (persist && !persona.sessionPath) || !persona.loginConfig) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Persona "${persona.handle}" is missing login configuration or credential file.`,
-      )
+      throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" is missing login configuration or credential file.`)
     }
 
     const config = persona.loginConfig
     const targetOrigin = persona.originAllowlist[0]
     if (!targetOrigin) {
-      throw new PersonaAuthError(
-        'AUTH_FAILED',
-        `Persona "${persona.handle}" has no allowlisted origin configured.`,
-      )
+      throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" has no allowlisted origin configured.`)
     }
 
     const adapter = canonicalPersonaLoginAdapter(config.adapter)
     if (adapter === null) {
-      throw new PersonaAuthError(
-        'UNSUPPORTED_ADAPTER',
-        `Unsupported login adapter "${String(config.adapter)}".`,
-      )
+      throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Unsupported login adapter "${String(config.adapter)}".`)
     }
     // Plaintext credentials only for Kovo's own lab: a local-lab project on a lab-enabled server, and then only to
     // exactly allowlisted lab origins (`isLabCredentialOrigin`); every other project stays HTTPS-only.
@@ -421,23 +356,10 @@ export class PersonaAuthManager {
       project.environment === 'local-lab' && isLocalLabEnvEnabled() ? 'local_lab' : 'https_only'
     const secretPath = persona.secretPath
     const credentialRequest = (current: ResolvedPersona): CredentialAuthRequest => {
-      const { email, password } = this.custody.readLoginCredentials(
-        current.secretPath ?? secretPath,
-      )
+      const { email, password } = this.custody.readLoginCredentials(current.secretPath ?? secretPath)
       const signIn = this.signInOf(storage, projectId, config, email)
       return {
-        persona: current,
-        config,
-        email,
-        password,
-        targetOrigin,
-        plaintext,
-        signIn,
-        afterSignIn,
-        changeTurns,
-        signal,
-        tenantId,
-        persist,
+        persona: current, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, changeTurns, signal, tenantId, persist,
         peerCredentials: () => peerHeaderCredentials(storage, projectId, persona.id),
       }
     }
@@ -446,20 +368,10 @@ export class PersonaAuthManager {
         if (isBrowserSessionConfig(config)) {
           const verifyOrigin = preferredVerifyOrigin(persona, config) ?? targetOrigin
           return await this.authenticateBrowserSession(
-            deps,
-            storage,
-            projectId,
-            persona,
-            config,
-            verifyOrigin,
-            signal,
-            tenantId,
-            runId,
-            persist,
+            deps, storage, projectId, persona, config, verifyOrigin, signal, tenantId, runId, persist,
           )
         }
-        const factorRun: SignInFactorRun =
-          runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
+        const factorRun: SignInFactorRun = runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
         const { signIn } = credentialRequest(persona)
         const turn = { providers: signIn.idpOrigins, signal, killSwitch: this.killSwitch, tenantId }
         // Read anew: the password or the session may have changed while the account waited for its turn.
@@ -470,45 +382,21 @@ export class PersonaAuthManager {
       case 'json': {
         const { email, password } = credentialRequest(persona)
         return await jsonLoginStrategy(
-          deps,
-          persona,
-          config,
-          email,
-          password,
-          targetOrigin,
-          plaintext,
-          signal,
-          tenantId,
-          persist,
-          runId,
+          deps, persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist, runId,
         )
       }
       case 'imported': {
         // Every (re)mint re-resolves the persona: an operator re-import writes a new credential file and deletes the old.
         const readCustody = () => {
-          const current = [
-            ...this.custody.resolvePersonas(storage, projectId, [persona.id]).values(),
-          ][0]
+          const current = [...this.custody.resolvePersonas(storage, projectId, [persona.id]).values()][0]
           if (!current?.secretPath) {
-            throw new PersonaAuthError(
-              'AUTH_FAILED',
-              `Persona "${persona.handle}" has no imported credential file.`,
-            )
+            throw new PersonaAuthError('AUTH_FAILED', `Persona "${persona.handle}" has no imported credential file.`)
           }
-          const secret = this.custody.readLoginCredentials(current.secretPath, {
-            allowEmptyEmail: true,
-          }).password
+          const secret = this.custody.readLoginCredentials(current.secretPath, { allowEmptyEmail: true }).password
           return { secret, sessionPath: current.sessionPath }
         }
         return await importedLoginStrategy(
-          deps,
-          persona,
-          config,
-          readCustody,
-          targetOrigin,
-          signal,
-          tenantId,
-          persist,
+          deps, persona, config, readCustody, targetOrigin, signal, tenantId, persist,
         )
       }
       default:
@@ -715,8 +603,7 @@ class ForkPersonaAuthManager extends PersonaAuthManager {
   protected override signInOf(...args: Parameters<typeof personaSignIn>): PersonaSignIn {
     const signIn = super.signInOf(...args)
     if (signIn.emailCode.kind !== 'lab_mail') return signIn
-    const reason =
-      'An account that signs in by a mailed link or code cannot sign in inside a lab fork.'
+    const reason = 'An account that signs in by a mailed link or code cannot sign in inside a lab fork.'
     throw new PersonaAuthError('UNSUPPORTED_ADAPTER', reason)
   }
 
@@ -752,11 +639,7 @@ export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): Eg
       const headers = new Headers(init.headers)
       headers.set('host', url.host)
       const sent = { ...init, headers, redirect: 'manual' } as const
-      return base.fetch(
-        physical.href,
-        sent,
-        forwarderPolicy(policy, forwarder.hostname, fork.physicalHost),
-      )
+      return base.fetch(physical.href, sent, forwarderPolicy(policy, forwarder.hostname, fork.physicalHost))
     },
     // The sign-in browser's proxy: the gateway serves the fork's canonical origin and refuses all else.
     createLoopbackProxy: policy =>

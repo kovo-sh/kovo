@@ -69,7 +69,7 @@ export interface FirestoreLab {
   /** How often the server said that its emulator is gone. */
   readonly lost: () => number
   readonly started: any
-  /** The server ends and another one starts at the same ports, which knows no channel of the first. `between` happens while none is there. */
+  /** The server ends, `between` happens, and another one starts at the same ports, which knows no channel of the first. */
   readonly startsAnew: (between: () => Promise<void>) => Promise<void>
 }
 
