@@ -16,7 +16,8 @@
  *     write the host attests on another state universe than both arms' one never reached the policy they met.
  *  5. Content: the served body has one whole host reading, and a wire fact of the round shows whose data or state the
  *     probe reached (`auth-bypass-content-witness.ts`). No body shape confirms by itself: a crossed gate without that
- *     fact is `auth_bypass_content_unproven`, an open premise for policy review.
+ *     fact is `auth_bypass_content_unproven`, an open premise for policy review. A body that only mints a token is shown
+ *     by the gated read the token then opens (`auth-bypass-minted-reach.ts`).
  *
  * The adapter alone decides the class, so it also owns the round's scope: every exchange sits on the target origin, no
  * bare anonymous caller reaches the operation, and the probe rides no derived `cap:` credential.
@@ -26,8 +27,6 @@
  * between the arms, or a public page nobody could read. A hop without a status (a dropped dial, a timeout) is sealed for
  * its request, its place and its bytes alone, is never an arm, and only rejects.
  */
-import { carriesBrokerCutMark } from '../../../core/http/stream-horizon.ts'
-import { htmlTokens } from '../../../core/http/html-wire-codec.ts'
 import { creditReading, parseWireJsonText } from '../../../core/json/wire-json.ts'
 import type { WireCredentialProvenance } from '../../../core/ports/kernel-host-ports.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../../oracle-spec.ts'
@@ -46,7 +45,6 @@ import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
 import type { KernelHandleUniverse } from '../../primitives/obligation-types.ts'
 import { decodeUrlencodedPlane, type DecodedPair } from '../../support/decoded-request-plane.ts'
 import { bindEvidence, entryOperationRequirement } from '../../support/evidence-binding.ts'
-import { readStepJson } from '../../support/json-leaves.ts'
 import { hostStampsOf } from '../../support/non-public-wire-stage.ts'
 import { normalizeExchangeOrigin } from '../../support/origin-and-body-primitives.ts'
 import { citedOriginGap } from '../../support/proof-receipt-origin-binding.ts'
@@ -83,6 +81,14 @@ import {
   type RunEntry,
   type UnansweredHop,
 } from './auth-bypass-content-witness.ts'
+import {
+  bodyGap,
+  evaluateMintedCredentialReach,
+  type AuthBypassMintedReachWitness,
+  type BodyReject,
+  type MintedReachReject,
+  type MintedReachRound,
+} from './auth-bypass-minted-reach.ts'
 import { mergeRunLedger, sealLedger } from './authz-causal-bridge.ts'
 
 /** What the round is judged against, beside its own sealed ledger. */
@@ -108,6 +114,8 @@ interface AuthBypassScope {
    * without an entry is `unattested`: it may have touched any universe, so it is set aside from none.
    */
   readonly universes: ReadonlyMap<string, KernelHandleUniverse>
+  /** Reads that rode a token a probe's own answer minted (`[]`: none is attested), in the order they are tried. */
+  readonly mintedReach: readonly AuthBypassMintedReachWitness[]
 }
 
 export interface AuthBypassCausalInput extends AuthBypassScope {
@@ -133,11 +141,9 @@ export type AuthBypassCausalReject =
   | 'auth_bypass_own_credential'
   | 'auth_bypass_shared_value_ambiguous'
   | 'auth_bypass_request_unread'
-  | 'auth_bypass_body_trivial'
-  | 'auth_bypass_body_matches_denial'
-  | 'auth_bypass_body_unread'
-  | 'auth_bypass_html_document'
   | 'auth_bypass_content_unproven'
+  | BodyReject
+  | MintedReachReject
 
 export type AuthBypassDifferential = 'header' | 'query' | 'body'
 
@@ -147,6 +153,8 @@ export type AuthBypassCausalVerdict =
       readonly controlExchangeId: string
       readonly probeExchangeId: string
       readonly differential: AuthBypassDifferential
+      /** The token the probe minted and the gated read it opened, when that is the content proof. */
+      readonly mintedReach: AuthBypassMintedReachWitness | null
     }
   | {
       readonly confirmed: false
@@ -585,10 +593,6 @@ function interveningWriteMiss(
 
 // ---- Guard 5: the served body is whole, and a wire fact shows whose data it holds. ----
 
-/** An HTML document (a doctype or a root element), never a fragment of served data. */
-const isHtmlDocument = (text: string): boolean =>
-  text.toLowerCase().startsWith('<!doctype html') || htmlTokens(text).some(t => t.name === 'html')
-
 /** An answer without a status may be a public page or a refusal that shows the value, and nobody read it whole. */
 function unreadAnswerMiss(probe: ArmEntry, unanswered: readonly UnansweredHop[]): Miss | null {
   const u = unanswered.find(x => x.hasResponseBytes && mayShareOrigin(x, probe))
@@ -600,57 +604,40 @@ function unreadAnswerMiss(probe: ArmEntry, unanswered: readonly UnansweredHop[])
       )
 }
 
-/** The served body is no evidence at all: unread, trivial, the denial's own, or an HTML document. */
-function bodyMiss(control: ArmEntry, probe: ArmEntry): Miss | null {
-  const unread = no(
-    'auth_bypass_body_unread',
-    'the served body has no single host reading (cut envelope or a JSON text the host left unread: a repeated key, ' +
-      'malformed or guarded JSON)',
-  )
-  if (probe.servedText === null) return unread
-  const text = probe.servedText.trim()
-  if (text.length < 12)
-    return no('auth_bypass_body_trivial', 'the served body is empty or trivially short')
-  if (text === (control.servedText ?? '').trim())
-    return no('auth_bypass_body_matches_denial', "the served body is the denied control's own body")
-  const reading = readStepJson(probe.step)
-  switch (reading.kind) {
-    case 'unread':
-      return unread
-    case 'parsed':
-      return null
-    case 'absent': {
-      const wire = parseWireJsonText(text)
-      if (carriesBrokerCutMark(probe.step.responseHeaders)) return unread
-      if (wire.kind !== 'invalid_or_truncated' || wire.reason !== 'malformed') return unread
-      if (isHtmlDocument(text))
-        return no('auth_bypass_html_document', 'the served body is an HTML document, not data')
-      return text.length < 24
-        ? no('auth_bypass_body_trivial', 'the served text is trivially short')
-        : null
-    }
-    default:
-      return assertNever(reading)
-  }
-}
+/** What shows that the probe reached protected data or state: its own answer, or a token that answer minted. */
+type ContentProof =
+  | { readonly kind: 'reached'; readonly mintedReach: AuthBypassMintedReachWitness | null }
+  | { readonly kind: 'missed'; readonly miss: Miss }
 
 /**
  * The pair crossed the gate; only a wire fact shows that it reached protected data or state. A write is judged on its
  * readback before its own answer, which may say no more than `{"ok":true}`: a bare acknowledgement of a write leaves the
- * premise open, where a bare answer to a read shows that nothing was reached.
+ * premise open, where a bare answer to a read shows that nothing was reached. A minted token is asked about last.
  */
-function contentMiss(control: ArmEntry, round: ContentRound): Miss | null {
-  if (stateDeltaWitness(round) !== 'none') return null
-  const miss = bodyMiss(control, round.probe)
+function contentProof(
+  round: MintedReachRound,
+  witnesses: readonly AuthBypassMintedReachWitness[],
+): ContentProof {
+  if (stateDeltaWitness(round) !== 'none') return { kind: 'reached', mintedReach: null }
+  const gap = bodyGap(round.control, round.probe)
   const isBareWriteAck =
-    miss?.rejectedBy === 'auth_bypass_body_trivial' && isWrite(round.p, round.probe)
-  if (miss !== null && !isBareWriteAck) return miss
-  return miss === null && servedContentWitness(round) !== 'none'
-    ? null
-    : no(
-        'auth_bypass_content_unproven',
-        'no host canary, owner-seeded value of an authenticated read, or readback change shows what the probe reached',
-      )
+    gap?.rejectedBy === 'auth_bypass_body_trivial' && isWrite(round.p, round.probe)
+  if (gap !== null && !isBareWriteAck)
+    return { kind: 'missed', miss: no(gap.rejectedBy, gap.reason) }
+  if (gap === null && servedContentWitness(round) !== 'none')
+    return { kind: 'reached', mintedReach: null }
+  let miss = no(
+    'auth_bypass_content_unproven',
+    'no host canary, owner-seeded value of an authenticated read, readback change, or token the probe minted and a ' +
+      'gated read then rode shows what the probe reached',
+  )
+  for (const witness of witnesses) {
+    if (witness.issuerExchangeId !== round.probe.exchangeId) continue
+    const reach = evaluateMintedCredentialReach(witness, round)
+    if (reach.proven) return { kind: 'reached', mintedReach: witness }
+    miss = no(reach.rejectedBy, reach.reason)
+  }
+  return { kind: 'missed', miss }
 }
 
 /** Settles the round's `auth_bypass` differential: the first control / probe pair every guard passes, else the last miss. */
@@ -715,7 +702,7 @@ export function adaptAuthBypass(
     for (const control of ledger) {
       if (!controlIds.has(control.exchangeId) || !authBypassDenies(control, probe)) continue
       const differential = differentialOf(control, probe)
-      const round: ContentRound = {
+      const round: MintedReachRound = {
         ...{ p, probe, control, ledger, prior, unanswered, canaries },
         isSameOperation: e => sameOperation(e, probe),
         isDenied: e => isDeniedFor(probe, e),
@@ -726,25 +713,31 @@ export function adaptAuthBypass(
           differentialOf(denied, crossed) !== null &&
           interveningWriteMiss(p, denied, crossed, run, unanswered, universes) === null,
         universeRelation: (a, b) => universeRelation(universes, a, b),
+        isOnePolicy: (a, b) => interveningWriteMiss(p, a, b, run, unanswered, universes) === null,
       }
-      const pairMiss =
+      const gateMiss =
         controlMiss(control, probe, run) ??
         (differential === null
           ? no('auth_bypass_differential_missing', 'the probe adds nothing readable to the control')
           : (principalMiss(control, probe, differential) ??
             ownCredentialMiss(p, control, probe, ledger, prior, unanswered) ??
             unreadAnswerMiss(probe, unanswered) ??
-            interveningWriteMiss(p, control, probe, run, unanswered, universes) ??
-            contentMiss(control, round) ??
-            ownCodeMiss(control, round, input.keptRequests)))
-      if (pairMiss === null && differential !== null)
+            interveningWriteMiss(p, control, probe, run, unanswered, universes)))
+      if (gateMiss !== null || differential === null) {
+        miss = gateMiss ?? miss
+        continue
+      }
+      const content = contentProof(round, input.mintedReach)
+      const lastMiss =
+        content.kind === 'missed' ? content.miss : ownCodeMiss(control, round, input.keptRequests)
+      if (content.kind === 'reached' && lastMiss === null)
         return Object.freeze({
           confirmed: true,
           controlExchangeId: control.exchangeId,
           probeExchangeId: probe.exchangeId,
-          differential,
+          ...{ differential, mintedReach: content.mintedReach },
         })
-      if (pairMiss !== null) miss = pairMiss
+      miss = lastMiss ?? miss
     }
   }
   return miss
@@ -793,8 +786,4 @@ export function settleAuthBypassLedger(round: AuthBypassRound): AuthBypassCausal
   return controls.length === round.controls.length && probes.length === round.probes.length
     ? adaptAuthBypass({ ...round, roundIds, controls, probes, unansweredIds }, sealed.p)
     : no('auth_bypass_arms_missing', 'a declared arm is not in the round ledger')
-}
-
-function assertNever(x: never): never {
-  throw new TypeError(`unknown auth_bypass body reading ${JSON.stringify(x)}`)
 }

@@ -10,6 +10,8 @@ import {
   settleAuthBypassLedger,
   type AuthBypassCausalVerdict,
 } from '../../src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts'
+import type { AuthBypassMintedReachWitness } from '../../src/server/kernel/causal/adapters/auth-bypass-minted-reach.ts'
+import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import type { KernelHandleUniverse } from '../../src/server/kernel/primitives/obligation-types.ts'
 import type { PinCaseVerdict } from './parity-universal-impact-pin.ts'
 
@@ -25,6 +27,8 @@ export interface AuthBypassPinCase {
     readonly headerValue: string
   }[]
   readonly proofReceipt?: { readonly vulnClass?: string }
+  /** The host's word on a token the probe minted. No receipt records one, so such a case is always judged here. */
+  readonly mintedReach?: readonly AuthBypassMintedReachWitness[]
   readonly exchanges: readonly {
     readonly id: string
     readonly arm: string
@@ -40,6 +44,7 @@ export interface AuthBypassPinCase {
     /** The exchange is the rest of the run, uncited by the round. */
     readonly outsideRound?: true
     readonly requestJson?: unknown
+    readonly wireAuthCustody?: RawFactExchangeInput['wireAuthCustody']
     readonly requestHeaders?: Record<string, string>
     readonly responseHeaders: Record<string, string>
   }[]
@@ -74,6 +79,7 @@ export function judgeRecordedAuthBypass(
       requestJson: e.requestJson,
       responseHeaders: e.responseHeaders,
       responseBody: e.body,
+      ...(e.wireAuthCustody ? { wireAuthCustody: e.wireAuthCustody } : {}),
     }
   })
   const priorRun = facts.filter(f => isPrior.has(f.exchangeId))
@@ -85,7 +91,7 @@ export function judgeRecordedAuthBypass(
       priorRun.flatMap(f => (f.requestBody === null ? [] : [[f.exchangeId, f.requestBody]])),
     ),
     universes: new Map(c.exchanges.map(e => [e.id, e.stateUniverse ?? { kind: 'unattested' }])),
-    canaries: [],
+    canaries: [], mintedReach: c.mintedReach ?? [],
     controls: idsOf('control'),
     probes: idsOf('probe'),
     ledger: facts.filter(f => !isPrior.has(f.exchangeId)),
@@ -111,10 +117,12 @@ export function authBypassPinVerdict(
   corpusDir: string,
 ): PinCaseVerdict | null {
   if (c.side !== 'fp' || c.proofReceipt?.vulnClass !== 'auth_bypass') return null
-  const twin = twinOf(c, corpusDir)
-  if (twin === null || !judgeRecordedAuthBypass(twin, origin).confirmed) return null
   const v = judgeRecordedAuthBypass(c, origin)
-  if (v.confirmed) return null
+  if (c.mintedReach === undefined) {
+    const twin = twinOf(c, corpusDir)
+    if (twin === null || !judgeRecordedAuthBypass(twin, origin).confirmed || v.confirmed) return null
+  }
+  if (v.confirmed) return { confirmed: true, reason: 'auth_bypass', signature: 'confirmed' }
   return {
     confirmed: false,
     reason: v.reason,
