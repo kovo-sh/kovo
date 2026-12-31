@@ -11,8 +11,9 @@ import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import { launchDefaultChromium } from '../../src/server/boundary/auth/persona-auth.ts'
-import { FORM, signInResultAt } from '../helpers/form-login-driver.ts'
+import { FORM, signInResultAt, type DriveOptions } from '../helpers/form-login-driver.ts'
 import { expiredAt, PERIODIC } from '../helpers/refresh-trigger.ts'
+import { outsideHost } from '../helpers/outside-host.ts'
 import { heldSessionOf } from '../helpers/session-file-state.ts'
 import { routedProvider, signInFlowApp, type FlowRoute } from '../helpers/sign-in-flow-app.ts'
 
@@ -42,6 +43,7 @@ async function openPageOf(
   home: (provider: string) => FlowRoute,
   provider: Parameters<typeof routedProvider>[2] = () => ({}),
   routes: Readonly<Record<string, FlowRoute>> = {},
+  drive: DriveOptions = {},
 ) {
   const idp = await routedProvider(t, 'provider-a', provider)
   const app = await signInFlowApp(t, {
@@ -58,10 +60,11 @@ async function openPageOf(
   const stop = new AbortController()
   t.after(() => stop.abort())
   const browserClosed = Promise.withResolvers<void>()
+  const { launchBrowser = launchDefaultChromium } = drive
   const { refresh } = await signInResultAt(app.origin, {
-    ...{ vendorRoutes: idp.routes, idpOrigins: [idp.origin], timeoutMs: 8_000 },
+    ...{ vendorRoutes: idp.routes, idpOrigins: [idp.origin], timeoutMs: 8_000, ...drive },
     launchBrowser: async pins => {
-      const browser = await launchDefaultChromium(pins)
+      const browser = await launchBrowser(pins)
       const close = async (): Promise<void> => {
         await browser.close()
         browserClosed.resolve()
@@ -163,6 +166,113 @@ test('a page opened again goes to the provider and back, and the cookies it then
   }
   // Nothing newer there: the run then signs the account in anew.
   await assert.rejects(refresh(undefined, expiredAt(3)), /brought no newer one/)
+  assert.deepEqual(app.writes, ['POST /login'])
+})
+
+test('Kovo is told once the page has what the provider gave it, or stored a token itself', async t => {
+  let told: { readonly n: number; readonly by: 'provider' | 'storage' } | null = null
+  let given = 1
+  const { app, refresh, holds } = await openPageOf(
+    t,
+    provider => ({
+      body: `<p>home</p><script>setInterval(async () => {
+      const told = await (await fetch('/told')).json()
+      if (told === null) return
+      if (told.by === 'storage') {
+        localStorage.setItem('seen', String(Date.now()))
+        await fetch('/seen?no-token')
+        return localStorage.setItem('auth', JSON.stringify({ token: told.token }))
+      }
+      const { token } = await (await fetch('${provider}/tokens', { method: 'POST', body: '{}' })).json()
+      document.cookie = 'app_session=' + token + '; Path=/'
+    }, 50)</script>`,
+    }),
+    () => ({ headers: { 'access-control-allow-origin': '*' }, json: { token: token(given) } }),
+    {
+      'GET /told': () => {
+        const now = told
+        told = null
+        if (now !== null) given = now.n
+        return { json: now && { by: now.by, token: token(now.n) } }
+      },
+    },
+  )
+  const next = async (n: number, by: 'provider' | 'storage'): Promise<number> => {
+    let times = 0
+    const looks = Promise.withResolvers<void>()
+    refresh.nextRenewalAtMs?.(() => {
+      times += 1
+      looks.resolve()
+    })
+    told = { n, by }
+    await looks.promise
+    return times
+  }
+  assert.equal(await refresh(undefined, PERIODIC), 'unchanged')
+  for (const n of [2, 3, 4]) {
+    assert.equal(await next(n, 'provider'), 1)
+    assert.equal(await refresh(undefined, PERIODIC), undefined, 'the first look finds it')
+    assert.equal(holds()?.value, token(n))
+    assert.equal(await refresh(undefined, PERIODIC), 'unchanged')
+  }
+  assert.equal(await next(5, 'storage'), 1, 'the entry without a token told nothing')
+  assert.deepEqual(app.seen, ['no-token'])
+})
+
+test('while nobody answers at the provider or the app, the page is opened again until somebody does', async t => {
+  let given = 1
+  let home: 'page' | 'to_provider' | 'no_answer' = 'page'
+  const files: Record<string, { type: string; body: string } | { to: string }> = {
+    '/lib.js': { type: 'text/javascript', body: '' },
+  }
+  const provider = await outsideHost(t, 'login.provider-b.test', files)
+  const { app, refresh, holds } = await openPageOf(
+    t,
+    () => req => {
+      if (home === 'no_answer') req.socket.destroy()
+      return home === 'to_provider'
+        ? {
+            status: 302,
+            headers: { location: `${provider.origin}/authorize?state=in-the-address` },
+          }
+        : {
+            body: `<p>home</p><script src="${provider.origin}/lib.js?key=in-the-address"></script>`,
+          }
+    },
+    undefined,
+    {
+      'GET /callback': () => {
+        home = 'page'
+        return { status: 303, headers: { 'set-cookie': cookie(++given), location: '/home' } }
+      },
+    },
+    { ...provider.drive, idpOrigins: [provider.origin], vendorRoutes: { kind: 'none' } },
+  )
+  files['/authorize'] = { to: `${app.origin}/callback` }
+  const fails = async (who: string): Promise<void> => {
+    await assert.rejects(refresh(undefined, expiredAt(given)), {
+      name: 'PersonaAuthError',
+      message:
+        `The session of ada was not renewed: ${who} could not be reached. ` +
+        'ada goes on as soon as it can be reached again.',
+    })
+  }
+  const at = 'the sign-in provider (login.provider-b.test)'
+  await provider.goAway()
+  await fails(at)
+  home = 'to_provider'
+  await fails(at)
+  await fails(at)
+  await provider.comeBack()
+  assert.equal(await refresh(undefined, expiredAt(1)), undefined)
+  assert.equal(holds()?.value, token(2))
+  home = 'no_answer'
+  await fails(`the app (${new URL(app.origin).host})`)
+  home = 'to_provider'
+  assert.equal(await refresh(undefined, expiredAt(2)), undefined)
+  assert.equal(holds()?.value, token(3))
+  // The provider answers, and brings nothing newer: that is no address out of reach.
+  await assert.rejects(refresh(undefined, expiredAt(3)), /brought no newer one, also when/)
   assert.deepEqual(app.writes, ['POST /login'])
 })
 

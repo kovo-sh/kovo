@@ -4,16 +4,22 @@
  *
  * When the token is over and the page has no newer one, Kovo opens the page's own address again, which covers an app where only
  * the server renews. When that brings nothing either, the renewal fails, and the run signs the account in anew
- * (`persona-auth-refresh.ts`). The judge of the page's writes stays in force all the while: the page writes nothing to the app
+ * (`persona-auth-refresh.ts`), unless the app or the provider could not be reached: a new sign-in needs them too, so the page is
+ * tried again. The judge of the page's writes stays in force all the while: the page writes nothing to the app
  * (`form-login-write-guard.ts`).
  */
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { shownAddress, type HiddenValues } from './login-observation.ts'
 import { createCustodyExchangeRecorder } from './observed-custody-manifest.ts'
-import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
+import {
+  PersonaAuthError,
+  PersonaRateLimitedError,
+  PersonaUnreachableError,
+} from './persona-auth-types.ts'
 import type {
   AfterSignIn,
   CredentialAuthRequest,
@@ -24,9 +30,15 @@ import type {
 import { normalizeRefreshAbortError, throwIfRefreshAborted } from './refresh-abort.ts'
 import { assertPersonalCredentials } from './session-header-settlement.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
+import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import { failedOpening } from './sign-in-observation.ts'
-import { navigatedPage, type SignInResponse } from './sign-in-page-activity.ts'
+import {
+  navigatedPage,
+  type RoutedSignInRequest,
+  type SignInResponse,
+} from './sign-in-page-activity.ts'
 import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
+import { watchPageNews } from './signed-in-page-news.ts'
 import {
   endOf,
   type PlacedToken,
@@ -47,6 +59,8 @@ export interface FinishedSignIn {
   /** Aborts when the kill switch trips, until it is released. */
   readonly containment: { readonly signal: AbortSignal; readonly release: () => void }
   readonly isProvider: (origin: string) => boolean
+  /** The origins that answered the page during the sign-in. */
+  readonly answered: readonly string[]
   /** Its address holds what works once: a mailed link. */
   readonly isForOnce: (url: string) => boolean
   readonly hidden: () => HiddenValues
@@ -103,21 +117,65 @@ interface Throttled {
   readonly untilMs: number | null
 }
 
+/** One time that Kovo opens the page again. */
+interface Opening {
+  /** Records what the app answers meanwhile, and nothing else of an open page. */
+  readonly recorder: ReturnType<typeof createCustodyExchangeRecorder>
+  readonly answered: Set<string>
+  /** Who gave no answer to the page's navigation, or to a request to the provider. */
+  readonly unanswered: Map<string, 'app' | 'provider'>
+}
+
+/** Whether an address that gave no answer was not reached at all; one that is slow, or answers no HTTP, was. */
+function notReached(observed: UnansweredNavigation['observed']): boolean {
+  switch (observed) {
+    case 'host_unresolved':
+    case 'connection_refused':
+    case 'connection_reset':
+    case 'failed':
+      return true
+    case 'time_limit':
+    case 'unreadable_answer':
+      return false
+    default:
+      return assertNever(observed)
+  }
+}
+
 class SignedInPage {
   readonly #of: FinishedSignIn
   #inUse: InUse
   /** The page had nothing newer than the token in use when the timer asked. */
   #hadNothingNewer = false
+  /** The page received something new since Kovo began to look the last time. */
+  #news = false
+  #lookNow: () => void = () => undefined
   #throttled: Throttled | null = null
-  /** Records what the app answers while Kovo opens the page again, and nothing else of an open page. */
-  #opening: ReturnType<typeof createCustodyExchangeRecorder> | null = null
+  #opening: Opening | null = null
+  /** Every origin that ever answered the page: one that never did is not missed when it gives no answer. */
+  readonly #answered: Set<string>
+  /** Where the page stood before an opening that reached nobody: it then stands at an error page of the browser. */
+  #stoodAt: string | null = null
 
   constructor(of: FinishedSignIn, inUse: InUse) {
     this.#of = of
     this.#inUse = inUse
-    const { browser, afterSignIn, containment } = of
-    browser.context.on?.('response', response => this.#noteThrottled(response))
-    browser.page.on?.('response', response => this.#opening?.onResponse(response))
+    this.#answered = new Set(of.answered)
+    const { browser, afterSignIn, containment, isProvider } = of
+    browser.context.on?.('response', response => {
+      this.#noteThrottled(response)
+      this.#noteAnswer(response)
+    })
+    browser.context.on?.('requestfailed', request => {
+      // The page itself gave such a request up.
+      if (request.failure?.()?.errorText !== 'net::ERR_ABORTED') this.#noteUnanswered(request)
+    })
+    browser.page.on?.('response', response => this.#opening?.recorder.onResponse(response))
+    watchPageNews({
+      ...{ browser, isProvider },
+      endsLater: tokens => (endOf(tokens, Date.now())?.expiresAtMs ?? 0) > this.#inUse.endsAtMs,
+      tell: () => this.#noteNews(),
+    })
     const close = (): void => {
       containment.release()
       browser.close().catch(reportCustodyFailure('handle_close'))
@@ -126,9 +184,17 @@ class SignedInPage {
       signal.addEventListener('abort', close, { once: true })
   }
 
-  /** At the refresh point of the token in use; at its end once the page had nothing newer. */
-  nextRenewalAtMs(): number {
+  /** At the refresh point of the token in use; at its end, or when the page receives something new, once it had nothing newer. */
+  nextRenewalAtMs(lookNow: () => void): number {
+    this.#lookNow = lookNow
     return this.#hadNothingNewer ? this.#inUse.endsAtMs : this.#inUse.renewAtMs
+  }
+
+  #noteNews(): void {
+    this.#news = true
+    if (this.#of.afterSignIn.until.aborted) return
+    // From the token's end on, a renewal does more than look.
+    if (this.#hadNothingNewer && Date.now() < this.#inUse.endsAtMs) this.#lookNow()
   }
 
   async renew(trigger: RefreshTrigger | undefined): Promise<void | 'unchanged'> {
@@ -152,20 +218,26 @@ class SignedInPage {
     trigger: RefreshTrigger | undefined,
     assertOpen: () => void,
   ): Promise<void | 'unchanged'> {
-    const already = await this.#newer([])
-    assertOpen()
-    if (already !== null) return this.#take(already)
     const onlyByTime = trigger?.kind === 'forced_remint' && trigger.reason === 'periodic_cadence'
-    if (onlyByTime && Date.now() < this.#inUse.endsAtMs) {
+    const onlyLooks = (): boolean => onlyByTime && Date.now() < this.#inUse.endsAtMs
+    do {
+      this.#news = false
+      const already = await this.#newer([])
+      assertOpen()
+      if (already !== null) return this.#take(already)
+    } while (this.#news && onlyLooks())
+    if (onlyLooks()) {
       this.#hadNothingNewer = true
       return 'unchanged'
     }
     if ((this.#throttled?.untilMs ?? 0) > Date.now()) this.#assertNotThrottled()
     this.#throttled = null
-    const renewed = await this.#newer(await this.#openAgain())
+    const opened = await this.#openAgain()
+    const renewed = await this.#newer(opened.exchanges)
     assertOpen()
     if (renewed !== null) return this.#take(renewed)
     this.#assertNotThrottled()
+    if (opened.unreached !== null) throw opened.unreached
     throw this.#failed('its page brought no newer one, also when Kovo opened it again')
   }
 
@@ -195,13 +267,17 @@ class SignedInPage {
     this.#inUse = inUse
     this.#hadNothingNewer = false
     this.#throttled = null
+    this.#stoodAt = null
   }
 
-  /** Opens the page's own address once more, and waits until it falls silent. Returns what the app answered meanwhile. */
+  /**
+   * Opens the page's own address once more, and waits until it falls silent. Returns what the app answered meanwhile, and the
+   * error to end with when somebody the session needs could not be reached.
+   */
   async #openAgain() {
     const { browser, deps, afterSignIn, isForOnce } = this.#of
     const { page, activity } = browser
-    const url = URL.parse(page.url())
+    const url = URL.parse(this.#stoodAt ?? page.url())
     if (url === null || !browser.isApp(url.origin))
       throw this.#failed('its page brought no newer one, and does not stand at the app any more')
     if (isForOnce(url.href))
@@ -211,7 +287,13 @@ class SignedInPage {
     // With its fragment the same address would only be scrolled to.
     url.hash = ''
     const recorder = createCustodyExchangeRecorder()
-    this.#opening = recorder
+    const opening: Opening = { recorder, answered: new Set(), unanswered: new Map() }
+    this.#opening = opening
+    const unreached = (): PersonaUnreachableError | null => {
+      const error = this.#unreachedBy(opening)
+      this.#stoodAt = error && url.href
+      return error
+    }
     try {
       activity.begin(null)
       await page
@@ -220,14 +302,52 @@ class SignedInPage {
           // Playwright's own words name the whole address.
           const { kind } = failedOpening(error)
           const how = kind === 'timed_out' ? 'did not open in time' : 'could not be opened again'
-          throw this.#failed(`its page ${how}`)
+          throw unreached() ?? this.#failed(`its page ${how}`)
         })
       const { quietSettleMs } = BROWSER_REFRESH_BUDGET
       await activity.quiet(afterSignIn.until, deps.timeoutMs, quietSettleMs)
-      return (await recorder.settle()).exchanges
+      const { exchanges } = await recorder.settle()
+      return { exchanges, unreached: unreached() }
     } finally {
       this.#opening = null
     }
+  }
+
+  #noteAnswer(response: SignInResponse): void {
+    const request = response.request()
+    const none = unansweredNavigation({
+      url: () => request.url(),
+      headers: () => response.headers(),
+    })
+    if (none !== null) return notReached(none.observed) ? this.#noteUnanswered(request) : undefined
+    const { origin } = URL.parse(request.url()) ?? {}
+    if (origin === undefined) return
+    this.#answered.add(origin)
+    this.#opening?.answered.add(origin)
+  }
+
+  #noteUnanswered(request: RoutedSignInRequest): void {
+    const { browser, isProvider } = this.#of
+    const { origin } = URL.parse(request.url()) ?? {}
+    if (origin === undefined) return
+    if (isProvider(origin)) this.#opening?.unanswered.set(origin, 'provider')
+    else if (navigatedPage(request)?.page === browser.page)
+      this.#opening?.unanswered.set(origin, 'app')
+  }
+
+  /** The error of an opening in which somebody who answered the page before gave it no answer at all. */
+  #unreachedBy({ answered, unanswered }: Opening): PersonaUnreachableError | null {
+    const [missed] = [...unanswered].filter(
+      ([origin]) => this.#answered.has(origin) && !answered.has(origin),
+    )
+    if (missed === undefined) return null
+    const [origin, asked] = missed
+    const { handle } = this.#of.request.persona
+    const who = asked === 'provider' ? 'the sign-in provider' : 'the app'
+    return new PersonaUnreachableError(
+      `The session of ${handle} was not renewed: ${who} (${new URL(origin).host}) could not be reached. ` +
+        `${handle} goes on as soon as it can be reached again.`,
+    )
   }
 
   #noteThrottled(response: SignInResponse): void {
@@ -277,6 +397,6 @@ export function keepSignedInPage(
   const page = new SignedInPage(signIn, inUse)
   return Object.assign((_signal?: AbortSignal, trigger?: RefreshTrigger) => page.renew(trigger), {
     recovery: 'credential_login' as const,
-    nextRenewalAtMs: () => page.nextRenewalAtMs(),
+    nextRenewalAtMs: (lookNow: () => void) => page.nextRenewalAtMs(lookNow),
   })
 }

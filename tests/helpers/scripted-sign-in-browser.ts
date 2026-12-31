@@ -37,14 +37,14 @@ export interface PageScript {
   readonly storage?: PlaywrightStorageState['origins'] | (() => PlaywrightStorageState['origins'])
   /** For a page that stays open after the sign-in. */
   readonly staysOpen?: {
-    /** Kovo opened the page's own address again; the status it was answered with. */
-    readonly openedAgain: () => {
-      readonly status: number
-      readonly headers?: Record<string, string>
-    }
+    /** Kovo opened the page's own address again; what it was answered with. `unanswered`: the address that gave no answer. */
+    readonly openedAgain: () => Answer | { readonly unanswered: string }
     readonly closed: () => void
-    /** Called once, with what tells the browser of an answer to a request of the page. */
-    readonly answers?: (tell: (url: string, answer: Answer) => void) => void
+    /** Called once, with what tells the browser of an answer to a request of the page, and of a request without one. */
+    readonly answers?: (
+      tell: (url: string, answer: Answer) => void,
+      lose: (url: string, errorText: string) => void,
+    ) => void
   }
 }
 
@@ -65,6 +65,7 @@ export function scriptedSignInBrowser(
   return async () => {
     const script = now(scripts)
     const contextListeners: Array<(value: unknown) => void> = []
+    const failedListeners: Array<(value: unknown) => void> = []
     const listeners: Array<(value: unknown) => void> = []
     const requestListeners: Array<(value: unknown) => void> = []
     const filled = new Map<string, string>()
@@ -147,24 +148,39 @@ export function scriptedSignInBrowser(
       return self
     }
     const stored = () => (signedIn ? now(script.storage ?? []) : [])
-    const tell = (url: string, { status, headers = {} }: Answer, navigation = false) => {
+    const requestOf = (url: string, navigation: boolean) => {
       const frame = { parentFrame: () => null, page: () => page }
       const request = { url: () => url, method: () => 'POST', frame: () => frame }
+      return { ...request, isNavigationRequest: () => navigation }
+    }
+    const tell = (url: string, { status, headers = {} }: Answer, navigation = false) => {
       const response = {
-        request: () => ({ ...request, isNavigationRequest: () => navigation }),
+        request: () => requestOf(url, navigation),
         ...{ status: () => status, headers: () => headers },
       }
       for (const listener of contextListeners) listener(response)
     }
-    script.staysOpen?.answers?.(tell)
+    const lose = (url: string, errorText: string, navigation = false) => {
+      const request = { ...requestOf(url, navigation), failure: () => ({ errorText }) }
+      for (const listener of failedListeners) listener(request)
+    }
+    script.staysOpen?.answers?.(tell, lose)
+    /** Chromium shows a page of its own where nobody answered. */
+    let atErrorPage = false
     const page = {
       goto: async (url: string) => {
-        if (signedIn && script.staysOpen) tell(url, script.staysOpen.openedAgain(), true)
-        return null
+        if (!signedIn || !script.staysOpen) return null
+        const answer = script.staysOpen.openedAgain()
+        atErrorPage = 'unanswered' in answer
+        if (!('unanswered' in answer)) return void tell(url, answer, true)
+        const errorText = 'net::ERR_TUNNEL_CONNECTION_FAILED'
+        lose(answer.unanswered, errorText, true)
+        throw new Error(`page.goto: ${errorText} at ${answer.unanswered}`)
       },
       waitForTimeout: async () => {},
       waitForLoadState: async () => {},
-      url: () => `${origin}/${signedIn ? 'app' : ''}`,
+      url: () =>
+        atErrorPage ? 'chrome-error://chromewebdata/' : `${origin}/${signedIn ? 'app' : ''}`,
       ...{ locator, getByRole: () => fakeRoleButtons(), mainFrame: () => null, frames: () => [] },
       on: (event: string, listener: (value: unknown) => void) => {
         if (event === 'response') listeners.push(listener)
@@ -195,6 +211,7 @@ export function scriptedSignInBrowser(
       }),
       on: (event: string, listener: (value: unknown) => void) => {
         if (event === 'response' && script.staysOpen) contextListeners.push(listener)
+        if (event === 'requestfailed' && script.staysOpen) failedListeners.push(listener)
       },
       ...{ newPage: async () => page, cookies: async () => cookies(), close: async () => {} },
     }
