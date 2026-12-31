@@ -49,7 +49,9 @@ test('real registry: --print-lanes n puts every declared check in exactly one la
       `n=${n}: lanes 1..n`,
     )
     if (n < 4) continue
-    const parts = lanes.filter((_, i) => declared[i]!.includes('check-repo-invariants.mts\t--shard'))
+    const parts = lanes.filter((_, i) =>
+      declared[i]!.includes('check-repo-invariants.mts\t--shard'),
+    )
     assert.ok(parts.length > 1, 'the repo invariants are declared in parts')
     assert.equal(new Set(parts).size, parts.length, 'every part has a lane of its own')
   }
