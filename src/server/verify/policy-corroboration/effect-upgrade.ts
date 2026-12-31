@@ -68,6 +68,9 @@ const isOutranked = (
 /**
  * Attribute an authority gain to a served-only write or refine a same-fork state delta. A minted reach settled beside a
  * sensor's no-op is never refined, but a flip another write may explain pollutes it as it does a bare answer.
+ *
+ * A withdrawal or an opened write may stand beside a read of the actor's own that another write may have opened. If that other
+ * write came before the probe, it may be what authorised it, so the change is not credited. One that came after explains nothing.
  */
 export function withAuthorityGain(
   snapshot: KernelInputSnapshotV1,
@@ -95,14 +98,15 @@ export function withAuthorityGain(
 
   const input = { snapshot, probe, record }
   const gain = isReach ? null : authorityGainEffectOf(input)
-  if (gain !== null && !isOutranked(snapshot, settled, probe, gain)) {
+  const flip = run.pollution === 'set_aside' ? null : contestedGainOf(input)
+  const others = flip?.writesBetween.filter(id => id !== probe.exchangeId) ?? []
+  const placeOf = (id: string): number => record.rows.findIndex(r => r.id === id)
+  const mayBeAuthorised = others.some(id => placeOf(id) < placeOf(probe.exchangeId))
+  if (gain !== null && !mayBeAuthorised && !isOutranked(snapshot, settled, probe, gain)) {
     const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
     return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
   }
-  if ((settled.kind !== 'source_only' && !isReach) || run.pollution === 'set_aside')
+  if ((settled.kind !== 'source_only' && !isReach) || flip === null)
     return { settled, contested: null }
-  const flip = contestedGainOf(input)
-  if (flip === null) return { settled, contested: null }
-  const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
   return { settled, contested: flipPollution(flip, others) }
 }
