@@ -411,7 +411,9 @@ describe('event-driven Root', () => {
         w1: async n => {
           if (n === 0) {
             await note.opened
-            return reply('', [bash('kovo-board note "auth is in middleware"')])
+            return reply('', [
+              bash("kovo-board lead src/a --route 'GET /a' 'auth is in middleware'"),
+            ])
           }
           await exit.opened
           return reply('REPORT w1')
@@ -425,7 +427,7 @@ describe('event-driven Root', () => {
     await until('the repeated finish_scan parked', () => run.c('root.parked') === 2)
     await settle()
     assert.equal(run.roots().length, 4, 'one turn per event, never a spin')
-    assert.match(run.added(3), /note \(w1\) auth is in middleware/)
+    assert.match(run.added(3), /lead \(w1\) -> src\/a \[GET \/a\]: auth is in middleware/)
     exit.open()
     await run.result
     assert.equal(run.roots().length, 5)

@@ -308,7 +308,7 @@ describe('A10-09: a checkpoint never swallows an unread tool result', () => {
       if (workerOf(req) === 'coordinator')
         return served(
           '',
-          [['bash', { command: 'kovo-board note "items skips the owner check"' }]],
+          [['bash', { command: 'kovo-board fact "items skips the owner check"' }]],
           190_000,
         )
       if (opening === '') {
