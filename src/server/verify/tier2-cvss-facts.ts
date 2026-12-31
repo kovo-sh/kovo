@@ -103,10 +103,11 @@ function isCrossTenant(
     case 'disclosure':
       return showsForeignTenantMint(snapshot, probe, probe)
     case 'state_delta':
+    // A gain may refine a state delta (`withAuthorityGain`): the capsule still holds what the write changed, if anything.
+    case 'authority_gain':
       return firstDeltaOf(snapshot, probe, f => showsForeignTenantMint(snapshot, probe, f)) !== null
     case 'credential_takeover':
       return isOfForeignTenant(snapshot, probe, effect.targetPersona, null)
-    case 'authority_gain':
     case 'stored_sink_execution':
       return false
     default:
