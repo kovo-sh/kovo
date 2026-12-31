@@ -71,7 +71,10 @@ const loaded = (version: Version, store: Store, code: string): string =>
       ${store === 'browser' ? kept(version) : 'const db = getFirestore(app)'}
       const watch = (path, then, failed) => onSnapshot(doc(db, path), got => then(got.data()), failed)
       ${code}</script>`
-/** The app has one page: a form, and in its place the profile of whoever is signed in, for as long as the page is open. */
+/**
+ * The app has one page: a form under a greeting that everybody may read, and in its place the profile of whoever is signed in. Both
+ * come from Firestore, for as long as the page is open.
+ */
 const FORM = `<form id="login"><input name="email" type="email">
   <input name="password" type="password"><button type="submit">Go</button></form><p id="who"></p>`
 const CODE = `
@@ -81,6 +84,7 @@ const CODE = `
     const { email, password } = Object.fromEntries(new FormData(event.target))
     signIn(email, password).catch(error => tell('error ' + error.code))
   })
+  watch('kc_open/greeting', data => data && tell('greeting ' + data.t), error => tell('refused ' + error.code))
   onUser(user => user && watch('kc_notes/' + user.uid, async data => {
     if (data === undefined) return
     document.getElementById('who').textContent = data.t
@@ -124,6 +128,7 @@ test('Ada signs in to a page that shows her profile from Firestore', { skip: SKI
       const lab = await startFirebaseLab(t, 'firestore')
       const { arrived, put } = lab.firestore
       await put('kc_notes/ada', profile('Ada L.'))
+      await put('kc_open/greeting', profile('Hello'))
       const app = await startApp(t, appWith(library, version))
       const kovo = kovoProject(t, lab, app, TIME_LIMIT_MS)
       const seen = async (text: string): Promise<void> => {
@@ -137,7 +142,8 @@ test('Ada signs in to a page that shows her profile from Firestore', { skip: SKI
       }
 
       await timed('signed in, page closed', () => kovo.signIn('closes', ADA, '/keeps'))
-      assert.deepEqual([...new Set(app.seen.splice(0))], ['profile Ada L.'])
+      const told = () => [...new Set(app.seen.splice(0))]
+      assert.deepEqual(told(), ['greeting Hello', 'profile Ada L.'])
       const saved = JSON.stringify(kovo.personasOf('closes').get('closes')?.session)
       assert.ok(saved.includes('firebaseLocalStorage'), 'the session itself is saved')
       assert.ok(!saved.includes('"firestore/'), 'and no document')
@@ -148,7 +154,7 @@ test('Ada signs in to a page that shows her profile from Firestore', { skip: SKI
       await timed('signed in, page open', () =>
         kovo.signIn('stays', ADA, '/login', { ...afterSignIn, kind: 'keep_open' }),
       )
-      assert.deepEqual(app.seen.splice(0), ['profile Ada L.'])
+      assert.deepEqual(told(), ['greeting Hello', 'profile Ada L.'])
       assert.deepEqual(hit, [])
       await put('kc_notes/ada', profile('Ada Lovelace'))
       await timed("somebody else's change arrived", () => seen('profile Ada Lovelace'))
@@ -177,7 +183,7 @@ test('Ada signs in to a page that shows her profile from Firestore', { skip: SKI
       await put('kc_notes/ada', profile('Ada King'))
       await timed('a change after an hour arrived', () => seen('profile Ada King'))
       assert.deepEqual(
-        app.seen.filter(text => !text.startsWith('profile')),
+        app.seen.filter(text => /^(?:refused|error)/.test(text)),
         [],
       )
     })
