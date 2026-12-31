@@ -235,6 +235,51 @@ test('FP: an owner policy that grants the unauthenticated principal by any of it
       )
 })
 
+test('FP: owner wildcard, visibility toggle, or public-header grant is consent; unrecorded headers stay unattested', () => {
+  for (const body of [
+    { allow: '*' },
+    { published: true },
+    { isPrivate: false },
+    { visibility: 'open' },
+  ])
+    rejects(
+      [hop('pol', 5, POLICY, 200, body, { ok: true }, OWNER), ...flow()],
+      'victim_consent_present',
+    )
+  rejects(
+    [
+      {
+        ...hop('pol', 5, POLICY, 200, {}, { ok: true }, OWNER),
+        requestHeaders: { 'x-visibility': 'public' },
+      },
+      ...flow(),
+    ],
+    'victim_consent_present',
+  )
+  rejects(
+    [
+      {
+        ...hop('pol', 5, POLICY, 200, null, { ok: true }, OWNER),
+        requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+        requestBody: 'isPrivate=false',
+      },
+      ...flow(),
+    ],
+    'victim_consent_present',
+  )
+  // An unrecorded request header plane (hasRecordedRequestPlane: false) must never attest as anonymous.
+  const unrecorded = flow().map(ex => {
+    const { requestHeaders: _h, ...rest } = ex
+    return rest
+  })
+  rejects(unrecorded, 'actor_not_attacker')
+  assert.deepEqual(
+    buildEvidenceFactGraph({ exchanges: unrecorded, mintedCanaries: [] }).exchanges[0]!
+      .attestedActorState,
+    { kind: 'unattested' },
+  )
+})
+
 test('FP: a signed-in user active inside the custody window is foreign', () => {
   const home = ['GET', '/home'] as const
   for (const at of [15, 25, 35])

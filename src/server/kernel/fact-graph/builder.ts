@@ -614,7 +614,8 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   // C104a W0-A1: legacy (unattested) anonymity is the host's one unauthenticated-persona id table, never a regex.
   const legacy = actorPersona && !isUnauthenticatedPersonaId(actorPersona) ? actorPersona : null,
     canonicalActor = canonicalActorOf(wireAuthCustody, legacy),
-    credentialFree = hasNoCredential({ requestHeaders, attestedAuthHeaders, wireAuthCustody })
+    credentialFree =
+      lReq.recorded && hasNoCredential({ requestHeaders, attestedAuthHeaders, wireAuthCustody })
   const fact: FactExchange = Object.freeze({
     exchangeId: raw.exchangeId,
     seq: raw.seq,

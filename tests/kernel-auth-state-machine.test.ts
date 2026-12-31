@@ -390,6 +390,8 @@ const N10_REQUEST_SIG_PIN = 'r305-qa-a306f7b55-n10-auth-sm-request-sig-folding-f
 const BH65_NESTED_STRIP_PIN = 'r305-bh65-offcredplane-nested-held-strip-fp'
 // R3-05 (anonymous caller): an owner approval of an uncited credential-free request, or a grant to `anonymous`, is consent.
 const ANON_CONSENT_PIN = 'r305-auth-sm-anon-owner-consent-bypass-fp'
+// R3-05 review: owner wildcard/visibility/header public grants and unrecorded request header planes reject; noisy TPs confirm.
+const ANON_PUBLIC_TOGGLE_PIN = 'r305-auth-sm-anon-public-toggle-and-unrecorded-hdrs-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -411,6 +413,7 @@ for (const pin of [
   N10_REQUEST_SIG_PIN,
   BH65_NESTED_STRIP_PIN,
   ANON_CONSENT_PIN,
+  ANON_PUBLIC_TOGGLE_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {

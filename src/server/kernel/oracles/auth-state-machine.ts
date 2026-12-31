@@ -19,7 +19,12 @@
  */
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
-import { hasReflectionInRequest, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import {
+  hasReflectionInRequest,
+  isHttp2xx,
+  isHttpAuthDenied,
+  isTransportHeaderKey,
+} from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
   bindEvidence,
@@ -27,7 +32,12 @@ import {
   operationRequirement,
 } from '../support/evidence-binding.ts'
 import { actingPrincipalOf, actingViews, actorIsPrincipal } from '../support/attested-actor.ts'
-import { publicishScalar } from '../support/tenancy-visibility-helpers.ts'
+import {
+  objectHasPublicAudience,
+  publicishScalar,
+  visibilityValueIsPublic,
+} from '../support/tenancy-visibility-helpers.ts'
+import { isBrowserAmbientHeader } from '../support/viewer-planes.ts'
 import {
   artifacts,
   bindingTargets,
@@ -59,6 +69,7 @@ import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import {
   isMaskedWireValue,
+  isVolatileTransportHeader,
   nonCredHeadersMatch,
   principalCredParity,
 } from '../support/request-credentials.ts'
@@ -924,9 +935,38 @@ export function evaluateAuthStateMachineOracle(
       'non-denied exchange between negative control and transition',
       ctx,
     )
-  // A grant may name the anonymous caller as `public`, `everyone` or a `guest`, not only by its persona id.
-  const grantsAnyone = (ex: FactExchange): boolean =>
-    [ex.pathAndQuery, reqBody(ex), ...fieldValues(sealedReq(v, ex), ex).vals].some(publicishScalar)
+  // A grant may name the anonymous caller as `public`, `everyone`, `guest`, wildcard `*`, or a public visibility toggle
+  // on any non-transport request plane (path, query, form, JSON, or custom header).
+  const isPublicGrantPair = (k: string, val: string): boolean =>
+    val.trim() === '*' ||
+    publicishScalar(k) ||
+    publicishScalar(val) ||
+    visibilityValueIsPublic(k, val, undefined) === true
+  const grantsAnyone = (ex: FactExchange): boolean => {
+    const sr = sealedReq(v, ex)
+    if (
+      [ex.pathAndQuery, reqBody(ex), ...fieldValues(sr, ex).vals].some(
+        s => s.trim() === '*' || publicishScalar(s),
+      )
+    )
+      return true
+    if (sr.body?.json !== undefined && objectHasPublicAudience(sr.body.json)) return true
+    const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
+      qi = q.indexOf('?')
+    const pairs = [
+      ...(qi < 0 ? [] : [...new URLSearchParams(q.slice(qi + 1))]),
+      ...(sr.body && sr.body.json === undefined ? [...new URLSearchParams(sr.body.text)] : []),
+      ...Object.entries(ex.requestHeaders).filter(
+        ([k]) =>
+          !CRED_SET.has(k) &&
+          !VOLATILE_HDRS.has(k) &&
+          !isVolatileTransportHeader(k) &&
+          !isTransportHeaderKey(k) &&
+          !isBrowserAmbientHeader(k),
+      ),
+    ]
+    return pairs.some(([k, val]) => isPublicGrantPair(k, val))
+  }
   const targetsIn = (g: EvidenceFactGraph) => {
     const onTarget = bindingTargets(g, attacker, t, anonymous ? 'guest' : null, attacker)
     return (ex: FactExchange) => onTarget(ex) || (anonymous && grantsAnyone(ex))
