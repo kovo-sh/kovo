@@ -68,7 +68,13 @@ export class PersonaSessionStanding {
     host.event(
       'broker.persona_auth.refusal_of_address',
       `${x.template.split('\0')[1]} refuses the living session of "${x.handle}"; nothing is renewed.`,
-      { persona: x.handle, generation, template: x.template, status: x.status, check: read.template },
+      {
+        persona: x.handle,
+        generation,
+        template: x.template,
+        status: x.status,
+        check: read.template,
+      },
     )
     return true
   }

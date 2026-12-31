@@ -158,8 +158,7 @@ function appWithClosedAddresses(t: TestContext, expiresAt?: number) {
         ? DENIED
         : { status: 200 },
   })
-  if (expiresAt !== undefined)
-    lab.pool.rotate('alice', { ...cookie('g1'), expiresAt }, lab.runId)
+  if (expiresAt !== undefined) lab.pool.rotate('alice', { ...cookie('g1'), expiresAt }, lab.runId)
   return {
     ...{ lab, live, renewals: () => renewals },
     status: async (path: string) => (await lab.send('alice', 'GET', path)).status,
@@ -200,7 +199,11 @@ test('an address that served the session is asked about again, and a refusal by 
   live.clear()
   assert.equal(await status('/api/me'), 200, 'renewed')
   assert.equal(renewals(), 1)
-  assert.deepEqual(asked(), { asAccount: 2, signedOut: 0 }, 'the request and its retry: no question')
+  assert.deepEqual(
+    asked(),
+    { asAccount: 2, signedOut: 0 },
+    'the request and its retry: no question',
+  )
 })
 
 test('a token whose end has passed is renewed without a question', async t => {
