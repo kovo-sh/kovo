@@ -2,6 +2,7 @@
 // A stubbed `wsl` runs the real provision.sh and kovo-dockerd-up.sh under `sh`, with /etc, /run, /var and /proc mapped
 // into a temp dir and fake `docker`, `dockerd`, `apk` programs on PATH. A dockerd the CLI started ends up under the
 // WSL session's Relay process; one the wsl.conf boot command started ends up under the distro's init (pid 1).
+// @linux-only: the real scripts of the WSL distro need `setsid`
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import * as fsp from 'node:fs/promises'

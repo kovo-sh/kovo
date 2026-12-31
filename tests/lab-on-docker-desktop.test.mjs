@@ -4,6 +4,7 @@
  * without it says what `docker` says (recorded from 29.9.2). And where Compose is missing, the lab blames the computer, not the file.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,6 +48,14 @@ if (args.includes('version')) say('5.8.1')
 else if (args.includes('config'))
   say(JSON.stringify({ services: { web: { image: 'app-a', privileged: true, networks: { default: null } } }, networks: { default: {} } }))
 `
+
+/** The variables that this system itself gives a program started without any: macOS adds `__CF_USER_TEXT_ENCODING`. */
+function ownVariables() {
+  const print = 'console.log(JSON.stringify(Object.keys(process.env)))'
+  const bare = spawnSync(process.execPath, ['-e', print], { env: {}, encoding: 'utf8' })
+  assert.equal(bare.status, 0, bare.stderr)
+  return JSON.parse(bare.stdout)
+}
 
 /** The variables of a Windows shell, with a `docker` in the PATH; `names`: how this shell writes the two that plug-ins are below. */
 function computer(
@@ -129,6 +138,7 @@ test('compose still gets nothing else of the shell', standIn, async t => {
   const said = await engine.compose(['version'], { env: { GIVEN: 'by Kovo' } })
   assert.equal(said.code, 0, said.stderr)
   const got = JSON.parse(readFileSync(join(ctx.env.PATH, 'compose-env.json'), 'utf8'))
+  for (const name of ownVariables()) delete got[name]
   assert.deepEqual(got, { ...needed, GIVEN: 'by Kovo', WSLENV: 'GIVEN' })
 })
 

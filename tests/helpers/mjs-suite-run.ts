@@ -1,14 +1,15 @@
 /**
  * Runs the `.test.mjs` files in the merge gate. The gate's own runner, test selection and failure parsing know `.test.ts`
- * only, and a rename needs types these files never had. So each `tests/mjs-suites-shard-<k>.test.ts` runs its share
- * (scripts/lib/mjs-suite-shards.mts), one Node process per file, reported as a case named after the file.
+ * only, and a rename needs types these files never had. So each `tests/mjs-suites-shard-<k>.test.ts` runs its share, and
+ * `tests/mjs-suites-linux.test.ts` the ones that need Linux (scripts/lib/mjs-suite-shards.mts): one Node process per file, reported
+ * as a case named after the file.
  */
 import assert from 'node:assert/strict'
 import { dirname, relative, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { mjsSuitesOfShard } from '../../scripts/lib/mjs-suite-shards.mts'
-import { spawnAsync, type SpawnAsyncResult } from './spawn-async.ts'
+import { linuxOnlyReason, mjsSuitesOfShard } from '../../scripts/lib/mjs-suite-shards.mts'
+import { spawnTetheredAsync, type SpawnAsyncResult } from './spawn-async.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 /** Files of one shard that run at once: they mostly wait on their own children. */
@@ -23,7 +24,8 @@ const PRELOADS = ['./windows-command-line-preload.mjs', './agent-contract-preloa
 
 /**
  * `node <file>` from `root`, with {@link PRELOADS}. Not `node --test`, which counts a file without cases as one passing test. Without the parent's
- * test context, which would change what the file reports.
+ * test context, which would change what the file reports. It ends with this process, also when that is killed and when the file
+ * itself is stuck in a `spawnSync`, where no timer of its own would run.
  */
 export function runMjsSuite(
   t: Pick<TestContext, 'after' | 'signal'>,
@@ -33,7 +35,7 @@ export function runMjsSuite(
   const { NODE_TEST_CONTEXT: _context, ...env } = process.env
   const preloads = PRELOADS.flatMap(url => ['--import', url])
   const args = [...preloads, '--test-reporter=tap', file]
-  return spawnAsync(t, process.execPath, args, { cwd: root, env, signal: t.signal })
+  return spawnTetheredAsync(t, process.execPath, args, { cwd: root, env, signal: t.signal })
 }
 
 /**
@@ -65,6 +67,11 @@ export function defineMjsSuiteShard(shardFileUrl: string): void {
   const shard = relative(ROOT, fileURLToPath(shardFileUrl))
   describe(`${shard}: its .test.mjs files`, { concurrency: CONCURRENCY }, () => {
     for (const file of mjsSuitesOfShard(ROOT, shard))
-      test(file, async t => assertMjsSuitePassed(file, await runMjsSuite(t, file)))
+      test(file, async t => {
+        // At once and with its reason: some of these wait for ever on another system.
+        const needsLinux = linuxOnlyReason(ROOT, file)
+        if (needsLinux !== null) assert.equal(process.platform, 'linux', `${file}: ${needsLinux}`)
+        assertMjsSuitePassed(file, await runMjsSuite(t, file))
+      })
   })
 }

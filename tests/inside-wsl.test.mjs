@@ -2,6 +2,7 @@
 // small process keeps it up while Kovo's engine is on: it starts with the engine, once, and ends with it. The KVM and memory
 // advice and an app on a Windows drive also fit that computer.
 // Commands, /proc and Windows are fakes over temp homes: no WSL, Docker, systemd, browser or network.
+// @linux-only: the real keeper script needs `setsid`, and Kovo finds it in /proc
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'

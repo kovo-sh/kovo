@@ -353,6 +353,9 @@ describe(
     /** The answer of a setup that finds the setup lock held, called from a terminal that does not know any `kovo`. */
     const setup = (pc, args = ['--json']) => pc.busySetup(args, [], { SHELL: BASH })
     const others = res => JSON.parse(res.stdout).warnings.filter(w => w.code === 'other_kovo')
+    /** The file a new terminal of this system reads: the shell of one on macOS is a login shell, which leaves `.bashrc` out. */
+    const shellFile = pc =>
+      join(pc.home, process.platform === 'darwin' ? '.bash_profile' : '.bashrc')
     /** nvm: its folder goes in front of everything the shell file did before. */
     const nvm = prefix => `${BLOCK}echo welcome\nexport PATH="${prefix}/bin:$PATH"\n`
 
@@ -360,7 +363,7 @@ describe(
       const pc = installed(t)
       const prefix = join(pc.home, '.nvm', 'versions', 'node', 'v20.1.0')
       const file = join(oldKovo(prefix), 'kovo')
-      writeFileSync(join(pc.home, '.bashrc'), nvm(prefix))
+      writeFileSync(shellFile(pc), nvm(prefix))
       const [other, ...more] = others(await setup(pc))
       assert.deepEqual(more, [])
       assert.ok(other.message.includes(file) && other.message.includes('0.0.6'), other.message)
@@ -383,7 +386,7 @@ describe(
       const bin = join(pc.home, 'tools', 'bin')
       mkdirSync(bin, { recursive: true })
       writeFileSync(join(bin, 'kovo'), '#!/bin/sh\necho other\n', { mode: 0o755 })
-      writeFileSync(join(pc.home, '.bashrc'), nvm(join(pc.home, 'tools')))
+      writeFileSync(shellFile(pc), nvm(join(pc.home, 'tools')))
       const [other] = others(await setup(pc))
       assert.ok(other.message.includes(join(bin, 'kovo')), other.message)
       assert.doesNotMatch(other.message, /uninstall/)
@@ -400,7 +403,7 @@ describe(
         `${nvm(prefix)}exit 0\n`,
         `${nvm(prefix)}alias kovo=true\n`,
       ]) {
-        writeFileSync(join(pc.home, '.bashrc'), bashrc)
+        writeFileSync(shellFile(pc), bashrc)
         assert.deepEqual(others(await setup(pc)), [], bashrc)
       }
     })

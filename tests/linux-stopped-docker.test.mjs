@@ -2,6 +2,7 @@
 // uninstall without --purge stops and turns off Kovo's own Docker and VM, keeps their data and names it, and a later install
 // uses the same data; and a computer where Docker cannot work is not told that Kovo uses Docker.
 // Commands are stubs over temp homes; the engine and VM processes are harmless `sleep`s: no Docker, systemd, VM or network.
+// @linux-only: an uninstall finds the real processes it stops in /proc
 import assert from 'node:assert/strict'
 import {
   existsSync,
