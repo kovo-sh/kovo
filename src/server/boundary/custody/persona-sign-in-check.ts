@@ -122,10 +122,7 @@ export function saveCheckRequest(
   const row = storage.boundaryRows.findProjectPersona(projectId, personaId)
   if (!row) return
   const elsewhere = homeOf(row) !== origin
-  if (
-    elsewhere &&
-    !checkOriginsOf(storage, projectId, row.originAllowlist, null).includes(origin)
-  )
+  if (elsewhere && !checkOriginsOf(storage, projectId, row.originAllowlist, null).includes(origin))
     return
   const patch = elsewhere
     ? { verifyRequest: { ...request, origin } }
