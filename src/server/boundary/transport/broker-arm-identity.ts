@@ -88,6 +88,7 @@ export interface HopWireAuthInput {
     | 'personaHandle'
     | 'personaHeaders'
     | 'vaultCookies'
+    | 'vaultCookieScopes'
     | 'companionHeaders'
     | 'hopCookieLineage'
     | 'livenessAblatedAtomHmac'
@@ -120,7 +121,8 @@ export function projectHopWireAuth(
   redirectHops: readonly Readonly<HostArmIdentity>[],
 ): HopWireAuthProjection {
   const tick = custody.openObservation(runKey)
-  const sent = projectWireAuthCustody(custody, store, runKey, wireAuthInputOf(hop))
+  const input = wireAuthInputOf(hop, redirectHops.length > 0)
+  const sent = projectWireAuthCustody(custody, store, runKey, input)
   const withheld = hop.s.livenessAblatedAtomHmac
   const wireAuth = withheld ? { ...sent, livenessAblatedAtomHmac: withheld } : sent
   const observed = (hmac: AttestedWireAtom['valueHmac']) =>
@@ -133,21 +135,24 @@ export function projectHopWireAuth(
 
 /**
  * One followed redirect hop's arm identity, minted from the bytes that hop sent before the broker advances to the
- * next one. It files the hop's renewed session cookies (the final projection never sees this response) and nothing
- * else: no observation tick, provenance note or event; `observedInRun` is a clock fact the hop comparison never reads, so it stays `false` here.
+ * next one. It files what the hop did to the persona's renewed session (the final projection never sees this response)
+ * and nothing else: no observation tick, provenance note or event; `observedInRun` is a clock fact the hop comparison
+ * never reads, so it stays `false` here.
  */
 export function mintRedirectHopArmIdentity(
   custody: BrokerWireAuthCustody,
   runKey: string,
   hop: HopWireAuthInput,
 ): Readonly<HostArmIdentity> {
-  const input = wireAuthInputOf(hop)
+  // The hop answered a redirect, which never extends a lineage, wherever it stood in the chain.
+  const input = wireAuthInputOf(hop, true)
   const atoms = wireCredentialAtomsOf(custody, runKey, input)
   noteRenewedCookies(custody, runKey, input, atoms)
   return mintArmIdentity(custody, runKey, () => false, hop, atoms)
 }
 
-function wireAuthInputOf(hop: HopWireAuthInput): WireAuthCustodyInput {
+/** `inRedirectChain`: the hop answered, or was reached by, a followed redirect. */
+function wireAuthInputOf(hop: HopWireAuthInput, inRedirectChain: boolean): WireAuthCustodyInput {
   const { s, req } = hop
   const prov = s.wireCredentialProvenance
   return {
@@ -163,7 +168,7 @@ function wireAuthInputOf(hop: HopWireAuthInput): WireAuthCustodyInput {
       personaHeaderValue: name => headerCI(s.personaHeaders, name),
       ...{ vaultCookies: s.vaultCookies, provenance: prov },
     }),
-    jar: wireAuthJarOf(hop),
+    jar: wireAuthJarOf(hop, inRedirectChain),
     callerAuthHeaderNames: prov.callerAuthHeaderNames,
     authMutated: prov.authMutated,
     hostCookieSlotSwapped: req.hostCookieSlotSwap !== undefined,
@@ -171,7 +176,7 @@ function wireAuthInputOf(hop: HopWireAuthInput): WireAuthCustodyInput {
 }
 
 /** The jar the hop rode. DJ-7 S2: a round control / closure jar stamps guest cookies by provenance (never by name). */
-function wireAuthJarOf({ s, req }: HopWireAuthInput): WireAuthJar {
+function wireAuthJarOf({ s, req }: HopWireAuthInput, inRedirectChain: boolean): WireAuthJar {
   if (req.session !== undefined && isRoundEphemeralJarSessionKey(req.session))
     return { kind: 'round_ephemeral', session: req.session }
   if (!s.includePersona) return { kind: 'visitor' }
@@ -181,10 +186,12 @@ function wireAuthJarOf({ s, req }: HopWireAuthInput): WireAuthJar {
     personaHandle: s.personaHandle,
     jarId: s.jar.jarKey,
     vaultCookies: s.vaultCookies,
+    vaultCookieScopes: s.vaultCookieScopes,
     jarCookieNames: s.wireCredentialProvenance.jarCookieNames,
     credentialsWithheld:
       req.hostOnlyVaultAtom !== undefined || req.hostOmitCredentialAtoms !== undefined,
     status: s.response.status,
+    inRedirectChain,
     setCookieTruncated: s.response.setCookieLineTruncated === true,
   }
 }

@@ -358,7 +358,7 @@ test('A8-08: codec: first pair of a repeated name wins; an unscoped pair always 
       ['a', '1'],
     ],
   )
-  const scoped = [{ name: 'sid', value: 'NEW', path: '/app' }]
+  const scoped = [{ name: 'sid', value: 'NEW', path: '/app', domain: null }]
   const at = (path: string) => [
     ...selectVaultHopCookies('sid=NEW; flat=1', scoped, new URL(path, origin)).cookies.keys(),
   ]

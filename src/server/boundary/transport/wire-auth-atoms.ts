@@ -38,7 +38,13 @@ import {
 import type { NamedSecret } from '../../redact.ts'
 import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
-import { type PersonaStoreHop, RenewedCookieLedger } from './renewed-cookie-lineage.ts'
+import { cookieCodec } from '../auth/auth-credential-codec.ts'
+import type { CookieSlotScope } from './broker-hop-cookies.ts'
+import {
+  type PersonaStoreHop,
+  RenewedCookieLedger,
+  type ScopedCookieMint,
+} from './renewed-cookie-lineage.ts'
 import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 
 import type {
@@ -65,6 +71,8 @@ export interface RenewedPersonaCustody {
   readonly personaHandle: string
   readonly atomHmacs: readonly WireBindingHmac[]
   readonly rootHmacs: readonly WireBindingHmac[]
+  readonly jarId: WireBindingHmac
+  readonly cookieScopes: readonly string[]
 }
 
 /**
@@ -330,10 +338,14 @@ export type WireAuthJar =
       readonly jarId: string
       /** The persona vault's cookies for this hop, those a jar rotation superseded included. */
       readonly vaultCookies: ReadonlyMap<string, string>
+      /** Custody scope of each vault cookie whose scope is known. */
+      readonly vaultCookieScopes: ReadonlyMap<string, CookieSlotScope>
       readonly jarCookieNames: readonly string[]
       /** The host withheld or isolated a credential of the hop. */
       readonly credentialsWithheld: boolean
       readonly status: number
+      /** The hop answered, or was reached by, a followed redirect. */
+      readonly inRedirectChain: boolean
       readonly setCookieTruncated: boolean
     }
   | { readonly kind: 'visitor' }
@@ -377,8 +389,26 @@ function personaStoreHopOf(
     vaultCookies: new Map(
       [...jar.vaultCookies].map(([name, value]) => [name, custody.bind(runKey, value.trim())]),
     ),
+    vaultCookieScopes: jar.vaultCookieScopes,
     jarCookieNames: new Set(jar.jarCookieNames),
   }
+}
+
+/** Every cookie the response minted, with the slot a browser stores it in (`null`: a browser drops the line). */
+function scopedMints(
+  custody: BrokerWireAuthCustody,
+  runKey: string,
+  input: WireAuthCustodyInput,
+): ScopedCookieMint[] {
+  return setCookiesOf(custody, runKey, input).flatMap(({ line, transition }) => {
+    if (transition.kind !== 'minted') return []
+    const { name, valueHmac } = transition
+    const slot = cookieCodec.parseSetCookieRecord(line, input.url)
+    // A CHIPS cookie lives in a jar of its own, beside the vault's.
+    const scope =
+      slot === null || slot.partitioned === true ? null : { path: slot.path, domain: slot.domain }
+    return [{ name, valueHmac, scope }]
+  })
 }
 
 /** Whether the host or the caller changed what the persona's own session would have sent. */
@@ -415,26 +445,27 @@ export function noteRenewedCookies(
       ])
     return { atoms: [...atoms], renewedPersona: null }
   }
-  const roots = new Set<WireBindingHmac>()
-  const stamped = atoms.map((atom): VaultStampedAtom => {
-    const root = atom.vaultOrigin === 'in_run_jar' ? ledger.rootOf(hop, atom) : null
-    if (root === null) return atom
-    roots.add(root)
-    return { ...atom, vaultOrigin: 'renewed_persona_jar' }
+  const renewed = ledger.renewedOn(hop, atoms)
+  ledger.notePersonaHop(hop, atoms, {
+    status: input.jar.status,
+    inRedirectChain: input.jar.inRedirectChain,
+    setCookieTruncated: input.jar.setCookieTruncated,
+    cleared: transitions.some(t => t.kind === 'cleared'),
+    mints: scopedMints(custody, runKey, input),
   })
-  const { status, setCookieTruncated } = input.jar
-  ledger.notePersonaHop(hop, atoms, { status, setCookieTruncated, transitions })
-  const renewed = stamped.filter(a => a.vaultOrigin === 'renewed_persona_jar')
+  if (renewed.size === 0) return { atoms: [...atoms], renewedPersona: null }
+  const links = [...renewed]
   return {
-    atoms: stamped,
-    renewedPersona:
-      renewed.length === 0
-        ? null
-        : {
-            personaHandle: hop.personaHandle,
-            atomHmacs: renewed.map(a => a.valueHmac),
-            rootHmacs: [...roots].sort(),
-          },
+    atoms: atoms.map(a => (renewed.has(a) ? { ...a, vaultOrigin: 'renewed_persona_jar' } : a)),
+    renewedPersona: {
+      personaHandle: hop.personaHandle,
+      atomHmacs: links.map(([atom]) => atom.valueHmac),
+      rootHmacs: [...new Set(links.map(([, link]) => link.root))].sort(),
+      jarId: custody.bind(runKey, JSON.stringify(['jar_id', hop.jarId])),
+      cookieScopes: links
+        .map(([atom, { scope }]) => JSON.stringify([atom.name, scope.path, scope.domain]))
+        .sort(),
+    },
   }
 }
 
@@ -493,23 +524,27 @@ export function wireCredentialAtomsOf(
   return atoms.sort(byAtom)
 }
 
-function cookieTransitions(
+const cookieTransitions = (...args: Parameters<typeof setCookiesOf>): SetCookieTransition[] =>
+  setCookiesOf(...args).map(({ transition }) => transition)
+
+/** Every readable `Set-Cookie` line of the response and what it did. */
+function setCookiesOf(
   custody: BrokerWireAuthCustody,
   runKey: string,
   input: WireAuthCustodyInput,
-): SetCookieTransition[] {
+): { readonly line: string; readonly transition: SetCookieTransition }[] {
   const raw = input.rawResponseHeaders['set-cookie']
   const lines = raw === undefined ? [] : (Array.isArray(raw) ? raw : [raw]).flatMap(setCookieLines)
-  const out: SetCookieTransition[] = []
+  const out: { readonly line: string; readonly transition: SetCookieTransition }[] = []
   for (const line of lines) {
     const cookie = setCookieAttributes(line)
     if (!cookie) continue
     const expiresAt = setCookieExpiresAt(cookie, input.nowMs)
-    out.push(
+    const transition: SetCookieTransition =
       cookie.value === '' || (expiresAt !== undefined && expiresAt <= input.nowMs)
         ? { kind: 'cleared', name: cookie.name }
-        : { kind: 'minted', name: cookie.name, valueHmac: custody.bind(runKey, cookie.value) },
-    )
+        : { kind: 'minted', name: cookie.name, valueHmac: custody.bind(runKey, cookie.value) }
+    out.push({ line, transition })
   }
   return out
 }

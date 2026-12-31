@@ -193,8 +193,10 @@ export type SetCookieTransition =
  * C104a W0-A2: the persona whose vault custody the broker put on one hop's wire. `persona`: the broker transmitted
  * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed.
  * `renewed_persona`: no vault atom rode, but `atomHmacs` are session cookies the server renewed, link by link, from the
- * persona's vault values `rootHmacs`; a rule that needs the vault value itself keeps reading `persona` only. `unbound`:
- * the hop carried neither (anonymous, caller-minted, or an unattested jar cookie).
+ * persona's vault values `rootHmacs`, inside the one session jar `jarId` (HMAC) and the exact vault slots `cookieScopes`
+ * (`[name, path, domain]` JSON); a rule that needs the vault value itself keeps reading `persona` only. The link between
+ * two hops is their own `setCookieTransitions`. `unbound`: the hop carried neither (anonymous, caller-minted, or an
+ * unattested jar cookie).
  */
 export type HostPersonaBinding =
   | {
@@ -207,6 +209,8 @@ export type HostPersonaBinding =
       readonly personaHandle: string
       readonly atomHmacs: readonly WireBindingHmac[]
       readonly rootHmacs: readonly WireBindingHmac[]
+      readonly jarId: WireBindingHmac
+      readonly cookieScopes: readonly string[]
     }
   | { readonly kind: 'unbound' }
 
@@ -269,7 +273,10 @@ export function freezeHostWireAuthCustody(
             ...binding,
             atomHmacs: Object.freeze([...binding.atomHmacs]),
             ...(binding.kind === 'renewed_persona'
-              ? { rootHmacs: Object.freeze([...binding.rootHmacs]) }
+              ? {
+                  rootHmacs: Object.freeze([...binding.rootHmacs]),
+                  cookieScopes: Object.freeze([...binding.cookieScopes]),
+                }
               : {}),
           },
     ),

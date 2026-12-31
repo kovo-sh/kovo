@@ -129,6 +129,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-shared"
+            ],
+            "jarId": "hmac:r1-jar-hr_admin",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -164,7 +168,7 @@
             {
               "kind": "minted",
               "name": "sid",
-              "valueHmac": "hmac:r1-sid-bob-12"
+              "valueHmac": "hmac:r1-sid-bob-3"
             }
           ],
           "livenessAblatedAtomHmac": null,
@@ -176,6 +180,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-shared"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -211,7 +219,7 @@
             {
               "kind": "minted",
               "name": "sid",
-              "valueHmac": "hmac:r1-sid-bob-13"
+              "valueHmac": "hmac:r1-sid-bob-4"
             }
           ],
           "livenessAblatedAtomHmac": null,
@@ -223,6 +231,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-shared"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -270,6 +282,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-shared"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -383,6 +399,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-hr_admin"
+                  ],
+                  "jarId": "hmac:r1-jar-hr_admin",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }
@@ -443,7 +463,7 @@
                   {
                     "kind": "minted",
                     "name": "sid",
-                    "valueHmac": "hmac:r1-sid-bob-12"
+                    "valueHmac": "hmac:r1-sid-bob-3"
                   }
                 ],
                 "livenessAblatedAtomHmac": null,
@@ -455,6 +475,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-bob"
+                  ],
+                  "jarId": "hmac:r1-jar-bob",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }
@@ -507,7 +531,7 @@
                   {
                     "kind": "minted",
                     "name": "sid",
-                    "valueHmac": "hmac:r1-sid-bob-13"
+                    "valueHmac": "hmac:r1-sid-bob-4"
                   }
                 ],
                 "livenessAblatedAtomHmac": null,
@@ -519,6 +543,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-bob"
+                  ],
+                  "jarId": "hmac:r1-jar-bob",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }
@@ -591,6 +619,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-bob"
+                  ],
+                  "jarId": "hmac:r1-jar-bob",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }
@@ -708,6 +740,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-shared"
+                  ],
+                  "jarId": "hmac:r1-jar-hr_admin",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }
@@ -768,7 +804,7 @@
                   {
                     "kind": "minted",
                     "name": "sid",
-                    "valueHmac": "hmac:r1-sid-bob-12"
+                    "valueHmac": "hmac:r1-sid-bob-3"
                   }
                 ],
                 "livenessAblatedAtomHmac": null,
@@ -780,6 +816,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-shared"
+                  ],
+                  "jarId": "hmac:r1-jar-bob",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }
@@ -832,7 +872,7 @@
                   {
                     "kind": "minted",
                     "name": "sid",
-                    "valueHmac": "hmac:r1-sid-bob-13"
+                    "valueHmac": "hmac:r1-sid-bob-4"
                   }
                 ],
                 "livenessAblatedAtomHmac": null,
@@ -844,6 +884,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-shared"
+                  ],
+                  "jarId": "hmac:r1-jar-bob",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }
@@ -916,6 +960,10 @@
                   ],
                   "rootHmacs": [
                     "hmac:r1-vault-shared"
+                  ],
+                  "jarId": "hmac:r1-jar-bob",
+                  "cookieScopes": [
+                    "[\"sid\",\"/\",\"app-a.example\"]"
                   ]
                 }
               }

@@ -44,7 +44,11 @@ import {
   bindEvidence,
   operationRequirement,
 } from '../support/evidence-binding.ts'
-import { sealedPersonaSession } from '../support/evidence-binding-types.ts'
+import {
+  renewedWithin,
+  sealedPersonaSession,
+  sharesSealedLineage,
+} from '../support/evidence-binding-types.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { exchangeIsPostRedirectGet, foldSealedOutcome } from '../support/typed-outcome.ts'
 import {
@@ -528,9 +532,8 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   // P28-K2: sealed custody compares by run-scoped atom HMAC; a shared value or a sealed-vs-header pair never proves two.
   const custody = a.wireAuthCustody !== null || b.wireAuthCustody !== null
   if (custody && !['distinct', 'none'].includes(principalCredParity(a, b))) return true
-  // Two labels over one vault value stay one credential after the server renews each into its own cookie.
-  const roots = new Set(sealedPersonaSession(a.wireAuthCustody)?.rootHmacs)
-  if (sealedPersonaSession(b.wireAuthCustody)?.rootHmacs.some(h => roots.has(h))) return true
+  // Two labels over one vault value stay one credential after the server renews either into its own cookie.
+  if (sharesSealedLineage(a.wireAuthCustody, b.wireAuthCustody)) return true
   const ea = credentialHeaderEntries(a),
     eb = credentialHeaderEntries(b)
   if (ea.length === 0 || eb.length === 0) return false
@@ -538,16 +541,29 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
 }
 /**
  * A mask replays under `low`'s principal: its header-plane credential fingerprint, or (both sides headerless under
- * sealed persona custody) the sealed actor over one identical custody atom set, where a session cookie the server renewed
- * between the two reads stands for the vault value it descends from; any other atom set is unobserved.
+ * sealed persona custody) the sealed actor over one identical custody atom set, or over the cookies the server renewed
+ * from it between the two reads, in one jar and slot (`renewedWithin`); any other atom set is unobserved.
  */
-function maskPrincipal(low: FactExchange, m: FactExchange) {
-  const [a, b] = [low, m].map(x =>
-    credentialHeaderEntries(x).length === 0 ? sealedPersonaSession(x.wireAuthCustody) : null,
+function maskPrincipal(
+  v: EvidenceView | null,
+  all: readonly FactExchange[],
+  low: FactExchange,
+  m: FactExchange,
+) {
+  const sealed = [low, m].every(
+    x =>
+      credentialHeaderEntries(x).length === 0 && sealedPersonaSession(x.wireAuthCustody) !== null,
   )
-  if (!a || !b) return { dimension: 'principal' as const, claim: low, citation: m }
-  const same =
-    principalCredParity(low, m) === 'same' || (a.session === b.session && a.others === b.others)
+  if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
+  const renewed = (a: FactExchange, b: FactExchange): boolean =>
+    isHttp2xx(a.status) &&
+    placedBefore(v, a, b) &&
+    renewedWithin(
+      a,
+      all.filter(x => isHttp2xx(x.status) && placedBefore(v, a, x) && placedBefore(v, x, b)),
+      b,
+    )
+  const same = principalCredParity(low, m) === 'same' || renewed(low, m) || renewed(m, low)
   return actorIdRequirement(low.canonicalActor, same ? m.canonicalActor : null)
 }
 const isRedactedValue = (v: unknown): boolean =>
@@ -662,11 +678,17 @@ const plane = (x: FactExchange) => ({
   ),
 })
 /** C-BIND-2D: `m` replays priv's exact request (operation, origin, object, headers) under the bypass principal. */
-const bindMask = (v: EvidenceView | null, priv: FactExchange, low: FactExchange, m: FactExchange) =>
+const bindMask = (
+  v: EvidenceView | null,
+  all: readonly FactExchange[],
+  priv: FactExchange,
+  low: FactExchange,
+  m: FactExchange,
+) =>
   bindEvidence([
     operationRequirement(priv, m),
     { dimension: 'object', via: 'impact_step', claim: step(v, priv), citation: step(v, m) },
-    maskPrincipal(low, m),
+    maskPrincipal(v, all, low, m),
     { dimension: 'requestPlane', claim: plane(priv), citation: plane(m) },
   ])
 const BRACKET_REASON = 'bypass must be bracketed by masked replays under its own credentials'
@@ -901,7 +923,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       side.length === 0
         ? [{ bound: false as const, kind: 'missing' as const }]
         : side.map(m => {
-            const b = bindMask(view, priv, low, m)
+            const b = bindMask(view, graph.exchanges, priv, low, m)
             // A reshaped replay is missing mask evidence, never proof the bypass closed (no false retest `fixed`).
             return !b.bound && 'dimension' in b && b.dimension === 'requestPlane'
               ? { ...b, kind: 'missing' as const }
@@ -1033,7 +1055,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
   // request, so it fails closed; `object_not_exact` is observed: two recorded requests that differ.
   const recordDenied = vetoMasks.some(m => {
     if (maskKinds.get(m) !== 'record_denied') return false
-    const b = bindMask(view, priv, low, m)
+    const b = bindMask(view, graph.exchanges, priv, low, m)
     return b.bound || (b.kind === 'missing' && b.reason !== 'object_not_exact')
   })
   if (recordDenied && !crossTenant)

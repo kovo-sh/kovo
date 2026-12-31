@@ -90,6 +90,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-alice"
+            ],
+            "jarId": "hmac:r1-jar-alice",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -130,6 +134,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-alice"
+            ],
+            "jarId": "hmac:r1-jar-alice",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -167,6 +175,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-alice"
+            ],
+            "jarId": "hmac:r1-jar-alice",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -204,6 +216,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-bob"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -241,6 +257,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-bob"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -278,6 +298,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-bob"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -315,6 +339,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-bob"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -352,6 +380,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-bob"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -389,6 +421,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-bob"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }
@@ -426,6 +462,10 @@
             ],
             "rootHmacs": [
               "hmac:r1-vault-bob"
+            ],
+            "jarId": "hmac:r1-jar-bob",
+            "cookieScopes": [
+              "[\"sid\",\"/\",\"app-a.example\"]"
             ]
           }
         }

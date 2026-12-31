@@ -87,28 +87,32 @@ function sealGuestAtomHmacs(
   const kept = (raw as readonly string[]).filter(h => cookies.has(h) && !persona.has(h))
   return Object.freeze([...new Set(kept)]) as readonly WireBindingHmac[]
 }
-const hmacList = (raw: unknown): readonly string[] | null =>
+const textList = (raw: unknown): readonly string[] | null =>
   Array.isArray(raw) && raw.length > 0 && (raw as readonly unknown[]).every(nonBlank)
     ? Object.freeze([...(raw as readonly string[])])
     : null
 /**
  * Seal a `renewed_persona` binding: every renewed value rode the request as a cookie, none is also a vault value it claims
- * to descend from, and it names those vault values. Anything else is malformed (`null`).
+ * to descend from, and it names those vault values, the jar and the cookie slots. Anything else is malformed (`null`).
  */
 function sealRenewedBinding(
   b: Readonly<Record<string, unknown>>,
   atoms: readonly WireCredentialAtom[],
 ): HostWireAuthCustody['hostPersonaBinding'] | null {
-  const atomHmacs = hmacList(b.atomHmacs),
-    rootHmacs = hmacList(b.rootHmacs),
+  const atomHmacs = textList(b.atomHmacs),
+    rootHmacs = textList(b.rootHmacs),
+    cookieScopes = textList(b.cookieScopes),
     cookies = new Set<string>(atoms.filter(a => a.carrier === 'cookie').map(a => a.valueHmac))
-  if (!nonBlank(b.personaHandle) || atomHmacs === null || rootHmacs === null) return null
+  if (!nonBlank(b.personaHandle) || !nonBlank(b.jarId)) return null
+  if (atomHmacs === null || rootHmacs === null || cookieScopes === null) return null
   if (!atomHmacs.every(h => cookies.has(h) && !rootHmacs.includes(h))) return null
   return Object.freeze({
     kind: 'renewed_persona',
     personaHandle: b.personaHandle,
     atomHmacs,
     rootHmacs,
+    jarId: b.jarId,
+    cookieScopes,
   }) as HostWireAuthCustody['hostPersonaBinding']
 }
 /**
@@ -166,37 +170,90 @@ export function sealWireAuthCustody(
 /**
  * P28-K2: the persona session the broker attests on this hop's wire (`null`: none). A vault-injected `Cookie` (or header)
  * never rides the recorded caller header plane, so only host-sealed custody attests it: a `persona` or `renewed_persona`
- * binding, nothing withheld, and >= 1 bound atom on the wire that is not guest-stamped. Absent, unprojected, `unbound`,
- * guest-only, ablated or atom-free custody attests nothing (the header plane alone decides). `session` names the vault
+ * binding, nothing withheld, and >= 1 bound atom on the wire, none of them guest-stamped. Absent, unprojected, `unbound`,
+ * partly guest, ablated or atom-free custody attests nothing (the header plane alone decides). `session` names the vault
  * values the bound atoms are or descend from; `others` names every remaining atom.
  */
 export function sealedPersonaSession(c: SealedWireAuthCustody): {
   readonly session: string
   readonly others: string
-  readonly rootHmacs: readonly WireBindingHmac[]
+  readonly bound: readonly WireCredentialAtom[]
+  /** The jar and cookie slots of a renewed session; `null`: the vault values themselves rode. */
+  readonly renewedIn: string | null
 } | null {
   if (c === null || c.hostPersonaBinding.kind === 'unbound' || c.livenessAblatedAtomHmac !== null)
     return null
   const b = c.hostPersonaBinding,
-    bound = new Set<string>(b.atomHmacs),
-    guest = new Set<string>(c.guestAtomHmacs ?? [])
-  if (!c.wireCredentialAtoms.some(a => bound.has(a.valueHmac) && !guest.has(a.valueHmac)))
-    return null
+    claimed = new Set<string>(b.atomHmacs),
+    guest = new Set<string>(c.guestAtomHmacs ?? []),
+    bound = c.wireCredentialAtoms.filter(a => claimed.has(a.valueHmac))
+  if (bound.length === 0 || bound.some(a => guest.has(a.valueHmac))) return null
   const rootHmacs = b.kind === 'renewed_persona' ? b.rootHmacs : b.atomHmacs
   const key = (a: WireCredentialAtom) => JSON.stringify([a.carrier, a.name, a.valueHmac])
-  const slots = c.wireCredentialAtoms
-    .filter(a => bound.has(a.valueHmac))
-    .map(a => JSON.stringify([a.carrier, a.name]))
+  const slots = bound.map(a => JSON.stringify([a.carrier, a.name]))
   return {
     session: JSON.stringify([b.personaHandle, [...new Set(rootHmacs)].sort(), slots.sort()]),
     others: JSON.stringify(
       c.wireCredentialAtoms
-        .filter(a => !bound.has(a.valueHmac))
+        .filter(a => !claimed.has(a.valueHmac))
         .map(key)
         .sort(),
     ),
-    rootHmacs,
+    bound,
+    renewedIn:
+      b.kind === 'renewed_persona' ? JSON.stringify([b.jarId, [...b.cookieScopes].sort()]) : null,
   }
+}
+/**
+ * Whether two custodies hold one credential once each renewal is read as the vault value it descends from: a vault value
+ * behind either side's persona binding is also behind the other's, or rides the other's wire on any carrier (a cookie
+ * beside a vault header included). Read whatever the hops withheld: an alias is never cleared by an ablated hop.
+ */
+export function sharesSealedLineage(a: SealedWireAuthCustody, b: SealedWireAuthCustody): boolean {
+  if (a === null || b === null) return false
+  const rootsOf = ({ hostPersonaBinding: p }: NonNullable<SealedWireAuthCustody>) =>
+    p.kind === 'renewed_persona' ? p.rootHmacs : p.kind === 'persona' ? p.atomHmacs : []
+  const reaches = (x: typeof a, y: typeof b): boolean => {
+    const held = new Set([...rootsOf(y), ...y.wireCredentialAtoms.map(t => t.valueHmac)])
+    return rootsOf(x).some(h => held.has(h))
+  }
+  return reaches(a, b) || reaches(b, a)
+}
+/** What {@link renewedWithin} reads of an exchange. */
+interface CustodyHop {
+  readonly wireAuthCustody: SealedWireAuthCustody
+}
+/**
+ * Whether `last` rides the session `first` rode, renewed since: every bound cookie of `last` is the one `first` carried,
+ * or was minted for it link by link by `Set-Cookie` transitions the transcript holds. The first link is `first`'s own
+ * response or a later hop's; every hop past `first` is a renewed hop of the same persona, vault values, jar and cookie
+ * slots, so a value renewed before the window, in another jar or at another path is never reached. `between`: the
+ * exchanges sent after `first` completed and completed before `last` was sent, in completion order. The caller admits
+ * only `2xx` hops: no other response renews a session.
+ */
+export function renewedWithin(
+  first: CustodyHop,
+  between: readonly CustodyHop[],
+  last: CustodyHop,
+): boolean {
+  const from = sealedPersonaSession(first.wireAuthCustody),
+    to = sealedPersonaSession(last.wireAuthCustody)
+  if (!from || !to || to.renewedIn === null) return false
+  if (from.session !== to.session || from.others !== to.others) return false
+  if (from.renewedIn !== null && from.renewedIn !== to.renewedIn) return false
+  const key = (name: string, valueHmac: string) => JSON.stringify([name, valueHmac])
+  const reached = new Set(from.bound.map(a => key(a.name, a.valueHmac)))
+  for (const hop of [first, ...between]) {
+    const s = sealedPersonaSession(hop.wireAuthCustody)
+    if (!s) continue
+    if (hop !== first && (s.session !== to.session || s.renewedIn !== to.renewedIn)) continue
+    const sets = hop.wireAuthCustody?.setCookieTransitions ?? []
+    for (const { name } of s.bound.filter(a => reached.has(key(a.name, a.valueHmac)))) {
+      const [only, ...more] = sets.filter(t => t.name === name)
+      if (only?.kind === 'minted' && more.length === 0) reached.add(key(name, only.valueHmac))
+    }
+  }
+  return to.bound.every(a => reached.has(key(a.name, a.valueHmac)))
 }
 /**
  * C104a W0-A1 actor identity (`null` = anonymous): a broker `persona` binding decides it (the vault handle), and so does
