@@ -4,6 +4,10 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, type TestContext } from 'node:test'
+import {
+  buildCoverageGapReport,
+  formatCoverageGapMarkdown,
+} from '../../src/server/app/export/coverage-gaps/coverage-gaps.ts'
 import { listenDisposable } from './disposable.ts'
 import { mintedLogin } from './isolated-mint.ts'
 import {
@@ -238,7 +242,18 @@ export async function rig(
       .listKernelInputSnapshots(rt.cell.run.id)
       .filter(row => row.outcome === 'confirmed' || row.reasonCode === 'effect_policy_open')
       .map(row => `${row.oracle}:${row.outcome}:${row.reasonCode ?? ''}`)
-  return Object.assign(rt, { eventCount, leakClaims })
+  /** The pages the run log says were not judged. */
+  const notJudged = () =>
+    shared.storage.runTelemetryRows
+      .coverageTelemetry(rt.cell.run.id)
+      .events.filter(e => e.kind === 'coding_prove.page_not_judged')
+  /** The run's `not_judged` coverage gaps, and the report section that lists them. */
+  const notJudgedGaps = () => {
+    const report = buildCoverageGapReport(shared.storage, rt.cell.run.id)
+    const gaps = report.gaps.filter(g => g.kind === 'not_judged')
+    return { gaps, markdown: formatCoverageGapMarkdown(report) }
+  }
+  return Object.assign(rt, { origin, eventCount, leakClaims, notJudged, notJudgedGaps })
 }
 
 export const plant = `const [a, b] = kovo.personas

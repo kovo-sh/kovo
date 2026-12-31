@@ -8,6 +8,7 @@ import type { ProveHostCore } from '../prove-host-core.ts'
 import type { HostPersonaSession } from '../prove-host-persona-sessions.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
+import type { MadeUpTwinPage, UnusableTwinAnswer } from './round-choreography-state.ts'
 
 /** The lane of a read sent as an account nobody has, in the form of a real one's. */
 export type MadeUpTwinLane = Extract<RuntimeHostCookieCustody, { readonly kind: 'made_up_twin' }>
@@ -60,14 +61,23 @@ function signedInLane(
   }
 }
 
+/** The page `probe` read. */
+export const madeUpTwinPageOf = ({
+  origin,
+  method,
+  path,
+}: RecordedProveExchange): MadeUpTwinPage => ({ origin, method: method.toUpperCase(), path })
+
 /** Record that nobody knows whether any cookie opens `probe`'s page: each claim it could refute ends unjudged. */
 export function noteUnobservedTwin(
   core: ProveHostCore,
   state: RoundState,
-  { exchangeId: probeExchangeId }: RecordedProveExchange,
-  reason: string,
+  probe: RecordedProveExchange,
+  answer: UnusableTwinAnswer,
 ): void {
-  const outcome = { kind: 'unobserved', probeExchangeId, reason } as const
+  const { exchangeId: probeExchangeId } = probe
+  const page = madeUpTwinPageOf(probe)
+  const outcome = { kind: 'unobserved', page, probeExchangeId, answer } as const
   state.choreography.madeUpTwins.set(probeExchangeId, outcome)
   core.onCounter?.('coding_prove.anon_control.made_up_twin_unobserved')
 }

@@ -9,6 +9,7 @@
  * before the builder, which releases the preparation's held kernel verdicts to storage.
  */
 import type { SettlementArm } from './choreography/arm-plan.ts'
+import type { UnusableTwinAnswer } from './choreography/round-choreography-state.ts'
 import type { RoleOverlay } from './choreography/universal-set.ts'
 import type {
   ArmEvidence,
@@ -20,6 +21,7 @@ import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_ARM_SETTLEMENTS,
 } from './oracles/generated-oracle-settlements.ts'
+import { assertNever } from '../../run-status.ts'
 import { prepareTerminalRound } from './preparations/terminal.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
 import { publicServeBearingOf, resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -36,20 +38,52 @@ const publicServeRefutes = (oracle: string, route: ClaimRoute): boolean =>
     : route.spec.effectPlane === 'state' &&
       publicServeBearingOf(route.spec.sealedAs ?? route.canonical) === 'refutes'
 
+/** The answer as the rejection hint spells it. */
+function answerText(answer: UnusableTwinAnswer): string {
+  switch (answer.kind) {
+    case 'http_status':
+      return `http_${answer.status}`
+    case 'no_response':
+      return answer.reason
+    default:
+      return assertNever(answer, 'UnusableTwinAnswer')
+  }
+}
+
+/** Report, once per round, each page whose made-up read decided whether the claim could be judged. */
+function reportMadeUpTwins({ core, state, input }: ProjectorSettlementContext): void {
+  const { madeUpTwins, reportedTwins } = state.choreography
+  const isBlocked = [...madeUpTwins.values()].some(t => t.kind === 'unobserved')
+  for (const [probeExchangeId, twin] of madeUpTwins) {
+    // One unanswered page leaves the whole claim open, so an answered one beside it is not judged yet.
+    if (isBlocked && twin.kind === 'settled') continue
+    const key = `${input.oracle}\0${probeExchangeId}`
+    if (reportedTwins.has(key)) continue
+    reportedTwins.add(key)
+    const outcome =
+      twin.kind === 'settled'
+        ? ({ kind: 'judged' } as const)
+        : ({ kind: 'not_judged', answer: twin.answer } as const)
+    core.onMadeUpTwin?.({ claim: input.oracle, page: twin.page, outcome })
+  }
+}
+
 /**
  * The unjudged end of a claim a public page would refute, when the host asked for the page with made-up credentials and
  * got no usable answer: nobody knows whether any cookie opens it. `null`: nothing is missing, so the arm settles.
  */
 function unobservedMadeUpTwinRejection(
-  { state, input }: ProjectorSettlementContext,
+  ctx: ProjectorSettlementContext,
   route: ClaimRoute,
 ): RoundExecutionResult | null {
+  const { state, input } = ctx
   if (!publicServeRefutes(input.oracle, route)) return null
+  reportMadeUpTwins(ctx)
   for (const twin of state.choreography.madeUpTwins.values()) {
     if (twin.kind === 'settled') continue
     const hint =
       `the host re-sent the probed read ${twin.probeExchangeId} with made-up credentials and got no usable answer ` +
-      `(${twin.reason}), so the page may be open to any cookie: the claim is unjudged, prove it again once the target answers`
+      `(${answerText(twin.answer)}), so the page may be open to any cookie: the claim is unjudged, prove it again once the target answers`
     return rejectedSettlement(inferPathTemplate(input, state), 'refuter_unsent', hint, input.oracle)
   }
   return null

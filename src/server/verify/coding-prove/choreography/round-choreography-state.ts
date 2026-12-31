@@ -7,14 +7,45 @@ import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { CsrfSurfaceOutcome } from './csrf-surface-custody.ts'
 import { CandidateTranscriptOverlay } from './transcript-overlay.ts'
 
+/** The page a made-up read asked for: its path carries no query, so the run log stays free of secrets. */
+export interface MadeUpTwinPage {
+  readonly origin: string
+  readonly method: string
+  readonly path: string
+}
+
+/** What came back instead of a usable answer: a `429` / `5xx`, or nothing (`reason`: why). */
+export type UnusableTwinAnswer =
+  | { readonly kind: 'http_status'; readonly status: number }
+  | { readonly kind: 'no_response'; readonly reason: string }
+
+/** Whether the made-up read of `page` let the host judge `claim`, reported once per round, page and claim. */
+export interface MadeUpTwinReport {
+  readonly claim: string
+  readonly page: MadeUpTwinPage
+  readonly outcome:
+    | { readonly kind: 'judged' }
+    | { readonly kind: 'not_judged'; readonly answer: UnusableTwinAnswer }
+}
+
 /**
  * What the round learned from asking for a probe's page with made-up credentials. `settled`: the target answered, and
  * `isPublic` when it served the owner's planted value, so any cookie opens the page. `unobserved`: the send failed, or the
- * target answered it `429` / `5xx`, so whether any cookie opens the page is unknown (`reason`: why).
+ * target answered it `429` / `5xx`, so whether any cookie opens the page is unknown (`answer`: what came back).
  */
 export type MadeUpTwinOutcome =
-  | { readonly kind: 'settled'; readonly exchangeId: string; readonly isPublic: boolean }
-  | { readonly kind: 'unobserved'; readonly probeExchangeId: string; readonly reason: string }
+  | {
+      readonly kind: 'settled'
+      readonly page: MadeUpTwinPage
+      readonly exchangeId: string
+      readonly isPublic: boolean
+    }
+  | {
+      readonly kind: 'unobserved'
+      readonly page: MadeUpTwinPage
+      readonly probeExchangeId: string
+      readonly answer: UnusableTwinAnswer
+    }
 
 export interface RoundChoreographyState {
   /** The arms the round's current probe bracket dispatched, by demand (`choreography/control-arm-builders.ts`). */
@@ -27,6 +58,8 @@ export interface RoundChoreographyState {
   readonly measuredLimits: Set<string>
   /** The one made-up twin asked per probe, by the probe's exchange id (`anon-control.ts` `sendMadeUpTwin`). */
   readonly madeUpTwins: Map<string, MadeUpTwinOutcome>
+  /** The (claim, probe) pairs whose made-up read was reported (`prepared-arm-settlement.ts`): a tactic pass repeats none. */
+  readonly reportedTwins: Set<string>
   /** The exchange a settlement found inside its burst window (`burstContaminatedBy`; `null`: none voided one). */
   burstIntruder: string | null
 }
@@ -37,5 +70,6 @@ export const newRoundChoreographyState = (): RoundChoreographyState => ({
   transcript: new CandidateTranscriptOverlay(),
   measuredLimits: new Set(),
   madeUpTwins: new Map(),
+  reportedTwins: new Set(),
   burstIntruder: null,
 })
