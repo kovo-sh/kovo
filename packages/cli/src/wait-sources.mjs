@@ -5,7 +5,8 @@ import { activeRuns } from './active-scans.mjs'
 import { KEY_RECEIVED, keyTurn } from './model-key-state.mjs'
 import { listWorkspace, rpcCall, RpcServerError } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
-import { connect, isServerGone, runLine, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
+import { connect, isServerGone, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
+import { runLine } from './scan-overview.mjs'
 import { cutOffScans, isScanAtWork, readScan, scanAnswered } from './scan-record.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
@@ -18,8 +19,8 @@ import { assertNever, CliError } from './util.mjs'
 /**
  * @typedef {{ step: import('./setup-job-report.mjs').JobStep, poll: { progress: any, startedAt: number } }} ShownJob
  * @typedef {{ kind: 'going', id: string, what: string, onUser: boolean, mark: import('./agent-wait.mjs').WaitedFor | null,
- *   line: string | null, job: ShownJob | null }} Going `what`: a noun for the agent; `onUser`: only the user can go on; `mark`: tell the
- *   process that brings it that an agent waits; `line`, `job`: what a person's terminal shows of it
+ *   line: string | null, job: ShownJob | null, runData: any }} Going `what`: a noun for the agent; `onUser`: only the user can go on;
+ *   `mark`: tell the process that brings it that an agent waits; `line`, `job`, `runData` (a scan): what a person's terminal shows of it
  * @typedef {{ kind: 'over', id: string, said: string | null, core: string | null, early: 'news' | 'known' | 'nothing', failed: boolean,
  *   came: boolean, runId: string | null, runData: any, lab: string | null }} Over `said`: null when somebody else has read how it ended;
  *   `core`: what of `said` the answer of `kovo status` may say already; `early`: what it is to a wait that begins after it: `news` ends it,
@@ -30,7 +31,7 @@ import { assertNever, CliError } from './util.mjs'
  */
 
 /** @param {string} id @param {string} what @param {Partial<Going>} more @returns {Going} */
-const going = (id, what, more) => ({ kind: 'going', id, what, onUser: false, mark: null, line: null, job: null, ...more })
+const going = (id, what, more) => ({ kind: 'going', id, what, onUser: false, mark: null, line: null, job: null, runData: null, ...more })
 
 /** @param {string} id @param {string | null} said @param {Partial<Over>} more @returns {Over} */
 const over = (id, said, more) => ({
@@ -175,7 +176,7 @@ function scanSource(ctx, flags, home) {
       return [over(id, `Kovo has nothing more on run ${runId}: ${error.message}`, { failed: true })]
     }
     const turn = runTurn(runData)
-    const atWork = at => going(id, `the scan ${runId}`, { line: runLine(runId, at) })
+    const atWork = at => going(id, `the scan ${runId}`, { line: runLine(runId, at), runData })
     const ends = said => over(id, said, { early: isCutOff ? 'news' : 'nothing', runId, runData })
     switch (turn.kind) {
       case 'working':

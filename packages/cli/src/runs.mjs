@@ -18,8 +18,10 @@ import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
 import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
+import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { isScanAtWork, readScan, recordScan, scanAnswered } from './scan-record.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
+import { screenOf } from './terminal-progress.mjs'
 import { isLeftOut, kovoCommand } from './user-command.mjs'
 import { CliError, parseIntOption, parseNumberOption, readState, table } from './util.mjs'
 
@@ -310,9 +312,11 @@ export function cmdRunsInspect(ctx, flags, positionals) {
     const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}${auto}`
       + (seenLive ? ` ${seenLive}` : '')
     if (emit) {
-      const payload = { runId, run: summary, hold, pendingApprovals: pendingApprovals(data), autoApproved, nextCommands: next }
+      const shown = shownScans(resolveHome(ctx, flags.dir), [data])
+      const payload = { runId, run: summary, hold, pendingApprovals: pendingApprovals(data), autoApproved, nextCommands: next, ...shown }
       return emit('ok', message, payload, next)
     }
+    ctx.out(`${scanBlock(resolveHome(ctx, flags.dir), [data], screenOf(process.stdout, ctx)).join('\n')}\n`)
     printSummary(ctx, summary)
     if (autoApproved.length) {
       ctx.out('\nApproved by Kovo itself:')
@@ -638,14 +642,15 @@ async function scan(ctx, flags, emit, onMade) {
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
         + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${WAIT_AGAIN}${personaHint(personas)}`
-      return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url })
+      const shown = await shownNow(ctx, conn, home, runId)
+      return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url, ...shown })
     }
     ctx.out(runId)
     return 0
   }
 
   // 4. Wait until it is over, or until the first hold only the user can lift (approval, budget, pause).
-  data = await runUntilTurn(ctx, conn, home, runId, log, async () => {
+  data = await runUntilTurn(ctx, conn, home, runId, runProgress(ctx, flags, home), async () => {
     if (ctx.now() < deadline) return
     try {
       await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
@@ -661,25 +666,33 @@ async function scan(ctx, flags, emit, onMade) {
 
 /**
  * Look at a run until it is no longer at work.
- * @param {(line: string) => void} log gets a line whenever the run gets on @param {() => Promise<void>} [onLook] runs after each look that
- *   found it at work @returns {Promise<any>} its `runData`
+ * @param {import('./scan-overview.mjs').RunProgressView} view @param {() => Promise<void>} [onLook] runs after each look that found it at work
+ * @returns {Promise<any>} its `runData`
  */
-export async function runUntilTurn(ctx, conn, home, runId, log, onLook = async () => {}) {
-  let last = ''
+export async function runUntilTurn(ctx, conn, home, runId, view, onLook = async () => {}) {
+  let ended = null
+  try {
+    return (ended = await lookUntilTurn(ctx, conn, home, runId, view, onLook))
+  } finally {
+    view.end(ended)
+  }
+}
+
+async function lookUntilTurn(ctx, conn, home, runId, view, onLook) {
+  let hasLooked = false
   for (;;) {
     let data
     try {
       data = await rpcCall(ctx, conn, 'runData', { runId })
     } catch (error) {
       // The first look: nothing was waited for yet.
-      if (last === '' || !isServerGone(error)) throw error
+      if (!hasLooked || !isServerGone(error)) throw error
       throw new RpcError(serverGoneText(runId, error), error.failure, error.hint)
     }
     const turn = runTurn(data)
     if (turn.kind !== 'working' && !(turn.kind === 'scope_open' && isScanAtWork(home, runId))) return data
-    const line = turn.kind === 'working' ? turn.at : 'review/waiting'
-    if (line !== last) log(runLine(runId, line))
-    last = line
+    view.show(data, turn.kind === 'working' ? turn.at : 'review/waiting')
+    hasLooked = true
     await onLook()
     await ctx.sleep(ctx.pollMs ?? RUN_LOOK_MS)
   }
@@ -687,8 +700,6 @@ export async function runUntilTurn(ctx, conn, home, runId, log, onLook = async (
 
 /** How often a wait looks at a run. */
 export const RUN_LOOK_MS = 5_000
-/** @param {string} runId @param {string} at `phase/status` */
-export const runLine = (runId, at) => `[kovo] ${runId.slice(0, 8)} ${at}`
 export const isServerGone = error => error instanceof RpcError && error.failure.kind === 'unreachable'
 /** @param {string} runId @param {Error} error */
 export const serverGoneText = (runId, error) =>
@@ -709,10 +720,11 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) 
   }
   const { budget, personas } = asked
   const url = `${conn.origin}/runs/${runId}`
+  const shown = emit ? shownScans(home, [data]) : {}
   const turn = runTurn(data)
   scanAnswered(home, runId)
-  if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, { ...asked, url })
-  if (turn.kind === 'scope_open') return scopeOpen(ctx, emit, home, runId, { ...asked, url })
+  if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, { ...asked, url, ...shown })
+  if (turn.kind === 'scope_open') return scopeOpen(ctx, emit, home, runId, { ...asked, url, ...shown })
   const written = {}
   const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
   if (sarifFile !== null) written.sarif = writeOutput(ctx, sarifFile, sarif.content)
@@ -730,7 +742,7 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) 
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
   if (emit) {
-    const found = { ...summary, runId, budget, target: asked.target, personas, failOn, url, reports: written, export: exported }
+    const found = { ...summary, runId, budget, target: asked.target, personas, failOn, url, reports: written, export: exported, ...shown }
     const message = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)
     return emit(SCAN_STATUS[exitCode], `${message}${personas === null ? '' : personaHint(personas)}`, found)
   }

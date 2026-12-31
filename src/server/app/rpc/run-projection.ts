@@ -32,6 +32,7 @@ import { liveVerifiedCountsByRun } from '../../storage/repos/reviewed-leads.ts'
 import { countReviewedLeads } from './leads.ts'
 import { findingTextOf } from './run-finding-text.ts'
 import { runLabCopies } from './run-lab-copies.ts'
+import { readRunProgress } from './run-progress.ts'
 import { computeServerScopeRanking, personaScopeOrigins } from './scope-ranking.ts'
 import type { ScopeRankingDeps } from './scope-ranking.ts'
 
@@ -240,8 +241,13 @@ export function buildBoundedRunProjection(
     deps,
   )
 
+  // The one place that says the phase of a run: the dashboard and the CLI show what stands here.
+  const { phase, progress } = readRunProgress(db, detail.run, detail.assignments)
+
   return {
     ...detail,
+    run: { ...detail.run, phase },
+    progress,
     project: toClientProject(detail.project),
     findings: attachFindingProjections(detail.findings, detail.run, detail),
     // Open Tier 2 Judged / Tier 3 Source-Evidenced rows (advisory; never part of any confirmed count).
