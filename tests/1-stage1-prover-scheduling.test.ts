@@ -1,9 +1,8 @@
 /**
- * The Root's footer names the strongest unowned work first (< 10s, `$0`), over the real surface ledger, adapter, footer
- * renderer and production engine:
- *   (a) an operation several personas were served across forks, or served beside another account's `403`, leads the
- *       single-persona list, though a fork's answer is still no cross-persona evidence;
- *   (b) the legend and the brief say nobody owns an unproved row;
+ * What the Root reads of its open work (< 10s, `$0`), over the real surface ledger, adapter, footer renderer and
+ * production engine:
+ *   (a) open operations keep first-seen order, and a fork's answer is no cross-persona evidence;
+ *   (b) the brief says nobody owns an open row;
  *   (c) an open lead with a verified source line on a served operation is named until it is claimed or settled;
  *   (d) the footer counts operations and names every served lead, and `finish_scan` is never held.
  */
@@ -13,10 +12,7 @@ import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
-import {
-  renderRootProgressLegend,
-  type RootFooterKey,
-} from '../src/server/engine/coding-swarm/host-facts.ts'
+import type { RootFooterKey } from '../src/server/engine/coding-swarm/host-facts.ts'
 import { rootFooterSegments } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   rootFooterFactsOf,
@@ -27,6 +23,7 @@ import { servedLeadRowsOf } from '../src/server/engine/coding-swarm/served-lead-
 import { operationKey } from './helpers/branded-seams.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, ORIGIN, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
+import { crossPersonaOps, singlePersonaOps } from './helpers/open-rows.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
@@ -110,7 +107,7 @@ function harness(dirs: readonly string[] = []) {
     board,
     ledger,
     answer: answersOn(ledger),
-    single: () => adapter.coverage().unproved_single_persona_2xx.map(r => r.op),
+    single: () => singlePersonaOps(adapter.coverage().open_operations),
     segment: (key: RootFooterKey) => segments().find(s => s.key === key)?.text ?? '',
     footer: () =>
       segments()
@@ -131,42 +128,17 @@ function harness(dirs: readonly string[] = []) {
   }
 }
 
-describe('(a) unproved_single_persona_2xx order', () => {
-  it('a write two personas were served across forks leads untried reads, and stays no cross-persona evidence', () => {
-    const { adapter, answer, single, segment } = harness()
-    for (let i = 0; i < 30; i++) answer(`GET /${word(i)}`, 'ada', 200)
+describe('(a) operations served to one persona per state', () => {
+  it('keep first-seen order, and two personas served across forks are no cross-persona evidence', () => {
+    const { adapter, answer, single } = harness()
+    const reads = Array.from({ length: 30 }, (_, i) => `GET /${word(i)}`)
+    for (const op of reads) answer(op, 'ada', 200)
     answer('PATCH /orders/7', 'ada', 204, fork('f1'))
     answer('PATCH /orders/7', 'mia', 204, fork('f2'))
-    assert.equal(single()[0], 'PATCH /orders/:id')
-    assert.match(
-      segment('unproved_single_persona_2xx'),
-      /=31 \(reads=30 writes=1 untried_by_others=30\)$/,
-    )
-    assert.deepEqual(adapter.coverage().unproved_cross_persona_2xx, [])
-  })
-
-  it("a 2xx beside another account's 403 leads untried reads, whatever state drew each", () => {
-    const { answer, single, segment } = harness()
-    for (let i = 0; i < 30; i++) answer(`GET /${word(i)}`, 'ada', 200)
     answer('GET /reports', 'ada', 200)
     answer('GET /reports', 'mia', 403)
-    answer('DELETE /keys/7', 'ada', 204, fork('f1'))
-    answer('DELETE /keys/7', 'mia', 403)
-    assert.deepEqual(single().slice(0, 2), ['GET /reports', 'DELETE /keys/:id'])
-    assert.match(segment('unproved_single_persona_2xx'), /=32 \(reads=31 writes=1 /)
-  })
-
-  it('an anonymous 403, a 404 and the served persona refused elsewhere are no such signal', () => {
-    const { answer, single } = harness()
-    answer('GET /first', 'ada', 200)
-    answer('GET /anon', 'ada', 200)
-    answer('GET /anon', 'anon', 403)
-    answer('GET /gone', 'ada', 200)
-    answer('GET /gone', 'mia', 404)
-    answer('GET /self', 'ada', 200)
-    answer('GET /self', 'ada', 403, fork('f1'))
-    answer('GET /last', 'ada', 200)
-    assert.deepEqual(single(), ['GET /first', 'GET /anon', 'GET /gone', 'GET /self', 'GET /last'])
+    assert.deepEqual(single(), [...reads, 'PATCH /orders/:id', 'GET /reports'])
+    assert.deepEqual(crossPersonaOps(adapter.coverage().open_operations), [])
   })
 })
 
@@ -195,11 +167,8 @@ describe('(a) a row leaves on a refutation only', () => {
   })
 })
 
-describe('(b) nobody owns an unproved row', () => {
-  it('the legend and the Root brief say so', () => {
-    const legend = renderRootProgressLegend()
-    assert.doesNotMatch(legend, /assigned formal|open assigned/)
-    assert.match(legend, /kovo-board open shows which rows nobody holds/)
+describe('(b) nobody owns an open row', () => {
+  it('the Root brief says so', () => {
     const brief = renderRootBrief({
       target: ORIGIN,
       targetMode: { kind: 'blackbox', liveBaseUrl: ORIGIN },
@@ -250,7 +219,7 @@ describe('(c) open_leads served_2xx', () => {
     assert.match(segment('open_leads'), / served_2xx=1 /)
   })
 
-  it('the production engine names a verified lead until it is ruled out, on an append-only tail', async t => {
+  it('the production engine names a verified lead until it is claimed, on an append-only tail', async t => {
     const repo = writeCodeGraphCorpus()
     t.after(() => rmSync(repo, { recursive: true, force: true }))
     const ledger = new RunSurfaceLedger()
@@ -263,7 +232,7 @@ describe('(c) open_leads served_2xx', () => {
             '--oracle intra_tenant_rbac any signed-in user deletes',
         ),
         bash('kovo-board claim 1'),
-        bash('kovo-board acquit 1 --basis source --at app/views.py:16 login_required guards it'),
+        bash('kovo-board acquit 1 --basis source login_required guards it'),
         ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
       ],
       undefined,
@@ -291,7 +260,7 @@ describe('(d) the footer stays compact', () => {
         answer(`PATCH /${name}`, 'mia', 403)
       }
       const text = footer()
-      assert.match(text, new RegExp(` unproved_single_persona_2xx=${count} \\([^)]+\\) `))
+      assert.match(text, new RegExp(` open_work\\(untried_2xx_writes=${count} `))
       assert.match(text, new RegExp(` anchored_dirs=0/${count} `))
       assert.ok(!text.includes('src/') && !text.includes('PATCH /'), text)
       const seqs = names.map(name => lead(`PATCH /${name}`, 'anchored'))

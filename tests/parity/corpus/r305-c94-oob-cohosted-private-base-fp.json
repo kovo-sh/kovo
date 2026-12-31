@@ -195,7 +195,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -208,7 +209,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200002900,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -287,7 +289,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200040050
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -300,7 +303,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200055050,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -380,7 +384,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200040050
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -393,7 +398,8 @@
           "startedAtMs": 1796200002000,
           "endedAtMs": 1796200002400,
           "observedUntilMs": 1796200055050,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -805,7 +811,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -818,7 +825,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -1400,7 +1408,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1413,7 +1422,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -1478,7 +1488,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1491,7 +1502,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -1556,7 +1568,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1569,7 +1582,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -1634,7 +1648,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1647,7 +1662,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -1712,7 +1728,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1725,7 +1742,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -1790,7 +1808,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1803,7 +1822,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",
@@ -1876,7 +1896,8 @@
               "hmacVerified": true,
               "receivedAtMs": 1796200001350
             }
-          ]
+          ],
+          "carrierWriterPrivilege": "member"
         },
         "inertControl": {
           "exchangeId": "ex_ctrl_c13_01",
@@ -1889,7 +1910,8 @@
           "startedAtMs": 1796200001500,
           "endedAtMs": 1796200001600,
           "observedUntilMs": 1796200030000,
-          "oobHits": []
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
         },
         "boundary": {
           "probeRequestText": "POST /api/v1/link-preview\ncontent-type: application/json\n\n{\"previewUrl\":\"<internal sentinel url>/admin\"}",

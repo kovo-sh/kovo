@@ -69,6 +69,8 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   terminal_oracle_rejected: true,
   tenancy_canary_rejected: true,
   intra_tenant_rbac_rejected: true,
+  // The target did not serve the lower-role probe: no allow was observed, and no role premise was judged.
+  rbac_probe_not_served: true,
   custody_oracle_rejected: true,
   // Universal `kovo-run --prove` set settlement (no declared oracle): >= 2 oracle ids confirmed / no candidate oracle.
   ambiguous_multi_oracle: true,

@@ -29,6 +29,7 @@ import type { ForkEntropyGrade, LabForkRssLedger } from './lab-fork-memory.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import type { ForkTemplateKey, PoolLaunchOutcome } from './lab-fork-pool-types.ts'
 import type { ForkBridgePeer } from './lab-fork-pg-bridge.ts'
+import type { ForkFsSentinel } from './lab-fork-shared-mounts.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import type {
   ForkSqlState,
@@ -48,6 +49,7 @@ import type {
   VmHostPorts,
   VmRelayOpener,
 } from './vm/vm-guest-engine.ts'
+import { openVmGuestWitness } from './vm/vm-guest-witness.ts'
 import type { GuestImages } from './vm/vm-image-stage.ts'
 import { captureTemplate } from './vm/vm-template-builder.ts'
 import type { CapturedTemplate } from './vm/vm-template-builder.ts'
@@ -57,12 +59,22 @@ const coldDockerOnly = channel('lab.fork.snapshot_cold_docker_only')
 /** One message per clone that failed while its run keeps cloning: `{ by, runId, forkId, templateId, reason }`. */
 const cloneFailed = channel('lab.fork.vm_clone_failed')
 
+/** Whether the app of a pod has the guest's witness directory, or a mount of its own there. */
+export type PodWitness =
+  | {
+      readonly kind: 'mounted'
+      /** A process of the guest in the network of each container of the stack. */
+      readonly netnsPids: readonly number[]
+    }
+  | { readonly kind: 'occupied' }
+
 /** A started stack: every clone of its guest wakes with exactly these. */
 export interface RunningPod {
   /** The app's container first, then every other one a fork needs. */
   readonly containers: readonly [string, ...string[]]
   /** Its databases, index-aligned with the live ones they stand for. */
   readonly sql: ForkSqlState
+  readonly witness: PodWitness
 }
 
 /** The run's stack as a guest's engine runs it. */
@@ -261,7 +273,7 @@ export class RunForkTemplate {
   }
 
   #leaseOf(
-    { containers, sql }: RunningPod,
+    { containers, sql, witness }: RunningPod,
     target: ForkTarget,
     backend: LabForkBackend,
     clone: ServingClone,
@@ -280,7 +292,7 @@ export class RunForkTemplate {
       sql: boundSqlOf(sql, () => createGuestDbExecutor(engine)),
       origin: forkOriginAt(target.originBase, Number(new URL(clone.appOrigin).port)),
       containerName: containers[0],
-      fsSentinel: { kind: 'not_carried', why: 'template_clone' },
+      fsSentinel: sentinelSiteOf(witness, clone),
     }
     return {
       ...{ universe, lifetime },
@@ -344,6 +356,22 @@ export class RunForkTemplate {
 
   #report({ detail }: ColdDockerFallback): void {
     coldDockerOnly.publish({ by: 1, runId: this.#input.runId, detail })
+  }
+}
+
+/** Where the FS sentinels of `clone` are: in its own guest, which knows it by the generation id its gates read. */
+function sentinelSiteOf(witness: PodWitness, clone: ServingClone): ForkFsSentinel {
+  switch (witness.kind) {
+    case 'mounted': {
+      const { agent, engine, entropy } = clone
+      const { netnsPids } = witness
+      const at = { agent, generationId: entropy.vmgenidUuid, lifetime: engine.lifetime }
+      return { kind: 'guest_witness', ...openVmGuestWitness({ ...at, netnsPids }) }
+    }
+    case 'occupied':
+      return { kind: 'not_carried', why: 'target_occupied' }
+    default:
+      return assertNever(witness)
   }
 }
 

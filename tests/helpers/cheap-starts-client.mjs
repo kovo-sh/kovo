@@ -8,6 +8,7 @@
  */
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
+import { signalGroupOrThrow } from '../../scripts/lib/process-group-reaper.mts'
 import { startForTest } from './spawn-async.ts'
 
 /** `$1`: a file for stderr, or empty. */
@@ -38,13 +39,7 @@ export function startHelper(node, args, { cwd, env, stderrFile = '' }) {
     ([code, signal]) => `status ${code}, signal ${signal}`,
     error => String(error),
   )
-  const kill = () => {
-    try {
-      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
-    } catch (error) {
-      if (error.code !== 'ESRCH') throw error
-    }
-  }
+  const kill = () => void signalGroupOrThrow(child.pid, 'SIGKILL')
   /** @type {Promise<unknown>} */
   let turn = Promise.resolve()
   const send = async (message, signal) => {

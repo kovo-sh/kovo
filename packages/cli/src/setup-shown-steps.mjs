@@ -8,14 +8,19 @@ import { shortTitle } from './terminal-progress.mjs'
 
 /** @typedef {import('./setup-state.mjs').SetupStep} SetupStep */
 
-/** What each step does; `model_key` depends on where the key comes from. */
-const TITLES = Object.freeze({
-  preflight: 'Checking this computer (about 5 seconds)',
-  runtime: 'Preparing the sandbox (a few seconds to several minutes)',
-  start: 'Starting Kovo (about 5 minutes the first time, mostly loading the images; faster later)',
-  app: 'Choosing the app (about a minute, plus time to clone if needed)',
-  lab_boot: 'Starting the app in the lab (typically a few minutes)',
-  ready: 'Finishing setup (a few seconds)',
+/**
+ * What each step does and how long that usually takes, for setup's own display and for the overview (`setup-overview.mjs`).
+ * `more`: what setup's own display adds to the time. How long `model_key` takes is up to the user.
+ * @type {Readonly<Record<SetupStep, { title: string, usual: string, more: string }>>}
+ */
+export const STEP_TITLES = Object.freeze({
+  preflight: { title: 'Checking this computer', usual: 'about 5 seconds', more: '' },
+  runtime: { title: 'Preparing the sandbox', usual: 'a few seconds to several minutes', more: '' },
+  start: { title: 'Starting Kovo', usual: 'about 5 minutes the first time', more: ', mostly loading the images; faster later' },
+  model_key: { title: 'Connecting OpenRouter', usual: '', more: '' },
+  app: { title: 'Choosing the app', usual: 'about a minute', more: ', plus time to clone if needed' },
+  lab_boot: { title: 'Starting the app in the lab', usual: 'typically a few minutes', more: '' },
+  ready: { title: 'Finishing setup', usual: 'a few seconds', more: '' },
 })
 
 /**
@@ -33,7 +38,10 @@ export function shownSteps({ lines, headOf, keyTitle, plainLine, isOpen, now }) 
   let again = null
 
   /** @param {SetupStep} step */
-  const titleOf = step => (step === 'model_key' ? keyTitle() : TITLES[step])
+  const titleOf = step => {
+    const { title, usual, more } = STEP_TITLES[step]
+    return step === 'model_key' ? keyTitle() : `${title} (${usual}${more})`
+  }
 
   /** @param {SetupStep} step */
   const begin = step => {

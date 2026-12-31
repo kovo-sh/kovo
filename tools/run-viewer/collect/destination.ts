@@ -1,16 +1,15 @@
 /**
- * The folder cleaned copies go to: where it may be, how much space its disk has left, and how much the copies take.
+ * The folder cleaned copies go to: where it may be, how much space its disk has left, and how many copies it holds.
  *
  * The shared machine fetches copies without any package installed, so this file and all it imports need Node alone.
  */
-import { existsSync, lstatSync, readdirSync, realpathSync, statfsSync } from 'node:fs'
+import { existsSync, realpathSync, statfsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DiskReserve } from '../shared.ts'
 import { type Manifest, recordDiskReserve } from './manifest.ts'
 import { dataDirOf } from './run-copy.ts'
 
-const DAY_MS = 86_400_000
 const GIB_BYTES = 1024 ** 3
 
 export const DEFAULT_DEST = '~/.local/share/kovo-run-viewer/runs'
@@ -82,24 +81,6 @@ export function destProblem(dest: string, keepOut: readonly string[]): string | 
   }
 }
 
-export interface StorageReport {
-  readonly totalRuns: number
-  readonly totalBytes: number
-  /** Over the time since the first copy, counted as one day at least. */
-  readonly bytesPerDay: number
-}
-
-function bytesUnder(dir: string): number {
-  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
-    .map(name => lstatSync(join(dir, name)))
-    .reduce((sum, stat) => sum + (stat.isFile() ? stat.size : 0), 0)
-}
-
-export function storageReport(dest: string, manifest: Manifest, now: number): StorageReport {
-  const collected = Object.values(manifest.runs).filter(entry => entry.status === 'collected')
-  const copies = join(dest, 'runs')
-  const totalBytes = existsSync(copies) ? bytesUnder(copies) : 0
-  const first = Math.min(now, ...collected.map(entry => Date.parse(entry.collectedAt)))
-  const days = Math.max(1, (now - first) / DAY_MS)
-  return { totalRuns: collected.length, totalBytes, bytesPerDay: Math.round(totalBytes / days) }
-}
+/** How many copies the list holds. The copies themselves are not read. */
+export const collectedRuns = (manifest: Manifest): number =>
+  Object.values(manifest.runs).filter(entry => entry.status === 'collected').length

@@ -124,10 +124,12 @@ export function thinWireGapOf(
  * lack the role to delete a record or to raise its own), and so does one on a write that moves the record elsewhere, or on
  * a record whose read the application refused its own owner (`is_owner_refused_read`): that restriction covers the owner.
  * Another principal's authentication material is never on a record that certainly named the actor alone, wherever the write
- * moves it. `may_be_owner` stays the reviewer's: a role id may equal the actor's own.
+ * moves it, unless the host saw the write open access it had refused (`authority_gain`): owning the record explains no such
+ * gain. A raised privilege of the actor's own is on its own record by definition, so ownership answers nothing there.
+ * `may_be_owner` stays the reviewer's: a role id may equal the actor's own.
  */
 function actorOwnsRestrictedRecord(
-  { preWriteOwner }: Pick<SettleInput, 'preWriteOwner'>,
+  { preWriteOwner, thinWire }: Pick<SettleInput, 'preWriteOwner' | 'thinWire'>,
   { restrictionBasis }: Pick<SourceReviewFacts, 'restrictionBasis'>,
 ): boolean {
   if (preWriteOwner === 'none') return false
@@ -135,7 +137,9 @@ function actorOwnsRestrictedRecord(
     case 'same_entity_read_restricted':
       return preWriteOwner.actor === 'is_owner'
     case 'cross_principal_auth_material':
+      if (thinWire.kind === 'live_effect' && thinWire.effect.kind === 'authority_gain') return false
       return isCertainOwner(preWriteOwner.actor)
+    case 'self_privilege_elevation':
     case 'same_entity_same_operation_restricted':
     case 'unescaped_stored_sink':
     case 'explicit_read_grant_or_write_only':

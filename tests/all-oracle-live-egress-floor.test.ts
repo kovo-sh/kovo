@@ -715,7 +715,7 @@ const CASES = {
     args: NO_ARGS,
     cell: PLAIN_CELL,
     clock: 'wall',
-    cleanReasons: ['missing_role_restriction_premise'],
+    cleanReasons: ['rbac_probe_not_served'],
   },
   field_scope_rls: {
     oracle: 'field_scope_rls',

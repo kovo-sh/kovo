@@ -28,6 +28,10 @@
  * later markers are ignored, so a WANT it printed before it died takes no batch with it, and its caller accounts for
  * every file it was handed, one by one. A shard that runs the files it left opens its ledger with them (`adopt`).
  *
+ * Tests-only machines (tests-only-gate.mts) pull from the other end: `takeShort` hands out the shortest batch, without
+ * the files they may not run, and `giveBack` puts what one of them left open at the head of the queue. Such a machine
+ * has a dispatch of its own (its `source` is `takeShort`), so a slow answer to it never delays a pool shard's.
+ *
  * Delivery telemetry: each answered WANT records `deliveries` {n, ms} = the poll that read the marker -> `deliver`
  * resolved (inbox written; END included). The shard's own clock (`t=` stamps, `GATE_POOL_TIMING waitBatchMs`) adds
  * the log relay + poll latency the coordinator cannot see. Telemetry only: it never steers dispatch.
@@ -179,18 +183,35 @@ export interface BatchDispatch {
   handed(i: number): readonly string[]
   /** End shard `i`'s ledger: later markers are ignored. */
   retire(i: number): void
+  /**
+   * The last queued batch with a file that `may` run, reduced to those files (the others stay queued); null when there
+   * is none, `pays` refuses it, or no batch is handed out any more.
+   */
+  takeShort(
+    may: (file: string) => boolean,
+    pays: (files: readonly string[]) => boolean,
+  ): readonly string[] | null
+  /** Queue `batches` again, next first. The caller knows a shard that still pulls. */
+  giveBack(batches: readonly (readonly string[])[]): void
+  /** Batches `giveBack` added minus those `takeShort` emptied: the pool shards' share of the plan changed by this. */
+  sideBatches(): number
   readonly ledgers: readonly Readonly<ShardLedger>[]
   /** Batches never handed to any shard, next first (the late-join widening rule weighs them). */
   pending(): readonly (readonly string[])[]
 }
 
+/** Where the batches come from: the coordinator's own tail queue, or another dispatch's (asked once per WANT). */
+type BatchSource = readonly (readonly string[])[] | (() => readonly string[] | null)
+
 /** The coordinator's tail queue over `shards` (index = shard index), answering WANT markers via `deliver`. */
 export function createBatchDispatch(
   shards: readonly BatchShard[],
-  batches: readonly (readonly string[])[],
+  source: BatchSource,
   deliver: DeliverBatch,
 ): BatchDispatch {
-  const queue = batches.map(b => [...b])
+  const queue: (readonly string[])[] = typeof source === 'function' ? [] : source.map(b => [...b])
+  const nextBatch = typeof source === 'function' ? source : () => queue.shift() ?? null
+  let side = 0
   const members = [...shards]
   const ledger = (): ShardLedger => ({
     done: [],
@@ -232,7 +253,7 @@ export function createBatchDispatch(
     if (!extra.endsWith(`/.kovo/gate-batches/${s.token}`))
       return lose(l, `WANT ${n} inbox ${extra} is not its gate-batches/${s.token}`)
     l.want = n + 1
-    const next = draining || l.lost ? null : (queue.shift() ?? null)
+    const next = draining || l.lost ? null : nextBatch()
     if (next) l.claimed.push({ n, files: next })
     else l.ended = true
     const t0 = performance.now()
@@ -277,7 +298,7 @@ export function createBatchDispatch(
     drain: () => void (draining = true),
     attach(shard) {
       if (stopped || draining || queue.length === 0) return null
-      const head = queue.shift() as string[]
+      const head = queue.shift() as readonly string[]
       open(shard)
       return head
     },
@@ -286,6 +307,22 @@ export function createBatchDispatch(
       open(shard)
       return true
     },
+    takeShort(may, pays) {
+      if (stopped || draining) return null
+      const at = queue.findLastIndex(b => b.some(may))
+      if (at < 0) return null
+      const files = queue[at].filter(may)
+      if (!pays(files)) return null
+      const rest = queue[at].filter(f => !may(f))
+      queue.splice(at, 1, ...(rest.length ? [rest] : []))
+      if (!rest.length) side--
+      return files
+    },
+    giveBack(batches) {
+      queue.unshift(...batches)
+      side += batches.length
+    },
+    sideBatches: () => side,
     handed: i => [...ledgers[i].done, ...ledgers[i].claimed].flatMap(b => b.files),
     retire: i => void (ledgers[i].retired = true),
     async poll() {

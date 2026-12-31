@@ -54,6 +54,7 @@ import {
 } from './manifest.ts'
 import {
   checkDiskReserve,
+  collectedRuns,
   DEFAULT_DEST,
   DEFAULT_MIN_FREE_GB,
   destProblem,
@@ -63,7 +64,6 @@ import {
   reserveReached,
   setting,
   type StatfsFn,
-  storageReport,
 } from './destination.ts'
 import {
   CLEANED_MARKER,
@@ -491,8 +491,8 @@ async function main(): Promise<number> {
     const { freeBytes, minFreeBytes } = diskReserve
     console.error(`stopped: ${freeBytes} bytes free, the floor is ${minFreeBytes}`)
   }
-  const storage = storageReport(dest, readManifest(dest), Date.now())
-  if (args.json) console.log(JSON.stringify({ dest, workers, problems, diskReserve, ...storage }))
+  const totalRuns = collectedRuns(readManifest(dest))
+  if (args.json) console.log(JSON.stringify({ dest, workers, problems, diskReserve, totalRuns }))
   else {
     for (const pull of workers) {
       const full = pull.workerReserveReached ? ', its own disk is down to the floor' : ''
@@ -500,8 +500,7 @@ async function main(): Promise<number> {
       const counts = `pulled ${pull.pulled}, already here ${pull.alreadyCollected}`
       console.log(`${pull.worker}: ${counts}, ${times}${full}`)
     }
-    const { totalRuns, totalBytes, bytesPerDay } = storage
-    console.log(`storage: ${totalRuns} runs, ${totalBytes} bytes, ~${bytesPerDay} bytes/day`)
+    console.log(`storage: ${totalRuns} runs`)
   }
   return problems.length > 0 ? 1 : 0
 }

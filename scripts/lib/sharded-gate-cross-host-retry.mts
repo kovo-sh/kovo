@@ -85,7 +85,7 @@ export interface CrossHostRetry {
   /** A pool host other than `failed`, never one in `closed`, one not in `busy` (it runs a shard or a retry) first when
    *  the gate holds one, or null (none free). */
   host(
-    failed: ShardNode,
+    failed: Pick<ShardNode, 'name'>,
     busy: ReadonlySet<string>,
     closed: ReadonlySet<string>,
   ): Promise<ShardNode | null>
@@ -104,12 +104,15 @@ export interface TryNodes {
   readonly last: (() => Promise<LastTryNode>) | null
 }
 
-/** One gate's retries by held shard index: the node each runs on, and whether it must have that node to itself. */
+/** What a retry runs for: a held shard's index, or the name of a list a tests-only machine left (tests-only-gate.mts). */
+type RetryKey = number | string
+
+/** One gate's retries: the node each runs on, and whether it must have that node to itself. */
 export interface RetryNodes {
-  first(i: number, failed: ShardNode): Promise<ShardNode | null>
-  last(i: number): Promise<LastTryNode>
-  /** Held shard `i` is settled: its retry's node is free again. */
-  done(i: number): void
+  first(i: RetryKey, failed: Pick<ShardNode, 'name'>): Promise<ShardNode | null>
+  last(i: RetryKey): Promise<LastTryNode>
+  /** `i` is settled: its retry's node is free again. */
+  done(i: RetryKey): void
 }
 
 /** `running`: the names of the nodes with a running shard. `over`: the gate failed or was dropped, nothing waits. */
@@ -118,7 +121,7 @@ export function createRetryNodes(o: {
   running(): readonly string[]
   over(): boolean
 }): RetryNodes {
-  const retries = new Map<number, { readonly node: string; readonly alone: boolean }>()
+  const retries = new Map<RetryKey, { readonly node: string; readonly alone: boolean }>()
   const busy = () => new Set([...o.running(), ...[...retries.values()].map(r => r.node)])
   const closed = () => new Set([...retries.values()].filter(r => r.alone).map(r => r.node))
   /** Until a node of `was` left the set (at once when one already did). */

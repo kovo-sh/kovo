@@ -246,8 +246,7 @@ async function setupThenBoot(t: TestContext, on: Engine) {
     assert.deepEqual(await running(), [])
     for (const command of ['status', 'setup', 'status']) {
       const answer = await kovo(command)
-      const status = command === 'status' ? 'ok' : 'needs_human'
-      assert.deepEqual([answer.envelope?.status, answer.data['complete']], [status, false])
+      assert.deepEqual([answer.envelope?.status, answer.data['complete']], ['needs_human', false])
       const { message } = answer.data
       assert.ok(message.includes(asksAbout(repo)), message)
       assert.ok(message.includes(`\`${bootOf(repo)}\``), message)

@@ -867,13 +867,12 @@ test('bridge close aborts a code-graph build in flight, after the run telemetry 
       abortedAt[kind] = bridge.snapshot().counters['surface.code_graph.build_aborted'] ?? 0
     },
   })
-  const opening = openProvisioned(bridge.runtime, 'root', new AbortController().signal).catch(
-    String,
-  )
+  // The workspace opens beside the build, never after it.
+  await openProvisioned(bridge.runtime, 'root', new AbortController().signal)
+  assert.equal(bridge.snapshot().counters['surface.code_graph.built'], undefined)
   const started = performance.now()
   const { counters } = await bridge.close()
   budget('close-mid-graph-build', performance.now() - started)
-  assert.match(String(await opening), /closed or aborted/)
   assert.equal(counters['surface.code_graph.build_aborted'], 1, JSON.stringify(counters))
   assert.equal(counters['surface.code_graph.built'], undefined)
   assert.equal(abortedAt['v9.option7.llm_telemetry'], 0, JSON.stringify(abortedAt))

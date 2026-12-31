@@ -75,6 +75,8 @@ test('a lab with a `firebase` block never advises a session made by hand, and an
     assert.match(said(false), /--storage-state <file>/, cause.kind)
     assert.doesNotMatch(said(true), /storage-?state|--kind cookie/i, cause.kind)
     assert.match(said(true), /[Tt]ell the user that Kovo cannot sign in to this account/)
+    // The guide forbids that for whatever the lab's service cannot do.
+    assert.doesNotMatch(said(true), /change that in the app/)
   }
 })
 

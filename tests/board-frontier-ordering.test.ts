@@ -1,8 +1,8 @@
 /**
- * What leads the open work (Rung 1, `$0`, < 5s, no internal mocks), over the real surface ledger, tally and Root frontier:
- * writes served to several personas stand ahead of such reads, a marker that crossed personas keeps both its operations near
- * the top once access control is settled, and the Root's push names the open families beside access control. The landings
- * reach the adapter from real explore rounds in `mint-sink-tracer.test.ts`.
+ * What the open work prints beside each operation (Rung 1, `$0`, < 5s, no internal mocks), over the real surface ledger,
+ * tally and Root frontier: a marker that crossed personas is named on both its operations while their input is open, and
+ * the Root's push names the open families beside access control. The landings reach the adapter from real explore rounds in
+ * `mint-sink-tracer.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -14,7 +14,6 @@ import type {
 import {
   frontierItemNamed,
   renderFrontierItem,
-  wireStateOf,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { rootFrontierOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -74,12 +73,11 @@ function surface() {
           ...{ presentBeforeWrite: false, writeExchangeId, sinkExchangeId, universe: 'canonical' },
         })),
       ),
-    states: () =>
+    /** The open rows a marker crossed personas on. */
+    traced: () =>
       adapter
         .frontier()
-        .flatMap(i =>
-          i.kind === 'operation' ? [`${i.row.method} ${i.row.pathTemplate} ${wireStateOf(i)}`] : [],
-        ),
+        .flatMap(i => (i.kind === 'operation' && i.tracedSinks.length > 0 ? [i.op.route] : [])),
     line: (op: string) => {
       const found = frontierItemNamed(adapter.frontier(), op)
       return found.kind === 'found' ? renderFrontierItem(found.item, 'open') : found.reason
@@ -88,32 +86,8 @@ function surface() {
   }
 }
 
-describe('operations served to several personas', () => {
-  it('list every write ahead of every read, one state ahead of several', () => {
-    const s = surface()
-    const both = (op: string, forks: readonly [string?, string?] = []) => {
-      s.answer(op, 'ada', 200, forks[0])
-      s.answer(op, 'bob', 200, forks[1])
-    }
-    both('GET /api/apart', ['f1', 'f2'])
-    both('GET /api/health')
-    both('GET /api/config')
-    both('PATCH /api/apart-write', ['f1', 'f2'])
-    both('PUT /api/v4/notifications')
-    s.answer('POST /solo', 'ada', 201)
-    assert.deepEqual(s.states(), [
-      'PUT /api/v4/notifications cross_persona_write_unproved',
-      'PATCH /api/apart-write cross_universe_write_unproved',
-      'GET /api/health cross_persona_read_unproved',
-      'GET /api/config cross_persona_read_unproved',
-      'GET /api/apart cross_universe_read_unproved',
-      'POST /solo single_persona_write_unproved',
-    ])
-  })
-})
-
 describe('a marker that crossed personas', () => {
-  it('keeps its write and its page ahead of routine reads once access control is settled', () => {
+  it('is named on its write and its page once access control is settled, and on no routine read', () => {
     const s = surface()
     s.answer('GET /routine', 'ada')
     const write = s.answer('PATCH /api/me', 'ada')
@@ -121,11 +95,7 @@ describe('a marker that crossed personas', () => {
     s.judge('PATCH /api/me', 'intra_tenant_rbac', REFUTED)
     s.judge('GET /team/7', 'intra_tenant_rbac', REFUTED, JUDGED, ['bob'])
     s.land([write, page], [write, page])
-    assert.deepEqual(s.states(), [
-      'PATCH /api/me traced_sink_unproved',
-      'GET /team/:id traced_sink_unproved',
-      'GET /routine single_persona_read_unproved',
-    ])
+    assert.deepEqual(s.traced(), ['PATCH /api/me', 'GET /team/:id'])
     const cell =
       '\ttracedSinks=PATCH /api/me(ada)->GET /team/:id(bob)\toutstanding=input_execution,'
     for (const op of ['PATCH /api/me', 'GET /team/:id'])
@@ -133,22 +103,22 @@ describe('a marker that crossed personas', () => {
     assert.doesNotMatch(s.line('GET /routine'), /tracedSinks/)
   })
 
-  it('moves nothing when the writer reads it back, an exchange is unknown or the input is settled', () => {
+  it('names nothing when the writer reads it back or an exchange is unknown', () => {
     const s = surface()
     const write = s.answer('PATCH /api/me', 'ada')
     const own = s.answer('GET /me', 'ada')
     s.land([write, own], [write, 'x99'])
-    assert.ok(!s.states().join().includes('traced_sink'), s.states().join())
+    assert.deepEqual(s.traced(), [])
     const page = s.answer('GET /team', 'bob')
     s.land([write, page])
-    assert.equal(s.states()[0], 'PATCH /api/me traced_sink_unproved')
+    assert.deepEqual(s.traced(), ['PATCH /api/me', 'GET /team'])
     s.bound('PATCH /api/me')
     s.judge('PATCH /api/me', 'xss_stored', REFUTED)
-    assert.deepEqual(s.states(), [
-      'GET /team traced_sink_unproved',
-      'PATCH /api/me single_persona_write_unproved',
-      'GET /me single_persona_read_unproved',
-    ])
+    assert.match(
+      s.line('PATCH /api/me'),
+      /\toutstanding=authz,header_contract/,
+      'its input is settled',
+    )
   })
 })
 

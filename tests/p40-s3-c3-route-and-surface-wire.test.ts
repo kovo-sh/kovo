@@ -49,10 +49,8 @@ describe('kovo-board route in the worker tool docs; the scoring objective is unt
       sessionPromptText('child_verify').head,
       /scope a rule-out to the route and oracle you tested/,
     )
-    assert.match(
-      KOVO_BOARD_USAGE,
-      /kovo-board fact \[--prelude \| --route 'METHOD \/path' --oracle <id>\]/,
-    )
+    assert.match(KOVO_BOARD_USAGE, /kovo-board fact \[--route 'METHOD \/path' --oracle <id>\]/)
+    assert.doesNotMatch(KOVO_BOARD_USAGE, /--prelude|--basis source/)
   })
 })
 

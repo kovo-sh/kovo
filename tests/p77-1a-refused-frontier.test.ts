@@ -1,14 +1,11 @@
 /**
- * One persona's refusal hides no operation (Rung 1, `$0`, no internal mocks): a row whose only answers are refusals keeps
- * the rank of an unsent one, prints whom it refused and who is untested, and names who a sibling method served.
+ * One persona's refusal hides no operation (Rung 1, `$0`, no internal mocks): a row whose only answers are refusals
+ * stays unserved, prints whom it refused and who is untested, and names who a sibling method served.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import {
-  renderFrontierItem,
-  wireStateOf,
-} from '../src/server/engine/coding-swarm/board-frontier.ts'
+import { renderFrontierItem } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
@@ -35,13 +32,15 @@ function surface() {
       const exchangeId = `x${++n}`
       adapter.recordHop(tappedHop({ url: `${origin}${path}`, persona, exchangeId, method, status }))
     },
-    /** Each operation row of `kovo-board open`: its name, wire state, `2xx` siblings and printed facts. */
+    /** Each operation row of `kovo-board open`: its name, coverage, `2xx` siblings and printed facts. */
     rows: () =>
       adapter.frontier().flatMap(item => {
         if (item.kind !== 'operation') return []
         const [, name = '', , ...facts] = renderFrontierItem(item, 'open').split('\t')
         const op = name.replace(` @${A}`, '')
-        return [{ op, state: wireStateOf(item), siblings: item.sibling2xxPersonas, facts }]
+        return [
+          { op, coverage: item.row.personaCoverage, siblings: item.sibling2xxPersonas, facts },
+        ]
       }),
   }
 }
@@ -51,7 +50,7 @@ const cellsOf = (facts: readonly string[] | undefined, ...keys: string[]) =>
 
 describe('an operation that only refused', () => {
   for (const status of [401, 403, 404])
-    it(`keeps the rank of an unsent one after a single ${status}`, () => {
+    it(`stays unserved after a single ${status}`, () => {
       const s = surface()
       s.source('DELETE /items/:id', 'POST /refused', 'GET /refused')
       s.source('PUT /items/:id', 'POST /unsent', 'GET /unsent')
@@ -62,16 +61,16 @@ describe('an operation that only refused', () => {
         s.hop(op, 'bob', status)
       const rows = s.rows()
       assert.deepEqual(
-        rows.map(r => [r.op, r.state]),
+        rows.map(r => [r.op, r.coverage]),
         [
-          ['POST /drafts', 'single_persona_write_unproved'],
-          ['DELETE /items/:id', 'unsent_write_beside_2xx'],
-          ['GET /items/:id', 'single_persona_read_unproved'],
-          ['PUT /items/:id', 'unsent_write_beside_2xx'],
-          ['GET /refused', 'unsent_read'],
-          ['POST /refused', 'unsent_write'],
-          ['GET /unsent', 'unsent_read'],
-          ['POST /unsent', 'unsent_write'],
+          ['DELETE /items/:id', 'unserved'],
+          ['POST /refused', 'unserved'],
+          ['GET /refused', 'unserved'],
+          ['PUT /items/:id', 'unserved'],
+          ['POST /unsent', 'unserved'],
+          ['GET /unsent', 'unserved'],
+          ['GET /items/:id', 'single_persona_2xx'],
+          ['POST /drafts', 'single_persona_2xx'],
         ],
       )
       assert.deepEqual(
@@ -125,8 +124,8 @@ describe('sibling2xxPersonas', () => {
     assert.deepEqual(
       s.rows().map(r => [r.op, r.siblings]),
       [
-        ['PUT /items/:id', ['ada']],
         ['GET /items/:id', ['bob']],
+        ['PUT /items/:id', ['ada']],
       ],
     )
   })

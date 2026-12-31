@@ -115,12 +115,13 @@ for (const image of ['alpine:3.24.0', 'node:24-bookworm-slim']) {
       'ln -s /dev/null /etc/x.db',
     )
     assert.deepEqual(await found(t, name), {
-      ...{ files: ['/opt/state/link.db', '/tmp/data/volume.db'], unread: [] },
+      files: ['/opt/state/link.db', '/tmp/data/volume.db'],
+      unread: ['/ram: in memory, not looked at'],
       // The engine has no `/dev` of the container to look in.
       awaited: ['DATA_DIR names no SQLite file that is there'],
       notes: [
         'the image has no usable find: read from outside',
-        'in memory, not looked at: /dev/shm /ram',
+        '/dev/shm: in memory, not looked at',
       ],
     })
   })

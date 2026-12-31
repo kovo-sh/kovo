@@ -146,12 +146,6 @@ describe('a declared parameter', () => {
       { plane: 'body', name: 'title', sources: ['openapi', 'html_form'] },
       { plane: 'body', name: 'tag', sources: ['html_form'] },
     ])
-    const tag = { plane: 'body', name: 'tag' } as const
-    s.adapter.declareSource([{ method: 'POST', pathTemplate: '/notes', params: [tag] }])
-    assert.deepEqual(s.row('POST /notes').unsentParams.names[1], {
-      ...tag,
-      sources: ['html_form', 'source_anchored'],
-    })
   })
 })
 

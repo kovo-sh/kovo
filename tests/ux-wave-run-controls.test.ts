@@ -341,7 +341,6 @@ test('Header BudgetPopover RPS cap and RPS-only command builder work cleanly for
 test('Overview live strip emits Authenticating test accounts… during threat_model with pending login personas and 0 workers', () => {
   type LiveSummaryFn = (input: {
     phase: string
-    roundNo: number
     runningWorkers: readonly { title: string }[]
     approvedPersonaIds: readonly string[]
     personas: readonly { id: string; handle: string; authKind: string }[]
@@ -352,13 +351,12 @@ test('Overview live strip emits Authenticating test accounts… during threat_mo
   const liveOverviewSummary = loadExportedTsxFn<LiveSummaryFn>(
     'src/components/run/views/overview.tsx',
     'liveOverviewSummary',
-    { PHASE_LABEL: { threat_model: 'Threat model', investigation: 'Investigation' } },
+    { PHASE_LABEL: { threat_model: 'Mapping', investigation: 'Testing' } },
   )
 
   // Pending login persona in threat_model with 0 workers -> Authenticating test accounts…
   const pendingMsg = liveOverviewSummary({
     phase: 'threat_model',
-    roundNo: 0,
     runningWorkers: [],
     approvedPersonaIds: ['p-alice', 'p-static'],
     personas: [
@@ -374,7 +372,6 @@ test('Overview live strip emits Authenticating test accounts… during threat_mo
   // Once persona.authenticated arrives after scope.approved -> falls back to phase label
   const authedMsg = liveOverviewSummary({
     phase: 'threat_model',
-    roundNo: 0,
     runningWorkers: [],
     approvedPersonaIds: ['p-alice'],
     personas: [{ id: 'p-alice', handle: 'alice', authKind: 'login' }],
@@ -384,19 +381,18 @@ test('Overview live strip emits Authenticating test accounts… during threat_mo
     ],
     hasThreatModel: false,
   })
-  assert.equal(authedMsg, 'Threat model · Round 0')
+  assert.equal(authedMsg, 'Mapping')
 
   // Static-only personas do not trigger Authenticating test accounts…
   const staticOnlyMsg = liveOverviewSummary({
     phase: 'threat_model',
-    roundNo: 0,
     runningWorkers: [],
     approvedPersonaIds: ['p-static'],
     personas: [{ id: 'p-static', handle: 'bob', authKind: 'cookie' }],
     events: [{ id: 10, kind: 'scope.approved', detail: {} }],
     hasThreatModel: false,
   })
-  assert.equal(staticOnlyMsg, 'Threat model · Round 0')
+  assert.equal(staticOnlyMsg, 'Mapping')
 })
 
 test('Header and Consent/ScopeOverlay structural invariants hold cleanly', () => {

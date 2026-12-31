@@ -94,8 +94,8 @@ kovo persona add --all-lab-accounts --login-url '<data.origin>/login' --json
 ```
 
 `persona` takes `tenant`, `privilege`, `role` and `handle`, each optional. Without a `handle`, Kovo takes the part of the address
-before the `@`. Kovo does not guess a tenant or privilege from `roles` or `appMetadata`. `--login-url`, `--verify-path` and
-`--origin` go for every account: when one signs in on another page, add that one by itself first (its own command below).
+before the `@`. Kovo does not guess a tenant or privilege from `roles` or `appMetadata`. `--login-url`, `--email-field`,
+`--password-field`, `--verify-path` and `--origin` go for every account: when one signs in on another page, add that one by itself first (its own command below).
 `data.accounts` has one row per account, with `result` `added`, `already_there` or `failed` (and the `reason`). Run the command
 again after a fix or a new account: it adds only what is missing and leaves every other account as it is. To change one, remove it
 first. Then test them all with the command in `remediation`.
@@ -191,6 +191,8 @@ user's own Clerk instance, whose roles have theirs.
 Clerk's Next.js library ends a sign-in with a POST to the app. Kovo does not send it, as it sends no write of a signed-in page:
 it opens the app's first page again and, when that gives no session, the address of the sign-in page (`--login-url`). The library
 picks up the session on either one, so a `ClerkProvider` on the page that `--login-url` names is enough: change nothing in the app for this.
+`kovo persona test` does not warn of that POST. It is in `data.check.heldBack` with `makesNothing: true`: it calls a function of the app's
+server without any argument, before the page has the session, so the app cannot know whom it is about.
 
 **The app's own users table.** When the app fills it from Clerk's webhooks, set `webhookSecretEnv` and `webhookUrl` in `vendors.clerk` and
 boot before you add the accounts (see `kovo guide external-services`, "Clerk"). `kovo persona add --create-in-clerk` then also sends the
@@ -375,6 +377,11 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
 - Form behind a button: on a local lab it needs no `--login-url`. Kovo presses the page's controls and uses the one that opens
   the form. If several open different forms, Kovo names them and types nothing: pass the address that shows the right form, or
   use `--storage-state <file>`. When the message names an element that takes the click, turn that window off for the lab.
+- Several forms on the sign-in page, such as one that makes an account beside one that signs in: Kovo takes the one on top, else the
+  first that asks for an email and a password. When the password is refused, the message describes the forms and says into which one
+  Kovo typed. If that is the wrong one, name the fields of the right one by their `name` in the page:
+  `--email-field login --password-field secret`. When the page asks for the email alone first, `--password-field` is the field of the
+  page after it, and `--email-field` is often enough. `remediation` has the command. Kovo keeps both with the account.
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
   `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
 
@@ -424,7 +431,8 @@ to that address, so the secret is fine: do not remove the account. Status `rate_
 again, as often as the app asks; when that is null, no header named a wait and `message` quotes what the app said, which may
 name one. `data.check.session` says whether Kovo `reused` the session it held or `signed_in` for this check.
 `data.check.heldBack` lists what Kovo kept the page from sending while the account signed in all the same: the app may lack what such a
-request would have made, so let the lab's seed make it if the app needs it.
+request would have made, so let the lab's seed make it if the app needs it. One with `makesNothing: true` can have made nothing: do
+nothing about it.
 To test several accounts, name them all
 in one command (`kovo persona test ada alice bob --json`): Kovo waits as long as the app asks between them and answers one
 entry per account in `data.checks`. `message` starts with how many sign in, do not, or are not known yet ("Kovo cannot tell yet

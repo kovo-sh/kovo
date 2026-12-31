@@ -18,15 +18,21 @@
  *     network namespace: its bridge needs no gateway address, and none of its ports is published.
  *   - A port of a live peer's stand-in (`peer_route`) is listened on inside that container's network namespace, and dialed
  *     on from the guest's own, the only one that reaches the clone's host relays.
+ *   - The agent mounts the witness `tmpfs` (`vm-guest-witness-agent.ts`) before it answers, so before any container runs.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { assertNever } from '../../../../shared/run-status.ts'
+import {
+  VM_GUEST_IO_TIMEOUT_MS,
+  VM_GUEST_REQUEST_MAX_BYTES,
+} from '../../../core/budgets/run-safety-budgets-lab.ts'
 import type { VmArch } from '../sandbox-rule-vm.ts'
 import { errorText, runHostTool } from './vm-guest-engine.ts'
 import type { VmGuestContract } from './vm-guest-engine.ts'
+import { VM_GUEST_WITNESS_AGENT } from './vm-guest-witness-agent.ts'
 import type { VmDirectKernel } from './vm-machine-spec.ts'
 import { sha256OfFile } from './vm-template-store.ts'
 
@@ -92,10 +98,27 @@ const agentOf = ({ source, operations }: GenerationSource): string => String.raw
 import hashlib, hmac, json, mmap, os, secrets, socket, socketserver, struct, threading, time, uuid
 KEY = bytes.fromhex(open("/agent.key").read().strip())
 ROUTE = None
+IO_TIMEOUT = ${VM_GUEST_IO_TIMEOUT_MS / 1000}
 def mac(direction, parts):
     text = json.dumps(["kovo-vm-guest/1", direction, *parts], separators=(",", ":"), ensure_ascii=False)
-    return hmac.new(KEY, text.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(KEY, text.encode(), hashlib.sha256).digest()
+def frame(raw): return len(raw).to_bytes(4, "big") + raw
+def read_frame(stream):
+    size = int.from_bytes(stream.read(4), "big")
+    if not 32 < size <= ${VM_GUEST_REQUEST_MAX_BYTES}: raise ValueError("a frame of %d bytes" % size)
+    raw = stream.read(size)
+    if len(raw) != size: raise EOFError("frame cut short")
+    return raw[:32], raw[32:].decode()
 ${source}
+def listener_in(pid, address, handler): # only this thread enters the container's network: its listener stays there
+    made = []
+    def listen():
+        with open("/proc/%d/ns/net" % pid) as netns: os.setns(netns.fileno(), os.CLONE_NEWNET)
+        made.append(Server(address, handler))
+    entered = threading.Thread(target=listen); entered.start(); entered.join()
+    server, = made
+    return server
+${VM_GUEST_WITNESS_AGENT}
 def pump(a, b):
     try:
         while (data := a.recv(65536)): b.sendall(data)
@@ -106,25 +129,30 @@ def splice(a, b):
     up = threading.Thread(target=pump, args=(a, b)); up.start()
     pump(b, a); up.join(); b.close()
 class Agent(socketserver.StreamRequestHandler):
+    timeout = IO_TIMEOUT
     def handle(self):
         global ROUTE
         challenge = secrets.token_hex(32)
-        self.wfile.write((json.dumps({"v": 1, "challenge": challenge}) + "\n").encode())
-        sealed = json.loads(self.rfile.readline())
-        if not hmac.compare_digest(sealed["mac"], mac("request", [challenge, sealed["body"]])): return
-        req = json.loads(sealed["body"]); reply = {"ok": True}; engine = None
+        self.wfile.write(frame(json.dumps({"v": 2, "challenge": challenge}).encode()))
+        seal, asked = read_frame(self.rfile)
+        if not hmac.compare_digest(seal, mac("request", [challenge, asked])): return
+        req = json.loads(asked); reply = {"ok": True}; engine = None
         if req["op"] == "clock_step": time.clock_settime_ns(time.CLOCK_REALTIME, int(req["realtimeNs"]))
         if req["op"] in ("clock_step", "clock_read"): reply["realtimeNs"] = str(time.time_ns())
         if req["op"] == "vmgenid_read": reply["generationId"] = generation()${operations}
         if req["op"] == "app_route":
             ROUTE = (os.open("/proc/%d/ns/net" % req["pid"], os.O_RDONLY), req["ip"], req["port"])
         if req["op"] == "peer_route": peer_route(req)
+        if req["op"] == "witness_arm": witness_arm(req)
+        if req["op"] == "witness_fence": reply.update(witness_fence(req))
+        if req["op"] == "sentinel_plant": sentinel_plant(req)
         if req["op"] == "docker_forward":
             engine = socket.socket(socket.AF_UNIX); engine.connect("/var/run/docker.sock")
         body = json.dumps(reply)
-        out = {"body": body, "mac": mac("reply", [challenge, req["nonce"], body])}
-        self.wfile.write((json.dumps(out) + "\n").encode())
-        if engine is not None: splice(self.connection, engine)
+        self.wfile.write(frame(mac("reply", [challenge, req["nonce"], body]) + body.encode()))
+        if engine is not None:
+            self.connection.settimeout(None) # a stream may be silent
+            splice(self.connection, engine)
 class App(socketserver.BaseRequestHandler):
     def handle(self):
         if ROUTE is None: return
@@ -142,13 +170,8 @@ class Peer(socketserver.BaseRequestHandler):
         splice(self.request, relay)
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True; daemon_threads = True; request_queue_size = 128
-def peer_route(req):
-    made = []
-    def listen(): # only this thread enters the container's network: the listener stays in it, its dials do not
-        with open("/proc/%d/ns/net" % req["pid"]) as netns: os.setns(netns.fileno(), os.CLONE_NEWNET)
-        made.append(Server(("0.0.0.0", req["port"]), Peer))
-    entered = threading.Thread(target=listen); entered.start(); entered.join()
-    server, = made
+def peer_route(req): # its dials are the guest's own
+    server = listener_in(req["pid"], ("0.0.0.0", req["port"]), Peer)
     server.relay = (req["relayIp"], req["relayPort"])
     threading.Thread(target=server.serve_forever, daemon=True).start()
 while not os.path.exists("/var/run/docker.sock"): time.sleep(0.05)

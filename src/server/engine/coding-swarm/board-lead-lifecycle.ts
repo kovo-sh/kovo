@@ -4,24 +4,27 @@
  *
  *   open -> claimed                 `kovo-board claim`: exactly one worker holds a lead
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event)
- *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked source or wire basis
+ *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked wire basis
  *   open | claimed -> routed        `kovo-board attach`: an unrouted lead's request is known; its routed post carries on
  *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route, oracle and input (`LeadInput`);
  *                                   one of another or an unstated input is kept beside the lead, which stays as it was
+ *   claimed -> settled_confirmed    a lead naming no oracle: its holder's own confirmation on its route, as it is boarded
+ *                                   (`settleClaimedOracleAgnosticLead`); nobody else's ever settles one
  *
  * Every transition is one synchronous step on the host, so two workers never both win a claim (`takeLease` decides each
  * one). An operation is also held while another worker holds a lead on it; a lead is a narrower hypothesis than its
  * operation, so it stays claimable by whoever proves it. An acquittal retires
- * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
- * (`LEXICAL_SPAN_LIVENESS`) and no wire anomaly on the route (`observeAnomaly`); a wire basis needs
+ * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says, or read
+ * in source, never retires a lead: a wire basis needs
  * host-recorded exchanges the holder's own explore round sent to the route after the claim, answered in a way that refutes
  * the lead's class of flaw (`wireRefutationOf`), and never a round whose proof the kernel judged and left open
- * (`observeProof`): that verdict refuted nothing.
+ * (`observeProof`): that verdict refuted nothing. A lead naming no oracle also stays open while the wire served what it may
+ * claim (`observeAnomaly`).
  *
  * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays
  * a coordination note: only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review.
  *
- * An unrouted lead (`kovo-board lead --at` with no `--route`) names code only: a source basis closes it, a wire basis
+ * An unrouted lead (`kovo-board lead --at` with no `--route`) names code only: a wire basis
  * needs its route attached first. The board is append-only, so `attach` posts the routed lead as its own event (delivered
  * and settled like any other; the durable row takes the route in place) and closes the unrouted one in the same step. The
  * claim (its holder, wire cursor) moves along, whoever attached: no append listener ever sees both leads open.
@@ -39,9 +42,7 @@ import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
-import { loadJailedSourceLines } from '../source-tools.ts'
-import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
+import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import {
   confirmedRouteOf,
   leadRouteFor,
@@ -50,18 +51,13 @@ import {
 } from './lead-page-filter.ts'
 import { wireRefutationOf, type LeadWireRow } from './lead-wire-answer.ts'
 import { assertNever } from './seam-contracts.ts'
-import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
-import {
-  operationMatchesLeadRoute,
-  ROOT_ONLY_LEAD_AREA,
-  type LeadAnchor,
-  type SwarmBoardEvent,
-} from './swarm-board.ts'
+import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
 import { leadMissingFromBoard } from './swarm-contracts.ts'
-import type { WireAnomaly } from './seam-surface-anomaly.ts'
+import type { WireAnomaly, WireAnomalyKind } from './seam-surface-anomaly.ts'
 import {
   confirmationNamesLead,
   confirmationSettlesLead,
+  sameInput,
   type AttemptConfirmation,
   type SettleableLead,
 } from './worker-prefix-fork.ts'
@@ -73,14 +69,12 @@ export interface LeadWireRead {
 }
 
 /** What a lead was ruled out on. */
-type LeadAcquittalBasis =
-  | { readonly kind: 'source'; readonly anchor: SourceAnchorPacket; readonly steelman: string }
-  | {
-      readonly kind: 'wire'
-      readonly roundId: string
-      readonly exchanges: readonly LeadWireRow[]
-      readonly summary: string
-    }
+interface LeadAcquittalBasis {
+  readonly kind: 'wire'
+  readonly roundId: string
+  readonly exchanges: readonly LeadWireRow[]
+  readonly summary: string
+}
 
 type BoardLeadState =
   | {
@@ -131,9 +125,10 @@ export interface BoardLeadHost {
 }
 
 /** What a worker offers to rule a lead out, before the host checked any of it. */
-export type AcquittalOffer =
-  | { readonly kind: 'source'; readonly at: string; readonly text: string }
-  | { readonly kind: 'wire'; readonly roundId: string; readonly text: string }
+export interface AcquittalOffer {
+  readonly roundId: string
+  readonly text: string
+}
 
 type BoardLeadEvent = Extract<SwarmBoardEvent, { readonly kind: 'note'; readonly audience: 'lead' }>
 type ConfirmedEvent = Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>
@@ -149,7 +144,7 @@ export interface BoardLeadRow {
 interface OpenLeadCursor {
   /** Board head at the reader's previous snapshot. */
   readonly delivered: number
-  /** Newest board event the reader has in context: a Root-only lead posted up to here was read as its own board line. */
+  /** Newest board event the reader has in context: a lead posted up to here was read as its own board line. */
   readonly read: number
 }
 
@@ -170,7 +165,7 @@ export type FrontierClaimResult =
 
 /** One operation or directory a worker holds. */
 export interface FrontierLease {
-  readonly claim: FrontierClaim
+  readonly claim: BoardClaimTarget
   readonly workerId: string
 }
 
@@ -234,33 +229,65 @@ export function leadStateLabel(s: BoardLeadState): string {
   }
 }
 
-/** Verify a `file:line` against the checkout and require that line to hold executable source. */
-function liveAnchorOf(
-  repoRoot: string,
-  sources: Pick<SourceRouteSink, 'readAnchor'>,
-  at: string,
-): { readonly kind: 'live'; readonly anchor: SourceAnchorPacket } | ReturnType<typeof refused> {
-  const read = sources.readAnchor(at)
-  if (read.kind === 'refused') return refused(`--at ${read.reason}`)
-  const { path, line } = read.packet
-  const source = loadJailedSourceLines(repoRoot, path)
-  if (!source.ok) return refused(`--at ${path}:${line}: ${source.errorCode}: ${source.message}`)
-  if (LEXICAL_SPAN_LIVENESS.liveLines(path, source.lines.join('\n'))[line - 1] !== true)
-    return refused(
-      `--at ${path}:${line} is a comment, blank or prose line, not executable source: cite the line that enforces the guard`,
-    )
-  return { kind: 'live', anchor: read.packet }
+/**
+ * Whether an anomaly shows the wire serving what a lead may claim. A status split is the denial an acquittal cites, and a
+ * browser `unexplored_template` is a coverage fact: neither contests a refutation.
+ */
+function servedAnomalously(kind: WireAnomalyKind): boolean {
+  switch (kind) {
+    case 'multi_persona_write':
+    case 'foreign_canary':
+    case 'redirect_canary':
+    case 'vertical_canary':
+      return true
+    case 'authentication_split':
+    case 'principal_split':
+    case 'unexplored_template':
+      return false
+    default:
+      return assertNever(kind, 'WireAnomalyKind')
+  }
+}
+
+/**
+ * Whether `workerId`'s confirmation settles `row`, a lead naming no oracle: that worker holds its claim and proved it on
+ * the lead's route (its origin and input too, where the lead names them). Without an oracle nothing says which flaw the
+ * lead means but who claimed it, so a confirmation never settles another worker's, or an unclaimed one.
+ */
+export function settleClaimedOracleAgnosticLead(
+  row: BoardLeadRow,
+  workerId: string,
+  confirmation: ConfirmedEvent,
+): boolean {
+  const { state, lead } = row
+  if (lead.oracle !== null || lead.route === null) return false
+  if (state.kind !== 'claimed' || state.workerId !== workerId) return false
+  const { operationKey, origin, mutation } = confirmation
+  if (confirmation.workerId !== workerId || operationKey === null) return false
+  if (
+    !operationMatchesLeadRoute({ origin: lead.origin, route: lead.route }, { origin, operationKey })
+  )
+    return false
+  switch (lead.input.kind) {
+    case 'named':
+      return mutation.kind === 'input' && sameInput(lead.input.input, mutation.input)
+    case 'unstated':
+    case 'whole_operation':
+      return true
+    default:
+      return assertNever(lead.input, 'LeadInput')
+  }
 }
 
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
   private readonly leads = new Map<number, BoardLeadRow>()
-  /** The held operations and directories by `claimNameOf`; a row nobody holds has no entry. */
+  /** The held operations and GraphQL root fields by `claimNameOf`; a row nobody holds has no entry. */
   private readonly frontier = new Map<string, FrontierLease>()
   private readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
-  /** The run's wire differentials and canary hits: one entry per kind and operation, never a board post. */
+  /** The anomalies in which the wire served what a lead may claim: one entry per kind and operation, never a board post. */
   private readonly anomalies: WireAnomaly[] = []
   private readonly count: (name: string) => void
   /** The run's surface ledger once the coordinator binds it; a board without one knows of no declared variant. */
@@ -293,7 +320,7 @@ export class BoardLeadLifecycle {
   }
 
   /** `lead` on the route a confirmation's request is matched to (`leadRouteFor`). */
-  private leadAsSentBy(lead: SettleableLead, c: AttemptConfirmation): SettleableLead {
+  private leadAsSentBy<L extends SettleableLead>(lead: L, c: AttemptConfirmation): L {
     if (lead.route === null || c.operationKey === null) return lead
     return { ...lead, route: leadRouteFor(lead.route, c.operationKey, this.declared) }
   }
@@ -320,6 +347,7 @@ export class BoardLeadLifecycle {
     } else if (e.kind === 'confirmed') {
       this.confirmations.push(e)
       this.settle(e)
+      this.settleClaimedBy(e)
     } else if (e.kind === 'lifecycle' && e.phase === 'stopped')
       this.releaseWorkerClaims(e.workerId, e.seq)
   }
@@ -335,12 +363,9 @@ export class BoardLeadLifecycle {
     for (const r of rounds) this.rejectedRounds.add(r.includes(':') ? r : `${workerId}:${r}`)
   }
 
-  /**
-   * Keep one bound wire anomaly: source reading alone never retires a lead on its route. A browser `unexplored_template`
-   * is a coverage fact, not an answer the wire gave, so it bars nothing.
-   */
+  /** Keep one bound wire anomaly in which the wire served what a lead on its route may claim (`servedAnomalously`). */
   observeAnomaly(a: WireAnomaly): void {
-    if (a.kind !== 'unexplored_template') this.anomalies.push(a)
+    if (servedAnomalously(a.kind)) this.anomalies.push(a)
   }
 
   /** Every lead of the run with its state, board order. */
@@ -363,10 +388,8 @@ export class BoardLeadLifecycle {
     const rows = this.openRows()
     const opened = rows.flatMap(({ lead, state }) => {
       if (state.kind !== 'open' || state.openRevision <= delivered) return []
-      // Only a Root-only lead reaches the Root as its own board line (`root-session.ts`); any other, and a given-back
-      // claim, is delivered by a snapshot alone.
-      const isPosted = lead.targetArea === ROOT_ONLY_LEAD_AREA && state.openRevision === lead.seq
-      const readAsPost = isPosted && lead.seq <= read
+      // Each post reaches the Root as its own board line (`root-session.ts`); a given-back claim by a snapshot alone.
+      const readAsPost = state.openRevision === lead.seq && lead.seq <= read
       return readAsPost ? [] : [lead]
     })
     return { openLeadCount: rows.length, opened }
@@ -395,9 +418,9 @@ export class BoardLeadLifecycle {
     return { kind: 'claimed', row: claimed, wire }
   }
 
-  /** Take one operation, GraphQL root field or directory of the open work until its holder stops. */
+  /** Take one operation or GraphQL root field of the open work until its holder stops. */
   claimFrontier(
-    claim: FrontierClaim,
+    claim: BoardClaimTarget,
     workerId: string,
     host: Pick<BoardLeadHost, 'readWire'>,
   ): FrontierClaimResult {
@@ -419,17 +442,18 @@ export class BoardLeadLifecycle {
    * Who holds a frontier row (`null`: nobody): its own lease, or a claimed lead on the operation. `reader` counts as the
    * holder only when no other worker is one.
    */
-  frontierHolderOf(claim: FrontierClaim, reader: string): string | null {
+  frontierHolderOf(claim: BoardClaimTarget, reader: string): string | null {
     const lease = this.frontier.get(claimNameOf(claim))
     if (lease !== undefined) return lease.workerId
     if (claim.kind !== 'operation') return null
+    const on = { origin: claim.origin, key: claim.route }
     const holders = this.rows().flatMap(({ lead, state }) =>
-      state.kind === 'claimed' && leadNamesOperation(lead, claim) ? [state.workerId] : [],
+      state.kind === 'claimed' && leadNamesOperation(lead, on) ? [state.workerId] : [],
     )
     return holders.find(h => h !== reader) ?? holders[0] ?? null
   }
 
-  /** Every held operation, GraphQL root field and directory, in claim order. */
+  /** Every held operation and GraphQL root field, in claim order. */
   frontierLeases(): readonly FrontierLease[] {
     return [...this.frontier.values()]
   }
@@ -439,7 +463,6 @@ export class BoardLeadLifecycle {
     seq: number,
     workerId: string,
     offer: AcquittalOffer,
-    sources: Pick<SourceRouteSink, 'readAnchor'>,
     host: BoardLeadHost,
   ): LeadAcquitResult {
     const row = this.leads.get(seq)
@@ -450,12 +473,9 @@ export class BoardLeadLifecycle {
         `#${seq} is ${leadStateLabel(state)}: only the worker holding its claim acquits a lead`,
       )
     const { route, oracle } = lead
-    const checked =
-      offer.kind === 'source'
-        ? this.sourceBasisOf(lead, offer, sources, host)
-        : this.wireBasisOf(lead, workerId, state.wireCursor, offer, host)
+    const checked = this.wireBasisOf(lead, workerId, state.wireCursor, offer, host)
     if (checked.kind === 'refused') {
-      this.count(`board.${offer.kind}_acquit_refused`)
+      this.count('board.wire_acquit_refused')
       return checked
     }
     const { basis } = checked
@@ -519,36 +539,19 @@ export class BoardLeadLifecycle {
     if (state.kind === 'claimed' && routed.state.kind === 'open') this.move(routed, state)
   }
 
-  private sourceBasisOf(
-    at: LeadRoute,
-    offer: Extract<AcquittalOffer, { readonly kind: 'source' }>,
-    sources: Pick<SourceRouteSink, 'readAnchor'>,
-    host: BoardLeadHost,
-  ) {
-    const repoRoot = host.repoRoot()
-    const onWire = 'send the probe with kovo-run, then acquit with --basis wire --round r<N>'
-    if (repoRoot === null) return refused(`this run has no source checkout: ${onWire}`)
+  /** The kept anomalies on the operation a lead names. */
+  private anomaliesOn(at: LeadRoute): readonly WireAnomaly[] {
     const named = this.operationNamedBy(at)
-    const seen = this.anomalies.filter(a =>
+    return this.anomalies.filter(a =>
       routesMeet(named, { origin: a.servedBy.origin, route: a.route }),
     )
-    if (seen.length > 0)
-      return refused(
-        `the wire already answered anomalously on ${at.route} ` +
-          `(${seen.map(a => `${a.kind} exchanges=${a.exchangeIds.join(',')}`).join('; ')}), ` +
-          `so source reading cannot rule it out: ${onWire}`,
-      )
-    const live = liveAnchorOf(repoRoot, sources, offer.at)
-    if (live.kind === 'refused') return live
-    const basis = { kind: 'source', anchor: live.anchor, steelman: offer.text } as const
-    return { kind: 'checked', basis } as const
   }
 
   private wireBasisOf(
-    at: LeadAnchor,
+    at: SettleableLead,
     workerId: string,
     wireCursor: number,
-    offer: Extract<AcquittalOffer, { readonly kind: 'wire' }>,
+    offer: AcquittalOffer,
     host: BoardLeadHost,
   ) {
     const { roundId, text: summary } = offer
@@ -556,6 +559,13 @@ export class BoardLeadLifecycle {
       return refused(
         'the lead names no route, so no exchange can be matched to it: attach its route first ' +
           "(kovo-board attach <lead#> --route 'METHOD /path')",
+      )
+    const contested = at.oracle === null ? this.anomaliesOn(at) : []
+    if (contested.length > 0)
+      return refused(
+        `the wire already answered anomalously on ${at.route} ` +
+          `(${contested.map(a => `${a.kind} exchanges=${a.exchangeIds.join(',')}`).join('; ')}), so no denial rules out ` +
+          'a lead that names no oracle: prove it, or post the flaw with --oracle <id>',
       )
     if (this.rejectedRounds.has(`${workerId}:${roundId}`))
       return refused(
@@ -572,7 +582,7 @@ export class BoardLeadLifecycle {
           'send the probe with kovo-run and cite its [r<N>]',
       )
     const recorded = host.readWire(0).rows
-    const refuted = wireRefutationOf(at.oracle, at.route, roundId, { cited, round, recorded })
+    const refuted = wireRefutationOf(at, at.route, roundId, { cited, round, recorded })
     if (refuted.kind === 'refused') return refused(refuted.reason)
     const { exchanges } = refuted
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const
@@ -589,6 +599,27 @@ export class BoardLeadLifecycle {
       this.move(row, { kind: 'settled_confirmed', receiptId, oracle })
       this.count('board.lead_settled_confirmed')
     }
+  }
+
+  /**
+   * Settle the one oracle-agnostic lead the prover holds that its new confirmation is on. Two such leads are two
+   * hypotheses the host cannot tell apart, so neither settles. Run once, as the proof is boarded: an earlier proof of the
+   * holder says nothing of a lead it claimed later.
+   */
+  private settleClaimedBy(c: ConfirmedEvent): void {
+    const held = this.rows().filter(row =>
+      settleClaimedOracleAgnosticLead(
+        { ...row, lead: this.leadAsSentBy(row.lead, c) },
+        c.workerId,
+        c,
+      ),
+    )
+    const [row, other] = held
+    if (row === undefined) return
+    if (other !== undefined) return this.count('board.lead_claimed_settlement_ambiguous')
+    const { receiptId, oracle } = c
+    this.move(row, { kind: 'settled_confirmed', receiptId, oracle })
+    this.count('board.lead_settled_confirmed')
   }
 
   /** Keep a confirmation of the lead's route and oracle that does not name its input, once per receipt. */

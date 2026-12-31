@@ -7,7 +7,7 @@
  *   - tools: the Root's list is `bash` + the run-constant Root control tools (`spawn_worker` stays offered even when
  *     `max_children === 0`: KV-prefix invariance); a child gets exactly `[bash]`;
  *   - board delivery: the Root reads every foreign board event no other channel already gives it (`isRootDelta`:
- *     never a worker's lifecycle or an area lead); a child reads its O(N) scoped view
+ *     every lead as it is posted, never a worker's lifecycle); a child reads its O(N) scoped view
  *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-area lifecycle), counted as
  *     `coding_swarm.board.scoped_delivery`;
  *   - control dispatch: Root control calls go to the run's `RootOrchestrator`; `spawn_worker` / `message_worker` /
@@ -45,12 +45,7 @@ import {
   type RootFooterDeltaState,
 } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
-import {
-  ROOT_ONLY_LEAD_AREA,
-  type SwarmBoard,
-  type SwarmBoardDelta,
-  type SwarmBoardEvent,
-} from './swarm-board.ts'
+import type { SwarmBoard, SwarmBoardDelta, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
 import {
   CODING_SWARM_TOOLS,
@@ -116,9 +111,9 @@ interface BoardReader {
 }
 
 /**
- * Whether a board event reaches the running Root as a board line. Two kinds would only repeat another channel: a
- * worker's lifecycle (the `spawn_worker` answer, then its pushed report; `active_children` in between) and a
- * lead on a worker's area (its poster proves it; `openLeads` hands over every one still open, and the footer counts them).
+ * Whether a board event reaches the running Root as a board line. Only a worker's lifecycle would repeat another channel
+ * (the `spawn_worker` answer, then its pushed report; `active_children` in between). A lead arrives as it is posted, so
+ * the Root can spawn a prover on it while its poster still reads source.
  */
 function isRootDelta(e: SwarmBoardEvent): boolean {
   switch (e.kind) {
@@ -133,9 +128,8 @@ function isRootDelta(e: SwarmBoardEvent): boolean {
         case 'fact':
         case 'all_workers':
         case 'attempt_group':
-          return true
         case 'lead':
-          return e.targetArea === ROOT_ONLY_LEAD_AREA
+          return true
         default:
           return assertNever(e, 'SwarmNoteAudience')
       }
@@ -360,6 +354,5 @@ export function renderWorkerEvents(b: RootEventPush): string {
     ...b.workers.map(w => `running ${JSON.stringify(w)}`),
     ...b.openLeads.map(l => `open_lead ${JSON.stringify(l)}`),
     `frontier ${JSON.stringify(b.frontier)}`,
-    ...(b.gapDigest === null ? [] : [b.gapDigest]),
   ].join('\n')
 }

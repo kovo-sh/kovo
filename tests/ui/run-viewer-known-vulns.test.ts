@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
+import type { Page } from '@playwright/test'
 import { RunViewer } from '../../tools/run-viewer/server/app.ts'
 import {
   answerKey,
@@ -25,14 +26,36 @@ const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 const TOKEN = 'test-token-0123456789-0123456789-abcdef'
 
-test('the page opens from its tab, and asks for a body only when one is clicked', async t => {
-  const chromium = await resolveSharedChromium()
-  if (!chromium) return t.skip('Chromium is not available')
+/** Builds the pages and serves them with one run and its answer keys; returns the address. */
+async function serve(t: TestContext, dataDir: string, keysDir: string): Promise<string> {
   const pagesDir = tempDir(t)
   const vite = join(REPO_ROOT, 'node_modules/vite/bin/vite.js')
   const build = ['build', 'tools/run-viewer', '--outDir', pagesDir, '--emptyOutDir']
   execFileSync(process.execPath, [vite, ...build], { cwd: REPO_ROOT, stdio: 'pipe' })
+  const viewer = new RunViewer({
+    ...{ roots: [dataDir], auth: { kind: 'token', token: TOKEN }, pagesDir },
+    ...{
+      workRoot: tempDir(t),
+      knownVulns: { keysDir, callers: { kind: 'anyone_in_a_unit_test' } },
+    },
+  })
+  const server = await viewer.listen(0, '127.0.0.1')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+}
 
+async function signIn(page: Page, address: string): Promise<void> {
+  await page.goto(address)
+  await page.getByLabel('Access token').fill(TOKEN)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+}
+
+test('the page opens from its tab, and asks for a body only when one is clicked', async t => {
+  const chromium = await resolveSharedChromium()
+  if (!chromium) return t.skip('Chromium is not available')
   const run = makeRun(t)
   run.send(
     { id: 'x1', path: '/api/loans/1', body: `{"token":"${LOGIN}"}`, answer: '{"owner":"b"}' },
@@ -56,19 +79,7 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
     flaw('minor', 'GET', '/api/minor', { vulnClass: 'Intra-Tenant RBAC/BFLA', severity: 'low' }),
   ]
   const keysDir = keysDirWith(t, answerKey(cases, { keyDate: '2026-12-24', keyCommit: 'key-2' }))
-  const viewer = new RunViewer({
-    ...{ roots: [run.dataDir], auth: { kind: 'token', token: TOKEN }, pagesDir },
-    ...{
-      workRoot: tempDir(t),
-      knownVulns: { keysDir, callers: { kind: 'anyone_in_a_unit_test' } },
-    },
-  })
-  const server = await viewer.listen(0, '127.0.0.1')
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const base = await serve(t, run.dataDir, keysDir)
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
@@ -95,9 +106,7 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
       }
   }
 
-  await page.goto(`${base}/runs/${run.runId}`)
-  await page.getByLabel('Access token').fill(TOKEN)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await signIn(page, `${base}/runs/${run.runId}`)
   const tab = page.getByRole('link', { name: 'Known vulnerabilities' })
   await tab.waitFor()
   await settleUi(page)
@@ -197,4 +206,52 @@ test('the page opens from its tab, and asks for a body only when one is clicked'
   await page.getByText('GET /api/users/{id}').waitFor()
   assert.equal(await page.getByText('user_ref').count(), 0)
   assert.deepEqual(problems, [])
+})
+
+test('the longest score never runs into the title of its flaw', async t => {
+  const chromium = await resolveSharedChromium()
+  if (!chromium) return t.skip('Chromium is not available')
+  const run = makeRun(t)
+  const tiers = { combined: { hitExpectedIds: ['loan', 'user'] } }
+  run.report(scoredBy(run.runId, [], ['loan', 'user'], { tiers }))
+  const cases = [
+    {
+      ...LOAN,
+      title: 'Any user can read the loans of another customer by their number. '.repeat(4),
+    },
+    flaw('user', 'GET', '/api/users/{id}', { title: `Flaw in ${'a'.repeat(300)}` }),
+  ]
+  const base = await serve(t, run.dataDir, keysDirWith(t, answerKey(cases)))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1360, height: 768 } })
+  await signIn(page, `${base}/runs/${run.runId}?view=known`)
+  const rows = page.locator('[data-flaw] > div > button')
+  await rows.first().waitFor()
+  assert.equal(await rows.count(), cases.length)
+  for (const width of [1360, 1280, 1024, 800]) {
+    await page.setViewportSize({ width, height: 768 })
+    await settleUi(page)
+    for (const row of await rows.all()) {
+      // The painted text, not its box: text that does not wrap leaves a box of fixed width.
+      const [score, title, button] = await row.evaluate(el => {
+        const [scoreCell, titleCell] = el.querySelectorAll(':scope > span')
+        return [scoreCell!, titleCell!.firstElementChild!, el].map(node => {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          const { left, right } =
+            node === el ? el.getBoundingClientRect() : range.getBoundingClientRect()
+          return { left, right, text: node.textContent }
+        })
+      })
+      assert.equal(score!.text, 'Found by the review (advisory)')
+      const where = `${width}px: score ends at ${score!.right}, title is ${title!.left} to ${title!.right}`
+      assert.ok(score!.right < title!.left, where)
+      assert.ok(title!.right <= button!.right, where)
+    }
+    await assertLayoutGates(page, { label: `long-score-${width}` })
+    if (!SHOTS_DIR) continue
+    mkdirSync(SHOTS_DIR, { recursive: true })
+    await page.screenshot({ path: join(SHOTS_DIR, `known-vulns-long-score-${width}.png`) })
+  }
 })

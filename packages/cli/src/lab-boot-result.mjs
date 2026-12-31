@@ -21,6 +21,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning | import('./lab-idp.mjs').SignInWarning
  *       | import('./lab-restore.mjs').RefillWarning | import('./lab-stand-in-data.mjs').DataLostWarning
  *       | import('./lab-firestore.mjs').FirestoreEmptyWarning
+ *       | import('./lab-firestore-save.mjs').NotSavedWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning
  *       | import('./lab-address.mjs').AddressWarning
  *       | import('./lab-clerk.mjs').ClerkWarning

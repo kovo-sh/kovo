@@ -18,9 +18,9 @@ import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
 import {
-  forgetDockerStart, forgetStart, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isOwnFolder, isStoppedByDown,
-  isStoppedByUser, labsWithoutRecord, leadsNow, leaveOlderKovo, leavingLabs, markStoppedByDown, noteDockerStart, noteLeaving,
-  rememberedLabFolders,
+  forgetDockerStart, forgetStart, hasOtherFolder, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isOwnFolder,
+  isStoppedByDown, isStoppedByUser, labsWithoutRecord, leadsNow, leaveOlderKovo, leavingLabs, markStoppedByDown,
+  mayLeadAway, noteDockerStart, noteLeaving, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { lastLine } from './lab-network.mjs'
@@ -29,7 +29,7 @@ import { recordedLabs, recordPath } from './lab-record.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { forgetStanding } from './lab-state.mjs'
 import { holdLab, isOn, labContainers, labFolder, letStart, setupFolders, startsByPolicy, stopAndHold } from './lab-stop.mjs'
-import { inDocker, leadsText, RAN_ON_DATA, reasonOf, stopCommand, whyOldOff } from './nested-labs.mjs'
+import { inDocker, leadsText, RAN_ON_DATA, reasonOf, runsText, stopCommand, whyOldOff } from './nested-labs.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { yesFor } from './setup-job-poll.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -61,7 +61,7 @@ function ledThroughLink(ctx, home, named) {
   return oldLabs(ctx, home).flatMap(project => {
     const repo = labFolder(ctx, home, project)
     // Where no folder is, no app can run.
-    if (repo === null || !existsSync(repo) || leadsNow(repo).links.length === 0) return []
+    if (repo === null || !existsSync(repo) || !mayLeadAway(leadsNow(repo))) return []
     if (repo !== ctx.takesDown && yesFor(ctx, home, repo) !== null) return []
     return [{ repo, off: whyOldOff(ctx, home, repo, false, repo === named?.repo ? named.asked : undefined) }]
   })
@@ -129,14 +129,16 @@ const nameOf = (ctx, home, project) => `the lab of ${labFolder(ctx, home, projec
 
 /**
  * Why one of these labs that runs has to stop, for the user; null when it goes on, with the user's yes for example. Its path leads through
- * a link, also one that was always there, `kovo down` had stopped it, or Kovo has started its Docker since it last looked.
+ * a link, also one that was always there, or cannot be checked, `kovo down` had stopped it, or Kovo has started its Docker since it last
+ * looked.
  * @param {Ctx} ctx @param {string} home @param {string} project
  */
 function whyStop(ctx, home, project) {
   const isDown = isStoppedByDown(home, project)
   const repo = labFolder(ctx, home, project)
   if (repo !== null && yesFor(ctx, home, repo) !== null) return null
-  const leads = repo === null || leadsNow(repo).links.length === 0 ? null : leadsText(leadsNow(repo))
+  const led = repo === null ? null : leadsNow(repo)
+  const leads = led === null || !mayLeadAway(led) ? null : leadsText(led)
   const byDocker = isDown || isDockerStartNoted(home)
   if (!byDocker && leads === null) return null
   const name = nameOf(ctx, home, project)
@@ -146,6 +148,15 @@ function whyStop(ctx, home, project) {
   if (!byDocker) return `${capital(name)} runs, and its path ${leads}. ${capital(unknown)}.`
   const why = isDown ? 'although `kovo down` had stopped it' : `and ${unknown}`
   return `Docker started ${name} together with itself, ${why}.${leads === null ? '' : ` Its path ${leads}.`}`
+}
+
+/**
+ * Does the next setup stop this lab, which runs, and ask about its folder? Then status asks already.
+ * @param {Ctx} ctx @param {string} home @param {string} repo
+ */
+export function stopsToAsk(ctx, home, repo) {
+  const project = labProjectName(repo)
+  return oldLabs(ctx, home).includes(project) ? whyStop(ctx, home, project) !== null : hasOtherFolder(home, project, repo)
 }
 
 /**
@@ -305,9 +316,10 @@ async function noteTaken(ctx, engine, home, project, isListed) {
  * uninstall kept, is off on purpose. It changes nothing.
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
  * @param {(string | null)[]} named the app folders of the labs that the answer speaks of already
+ * @param {string | null} [asked] the one whose folder the answer itself asks about: when it runs, only that is said here
  * @returns {Promise<Warning[]>}
  */
-export async function labsOffWarnings(ctx, engineOf, home, named) {
+export async function labsOffWarnings(ctx, engineOf, home, named, asked = null) {
   /** @param {string} project @returns {Promise<Warning[]>} */
   const say = async project => {
     const repo = labFolder(ctx, home, project)
@@ -335,7 +347,7 @@ export async function labsOffWarnings(ctx, engineOf, home, named) {
     if (isNamed && !existsSync(recordPath(home, project))) return []
     const message = repo === null
       ? `The lab ${project} runs, ${boot} confirms it. Until then Kovo does not start it again by itself.`
-      : whyOldOff(ctx, home, repo, true).reason
+      : repo === asked ? runsText(repo) : whyOldOff(ctx, home, repo, true).reason
     return [{ code: 'lab_runs_unconfirmed', message }]
   }
   return (await Promise.all(oldLabs(ctx, home).filter(project => !isStarting(ctx, home, project)).map(say))).flat()

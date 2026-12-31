@@ -24,6 +24,8 @@ const load = (rel: string): Promise<any> =>
 const { runCli } = await load('src/cli.mjs')
 const wire = await load('src/wire.mjs')
 const { cmdPersonaAdd } = await load('src/persona.mjs')
+const { storedAdd } = await load('src/persona-add-again.mjs')
+const { checkAddFlags } = await load('src/persona-add-input.mjs')
 const { labProjectName } = await load('src/lab-boot.mjs')
 const { createContext } = await load('src/util.mjs')
 
@@ -417,6 +419,101 @@ test('persona add without a secret source stops with needs_human and the user co
     )
   }
   assert.equal(fake.calls.filter(c => c.name === 'registerPersona').length, 0)
+})
+
+test('persona add keeps the names of the sign-in fields, and repeats them in the command it prints', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const fields = ['--email-field', 'user[login]', '--password-field', 'secret']
+  const carol = ['--handle', 'carol', '--kind', 'login', '--email', 'carol@app-a.test']
+  const asked = await cli(repo, ['persona', 'add', ...carol, ...fields, ...conn(home, fake.url)])
+  const [byUser, ...byMail] = JSON.parse(asked.stdout).remediation
+  assert.match(byUser.command, / --email-field 'user\[login\]' --password-field secret /)
+  assert.equal(byMail.length, 2)
+  for (const { command } of byMail) {
+    assert.match(command, / --email-field 'user\[login\]' .*--sign-in-via mail-/)
+    assert.doesNotMatch(command, /--password-field/, 'an account that signs in by mail types none')
+  }
+
+  const account = { handle: 'carol', kind: 'login', email: 'carol@app-a.test' }
+  const names = { 'email-field': 'user[login]', 'password-field': 'secret' }
+  const server = { dir: home, url: fake.url, token: TOKEN }
+  const piped = { ...noPrompt, readStdin: async () => ({ kind: 'text', text: SECRET }) }
+  await add(repo, { ...server, ...account, ...names, 'secret-stdin': true }, piped)
+  assert.deepEqual(fake.calls.find(c => c.name === 'registerPersona')?.data.loginConfig, {
+    ...{ adapter: 'browser_session', email: 'carol@app-a.test' },
+    ...{ emailField: 'user[login]', passwordField: 'secret' },
+  })
+
+  const persona = { handle: 'carol', privilege: null, roleLabel: '', verifyPath: null }
+  const login = { email: 'Carol', emailField: 'login', passwordField: 'secret' }
+  assert.equal(
+    storedAdd({ persona: { ...persona, signInWith: 'username' }, login }, 'p-1').join(' '),
+    'persona add --project p-1 --handle carol --kind login --username Carol --email-field login --password-field secret',
+  )
+
+  for (const [flags, why] of [
+    [{ ...account, 'email-field': ' ' }, /--email-field is the `name` attribute/],
+    [{ ...account, 'password-field': 'a\nb' }, /--password-field holds a line break/],
+    [{ ...account, kind: 'cookie', email: undefined, ...names }, /--email-field only applies to/],
+    [{ ...account, 'sign-in-via': 'mail-link', ...names }, /drop --password-field/],
+    [{ handle: 'carol', 'storage-state': 'f.json', ...names }, /--email-field does not apply/],
+  ] as const)
+    assert.throws(() => checkAddFlags(flags), why)
+  assert.equal(checkAddFlags({ 'all-lab-accounts': true, ...names }), 'lab_accounts')
+})
+
+test('persona test: a refused password beside a second form names the command that picks that form', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const JOIN = { emailField: 'email', passwordField: 'password', button: 'Join' }
+  const START = { emailField: 'login', passwordField: null, button: 'Go on' }
+  const refused = (typedInto: object, ...others: object[]) => {
+    fake.handlers.testPersonaAuthAction = () => ({
+      ...{ ok: false, outcome: 'rejected', origin: LAB_ORIGIN, path: null, status: null },
+      authHint: 'Browser login did not complete.',
+      signIn: {
+        ...withCause({ step: 'completion', url: `${LAB_ORIGIN}/login` }),
+        ...{ cause: { kind: 'credentials_refused' }, forms: { typedInto, others } },
+      },
+    })
+  }
+  const tested = async (...handles: string[]) =>
+    JSON.parse((await cli(repo, ['persona', 'test', ...handles, ...conn(home, fake.url)])).stdout)
+  const again = (options: string) =>
+    `kovo persona add --project ${PROJECT_ID} --handle alice --kind login --email alice@app-a.test ${options} ` +
+    '--tenant org-a --privilege member --secret-stdin --json'
+
+  refused(JOIN, START)
+  const env = await tested('alice')
+  assert.deepEqual(env.data.check.signIn.forms, { typedInto: JOIN, others: [START] })
+  const [remove, add, ...more] = env.remediation
+  assert.deepEqual(more, [], 'the account is removed once')
+  assert.match(remove.command, /^kovo persona remove alice /)
+  assert.match(
+    add.message,
+    /^If the secret is right and alice signs in at the form with "login" and the button "Go on"/,
+  )
+  assert.equal(add.command, again('--email-field login'))
+
+  refused(JOIN, { emailField: 'login', passwordField: 'secret', button: null })
+  const both = (await tested('alice')).remediation[1]
+  assert.equal(both.command, again('--email-field login --password-field secret'))
+
+  refused(JOIN, { ...START, emailField: 'email' })
+  const sameName = (await tested('alice')).remediation[1]
+  assert.equal(
+    sameName.command,
+    again("--email-field email --password-field '<name of its password field>'"),
+  )
+  assert.match(sameName.message, /it helps only when that is not "password"/)
+
+  refused(JOIN, { ...JOIN, button: 'Sign in' })
+  const alike = (await tested('alice')).remediation[1]
+  assert.equal(alike.command ?? null, null)
+  assert.match(alike.message, /--login-url <absolute URL of a page that shows only that form>/)
+  refused(JOIN, { emailField: '', passwordField: '', button: 'Sign in' })
+  assert.match((await tested('alice')).remediation[1].message, /signs in at the form without names/)
 })
 
 test('a secret on argv is refused by the parser', async t => {

@@ -57,8 +57,8 @@ import { quiesceWindowReject, type ProveQuiesceWindow } from '../../prove-prior-
 import { ambiguousProbeTagRejection, probeSlotOf } from '../../prove-probe-tag.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
 import {
-  MISSING_ROLE_PREMISE_CODE,
   probeServedFactOf,
+  RBAC_PROBE_NOT_SERVED_CODE,
   rbacRejectHintHead,
   writeDenialFactsNote,
   writeDenialFactsOf,
@@ -161,7 +161,7 @@ export interface ProveRbacSettlementResult {
   readonly reasonCode: string
   readonly hint?: string | undefined
   /**
-   * Typed facts carried as the rejection witness: the premise gap a `missing_role_restriction_premise` hint renders
+   * Typed facts carried as the rejection witness: the facts an open-policy or unserved-probe hint renders
    * (with its advisory peer / cross-tenant pivots).
    */
   readonly facts?: RoundRejectFacts | undefined
@@ -213,7 +213,7 @@ export interface PeerWritePivot extends RolePremisePeerPivot {
 }
 
 /**
- * Peer pivot of a `missing_role_restriction_premise` gap: the same-tenant personas paired against the probe at the
+ * Peer pivot of an open role policy: the same-tenant personas paired against the probe at the
  * kernel's own equal non-elevated peer tier (`assessPeerTier`). Read vs write comes from the shared protocol decoder's
  * decoded operation (`isReadOperation`: a POST-carried GraphQL query / RPC read is a read), never the raw HTTP verb.
  * `null` when no peer qualifies.
@@ -425,12 +425,12 @@ export async function settleProveIntraTenantRbac(
       crossTenantPivot,
       wireEffectSealed: false,
     }
-    const code = isAllowed ? EFFECT_POLICY_OPEN : MISSING_ROLE_PREMISE_CODE
+    const code = isAllowed ? EFFECT_POLICY_OPEN : RBAC_PROBE_NOT_SERVED_CODE
     const why = isAllowed
       ? gap.denialWitnessCount === 0
         ? 'the target served the lower-role probe and never refused it'
         : 'the target served the lower-role probe; the host also recorded role denials on this origin and tenant'
-      : 'no role restriction was observed'
+      : 'the target did not serve the lower-role probe, so this round shows no allow to judge'
     const hint =
       rbacRejectHintHead(why, gap, probe, template, served) +
       (isAllowed ? writeDenialFactsNote(gap) : '') +

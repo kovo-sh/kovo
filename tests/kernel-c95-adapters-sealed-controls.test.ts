@@ -108,6 +108,8 @@ const at = (startedAtMs: number, raw: Raw): Raw => ({
 const store = (tokens: readonly string[], status = 201): Raw => ({
   method: 'POST',
   pathAndQuery: '/api/webhooks',
+  // Host-attested member custody: the carrier-writer gate admits only an attested unprivileged writer.
+  role: 'member',
   requestHeaders: { ...plane('attacker'), 'content-type': 'application/json' },
   requestBody: JSON.stringify({ urls: tokens.map(t => `${LISTENER}/cb/${t}`) }),
   ...jsonRes(status, status < 300 ? { id: 'w-1' } : { error: 'invalid' }),
@@ -558,6 +560,7 @@ function oobTwinBodyCase(lossy: boolean): CausalAdapterEvaluation {
   const ctrl: Raw = {
     method: 'POST',
     pathAndQuery: '/api/webhooks',
+    role: 'member',
     requestHeaders: {
       ...plane('attacker'),
       'content-type': 'application/json',
@@ -652,6 +655,7 @@ describe('R3-05 review: a lossy OOB control twin request body fails closed (corp
 const syncTrigger = (who: string): Raw => ({
   method: 'POST',
   pathAndQuery: '/api/notes/n-1/sync',
+  role: 'member',
   requestHeaders: { ...plane(who), 'content-type': 'application/json' },
   requestBody: '{}',
   ...jsonRes(200, { ok: true }),

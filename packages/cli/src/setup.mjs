@@ -237,7 +237,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     const window = surface.kind === 'resume_window'
     /** `print`: false for a step that is skipped or already answered (only steps that run are printed). */
     const show = (step, print) => {
-      lock.setStep(step)
+      lock.setStep(step, base.now())
       // The window re-polls a running job: a step that is shown goes on.
       if (!print || !shown.show(step)) return
       if (interactive && step === 'runtime' && ctx.platform === 'win32') ctx.err(`[kovo] ${ADMIN_PROMPT}`)
@@ -394,7 +394,12 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
-  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text) }
+  /** How long the background jobs of the step worked: one can be from before this call. @type {number | null} */
+  let jobsMs = null
+  const onJobEnded = tookMs => {
+    jobsMs = (jobsMs ?? 0) + tookMs
+  }
+  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onJobEnded }
   /** @type {string[]} */
   const told = []
   /** Tell the user at once, and again in this call's final message. */
@@ -495,6 +500,11 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     const next = { kind: 'run', step: 'start', command: STEP_COMMAND_RESUME }
     return emit('error', open.join(' '), stoppedData(state, next), [remediation('Try again', STEP_COMMAND_RESUME)])
   }
+  /** A lab step that is still to come asks about the folder of its lab itself. */
+  const offWarnings = () => {
+    const repo = folderOfApp(state)
+    return labsOffWarnings(local, engineOf, home, [repo], isPassed(state.steps.lab_boot) ? null : repo)
+  }
   let live = await recover(await reviveStack(local, home, state, deps, deadline, announce, reader, tell))
   if (live.kind === 'installing') return emitRunning(emit, state, 'runtime', live.poll)
   if (live.kind === 'reopened') state = live.state
@@ -523,7 +533,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     // The job that has just started Kovo says it, too.
     const others = whyOthersOff(home, off, folderOfApp(state)).filter(reason => !told.some(text => text.includes(reason)))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
-    tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
+    tellLabWarnings(await offWarnings())
   }
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   /**
@@ -631,6 +641,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
       (step === 'lab_boot' && state.app?.kind === 'url')
     show(step, !answered)
     const stepStarted = ctx.now()
+    jobsMs = null
+    const callMs = () => Math.max(0, Math.floor(ctx.now() - stepStarted))
     let outcome
     switch (step) {
       case 'preflight': {
@@ -656,11 +668,11 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         if (outcome.kind === 'restart_required') {
           const bootId = await deps.bootId(ctx)
           state = {
-            ...applyOutcome(state, step, outcome, ctx.now()),
+            ...applyOutcome(state, step, outcome, ctx.now(), jobsMs ?? callMs()),
             restart: withChat(ctx, surface, { ...state.restart, bootId, choice: 'pending' }),
           }
           saveSetupState(home, state)
-          appendSetupLog(home, `step=runtime outcome=restart_required ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
+          appendSetupLog(home, `step=runtime outcome=restart_required ms=${callMs()}`)
           return handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt)
         }
         break
@@ -676,7 +688,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         tell(started.note)
         const open = await holdLabs()
         if (open !== null) return open
-        tellLabWarnings(await labsOffWarnings(local, engineOf, home, [folderOfApp(state)]))
+        tellLabWarnings(await offWarnings())
         outcome = completed({ url: localConnection(local, home).origin })
         break
       }
@@ -735,7 +747,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         if (task.kind === 'error') {
           // Setup again, not `kovo lab boot`: that would run the seeds again on the data of the kept lab.
           const fixes = [remediation('Try again once Docker answers', STEP_COMMAND_RESUME)]
-          state = advance(home, step, { ...failed(task.reason, fixes), command: STEP_COMMAND_RESUME }, ctx.now())
+          state = advance(home, step, { ...failed(task.reason, fixes), command: STEP_COMMAND_RESUME }, ctx.now(), callMs())
           return emit('error', task.reason, dataOf(state), fixes)
         }
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
@@ -776,8 +788,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
 
     // Another terminal brought a key while this step looked for one: the step takes it now.
     if (step === 'model_key' && outcome.kind !== 'done' && kept === null && keyReceived(home)) continue
-    state = advance(home, step, outcome, ctx.now())
-    appendSetupLog(home, `step=${step} outcome=${outcome.kind} ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
+    state = advance(home, step, outcome, ctx.now(), jobsMs ?? callMs())
+    appendSetupLog(home, `step=${step} outcome=${outcome.kind} ms=${callMs()}`)
     // The last step stays open until this call answers: the lab may still have to come back.
     if ((outcome.kind === 'done' && step !== 'ready') || outcome.kind === 'skipped') over(step)
     if (outcome.kind === 'skipped') continue

@@ -85,9 +85,7 @@ describe('Root untouched-surface raw facts', () => {
       assert.deepEqual(pushedFrontier(harness({ active }).root), {
         untriedServedWrites: [],
         untriedFamilyWrites: [],
-        unreadSiblingDirs: [],
         unprovedServedReads: [],
-        singlePersonaServedOps: [],
         unsentMutatingOps: [],
         unprovedRedirectOps: [],
         unplacedGraphqlOps: [],

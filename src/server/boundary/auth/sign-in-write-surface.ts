@@ -12,6 +12,7 @@ import type { LabPublicHeader } from '../../../domain.ts'
 import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { NEXT_ACTION_HEADER } from '../../core/http/next-flight.ts'
 import { jsonLeaves } from './issued-session-headers.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
@@ -164,6 +165,18 @@ export const handsOverToken = (
   tokens: readonly string[],
 ): boolean =>
   tokens.some(token => carried.has(token)) || headers.some(line => isTokenLine(line, tokens))
+
+/**
+ * Whether `request` calls a function of the app's server without any argument: a React server action, which Next.js names in a
+ * header of its own, with an empty argument list as its whole body.
+ */
+export function callsWithoutArgument({ method, url, headers, carried }: SignInRequest): boolean {
+  if (method !== 'POST' || !headers.some(([name]) => name === NEXT_ACTION_HEADER)) return false
+  // The body's own text is always one of `carried`, so a body that holds anything more shows here.
+  const asked = [...url.searchParams.values()]
+  const sent = [...carried].filter(value => !asked.includes(value))
+  return sent.length === 1 && sent[0] === '[]'
+}
 
 /** Every `Cookie` pair the browser attached. */
 export function cookieValues(request: SignInRequest): string[] {

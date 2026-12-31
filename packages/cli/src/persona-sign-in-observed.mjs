@@ -22,6 +22,8 @@ import { assertNever } from './util.mjs'
  * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').LabAppNotRunning} LabAppNotRunning
  * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInPageLoad} SignInPageLoad
  * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInCause} SignInCause
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SeenForm} SeenForm
+ * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').FormChoice} FormChoice
  * @typedef {import('../../../src/server/boundary/auth/sign-in-seen.ts').SignInObservation} ServerObservation
  * @typedef {Omit<ServerObservation, 'pageLoad' | 'cause'> & { pageLoad: SignInPageLoad | null, cause: SignInCause | null }} SignInObservation
  *   what this CLI could read: `pageLoad` is null from a server that predates it, `cause` from one older or newer than this CLI
@@ -162,6 +164,23 @@ const CAUSE_READERS = {
   unexplained: readNothing,
 }
 
+/** @param {unknown} raw @returns {SeenForm | null} */
+function parseForm(raw) {
+  if (typeof raw !== 'object' || raw === null) return null
+  const said = (/** @type {unknown} */ value) => (typeof value === 'string' ? value : null)
+  const { emailField, passwordField, button } = /** @type {Record<string, unknown>} */ (raw)
+  return { emailField: said(emailField), passwordField: said(passwordField), button: said(button) }
+}
+
+/** The forms the page showed, or null (also from a server that says nothing of them). @param {unknown} raw @returns {FormChoice | null} */
+function parseForms(raw) {
+  if (typeof raw !== 'object' || raw === null) return null
+  const { typedInto, others } = /** @type {Record<string, unknown>} */ (raw)
+  const into = parseForm(typedInto)
+  const left = (Array.isArray(others) ? others : []).map(parseForm).filter(/** @returns {form is SeenForm} */ form => form !== null)
+  return into === null || left.length === 0 ? null : { typedInto: into, others: left }
+}
+
 /** The cause the server chose, or null when this CLI cannot read it. @param {unknown} raw @returns {SignInCause | null} */
 function parseCause(raw) {
   if (typeof raw !== 'object' || raw === null) return null
@@ -204,16 +223,21 @@ export function parseSignInObservation(raw) {
   const cause = parseCause(o.cause)
   return {
     step: /** @type {SignInStep} */ (o.step), url, httpStatus, pageLoad, inputs, errorResponses, blockedRequests,
-    providerControl, notRunning, cause,
+    providerControl, notRunning, forms: parseForms(o.forms), cause,
   }
 }
 
 /**
  * The observation as an envelope shows it, each fact once: of the cause its kind, for what the cause holds is in the other fields.
- * @typedef {Omit<SignInObservation, 'cause'> & { cause: SignInCause['kind'] | null }} ShownObservation
+ * `forms` only when the page showed several.
+ * @typedef {Omit<SignInObservation, 'cause' | 'forms'> & { forms?: FormChoice, cause: SignInCause['kind'] | null }} ShownObservation
  * @param {SignInObservation | null} o @returns {ShownObservation | null}
  */
-export const shownObservation = o => (o === null ? null : { ...o, cause: o.cause?.kind ?? null })
+export function shownObservation(o) {
+  if (o === null) return null
+  const { forms, cause, ...seen } = o
+  return { ...seen, ...(forms === null ? {} : { forms }), cause: cause?.kind ?? null }
+}
 
 /** @param {SignInInputs | null} inputs */
 function foundInputs(inputs) {
@@ -375,8 +399,7 @@ function addAnotherWay(handles, projectId, update, firebase) {
     + 'change --login-url or the secret. '
   if (firebase) {
     return [{
-      text: `${refused}${NO_WAY_BY_HAND[0].toUpperCase()}${NO_WAY_BY_HAND.slice(1)}. If the app can do without that request until it has `
-        + `handed over the token, change that in the app and test again${newer}`,
+      text: `${refused}Leave the app as it is, and ${NO_WAY_BY_HAND}${newer}`,
       command: null,
     }]
   }
