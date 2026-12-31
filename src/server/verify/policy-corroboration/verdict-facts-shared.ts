@@ -150,9 +150,11 @@ export const ADJUDICATION_FACT_SPECS = {
       },
       self_privilege_elevation: {
         means:
-          "write-only: the recorded write on the actor's own account or membership raises a role or privilege binding " +
-          "that production code enforces as a higher tier than the actor's current role, without an active grant showing " +
-          'this actor already holds that tier; needs no guarded sibling; never own-account credential maintenance, ' +
+          "write-only: the recorded write raises a role or privilege binding on the actor's own account or membership, or " +
+          'mints a key, token, invite or other credential with scopes or permissions, that production code enforces as a ' +
+          "higher tier than the actor's current role, without an active grant showing this actor already holds that tier " +
+          'or a ceiling check, at the mint or at use, that caps them at it; needs no guarded sibling; never own-account ' +
+          'credential maintenance without raising privilege, ' +
           'intentional self-service enrollment or feature opt-in, downgrading or revoking a privilege, re-sending a tier ' +
           'the actor already holds, or ordinary profile fields',
         convicts: 'write_operation',
