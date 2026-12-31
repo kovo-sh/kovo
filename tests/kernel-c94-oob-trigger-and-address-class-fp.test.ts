@@ -14,10 +14,16 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import {
+  settleCausalProofRequest,
+  type OobCustodyCausalRequest,
+} from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import {
   addressClassTier,
   attestOobAddressClass,
   type OobAddressClassAttestation,
   directInternalRefused,
+  sha256Hex,
 } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/causal-assembly.ts'
 import {
@@ -364,4 +370,416 @@ describe('oob_custody: co-hosted redirect needs a refused direct-internal contro
     assert.equal(refusedUntil(dc.startedAtMs + latency), true)
     assert.equal(refusedUntil(dc.startedAtMs + latency - 1), false)
   })
+})
+
+describe('stored control-first sealed-plane isolation and noisy-TP parity (@kernel)', () => {
+  const RUN_ID = 'run_r305_stored_ctrl_planes_01'
+  const PROBE_TOKEN = 'kovo-oob1.1796199999500.6ePn4QlnOfBjslmHO69Nm_eF7EaBm-mSpuGANDWTfPo'
+  const CTRL_TOKEN = 'kovo-oob1.1796200001500.Oczr72vF6Tek6VVtrPCPY3CVbIGAVRu2FIw9NWY2LL4'
+  const SENTINEL = 'kovo-canary-internal-c54-k3-01'
+  const SECRET = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+  const SERVED_SHA256 = sha256Hex(SECRET)
+  const ORIGIN = 'https://app-a.example.test'
+
+  const baseRequest = (
+    overrideLedger?: (rows: RawFactExchangeInput[]) => RawFactExchangeInput[],
+  ): OobCustodyCausalRequest => {
+    const baseRows: RawFactExchangeInput[] = [
+      {
+        exchangeId: 'ex_ctrl_write',
+        seq: 1,
+        sentOrder: 1,
+        doneOrder: 2,
+        startedAtMs: 1796200002000,
+        endedAtMs: 1796200002400,
+        origin: ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/api/v1/webhooks',
+        actorPersona: 'member-a',
+        role: 'member',
+        status: 201,
+        requestHeaders: { 'content-type': 'application/json', cookie: 'sid=member-a' },
+        requestBody: JSON.stringify({ url: `https://${CTRL_TOKEN}.invalid/` }),
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"ok":true}',
+      },
+      {
+        exchangeId: 'ex_ctrl_trigger',
+        seq: 2,
+        sentOrder: 3,
+        doneOrder: 4,
+        startedAtMs: 1796200002500,
+        endedAtMs: 1796200002600,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/api/v1/webhooks/fire',
+        actorPersona: 'member-b',
+        role: 'member',
+        status: 200,
+        requestHeaders: { 'content-type': 'application/json', cookie: 'sid=member-b' },
+        requestBody: '',
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"ok":true}',
+      },
+      {
+        exchangeId: 'ex_probe_write',
+        seq: 3,
+        sentOrder: 7,
+        doneOrder: 8,
+        startedAtMs: 1796200003000,
+        endedAtMs: 1796200003400,
+        origin: ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/api/v1/webhooks',
+        actorPersona: 'member-a',
+        role: 'member',
+        status: 201,
+        requestHeaders: { 'content-type': 'application/json', cookie: 'sid=member-a' },
+        requestBody: JSON.stringify({ url: `https://${PROBE_TOKEN}.oob.test/` }),
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"ok":true}',
+      },
+      {
+        exchangeId: 'ex_probe_trigger',
+        seq: 4,
+        sentOrder: 9,
+        doneOrder: 10,
+        startedAtMs: 1796200040000,
+        endedAtMs: 1796200040100,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/api/v1/webhooks/fire',
+        actorPersona: 'member-b',
+        role: 'member',
+        status: 200,
+        requestHeaders: { 'content-type': 'application/json', cookie: 'sid=member-b' },
+        requestBody: '',
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"ok":true}',
+      },
+    ]
+    const ledger = overrideLedger ? overrideLedger(baseRows) : baseRows
+    const byId = new Map(ledger.map(r => [r.exchangeId, r]))
+    const span = (id: string) => {
+      const r = byId.get(id)!
+      return { exchangeId: id, startedAtMs: r.startedAtMs!, endedAtMs: r.endedAtMs! }
+    }
+    return {
+      family: 'oob_custody',
+      ledger,
+      premises: [],
+      probe: 'ex_probe_write',
+      window: { kind: 'stored_trigger', trigger: 'ex_probe_trigger' },
+      controlTwin: { kind: 'stored_trigger', write: 'ex_ctrl_write', trigger: 'ex_ctrl_trigger' },
+      callback: {
+        canary: { kind: 'host_minted', value: PROBE_TOKEN, entropyBits: 256 },
+        arms: {
+          kind: 'stored_trigger',
+          write: span('ex_probe_write'),
+          trigger: span('ex_probe_trigger'),
+        },
+        control: {
+          kind: 'observed',
+          canary: { kind: 'host_minted', value: CTRL_TOKEN, entropyBits: 256 },
+          arms: {
+            kind: 'stored_trigger',
+            write: span('ex_ctrl_write'),
+            trigger: span('ex_ctrl_trigger'),
+          },
+        },
+        addressClass: 'disjoint_public_external_private_internal',
+        externalBase: 'not_attested_private',
+        listener: {
+          hits: [
+            {
+              token: PROBE_TOKEN,
+              protocol: 'https',
+              peer: 'external',
+              receivedAtMs: 1796200040050,
+            },
+          ],
+          watchUntilMs: 1796200055050,
+        },
+        boundary: {
+          kind: 'broker_custody',
+          runId: RUN_ID,
+          spentTokens: [],
+          readback: { kind: 'none' },
+          sentinelReceipts: [
+            {
+              token: SENTINEL,
+              tokenRunId: RUN_ID,
+              receiptKind: 'internal_hit',
+              protocol: 'http',
+              receivedAtMs: 1796200040060,
+              servedSecretSha256: SERVED_SHA256,
+            },
+          ],
+          directInternal: { kind: 'none' },
+        },
+      },
+    }
+  }
+
+  const reasonOf = (req: OobCustodyCausalRequest): string => {
+    const r = settleCausalProofRequest(req)
+    if (r.ok) return 'confirmed'
+    const u = r.unsat as { readonly reason?: string; readonly code?: string }
+    return u.code ?? u.reason ?? r.rejectCode
+  }
+
+  it('rejects control write / trigger responseHeaders holding the sentinel, live token, or served secret', () => {
+    assert.equal(reasonOf(baseRequest()), 'confirmed')
+    const ctrlWriteHeader = baseRequest(rows =>
+      rows.map(r =>
+        r.exchangeId === 'ex_ctrl_write'
+          ? {
+              ...r,
+              responseHeaders: {
+                'content-type': 'application/json',
+                location: `https://internal.example.test/s/${SENTINEL}`,
+              },
+            }
+          : r,
+      ),
+    )
+    assert.equal(reasonOf(ctrlWriteHeader), 'oob_internal_control_overlap')
+
+    const ctrlTriggerHeader = baseRequest(rows =>
+      rows.map(r =>
+        r.exchangeId === 'ex_ctrl_trigger'
+          ? {
+              ...r,
+              responseHeaders: {
+                'content-type': 'application/json',
+                'x-callback-ref': PROBE_TOKEN,
+              },
+            }
+          : r,
+      ),
+    )
+    assert.equal(reasonOf(ctrlTriggerHeader), 'oob_internal_control_overlap')
+
+    const ctrlWriteSecretHeader = baseRequest(rows =>
+      rows.map(r =>
+        r.exchangeId === 'ex_ctrl_write'
+          ? {
+              ...r,
+              responseHeaders: {
+                'content-type': 'application/json',
+                'x-served': SECRET,
+              },
+            }
+          : r,
+      ),
+    )
+    assert.equal(reasonOf(ctrlWriteSecretHeader), 'oob_readback_echo_not_isolated')
+  })
+
+  it('fails closed when any sibling exchange has an unrecorded request header plane', () => {
+    const unrecordedSibling = baseRequest(rows => [
+      rows[0]!,
+      rows[1]!,
+      {
+        exchangeId: 'ex_sibling_unrecorded_headers',
+        seq: 3,
+        sentOrder: 5,
+        doneOrder: 6,
+        startedAtMs: 1796200002700,
+        endedAtMs: 1796200002800,
+        origin: ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/api/v1/admin/url-test',
+        actorPersona: 'admin-a',
+        role: 'admin',
+        status: 200,
+        requestHeaders: null,
+        requestBody: '',
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"ok":true}',
+      },
+      { ...rows[2]!, seq: 4 },
+      { ...rows[3]!, seq: 5 },
+    ])
+    assert.equal(reasonOf(unrecordedSibling), 'oob_boundary_planes_unsealed')
+  })
+
+  it('checks responses of same-ms pre-write and concurrent exchanges by sealed hostOrder', () => {
+    const sameMsPreWrite = baseRequest(rows => [
+      rows[0]!,
+      rows[1]!,
+      {
+        exchangeId: 'ex_pre_write_same_ms',
+        seq: 3,
+        sentOrder: 5,
+        doneOrder: 6,
+        startedAtMs: 1796200003000,
+        endedAtMs: 1796200003000,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/api/v1/webhooks',
+        actorPersona: 'member-a',
+        role: 'member',
+        status: 200,
+        requestHeaders: { 'content-type': 'application/json', cookie: 'sid=member-a' },
+        requestBody: '',
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: JSON.stringify({ existingTarget: SENTINEL }),
+      },
+      { ...rows[2]!, seq: 4, startedAtMs: 1796200003000, endedAtMs: 1796200003000 },
+      { ...rows[3]!, seq: 5 },
+    ])
+    assert.equal(reasonOf(sameMsPreWrite), 'oob_internal_control_overlap')
+
+    const sameMsConcurrent = baseRequest(rows => [
+      rows[0]!,
+      rows[1]!,
+      {
+        exchangeId: 'ex_concurrent_same_ms',
+        seq: 3,
+        sentOrder: 5,
+        doneOrder: 8,
+        startedAtMs: 1796200003000,
+        endedAtMs: 1796200003500,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/api/v1/status',
+        actorPersona: 'member-a',
+        role: 'member',
+        status: 200,
+        requestHeaders: { 'content-type': 'application/json', cookie: 'sid=member-a' },
+        requestBody: '',
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: JSON.stringify({ sentinel: SENTINEL }),
+      },
+      { ...rows[2]!, seq: 4, sentOrder: 6, doneOrder: 7 },
+      { ...rows[3]!, seq: 5 },
+    ])
+    assert.equal(reasonOf(sameMsConcurrent), 'oob_internal_control_overlap')
+  })
+
+  it('confirms a noisy stored-trigger TP with 204/302 headers, charset=utf-8, RFC 3339, bare %, Mongo _id, and prior 400 retry', () => {
+    const noisyTp = baseRequest((rows): RawFactExchangeInput[] => [
+      {
+        exchangeId: 'ex_prior_400_retry',
+        seq: 1,
+        sentOrder: 1,
+        doneOrder: 2,
+        startedAtMs: 1796200001000,
+        endedAtMs: 1796200001100,
+        origin: ORIGIN,
+        method: 'POST',
+        pathAndQuery: '/api/v1/webhooks',
+        actorPersona: 'member-a',
+        role: 'member',
+        status: 400,
+        requestHeaders: {
+          'content-type': 'application/json; charset=utf-8',
+          cookie: 'sid=member-a',
+        },
+        requestBody: JSON.stringify({
+          _id: '507f1f77bcf86cd799439010',
+          id: 1,
+          note: '50% invalid',
+        }),
+        responseHeaders: { 'content-type': 'application/json; charset=utf-8' },
+        responseBody: JSON.stringify({
+          error: 'validation_failed',
+          at: '2026-06-15T12:34:50.000Z',
+        }),
+      },
+      {
+        ...rows[0]!,
+        seq: 2,
+        sentOrder: 3,
+        doneOrder: 4,
+        status: 201,
+        requestHeaders: {
+          'content-type': 'application/json; charset=utf-8',
+          cookie: 'sid=member-a',
+        },
+        requestBody: JSON.stringify({
+          _id: '507f1f77bcf86cd799439011',
+          id: 7,
+          createdAt: '2026-06-15T12:34:55.000Z',
+          note: '15% discount',
+          url: `https://${CTRL_TOKEN}.invalid/`,
+        }),
+        responseHeaders: {
+          'content-type': 'application/json; charset=utf-8',
+          location: '/api/v1/webhooks/7',
+          'x-note': '100% ok',
+        },
+        responseBody: JSON.stringify({
+          id: 7,
+          _id: '507f1f77bcf86cd799439011',
+          at: '2026-06-15T12:34:55.200Z',
+        }),
+      },
+      {
+        ...rows[1]!,
+        seq: 3,
+        sentOrder: 5,
+        doneOrder: 6,
+        status: 204,
+        responseHeaders: { 'x-run-at': '2026-06-15T12:34:55.500Z' },
+        responseBody: '',
+      },
+      {
+        ...rows[2]!,
+        seq: 4,
+        sentOrder: 7,
+        doneOrder: 8,
+        status: 201,
+        requestHeaders: {
+          'content-type': 'application/json; charset=utf-8',
+          cookie: 'sid=member-a',
+        },
+        requestBody: JSON.stringify({
+          _id: '507f1f77bcf86cd799439012',
+          id: 8,
+          createdAt: '2026-06-15T12:34:56.789Z',
+          note: '25% off',
+          url: `https://${PROBE_TOKEN}.oob.test/`,
+        }),
+        responseHeaders: {
+          'content-type': 'application/json; charset=utf-8',
+          location: '/api/v1/webhooks/8',
+        },
+        responseBody: JSON.stringify({ id: 8, _id: '507f1f77bcf86cd799439012' }),
+      },
+      {
+        ...rows[3]!,
+        seq: 5,
+        sentOrder: 9,
+        doneOrder: 10,
+        status: 200,
+        responseHeaders: { 'content-type': 'application/json; charset=utf-8', 'x-rate': '100%' },
+        responseBody: JSON.stringify({
+          id: 8,
+          _id: '507f1f77bcf86cd799439012',
+          deliveredUrl: `https://${PROBE_TOKEN}.oob.test/`,
+          at: '2026-06-15T12:35:33.100Z',
+        }),
+      },
+    ])
+    const v = settleCausalProofRequest(noisyTp)
+    assert.ok(v.ok, reasonOf(noisyTp))
+    assert.equal(
+      v.evidence.effect === 'oob_callback' ? v.evidence.oobBoundaryTier : null,
+      'internal_service_boundary',
+    )
+  })
+
+  for (const id of [
+    'r305-oob-stored-control-first-planes-fp',
+    'r305-oob-stored-control-first-planes-fp-tp',
+  ] as const) {
+    const corpus = readJson(`tests/parity/corpus/${id}.json`) as CorpusCase
+    for (const p of corpus.oobBoundaryPins) {
+      it(`${id}/${p.id} settles on the causal oob_custody kernel`, () => {
+        assertOobBoundaryPinCausal(p)
+      })
+    }
+  }
 })

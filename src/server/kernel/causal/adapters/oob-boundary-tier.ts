@@ -198,6 +198,8 @@ interface SealedPlanes {
   readonly done: number
   readonly request: string
   readonly response: string
+  /** Sealed response headers + body, for absence / echo-isolation vetoes (never readback credit). */
+  readonly responsePlane: string
   /** Every sealed request plane, for the one control-pairing primitive (`sameTargetExceptValue`). */
   readonly planes: SealedRequestPlanes
 }
@@ -212,13 +214,21 @@ function bodyText(p: FactEvidenceProjection, arm: CustodyArm, plane: 'request' |
 /** Host-ms sealed planes (receipts are host-ms instants); an arm without sealed causal order stays unsealed too. */
 function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): SealedPlanes | null {
   const o = arm?.fact.hostMs ?? null
-  if (arm === null || o === null || arm.fact.hostOrder === null) return null
+  if (
+    arm === null ||
+    o === null ||
+    arm.fact.hostOrder === null ||
+    !arm.fact.hasRecordedRequestPlane
+  )
+    return null
   const req = bodyText(p, arm, 'request')
   const res = bodyText(p, arm, 'response')
   if (req === null || res === null) return null
   const f = arm.fact
   const head = Object.entries(f.requestHeaders).map(([k, v]) => `${k}: ${v}`)
   const request = [`${f.method} ${f.pathAndQuery}`, ...head, req].join('\n')
+  const resHead = Object.entries(f.responseHeaders).map(([k, v]) => `${k}: ${v}`)
+  const responsePlane = [...resHead, res].join('\n')
   const planes: SealedRequestPlanes = {
     origin: f.origin,
     method: f.method,
@@ -228,7 +238,15 @@ function sealedPlanesOf(p: FactEvidenceProjection, arm: CustodyArm | null): Seal
     // Arm-identity W1 R3 Part B: the sealed fact's broker egress identity (`null` = unrecorded, never binds).
     armIdentity: f.armIdentity,
   }
-  return { arm, sent: o.startedAtMs, done: o.endedAtMs, request, response: res, planes }
+  return {
+    arm,
+    sent: o.startedAtMs,
+    done: o.endedAtMs,
+    request,
+    response: res,
+    responsePlane,
+    planes,
+  }
 }
 
 const sealedById = (p: FactEvidenceProjection, id: string): SealedPlanes | null => {
@@ -418,7 +436,8 @@ function storedControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readon
     const s = sealedPlanesOf(p, p.arm(f))
     if (s === null) return null
     planes.push(s.request)
-    if (!atOrBefore(writer.sent, s.sent)) planes.push(s.response)
+    if (!atOrBefore(writer.sent, s.sent) || p.view.order(writer.arm.ref, s.arm.ref) !== 'before')
+      planes.push(s.responsePlane)
   }
   return planes
 }
@@ -438,7 +457,7 @@ function sentinelTier(p: FactEvidenceProjection, x: TierCtx): Tier {
   const imdsWatch = { openMs: x.control.sent, closeMs: imdsControlWatchCloseMs(x) }
   const storedPlanes = storedControlFirstPlanes(p, x)
   const controlFirst = storedPlanes !== null
-  const ctrlPlanes = storedPlanes ?? [x.control.request, x.control.response]
+  const ctrlPlanes = storedPlanes ?? [x.control.request, x.control.responsePlane]
   const hops = rs.filter(d => sameToken(d.token, live) && receiptOk(d, ['redirect_served'], x))
   let internal = false
   let imds = false
@@ -583,7 +602,7 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     // secret the probe's fetch minted is a readback, never an echo.
     const postProbe = atOrBefore(probe.sent, s.sent)
     if (!echoSources.has(f.exchangeId) && (f.exchangeId === c.controlExchangeId || !postProbe))
-      iso.push(s.response)
+      iso.push(s.responsePlane)
   }
   const spent = new Set(b.spentTokens.map(t => t.toLowerCase()))
   const receipts = [...b.sentinelReceipts, ...(rb.kind === 'host_held_secret' ? [rb.receipt] : [])]
