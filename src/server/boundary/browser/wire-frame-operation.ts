@@ -4,8 +4,6 @@
  */
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
-import { parseGraphqlRequestView } from '../../protocol/codecs/graphql.ts'
-import { toRequestView } from '../../protocol/operation-args.ts'
 import { wireTemplateIdentity } from '../../protocol/operation-key.ts'
 import {
   canonicalArgShape,
@@ -37,6 +35,15 @@ export interface WireFrameRequest {
   readonly body: string | null
 }
 
+/** The quoted document ends before any persisted hash in the signature. */
+function matchesUnparsedDocument(slot: GraphqlSlotInfo | undefined, text: string): boolean {
+  return (
+    slot?.truncated === true &&
+    slot.type !== 'persisted' &&
+    slot.canonicalSignature.startsWith(`q:raw:${JSON.stringify(text)}`)
+  )
+}
+
 /** A complete wire request read at root-selection depth, for discovery and recorded-wire joins. */
 export function graphqlRequestByOutline(
   req: ProtocolRequestInput,
@@ -65,14 +72,12 @@ export function graphqlRequestByOutline(
       request = { ...req, body: wire.value }
     }
   }
-  const parsed = parseGraphqlRequestView(toRequestView(request))
-  if (parsed === null || parsed.conflict || parsed.overflow) return null
+  const originalSlots = inspectGraphqlRequestSlots(request)
+  if (originalSlots === null) return null
 
   let hasArgumentGroups = false
   const documentOf = (text: string, index: number): string => {
-    const pair = parsed.pairs[index]
-    // A truncated operation backed by this text and no token signature is a parser budget hit.
-    if (pair?.env.query !== text || !pair.op?.truncated || pair.querySignature !== null) return text
+    if (!matchesUnparsedDocument(originalSlots[index], text)) return text
     const root = graphqlRootOutline(text)
     if (root === null) return text
     hasArgumentGroups ||= root.hasArgumentGroups
@@ -94,6 +99,7 @@ export function graphqlRequestByOutline(
         : env
     request = { ...req, body: Array.isArray(source) ? source.map(envelope) : envelope(source, 0) }
   }
+  // Rewriting only the document leaves carrier conflicts and batch overflow opaque.
   const decoded = decodeProtocolRequest(request)
   if (decoded.transport !== 'graphql' || decoded.fidelity.kind !== 'exact') return null
   const slots = inspectGraphqlRequestSlots(request)
