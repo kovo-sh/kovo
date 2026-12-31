@@ -159,6 +159,57 @@ describe('RunDisposableObjectLedger binds only host-attested run-created objects
     assert.equal(ledger.lookup(LAB, '/api/tags/kovo_other5678efgh').kind, 'not_disposable')
   })
 
+  // Recorded live miss (2026-12-31): the app's IDs were 10 hex characters, so the run's own row was refused to it.
+  it('an ID of any shape binds from the create answer, and stays refused once it was seen before', () => {
+    for (const id of ['eb47467206', 'V1StGXR8_Z', 'c3f9a1', 'my-first-post']) {
+      const ledger = new RunDisposableObjectLedger()
+      const read = (pathAndQuery: string, json: unknown) =>
+        ledger.recordReadExchange({
+          ...{ origin: LAB, method: 'GET', pathAndQuery, status: 200 },
+          response: decodedIdReading(json),
+        })
+      create(ledger, '/api/bookmarks', { id, ownerId: 'ufd354d7478', title: 't' })
+      create(ledger, '/api/files', null, { location: `/api/files/${id}` })
+      for (const at of [`/api/bookmarks/${id}`, `/api/files/${id}`]) {
+        const target = ledger.lookup(LAB, at)
+        assert.equal(target.kind, 'disposable_run_created', at)
+        assert.equal(exploreWrite('DELETE', at, target).approved, true, at)
+      }
+      // The same ID in another collection was never created there.
+      assert.equal(ledger.lookup(LAB, `/api/boards/${id}`).kind, 'not_disposable')
+
+      // A seeded row, seen in a list or only by its address, is never the run's own, also when a create names it.
+      const listed = new RunDisposableObjectLedger()
+      listed.recordReadExchange({
+        ...{ origin: LAB, method: 'GET', pathAndQuery: '/api/bookmarks', status: 200 },
+        response: decodedIdReading([{ id }]),
+      })
+      const addressed = new RunDisposableObjectLedger()
+      addressed.recordReadExchange({
+        ...{ origin: LAB, method: 'GET', pathAndQuery: `/api/bookmarks/${id}`, status: 200 },
+        response: decodedIdReading({ title: 't' }),
+      })
+      for (const seen of [listed, addressed]) {
+        create(seen, '/api/bookmarks', { id }, { status: 200 })
+        assert.equal(seen.lookup(LAB, `/api/bookmarks/${id}`).kind, 'not_disposable')
+      }
+
+      // A row of somebody else below the run's own object stays theirs; an action on the object does not.
+      read('/api/me', { id: 'bo' })
+      read(`/api/bookmarks/${id}/tags`, [])
+      assert.equal(ledger.lookup(LAB, `/api/bookmarks/${id}/members/bo`).kind, 'not_disposable')
+      assert.equal(ledger.lookup(LAB, `/api/bookmarks/${id}/tags`).kind, 'disposable_run_created')
+    }
+    const odd = new RunDisposableObjectLedger()
+    for (const id of ['7/comments', '..', 'a?b', 'a#b', '*', ''])
+      create(odd, '/api/bookmarks', { id })
+    for (const at of ['7/comments', 'a', '..', ''])
+      assert.equal(odd.lookup(LAB, `/api/bookmarks/${at}`).kind, 'not_disposable', at)
+    // A redirect after a create may lead to any page.
+    create(odd, '/api/orders', null, { status: 303, location: '/api/orders/thanks' })
+    assert.equal(odd.lookup(LAB, '/api/orders/thanks').kind, 'not_disposable')
+  })
+
   it('fails closed on globs, nested concrete IDs and parent IDs named by the POST route', () => {
     const ledger = new RunDisposableObjectLedger()
     create(ledger, '/api/items', { id: 9876 })
