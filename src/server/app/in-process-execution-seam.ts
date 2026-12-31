@@ -66,7 +66,7 @@ import { isAttachableOrigin } from '../runtime/lab/target-log-reader.ts'
 import { listMountedRepos, projectReposDir } from '../remediation/github-connector.ts'
 import { privateModelProfiles, selectProfilePool } from '../runtime/llm/model-settings.ts'
 import { lookupRunTokenTelemetry, runLlmTelemetryCounters } from '../runtime/llm/token-telemetry.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, Store, StorePart } from '../store.ts'
 import { composeRun, type RunComposeDeps } from './compose/compose-run.ts'
 
 /** One declared persona: credentials plus the operator-attested principal metadata (never inferred from `id`). */
@@ -550,7 +550,7 @@ export interface RunHostStateRelease {
  * are returned, never swallowed.
  */
 export async function releaseRunHostState(
-  storage: Pick<Store, 'directory'>,
+  storage: StorePart<'directory'>,
   services: InProcessServices,
   runId: string,
 ): Promise<RunHostStateRelease> {

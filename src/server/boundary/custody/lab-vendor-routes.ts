@@ -13,7 +13,7 @@ import {
   type LabVendorRoutes,
   type registerLabVendorRoutesSchema,
 } from '../../../domain.ts'
-import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import type { BoundaryStore as Store, RealStore } from '../../core/ports/boundary-storage.ts'
 import { forgetUndecidedChecks } from './persona-sign-in-check.ts'
 
 const NO_ROUTES: LabVendorRoutes = Object.freeze({ kind: 'none' })
@@ -70,7 +70,7 @@ export function registerLabVendorRoutes(
 
 /** The project's routes: its registered ones for a local-lab project, `none` for any other project. */
 export function projectLabVendorRoutes(
-  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   projectId: string,
 ): LabVendorRoutes {
   if (storage.project(projectId).environment !== 'local-lab') return NO_ROUTES
@@ -79,7 +79,7 @@ export function projectLabVendorRoutes(
 
 /** Where the project's lab keeps its data, as its last boot said; none for a project that is not local-lab. */
 export function projectLabDataStores(
-  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   projectId: string,
 ): readonly string[] {
   if (storage.project(projectId).environment !== 'local-lab') return []
@@ -94,7 +94,7 @@ const NEON_NOTE =
 
 /** What a run is told of the services Kovo runs in the project's lab, as its last boot routed them; mostly nothing. */
 export function projectLabNotes(
-  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   projectId: string,
 ): readonly string[] {
   const routes = projectLabVendorRoutes(storage, projectId)

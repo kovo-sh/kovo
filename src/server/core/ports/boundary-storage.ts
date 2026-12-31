@@ -32,11 +32,19 @@ export interface BoundaryRunRow {
   readonly approvedPersonaIds: readonly string[]
 }
 
+/** The seal's key. It exists for the type checker only and is not exported, so no other file can write it. */
+declare const realStore: unique symbol
+
+/** The seal of the run store: only the class `Store` carries it, so a plain object with the same methods does not fit. */
+export interface RealStore {
+  readonly [realStore]: true
+}
+
 /**
- * The storage-facade members boundary code uses. `Store` satisfies this structurally; boundary
+ * The storage-facade members boundary code uses. Only the class `Store` satisfies this; boundary
  * modules accept it in place of the concrete facade type.
  */
-export interface BoundaryStore {
+export interface BoundaryStore extends RealStore {
   readonly db: BoundaryDb
   readonly workspace: { readonly id: string }
   readonly directory: string
