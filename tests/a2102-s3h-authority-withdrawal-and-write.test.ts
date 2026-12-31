@@ -6,7 +6,8 @@
  *      is still served;
  *   2. the same edit opens a write on the peer that was refused before it, witnessed by a readback or a sign-in;
  *   3. a refused edit, another write in the window, a lapsed session and every missing control fail closed, and
- *      so does either change beside a read of the actor's own that a write before the edit may have opened.
+ *      so does either change beside a read of the actor's own that a write before the edit may have opened. One that
+ *      opened to somebody else authorised nothing.
  */
 import assert from 'node:assert/strict'
 import { createServer, type RequestListener } from 'node:http'
@@ -91,7 +92,7 @@ function appA(isGuarded: () => boolean): RequestListener {
         return managers.has(who)
           ? answer(200, { reports: ['north'] })
           : answer(403, { error: 'managers only' })
-      if (url === AUDIT)
+      if (url.split('?', 1)[0] === AUDIT)
         return managers.has(2)
           ? answer(403, { error: 'not a manager' })
           : answer(200, { audit: ['edited'] })
@@ -480,6 +481,55 @@ describe('3. either change beside a contested read of the actor', () => {
       assert.equal(await settle([AUDIT_1, ...steps, AUDIT_2]), change)
       assert.equal(await settle([AUDIT_1, ...steps, OTHER_WRITE, AUDIT_2]), change)
       assert.equal(await settle([OTHER_WRITE, AUDIT_1, ...steps, AUDIT_2]), change)
+    })
+  }
+
+  /** The same read by a third manager, whose access says nothing of the actor's. */
+  const THIRD_1: Step = ['audit_c1', 'mgr-c', 'GET', AUDIT]
+  const THIRD_2: Step = ['audit_c2', 'mgr-c', 'GET', AUDIT]
+  const refusalOf = (snapshot: KernelInputSnapshotV1, run: readonly Wire[]) => {
+    const { wire, pollutes } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(run))
+    return [wire.kind === 'refused' ? wire.reason : wire.kind, pollutes]
+  }
+  const CONTESTED = ['intervening_state_pollution', 'own_gain']
+
+  for (const [change, steps] of CHANGES) {
+    test(`TP: ${change}, and the contested read opened to a third manager alone`, async () => {
+      const wire = await wireOf([THIRD_1, OTHER_WRITE, ...steps, THIRD_2])
+      for (const sealed of [wire, wire.filter(w => w.id !== 'x')]) {
+        const settled = settleWitnessEffect(capsuleOf(sealed), WIRE_ONLY, runOf(wire))
+        assert.equal(changeOf(capsuleOf(sealed), wire), change)
+        assert.equal(settled.pollution, null)
+      }
+    })
+
+    test(`CLEAN: ${change}, and a third manager's read hides no contested read of the actor`, async () => {
+      for (const befores of [
+        [THIRD_1, AUDIT_1],
+        [AUDIT_1, THIRD_1],
+      ]) {
+        const wire = await wireOf([...befores, OTHER_WRITE, ...steps, THIRD_2, AUDIT_2])
+        assert.deepEqual(refusalOf(capsuleOf(wire), wire), CONTESTED)
+      }
+    })
+
+    test(`CLEAN: ${change}, and the contested read was sent by the actor's own token`, async () => {
+      const sent = await wireOf([AUDIT_1, OTHER_WRITE, ...steps, AUDIT_2])
+      const wire = sent.map(w => (w.path === AUDIT ? { ...w, who: 'token-a' } : w))
+      const snapshot = capsuleOf(wire)
+      const custody = snapshot.runGrantCustody!
+      const token = { persona: 'token-a', kind: 'attested', identities: ['u1@app-a.test'] } as const
+      const personaIdentities = [...(custody.personaIdentities ?? []), token]
+      const attested = { ...snapshot, runGrantCustody: { ...custody, personaIdentities } }
+      assert.deepEqual(refusalOf(attested, wire), CONTESTED)
+    })
+
+    test(`CLEAN: ${change}, and only the actor's second read spans the write before the edit`, async () => {
+      const page = (id: string): Step => [id, 'mgr-a', 'GET', `${AUDIT}?page=2`]
+      const later: Step = ['y', 'mgr-c', 'POST', '/api/jobs/hourly', { run: true }]
+      const opening = [page('page_0'), AUDIT_1, OTHER_WRITE, page('page_1')]
+      const wire = await wireOf([...opening, ...steps, later, page('page_2'), AUDIT_2])
+      assert.deepEqual(refusalOf(capsuleOf(wire), wire), CONTESTED)
     })
   }
 
