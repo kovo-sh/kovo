@@ -18,11 +18,13 @@ import { OWNER_SENDER, type FactorSender } from '../../boundary/auth/factor-cust
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
+  PLAIN_CARRIER,
   factorPersonasIn,
   holdsSecretPlaceholder,
   requestFactors,
   substituteVaultPlaceholders,
   type RequestFactors,
+  type SecretCarrier,
   type SecretPlaceholderCustody,
   type SecretPlaneKind,
 } from './prove-secret-placeholders.ts'
@@ -182,8 +184,11 @@ export function substituteHopVaultSecrets(
   }
   let slots = 0
   const masks: NamedSecret[] = []
-  const substitute = (text: string): { readonly wire: string; readonly labeled: string } => {
-    const out = substituteVaultPlaceholders(kind, custody, text, hop.origin, factors)
+  const substitute = (
+    carrier: SecretCarrier,
+    text: string,
+  ): { readonly wire: string; readonly labeled: string } => {
+    const out = substituteVaultPlaceholders(kind, custody, carrier, text, hop.origin, factors)
     if (out.kind === 'refused') {
       if (out.reason === 'factor_step_spent')
         throw new FactorStepSpentError(surfaceOf(kind), out.retryAfterMs)
@@ -199,12 +204,15 @@ export function substituteHopVaultSecrets(
     return out
   }
   const headers = Object.entries(hop.resolvedHeaders).map(([name, value]) => {
-    const out = substitute(String(value))
+    const out = substitute(PLAIN_CARRIER, String(value))
     return { name, wire: out.wire, labeled: out.labeled }
   })
   const wireHeaders = Object.fromEntries(headers.map(h => [h.name, h.wire]))
   const labeledHeaders = Object.fromEntries(headers.map(h => [h.name, h.labeled]))
-  const body = hop.resolvedBody === undefined ? undefined : substitute(hop.resolvedBody)
+  const body =
+    hop.resolvedBody === undefined
+      ? undefined
+      : substitute({ kind: 'body', headers: hop.resolvedHeaders }, hop.resolvedBody)
   if (slots === 0) {
     return { headers: hop.resolvedHeaders, body: hop.resolvedBody, secrets: NO_HOP_VAULT_SECRETS }
   }

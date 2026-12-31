@@ -11,7 +11,8 @@
  *      value rides the wire only (never the script view or the recorded request), confirming end to end, while a vault
  *      value riding `afterRead` fails closed;
  *  (f) a target echoing substituted `user.secret()` values (password / `apiKey` / `email`) back in its response body
- *      and headers: every echo is masked out of the jar response the round records and the script reads.
+ *      and headers: every echo is masked out of the jar response the round records and the script reads;
+ *  (g) a vault password holding `&`, `+`, `%`, `"` and `\` decodes to itself at the target, from a form or JSON body.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -640,6 +641,70 @@ test('(f) a target echoing a substituted user.secret value never leaks it throug
   // ... while neither the plaintext nor its base64 encoding reaches the script or the round record.
   for (const leak of [VAULT_CREDENTIAL, Buffer.from(VAULT_CREDENTIAL).toString('base64')])
     assert.ok(!text.includes(leak), `plaintext leak ${leak}: ${text}`)
+})
+
+/** Holds every character a url-encoded form or a JSON string gives a meaning of its own. */
+const RESERVED_CREDENTIAL = 'p+ss&1%="q\\z'
+
+test('(g) a vault password with reserved characters signs in from a form and a JSON body, jar or loginAs', async t => {
+  const decoded: { readonly type: string; readonly fields: Record<string, unknown> }[] = []
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8')
+      if (req.method !== 'POST') return res.writeHead(404).end()
+      const form = (req.headers['content-type'] ?? '').includes('x-www-form-urlencoded')
+      const fields = form
+        ? Object.fromEntries(new URLSearchParams(raw))
+        : (JSON.parse(raw) as Record<string, unknown>)
+      decoded.push({ type: form ? 'form' : 'json', fields })
+      const ok = fields['password'] === RESERVED_CREDENTIAL
+      res.writeHead(
+        ok ? 200 : 401,
+        ok ? { 'set-cookie': `sid=s-${decoded.length}-fresh; Path=/` } : {},
+      )
+      res.end(raw)
+    })
+  })
+  await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+  t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
+  const rt = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+    personas: { alice: { headers: { authorization: `Bearer ${RESERVED_CREDENTIAL}` } } },
+  })
+  t.after(() => rt.dispose())
+  const out = await rt.kernel.runExploreScript({
+    timeoutMs: 10_000,
+    script: `${OWNER}
+      const password = alice.secret('secret')
+      const log = async r => console.log('SENT ' + r.status + ' ' + await r.text())
+      await log(await kovo.jar().fetch('/login', { method: 'POST', form: { account: 'alice', password } }))
+      await log(await kovo.jar().fetch('/login', { method: 'POST', json: { account: 'alice', password } }))
+      for (const [label, type, body] of [
+        ['form', 'application/x-www-form-urlencoded', 'account=alice&password=' + password],
+        ['json', 'application/json', JSON.stringify({ account: 'alice', password })],
+      ]) {
+        const request = { method: 'POST', url: '/login', headers: { 'content-type': type }, body }
+        await kovo.users.anon.loginAs({ label, steps: [{ request, capture: { kind: 'set_cookie' } }] })
+      }`,
+  })
+  const text = JSON.stringify(out)
+  assert.equal(out.ok, true, text)
+  const fields = { account: 'alice', password: RESERVED_CREDENTIAL }
+  assert.deepEqual(
+    decoded,
+    ['form', 'json', 'form', 'json'].map(type => ({ type, fields })),
+  )
+  // The target echoed the encoded value: neither spelling reaches the script or the round record.
+  assert.equal(out.consoleLines.filter(l => l.startsWith('SENT 200 ')).length, 2, text)
+  const surface = [text, ...out.consoleLines].join('\n')
+  for (const leak of [
+    RESERVED_CREDENTIAL,
+    encodeURIComponent(RESERVED_CREDENTIAL),
+    JSON.stringify(RESERVED_CREDENTIAL).slice(1, -1),
+  ])
+    assert.ok(!surface.includes(leak), `leak ${leak}: ${text}`)
 })
 
 /** Fixture vault: one login persona whose `password`, `apiKey` and `email` slots ride `user.secret()` placeholders. */

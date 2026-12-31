@@ -42,6 +42,7 @@
 import { randomBytes } from 'node:crypto'
 import type { RoundlessHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PersonaLifecycle } from '../../../domain.ts'
+import { buildSecretEncodingVariants } from '../../core/redact/redact-variants.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import type { SecretPlaceholderEntry } from './prove-secret-placeholders.ts'
@@ -389,7 +390,8 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
         ...(sent.body === undefined ? [] : [sent.body]),
       ]
       for (const l of leases) {
-        const values = Object.values(l.values)
+        // A form body carries the value percent-encoded.
+        const values = Object.values(l.values).flatMap(v => buildSecretEncodingVariants(v))
         if (!carried.some(text => values.some(v => text.includes(v)))) continue
         switch (rotation.kind) {
           case 'rotating':
