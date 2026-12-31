@@ -143,6 +143,22 @@ test('a grader killed by a signal surfaces the signal; a spawn timeout ends the 
   assert.deepEqual(readdirSync(scratch), [])
 })
 
+test('a clock process that fails before the grader ends is an error, never the exit code 1 of a grader', () => {
+  const faults = {
+    'bash does not start': [{ PATH: '/nonexistent' }, /spawn bash ENOENT/],
+    'the clock process does not load': [
+      { NODE_OPTIONS: '--import=/nonexistent.mjs' },
+      /nonexistent/,
+    ],
+  } as const
+  for (const [name, [env, why]] of Object.entries(faults)) {
+    const r = run({}, env)
+    assert.equal(r.status, null, `${name}: ${r.stderr}`)
+    assert.match(r.error?.message ?? '', why, name)
+    assert.equal(r.clockMs, null, name)
+  }
+})
+
 test('a grader that waits for a core longer than its limit still names its verdict', t => {
   if (process.platform !== 'linux') return t.skip('the kernel keeps no waits for a core here')
   // One core, shared with busy loops: the grader needs a good second of it and gets a small part.
