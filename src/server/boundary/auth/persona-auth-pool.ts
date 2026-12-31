@@ -166,16 +166,10 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     return this.state.phase === 'logged-out'
   }
 
-  /**
-   * This clone's own cookies, or `null` once it serves nothing. Cookies from before a refresh are dropped here: they
-   * must never overwrite freshly refreshed bundle cookies.
-   */
-  private ownCookies(): readonly PersonaCookieRecord[] | null {
+  /** This clone's own cookies (`null`: it serves nothing). Those from before a refresh never overwrite fresh ones. */
+  private get localCookies(): readonly PersonaCookieRecord[] | null {
     if (this.state.phase !== 'serving' || this.entry.retired) return null
-    const { generation } = this.entry
-    if (this.state.cookiesGeneration !== generation)
-      this.state = { phase: 'serving', cookies: [], cookiesGeneration: generation }
-    return this.state.cookies
+    return this.state.cookiesGeneration === this.entry.generation ? this.state.cookies : []
   }
 
   private view(cookies: readonly PersonaCookieRecord[]): MintedPersonaSession {
@@ -190,7 +184,7 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
 
   private frameFor(rawOrigin: string): ReturnType<typeof frameForSessionOrigin> {
     const origin = toCanonicalOrigin(rawOrigin)
-    const cookies = origin === null ? null : this.ownCookies()
+    const cookies = origin === null ? null : this.localCookies
     if (origin === null || cookies === null) return null
     const { allowlist, session } = this.entry
     return frameForSessionOrigin(this.view(cookies), allowlist, origin, session.headerName)
@@ -210,7 +204,7 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
   }
 
   applySetCookie(origin: string, setCookieLines: readonly string[]): void {
-    const own = this.ownCookies()
+    const own = this.localCookies
     if (own === null) return
     let parsedOrigin: URL
     try {
