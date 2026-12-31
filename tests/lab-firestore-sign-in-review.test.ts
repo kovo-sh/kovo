@@ -574,6 +574,7 @@ test('point 9: a page that only read at Firestore has written nothing, so its si
     ...{ id: 'first', method: 'POST', url: new URL(url), target: 'subresource' },
     ...{ destination: 'account_service', headers: asRawCallerHeaders({}) },
     body: { kind: 'bytes', bytes: Buffer.from(body) },
+    sentBy: 'app_page',
     declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
   })
   assert.equal((await gate.onBeforeRequest(asked)).kind, 'continue')

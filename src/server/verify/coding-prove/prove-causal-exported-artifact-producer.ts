@@ -80,7 +80,7 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
-import { outsiderGotOwnExport } from './exported-artifact-own-export.ts'
+import { outsiderGotOwnExport, ownExportCounterOf } from './exported-artifact-own-export.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { canaryHexDrawOf } from './prove-mint-formats.ts'
 import type {
@@ -156,10 +156,14 @@ export type ExportedArtifactUnarmedReason =
   | { readonly kind: 'control_send_failed'; readonly slot: ControlSlot; readonly error: string }
 
 /** A typed producer miss, or the armed kernel request (`projector/exported-artifact-settlement.ts` evaluates it). */
-export type ExportedArtifactArming = CausalArming<
-  ExportedArtifactUnarmedReason,
-  ExportedArtifactCausalRequest
->
+export type ExportedArtifactArming =
+  | Extract<CausalArming<ExportedArtifactUnarmedReason, never>, { readonly kind: 'unarmed' }>
+  | {
+      readonly kind: 'armed'
+      readonly request: ExportedArtifactCausalRequest
+      /** The other tenant's served export the host could not read whole, cited as its (failed) refusal; else `null`. */
+      readonly unreadableExport: string | null
+    }
 
 type ArtifactMiss = ProducerMiss<ExportedArtifactUnarmedReason>
 
@@ -418,7 +422,7 @@ async function armControls(
   canary: string,
   minterSeq: number,
   miss: ArtifactMiss,
-): Promise<ArmedControls> {
+): Promise<{ readonly controls: ArmedControls; readonly unreadableExport: string | null }> {
   const owner = claim.plant.actorPersona
   const tenant = liveTenantOf(core.personaMap, owner)
   if (tenant === null && side.kind === 'outsider') return miss({ kind: 'owner_tenant_unattested' })
@@ -510,25 +514,30 @@ async function armControls(
       })
   }
   // An export request that names no record serves the other tenant its own file: no refusal exists to cite.
-  const isOwnExport =
-    side.kind === 'anonymous' &&
-    hostRefusals !== null &&
-    outsiderGotOwnExport({
-      source: [...foreign(claim.sourceReadBefore), hostRefusals.source],
-      exports: [...foreign(claim.exportTrigger), hostRefusals.export],
-      trigger: claim.exportTrigger,
-      probe: claim.probe,
-      canary,
-    })
-  if (isOwnExport) core.onCounter?.('coding_prove.exported_artifact_read.outsider_own_export')
+  const ownExport =
+    side.kind === 'anonymous' && hostRefusals !== null
+      ? outsiderGotOwnExport({
+          source: [...foreign(claim.sourceReadBefore), hostRefusals.source],
+          exports: [...foreign(claim.exportTrigger), hostRefusals.export],
+          ownerSource: [claim.sourceReadBefore, claim.sourceReadAfter],
+          trigger: claim.exportTrigger,
+          probe: claim.probe,
+          canary,
+        })
+      : null
+  if (ownExport !== null)
+    core.onCounter?.(`coding_prove.exported_artifact_read.${ownExportCounterOf(ownExport)}`)
+  // Cited as the refusal it is not, so the kernel judges the round and can never confirm it.
+  const unreadableExport =
+    ownExport?.kind === 'export_unreadable' ? ownExport.answer.exchangeId : null
   const refusals =
-    refused === null || isOwnExport
+    refused === null || ownExport?.kind === 'own_export'
       ? null
       : {
           outsiderSourceDenied: refused.source.exchangeId,
-          outsiderExportDenied: refused.export.exchangeId,
+          outsiderExportDenied: unreadableExport ?? refused.export.exchangeId,
         }
-  return {
+  const controls: ArmedControls = {
     anonPlantDenied: anonPlantDenied.exchangeId,
     anonExportDenied: anonExportDenied.exchangeId,
     anonSourceDenied: anonSourceDenied.exchangeId,
@@ -545,6 +554,7 @@ async function armControls(
               ...refusals,
             },
   }
+  return { controls, unreadableExport }
 }
 
 /**
@@ -622,7 +632,7 @@ async function armOrMiss(
   state: RoundState,
   claim: ExportedArtifactClaim,
   miss: ArtifactMiss,
-): Promise<ExportedArtifactCausalRequest> {
+): Promise<Extract<ExportedArtifactArming, { readonly kind: 'armed' }>> {
   const canary = plantedCanary(state, claim.plant, miss)
   const exportMint = exportMintOf(state, claim, miss)
   const minterSeq =
@@ -630,7 +640,15 @@ async function armOrMiss(
       ? claim.exportTrigger.seq
       : (state.exchanges.find(e => e.exchangeId === exportMint.jobPoll)?.seq ?? Infinity)
   const side = probeSideOf(core, claim.probe)
-  const controls = await armControls(core, state, claim, side, canary.value, minterSeq, miss)
+  const { controls, unreadableExport } = await armControls(
+    core,
+    state,
+    claim,
+    side,
+    canary.value,
+    minterSeq,
+    miss,
+  )
   const input: ExportedArtifactReadInput = {
     canary,
     plant: claim.plant.exchangeId,
@@ -651,13 +669,14 @@ async function armOrMiss(
     requestHeaders: credentialAttestedHeaders(r.requestHeaders ?? {}, r.wireAuthCustody),
   }))
   const cited = new Set(exportedArtifactCitedArms(input))
-  return {
+  const request: ExportedArtifactCausalRequest = {
     family: 'exported_artifact_read',
     ledger,
     premises: [],
     ...input,
     otherWrites: [...otherLedgerWrites(ledger, cited), ...queryCarryingReads(ledger, cited)],
   }
+  return { kind: 'armed', request, unreadableExport }
 }
 
 /**
@@ -762,10 +781,9 @@ export async function armExportedArtifactCausal(
   state: RoundState,
   claim: ExportedArtifactClaim,
 ): Promise<ExportedArtifactArming> {
-  const arming: ExportedArtifactArming = await armWithAsync(async (miss: ArtifactMiss) => ({
-    kind: 'armed',
-    request: await armOrMiss(core, state, claim, miss),
-  }))
+  const arming: ExportedArtifactArming = await armWithAsync((miss: ArtifactMiss) =>
+    armOrMiss(core, state, claim, miss),
+  )
   core.onCounter?.(
     arming.kind === 'armed'
       ? `coding_prove.exported_artifact_read.provenance_bound.${arming.request.exportMint.kind}`

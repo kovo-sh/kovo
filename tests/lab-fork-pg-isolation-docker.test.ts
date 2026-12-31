@@ -206,9 +206,9 @@ test('scripted: the isolation topology is one-way by construction and stop leave
 const engineBinary = async (): Promise<string | null> => {
   for (const bin of ['docker', 'podman']) {
     try {
-      await execFileAsync(bin, ['info', '--format', '{{json .}}'], { timeout: 10_000 })
+      await execFileAsync(bin, ['info', '--format', '{{json .}}'])
       for (const image of [PG_IMAGE, RELAY_IMAGE])
-        await execFileAsync(bin, ['image', 'inspect', image], { timeout: 10_000 })
+        await execFileAsync(bin, ['image', 'inspect', image])
       return bin
     } catch {
       // Not this engine (or its images are absent locally): try the next.

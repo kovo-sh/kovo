@@ -31,7 +31,7 @@ import {
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
-import { serverStatus } from './server-pin.mjs'
+import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
@@ -132,6 +132,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   }
   /** Labs that the next `kovo setup` stops, labs that stay off, and what a finished restore of the lab has to tell, which that setup still tells. */
   let labSays = []
+  const unfinished = health?.ok ? unfinishedUpdate(ctx, home, STEP_COMMAND_RESUME) : null
+  const updateFixes = unfinished === null ? [] : [remediation('Finish the update of Kovo', STEP_COMMAND_RESUME)]
   if (health !== null) {
     // What is down now may be down because the job that was restoring it crashed: then say so.
     const downBecause = (step, message) => {
@@ -143,6 +145,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     if (health.ok) {
       const engineOf = () => deps.labEngine(ctx, home)
       labSays = [
+        ...(unfinished === null ? [] : [{ code: 'update_unfinished', message: unfinished }]),
         ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
         ...(await labsLeftOffWarnings(ctx, engineOf, home)),
         ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)], rests === null ? null : appRepo(state))),
@@ -199,6 +202,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       remediation(`Save the new ${keyName(keyPlace(home, state))}`, STEP_COMMAND_RESUME),
     ])
   }
+  if (data.complete && unfinished !== null && rests === null) {
+    const next = { kind: 'run', step: 'start', command: STEP_COMMAND_RESUME }
+    const says = labSays.filter(({ code }) => code !== 'update_unfinished')
+    return emit('ok', unfinished, { ...data, complete: false, next }, updateFixes, says)
+  }
   // Setup's last check, as setup remembers it: only setup starts a scan worker.
   const worker = data.complete ? await deps.scanWorkerRemembered(ctx, home) : null
   /** The question that setup would ask now: one about the folder of the lab. That the user stopped the lab is none. */
@@ -218,7 +226,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   if (rests !== null && !state.restartPending) {
     const { message, next, live, fixes } = rests
     const answer = { ...data, complete: false, live, next }
-    return emit(isAsked ? 'needs_human' : 'ok', message, answer, [...fixes, ...skippedFixes(state)], [...labSays, ...workerSays])
+    return emit(isAsked ? 'needs_human' : 'ok', message, answer, [...fixes, ...updateFixes, ...skippedFixes(state)], [...labSays, ...workerSays])
   }
   const older = bootUnread ? olderFiles(ctx, home, appRepo(state)) : null
   const started = [...(bootUnread ? [LAB_STARTED] : []), ...(older === null ? [] : [older])].map(text => `${text} `).join('')

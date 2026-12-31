@@ -21,6 +21,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -31,7 +32,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { formatGeneratedResetFailedLine } from '../scripts/lib/merge-train-generated-reset.mts'
@@ -69,36 +70,36 @@ const NODE = 'kovo-test-a'
 const OTHER_NODE = 'kovo-test-b'
 const lib = (rel: string) => pathToFileURL(join(ROOT, 'scripts/lib', rel)).href
 
-function sandbox(t: TestContext, tipCount: number) {
-  const dir = mkdtempSync(join(tmpdir(), 'row-tool-remote-base-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const git = (cwd: string, ...args: string[]) => {
-    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
-      cwd,
-      encoding: 'utf8',
-    })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
-  }
+const git = (cwd: string, ...args: string[]) => {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+/** Both repositories, the row check and the `ssh` / `scp` shims: made once, copied by every case. */
+const prepared = mkdtempSync(join(tmpdir(), 'row-tool-remote-base-'))
+after(() => rmSync(prepared, { recursive: true, force: true }))
+const mainSha = (() => {
   // main: the baseline at 1. The "remote" clone holds main only; the branch commit rides the offload bundle.
-  const local = join(dir, 'local')
-  mkdirSync(local, { recursive: true })
+  const [local, remote] = [join(prepared, 'local'), join(prepared, 'remote-repo')]
+  mkdirSync(local)
   git(local, 'init', '-q', '-b', 'main')
   writeFileSync(join(local, 'baseline.json'), '{"n":1}\n')
   git(local, 'add', '-A')
   git(local, 'commit', '-qm', 'base')
-  const mainSha = git(local, 'rev-parse', 'HEAD')
-  const remote = join(dir, 'remote-repo')
-  git(dir, 'clone', '-q', local, remote)
+  const sha = git(local, 'rev-parse', 'HEAD')
+  git(prepared, 'clone', '-q', local, remote)
   git(local, 'checkout', '-qb', 'agents/feat')
   writeFileSync(join(local, 'a.txt'), 'feat\n')
   git(local, 'add', '-A')
   git(local, 'commit', '-qm', 'feat')
-  // The regenerated (uncommitted) baseline the row's check judges: the offload snapshots the working tree.
-  writeFileSync(join(local, 'baseline.json'), `{"n":${tipCount}}\n`)
+  // A handful of commits: no process per commit or fetch that finds nothing to do.
+  for (const repo of [local, remote]) git(repo, 'config', 'maintenance.auto', 'false')
 
   // The row check: the shared base ratchet (ratchet-base-compare.ts) over `baseline.json`.
-  const check = join(dir, 'check.mts')
+  const check = join(prepared, 'check.mts')
   writeFileSync(
     check,
     [
@@ -117,12 +118,24 @@ function sandbox(t: TestContext, tipCount: number) {
     ].join('\n'),
   )
 
-  const bin = join(dir, 'bin')
+  const bin = join(prepared, 'bin')
   mkdirSync(bin)
-  const ssh = join(bin, 'ssh')
-  fakeTool(ssh, 'while [ "$1" != -- ]; do shift; done\nshift 2\nexec sh -c "$*"\n')
-  const scp = join(bin, 'scp')
-  fakeTool(scp, 'while [ "$1" != -- ]; do shift; done\nshift\nexec cp "${1#*:}" "${2#*:}"\n')
+  const toHost = 'while [ "$1" != -- ]; do shift; done\n'
+  fakeTool(join(bin, 'ssh'), `${toHost}shift 2\nexec sh -c "$*"\n`)
+  fakeTool(join(bin, 'scp'), `${toHost}shift\nexec cp "\${1#*:}" "\${2#*:}"\n`)
+  return sha
+})()
+
+function sandbox(t: TestContext, tipCount: number) {
+  const dir = mkdtempSync(join(tmpdir(), 'row-tool-remote-base-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  cpSync(prepared, dir, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true })
+  const [local, remote] = [join(dir, 'local'), join(dir, 'remote-repo')]
+  const [check, ssh, scp] = [join(dir, 'check.mts'), join(dir, 'bin/ssh'), join(dir, 'bin/scp')]
+  git(remote, 'remote', 'set-url', 'origin', local)
+  for (const repo of [local, remote]) git(repo, 'update-index', '-q', '--refresh') // new inodes
+  // The regenerated (uncommitted) baseline the row's check judges: the offload snapshots the working tree.
+  writeFileSync(join(local, 'baseline.json'), `{"n":${tipCount}}\n`)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: dir,
@@ -208,7 +221,7 @@ function sandbox(t: TestContext, tipCount: number) {
     const ranOn = [...r.stderr.matchAll(/^POST_JOB_OFFLOAD host=(\S+) /gm)].map(m => m[1])
     return { status: r.status, stderr: r.stderr, ranOn }
   }
-  return { dir, run, suite, suiteRun, mainSha, local, git, env }
+  return { dir, run, suite, suiteRun, local, env }
 }
 
 /** The one line of a second run: suite, first node, second node, what each said and what decided. */
@@ -262,7 +275,7 @@ test('a stopped landing check ends its suite on the node, with the pool run that
 })
 
 test('a suite that fails on two nodes stops the one still running, which is not placed again', t => {
-  const { dir, local, git, suiteRun } = sandbox(t, 1)
+  const { dir, local, suiteRun } = sandbox(t, 1)
   const [pids, ended] = [join(dir, 'pids'), join(dir, 'ended')]
   const base = git(local, 'rev-parse', 'HEAD')
   mkdirSync(join(local, 'tests'))
@@ -306,7 +319,7 @@ echo "rc=$rc failed=\${DOCKER_FAILED_SUITES[*]}"`
 })
 
 test('a dropped merge gate ends on its node at once, its lease with it, and the node gets no strike', async t => {
-  const { dir, local, git, env, mainSha } = sandbox(t, 1)
+  const { dir, local, env } = sandbox(t, 1)
   const [pids, driver] = [join(dir, 'gate.pids'), join(dir, 'gate-driver.mts')]
   mkdirSync(join(local, 'scripts'))
   // The gate and a child in a session of its own, as a test runner's are.
@@ -381,7 +394,7 @@ for (const [name, exit] of [
   ['times out', SUITE_TIMED_OUT_EXIT],
 ] as const)
   test(`a suite that ${name} on its node before the branch is queued leaves all it printed in the merge logs`, t => {
-    const { dir, local, git, suiteRun } = sandbox(t, 1)
+    const { dir, local, suiteRun } = sandbox(t, 1)
     // The two streams of a connection keep no common order: here all of stdout comes after all of stderr.
     fakeTool(
       join(dir, 'bin/ssh'),
@@ -415,14 +428,17 @@ for (const [name, exit] of [
     )
   })
 
-/** Both callers of the Docker lane, each in a process of its own, over a diff that runs `count` suites. */
+/**
+ * Both callers of the Docker lane over a diff that runs `count` suites: the check before queueing is a function of the
+ * environment it is given, the landing reads its own and gets a process.
+ */
 function lane(
   t: TestContext,
   nodes: readonly string[],
   count: number,
   cmd: (dir: string) => string,
 ) {
-  const { dir, local, git, suiteRun } = sandbox(t, 1)
+  const { dir, local, suiteRun } = sandbox(t, 1)
   const main = git(local, 'rev-parse', 'HEAD')
   mkdirSync(join(local, 'tests'))
   const files = ['tests/a-docker.test.ts', 'tests/b-docker.test.ts'].slice(0, count)
@@ -435,20 +451,14 @@ function lane(
   mkdirSync(bin)
   fakeTool(join(bin, 'docker'), 'exit 1\n')
   mkdirSync(join(dir, 'tmp'), { recursive: true })
-  const run = <T>(name: string, body: string, over: NodeJS.ProcessEnv = {}) => {
+  /** One call's own directory and environment. */
+  const place = (name: string, over: NodeJS.ProcessEnv) => {
     const at = mkdtempSync(join(dir, `${name}-`))
-    const call = suiteRun(nodes, cmd(at))
-    const driver = join(at, 'driver.mts')
-    writeFileSync(driver, `${body}\nprocess.stdout.write(JSON.stringify(got))\n`)
     const own = { KOVO_GATE_STATE_DIR: at, PATH: `${bin}:${process.env.PATH}` }
-    const env = { ...call.env, ...own, ...over }
-    const r = spawnSync(process.execPath, [driver], { cwd: local, env, encoding: 'utf8' })
-    assert.equal(r.status, 0, r.stderr)
-    const retries = [...r.stderr.matchAll(RETRIED)].map(m => m.slice(1))
-    return { got: JSON.parse(r.stdout) as T, stderr: r.stderr, retries, at }
+    return { at, env: { ...suiteRun(nodes, cmd(at)).env, ...own, ...over } }
   }
-  const say = `line => process.stderr.write(line + '\\n')`
-  const checked = {
+  const retriesIn = (stderr: string) => [...stderr.matchAll(RETRIED)].map(m => m.slice(1))
+  const checked: PreEnqueueResult = {
     ok: true,
     tsc: 'ok',
     elapsedMs: 1,
@@ -460,22 +470,30 @@ function lane(
     files,
     /** The admission board the picks of both callers share. */
     board: join(dir, 'pool-admission-waiters'),
-    beforeQueueing: (over: NodeJS.ProcessEnv = {}) =>
-      run<PreEnqueueResult>(
-        'queue',
-        `const { thenDockerSuites } = await import(${JSON.stringify(lib('pre-enqueue-docker-suites.mts'))})
-const req = { repoRoot: ${JSON.stringify(local)}, main: '${main}', merged: '${merged}', env: process.env }
-const got = thenDockerSuites(${JSON.stringify(checked)}, req, ${say})`,
-        over,
-      ),
-    landing: (over: NodeJS.ProcessEnv = {}) =>
-      run<LandingCheckResult>(
-        'landing',
+    beforeQueueing: (over: NodeJS.ProcessEnv = {}) => {
+      const { at, env } = place('queue', over)
+      const said: string[] = []
+      const req = { repoRoot: local, main, merged, env }
+      const got = thenDockerSuites(checked, req, line => void said.push(line))
+      const stderr = said.join('\n')
+      return { got, stderr, retries: retriesIn(stderr), at }
+    },
+    landing: (over: NodeJS.ProcessEnv = {}) => {
+      const { at, env } = place('landing', over)
+      const driver = join(at, 'driver.mts')
+      writeFileSync(
+        driver,
         `const { runLandingChecks } = await import(${JSON.stringify(lib('merge-batch-landing.mts'))})
 const at = { repo: ${JSON.stringify(local)}, baseSha: '${main}', tipSha: '${merged}' }
-const got = await runLandingChecks({ ...at, refs: [], integration: false, stateDir: process.env.KOVO_GATE_STATE_DIR, stop: null })`,
-        over,
-      ),
+const got = await runLandingChecks({ ...at, refs: [], integration: false, stateDir: process.env.KOVO_GATE_STATE_DIR, stop: null })
+process.stdout.write(JSON.stringify(got))
+`,
+      )
+      const r = spawnSync(process.execPath, [driver], { cwd: local, env, encoding: 'utf8' })
+      assert.equal(r.status, 0, r.stderr)
+      const got = JSON.parse(r.stdout) as LandingCheckResult
+      return { got, stderr: r.stderr, retries: retriesIn(r.stderr), at }
+    },
   }
 }
 const BOTH = [NODE, OTHER_NODE]
@@ -714,7 +732,7 @@ test('a pool run whose wait ran out still returns what the job had printed', t =
 })
 
 test('offloaded row check compares against the caller base, not the snapshot: a raised baseline is exit 1', t => {
-  const { run, mainSha } = sandbox(t, 2)
+  const { run } = sandbox(t, 2)
   const { out, stderr } = run()
   assert.match(stderr, new RegExp(`POST_JOB_OFFLOAD host=${NODE} .*reason=local_disabled`))
   assert.equal(out.kind, 'failed', JSON.stringify(out))

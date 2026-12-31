@@ -371,8 +371,17 @@ const poll = setInterval(() => {
           req.onStarted?.()
           if (!req.branches.includes('agents/vm') || existsSync(join(live, 'release')))
             return end(req)
-          for (let i = 0; i < 800 && alive().length < 2; i++) await delay(10)
-          assert.equal(alive().length, 2, `the suite never ran: ${stderr}`)
+          // It comes unless its lane has ended: released, failed (`dropped`), or without a verdict (said on stderr).
+          const from = stderr.length
+          const noVerdict = new RegExp(
+            `no verdict \\(infra fault\\)|SPEC_CHECKS_\\w+ tip=${req.tipSha}`,
+          )
+          while (alive().length < 2) {
+            const released = existsSync(join(live, 'release'))
+            const ended = released || req.dropped?.aborted || noVerdict.test(stderr.slice(from))
+            assert.ok(!ended, `the suite never ran: ${stderr}`)
+            await delay(10)
+          }
           return end(req)
         },
         kernelReview: () => ({ kind: 'pass', ok: true, note: '' }),

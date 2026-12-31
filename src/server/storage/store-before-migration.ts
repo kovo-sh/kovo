@@ -4,6 +4,8 @@
  *
  * - {@link changeStoreForm} saves a whole copy beside the database, then changes the form in one transaction. After a crash
  *   the database has the old form or the new one, never one in between.
+ * - {@link roomFor} is what a start needs of the disk. Only what surely does not fit is refused: the copy, and a finished change that
+ *   does not fit into the database file. The most that a change may need is said once one may have failed on it.
  * - {@link lookAtStore} says what a start would meet, and changes nothing.
  * - {@link goBack} puts the copy in the place of the database and keeps the newer one beside it.
  *
@@ -22,6 +24,7 @@ import {
   rmSync,
   statfsSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -42,6 +45,8 @@ import {
 
 const STORE_FILE = 'kovo.sqlite'
 const SQLITE_FULL = 13
+/** What SQLite's log adds to each page ("WAL-mode File Format", 1.2). */
+const LOG_FRAME_HEADER_BYTES = 24
 
 /** Free bytes for this user on the disk of `directory`. */
 type FreeBytes = (directory: string) => number
@@ -70,16 +75,53 @@ export type StoreBack =
 const inUnits = (bytes: number): string =>
   bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`
 
+const ON_DISK = "missing on the disk with Kovo's data"
+
 /** There is no room for the copy, so the database was left as it is. */
 class NoRoomForCopyError extends Error {
   readonly code = 'NO_ROOM_FOR_COPY'
 
-  constructor(needed: number, free: number) {
+  constructor({ copy, change, free }: Room) {
+    const whole = copy + change
     super(
       `Kovo left its database as it is, because the copy it saves before an update changes the database needs ` +
-        `${inUnits(needed)}, and ${inUnits(needed - free)} of that is missing on the disk with Kovo's data.`,
+        `${inUnits(copy)}, and ${inUnits(copy - free)} of that is missing. ` +
+        `The whole update may need up to ${inUnits(whole)}, and ${inUnits(whole - free)} of that is ${ON_DISK}.`,
     )
     this.name = 'NoRoomForCopyError'
+  }
+}
+
+/**
+ * The database is as it was before the change, and there is less room than the change may need. `met`: the change met the full disk;
+ * `seen`: only the copy that is there tells of a change that did not come about, whose cause may have been another one.
+ */
+class NoRoomForChangeError extends Error {
+  readonly code = 'NO_ROOM_FOR_CHANGE'
+
+  constructor(how: 'met' | 'seen', { change, free }: Room, options?: ErrorOptions) {
+    const what =
+      how === 'met'
+        ? "The disk with Kovo's data got full while an update changed the database, so Kovo put the database back as it was."
+        : "Kovo's database is as it was before the update. The disk may be too full for that update."
+    const missing = `${inUnits(change - free)} of that is ${ON_DISK}`
+    super(
+      `${what} From here on the update may need up to ${inUnits(change)}, and ${missing}.`,
+      options,
+    )
+    this.name = 'NoRoomForChangeError'
+  }
+}
+
+/** The change is done, but SQLite's log does not fit into the database file, so the database cannot be written to. */
+class NoRoomForLogError extends Error {
+  readonly code = 'NO_ROOM_FOR_LOG'
+
+  constructor(missing: number) {
+    super(
+      `Kovo's database is whole, but it has to grow by what is still in its log, and ${inUnits(missing)} for that is ${ON_DISK}.`,
+    )
+    this.name = 'NoRoomForLogError'
   }
 }
 
@@ -101,18 +143,70 @@ const partialOf = (path: string): string => `${path}.copy-partial`
 const copySize = (client: DatabaseSync): number =>
   (pragma(client, 'page_count') - pragma(client, 'freelist_count')) * pragma(client, 'page_size')
 
-/** The refusal of a copy that does not fit; null when it does. What a stopped copy left counts as free: the next one replaces it. */
-function noRoom(
-  client: DatabaseSync,
-  path: string,
-  freeBytes: FreeBytes,
-): NoRoomForCopyError | null {
-  const needed = copySize(client)
-  const free = freeBytes(dirname(path)) + safeFileSize(partialOf(path))
-  return free < needed ? new NoRoomForCopyError(needed, free) : null
+const copyOf = (path: string, form: number): string => `${path}.form-${form}`
+
+/**
+ * Has SQLite's log finished work that may not be in the database file? A change under way, or one that was cut off, does not count.
+ * NOOP only reads, so a connection that cannot write may ask too, beside a server; `log` is -1 for one that uses no log. When SQLite is
+ * too busy to say, the log counts as in use.
+ *
+ * SQLite is asked, because a plain `openSync` and `closeSync` of the database, its `-wal` or its `-shm` would drop every lock that this
+ * process has on that file, also SQLite's own ("How To Corrupt An SQLite Database File", 2.2). Nothing here may do that.
+ */
+function hasLog(client: DatabaseSync): boolean {
+  const answer = client.prepare('PRAGMA wal_checkpoint(NOOP)').get()
+  return answer?.busy !== 0 || Number(answer.log) > 0
 }
 
-/** Make a finished write or rename last through a power cut. */
+/** Is the copy of this form the database as it is now? {@link saveCopy} gives both files one time, and any later write another one. */
+function isCopied(client: DatabaseSync, path: string, form: number): boolean {
+  const copy = copyOf(path, form)
+  return existsSync(copy) && !hasLog(client) && statSync(copy).mtimeMs === statSync(path).mtimeMs
+}
+
+/** What a start needs of the disk from here on, and what it has. */
+interface Room {
+  /** The copy; 0 when it is there already. */
+  readonly copy: number
+  /**
+   * The most that the change needs beside the copy. A step that rebuilds a table writes it into SQLite's log, and then from there into
+   * the database file, which still has the old one: in the worst case the whole database, twice.
+   */
+  readonly change: number
+  /** Free now, with the files that are in the way of nobody: what a stopped copy left, a copy that is out of date, a cut-off change. */
+  readonly free: number
+}
+
+function roomFor(client: DatabaseSync, path: string, form: number, freeBytes: FreeBytes): Room {
+  const content = copySize(client)
+  const copied = isCopied(client, path, form)
+  const left =
+    safeFileSize(partialOf(path)) +
+    (copied ? 0 : safeFileSize(copyOf(path, form))) +
+    (hasLog(client) ? 0 : safeFileSize(`${path}-wal`))
+  const logged = content * (1 + LOG_FRAME_HEADER_BYTES / pragma(client, 'page_size'))
+  return {
+    copy: copied ? 0 : content,
+    change: content + logged,
+    free: freeBytes(dirname(path)) + left,
+  }
+}
+
+/** What is missing for the database file to grow to its size with everything in it; 0 when it fits. */
+function missingToGrow(client: DatabaseSync, path: string, freeBytes: FreeBytes): number {
+  const size = pragma(client, 'page_count') * pragma(client, 'page_size')
+  const growth = Math.max(0, size - safeFileSize(path))
+  return Math.max(0, growth - freeBytes(dirname(path)))
+}
+
+const isFull = (error: unknown): boolean =>
+  error instanceof Error &&
+  ((error as { errcode?: number }).errcode === SQLITE_FULL || isFull(error.cause))
+
+/**
+ * Make a finished write or rename last through a power cut. Only for a folder, or a file that no connection has open: see
+ * {@link hasLog}.
+ */
 function sync(path: string): void {
   const fd = openSync(path, 'r')
   try {
@@ -148,9 +242,34 @@ function keptCopy(path: string): StoreCopy | null {
     : { ...newest, form: readForm(join(dirname(path), newest.file)) }
 }
 
+/** Is the copy whole? */
+function isWhole(copy: string): boolean {
+  const client = openReadOnlySqlite(copy)
+  try {
+    return client.prepare('PRAGMA quick_check(1)').get()?.quick_check === 'ok'
+  } catch {
+    // SQLite cannot even read it. The caller makes a new one.
+    return false
+  } finally {
+    client.close()
+  }
+}
+
+/** Save the database as it is, unless the last start did: then the change failed, and the copy is there. */
 function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: FreeBytes): void {
-  const refusal = noRoom(client, path, freeBytes)
-  if (refusal !== null) throw refusal
+  // Everything into the database file, so that its time tells of every later write.
+  const missing = missingToGrow(client, path, freeBytes)
+  if (missing > 0) throw new NoRoomForLogError(missing)
+  client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  const copy = copyOf(path, form)
+  if (isCopied(client, path, form)) {
+    if (isWhole(copy)) return
+    rmSync(copy)
+  }
+  const room = roomFor(client, path, form, freeBytes)
+  if (room.free < room.copy) throw new NoRoomForCopyError(room)
+  // Out of date. Nobody misses it: the database itself has this form, and all that was done since.
+  rmSync(copy, { force: true })
   const partial = partialOf(path)
   rmSync(partial, { force: true })
   // SQLite writes into an empty file that is there, so the rights are right from the first byte.
@@ -160,17 +279,27 @@ function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: F
   try {
     client.prepare('VACUUM INTO ?').run(partial)
   } catch (error) {
-    const full = (error as { errcode?: number }).errcode === SQLITE_FULL
     const written = safeFileSize(partial)
     rmSync(partial, { force: true })
-    if (!full) throw error
-    throw new NoRoomForCopyError(copySize(client), written)
+    if (!isFull(error)) throw error
+    throw new NoRoomForCopyError({ ...room, free: written })
   }
   sync(partial)
-  const copy = `${path}.form-${form}`
+  const now = new Date()
+  utimesSync(partial, now, now)
+  utimesSync(path, now, now)
   renameSync(partial, copy)
   sync(dirname(path))
   for (const name of copyNames(path)) if (name !== basename(copy)) rmSync(join(dirname(path), name))
+}
+
+/** The database file cannot grow to its new size. */
+class DoesNotFitError extends Error {
+  override readonly name = 'DoesNotFitError'
+
+  constructor() {
+    super('The changed database does not fit on the disk.')
+  }
 }
 
 /**
@@ -189,13 +318,36 @@ export function changeStoreForm(
   withBusyRetry(() => client.exec('BEGIN EXCLUSIVE'))
   try {
     const report = runSqliteMigrations(client, steps)
+    // SQLite would finish the change in its log and then stand on a full disk, with a database that nobody can write to.
+    if (missingToGrow(client, path, freeBytes) > 0) throw new DoesNotFitError()
     withBusyRetry(() => client.exec('COMMIT'))
     return report
   } catch (error) {
     // A full disk can have ended the transaction already.
     if (client.isTransaction) client.exec('ROLLBACK')
-    throw error
+    if (!isFull(error) && !(error instanceof DoesNotFitError)) throw error
+    const room = roomFor(client, path, form, freeBytes)
+    // With all the room it can need, another disk was full, such as the one for SQLite's temporary files.
+    throw room.free < room.change ? new NoRoomForChangeError('met', room, { cause: error }) : error
   }
+}
+
+/** The refusal of a server that reads forms up to `reads`; null when it opens the database, as far as can be seen. */
+function refusalOf(
+  client: DatabaseSync,
+  path: string,
+  form: number,
+  reads: number,
+  freeBytes: FreeBytes,
+): Error | null {
+  if (form > reads) return new SchemaDowngradeError(form, reads)
+  if (form === reads) {
+    const missing = hasLog(client) ? missingToGrow(client, path, freeBytes) : 0
+    return missing > 0 ? new NoRoomForLogError(missing) : null
+  }
+  const room = roomFor(client, path, form, freeBytes)
+  if (room.free < room.copy) return new NoRoomForCopyError(room)
+  return room.copy === 0 && room.free < room.change ? new NoRoomForChangeError('seen', room) : null
 }
 
 /** What a server that reads forms up to `reads` meets in `directory`. A server may be using the database. */
@@ -210,12 +362,7 @@ export function lookAtStore(
   try {
     if (!hasContent(client)) return { kind: 'none' }
     const form = pragma(client, 'user_version')
-    const refusal =
-      form > reads
-        ? new SchemaDowngradeError(form, reads)
-        : form < reads
-          ? noRoom(client, path, freeBytes)
-          : null
+    const refusal = refusalOf(client, path, form, reads, freeBytes)
     return { kind: 'database', form, copy: keptCopy(path), refusal: refusal?.message ?? null }
   } finally {
     client.close()
@@ -228,6 +375,8 @@ function settle(path: string): number {
   let form: number
   try {
     form = pragma(client, 'user_version')
+    const missing = missingToGrow(client, path, freeBytesOf)
+    if (missing > 0) throw new NoRoomForLogError(missing)
     client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   } finally {
     client.close()

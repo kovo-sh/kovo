@@ -22,6 +22,7 @@ import { it } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { LAB_COLD_BOOT_DISCOVERY_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import {
   listSqliteFiles,
   runEngineArgv,
@@ -77,12 +78,13 @@ const LINKS = {
   'a file link on the volume': { file: '/data/current.db', linkTo: '/data/v1.db' },
 } satisfies Record<string, Layout>
 
-const ask = async (origin: string, path: string): Promise<string> =>
-  (await fetch(origin + path, { signal: AbortSignal.timeout(20_000) })).text()
+const ask = async (origin: string, path: string, signal: AbortSignal): Promise<string> =>
+  (await fetch(origin + path, { signal })).text()
 
 /** Fork a live app with this layout once: the rows the fork reads, or why the run gets no fork. */
 async function forkedRows(t: TestContext, { file, linkTo }: Layout, cut: boolean) {
-  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(90_000)])
+  // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
+  const { signal } = t
   const tag = `sqlink-${randomBytes(4).toString('hex')}`
   const base = join(homedir(), '.cache', 'kovo', 'tmp')
   mkdirSync(base, { recursive: true })
@@ -114,10 +116,17 @@ async function forkedRows(t: TestContext, { file, linkTo }: Layout, cut: boolean
     ...['--env', `CUT=${cut ? '1' : ''}`, tag, 'node', '-e', APP_JS],
   )
   const origin = `http://${await raw('port', tag, '3000/tcp')}`
-  while ((await ask(origin, '/').catch(() => '')) !== 'ok') await delay(50, undefined, { signal })
-  if (!cut) assert.equal(await ask(origin, '/rows'), ROWS, 'the live app reads its database')
+  while ((await ask(origin, '/', signal).catch(() => '')) !== 'ok') {
+    // An app that exited never answers.
+    assert.equal(await raw('inspect', '--format', '{{.State.Running}}', tag), 'true', 'it runs')
+    await delay(50, undefined, { signal })
+  }
+  if (!cut)
+    assert.equal(await ask(origin, '/rows', signal), ROWS, 'the live app reads its database')
 
   const { env } = process
+  // As in an attached run: the product's own ceiling.
+  const healthTimeoutMs = LAB_COLD_BOOT_DISCOVERY_MAX_MS
   const docker: DockerRunner = (argv, on, role) => runEngineArgv(argv, on, role ?? 'lab', env)
   const run: DbPlantExecutor = {
     run: (argv, on) => docker([...argv], on),
@@ -125,7 +134,7 @@ async function forkedRows(t: TestContext, { file, linkTo }: Layout, cut: boolean
     readSession: { kind: 'startup_one_shot' },
   }
   const router = hostAttachForks({
-    ...{ docker, exec: run, env, healthTimeoutMs: 30_000, s0: new S0Ledger() },
+    ...{ docker, exec: run, env, healthTimeoutMs, s0: new S0Ledger() },
     relayImage: { kind: 'lab_proxy_default' },
     ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
     discover: (at, on, attested) => discoverAttachLiveDbs(run, at, on, attested),
@@ -135,7 +144,7 @@ async function forkedRows(t: TestContext, { file, linkTo }: Layout, cut: boolean
   const port = router.portFor(tag, origin)
   const out = await port.fork(signal, FRESH_STATE)
   if (out.kind === 'forked')
-    return { kind: 'forked', rows: await ask(out.fork.origin, '/rows') } as const
+    return { kind: 'forked', rows: await ask(out.fork.origin, '/rows', signal) } as const
   return { kind: 'refused', why: JSON.stringify([out, await port.forkability(signal)]) } as const
 }
 

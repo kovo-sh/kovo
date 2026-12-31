@@ -1,7 +1,6 @@
 /**
  * Every operation that needs an npm package, asked for the way the merge host's scripts ask. Run as a child:
- *   node merge-host-ops.mts <host checkout> <node checkout | none> <base sha> <head sha> <k>/<n>
- * (`<k>/<n>`: every n-th operation, so a caller can run them side by side).
+ *   node merge-host-ops.mts <host checkout> <node checkout | none> <base sha> <head sha>
  * It loads the scripts of `<host checkout>` and prints one JSON object: operation -> its answer. The pool scheduler is
  * replaced at its process edge: `remote-exec` runs the command in `<node checkout>`; `none` = every node is busy.
  */
@@ -9,8 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const [host = '', node = '', base = '', head = '', shard = '0/1'] = process.argv.slice(2)
-const [k, n] = shard.split('/').map(Number) as [number, number]
+const [host = '', node = '', base = '', head = ''] = process.argv.slice(2)
 const load = async <T,>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(host, 'scripts', file)).href)) as T
 const flag = (args: readonly string[], name: string) => args[args.indexOf(name) + 1] ?? ''
@@ -55,9 +53,7 @@ const ports = {
 }
 
 const answers: Record<string, unknown> = {}
-let asked = 0
 const op = async (name: string, ask: () => unknown): Promise<void> => {
-  if (asked++ % n !== k) return
   try {
     answers[name] = await ask()
   } catch (err) {

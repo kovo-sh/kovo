@@ -28,6 +28,12 @@ const reject = (e: Omit<ProveOutcomeEvidence, 'confirmed'>): ProveOutcomeEvidenc
 const premiseGap = (failedStage: string): ProveOutcomeEvidence =>
   reject({ reasonCode: 'missing_role_restriction_premise', failedStage })
 
+const circuitCut = (scope: string, sentState: string, reasonCode: string): ProveOutcomeEvidence => {
+  const gap = { gap: 'broker_circuit_open', scope, sentState }
+  const witness = { kind: 'typed_fact', fact: { kind: 'control_or_budget_gap', gap } }
+  return reject({ reasonCode, errorClass: 'http_error', rejectionFacts: { witness } })
+}
+
 const CASES: Readonly<Record<AttemptDisposition, readonly ProveOutcomeEvidence[]>> = {
   preflight_misuse: [
     reject({ reasonCode: 'invalid_args', failedStage: 'invalid_args', preflightRefused: true }),
@@ -65,7 +71,15 @@ const CASES: Readonly<Record<AttemptDisposition, readonly ProveOutcomeEvidence[]
     reject({ reasonCode: 'BROKER_THROTTLED', errorClass: 'http_error' }),
     reject({ reasonCode: 'ws_BROKER_THROTTLED', errorClass: 'http_error' }),
   ],
+  origin_outage: [
+    circuitCut('origin', 'unsent', 'BROKER_CIRCUIT_OPEN'),
+    circuitCut('origin', 'in_flight_or_sent', 'ws_BROKER_CIRCUIT_OPEN'),
+    circuitCut('origin', 'unsent', 'settlement_transport_error'),
+  ],
   env_failure: [
+    // One route's own circuit is no origin outage; a code without its typed fact names no scope.
+    circuitCut('route', 'unsent', 'BROKER_CIRCUIT_OPEN'),
+    reject({ reasonCode: 'BROKER_CIRCUIT_OPEN', errorClass: 'http_error' }),
     reject({ reasonCode: 'ECONNRESET', errorClass: 'http_error' }),
     reject({ reasonCode: 'sandbox_timeout', errorClass: 'sandbox_timeout' }),
     reject({ reasonCode: 'fork_unavailable', errorClass: 'script_error' }),

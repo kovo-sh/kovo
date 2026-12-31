@@ -128,7 +128,13 @@ describe("a renewal in Kovo's sign-in browser", () => {
       bodiesOf(renewalsAt(lab)),
       [RENEWAL, ...tokens.slice(0, -1).map(([, refresh = '']) => refresh)].map(formOf),
     )
-    assert.deepEqual(writesOf(app), Array(3 * COUNT).fill('POST /api/session'))
+    // A token for renewals alone tells nobody who signed in, so that third of the calls stays.
+    assert.deepEqual(writesOf(app), Array(2 * COUNT).fill('POST /api/session'))
+    const got = app.writes.join('\n')
+    assert.deepEqual(
+      tokens.filter(([, refresh = '']) => got.includes(refresh)),
+      [],
+    )
     assertSecretFree(printed.join('\n'), COUNT)
     const secrets = new Set(personaSecrets(kovo.personasOf('ada')).map(({ value }) => value))
     const missing = [ID_TOKEN, RENEWAL, ...tokens.flat()].filter(token => !secrets.has(token))
@@ -246,13 +252,13 @@ describe('a renewal and a redirect', () => {
             `const { idToken, refreshToken } = await SIGNS_IN()
              await by('GET', refreshToken, 'after')
              // The hand-off itself is led on to the service: its body is the right form of a renewal.
-             await by('POST', refreshToken, 'handed-over')
+             await by('POST', refreshToken, 'handed-over', '&id_token=' + idToken)
              ${HAND_OVER('idToken')}`,
-            `const by = (method, token, name) => {
+            `const by = (method, token, name, beside = '') => {
                const at = RENEW + '&try=' + name + (method === 'GET' ? '&' + form(token) : '')
                const { headers, body } = renewal(token)
                return go({ url: '/to?status=${status}&at=' + encodeURIComponent(at), method,
-                 ...(method === 'GET' ? {} : { headers, body }) })
+                 ...(method === 'GET' ? {} : { headers, body: body + beside }) })
              }
              by('GET', FIRST.refresh, 'early'); by('POST', FIRST.refresh, 'early')`,
           ),

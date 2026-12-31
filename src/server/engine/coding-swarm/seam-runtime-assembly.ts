@@ -376,6 +376,8 @@ export function createSeamSend(
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
     st.bump(`broker.refused.${refusal.error}`)
+    const { circuit } = refusal
+    if (circuit !== null) st.bump(`broker.circuit_open.${circuit.scope}.${circuit.sentState}`)
     throw refusal
   }
   const dispatch = async (

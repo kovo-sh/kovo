@@ -22,7 +22,7 @@ import {
   together,
 } from './helpers/lab-fork-real-docker.ts'
 
-const REAL = { skip: ENGINE_SKIP, timeout: 60_000 }
+const REAL = { skip: ENGINE_SKIP }
 
 test(
   'live daemon: the root reader opens no host path, and nothing its primary could not read',

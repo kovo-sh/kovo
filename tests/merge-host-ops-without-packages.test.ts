@@ -27,9 +27,8 @@ const KERNEL = 'src/server/kernel/oracle.ts'
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-merge-host-')))
 after(() => rmSync(root, { recursive: true, force: true }))
 const host = join(root, 'host')
+/** The checkout with packages: it answers as a developer's checkout, then as the pool node. */
 const dev = join(root, 'dev')
-/** One clone per concurrent driver: an operation may write its node's checkout, as a pool job writes its own worktree. */
-const nodes = ['n0', 'n1', 'n2', 'n3'].map(d => join(root, d))
 const env = hermeticHostEnv(root, {
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@t.local',
@@ -89,12 +88,11 @@ function checkouts(): { base: string; head: string } {
   return { base, head }
 }
 const run = promisify(execFile)
-/** `dir`, now a clone of `host` with this checkout's packages. */
-async function clone(dir: string): Promise<string> {
-  await run('git', ['-C', root, 'clone', '-q', '--shared', host, dir], { env })
-  await run('git', ['-C', dir, 'branch', '-f', 'side', 'origin/side'], { env })
-  symlinkSync(realpathSync(join(REPO, 'node_modules')), join(dir, 'node_modules'))
-  return dir
+/** `dev`, now a clone of `host` with this checkout's packages. */
+function clone(): void {
+  git(root, 'clone', '-q', '--shared', host, dev)
+  git(dev, 'branch', '-f', 'side', 'origin/side')
+  symlinkSync(realpathSync(join(REPO, 'node_modules')), join(dev, 'node_modules'))
 }
 
 /** A repository the stale-script sweep reads: a script no one calls, one loaded by directory, one under a shared test. */
@@ -125,12 +123,11 @@ type Answers = Record<string, Record<string, unknown>>
 const ask = async (
   checkout: string,
   pool: string,
-  shard: string,
   extra: Record<string, string>,
 ): Promise<Answers> => {
   const driver = join(REPO, 'tests/helpers/merge-host-ops.mts')
   const cache = mkdtempSync(join(root, 'cache-'))
-  const args = [driver, checkout, pool, base, head, shard]
+  const args = [driver, checkout, pool, base, head]
   const { stdout } = await run(process.execPath, args, {
     cwd: checkout,
     env: { ...env, KOVO_CACHE_DIR: cache, ...extra },
@@ -141,21 +138,29 @@ const ask = async (
 }
 
 const parked = { KOVO_COMPUTE_POOL: PARKED }
-// Every operation is independent of the others, so each checkout answers its share as soon as it stands.
-const inShards = async (of: number, one: (shard: string, i: number) => Promise<Answers>) =>
-  Object.assign(
-    {},
-    ...(await Promise.all(Array.from({ length: of }, (_, i) => one(`${i}/${of}`, i)))),
-  )
-const developer = clone(dev)
-const [here, none, remote]: Answers[] = await Promise.all([
-  inShards(2, async s => ask(await developer, 'none', s, { KOVO_POOL_REMOTE: '1' })),
-  ask(host, 'none', '0/1', parked),
-  inShards(nodes.length, async (s, i) => ask(host, await clone(nodes[i]!), s, parked)),
+/** What an operation could leave in `dev` for the next one to find: files, ignored ones too, and refs. */
+const left = () => [
+  git(dev, 'status', '--porcelain', '--ignored'),
+  git(dev, 'for-each-ref'),
+  git(dev, 'rev-parse', 'HEAD'),
+]
+clone()
+// Two at once share no script; the last one finds the scripts of both compiled.
+const untouched = left()
+const [here, none] = await Promise.all([
+  ask(dev, 'none', { KOVO_POOL_REMOTE: '1' }),
+  ask(host, 'none', parked),
 ])
+const afterHere = left()
+const remote = await ask(host, dev, parked)
 
 test('a host without packages gets the answer of a checkout that has them, from a pool node', () => {
   assert.ok(!existsSync(join(host, 'node_modules')))
+  assert.deepEqual(
+    afterHere,
+    untouched,
+    'the node finds nothing of the answers it is compared with',
+  )
   assert.ok(Object.keys(here).length > 10)
   for (const op of Object.keys(here)) {
     assert.equal(here[op]!.threw, undefined, `${op}: ${JSON.stringify(here[op])}`)

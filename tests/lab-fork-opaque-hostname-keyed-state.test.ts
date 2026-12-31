@@ -17,6 +17,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { LAB_COLD_BOOT_DISCOVERY_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import { hostForkIo, stopForkIsolation } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -125,7 +126,8 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
       readSession: HERMETIC_READS,
     },
   }
-  const signal = AbortSignal.timeout(60_000)
+  // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
+  const { signal } = t
   const attested = {
     ...{ runId, primary, hostOwnedMounts: [], mountCache: new LabForkMountCache(), signal },
     ...{ serverIds: new Set<string>(), externalBridgePeerIds: new Set<string>() },
@@ -149,7 +151,7 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   const ledger: ForkLedger = { runId, created: [] }
   cleanup.defer(async () => void (await stopForkIsolation(hostForkIo(io), ledger)))
   const clones = { siblings, bridges, sources, helperImage: IMAGE, env: {}, signal }
-  const start = { ...clones, readyTimeoutMs: 30_000 }
+  const start = { ...clones, readyTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS }
   const { clones: started } = await startOpaqueSiblingClones(hostForkIo(io), start, ledger)
   const [clone] = started
   assert.ok(clone)

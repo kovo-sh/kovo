@@ -274,6 +274,15 @@ describe('what is copied', () => {
     await refusedPlan('sibling_host_bind_unquiesced', /is a host path/, specs, { uploads: device })
     const remote = { Driver: 'nfs' }
     await refusedPlan('sibling_mount_unsupported', /not a local volume/, specs, { uploads: remote })
+    const memory = { ...PLAIN, Options: { type: 'tmpfs', device: 'tmpfs' } }
+    await refusedPlan('sibling_mount_unsupported', /not a local volume/, specs, { uploads: memory })
+    // The app's own is planned as a copy, whatever lies behind it.
+    const alone = await planOf([web('1000:1000', UPLOADS)], { uploads: memory })
+    assert.ok(alone.kind === 'planned')
+    assert.deepEqual(
+      [...alone.sources.values()].map(({ kind }) => kind),
+      ['copied_volume'],
+    )
   })
 })
 

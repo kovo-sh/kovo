@@ -48,7 +48,12 @@ import { ownDockerOff } from '../packages/cli/src/sandbox-stop.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, reset, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
-import { checkChromiumSandbox, resolveStackConfig, stackPaths } from '../packages/cli/src/stack.mjs'
+import {
+  checkChromiumSandbox,
+  resolveStackConfig,
+  stackPaths,
+  writeState,
+} from '../packages/cli/src/stack.mjs'
 import { detectActiveScans } from '../packages/cli/src/active-scans.mjs'
 import { CliError, createContext } from '../packages/cli/src/util.mjs'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
@@ -632,6 +637,25 @@ for (const [what, [change, says]] of Object.entries(PLACES)) {
       assert.ok(envelope.data.message.includes(says), stdout)
       assert.deepEqual(envelope.data.live, { kind: 'lab_folder_unclear' })
     }
+
+    // An update that was refused, for example for want of room, stands beside the question.
+    const server = {
+      pinned: { kind: 'release', tag: 'v0.0.1' },
+      running: { kind: 'labeled', revision: null, version: 'v0.0.1' },
+    }
+    writeState(h.home, { tag: 'v0.0.1', server })
+    const { envelope, stdout } = await h.cli(['status', '--json'], run)
+    assert.equal(envelope.status, 'needs_human', stdout)
+    assert.ok(envelope.data.message.includes(says), stdout)
+    const update = envelope.warnings.find(({ code }) => code === 'update_unfinished')
+    assert.match(
+      update.message,
+      /its server is still v0\.0\.1.*`kovo setup --json` goes on with it/,
+    )
+    assert.ok(
+      envelope.remediation.some(({ command }) => command === 'kovo setup --json'),
+      stdout,
+    )
   })
 }
 

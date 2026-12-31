@@ -91,7 +91,7 @@ export const requestOf = ({
 }: CapturedExchange): Promise<SignInRequest> =>
   readSignInRequest({
     ...{ id: url, method, url: new URL(url), destination: 'exact', target: 'subresource' },
-    headers: asRawCallerHeaders(requestHeaders),
+    ...{ sentBy: 'unknown', headers: asRawCallerHeaders(requestHeaders) },
     body:
       requestBody.kind === 'text'
         ? { kind: 'bytes', bytes: Buffer.from(requestBody.text) }

@@ -9,12 +9,24 @@
  * fake, homes are temp dirs, and a request to anything but the local server fails the test.
  */
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { goBack, lookAtStore } from '../src/server/storage/store-before-migration.ts'
+import {
+  changeStoreForm,
+  goBack,
+  lookAtStore,
+} from '../src/server/storage/store-before-migration.ts'
 import { openSqliteDatabase, STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
 import { Store } from '../src/server/store.ts'
 
@@ -54,6 +66,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     data: null,
     changes: true,
     room: Infinity,
+    onStart: () => {},
   }
   /** What the server's own program answers, in a container of the new image. */
   const onDatabase = action =>
@@ -76,6 +89,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     if (args.includes('stop')) docker.stops += 1
     if (args.includes('up')) {
       if (docker.upFails) return { code: 1, stdout: '', stderr: 'no space' }
+      docker.onStart()
       if (docker.data !== null && docker.changes) new Store(docker.data).close()
       docker.serverUp = !docker.sick
       docker.starts += 1
@@ -406,4 +420,36 @@ test('an update without room for the copy stops before it touches the server', a
   assert.deepEqual(pc.files(), ['kovo.sqlite'])
   pc.docker.room = Infinity
   assert.equal((await pc.json()).data.kind, 'upgraded')
+})
+
+test('an update whose change meets a full disk names the disk each time, and goes on once there is room', async t => {
+  const pc = await updated(t)
+  const path = join(pc.docker.data, 'kovo.sqlite')
+  const { size } = statSync(path)
+  const full = () => {
+    const client = openSqliteDatabase(path)
+    const { page_count: pages } = client.prepare('PRAGMA page_count').get()
+    const grow = ({ client: db }) =>
+      db.exec(
+        `PRAGMA max_page_count = ${pages}; CREATE TABLE more AS SELECT zeroblob(${size}) AS x`,
+      )
+    const step = { version: STORE_SCHEMA_VERSION, name: 'grow', up: grow }
+    assert.throws(() => changeStoreForm(client, path, [step], () => pc.docker.room), {
+      code: 'NO_ROOM_FOR_CHANGE',
+    })
+    client.close()
+  }
+  Object.assign(pc.docker, { room: size * 1.5, sick: true, changes: false, onStart: full })
+  for (const starts of [1, 2]) {
+    const { status, data } = await pc.json()
+    assert.deepEqual([status, pc.docker.starts, pc.name()], ['error', starts, 'before'])
+    assert.match(
+      data.message,
+      /did not become healthy .*The disk may be too full .* may need up to \d+ MB, and \d+ MB of that is missing on the disk with Kovo's data\.$/,
+    )
+    assert.doesNotMatch(data.message, /going back needs no more/)
+  }
+  Object.assign(pc.docker, { room: size * 2.1, sick: false, changes: true, onStart: () => {} })
+  assert.equal((await pc.json()).status, 'ok')
+  assert.deepEqual([pc.saved().formerServers.from, pc.name()], [null, 'before'])
 })

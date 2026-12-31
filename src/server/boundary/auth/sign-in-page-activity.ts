@@ -169,7 +169,7 @@ async function mayCarryPassword(
       url,
       headers: asRawCallerHeaders(headers),
     },
-    ...{ destination: 'exact', target: 'subresource' },
+    ...{ destination: 'exact', target: 'subresource', sentBy: 'unknown' },
     body: bytes === null ? { kind: 'none' } : { kind: 'bytes', bytes },
     declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
   })

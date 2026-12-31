@@ -19,6 +19,7 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { LAB_COLD_BOOT_DISCOVERY_MAX_MS } from '../src/server/run-safety-budgets.ts'
 import {
   listSqliteFiles,
   runEngineArgv,
@@ -139,11 +140,18 @@ async function settingOf(
   await start(web, 'web', app, '--publish', '127.0.0.1::3000')
   await start(side, 'worker', worker)
   const origin = `http://${await raw('port', web, '3000/tcp')}`
-  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(280_000)])
+  // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
+  const { signal } = t
   const ask = async (at: string, path = '/setting') => (await fetch(at + path, { signal })).text()
-  while ((await ask(origin, '/').catch(() => '')) !== 'ok') await delay(50, undefined, { signal })
+  while ((await ask(origin, '/').catch(() => '')) !== 'ok') {
+    // An app that exited never answers.
+    assert.equal(await raw('inspect', '--format', '{{.State.Running}}', web), 'true', 'it runs')
+    await delay(50, undefined, { signal })
+  }
 
   const { env } = process
+  // As in an attached run: the product's own ceiling.
+  const healthTimeoutMs = LAB_COLD_BOOT_DISCOVERY_MAX_MS
   const docker: DockerRunner = (argv, on, role) => runEngineArgv(argv, on, role ?? 'lab', env)
   const run: DbPlantExecutor = {
     run: (argv, on) => docker([...argv], on),
@@ -152,7 +160,7 @@ async function settingOf(
   }
   const candidates: SnapshotCandidate[] = []
   const router = hostAttachForks({
-    ...{ docker, exec: run, env, healthTimeoutMs: 60_000, s0: new S0Ledger() },
+    ...{ docker, exec: run, env, healthTimeoutMs, s0: new S0Ledger() },
     relayImage: { kind: 'lab_proxy_default' },
     ...{ fsSentinelFor: () => undefined, watchForkSensors: async () => async () => undefined },
     discover: (at, on, attested) => discoverAttachLiveDbs(run, at, on, attested),
@@ -203,7 +211,7 @@ async function settingOf(
     () => null,
     (err: unknown) => String(err),
   )
-  // A pod this test ran out of time for refused nothing.
+  // A pod whose test was ended refused nothing.
   signal.throwIfAborted()
   // Only a volume that did not cross is a refusal; any other failure is this test's own.
   if (started !== null) assert.match(started, /(?:read|copy) of volume/)

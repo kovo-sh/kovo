@@ -250,3 +250,108 @@ test('a sign-in that has to change another document says which, and that the see
   )
   assert.deepEqual(lab.firestore.arrived, [])
 })
+
+/** The page tells its own server who signed in, as a server action of Next.js does: the arguments as JSON, and no token. */
+const TELLS = `const tells = (args, to = '/login') => fetch(to, { method: 'POST', body: JSON.stringify(args),
+    headers: { 'content-type': 'text/plain;charset=UTF-8', 'next-action': '40c0ffee' } })
+  const tries = (args, to) => tells(args, to).then(() => tell('sent'), () => tell('refused'))
+  const user = ['ada', ${JSON.stringify(ADA.email)}, 'Ada L.']`
+const TOLD = `POST /login ${JSON.stringify(['ada', ADA.email, 'Ada L.'])}`
+
+test('an app whose server is told who signed in, without a token, signs in five times of five', async t => {
+  const lab = await startFirebaseLab(t, 'firestore')
+  const app = await startApp(t, {
+    'GET /login': () => ({
+      body: LOGIN(`${TELLS}
+        await commit(idToken, 'ada', 'signed in')
+        if ((await (await tells(user)).text()) !== '1:{"ok":true}') return`),
+    }),
+    'POST /login': () => ({
+      headers: { 'content-type': 'text/x-component' },
+      body: '1:{"ok":true}',
+    }),
+  })
+  const kovo = kovoProject(t, lab, app)
+  for (let i = 1; i <= 5; i++) {
+    const { heldBack } = await kovo.signIn(`ada-${i}`, ADA)
+    assert.deepEqual(heldBack, [])
+    assert.deepEqual(app.writes, Array(i).fill(TOLD), 'once for each sign-in')
+  }
+})
+
+test('of all that names the account, one call to the app arrives, and nothing before the password or after the sign-in', async t => {
+  const lab = await startFirebaseLab(t, 'firestore')
+  const other = await startApp(t, {})
+  const app = await startApp(t, {
+    'GET /login': () => ({
+      body: `${LOGIN(`${TELLS}
+        await tries(['bob', user[1], user[2]])
+        await tries([{ page: '/people?id=ada&tab=1' }, 'user-ada', user[1]])
+        await tries([user[1]])
+        await tries([user[0], user[2]])
+        await tries(user, ${JSON.stringify(`${other.origin}/login`)})
+        await tries(user)
+        await tries([...user, 'and more'])
+        await tries(user, '/profile')
+        await tell('done')
+        setInterval(() => tries(user), 200)`)}
+        <script>{ ${TELLS}
+          document.querySelector('[type=password]').addEventListener('input', () => tries(user), { once: true }) }</script>`,
+    }),
+  })
+  const stop = new AbortController()
+  t.after(() => stop.abort())
+  const kovo = kovoProject(t, lab, app)
+  await kovo.signIn('ada', ADA, '/login', {
+    ...{ kind: 'keep_open', until: stop.signal, changedByRun: () => false },
+  })
+  const upTo = app.seen.indexOf('done')
+  assert.deepEqual(app.seen.slice(0, upTo), [
+    ...['refused', 'refused', 'refused', 'refused', 'refused', 'refused'],
+    ...['sent', 'refused', 'refused'],
+  ])
+  // The very same call may leave again until the sign-in is over, and then no more.
+  const [all, told] = [app.writes.length, app.seen.length]
+  while (app.seen.length < told + 3) await new Promise(done => setTimeout(done, 20))
+  assert.equal(app.writes.length, all)
+  assert.deepEqual(app.seen.slice(-2), ['refused', 'refused'])
+  assert.deepEqual(new Set(app.writes), new Set([TOLD]))
+  assert.deepEqual(other.writes, [])
+})
+
+test('a page that names its user and hands its token over does both, whichever comes first', async t => {
+  const lab = await startFirebaseLab(t)
+  const handsOver = `await fetch('/session', { method: 'POST', body: JSON.stringify({ idToken }) })`
+  const works = 'await new Promise(done => setTimeout(done, 1500))'
+  const cookies: (string | undefined)[] = []
+  const app = await startApp(t, {
+    'GET /names-first': () => ({ body: LOGIN(`${TELLS}\ntells(user)\n${handsOver}`) }),
+    // The answer to the call ends no sign-in: the token may still come.
+    'GET /names-and-works': () => ({
+      body: LOGIN(`${TELLS}\nawait tells(user)\n${works}\n${handsOver}`),
+    }),
+    'GET /token-first': () => ({ body: LOGIN(`${TELLS}\n${handsOver}\nawait tells(user)`) }),
+    'GET /token-beside': () => ({
+      body: LOGIN(`${TELLS}\n${handsOver.replace('await', 'void')}\nawait tells(user)`),
+    }),
+    'POST /login': ({ headers }) => (cookies.push(headers.cookie), {}),
+    'POST /session': () => ({ headers: { 'set-cookie': 'sid=session-of-ada; Path=/; HttpOnly' } }),
+  })
+  const kovo = kovoProject(t, lab, app)
+  for (const [page, order] of [
+    ['names-first', ['/login', '/session']],
+    ['names-and-works', ['/login', '/session']],
+    ['token-first', ['/session', '/login']],
+    ['token-beside', ['/session', '/login']],
+  ] as const) {
+    app.writes.length = cookies.length = 0
+    const { session, heldBack } = await kovo.signIn(page, ADA, `/${page}`)
+    assert.deepEqual(heldBack, [])
+    const paths = app.writes.map(write => write.split(' ')[1])
+    // The token waits for nobody, so the two may arrive in either order.
+    assert.deepEqual(page === 'names-first' ? paths.toSorted() : paths, order)
+    // Whatever comes after the token has its cookie, and so cannot be given another one.
+    assert.deepEqual(cookies, [order[0] === '/session' ? 'sid=session-of-ada' : undefined])
+    assert.ok(session?.bundle?.cookies?.some(({ name }) => name === 'sid'))
+  }
+})

@@ -5,6 +5,7 @@
 import {
   awaitJob, dropRead, endOf, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady,
 } from './background-job.mjs'
+import { fullDiskNow } from './full-disk.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { isYesFor } from './lab-folders.mjs'
 import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
@@ -230,6 +231,8 @@ async function awaitOrRestart(ctx, home, name, task, options, toStart) {
   const killed = readJob(home, name)?.task ?? null
   const poll = await awaitJob(ctx, home, name, task, options)
   if (poll.kind !== 'crashed' || killed?.again === true || ctx.onJobRestarted === undefined) return poll
+  // On a full disk it would only end the same way.
+  if (fullDiskNow(home) !== null) return poll
   const next = await toStart(killed)
   if (next === null) return poll
   ctx.onJobRestarted(poll.reason.replace(/\.$/, ', so setup started it again.'))

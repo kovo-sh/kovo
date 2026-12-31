@@ -112,7 +112,12 @@ describe('the moment a request leaves', () => {
     const { outcome } = await gate.withSubmit(SECRET, 5, async () => {
       const request = await readSignInRequest({
         ...{ id: 'slow', method: 'POST', url, destination: 'idp', target: 'subresource' },
-        ...{ headers, body: { kind: 'none' }, declaredHeaders: { operator: headers, lab: [] } },
+        ...{
+          headers,
+          body: { kind: 'none' },
+          sentBy: 'app_page',
+          declaredHeaders: { operator: headers, lab: [] },
+        },
       })
       assert.equal((await gate.onBeforeRequest(request)).kind, 'continue')
       const signal = AbortSignal.any([AbortSignal.timeout(10_000), ...gate.endsWith(request)])
@@ -299,6 +304,7 @@ describe('an outside host, after the service gave its tokens', () => {
         ...{ id: `hop-${++hops}`, method, url, destination, target: 'subresource' },
         headers: asRawCallerHeaders(headers),
         body: body === undefined ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(body) },
+        sentBy: 'app_page',
         declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       })
       return { request, left: (await gate.onBeforeRequest(request)).kind === 'continue' }
@@ -308,7 +314,7 @@ describe('an outside host, after the service gave its tokens', () => {
       assert.ok(left)
       gate.onBeforeResponse(request, {
         ...{ kind: 'answered', status: 200, redirect: null },
-        delivery: { kind: 'read', setsCookie: false, values: [ID_TOKEN, RENEWAL] },
+        delivery: { kind: 'tokens', idTokens: [ID_TOKEN], refreshTokens: [RENEWAL] },
       })
       await asks(async (path, headers) => {
         const asked = headers === undefined ? {} : { headers }

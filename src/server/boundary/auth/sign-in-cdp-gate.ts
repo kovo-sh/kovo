@@ -12,7 +12,7 @@
  * (`SignInGateRefusal`), whether or not it cost the sign-in.
  *
  * Every hop tells its frame, and a write its `Origin`: a script of another site's frame is not the page's, and writes nothing
- * to the app (`foreign_script`).
+ * to the app (`foreign_script`). Who asks for a hand-off is told more strictly, for the sign-in's own page too (`sentByOf`).
  *
  * To an outside host the lab lists, only what `sign-in-listed-hosts.ts` lets through leaves: page parts, never data.
  *
@@ -57,6 +57,7 @@ import {
   type SignInDestination,
   type SignInRequest,
   type SignInRequestBody,
+  type SignInSender,
 } from './sign-in-write-surface.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
@@ -140,6 +141,23 @@ class LiveRequests {
   }
 }
 
+/**
+ * Whether a script or a form asks for writes of a CDP `Network.ResourceType`. The browser itself sends the others, such as a report on
+ * a content policy, and the `ping` of a link, which has a header of its own that `navigator.sendBeacon` cannot set.
+ */
+function isAskedByPage(resourceType: string, headers: LosslessHeaderList): boolean {
+  switch (resourceType) {
+    case 'Document':
+    case 'XHR':
+    case 'Fetch':
+      return true
+    case 'Ping':
+      return singleHeaderValue(headers, 'ping-to').kind === 'absent'
+    default:
+      return false
+  }
+}
+
 function bodyOf({ request }: PausedHop): SignInRequestBody {
   if (request.hasPostData !== true) return { kind: 'none' }
   const parts = (request.postDataEntries ?? []).map(entry => entry.bytes)
@@ -216,7 +234,39 @@ export async function attachSignInCdpGate(
   /** The same by loader id, for the ones that end without an answer. */
   const loading = new Map<string, string>()
   const refusedWrites = new Set<string>()
+  /** Where each page stands, and each frame that has a process of its own, by the id of its frame. */
+  const standsAt = new Map<string, URL | null>()
   let pageFrame: string | null = null
+
+  const isApp = (url: URL | null): boolean => url !== null && config.destinationOf(url) === 'exact'
+  /** The origin the browser gives for a write. A page's script cannot write that header. */
+  const originOf = (headers: LosslessHeaderList): string | null => {
+    const origin = singleHeaderValue(headers, 'origin')
+    return origin.kind === 'unique' ? origin.value : null
+  }
+  const isFromApp = (headers: LosslessHeaderList): boolean =>
+    isApp(URL.parse(originOf(headers) ?? ''))
+  /** A form of the sign-in's own page, while it stands at the app, that says it comes from nowhere: `Referrer-Policy: no-referrer`. */
+  const isOwnFormWithoutOrigin = (
+    { frameId, resourceType }: PausedHop,
+    headers: LosslessHeaderList,
+  ): boolean =>
+    originOf(headers) === 'null' &&
+    resourceType === 'Document' &&
+    frameId === pageFrame &&
+    isApp(standsAt.get(frameId) ?? null)
+  /**
+   * Whether a script or a form of the app's pages asked for a write. Its origin has to be the app's, and so has the address of its
+   * frame and of the sign-in's page. A frame without a process of its own, or at an address without an origin (`about:srcdoc`),
+   * is known by the origin of the request alone. Only a form of the sign-in's own page may have no origin.
+   */
+  const sentByOf = (hop: PausedHop, headers: LosslessHeaderList): SignInSender => {
+    const stand = [hop.frameId, pageFrame].map(id => (id === null ? null : standsAt.get(id)))
+    const isElsewhere = stand.some(url => url != null && url.origin !== 'null' && !isApp(url))
+    const isAsked = isAskedByPage(hop.resourceType, headers)
+    const isOfApp = isFromApp(headers) || isOwnFormWithoutOrigin(hop, headers)
+    return isOfApp && !isElsewhere && isAsked ? 'app_page' : 'unknown'
+  }
 
   const lose = (id: string): void => {
     listedHosts.ended(id)
@@ -264,15 +314,12 @@ export async function attachSignInCdpGate(
       return await fail(requestId, 'BlockedByClient')
     }
     const ownPage = pageFrame !== null && hop.frameId === pageFrame
-    // Chromium writes the `Origin` of every write, whichever process sends it; a page's script cannot.
-    const origin = singleHeaderValue(headers, 'origin')
-    const asker = origin.kind === 'unique' ? URL.parse(origin.value) : null
-    const ofApp = asker !== null && config.destinationOf(asker) === 'exact'
-    const script = pageFrame === null || ownPage || ofApp ? 'subresource' : 'foreign_script'
+    const ofPage = pageFrame === null || ownPage || isFromApp(headers)
+    const script = ofPage ? 'subresource' : 'foreign_script'
     const request = await readSignInRequest({
       ...{ id: requestId, method, url, destination: config.destinationOf(url) },
       target: !document ? script : ownPage ? 'page_navigation' : 'foreign_navigation',
-      headers: asRawCallerHeaders(hop.request.headers),
+      ...{ sentBy: sentByOf(hop, headers), headers: asRawCallerHeaders(hop.request.headers) },
       ...{ body: bodyOf(hop), declaredHeaders: config.declaredHeaders },
     })
     if (hop.redirectedRequestId !== undefined) {
@@ -425,6 +472,15 @@ export async function attachSignInCdpGate(
       await fail(hop.requestId, 'BlockedByClient')
     })
   })
+  const stands = ({
+    targetInfo: { targetId, url },
+  }: {
+    readonly targetInfo: { readonly targetId: string; readonly url: string }
+  }): void => void standsAt.set(targetId, URL.parse(url))
+  session.on('Target.targetCreated', stands)
+  session.on('Target.targetInfoChanged', stands)
+  session.on('Target.targetDestroyed', ({ targetId }) => void standsAt.delete(targetId))
+  await session.send('Target.setDiscoverTargets', { discover: true })
   await session.send('Fetch.enable', {
     handleAuthRequests: false,
     patterns: [
