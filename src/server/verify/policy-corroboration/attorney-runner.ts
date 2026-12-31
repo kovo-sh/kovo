@@ -307,6 +307,8 @@ export interface Tier2JudgedSummary {
     readonly disclosure: number
     /** Writes after which a principal they had refused was served (`authority-gain.ts`). */
     readonly authority_gain: number
+    /** Writes with whose value a fresh session signed in to another principal's account (`credential-takeover-effect.ts`). */
+    readonly credential_takeover: number
     /** Stored scripts the host saw run in another user's browser. */
     readonly stored_sink_execution: number
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
@@ -726,6 +728,7 @@ export async function runTier2JudgedPass(
       state_delta: effectCount(e => e.kind === 'state_delta'),
       disclosure: effectCount(e => e.kind === 'disclosure'),
       authority_gain: effectCount(e => e.kind === 'authority_gain'),
+      credential_takeover: effectCount(e => e.kind === 'credential_takeover'),
       stored_sink_execution: effectCount(e => e.kind === 'stored_sink_execution'),
       admin_equals_member_identical_body: effectCount(
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',

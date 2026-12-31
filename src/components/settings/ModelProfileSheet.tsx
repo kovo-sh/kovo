@@ -34,7 +34,6 @@ import { KnownProviderSelect, KnownProviderSummary, RegionField } from './KnownP
 import {
   AUTO_LIMIT_FIELDS,
   type AutoLimitField,
-  autoLimitPrefill,
   defaultModelSetup,
   pickOption,
   type ProfileFormDefaults,
@@ -42,6 +41,7 @@ import {
   readAutoLimitFields,
   readHostChoiceFields,
   ROLE_LABEL,
+  untouchedAutoLimits,
 } from './model-profile-form.ts'
 import {
   defaultSetupProvider,
@@ -167,6 +167,7 @@ export function ModelProfileSheet({
   const [formSource, setFormSource] = useState<PublicModelProfile>()
   // Auto fields (window/prices) the operator typed into since the form was (re)keyed; never auto-cleared.
   const touchedAutoFields = useRef(new Set<string>())
+  const formRef = useRef<HTMLFormElement>(null)
   // Fields typed since the form was (re)keyed, for what the sheet says and offers beside them.
   const [typed, setTyped] = useState<{ model?: string; endpoint?: string; protocol?: string; region?: HostRegion }>({})
   // The user is at the list of providers: its key field, new with each choice, must not take the focus from there.
@@ -280,6 +281,20 @@ export function ModelProfileSheet({
 
   const regions = regionsAt(endpointInUse)
   const region = typed.region ?? defaults.region
+
+  // Another model, provider or region: untouched window/price fields stop carrying the values of the previous one. After
+  // the render, so a provider picked from the list and a typed base URL are both read as they are now.
+  useEffect(() => {
+    if (!formRef.current) return
+    const form = new FormData(formRef.current)
+    const model = String(form.get('model') ?? defaults.model)
+    const place = { model, endpoint: endpointInUse, region: pickOption(hostRegions, form.get('region'), defaults.region) }
+    for (const [field, value] of untouchedAutoLimits(defaults, touchedAutoFields.current, place)) {
+      const input = formRef.current.elements.namedItem(field)
+      if (input instanceof HTMLInputElement) input.value = value
+    }
+  }, [formKey, typed.model, endpointInUse, region])
+
   const hostFields = isOpenRouterEndpoint(endpointInUse) ? (
     <OpenRouterHostFields
       model={leftModel || defaults.model}
@@ -343,6 +358,7 @@ export function ModelProfileSheet({
 
         <form
           key={formKey}
+          ref={formRef}
           className="flex min-h-0 min-w-0 flex-1 flex-col"
           onInput={event => {
             setFeedback('')
@@ -351,16 +367,6 @@ export function ModelProfileSheet({
             if (target.name === 'endpoint') setTyped(prev => ({ ...prev, endpoint: target.value }))
             if (target.name === 'protocol') setTyped(prev => ({ ...prev, protocol: target.value }))
             if (target.name === 'model') setTyped(prev => ({ ...prev, model: target.value }))
-            else if (target.name !== 'region') return
-            // Another model or region: untouched window/price fields stop carrying the values of the previous one.
-            const form = new FormData(event.currentTarget)
-            const chosen = { endpoint: endpointInUse, region: pickOption(hostRegions, form.get('region'), defaults.region) }
-            for (const field of AUTO_LIMIT_FIELDS) {
-              const input = event.currentTarget.elements.namedItem(field)
-              if (input instanceof HTMLInputElement && !touchedAutoFields.current.has(field)) {
-                input.value = autoLimitPrefill(defaults, field, String(form.get('model') ?? defaults.model), chosen)
-              }
-            }
           }}
           onBlur={event => {
             const field: Element = event.target

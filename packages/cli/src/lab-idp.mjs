@@ -31,7 +31,7 @@ import {
 } from './lab-idp-auth0.mjs'
 import { lastLine } from './lab-network.mjs'
 import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
-import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import { atOrigins, readLabSecrets, readManifestObject, webOriginsAt } from './lab-repo-config.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
 /**
@@ -57,8 +57,8 @@ import { saveLabSecret } from './lab-vendors.mjs'
  * @typedef {{ clientId: string, clientSecret: string, redirectUris: string[] }} SignInClient
  * @typedef {{ kind: 'google', client: SignInClient } | { kind: 'oidc', client: SignInClient } & ApiAccess
  *   | { kind: 'microsoft', client: SignInClient, tenantId: string } | IdpAuth0} IdpProvider
- * @typedef {{ clientId: string, clientSecret: string | null, redirectUris: string[], logoutUris?: string[], management?: string[] }}
- *   IdpAuth0Client `logoutUris`, `management`: absent when the lab file lists none
+ * @typedef {{ clientId: string, clientSecret: string | null, redirectUris: string[], logoutUris?: string[], webOrigins: string[],
+ *   management?: string[] }} IdpAuth0Client `logoutUris`, `management`: absent when the lab file lists none
  * @typedef {ReturnType<typeof planAuth0<IdpAuth0Client>>} IdpAuth0
  * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
@@ -336,15 +336,16 @@ export function planLabIdp(repo, signIn, origins) {
     if (value === undefined) throw new Error(`.kovo/.env has no ${name}`)
     return value
   }
-  const atOrigins = redirectUris => [...new Set(redirectUris.flatMap(u => (u.startsWith('/') ? origins.map(o => `${o}${u}`) : [u])))]
   const providers = signIn.providers.map(provider => {
     if (provider.kind === 'auth0') {
       const accounts = signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 }))
-      return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, redirectUris, logoutUris, management }) => ({
+      return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, management, ...at }) => ({
         clientId: clientId ?? read(auth0EnvNames(name).clientId),
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
-        redirectUris: atOrigins(redirectUris),
-        ...(logoutUris.length > 0 && { logoutUris: atOrigins(logoutUris) }),
+        redirectUris: atOrigins(at.redirectUris, origins),
+        ...(at.logoutUris.length > 0 && { logoutUris: atOrigins(at.logoutUris, origins) }),
+        webOrigins: webOriginsAt(at.webOrigins, origins),
+        ...(at.loginUri !== null && { loginUri: atOrigins([at.loginUri], origins)[0] }),
         ...(management !== null && { management }),
       }))
     }
@@ -353,7 +354,7 @@ export function planLabIdp(repo, signIn, origins) {
     const client = {
       clientId: read(names.clientId),
       clientSecret: read(names.clientSecret),
-      redirectUris: atOrigins(redirectUris),
+      redirectUris: atOrigins(redirectUris, origins),
     }
     switch (kind) {
       case 'microsoft':

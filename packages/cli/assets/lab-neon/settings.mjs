@@ -3,13 +3,15 @@
 //     "listen": { "host": "0.0.0.0", "port": 443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" },
 //     "database": { "host": "kovo-neon-db", "port": 5432, "database": "neondb", "user": "neondb_owner", "password": "..." },
 //     "smtp": { "host": "mock-smtp", "port": 2525 },
-//     "appOrigins": ["https://app-a.test"], "trustedOrigins": ["https://*.preview.app-a.test"],
+//     "appOrigins": ["https://app-a.test"], "trustedOrigins": ["https://*.preview.app-a.test"], "confirmAddress": false,
 //     "accounts": [{ "email": "ada@app-a.test", "name": "Ada", "password": "...", "emailVerified": true, "role": "admin" }],
 //     "organizations": [{ "name": "North", "slug": "north", "members": [{ "email": "ada@app-a.test", "role": "owner" }] }] }
 // `origin`: the address the app calls, without its path, which is always `/neondb/auth`. `appOrigins`: where the lab opens the app;
 // `trustedOrigins`: the domains the app's owner added at Neon. Both may be empty, and so may the last two. An account and an
 // organization may have an `id`; without one it follows from the address or the name, so every lab has the same ones. An organization
 // needs no owner: at Neon too it stays when the owner's account goes.
+// `confirmAddress`: a password signs in only with a confirmed address. The accounts here then have one, but for those with
+// `"emailVerified": false`; without it none has one that does not say so, as after a sign-up at Neon.
 // Without Neon Auth, for an app that has Neon's database driver alone, `origin` is null and only `listen` and `database` stand beside it.
 // The key that signs cookies is no setting: it comes from a variable (`server.mjs`).
 // This file needs no package, so the CLI can check settings before it has fetched any.
@@ -25,8 +27,8 @@ import { isObject } from '../lab-sign-in/jwt.mjs'
  * @typedef {Address & { database: string, user: string, password: string }} Database
  * @typedef {{ listen: Address & { certFile: string, keyFile: string }, database: Database }} Common
  * @typedef {Common & { origin: null }} DriverSettings
- * @typedef {Common & { origin: string, smtp: Address, appOrigins: string[], trustedOrigins: string[], accounts: Account[],
- *   organizations: Organization[] }} AuthSettings
+ * @typedef {Common & { origin: string, smtp: Address, appOrigins: string[], trustedOrigins: string[],
+ *   confirmAddress: boolean, accounts: Account[], organizations: Organization[] }} AuthSettings
  * @typedef {DriverSettings | AuthSettings} Settings
  */
 
@@ -84,6 +86,7 @@ const checkAuthSettings = shape({
   smtp: shape({ host: is(text), port: is(port) }),
   appOrigins: listOf(is(origin)),
   trustedOrigins: listOf(is(trusted)),
+  confirmAddress: is(flag),
   accounts: listOf(
     shape({
       'id?': is(uuid),
@@ -145,7 +148,7 @@ export function parseSettings(given) {
   // Better Auth keeps addresses in small letters.
   const accounts = settings.accounts.map((/** @type {any} */ account) => {
     const email = account.email.toLowerCase()
-    return { id: numberOf('user', email), emailVerified: false, role: 'user', ...account, email }
+    return { id: numberOf('user', email), emailVerified: settings.confirmAddress, role: 'user', ...account, email }
   })
   const organizations = settings.organizations.map((/** @type {any} */ organization) => ({
     id: numberOf('organization', organization.name),

@@ -273,6 +273,7 @@ function openRound(answers: readonly number[] = []) {
     pageIoOf(
       {
         ...{ custody, mask: t => t, origin: ORIGIN, origins: [], emitCounter: () => undefined },
+        uncoveredOrigins: new Set<string>(),
         secrets: { placeholders: new Map() } as unknown as KovoCrossSiteDeps['secrets'],
         gate: op => op(),
         callScript: async (fn, args) => fn(...args),
@@ -558,6 +559,7 @@ describe('text that is already plaintext', () => {
     const replayAs = (persona: string, request: unknown) =>
       resolvePageRequestReplay(request, undefined, {
         ...{ roundId: 'round-a', allowedOrigins: [ORIGIN] },
+        uncoveredOrigins: new Set<string>(),
         release: planes => r.custody.releaseReplay(planes, r.recipient(persona)),
       })
     replayAs('admin', await captured('no nonce here'))

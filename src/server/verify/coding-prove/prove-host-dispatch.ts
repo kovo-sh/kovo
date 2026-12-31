@@ -34,6 +34,7 @@ import { committedHostHopOf } from './prove-host-hop.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
+import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
@@ -134,6 +135,7 @@ import {
   type HopDialSource,
 } from './prove-fork-universe.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
+import { assertPasswordCanaryOnFork } from './prove-host-mints-nonauthz.ts'
 import { activeDialOf, UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { atUnspentFactorStep } from './prove-step-up-factor-mint.ts'
 
@@ -332,7 +334,7 @@ async function prepareHop(
   )
   if (!core.allowedOrigins.has(resolvedUrl.origin)) {
     throw new ProveHttpTransportError(
-      `origin "${resolvedUrl.origin}" is outside allowedOrigins`,
+      `origin "${resolvedUrl.origin}" is outside allowedOrigins${uncoveredNote(resolvedUrl.origin, core.uncoveredOrigins)}`,
       'off_scope_origin',
     )
   }
@@ -342,6 +344,7 @@ async function prepareHop(
   if (state.explore && dial.kind === 'canonical')
     dispatchPersonaOf(core, state, persona, 'canonical_only')
   await assertNoLivePrincipalWrite(core, state, { dial, method, url: resolvedUrl })
+  assertPasswordCanaryOnFork(state, usedHandles, dial)
   // Every host pre-hop leg below (pre-probe / control-first arms, CSRF warm-up, render twins) reads the placeholder
   // form: a replay of a vault value refuses fail closed (zero hops), never re-sends or records the plaintext.
   // A `stepUpFactor` handle resolves on each leg instead, to the code valid when that leg is sent.

@@ -266,6 +266,7 @@ export function createSeamKernelPort(
     runtime: rounds.runtime,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
+    uncoveredOrigins: st.seam.swarmRuntime?.uncoveredOrigins ?? [],
     // A live read: a stall-credited horizon's deadline moves (`horizonEngineBounds`).
     runHorizon:
       runBounds.deadlineMs === undefined

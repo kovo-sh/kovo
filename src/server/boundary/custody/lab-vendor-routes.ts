@@ -13,7 +13,8 @@ import {
   type LabVendorRoutes,
   type registerLabVendorRoutesSchema,
 } from '../../../domain.ts'
-import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import type { BoundaryStore as Store, RealStore } from '../../core/ports/boundary-storage.ts'
+import { uncoveredOriginsOf, type RunInventory } from '../../core/scope/uncovered-origins.ts'
 import { forgetUndecidedChecks } from './persona-sign-in-check.ts'
 
 const NO_ROUTES: LabVendorRoutes = Object.freeze({ kind: 'none' })
@@ -70,7 +71,7 @@ export function registerLabVendorRoutes(
 
 /** The project's routes: its registered ones for a local-lab project, `none` for any other project. */
 export function projectLabVendorRoutes(
-  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   projectId: string,
 ): LabVendorRoutes {
   if (storage.project(projectId).environment !== 'local-lab') return NO_ROUTES
@@ -79,7 +80,7 @@ export function projectLabVendorRoutes(
 
 /** Where the project's lab keeps its data, as its last boot said; none for a project that is not local-lab. */
 export function projectLabDataStores(
-  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
   projectId: string,
 ): readonly string[] {
   if (storage.project(projectId).environment !== 'local-lab') return []
@@ -92,12 +93,26 @@ const NEON = 'neon'
 const NEON_NOTE =
   'Answers with `x-neon-ret-request-id: kovo-lab-...` come from Better Auth, which the lab runs as Neon Auth, and not from the app.'
 
-/** What a run is told of the services Kovo runs in the project's lab, as its last boot routed them; mostly nothing. */
+/** The lab's addresses outside the run, beside the stores and services it is told of: the run must not take them for missing. */
+const uncoveredLines = (run: RunInventory): readonly string[] => {
+  const origins = uncoveredOriginsOf(run)
+  if (origins.length === 0) return []
+  return [
+    `Addresses of this project that this run does not cover: ${origins.join(', ')}. Kovo refuses every request to them, which does ` +
+      'not say whether anything is there: report what needs them as not covered, not as missing.',
+  ]
+}
+
+/** What a run is told of the project's lab: the services Kovo runs in it, as its last boot routed them, and what it does not cover. */
 export function projectLabNotes(
-  storage: Pick<Store, 'project' | 'boundaryRows'>,
-  projectId: string,
+  storage: Pick<Store, 'project' | 'boundaryRows'> & RealStore,
+  run: RunInventory & { readonly projectId: string },
 ): readonly string[] {
-  const routes = projectLabVendorRoutes(storage, projectId)
+  if (storage.project(run.projectId).environment !== 'local-lab') return []
+  const routes = projectLabVendorRoutes(storage, run.projectId)
   const hosts = routes.kind === 'gate' ? routes.hosts : []
-  return hosts.some(({ vendor }) => vendor === NEON) ? [NEON_NOTE] : []
+  return [
+    ...(hosts.some(({ vendor }) => vendor === NEON) ? [NEON_NOTE] : []),
+    ...uncoveredLines(run),
+  ]
 }

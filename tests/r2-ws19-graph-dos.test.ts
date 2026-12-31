@@ -6,17 +6,17 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import type { ParamLocation } from '../src/domain.ts'
-import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { buildStaticWorkspaceSnapshot } from '../src/server/static-workspace-snapshot.ts'
 import { UntrustedComputeAbortedError } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import { storedSurfaceParam } from './helpers/stored-surface-param.ts'
 
-/** Wire-safety verdict of the ONE Phase-0 param write (a recording store; `true` = the row was persisted). */
-function isUseful(name: string, location: ParamLocation): boolean {
-  const storage = { upsertEndpointParam: () => undefined as never }
-  return upsertSurfaceParam(storage, { runId: 'r', endpointId: 'e', name, location, source: 'test' })
-}
+const surface = realRunStore(after, { runs: ['r'] })
+/** Wire-safety verdict of the ONE Phase-0 param write (`true` = the row was stored). */
+const isUseful = (name: string, location: ParamLocation): boolean =>
+  storedSurfaceParam(surface, 'r', name, location) !== undefined
 
 describe('R2-H-24: buildStaticWorkspaceSnapshot abort propagation', () => {
   test('buildStaticWorkspaceSnapshot propagates AbortSignal cleanly', t => {

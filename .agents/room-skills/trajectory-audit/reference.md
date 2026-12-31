@@ -68,16 +68,24 @@ node scripts/next-council-gate.mjs --record-proposal \
 Build the `<pino-action tag="TRAJECTORY-AUDIT-<N>">` card **directly from what the 5 seats actually converged or split on** (never a hardcoded challenger template). List one concrete option per distinct viable bet (naming seat support, scope, and cheapest falsifier), and always include a final `Stay the course / snooze 24h` option:
 
 ```xml
-<pino-action tag="TRAJECTORY-AUDIT-<N>" question="<1-line summary of the audit finding and key strategic fork>">
-  <evidence>Lean: <take|hold|against> <option> — <one-line reason citing seat convergence>
-  BL check (Neon High <short-id>): cut …; kept …</evidence>
-  <option key="a" title="<convergent bet #1, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Convergent bet #1 (N/5 seats, families) — scope + cheapest falsifier (0.0% clean-twin FP invariant)></option>
-  <option key="b" title="<split bet #2, ≤60 chars>" lean="take|hold|against" before="<today>" after="<after>"><Distinct split bet #2 if seats diverged (M/5 seats) — scope + cheapest falsifier></option>
-  <option key="c" title="Stay the course; snooze audit 24h" lean="take|hold|against" before="<today>" after="<after>">Stay the course: resume the next-council slate and snooze trajectory-audit for 24h</option>
+<pino-context for="TRAJECTORY-AUDIT-<N>" title="<1-line audit finding>">
+Lean: <take|hold|against> <option> — <one-line reason citing seat convergence>
+BL check (Neon High <short-id>): cut …; kept …
+
+| Option | Seats | Today | After |
+| --- | --- | --- | --- |
+| a | <N/5, families> | <today> | <after> |
+| b | <M/5> | <today> | <after> |
+| c | <seats> | <today> | <after> |
+</pino-context>
+<pino-action tag="TRAJECTORY-AUDIT-<N>" question="<the key strategic fork, as one question>">
+  <option key="a" title="<convergent bet #1, ≤60 chars>" lean="take|hold|against"><Scope + cheapest falsifier (0.0% clean-twin FP invariant)></option>
+  <option key="b" title="<split bet #2, ≤60 chars>" lean="take|hold|against"><Distinct split bet if seats diverged: scope + cheapest falsifier></option>
+  <option key="c" title="Stay the course; snooze audit 24h" lean="take|hold|against">Resume the next-council slate and snooze trajectory-audit for 24h.</option>
 </pino-action>
 ```
 
-_(Adjust option count `a`..`d` to the actual convergence/splits.)_
+_(Adjust option count `a`..`d` to the actual convergence/splits. When the `lean=take` option needs sign-off, add `signoff=` and `rule=` per [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md).)_
 
 **On answer:**
 

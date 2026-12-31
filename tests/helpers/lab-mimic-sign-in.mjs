@@ -41,7 +41,9 @@ const mimicEntry = signInVia => ({
     services.web.environment.MIMIC_OPEN === undefined
       ? { kind: 'fine' }
       : { kind: 'refused', services: [], hint: 'web sets MIMIC_OPEN.' },
+  events: () => null,
   report: ({ host }) => ({ untested: ['the rest'], note: `Mimic sign-in at ${host}` }),
+  warnings: () => [],
 })
 
 /** Kovo has that service until the test ends. @param {import('node:test').TestContext} t @param {'form' | 'sso'} signInVia */

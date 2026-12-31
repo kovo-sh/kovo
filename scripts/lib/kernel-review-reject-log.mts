@@ -19,12 +19,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { authorRejectNote, withVerdictLine } from './kernel-reject-findings.mts'
 import type { RejectNote } from './kernel-review-prompts.mts'
-import {
-  boundRejection,
-  KERNEL_REVIEW_REJECT,
-  KERNEL_REVIEW_REJECT_EXCERPT_BYTES,
-} from './kovo-dispatch-repair-brief.mts'
+import { KERNEL_REVIEW_REJECT } from './kovo-dispatch-repair-brief.mts'
 import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
@@ -41,7 +38,7 @@ export interface ReviewRejectRecord {
   readonly reviewerModel: string
   /** The host failure detail (`reviewer rejected: ...`). */
   readonly detail: string
-  /** The bounded excerpt the author revision brief received. */
+  /** The rejection as the host settled it, for a session whose stdout holds no marker. */
   readonly excerpt: string
   /** The reviewer session's stdout (the full rejection text starts at its KERNEL_REVIEW_REJECT marker). */
   readonly stdout: string
@@ -71,11 +68,11 @@ function reviewRejectStream(name: string): string | null {
   return at > 0 ? stem.slice(0, at) : null
 }
 
-/** The unbounded rejection text: stdout from the first marker line, else the host excerpt. */
+/** The whole rejection: stdout from the first marker line, else the host excerpt; always with the session's verdict line. */
 function fullRejectionText(rec: ReviewRejectRecord): string {
   const lines = rec.stdout.split('\n')
   const at = lines.findIndex(l => l.trimStart().startsWith(KERNEL_REVIEW_REJECT))
-  return at < 0 ? rec.excerpt : lines.slice(at).join('\n').trim()
+  return withVerdictLine(at < 0 ? rec.excerpt : lines.slice(at).join('\n').trim(), rec.stdout)
 }
 
 /** The artifact markdown (deterministic: the exact bytes the tests pin). */
@@ -189,8 +186,8 @@ export function changeFamily(stream: string): string {
 }
 
 /**
- * Every saved rejection of the change `stream` works on, reruns included, oldest first, each bounded to
- * KERNEL_REVIEW_REJECT_EXCERPT_BYTES. A read fault is reported and yields none: the repair still has its current excerpt.
+ * Every saved rejection of the change `stream` works on, reruns included, oldest first, each with all its blocking findings
+ * in full (`authorRejectNote`). A read fault is reported and yields none: the repair still has the current rejection.
  */
 export function changeRejectNotes(
   stream: string,
@@ -200,16 +197,10 @@ export function changeRejectNotes(
   if (dir === null) return []
   const family = changeFamily(safeSegment(stream))
   try {
-    return savedRejects(dir, s => changeFamily(s) === family).map(({ name, text }) => {
-      let cut = ''
-      const kept = boundRejection(text, bytes => {
-        cut = `\n(the first ${KERNEL_REVIEW_REJECT_EXCERPT_BYTES} of ${bytes} bytes)`
-        say(
-          `[kovo-dispatch] KERNEL_REVIEW_REJECT_NOTE_TRUNCATED job=${stream} note=${name} bytes=${bytes} kept=${KERNEL_REVIEW_REJECT_EXCERPT_BYTES}`,
-        )
-      })
-      return { name, text: kept + cut }
-    })
+    return savedRejects(dir, s => changeFamily(s) === family).map(({ name, text }) => ({
+      name,
+      text: authorRejectNote(text),
+    }))
   } catch (err) {
     const why = JSON.stringify((err as Error).message)
     say(`[kovo-dispatch] KERNEL_REVIEW_REJECT_NOTES_READ_FAILED job=${stream} error=${why}`)

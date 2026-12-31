@@ -14,7 +14,11 @@ import {
   createSignInBlockRecorder,
   failedWindowsNote,
 } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
-import { subtleMissedAt, type SignInFacts } from '../src/server/boundary/auth/sign-in-cause.ts'
+import {
+  pageErrorOf,
+  subtleMissedAt,
+  type SignInFacts,
+} from '../src/server/boundary/auth/sign-in-cause.ts'
 import { pageLoadOf } from '../src/server/boundary/auth/sign-in-observation.ts'
 import type {
   SignInBlockedRequest,
@@ -190,6 +194,27 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     code: 'AUTH_FAILED',
     message: /^The app closed the connection before it answered POST http:\S+\/api\/login\.$/,
     advice: [/^The app did not answer POST \/api\/login: it closed the connection first\./, AGAIN],
+  },
+  provider_refused_app: {
+    seen: {
+      ...{ step: 'provider_control', opening: { kind: 'answered', status: 400 } },
+      providerRefusal: {
+        answer: refusal({
+          ...{
+            responder: 'identity_provider',
+            method: 'GET',
+            url: 'http://mock-idp:8080/authorize',
+          },
+          ...{ status: 400, codes: ['invalid_client'], message: 'unknown client_id' },
+        }),
+        returnTo: null,
+      },
+      // The page is Kovo's own: what it lacks says nothing of the app.
+      ...{ subtleAskedAt: APP, pageError: 'Broken' },
+    },
+    code: 'AUTH_FAILED',
+    message: /HTTP 400 and said "invalid_client: unknown client_id"\.$/,
+    advice: [/so do not change the account, .*wrong address or client id/, 'kovo lab boot --json'],
   },
   no_session_after_provider: {
     seen: { step: 'completion', stop: told('INVALID_CREDENTIALS'), provider: 'accepted' },
@@ -543,8 +568,16 @@ describe('the order of the causes', () => {
 
 test('a page that asked for `crypto.subtle` in vain is told so only where nothing else explains the failure', () => {
   const missed = (over: Partial<SignInFacts>) => {
-    const facts = signInFacts({ subtleAskedAt: APP, ...over })
-    return subtleMissedAt(serverSays(facts).cause, facts)
+    const facts = signInFacts({ subtleAskedAt: APP, pageError: 'Broken', ...over })
+    const { cause } = serverSays(facts)
+    // The page's own error counts there too, and also beside a script that the page lacks: it may name it.
+    const isQuoted = pageErrorOf(cause, facts) !== null
+    const lacks = facts.blockedRequests.length > 0
+    assert.equal(
+      isQuoted,
+      lacks || subtleMissedAt(cause, { ...facts, subtleAskedAt: APP }) !== null,
+    )
+    return subtleMissedAt(cause, facts)
   }
   const unsent = { ...STAYED, secret: { kind: 'nothing_sent' } } as const
   const off = { step: 'password', stop: { kind: 'button_off', message: 'Off.' } } as const

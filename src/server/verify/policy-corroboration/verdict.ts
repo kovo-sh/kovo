@@ -128,8 +128,7 @@ export function thinWireGapOf(
  * lack the role to delete a record or to raise its own), and so does one on a write that moves the record elsewhere, or on
  * a record whose read the application refused its own owner (`is_owner_refused_read`): that restriction covers the owner.
  * Another principal's authentication material is never on a record that certainly named the actor alone, wherever the write
- * moves it, unless the host saw the write open access it had refused (`authority_gain`): owning the record explains no such
- * gain. A raised privilege of the actor's own is on its own record by definition, so ownership answers nothing there.
+ * moves it, unless the host saw the write open access that owning the record does not explain (`ownershipMayExplain`). A raised privilege of the actor's own is on its own record by definition, so ownership answers nothing there.
  * `may_be_owner` stays the reviewer's: a role id may equal the actor's own.
  */
 function actorOwnsRestrictedRecord(
@@ -141,8 +140,7 @@ function actorOwnsRestrictedRecord(
     case 'same_entity_read_restricted':
       return preWriteOwner.actor === 'is_owner'
     case 'cross_principal_auth_material':
-      if (thinWire.kind === 'live_effect' && thinWire.effect.kind === 'authority_gain') return false
-      return isCertainOwner(preWriteOwner.actor)
+      return ownershipMayExplain(thinWire) && isCertainOwner(preWriteOwner.actor)
     case 'self_privilege_elevation':
     case 'same_entity_same_operation_restricted':
     case 'unescaped_stored_sink':
@@ -154,6 +152,26 @@ function actorOwnsRestrictedRecord(
       return false
     default:
       return assertNever(restrictionBasis, 'RestrictionBasis')
+  }
+}
+
+/**
+ * Whether owning the written record may account for what the wire shows. It accounts neither for access the application had
+ * refused before the write, nor for a sign-in to another principal's account.
+ */
+function ownershipMayExplain(thinWire: ThinWireSettlement): boolean {
+  if (thinWire.kind !== 'live_effect') return true
+  const { effect } = thinWire
+  switch (effect.kind) {
+    case 'authority_gain':
+    case 'credential_takeover':
+      return false
+    case 'disclosure':
+    case 'state_delta':
+    case 'stored_sink_execution':
+      return true
+    default:
+      return assertNever(effect, 'LiveEffectWitness')
   }
 }
 

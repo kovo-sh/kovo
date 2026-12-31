@@ -9,6 +9,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import type {
+  LabGateway,
   PersonaLoginConfig, PersonaPrivilege, PublicPersona, createPersona, deletePersona, updatePersona,
 } from '../../../domain.ts'
 import { canonicalPersonaLoginAdapter, type PersonaPlantedRow } from '../../../domain.ts'
@@ -25,6 +26,7 @@ import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCa
 import * as lifecycleFile from './persona-lifecycle-sidecar.ts'
 import * as principalFile from './persona-principal-sidecar.ts'
 import { assertOriginsWithinProjectScope } from './vault-scope-anchors.ts'
+import { projectLabGateway } from './lab-gateway.ts'
 import { withAdmittedSignInOrigins } from './lab-sign-in-providers.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -38,6 +40,7 @@ import {
   readSessionFileState,
 } from './vault-credential-files.ts'
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
+import { withPublicClientKeysLabeled } from './declared-client-keys.ts'
 import { mergeEditedLoginConfig } from './vault-login-config-merge.ts'
 import { assertRefreshUrlInScope } from './vault-refresh-url.ts'
 import { readRetiredPersonaNeedles, removeRetiredPersonaNeedles, writeRetiredPersonaNeedles } from './vault-retired-needles.ts'
@@ -569,7 +572,8 @@ export function loadRunPersonaKeyring(
 ): KeyringLoad<NamedSecret> {
   return loadKeyring('persona_secrets', () => {
     const everApprovedIds = storage.boundaryRows.runKeyringPersonaIds(run.id)
-    const resolved = resolveRunPersonas(storage, run.projectId, everApprovedIds)
+    // Needles only: nothing is sent, so no rule of the lab's gateway is read.
+    const resolved = resolvePersonasFor(storage, run.projectId, everApprovedIds, { kind: 'none' })
     const resolvedIds = new Set([...resolved.values()].map(persona => persona.id))
     const missing = everApprovedIds.filter(id => !resolvedIds.has(id))
     if (missing.length > 0) {
@@ -580,6 +584,16 @@ export function loadRunPersonaKeyring(
 }
 
 export function resolveRunPersonas(storage: Store, projectId: string, approvedPersonaIds: readonly string[]): Map<string, ResolvedPersona> {
+  if (!approvedPersonaIds.length) return new Map()
+  return resolvePersonasFor(storage, projectId, approvedPersonaIds, projectLabGateway(storage, projectId))
+}
+
+function resolvePersonasFor(
+  storage: Store,
+  projectId: string,
+  approvedPersonaIds: readonly string[],
+  gateway: LabGateway,
+): Map<string, ResolvedPersona> {
   const allowed = new Set(approvedPersonaIds)
   const map = new Map<string, ResolvedPersona>()
   if (!allowed.size) return map
@@ -593,6 +607,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
     const routing = readPersonaRoutingHeadersFile(path, row)
     const plantedRows = readPersonaPlantedRowsFile(path, row.canaryMarkers)
     const sidecars = {
+      ...(gateway.kind === 'gateway' ? { labGateway: gateway } : {}),
       ...(retired.length > 0 ? { retiredNeedles: retired } : {}),
       ...(routing.kind === 'declared' ? { routingHeaders: routing.headers } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
@@ -743,7 +758,7 @@ export function buildPersonaSecretNeedles(
       refreshFromDisk: options.refreshFromDisk,
     })
   }
-  return builder.build()
+  return withPublicClientKeysLabeled(builder.build(), resolved.values())
 }
 
 export function personaSecrets(resolved: ReadonlyMap<string, ResolvedPersona>): NamedSecret[] {

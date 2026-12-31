@@ -56,11 +56,13 @@ export const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(
  *   of stdout (null: nothing); `gives`: files that compose reads and `args` does not name, in a folder of the Kovo home
  * @typedef {{
  *   kovoProject: string,
+ *   kovoPort: number,
  *   docker: (args: string[], options?: RunOptions) => Promise<RunResult>,
  *   compose: (args: string[], options?: RunOptions) => Promise<RunResult>,
  *   sandbox: { homedir: string, runner: (cmd: string, args: string[], options?: RunOptions & { env?: NodeJS.ProcessEnv }) =>
  *     Promise<RunResult>, env: NodeJS.ProcessEnv, now: () => number, sleep: (ms: number) => Promise<void>, err: (line: string) => void },
- * }} LabEngine the user's sandbox engine (`kovoProject` is the Kovo stack's compose project). `sandbox`: the home folder with the
+ * }} LabEngine the user's sandbox engine (`kovoProject` is the Kovo stack's compose project, `kovoPort` the port of
+ *   its dashboard on this computer). `sandbox`: the home folder with the
  *   files of Kovo's own engine, how to run a command there, and how to wait for one and say so
  * @typedef {{ text: string, command: string }} KovoFix a command that resolves a failure of Kovo's own server
  * @typedef {() => Promise<{ kind: 'enabled' } | { kind: 'failed', reason: string, fixes: KovoFix[] }>} EnableLocalLab
@@ -98,10 +100,18 @@ export function boundedLogTail(text) {
 }
 
 /**
+ * Whether a build tool itself marks this line of a step as an error: it begins with `error` or `ERR`, or the tool's name stands before
+ * that (`npm error code EUSAGE`, `npm ERR! …`, `ERR_PNPM_…`, `error TS2322: …`). Says nothing of which error it is. @param {string} line
+ */
+const isMarkedError = line => /^(?:#\d+ (?:\d+\.\d+ )?)?\s*(?:[\w.@/-]+ )?err(?:or\b|!|_)\W*\w/i.test(line)
+const MARKED_AFTER = '[... of the lines after these, the first that the build marks as errors ...]'
+
+/**
  * A failed `compose build` log: the first {@link LAB_BOOT_LOG_TAIL_LINES} lines of the failing BuildKit step (plain
  * progress numbers every line of a step `#<n> `, and the step that failed prints `#<n> ERROR: `), where the app's first
  * build error usually is, then the last {@link LAB_BOOT_LOG_TAIL_LINES} lines, with a line saying how many were left
- * out between them. Without a failing step (or when the tail already holds its first lines) it is the plain tail.
+ * out between them. When lines that the build marks as errors ({@link isMarkedError}) are among those left out, the first of them take
+ * the place of up to half of the first lines. Without a failing step (or when the tail already holds its first lines) it is the plain tail.
  * @param {unknown} text @returns {string[]}
  */
 export function buildFailureLog(text) {
@@ -111,14 +121,20 @@ export function buildFailureLog(text) {
     .filter(line => line.trim() !== '')
   const tailStart = Math.max(0, lines.length - LAB_BOOT_LOG_TAIL_LINES)
   const failed = lines.map(line => /^#(\d+) ERROR: /.exec(line)?.[1]).find(step => step !== undefined)
-  const head = failed === undefined
-    ? []
-    : lines.flatMap((line, i) => (line.startsWith(`#${failed} `) && i < tailStart ? [i] : [])).slice(0, LAB_BOOT_LOG_TAIL_LINES)
+  const step = failed === undefined ? [] : lines.flatMap((line, i) => (line.startsWith(`#${failed} `) && i < tailStart ? [i] : []))
+  const half = LAB_BOOT_LOG_TAIL_LINES / 2
+  const isLeftOut = step.slice(LAB_BOOT_LOG_TAIL_LINES).some(i => isMarkedError(lines[i]))
+  const errors = isLeftOut ? step.slice(half).filter(i => isMarkedError(lines[i])).slice(0, half - 1) : []
+  // The line that says so takes one place too.
+  const first = step.slice(0, LAB_BOOT_LOG_TAIL_LINES - (isLeftOut ? errors.length + 1 : 0))
+  const marked = errors.filter(i => !first.includes(i))
+  const head = [...first, ...marked]
   const tail = lines.slice(tailStart).map(line => redactText(line))
   if (head.length === 0) return tail
   const skipped = tailStart - head.length
   const gap = skipped > 0 ? [`[... ${skipped} more build log line(s) before the last ${tail.length} ...]`] : []
-  return [...head.map(i => redactText(lines[i])), ...gap, ...tail]
+  const shown = (/** @type {number[]} */ some) => some.map(i => redactText(lines[i]))
+  return [...shown(first), ...(marked.length > 0 ? [MARKED_AFTER] : []), ...shown(marked), ...gap, ...tail]
 }
 
 /** @param {RunResult} res */

@@ -182,6 +182,17 @@ function walkTruncatedStage(sources: readonly string[]): StageResult<null> {
   }
 }
 
+type UpkeepTimer = ReturnType<typeof setInterval>
+
+/** `running` owns at least one timer; `undefined` there means that the options disable that timer. */
+type UpkeepPhase =
+  | { readonly kind: 'idle' }
+  | {
+      readonly kind: 'running'
+      readonly walTimer: UpkeepTimer | undefined
+      readonly maintenanceTimer: UpkeepTimer | undefined
+    }
+
 export class StorageMaintenanceController {
   private readonly store: Store
   private readonly dataDir: string
@@ -198,9 +209,7 @@ export class StorageMaintenanceController {
   private errorCount = 0
   private lastMaintenanceError: StorageMaintenanceHealth['lastMaintenanceError'] = null
 
-  private walTimer: ReturnType<typeof setInterval> | null = null
-  private maintenanceTimer: ReturnType<typeof setInterval> | null = null
-  private stopped = false
+  private phase: UpkeepPhase = { kind: 'idle' }
 
   constructor(options: StorageMaintenanceOptions) {
     this.store = options.store
@@ -219,46 +228,43 @@ export class StorageMaintenanceController {
 
   /** Start periodic `.unref()` maintenance timers (idempotent). */
   start(): void {
-    this.stopped = false
-    if (!this.walTimer && this.walCheckpointIntervalMs > 0) {
-      this.walTimer = setInterval(() => {
-        if (this.stopped) return
-        try {
-          this.runCheckpoint({ allowTruncate: false })
-        } catch (error) {
-          this.recordError('wal_checkpoint', error)
-        }
-      }, this.walCheckpointIntervalMs)
-      this.walTimer.unref()
-    }
-    if (!this.maintenanceTimer && this.maintenanceIntervalMs > 0) {
-      this.maintenanceTimer = setInterval(() => {
-        if (this.stopped) return
-        try {
-          this.runMaintenanceCycle()
-        } catch (error) {
-          this.recordError('maintenance_cycle', error)
-        }
-      }, this.maintenanceIntervalMs)
-      this.maintenanceTimer.unref()
-    }
+    if (this.phase.kind === 'running') return
+    const walTimer = this.every(this.walCheckpointIntervalMs, 'wal_checkpoint', () => this.runCheckpoint({ allowTruncate: false }))
+    const maintenanceTimer = this.every(this.maintenanceIntervalMs, 'maintenance_cycle', () => this.runMaintenanceCycle())
+    if (walTimer || maintenanceTimer) this.phase = { kind: 'running', walTimer, maintenanceTimer }
+  }
+
+  private every(intervalMs: number, stage: string, tick: () => void): UpkeepTimer | undefined {
+    if (!(intervalMs > 0)) return undefined
+    const timer = setInterval(() => {
+      if (this.phase.kind !== 'running') return
+      try {
+        tick()
+      } catch (error) {
+        this.recordError(stage, error)
+      }
+    }, intervalMs)
+    timer.unref()
+    return timer
   }
 
   /** Stop all maintenance timers cleanly (idempotent). */
   stop(): void {
-    this.stopped = true
-    if (this.walTimer) {
-      clearInterval(this.walTimer)
-      this.walTimer = null
-    }
-    if (this.maintenanceTimer) {
-      clearInterval(this.maintenanceTimer)
-      this.maintenanceTimer = null
+    switch (this.phase.kind) {
+      case 'idle':
+        return
+      case 'running':
+        clearInterval(this.phase.walTimer)
+        clearInterval(this.phase.maintenanceTimer)
+        this.phase = { kind: 'idle' }
+        return
+      default:
+        assertNever(this.phase)
     }
   }
 
   isRunning(): boolean {
-    return !this.stopped && (this.walTimer !== null || this.maintenanceTimer !== null)
+    return this.phase.kind === 'running'
   }
 
   /** Background-maintenance error counter + last failure (bounded, never the raw error object). */

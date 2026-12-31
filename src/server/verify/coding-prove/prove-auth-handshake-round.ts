@@ -73,6 +73,7 @@ import {
   ROUND_DIAL,
 } from './prove-fork-universe.ts'
 import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
+import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import type { UserLoginTarget } from './prove-actor-surface.ts'
 import { sameSignInFlow, type SignInFlows } from './prove-race-pass-sign-ins.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
@@ -241,9 +242,11 @@ export function openRoundAuthHandshake(
     req: RoundlessHttpRequest,
     extraSecrets: readonly string[],
   ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
-    const origin = new URL(req.url).origin
-    // The hop's one dial: its quiesce lane, custody, socket and recorded fork scope all read it.
+    const url = new URL(req.url)
+    const { origin } = url
+    // The hop's one dial: its write seal, quiesce lane, custody, socket and recorded fork scope all read it.
     const dial = await hopDialOf(core, state, origin, ROUND_DIAL)
+    await assertNoLivePrincipalWrite(core, state, { dial, method: req.method ?? 'GET', url })
     const quiesce = await roundHopQuiesceOf(
       core,
       state,

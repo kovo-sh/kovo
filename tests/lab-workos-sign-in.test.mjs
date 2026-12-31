@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { proofOf } from '../packages/cli/assets/lab-workos/page.mjs'
-import { parseSettings } from '../packages/cli/assets/lab-workos/settings.mjs'
+import { EVENT_TYPES, parseSettings } from '../packages/cli/assets/lab-workos/settings.mjs'
 import {
   LAB_IDP_FIELDS,
   LAB_IDP_SIGN_IN_PATH,
@@ -31,16 +31,23 @@ import {
   newVerifier,
   ORIGIN,
   QUESTIONS,
+  startReceiver,
   startWorkos,
 } from './helpers/lab-workos-questions.mjs'
 
 test('every question gets the answer that is written down', async t => {
   assert.deepEqual(
     Object.keys(QUESTIONS).map(name => Number.parseInt(name, 10)),
-    Array.from({ length: 31 }, (_, index) => index + 1),
+    Array.from({ length: 34 }, (_, index) => index + 1),
   )
   // One key pair and folder for all: a question makes its own sessions, and the one that restarts the service is asked last.
-  const lab = await startWorkos(t)
+  const app = await startReceiver(
+    t,
+    EVENT_TYPES.filter(type => type !== 'user.deleted'),
+  )
+  await app.up()
+  const lab = Object.assign(await startWorkos(t, { events: app.events }), { app })
+  await app.until(got => got.length > 0)
   const restarts = '14 the claims of the token, with an organization and without one'
   const names = Object.keys(QUESTIONS).filter(name => name !== restarts)
   for (const name of [...names, restarts]) {
@@ -285,6 +292,54 @@ test('other addresses answer 404 and stand in the log; no secret does, and only 
       assert.equal(statSync(join(lab.dir, file)).mode & 0o077, 0, file)
 })
 
+test('a page of a listed address may read three calls, with its cookies where the library sends them; no other page any', async t => {
+  const own = 'http://web.app-a.localhost:3000'
+  const lab = await startWorkos(t, { webOrigins: [own, 'http://localhost:5173'] })
+  const PLACES = [
+    ['POST', '/user_management/authenticate', true],
+    ['GET', '/user_management/sessions/logout?session_id=session_made-up', true],
+    ['GET', `/sso/jwks/${CLIENT}`, false],
+  ]
+  const forPage = ({ headers }) =>
+    Object.fromEntries(
+      Object.entries(headers).filter(([name]) => /^(vary|access-control-.*)$/.test(name)),
+    )
+  const ask = (method, path, origin) =>
+    lab.ask(path, { method, headers: origin === null ? {} : { origin } })
+  for (const [method, path, withCookies] of PLACES) {
+    const mayRead = {
+      ...{ vary: 'Origin', 'access-control-allow-origin': own },
+      ...(withCookies && { 'access-control-allow-credentials': 'true' }),
+    }
+    const answer = await ask(method, path, own)
+    assert.deepEqual(forPage(answer), mayRead, path)
+    const first = await ask('OPTIONS', path, own)
+    assert.deepEqual([first.status, first.text], [204, ''], path)
+    assert.deepEqual(forPage(first), {
+      ...mayRead,
+      'access-control-allow-methods': method,
+      'access-control-allow-headers': 'Content-Type',
+    })
+    for (const other of ['http://other.app-a.localhost:3000', `${own}0`, 'null', '*', null]) {
+      const refused = await ask(method, path, other)
+      assert.deepEqual([refused.status, refused.text], [answer.status, answer.text], path)
+      assert.deepEqual(forPage(refused), { vary: 'Origin' }, String(other))
+    }
+    assert.deepEqual(forPage(await ask('OPTIONS', path, 'http://localhost:3000')), {
+      vary: 'Origin',
+    })
+    assert.match(lab.log.at(-1), /call="a page asks first" .* status=204 code="origin_not_listed"$/)
+  }
+  assert.equal((await ask('OPTIONS', '/user_management/authenticate', null)).status, 404)
+  // Everything else is for the browser's own way or for the app's server.
+  for (const path of ['/user_management/authorize', '/user_management/users'])
+    for (const method of ['GET', 'OPTIONS'])
+      assert.deepEqual(forPage(await ask(method, path, own)), {}, path)
+
+  await lab.restart({ webOrigins: [] })
+  assert.deepEqual(forPage(await ask('GET', `/sso/jwks/${CLIENT}`, own)), {})
+})
+
 const LISTEN = { host: '127.0.0.1', port: 443, certFile: 'c', keyFile: 'k' }
 
 test('settings: a wrong or unknown one stops the start, says where, and never shows its value', () => {
@@ -302,6 +357,10 @@ test('settings: a wrong or unknown one stops the start, says where, and never sh
     [{ ...right, redirectUris: ['https://*.app-a.test/callback'] }, 'redirectUris[0]'],
     [{ ...right, redirectUris: ['mailto:ada@app-a.test'] }, 'redirectUris[0]'],
     [{ ...right, signOutUris: ['/signed-out'] }, 'signOutUris[0]'],
+    [{ ...right, webOrigins: ['*'] }, 'webOrigins[0]'],
+    [{ ...right, webOrigins: ['http://localhost:3000', 'https://*.app-a.test'] }, 'webOrigins[1]'],
+    [{ ...right, webOrigins: [CALLBACK] }, 'webOrigins[0]'],
+    [{ ...right, webOrigins: ['http://localhost:3000/'] }, 'webOrigins[0]'],
     [{ ...right, organizations: [{ name: 'Beta' }, { name: 'Beta' }] }, 'organizations[1]'],
     [withAda({ passwort: 'x' }), 'accounts[0].passwort'],
     [withAda({ memberships: [{ organization: 'Gamma' }] }), 'accounts[0].memberships[0]'],

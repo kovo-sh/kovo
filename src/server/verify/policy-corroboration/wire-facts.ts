@@ -51,6 +51,7 @@ export {
 } from './wire-answer.ts'
 export {
   servesAnonymously,
+  servesWithoutCredential,
   publicServeRefutes,
   objectExposureOf,
   probedObjectServedAnonymously,

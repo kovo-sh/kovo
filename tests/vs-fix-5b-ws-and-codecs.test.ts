@@ -293,6 +293,7 @@ test('kovo.ws untilFirstNext: a script connection_init rides as the init payload
     targetOrigin: 'http://app.test',
     allowedOrigins: new Set(['http://app.test']),
     canaryOrigins: new Set<string>(),
+    uncoveredOrigins: new Set<string>(),
   }
   const plan = planProveWebsocket(
     {

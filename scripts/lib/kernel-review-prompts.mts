@@ -53,7 +53,7 @@ export const WHOLE_CLASS_REPAIR_LINES: readonly string[] = Object.freeze([
   '   - Before you commit, actively try to break your own fix with sibling cases of that same failure class. Pin each sibling',
   '     that shows a distinct edge; if one still gets through, repair the cause again.',
 ])
-/** One saved rejection of a change: the name of its file and its bounded text. */
+/** One saved rejection of a change: the name of its file and what an author reads of it. */
 export interface RejectNote {
   readonly name: string
   readonly text: string

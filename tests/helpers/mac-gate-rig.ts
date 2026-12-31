@@ -18,8 +18,13 @@ const DRIVER = fileURLToPath(new URL('./mac-gate-driver.mts', import.meta.url))
 /** What a pool node does; the tests-only machine's answers are a `NodeScript`. */
 export interface GateNodeScript {
   readonly fail?: readonly string[]
-  /** It asks for its first batch only once: the machine's run started, or its run is over and its lease is gone. */
-  readonly pullAfter?: 'mac-started' | 'mac-gone'
+  /**
+   * It asks for its first batch only once: the machine's run started; its run is over and its lease is gone; that was so
+   * for longer than two polls for machines (`mac-away`); or its second run started.
+   */
+  readonly pullAfter?: 'mac-started' | 'mac-gone' | 'mac-away' | 'mac-back'
+  /** The same for its second batch. */
+  readonly thenAfter?: 'mac-away' | 'mac-back'
   /** A shard of files a machine left open ends here at once with this status and no verdict. */
   readonly loseOpen?: number
   /** The queue told it END; it runs on until the machine's run is over and its lease is gone. */
@@ -45,6 +50,7 @@ const rows = () => readFileSync(dir + '/runs.jsonl', 'utf8').split('\\n').filter
 const macStarted = () => rows().some(r => r.node === ${JSON.stringify(MAC)})
 const macGone = () => macStarted() && !JSON.parse(readFileSync(dir + '/leases.json', 'utf8')).leases
   .some(l => l.node === ${JSON.stringify(MAC)})
+const macBack = () => rows().filter(r => r.node === ${JSON.stringify(MAC)} && r.phase === 'start').length > 1
 const spec = flag('--shard')
 const files = flag('--shard-files').split(',').filter(Boolean)
 const row = phase => appendFileSync(dir + '/runs.jsonl', JSON.stringify({ kind: 'gate', node, files, phase }) + '\\n')
@@ -66,10 +72,16 @@ const run = list => {
 run([...files])
 if (!open && me.pullAfter === 'mac-started') until('the machine', macStarted)
 if (!open && me.pullAfter === 'mac-gone') { until('the machine to end', macGone); nap(200) }
+const later = when => {
+  if (when === 'mac-away') { until('the machine to end', macGone); nap(2500) }
+  if (when === 'mac-back') until('the machine to come back', macBack)
+}
+if (!open) later(me.pullAfter)
 const token = flag('--shard-batches')
 const inbox = process.cwd() + '/.kovo/gate-batches/' + token
 mkdirSync(inbox, { recursive: true })
 for (let n = 1; failed.length === 0; n++) {
+  if (n === 2) later(me.thenAfter)
   say('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
   until('batch ' + n, () => existsSync(inbox + '/' + n))
   const batch = readFileSync(inbox + '/' + n, 'utf8').split('\\n').filter(Boolean)
@@ -78,6 +90,7 @@ for (let n = 1; failed.length === 0; n++) {
     if (!open && me.outlastsMac) until('the machine to end', macGone)
     break
   }
+  appendFileSync(dir + '/runs.jsonl', JSON.stringify({ kind: 'batch', node, files: batch, phase: 'start' }) + '\\n')
   files.push(...batch)
   run(batch)
   if (failed.length === 0) say('[gate-batch] DONE ' + token + ' ' + n)
@@ -119,7 +132,6 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
   rig.change({
     'scripts/worker-gate.sh': 'exec node scripts/gate-stub.mjs "$@"\n',
     'scripts/gate-stub.mjs': GATE_STUB(rig.dir),
-    'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/server/verdict.ts'] }),
   })
   let base = rig.tip()
   rig.change({ 'README.md': 'the batch\n' })
@@ -129,7 +141,7 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
     {
       seconds = SECONDS,
       ...at
-    }: Partial<Pick<DriverRequest, 'heads' | 'batches' | 'local' | 'ownPlan' | 'kernelReach'>> & {
+    }: Partial<Pick<DriverRequest, 'heads' | 'batches' | 'local' | 'ownPlan'>> & {
       readonly seconds?: Readonly<Record<string, number>>
     } = {},
   ) => {
@@ -143,7 +155,6 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
       batches: BATCHES,
       local: null,
       ownPlan: false,
-      kernelReach: 'read' as const,
       ...at,
     }
     const req: DriverRequest = { repo: rig.local, base, tip: rig.tip(), logPath, ...plan }
@@ -172,6 +183,7 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
       ? (JSON.parse(readFileSync(planPath, 'utf8')) as {
           readonly lists: Readonly<Record<string, readonly string[]>>
           readonly batches: readonly (readonly string[])[]
+          readonly leased: readonly string[]
         })
       : null
     return { result, r: result ?? NO_RESULT, runs, log, stderr, planned }

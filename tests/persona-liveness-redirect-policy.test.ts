@@ -12,12 +12,12 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const APP_ORIGIN = 'https://app.liveness-redirect.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -37,12 +37,7 @@ const owner: ResolvedPersona = {
 function harness() {
   const runId = `run-${randomUUID()}`
   const state = { dead: false, appMovedTo: null as string | null }
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail: detail ?? {} }),
-  } as unknown as SecondOrderStore
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const grant: Grant = {
     origin: APP_ORIGIN,
     tier: 3,
@@ -98,7 +93,7 @@ function harness() {
 
     wire.length = 0
   }
-  const kinds = () => events.map(e => e.kind)
+  const kinds = () => events().map(e => e.kind)
   return { state, wire, events, kinds, send, warm, dispose: () => broker.disposeRun(runId) }
 }
 
@@ -120,7 +115,7 @@ test('dead session on a login-redirecting gated template is detected on the firs
   )
   assert.ok(h.wire.includes('GET /app'), 'the anonymous control ran on the template')
   assert.ok(h.wire.includes(`GET /app ${TOKEN}`), 'the persona probe ran on the template')
-  const dead = h.events.filter(e => e.kind === 'broker.persona_dead')
+  const dead = h.events('broker.persona_dead')
   assert.equal(dead.length, 1, `persona_dead emitted: ${h.kinds().join(', ')}`)
   assert.equal(dead[0]?.detail.livenessTemplate, `${APP_ORIGIN}\0/app\0GET`)
 })

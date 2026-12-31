@@ -7,6 +7,7 @@ import { drizzle } from 'drizzle-orm/node-sqlite'
 import { purgeExpiredArtifacts } from './storage/artifact-ttl.ts'
 import type { ArtifactTtlPurgeRequest, ArtifactTtlPurgeResult } from './storage/artifact-ttl.ts'
 import type { NamedSecret } from './redact.ts'
+import type { RealStore } from './core/ports/boundary-storage.ts'
 import { OobDrainCoordinator } from './core/ports/oob-drain.ts'
 import { listStoredProjectPersonas } from './storage/store-facade-personas.ts'
 import { recordStoreStartupReclaimedContainers } from './core/ports/lifecycle.ts'
@@ -38,6 +39,7 @@ import {
   type DbSession, type FtsMode, type MigrationContext, type MigrationRunReport, type MigrationStep, type StoreOptions,
 } from './storage/store-session.ts'
 import { kovoCredentialsDir } from './core/config/kovo-paths.ts'
+import { changeStoreForm } from './storage/store-before-migration.ts'
 import { acquireProcessLock, openStoreReadOnly, releaseProcessLock, type StoreProcessLock } from './storage/store-facade-open.ts'
 import {
   createStoredKisExchangeReader, insertStoredKernelInputSnapshot, KernelSnapshotFeed, listStoredKernelInputSnapshots,
@@ -203,6 +205,15 @@ function installConfirmationGuards(ctx: MigrationContext): void {
 
 const STORE_MIGRATIONS: readonly MigrationStep[] = buildStoreMigrations({ installConfirmationGuards })
 
+/**
+ * The members `K` of a real `Store`: what a function that needs only part of the store asks for. A plain object with
+ * the same methods does not fit, so a test hands over a real one (`tests/helpers/real-run-store.ts`).
+ */
+export type StorePart<K extends keyof Store> = Pick<Store, K> & RealStore
+
+/** Puts the seal on the class: type checker only, there is no such field at run time. */
+export interface Store extends RealStore {}
+
 export class Store {
   /** Ordered transactional SQLite schema migrations (`v -> v+1`). */
   static readonly migrations: readonly MigrationStep[] = STORE_MIGRATIONS
@@ -314,7 +325,7 @@ export class Store {
         this.workspace = current
       } else {
         assertSqliteJsonSupport(rawClient)
-        this.migrationReport = runSqliteMigrations(rawClient, STORE_MIGRATIONS)
+        this.migrationReport = changeStoreForm(rawClient, path, STORE_MIGRATIONS)
         // v15 post-commit half: unlink the duplicate model key files the committed migration retired.
         sweepRetiredModelCredentials(rawClient, directory)
         applyAdditiveStoreTables(sqliteMigrationContext(rawClient))

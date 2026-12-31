@@ -19,7 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { after, test } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   BASE_PINNED_GRADER_FAULT,
@@ -161,8 +161,9 @@ const alive = (pid: number): boolean => {
   }
 }
 
-test('a caller killed outright (a cancelled gate shard) takes its hung grader and temp tree with it', async t => {
-  const [callerPid, graderPid] = [join(root, 'caller.pid'), join(root, 'hung-grader.pid')]
+/** A process that waits for a hung grader; it leads its own process group, so the test's teardown also reaps a grader that outlived it. */
+async function hungGrader(t: TestContext, name: string, path = process.env.PATH) {
+  const [callerPid, graderPid] = [join(root, `${name}.pid`), join(root, `${name}-grader.pid`)]
   const lib = new URL('../scripts/lib/base-pinned-grader.mts', import.meta.url).href
   const at = { cwd: g.repo, timeoutMs: 600_000, maxBufferBytes: 1 << 20 }
   const script = `import { writeFileSync } from 'node:fs'
@@ -175,8 +176,8 @@ runBasePinnedGrader(${JSON.stringify(grader)}, { ...${JSON.stringify(at)}, env: 
     GRADER_MODE: 'hang',
     GRADER_PID_FILE: graderPid,
     NODE_TEST_CONTEXT: undefined,
+    PATH: path,
   }
-  // The caller leads its own process group, so the test's teardown also reaps a grader that outlived it.
   const caller = spawnAsync(t, process.execPath, ['--input-type=module', '-e', script], {
     cwd: root,
     env,
@@ -184,9 +185,41 @@ runBasePinnedGrader(${JSON.stringify(grader)}, { ...${JSON.stringify(at)}, env: 
   })
   const pidIn = (file: string): number => Number(existsSync(file) && readFileSync(file, 'utf8'))
   await until('the grader started', () => pidIn(graderPid) > 0)
-  process.kill(pidIn(callerPid), 'SIGKILL')
+  return { caller, callerPid: pidIn(callerPid), graderPid: pidIn(graderPid) }
+}
+
+test('a caller killed outright (a cancelled gate shard) takes its hung grader and temp tree with it', async t => {
+  const { caller, callerPid, graderPid } = await hungGrader(t, 'caller')
+  process.kill(callerPid, 'SIGKILL')
   assert.equal((await caller).signal, 'SIGKILL')
-  await until('the hung grader stopped', () => !alive(pidIn(graderPid)))
+  await until('the hung grader stopped', () => !alive(graderPid))
+  await until('its temp tree is gone', () => readdirSync(scratch).length === 0)
+})
+
+test('a group signalled again while its grader cleans up leaves no temp tree', async t => {
+  // `rm` of the temp tree waits until the second signal was sent: the order a slow host gets by chance.
+  const [bin, removing, signalled] = ['slow-bin', 'removing', 'signalled'].map(f => join(root, f))
+  const rm = spawnSync('bash', ['-c', 'command -v rm'], { encoding: 'utf8' }).stdout.trim()
+  const shim = `#!/usr/bin/env bash
+case "\${!#}" in */kovo-pinned-grader.??????)
+  : > '${removing}'
+  until [ -e '${signalled}' ]; do sleep 0.02; done
+esac
+exec '${rm}' "$@"
+`
+  mkdirSync(bin!)
+  writeFileSync(join(bin!, 'rm'), shim, { mode: 0o755 })
+  const { caller, callerPid, graderPid } = await hungGrader(
+    t,
+    'twice',
+    `${bin}:${process.env.PATH}`,
+  )
+  process.kill(-callerPid, 'SIGTERM')
+  await until('the temp tree is being removed', () => existsSync(removing!))
+  process.kill(-callerPid, 'SIGTERM')
+  writeFileSync(signalled!, '')
+  assert.equal((await caller).signal, 'SIGTERM')
+  await until('the hung grader stopped', () => !alive(graderPid))
   await until('its temp tree is gone', () => readdirSync(scratch).length === 0)
 })
 

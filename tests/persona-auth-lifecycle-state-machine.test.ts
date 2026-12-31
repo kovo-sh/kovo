@@ -16,7 +16,7 @@
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
@@ -24,7 +24,6 @@ import {
   BrokerDenied,
   type BrokerHttpRequest,
 } from '../src/server/boundary/transport/broker-types.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   type PersonaAuthHealthEvent,
   personaAuthHealthFeed,
@@ -41,6 +40,7 @@ import type { WireSessionCookies } from '../src/server/boundary/transport/person
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.lifecycle.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -70,14 +70,9 @@ function harness(
   let isoSeq = 0
   const mint = { fails: false, live: new Set<string>() }
   const wire: AppRequest[] = []
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const health: PersonaAuthHealthEvent[] = []
   const unsubscribe = personaAuthHealthFeed.subscribe(runId, e => void health.push(e))
-  const storage: SecondOrderStore = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail: detail ?? {} }),
-  }
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const persona = (handle: string): ResolvedPersona => ({
     ...{ id: `p_${handle}`, handle, roleLabel: handle, originAllowlist: [ORIGIN] },
     ...{ authKind: 'bearer', headerName: null, secret: tokenOf(handle), canaryMarkers: [] },
@@ -150,7 +145,7 @@ function harness(
       grant,
       AbortSignal.timeout(4_000),
     )
-  const find = (kind: string) => events.find(e => e.kind === kind)
+  const find = (kind: string) => events(kind)[0]
   return {
     wire,
     events,
@@ -290,7 +285,7 @@ test('lifecycle: degrade -> isolated heal -> degrade publishes distinct (kind, p
   const triples = h.health.map(e => `${e.kind}:${e.persona}:${e.generation}`)
   assert.deepEqual(triples, ['degraded:owner:0', 'healed:owner:1', 'degraded:owner:1'])
   assert.equal(new Set(triples).size, triples.length)
-  assert.equal(h.events.filter(e => e.kind === 'broker.persona_auth.degraded').length, 2)
+  assert.equal(h.events('broker.persona_auth.degraded').length, 2)
 })
 
 /**

@@ -18,10 +18,12 @@ import type {
   AcceptedSecret,
   LabAppNotRunning,
   MissedScripts,
+  ProviderRefusal,
   SignInBlockedRequest,
   SignInCause,
   SignInErrorResponse,
   SignInInputs,
+  SignInResponderError,
   SignInStep,
   TypedSecretAnswer,
 } from './sign-in-seen.ts'
@@ -39,6 +41,12 @@ export type SignInStop =
   | { readonly kind: 'button_off'; readonly message: string }
   /** The page sent nothing when Kovo pressed, and stood there as before: its message says so. */
   | { readonly kind: 'form_not_sent'; readonly message: string }
+  /** The app failed at the address the sign-in provider sent the browser back to. */
+  | {
+      readonly kind: 'failed_return'
+      readonly message: string
+      readonly answer: SignInResponderError | null
+    }
   | {
       readonly kind: 'rate_limited'
       readonly limit: Pick<SignInRateLimit, 'message' | 'retryAfterSec'>
@@ -83,6 +91,10 @@ export interface SignInFacts {
   readonly otherWayIn: string | null
   /** The lab origin whose page asked for `crypto.subtle`, which its address does not give; else null. */
   readonly subtleAskedAt: string | null
+  /** The first error that the page threw and nobody caught, as Kovo may show it; else null. */
+  readonly pageError: string | null
+  /** The page stands at the lab's sign-in provider, which refused the app's request before anybody was asked for an account. */
+  readonly providerRefusal: ProviderRefusal | null
 }
 
 const listable = ({ resourceType, refusedBy, url }: SignInBlockedRequest): string[] => {
@@ -116,7 +128,8 @@ const refusedHandOff = ({ accepted }: SignInFacts): boolean => {
 /** What Kovo refused of a sign-in that got no error answer: such an answer shows that it got further than that. */
 function refusedByKovo(facts: SignInFacts): SignInCause | null {
   const { blockedRequests, errorResponses, showedNone, accepted } = facts
-  if (errorResponses.length > 0 || refusedHandOff(facts)) return null
+  const failedLater = refusedHandOff(facts) || facts.stop.kind === 'failed_return'
+  if (errorResponses.length > 0 || failedLater) return null
   const stopping = blockedRequests.filter(({ needed }) => needed)
   // A page that is empty after an accepted secret is no sign-in page that lacks its controls.
   const hiding = showedNone && accepted === null ? blockedRequests.filter(mayHideControls) : []
@@ -178,10 +191,12 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *     or despite it.
  *  4. A request Kovo itself refused, unless the app answered an error, to the one hand-off of a token too: that never reads as
  *     a refusal of the credentials.
+ *     Then a provider that refused the app's own request: nobody was asked for the account.
  *  5. A code step Kovo has no code for, whatever the app answered on the way there.
  *  6. A rate limit that any request ran into. At a code step only one that turned away the code Kovo typed: after any other
  *     one the code itself was refused.
  *  7. A completed sign-in whose headers proved nothing, unless the app answered an error to the token they held.
+ *     An app that failed where the provider sent the browser back to: the provider had said yes by then.
  *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account. A form that
  *     Kovo could not act on, because a window lay over it or, unless the provider calls the page's library too old, because
  *     its button stayed off or a press on it did nothing.
@@ -219,6 +234,8 @@ export function signInCause(facts: SignInFacts): SignInCause {
   )
     return { kind: 'network_changed' }
   if (refused !== null) return refused
+  if (facts.providerRefusal !== null)
+    return { kind: 'provider_refused_app', ...facts.providerRefusal }
 
   if (lacksCode) return { kind: 'code_step' }
   if (limited !== null && (code !== 'MFA_REQUIRED' || limited.stoppedSignIn))
@@ -227,6 +244,8 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (stop.kind === 'headers_unproven' && (token === null || token.status < 400))
     return { kind: 'headers_unproven' }
 
+  if (stop.kind === 'failed_return')
+    return { kind: 'no_session_after_provider', returned: stop.answer }
   const answer = facts.errorResponses.at(-1)
   if (answer?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: answer }
   if (token?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: token }
@@ -239,7 +258,7 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (stop.kind === 'button_off' || stop.kind === 'form_not_sent')
     return { kind: stop.kind, ...missedScripts(facts.blockedRequests) }
   if (provider === 'accepted' && step === 'completion' && code !== null)
-    return { kind: 'no_session_after_provider' }
+    return { kind: 'no_session_after_provider', returned: null }
   if (facts.whereabouts.kind === 'at_provider' && step === 'completion' && !stillAsks(facts))
     return { kind: 'no_way_back_from_provider', address: facts.whereabouts.address }
   if (facts.accepted !== null)
@@ -266,13 +285,11 @@ export function signInCause(facts: SignInFacts): SignInCause {
 }
 
 /**
- * The lab origin whose page asked for `crypto.subtle` in vain, when that may be why the sign-in for `cause` got nowhere; else
- * null. A page may also ask and do without, so it counts only where the page itself did not go on and nothing seen says why:
- * no error answer, no script it lacks, no refusal, no window over the form.
+ * Whether the page itself did not go on and nothing that was seen of it says why: no error answer, no refusal, no window over the
+ * form.
  */
-export function subtleMissedAt(cause: SignInCause, facts: SignInFacts): string | null {
-  const { subtleAskedAt, errorResponses, opening, stop } = facts
-  if (errorResponses.length > 0 || (pageLoadOf(opening).httpStatus ?? 0) >= 400) return null
+function stoodStill(cause: SignInCause, { errorResponses, opening, stop }: SignInFacts): boolean {
+  if (errorResponses.length > 0 || (pageLoadOf(opening).httpStatus ?? 0) >= 400) return false
   switch (cause.kind) {
     case 'no_form':
     case 'no_provider_control':
@@ -280,14 +297,14 @@ export function subtleMissedAt(cause: SignInCause, facts: SignInFacts): string |
     case 'mail_not_requested':
     case 'button_off':
     case 'form_not_sent':
-      return cause.scriptHosts.length === 0 ? subtleAskedAt : null
+      return true
     case 'secret_not_judged':
-      return cause.answer.kind === 'nothing_sent' ? subtleAskedAt : null
+      return cause.answer.kind === 'nothing_sent'
     case 'app_did_not_finish':
-      return cause.answer === null && cause.missingHosts.length === 0 ? subtleAskedAt : null
+      return cause.answer === null
     // The browser's own error and a window over the form are reasons of their own.
     case 'unexplained':
-      return stop.kind === 'told' ? subtleAskedAt : null
+      return stop.kind === 'told'
     case 'app_not_running':
     case 'page_unanswered':
     case 'network_changed':
@@ -301,6 +318,7 @@ export function subtleMissedAt(cause: SignInCause, facts: SignInFacts): string |
     case 'code_step':
     case 'headers_unproven':
     case 'request_unanswered':
+    case 'provider_refused_app':
     case 'no_session_after_provider':
     case 'no_way_back_from_provider':
     case 'no_account_at_provider':
@@ -310,8 +328,24 @@ export function subtleMissedAt(cause: SignInCause, facts: SignInFacts): string |
     case 'credentials_refused':
     case 'password_asked_again':
     case 'mail_not_used':
-      return null
+      return false
     default:
       return assertNever(cause)
   }
+}
+
+/** The page's own error, when it may be why the sign-in for `cause` got nowhere; else null. A page may throw and go on. */
+export const pageErrorOf = (cause: SignInCause, facts: SignInFacts): string | null =>
+  stoodStill(cause, facts) ? facts.pageError : null
+
+/**
+ * The lab origin whose page asked for `crypto.subtle` in vain, when that may be why the sign-in for `cause` got nowhere; else
+ * null. A page may also ask and do without, so it counts only where the page stood still and lacks no script or data either.
+ */
+export function subtleMissedAt(cause: SignInCause, facts: SignInFacts): string | null {
+  const lacked = [
+    ...('scriptHosts' in cause ? cause.scriptHosts : []),
+    ...('missingHosts' in cause ? cause.missingHosts : []),
+  ]
+  return lacked.length === 0 && stoodStill(cause, facts) ? facts.subtleAskedAt : null
 }

@@ -247,7 +247,7 @@ export async function closeScan(
         exchange: {
           ...{ origin: ORIGIN, method: h.method, pathAndQuery: h.path, personaHandle: h.who },
           ...{ status: h.status, reqHeaders: JSON_TYPE, respHeaders: JSON_TYPE },
-          ...{ mediaType: 'application/json', body: h.response },
+          ...{ mediaType: 'application/json', body: h.response, bodyTruncated: false },
           reqBody:
             h.request === undefined
               ? null

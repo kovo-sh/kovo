@@ -13,6 +13,7 @@ import type {
   RunWriteExchangeColumns,
 } from '../../core/ports/storage-boundary-ports.ts'
 import type { LabGateway, LabSignInProvider, LabVendorRoutes } from '../../../domain.ts'
+import { labGatewayOf } from '../../../domain.ts'
 import { isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
@@ -157,7 +158,7 @@ export class BoundaryRowsRepository implements BoundaryRowsPort {
       .from(projects)
       .where(and(eq(projects.id, projectId), eq(projects.workspaceId, this.workspaceId)))
       .get()
-    return row?.gateway ?? { kind: 'none' }
+    return labGatewayOf(row?.gateway ?? { kind: 'none' })
   }
 
   setProjectLabGateway(projectId: string, gateway: LabGateway): void {

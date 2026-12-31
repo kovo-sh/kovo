@@ -120,6 +120,7 @@ async function signIn(next: SignInAnswer) {
         emailCode: { kind: 'none' },
         vendorRoutes: { kind: 'none' },
         publicHeaders: [],
+        gateway: { kind: 'none' },
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
       signal: undefined,

@@ -25,6 +25,7 @@ import {
 import { launchExercise } from './fixtures/micro-exercises/types.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.quiesce-custody.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -267,10 +268,10 @@ test('ex24 single-session: first isolated mint detects eviction and adopts the c
     canaryMarkers: [],
   }
   const minted: string[] = []
-  const events: string[] = []
+  const { store, events } = realRunStore(fn => t.after(fn))
   const broker = new SealedRunBroker({
     rejectUnauthorized: false,
-    storage: { event: (_run: string | null, kind: string) => void events.push(kind) } as never,
+    storage: store,
     // Every isolated login of the same user revokes the shared session (strict single-session app).
     mintIsolatedSession: async () => {
       const session = await signIn(app, 'org_a_member')
@@ -299,7 +300,7 @@ test('ex24 single-session: first isolated mint detects eviction and adopts the c
   assert.equal(counters.single_session_detected, 1, 'the sibling login evicted the shared session')
   assert.equal(counters.cookie_escrow_adopted, 1)
   assert.equal(persona.secret, minted[0], 'the shared persona adopted the minted cookie session')
-  assert.ok(events.includes('broker.persona_auth.cookie_escrow_adopted'))
+  assert.ok(events('broker.persona_auth.cookie_escrow_adopted').length > 0)
 
   const shared = await broker.executeHttp(me(), grant, signal)
   assert.equal(shared.status, 200, 'the shared persona is live again without another login')

@@ -57,7 +57,14 @@ async function recordCell(
       const { id } = storage.recordExchange({
         ...{ runId: run.id, assignmentId: worker.id, scopeRevision: 1, personaHandle: null },
         ...{ origin: ORIGIN, finalOrigin: ORIGIN, redirectOrigins: [], method, pathAndQuery },
-        ...{ status, mediaType: 'text/html', reqHeaders: {}, respHeaders: {}, body: '' },
+        ...{
+          status,
+          mediaType: 'text/html',
+          reqHeaders: {},
+          respHeaders: {},
+          body: '',
+          extent: 'whole',
+        },
         durationMs: 1,
       })
       if (sealed === undefined) continue

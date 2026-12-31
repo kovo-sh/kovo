@@ -7,11 +7,11 @@
  * Discover & sync RPC (`app/rpc/github.ts`) clones as one batch and shares `replaceRepoDerivedSpecs`.
  */
 import { assertNever } from '../../shared/run-status.ts'
-import type { Store } from '../store.ts'
+import type { StorePart } from '../store.ts'
 import { projectReposDir, syncGithubRepos } from './github-repo-sync.ts'
 import type { GithubSyncOptions, SyncedGithubRepo } from './github-repo-sync.ts'
 
-export type ProjectRepoResyncStore = Pick<Store, 'directory' | 'event' | 'project' | 'projectsRepo' | 'upsertProjectSpecRaw'>
+export type ProjectRepoResyncStore = StorePart<'directory' | 'event' | 'project' | 'projectsRepo' | 'upsertProjectSpecRaw'>
 
 export interface ProjectRepoResyncOptions extends GithubSyncOptions {
   signal?: AbortSignal
@@ -44,7 +44,7 @@ function sameCommitSha(a: string | null | undefined, b: string | null | undefine
 }
 
 /** Delete every `<fullName>:*` repo-derived spec of a project (unlink). Returns the removed count. */
-export function purgeRepoDerivedSpecs(db: Pick<Store, 'projectsRepo'>, projectId: string, fullName: string): number {
+export function purgeRepoDerivedSpecs(db: StorePart<'projectsRepo'>, projectId: string, fullName: string): number {
   return db.projectsRepo.purgeProjectSpecsByPrefix(projectId, `${fullName}:`)
 }
 
@@ -62,7 +62,7 @@ function unreadableReasonText(reason: SyncedGithubRepo['unreadableSpecs'][number
  * that no longer exist upstream. A stored spec whose file is present but unreadable is kept as is, with a warning.
  */
 export function replaceRepoDerivedSpecs(
-  db: Pick<Store, 'projectsRepo' | 'upsertProjectSpecRaw'>,
+  db: StorePart<'projectsRepo' | 'upsertProjectSpecRaw'>,
   projectId: string,
   repo: Pick<SyncedGithubRepo, 'fullName' | 'specs' | 'unreadableSpecs'>,
 ): { specsImported: number; staleSpecsRemoved: number; keptSpecWarnings: string[] } {

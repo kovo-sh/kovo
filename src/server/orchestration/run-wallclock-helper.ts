@@ -6,7 +6,7 @@
  * bounded `seedInvariants` retry ledger each live behind one authoritative primitive.
  */
 import { resolveRunWallClockBudget } from '../run-safety-budgets.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, StorePart } from '../store.ts'
 
 type EmitEvent = (runId: string, kind: string, message: string, detail?: Record<string, unknown>) => void
 
@@ -25,7 +25,7 @@ export interface ExecutionWallClockOptions {
 }
 
 export interface RunWallClockHost {
-  storage: Pick<Store, 'client' | 'run'>
+  storage: StorePart<'client' | 'run'>
   approvedHostCount(run: Run): number
   mountedRepoCount(projectId: string): number
   event: EmitEvent

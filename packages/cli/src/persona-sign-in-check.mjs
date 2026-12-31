@@ -15,6 +15,7 @@ import { withCheckProgress } from './persona-check-progress.mjs'
 import { accountReadFixes, accountReadText, parseAccountRead } from './persona-account-read.mjs'
 import { parseAppSays } from './persona-app-says.mjs'
 import { parseHeldBack } from './persona-held-back.mjs'
+import { parseUnopenedPage } from './persona-unopened-page.mjs'
 import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
@@ -107,7 +108,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
  * @typedef {{ outcome: string, origin: string | null, path: string | null, method: 'GET' | 'POST' | null, httpStatus: number | null,
  *   retryAfterSec: number | null, session: 'reused' | 'signed_in' | null,
  *   signIn: import('./persona-sign-in-observed.mjs').ShownObservation | null, stillGoodAt: string | null, lastGoodAt: string | null,
- *   heldBack: import('./persona-held-back.mjs').HeldBackRequest[] }} SignInCheck
+ *   heldBack: import('./persona-held-back.mjs').HeldBackRequest[], unopenedPage: string | null }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
  *   has its page and status in `signIn`); `outcome` is the server's, `page_refused`
  *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none;
@@ -115,12 +116,14 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
  *   sign-in that failed, or a server that does not say); `stillGoodAt`: the page of the last good check, when it still
  *   answers the session this page refused, so that check still counts; `lastGoodAt`: the page of the last good check, which still
  *   counts because this one could not tell; `heldBack`: what Kovo kept the page from sending in a sign-in
- *   that worked (one that failed has it in `signIn`)
+ *   that worked (one that failed has it in `signIn`); `unopenedPage`: the address of its last page, when
+ *   that did not open (the message has the reason)
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
  * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, signsIn: import('./persona-test-output.mjs').SignsIn, check: SignInCheck,
- *   appSays?: import('./persona-app-says.mjs').AppSays | null, sessionRefusedAt?: string,
+ *   appSays?: import('./persona-app-says.mjs').AppSays | null, unopenedPage?: import('./persona-unopened-page.mjs').UnopenedPage | null,
+ *   sessionRefusedAt?: string,
  *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict;
  *   `appSays`: what the check page of an `ok` one says of the account; `sessionRefusedAt`: the page that refused the session of an
  *   account that signed in
@@ -138,7 +141,7 @@ const SESSION_TEXT = Object.freeze({
 /** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
 const unopenedCheck = outcome => ({
   outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null, stillGoodAt: null,
-  lastGoodAt: null, heldBack: [],
+  lastGoodAt: null, heldBack: [], unopenedPage: null,
 })
 
 /**
@@ -248,6 +251,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     }) }
   }
   const signIn = parseSignInObservation(result?.signIn)
+  const unopenedPage = parseUnopenedPage(result?.unopenedPage)
   const check = {
     outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
     method: result?.method === 'POST' ? /** @type {const} */ ('POST') : /** @type {const} */ ('GET'),
@@ -258,21 +262,24 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     stillGoodAt: typeof result?.stillGoodAt === 'string' ? result.stillGoodAt : null,
     lastGoodAt: typeof result?.lastGoodAt === 'string' ? result.lastGoodAt : null,
     heldBack: parseHeldBack(result?.heldBack),
+    unopenedPage: unopenedPage?.address ?? null,
   }
   // The server's observation (`authHint`) is said once, in the message.
   const hint = typeof result?.authHint === 'string' && result.authHint ? result.authHint : null
+  // Why a scan asks the lab's address of the app's data never as this account: said where the hint is not.
+  const atData = typeof result?.notAtGateway === 'string' ? ` ${result.notAtGateway}` : ''
   const where = `${check.method === 'POST' ? 'POST ' : ''}${check.origin ?? ''}${check.path ?? ''} (HTTP ${check.httpStatus ?? '?'})`
   if (check.outcome === 'ok') {
-    return { status: 'ok', signsIn: 'yes', check, appSays: parseAppSays(result?.appSays), say: handles => ({
-      message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}`,
+    return { status: 'ok', signsIn: 'yes', check, unopenedPage, appSays: parseAppSays(result?.appSays), say: handles => ({
+      message: `${subject(handles)} ${handles.length === 1 ? 'signs' : 'sign'} in: ${where} differs from a signed-out request.${SESSION_TEXT[check.session ?? 'none']}${atData}`,
       fixes: [], facts: null,
     }) }
   }
   /** A check that could not tell; what an earlier one proved stays. @param {(handles: string[]) => SignInWords} say @returns {SignInVerdict} */
-  const undecided = say => ({ status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => {
+  const undecided = say => ({ status: 'inconclusive', signsIn: 'cannot_tell', check, unopenedPage, say: handles => {
     const words = say(handles)
-    return check.lastGoodAt === null ? words
-      : { ...words, message: `${words.message} The last good check, on ${check.lastGoodAt}, still counts.` }
+    const lastGood = check.lastGoodAt === null ? '' : ` The last good check, on ${check.lastGoodAt}, still counts.`
+    return { ...words, message: `${words.message}${lastGood}${atData}` }
   } })
   // The request that ended the check, because the app did not answer it in time.
   const unanswered = typeof result?.unanswered === 'string' ? result.unanswered : null
@@ -382,8 +389,10 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   }
   // A check page that was never opened is not where the sign-in failed.
   const at = check.httpStatus === null ? '' : ` at ${where}`
+  // Nothing expired right after a sign-in; the outcome itself stays in `data.check`.
+  const as = check.outcome === 'expired' && check.session === 'signed_in' ? '' : ` (${check.outcome})`
   return { status: 'error', signsIn: 'no', check, say: handles => {
-    const facts = `${subject(handles)} did not sign in (${check.outcome})${at}.${observed}${saw}`
+    const facts = `${subject(handles)} did not sign in${as}${at}.${observed}${saw}`
     return {
       message: `${facts} ${signInNextStep(check.outcome, persona)}`,
       fixes: signInRemediation(check.outcome, persona, handles, project.projectId, retry(handles), nameOther(handles, signedInPage)),
@@ -417,7 +426,8 @@ export function markDuplicates(before, after, done, projectId) {
     const known = after.map(p => (p.id === persona.id && failed.has(p.id) ? before.find(b => b.id === p.id) ?? p : p))
     const duplicate = duplicateOf(known, persona.id)
     return {
-      persona, status: verdict.status, signsIn: verdict.signsIn, check: verdict.check, appSays: verdict.appSays ?? null, say: wordsBesideDuplicate(verdict, duplicate),
+      persona, status: verdict.status, signsIn: verdict.signsIn, check: verdict.check, appSays: verdict.appSays ?? null,
+      unopenedPage: verdict.unopenedPage ?? null, say: wordsBesideDuplicate(verdict, duplicate),
       note: { message: duplicateSentence(persona.handle, duplicate), fixes: duplicateFix(persona.handle, duplicate, projectId) },
       rateLimit, duplicateOf: duplicateHandles(duplicate),
     }

@@ -6,6 +6,7 @@ import type { OperationBoundaryOutcome } from '../../core/discovery/operation-le
 import { assertNever } from '../../../shared/run-status.ts'
 import { brokerFailureDetailOf, classifyBrokerFailure } from '../transport/broker-denial.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
+import { CorsPreflightRefused } from './cors-fulfill-parity.ts'
 import { BrowserResponseTruncated } from './wire-tap-page-response.ts'
 
 interface HopFailure {
@@ -36,6 +37,7 @@ function codedFailureOf(err: unknown): HopFailure {
       code: 'response_body_ceiling',
     }
   }
+  if (err instanceof CorsPreflightRefused) return unsent('denied_policy', 'cors_preflight_refused')
   const failure = classifyBrokerFailure(err)
   switch (failure.kind) {
     case 'circuit_open':

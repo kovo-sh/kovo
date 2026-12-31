@@ -115,7 +115,11 @@ async function capturedRequest(
   return view
 }
 
-const CTX = { roundId: 'round-a', allowedOrigins: [APP], release: () => undefined }
+const CTX = {
+  roundId: 'round-a',
+  ...{ allowedOrigins: [APP], uncoveredOrigins: new Set<string>() },
+  release: () => undefined,
+}
 const failsClosed = (pattern: RegExp) => (err: unknown) =>
   err instanceof ProveSandboxApiMisuseError &&
   err.reasonCode === 'sandbox_api_misuse' &&
@@ -406,7 +410,12 @@ async function wireUsers(t: TestContext, roundId: string) {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     })
   })
-  const ctx = { roundId, allowedOrigins: [app.origin], release: () => undefined }
+  const uncoveredOrigins = new Set<string>()
+  const ctx = {
+    roundId,
+    ...{ allowedOrigins: [app.origin], uncoveredOrigins },
+    release: () => undefined,
+  }
   const users = kovoUsersApi({
     personas: PERSONA_VIEWS,
     http: async (_persona, raw) => {

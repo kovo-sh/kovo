@@ -506,6 +506,8 @@ export function snapshotOfSession(
     ),
     custodyManifest: session.custodyManifest ?? null,
     headerCustody: session.headerCustody ?? null,
+    // Only a lab whose gateway asks has it: an older server refuses a file with a field that it does not know.
+    ...(session.signedInAs === undefined ? {} : { signedInAs: session.signedInAs }),
   }
 }
 
@@ -524,6 +526,7 @@ export function sessionOfSnapshot(snapshot: ScopedSnapshot): MintedPersonaSessio
     ...(bundle ? { bundle } : {}),
     ...(snapshot.custodyManifest ? { custodyManifest: snapshot.custodyManifest } : {}),
     ...(snapshot.headerCustody ? { headerCustody: snapshot.headerCustody } : {}),
+    ...(snapshot.signedInAs === undefined ? {} : { signedInAs: snapshot.signedInAs }),
   }
 }
 
@@ -622,6 +625,7 @@ const STORED_FILE = z.strictObject({
         }),
       ),
       headerCustody: SIGN_IN_HEADER_CUSTODY.nullable(),
+      signedInAs: z.strictObject({ issuer: z.string(), subject: z.string() }).optional(),
     })
     .nullable(),
   capture: z

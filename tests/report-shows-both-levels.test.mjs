@@ -77,7 +77,13 @@ async function scanned(t) {
     const { id } = store.recordExchange({
       ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
       ...{ origin: APP, finalOrigin: APP, redirectOrigins: [], method, pathAndQuery },
-      ...{ personaHandle: as, status: 200, mediaType: 'application/json', body: answer },
+      ...{
+        personaHandle: as,
+        status: 200,
+        mediaType: 'application/json',
+        body: answer,
+        extent: 'whole',
+      },
       ...{ durationMs: 5, secrets, respHeaders: {}, reqBody: null },
       reqHeaders: { cookie: `sid=${SESSIONS[as]}` },
       attribution: { forkId: fork },

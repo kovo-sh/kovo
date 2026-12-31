@@ -186,14 +186,15 @@ describe('reviewer contract', () => {
   // states), not
   // re-measured on held-out decoys. The data class a conviction may state, in `system` and the tool, had one live run over
   // 14 held-out decoys: no false positive, but too few to settle the rate. The policy text an acquittal may rest on, in
-  // `system` and the tool alone, has had no live run yet: it is held for one before it merges. The inherited and unfiltered-option checks are now
+  // `system` and the tool alone, has had no live run yet: it is held for one before it merges. So is the minted credential, in
+  // `system` and the claim check alone: whose request minted the probe's token and what limits it. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'abd08c7c07fe2cb0f32aceafc8da0036ffc5a96cf4c33bef60f0243a9fc65c2f',
+      '0b6424522eb6b3e4c1e939f6e88184cc9ccc0fcdb923d3cef4f6f9ebfdd171bd',
       'fffba784d7a4cd6842e64722f8e355c6c89ad09c04e7d2e3cfb574caa9770419',
-      '5b63594a0c6c80bdc88d67354c33cf348d2a79930db56e820e7dec1c80922919',
+      'f2964ffca2037e23f30bbd9904de0f88c0e15cbf366ccee953bcd603b2335cf1',
     ])
   })
 })

@@ -33,6 +33,7 @@ describe('kovo.ws untilFirstNext', () => {
     targetOrigin: ORIGIN,
     allowedOrigins: new Set([ORIGIN]),
     canaryOrigins: new Set<string>(),
+    uncoveredOrigins: new Set<string>(),
   }
   const subscribe = (type: string) => ({
     id: '7',

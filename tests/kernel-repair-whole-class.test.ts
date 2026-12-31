@@ -16,10 +16,7 @@ import {
   reviewRejectsDir,
 } from '../scripts/lib/kernel-review-reject-log.mts'
 import { buildKernelReviewPrompt } from '../scripts/lib/kovo-dispatch-kernel-review-brief.mts'
-import {
-  buildKernelRevisionPrompt,
-  KERNEL_REVIEW_REJECT_EXCERPT_BYTES,
-} from '../scripts/lib/kovo-dispatch-repair-brief.mts'
+import { buildKernelRevisionPrompt } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import {
   finding,
   HARMLESS,
@@ -38,13 +35,16 @@ const unwrap = (text: string) => text.replace(/\s+/g, ' ')
 const includesAll = (text: string, clauses: readonly string[]) => {
   for (const c of clauses) assert.ok(text.includes(c), `missing clause: ${c}`)
 }
-const revision = (rejectNotes: readonly RejectNote[]) =>
+const revision = (
+  rejectNotes: readonly RejectNote[],
+  rejection = 'KERNEL_REVIEW_REJECT\nthe current case',
+) =>
   buildKernelRevisionPrompt({
     stream: 'foo-r2',
     branch: 'agents/foo-r2',
     kernelFiles: [ORACLE],
     fixesTrailers: [],
-    excerpt: 'KERNEL_REVIEW_REJECT\nthe current case',
+    rejection,
     rejectNotes,
     alsoFailed: null,
     attempt: 1,
@@ -77,6 +77,50 @@ function rejectsDir(t: TestContext): string {
   return join(root, 'review-rejects')
 }
 
+/** Over 4 KB: four P0 findings and one note between the reviewer's prose, as a session's final message holds them. */
+const FINDINGS = [1, 2, 3, 4].map(n => ({
+  file: ORACLE,
+  line: n,
+  classification: n === 4 ? 'lost_real_catch' : 'blocking_fp_regression',
+  summary: `case ${n} starts ${'é detail '.repeat(150)}case ${n} ends`,
+  reproScript: `// script ${n}\nconsole.log('{"confirmed": true}') // script ${n} ends`,
+}))
+const NOTE = { file: ORACLE, classification: 'hardening_advisory', summary: 'a hardening idea' }
+const LONG_REJECT = [
+  'KERNEL_REVIEW_REJECT',
+  'chatter before the findings',
+  verdictLine('reject', [...FINDINGS, NOTE]),
+  'chatter after the findings',
+].join('\n')
+function hasEveryFinding(text: string) {
+  for (const f of FINDINGS) includesAll(text, [`${f.file}`, f.summary, f.reproScript])
+  assert.doesNotMatch(text, /chatter|a hardening idea|KERNEL_REVIEW_VERDICT|bytes\)/)
+}
+
+test('the author reads every blocking finding of a long reject in full, and none of the chatter', () => {
+  assert.ok(Buffer.byteLength(LONG_REJECT) > 4096)
+  const text = revision([], LONG_REJECT)
+  hasEveryFinding(text)
+  includesAll(text, ['Blocking finding 1 of 4', 'Blocking finding 4 of 4'])
+})
+
+test('a reject without a structured blocking finding reaches the author whole', () => {
+  const long = `case ${'x'.repeat(5000)} end`
+  for (const said of [
+    long,
+    `${long}\n${verdictLine('reject')}`,
+    `${long}\n${verdictLine('reject', [NOTE])}`,
+    `${long}\nKERNEL_REVIEW_VERDICT {"verdict": "rej`,
+  ])
+    assert.ok(revision([], `KERNEL_REVIEW_REJECT\n${said}`).includes(said), said.slice(-80))
+  // An unclassified finding, and one that is no object, block as well.
+  const odd = revision(
+    [],
+    `KERNEL_REVIEW_REJECT\n${verdictLine('reject', [{ summary: 'untyped' }, Object('bare')])}`,
+  )
+  includesAll(odd, ['summary: untyped', 'finding: bare'])
+})
+
 test('the author repairs the failure class, not the one counterexample', () => {
   const text = unwrap(revision([]))
   includesAll(text, [
@@ -88,7 +132,6 @@ test('the author repairs the failure class, not the one counterexample', () => {
     'actively try to break your own fix with sibling cases of that same failure class. Pin each',
   ])
   assert.doesNotMatch(text, /counterexample minimally/)
-  assert.equal(KERNEL_REVIEW_REJECT_EXCERPT_BYTES, 2048)
 })
 
 test('the reviewer lists every blocking case, each with a repro script from a file, and stays independent', () => {
@@ -120,7 +163,7 @@ test('reruns of a change share its family; other streams keep their own', () => 
   assert.equal(changeFamily('foo-r305-p2'), 'foo-r305')
 })
 
-test('the notes of one family are read oldest first, bounded each, and shown from the second on', t => {
+test('the notes of one family are read oldest first, each with all its findings, and shown from the second on', t => {
   const dir = rejectsDir(t)
   const say: string[] = []
   const read = (stream: string) => changeRejectNotes(stream, l => say.push(l), dir)
@@ -131,21 +174,29 @@ test('the notes of one family are read oldest first, bounded each, and shown fro
   assert.ok(!revision(read('foo')).includes(HISTORY), 'one note is no history')
 
   save(dir, 'foo', 'b', 1_000, 'first class')
-  save(dir, 'foo-p3', 'c', 3_000, `third class ${'é'.repeat(KERNEL_REVIEW_REJECT_EXCERPT_BYTES)}`)
+  const unstructured = `third class ${'é'.repeat(5000)} third end`
+  save(dir, 'foo-p3', 'c', 3_000, unstructured)
+  save(dir, 'foo-p4', 'e', 4_000, LONG_REJECT)
   save(dir, 'foo-bar', 'd', 1_500, 'unrelated class')
-  assert.deepEqual(say, [])
   const notes = read('foo-p3')
   assert.deepEqual(
     notes.map(n => n.name),
-    ['foo-bbbbbbbbbbbb.md', 'foo-r2-aaaaaaaaaaaa.md', 'foo-p3-cccccccccccc.md'],
+    [
+      'foo-bbbbbbbbbbbb.md',
+      'foo-r2-aaaaaaaaaaaa.md',
+      'foo-p3-cccccccccccc.md',
+      'foo-p4-eeeeeeeeeeee.md',
+    ],
   )
-  const [kept = '', cut] = notes[2]!.text.split('\n(the first ')
-  assert.ok(Buffer.byteLength(kept) <= KERNEL_REVIEW_REJECT_EXCERPT_BYTES)
-  assert.match(cut ?? '', /^2048 of \d+ bytes\)$/)
-  assert.match(say.join('\n'), /KERNEL_REVIEW_REJECT_NOTE_TRUNCATED job=foo-p3 .*kept=2048/)
+  assert.deepEqual(say, [])
+  assert.ok(notes[2]!.text.includes(unstructured), 'no finding to extract: the whole note')
+  hasEveryFinding(notes[3]!.text)
+  assert.match(notes[3]!.text, /^- detail: reviewer rejected$/m)
 
   const text = revision(notes)
-  const at = [HISTORY, 'first class', 'second class', 'third class'].map(c => text.indexOf(c))
+  const at = [HISTORY, 'first class', 'second class', 'third class', 'case 1 starts'].map(c =>
+    text.indexOf(c),
+  )
   assert.ok(!at.includes(-1), at.join())
   assert.deepEqual(
     at,
@@ -173,9 +224,13 @@ test('the chain hands the author the notes of an earlier run, and no reviewer se
   save(dir, 'feat', 'a', 1_000, 'class of the earlier run')
   s.write(ORACLE, PLANTED_FP)
   s.commit('feat: equal texts confirm')
+  const many = Array.from({ length: 10 }, (_, i) => ({
+    ...finding('blocking_fp_regression', OWN_PAGE),
+    summary: `sibling ${i} ${'detail '.repeat(200)}sibling ${i} ends`,
+  }))
   const { r, log, prompts } = s.review(
     [
-      () => verdictLine('reject', [finding('blocking_fp_regression', OWN_PAGE)]),
+      () => verdictLine('reject', many),
       () => {
         s.write(ORACLE, HARMLESS)
         s.commit('fix: drop the equal-text rule')
@@ -188,6 +243,13 @@ test('the chain hands the author the notes of an earlier run, and no reviewer se
   assert.equal(r.ok, true, log)
   const [first, author, second] = prompts
   assert.ok(first && author && second && prompts.length === 3, log)
+  // The host's own lines are capped; the reviewer's findings are not, here and in the saved note.
+  const [current = '', history = ''] = author.split(HISTORY)
+  includesAll(current, ['host-verified findings:', ...many.map(f => f.summary)])
+  includesAll(
+    history,
+    many.map(f => f.summary),
+  )
   const at = author.indexOf('class of the earlier run')
   assert.ok(at > author.indexOf(HISTORY) && author.includes(HISTORY))
   assert.ok(at < author.indexOf('### `feat-r2-'), 'the note of this run comes last')

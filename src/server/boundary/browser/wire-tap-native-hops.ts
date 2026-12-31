@@ -2,8 +2,10 @@
  * The page requests Playwright's `context.route` cannot hand the WireTap (`layer: boundary`), paused where they would
  * leave Chromium and handed to the same route handler:
  *
- *  - a document redirect hop: Playwright routes only the first URL of a redirect chain and continues every followed
- *    request itself, so it would leave without the broker (no `HttpOnly` cookie or auth header, no `Set-Cookie` custody);
+ *  - a redirect hop: Playwright routes only the first URL of a redirect chain and continues every followed request
+ *    itself, so it would leave without the broker (no `HttpOnly` cookie or auth header, no `Set-Cookie` custody). The
+ *    host follows none for the page: between two hops Chromium applies its own CORS rules (each answer must permit the
+ *    read, the redirect's included; `Origin` turns `null`; a preflight per app), which `cors-fulfill-parity.ts` feeds;
  *  - a request that declares a body Playwright shows no bytes of: it reports a bodiless request and an unreadable
  *    upload (a stream, a file on disk) alike, while `Fetch.requestPaused` tells them apart ({@link exposesNoBody}).
  *
@@ -16,7 +18,7 @@
  *  - a document fulfilled over CDP has no network address, so Chromium's Local Network Access check would refuse it a
  *    loopback socket: its origin alone is granted that permission;
  *  - Playwright answers the proxy's credential challenge for a request, never for a socket: the context's first
- *    followed hop passes that challenge on a URL the proxy answers itself, before the broker's answer replaces it.
+ *    followed document hop passes that challenge on a URL the proxy answers itself, before the broker's answer replaces it.
  * Every request and socket still passes the WireTap, the scope guard and the visit's proxy.
  */
 import { bindContractSnapshot, withoutContractScope } from '../../core/contracts/index.ts'
@@ -105,7 +107,7 @@ async function issuedIn(hop: ExpectedHop, frameId: string): Promise<boolean> {
 class NativeHopGate {
   readonly #session: Pick<PlaywrightCdpSession, 'send' | 'on'>
   readonly #expected = new Set<ExpectedHop>()
-  /** Followed hops at the proxy's own URL, by paused request id. */
+  /** Followed document hops at the proxy's own URL, by paused request id. */
   readonly #handshakes = new Map<string, { context: PlaywrightBrowserContext; done: () => void }>()
   readonly #proxied = new WeakSet<PlaywrightBrowserContext>()
 
@@ -161,7 +163,7 @@ class NativeHopGate {
     const hop = alike.length === 1 ? alike[0] : await this.#issuerOf(alike, paused.frameId)
     if (hop === undefined || !this.#expected.delete(hop)) return await this.#refuse(requestId)
     if (exposesNoBody(request)) attestEmptyBody(hop.request)
-    if (hop.request.redirectedFrom() !== null) {
+    if (hop.request.redirectedFrom() !== null && hop.request.resourceType() === 'document') {
       const { origin } = new URL(request.url)
       await hop.context.grantPermissions([LOCAL_NETWORK_ACCESS], { origin })
       await this.#passProxyChallenge(requestId, hop.context)
@@ -257,7 +259,7 @@ export async function routeEveryHop(
     })
   // Playwright reports a followed request as it continues it, before the gate can see it paused.
   context.on('request', request => {
-    if (request.redirectedFrom() !== null && request.resourceType() === 'document') expect(request)
+    if (request.redirectedFrom() !== null) expect(request)
   })
   context.on('requestfailed', request => gate.forget(request))
   context.on('close', () => gate.forget(context))

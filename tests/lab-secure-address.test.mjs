@@ -13,10 +13,12 @@ import {
   addressFormOf,
   isOtherForm,
   labAlias,
+  labHost,
   labHosts,
   labProjectName,
 } from '../packages/cli/src/lab-engine.mjs'
 import { aliasesOverride, withLabNames } from '../packages/cli/src/lab-entry.mjs'
+import { firestoreGateway } from '../packages/cli/src/lab-firestore.mjs'
 import { diagnoseReach, probeOrigin } from '../packages/cli/src/lab-network.mjs'
 import { changedProjectWarnings, registerLabProject } from '../packages/cli/src/lab-register.mjs'
 import { isPlainName } from '../packages/cli/src/lab-shared-names.mjs'
@@ -150,14 +152,16 @@ function server(...given) {
 
 test('a lab that switches gets a new project, and its old one when it switches back', async () => {
   const plain = ['old', PLAIN, 'http://shop-0123abcd-api:4000']
-  const made = { kind: 'changed', projectId: 'made', before: 'old', isNew: true }
+  const oldGateway = { kind: 'none' }
+  const of = { oldGateway, taken: 'whole' }
+  const made = { kind: 'changed', projectId: 'made', before: 'old', isNew: true, ...of }
   assert.deepEqual(await server(plain).register('old', SECURE), made)
   // After `kovo lab down` nothing on this computer names the project.
   assert.deepEqual(await server(plain).register(null, SECURE), made)
-  const back = { kind: 'changed', projectId: 'old', before: 'new', isNew: false }
+  const back = { kind: 'changed', projectId: 'old', before: 'new', isNew: false, ...of }
   assert.deepEqual(await server(plain, ['new', SECURE]).register('new', PLAIN), back)
 
-  const same = projectId => ({ kind: 'registered', projectId })
+  const same = projectId => ({ kind: 'registered', projectId, ...of })
   assert.deepEqual(await server(plain, ['new', SECURE]).register('new', SECURE), same('new'))
   // Another port or service is no other form: the project stays, and gets the address.
   const moved = server(plain)
@@ -171,15 +175,39 @@ test('a lab that switches gets a new project, and its old one when it switches b
   assert.deepEqual(await server(['x', 'https://app-a.example']).register('x', SECURE), same('x'))
 })
 
-test('the boot says so, and names the command that adds the accounts again', t => {
+test("a secure lab's Firestore has an address of the same form, so another port of the app keeps the project", async () => {
+  const gateway = firestoreGateway('app-a', name => labHost({ project, form: 'secure' }, name))
+  assert.equal(gateway.origin, 'http://firestore.shop-0123abcd.localhost:8080')
+  const moved = await server(['p', SECURE, gateway.origin]).register(
+    'p',
+    SECURE.replace('3000', '4000'),
+  )
+  assert.deepEqual([moved.kind, moved.projectId], ['registered', 'p'])
+})
+
+test('the boot says so, and what fits the accounts of the project it has now', t => {
   const ctx = { platform: 'linux' }
-  assert.deepEqual(changedProjectWarnings(ctx, { kind: 'registered', projectId: 'p' }), [])
-  const said = isNew =>
-    changedProjectWarnings(ctx, { kind: 'changed', projectId: 'p2', before: 'p1', isNew })[0]
+  const notAsked = () => assert.fail('the lab file is read only for a changed project')
+  const same = { kind: 'registered', projectId: 'p' }
+  assert.deepEqual(changedProjectWarnings(ctx, same, notAsked), [])
+  const said = (isNew, lists = true) => {
+    const changed = { kind: 'changed', projectId: 'p2', before: 'p1', isNew }
+    return changedProjectWarnings(ctx, changed, () => lists)[0]
+  }
   assert.equal(said(true).code, 'lab_project_changed')
   assert.match(said(true).message, /made a new project for it \(p2\).*project before \(p1\)/)
   assert.match(said(true).message, /`kovo persona add --all-lab-accounts --project p2 --json`/)
+  assert.match(said(true).message, /To add the accounts here, run `kovo persona add --all-lab/)
+  // Turned back, the accounts are there: only what the lab file lists since then is missing.
   assert.match(said(false).message, /uses the project again that it had at this address \(p2\)/)
+  assert.match(said(false).message, /The accounts and findings it had at this address are in it/)
+  assert.match(said(false).message, /Only for accounts that .* lists since then, run `kovo persona/)
+  assert.doesNotMatch(said(false).message, /To add the accounts here|--login-url/)
+  // A lab file without accounts: the command would only fail.
+  for (const isNew of [true, false])
+    assert.doesNotMatch(said(isNew, false).message, /--all-lab-accounts/)
+  assert.match(said(true, false).message, /add each one with its own `kovo persona add` again/)
+  assert.match(said(false, false).message, /are in it as before\.$/)
 
   // A later "healthy" is about the lab as it stands.
   const home = mkdtempSync(join(tmpdir(), 'kovo-secure-address-'))

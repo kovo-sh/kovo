@@ -75,6 +75,8 @@ export interface PageIoDeps {
   readonly secrets: SecretPlaceholderCustody
   readonly origin: string
   readonly origins: readonly string[]
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncoveredOrigins: ReadonlySet<string>
   readonly gate: <T>(op: () => Promise<T>) => Promise<T>
   readonly callScript: (
     fn: (...a: unknown[]) => unknown,
@@ -162,6 +164,7 @@ export function pageIoOf(
   const scope: BrowserUrlScope = {
     base: deps.origin,
     allowed: new Set([deps.origin, ...deps.origins]),
+    uncovered: deps.uncoveredOrigins,
     emitCounter: deps.emitCounter,
   }
   const mask = (t: string): string => redactExactValues(deps.mask(t), [...revealed.values()])

@@ -45,7 +45,7 @@ import { readSeed } from './lab-emulate.mjs'
 const SERVICES_DIR = fileURLToPath(new URL('../assets/emulate-compat/services/', import.meta.url))
 export const USES = /** @type {const} */ (['fake', 'test', 'off'])
 /** An environment variable name, as `vendors.<name>.webhookSecretEnv` must give one. */
-const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
+export const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
 /** @type {Promise<{ file: string, mod: any }[]> | null} */
 let services = null

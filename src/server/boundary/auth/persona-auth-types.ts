@@ -21,7 +21,7 @@ import type { PersonaSignIn } from '../custody/lab-sign-in-providers.ts'
 import type { PersonaLoginAdapter, PersonaLoginConfig } from '../../../domain.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { AccountAnswer } from './account-answers.ts'
-import type { HeldBackRequest, SignInObservation } from './sign-in-seen.ts'
+import type { HeldBackRequest, SignInObservation, UnopenedPage } from './sign-in-seen.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
@@ -133,6 +133,8 @@ export interface AuthenticateResult {
   accountAnswers: readonly AccountAnswer[]
   /** What Kovo kept the page of the sign-in from sending although the account signed in; empty as for `pageGets`. */
   heldBack: readonly HeldBackRequest[]
+  /** The last page of the browser that signed in, when it did not open; null when it did, and for a sign-in that drove no page. */
+  unopenedPage: UnopenedPage | null
   /** Composite v6 session (cookies/headers/storage bundle) for per-worker clone seeding. */
   session?: MintedPersonaSession
 }

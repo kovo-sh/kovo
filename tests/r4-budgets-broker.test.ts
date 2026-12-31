@@ -21,7 +21,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
  */
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 
 import {
   DEFAULT_MAX_REDACTED_SECRETS_PER_RUN,
@@ -29,7 +29,7 @@ import {
   RedactionCapacityError,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import type { Store } from '../src/server/store.ts'
 import {
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_ENV_KEYS,
@@ -39,6 +39,7 @@ import {
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const APP_ORIGIN = 'https://app.r4-budgets.test'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -52,7 +53,10 @@ function makeScopePolicy(runId: string): ScopePolicy {
   }
 }
 
-function makeGrant(options: { runId: string; storage?: SecondOrderStore }): Grant {
+/** The stored run holds the mode its scope policy names. */
+const staging = (id: string) => ({ id, environmentMode: 'staging_isolated' as const })
+
+function makeGrant(options: { runId: string; storage?: Store }): Grant {
   return {
     origin: APP_ORIGIN,
     tier: 3,
@@ -65,19 +69,8 @@ function makeGrant(options: { runId: string; storage?: SecondOrderStore }): Gran
   }
 }
 
-function makeRecordingEventStore() {
-  const events: Array<{ runId: string | null; kind: string; message: string; detail?: Record<string, unknown> }> = []
-  const store: SecondOrderStore = {
-    insertSecondOrderCanary: () => { throw new Error('unused') },
-    event: (runId, kind, message, detail) => {
-      events.push({ runId, kind, message, detail })
-    },
-  }
-  return { store, events }
-}
-
 test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar succeed with flat registry size and active redaction', async () => {
-  const { store, events } = makeRecordingEventStore()
+  const { store, events } = realRunStore(after, { runs: [staging('run-rot-10k')], expectNoCanary: true })
   // 2,500 rotations = 156x the 16-slot cap: the same slot-reuse invariant as any larger total, at 1/4 the wall time.
   const TOTAL_ROTATIONS = 2_500
   const MID_ROTATION = TOTAL_ROTATIONS / 2
@@ -158,7 +151,7 @@ test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar
   }
 
   assert.equal(seq, TOTAL_ROTATIONS)
-  assert.equal(events.filter(e => e.kind === 'broker.redaction_capacity_exceeded').length, 0)
+  assert.equal(events('broker.redaction_capacity_exceeded').length, 0)
   assert.equal(brokerRunStateCounts(broker, 'run-rot-10k').redactedSecrets, 2, 'only the 2 active slots (session cookie + CSRF) remain registered')
   assert.ok(maxObservedActive <= 2, `active secret registry stayed flat (max=${maxObservedActive})`)
 
@@ -274,7 +267,7 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
 })
 
 test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating requests and never discards already-sent mutation evidence', async () => {
-  const { store, events } = makeRecordingEventStore()
+  const { store, events } = realRunStore(after, { runs: ['run-cap-presend', 'run-cap-burst'].map(staging), expectNoCanary: true })
   let transportCalls = 0
 
   const transport = async (url: URL): Promise<RawHttpResponse> => {
@@ -350,7 +343,7 @@ test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating re
     },
   )
   assert.equal(transportCalls, callsBeforeMutate, 'ZERO wire sends allowed once redaction cap is full for a mutating request')
-  const preSendEvent = events.find(e => e.kind === 'broker.redaction_capacity_exceeded' && e.detail?.phase === 'pre_send')
+  const preSendEvent = events('broker.redaction_capacity_exceeded').find(e => e.detail.phase === 'pre_send')
   assert.ok(preSendEvent, 'pre-send denial must emit structured broker.redaction_capacity_exceeded telemetry')
 
   // Case B: Mutating POST sent with headroom (2/3) receives 2 new cookies -> evidence is preserved + scrubbed,
@@ -431,7 +424,7 @@ test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & h
   assert.deepEqual(clamped, RUN_SAFETY_BUDGET_HARD_CEILINGS)
 
   // Capacity high-watermark warning telemetry fires at >=80% utilization
-  const { store, events } = makeRecordingEventStore()
+  const { store, events } = realRunStore(after, { runs: [staging('run-warn')], expectNoCanary: true })
   const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url) => ({
@@ -452,7 +445,7 @@ test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & h
         egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: `/s${i}`, runId: 'run-warn', session: 's1' }, grant, signal)
     }
-    const warnEvents = events.filter(e => e.kind === 'broker.redaction_capacity_warning')
+    const warnEvents = events('broker.redaction_capacity_warning')
     assert.equal(warnEvents.length, 1, 'high-watermark warning should emit once at >=80% utilization')
     assert.equal(warnEvents[0]?.detail?.activeCount, 4)
     assert.equal(warnEvents[0]?.detail?.cap, 5)

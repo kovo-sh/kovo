@@ -8,7 +8,10 @@
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage } from 'node:http'
+import { resolve } from 'node:path'
 import { before, describe, test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import type { LabVendorRoutes } from '../src/domain.ts'
 import { LAB_OIDC_ISSUER } from '../src/domain/lab-vendor-routes.ts'
 import type {
   AuthBrowserLocator,
@@ -33,12 +36,21 @@ import {
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { postForm, startIdpLab, type IdpLab } from './helpers/lab-idp-lab.ts'
-import { ON_LOAD_WRITE, signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
+import {
+  ON_LOAD_WRITE,
+  routedProvider,
+  signInFlowApp,
+  type FlowRoute,
+} from './helpers/sign-in-flow-app.ts'
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+const load = async (rel: string): Promise<any> =>
+  await import(pathToFileURL(resolve(import.meta.dirname, '../packages/cli', rel)).href)
+const cli = await load('src/persona-sign-in-observed.mjs')
+const { refusalPage } = await load('assets/lab-workos/page.mjs')
 const GOOGLE = 'https://accounts.google.com'
 const READS = ['POST /api/auth.info', 'POST /api/auth.config']
 
@@ -184,11 +196,108 @@ describe('a page that posts for its settings before it shows two providers, in C
     assert.equal(app.writes.filter(write => write === 'POST /api/guest').length, 1)
     assert.deepEqual(app.signedIn, [])
   })
+
+  /** Why the account of `provider` did not sign in at `/login`, at the usual address of a lab, and what the CLI advises. */
+  const failedAt = async (
+    app: Awaited<ReturnType<typeof signInFlowApp>>,
+    vendorRoutes: LabVendorRoutes,
+    provider: 'google' | 'sso' | null,
+  ) => {
+    const origin = `http://shop-0123abcd-web:${new URL(app.origin).port}`
+    const via = provider === null ? {} : { provider }
+    const failed = await signInAt(origin, { vendorRoutes, timeoutMs: 3_000, ...via })
+    assert.ok(failed instanceof PersonaAuthError, String(failed))
+    const seen = cli.parseSignInObservation(JSON.parse(JSON.stringify(failed.observation)))
+    const [fix] = cli.signInObservationFix(seen, ['ada'], 'project-1', null)
+    return { message: failed.message, kind: failed.observation?.cause.kind, fix }
+  }
+  const SETTING = 'set `"secureAddress": true` in .kovo/lab.json and boot the lab again'
+
+  test('a page that throws in place of its controls is quoted, and the setting named when it can be why', async t => {
+    if (missing !== null) return t.skip(missing)
+    const google = { redirectUris: ['/callback'] }
+    const lab = await startIdpLab(t, { google, accounts: [ACCOUNT] }, [APP])
+    const failedWith = async (script: string) => {
+      const body = `<div id="root"></div><script>${script}</script>`
+      return await failedAt(
+        await signInFlowApp(t, { 'GET /login': { body } }),
+        lab.routes,
+        'google',
+      )
+    }
+    const token = '9f3c1a7be0d2445f8a61'
+    const said = `sdk-js must run on a secure origin. See https://docs.example.test/faq?code=${token}#why or ${token}`
+    const insecure = await failedWith(
+      `if (crypto.subtle === undefined) throw new Error(${JSON.stringify(`${said}\nstack`)})`,
+    )
+    assert.equal(insecure.kind, 'no_provider_control')
+    assert.ok(
+      insecure.message.includes(
+        '; Kovo followed 0. The page itself threw an error: "sdk-js must run on a secure origin. See ' +
+          'https://docs.example.test/faq or [redacted]". The page at http://shop-0123abcd-web:',
+      ),
+      insecure.message,
+    )
+    assert.ok(insecure.message.endsWith(`If the sign-in needs it, ${SETTING}.`), insecure.message)
+    assert.match(insecure.fix.text, /keep the persona and correct that error first$/)
+
+    const other = await failedWith("throw new TypeError('settings.domain is missing')")
+    assert.match(other.message, / threw an error: "settings\.domain is missing"\.$/)
+    const silent = await failedWith('')
+    assert.match(silent.message, /; Kovo followed 0\.$/)
+  })
+
+  test("an error page of the lab's own provider is shown with its words, whoever sent the browser there", async t => {
+    if (missing !== null) return t.skip(missing)
+    const google = { redirectUris: ['/callback'] }
+    const lab = await startIdpLab(t, { google, accounts: [ACCOUNT] }, [APP])
+    const { clientId } = lab.config.providers[0]?.client ?? assert.fail('no client')
+    const query = new URLSearchParams({
+      ...{ client_id: clientId, response_type: 'code', scope: 'openid', state: 'st-1' },
+      redirect_uri: `${APP}/elsewhere`,
+    })
+    const location = `${AUTHORIZE.google}?${query}`
+    const app = await signInFlowApp(t, { 'GET /login': { status: 302, headers: { location } } })
+    // An account that names its provider, and one that does not.
+    for (const provider of ['google', null] as const) {
+      const { message, kind, fix } = await failedAt(app, lab.routes, provider)
+      assert.equal(kind, 'provider_refused_app')
+      assert.match(
+        message,
+        /^The lab's sign-in provider refused the request that http:\S+\/login led to, .* it answered GET https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth with HTTP 400 and said "invalid_request: redirect_uri is not registered"\. The app asked to be sent back to http:\/\/app-a-web:3000\/elsewhere\.$/,
+      )
+      assert.ok(!message.includes(clientId) && !message.includes(SETTING))
+      assert.match(
+        fix.text,
+        /`redirectUris` .*\(the app asks for http:\/\/app-a-web:3000\/elsewhere\)/,
+      )
+      assert.equal(fix.command, 'kovo lab boot --json')
+    }
+
+    // The WorkOS service answers with a page.
+    const why = `The redirect_uri of the request is not registered, by its exact text. Registered: ${APP}/callback.`
+    const page = refusalPage(400, 'redirect_uri_not_registered', why)
+    const workos = await routedProvider(t, 'workos', () => ({
+      status: page.status,
+      body: page.body,
+    }))
+    const led = await signInFlowApp(t, {
+      'GET /login': {
+        ...{ status: 302, headers: { location: `${workos.origin}/user_management/authorize` } },
+      },
+    })
+    const { message } = await failedAt(led, workos.routes, 'sso')
+    assert.ok(
+      message.endsWith(`HTTP 400 and said "This does not work in the lab ${why}".`),
+      message,
+    )
+  })
 })
 
 const APP = 'http://app-a-web:3000'
 const ONLY_GOOGLE: PersonaSignIn = {
   ...{ idpOrigins: [GOOGLE], assetOrigins: [], listedOrigins: [], publicHeaders: [] },
+  gateway: { kind: 'none' },
   ...{ emailCode: { kind: 'none' }, vendorRoutes: { kind: 'none' } },
 }
 /** What a scripted button does: go to a provider, sign a guest in, or open another page that also renews a cookie. */

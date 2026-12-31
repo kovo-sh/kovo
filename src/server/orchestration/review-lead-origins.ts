@@ -5,10 +5,10 @@
 import { ownWitnessRefOf, storedWitnessSnapshotIds } from '../../lead.ts'
 import { posterOf, type LeadOrigin } from '../observability/post-loop-verdict-records.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import type { Store } from '../store.ts'
+import type { StorePart } from '../store.ts'
 
 export function reviewLeadOriginsOf(
-  storage: Pick<Store, 'client' | 'listBoardMessages'>,
+  storage: StorePart<'client' | 'listBoardMessages'>,
   runId: string,
   leads: readonly StoredVerificationLead[],
   boardLeads: readonly { readonly id: string }[],

@@ -33,6 +33,11 @@ line, or the `npx` or `npm` line with `@latest` (`@next` for a prerelease). Its 
 An install made with `KOVO_INSTALL_REF` set to one commit has no update; install a branch or the newest release instead.
 When Kovo itself says to update, it prints the exact command for this install.
 
+If an update does not work, its error says whether the version before can still open Kovo's database; when it cannot,
+`remediation[].command` is `kovo upgrade --back --json`, which puts back the copy that Kovo saved before it changed the
+database. What was done in Kovo since the update is lost to the older version, so it answers `needs_human` first: ask the
+user, and only after a yes run its `remediation[].command`. Then run the commands it returns, which install and start the version before.
+
 ## Setting up on a remote machine (SSH)
 
 Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
@@ -321,10 +326,15 @@ own redirect to HTTPS.
 
 The log says "connection refused", or the server gets an answer of its own. `curl` and PHP's curl extension look for every `.localhost` name
 in their own container. Give that setting the plain service name, such as `http://api:3001`; `extra_hosts` does not help. When the app has
-one setting for the browser and the server, take `secureAddress` out again.
+one setting for the browser and the server, take `secureAddress` out again. `kovo lab boot` (warning `secure_name_between_containers`),
+`kovo persona test` and `kovo lab logs` name the address to write when a log has such a name beside an error.
 
-The same holds for the commands in a report that repeat a finding: outside the lab such an address leads to the reader's own computer. Run
-them on the computer that runs the lab, and publish the port that the report names (`"127.0.0.1:3000:3000"` under `ports`) first.
+## A command of a report does not reach the app
+
+Outside the lab, no lab address leads to the app, with or without `secureAddress`. Run the commands that repeat a finding on the computer
+that runs the lab, and publish the port that the report names (such as `"127.0.0.1:24817:3000"` under `ports`) first, then boot again. The
+command leads there with `--connect-to`, so the app sees its own name and port. When something else has that port, take another one in the
+lab file and in the command.
 
 ## A service needs longer than the start waits
 

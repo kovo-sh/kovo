@@ -43,7 +43,7 @@ export function recordWrite(
       ...{ id: randomUUID(), assignmentId, origin, finalOrigin: origin, redirectOrigins: [] },
       ...{ method: 'POST', pathAndQuery, personaHandle: 'alice', status, forkId },
       ...{ mediaType: 'application/json', reqHeaders: {}, respHeaders: {}, bodyPreview: '{}' },
-      ...{ bodySha256: '0'.repeat(64), secretMatches: [], durationMs: 1 },
+      ...{ bodySha256: '0'.repeat(64), extent: 'whole', secretMatches: [], durationMs: 1 },
     })
     .run()
 }

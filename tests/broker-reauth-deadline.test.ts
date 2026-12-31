@@ -18,12 +18,12 @@ import type { CanaryBroker } from '../src/server/boundary/transport/canary-broke
 import type { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { WorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import type { LabRunner } from '../src/server/lab-runner.ts'
-import type { Store } from '../src/server/store.ts'
 import { composeExecutionServices } from '../src/server/app/compose/compose-app.ts'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { expiredAt } from './helpers/refresh-trigger.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const APP_ORIGIN = 'https://app.reauth-deadline.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -205,7 +205,7 @@ test('composed broker threads the caller signal into the real PersonaAuthManager
   const canaryBroker = {} as CanaryBroker
   const personaAuth = new PersonaAuthManager()
   const services = composeExecutionServices(
-    {} as Store,
+    realRunStore(fn => t.after(fn), { runs: ['run-1'] }).store,
     { isDisposed: true, hasCanaryBroker: () => false, canaryBroker, attachCanaryBroker: () => {} },
     {
       personaAuth,

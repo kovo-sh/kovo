@@ -26,7 +26,6 @@ interface RecoverablePageHop {
   readonly navigation: TappedNavigation
   readonly hasOriginAnswered: (origin: string) => boolean
   readonly method: string
-  readonly followRedirects: boolean
   readonly admission: { readonly hopCustody: HopCustody; readonly round: RuntimeHopRound }
   /** Ends a wait: the page closed, or its round or visit ended. */
   readonly signal: AbortSignal
@@ -58,7 +57,7 @@ export function sendPageHop<T>(hop: RecoverablePageHop, send: () => Promise<T>):
       const policyOf = resolveOriginRecoveryPolicies(normalizeRunKey(hop.runId), hop.runtime())
       return sendThroughOriginRecovery(
         sendHop,
-        resendScopeOf(hop.followRedirects),
+        resendScopeOf(false),
         signal,
         policyOf(hop.origin),
         onWait,

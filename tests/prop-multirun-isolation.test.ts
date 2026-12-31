@@ -769,6 +769,7 @@ test('Prop 3: broker 401 invokes single-flight reauth exactly once across concur
       reqHeaders: { ...res.reqHeaders, Authorization: `Bearer ${ROTATED_TOKEN}` },
       respHeaders: { ...res.respHeaders, 'x-echo-credential': ROTATED_TOKEN },
       body: `{"ok":true,"rawEcho":"${ROTATED_TOKEN}","staleEcho":"${EXPIRED_TOKEN}"}`,
+      extent: 'whole',
       durationMs: res.durationMs,
       secrets,
       secretMatches: res.secretMatches,
@@ -1002,6 +1003,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
       reqHeaders: {},
       respHeaders: { 'content-type': 'application/json' },
       body: JSON.stringify({ run: 'A', idx: i }),
+      extent: 'whole',
       durationMs: 3,
     })
     store.addFact(runA, workerA, {
@@ -1069,6 +1071,7 @@ test('Prop 5: deleting runA while runB is actively writing events, facts, exchan
         reqHeaders: httpRes.reqHeaders,
         respHeaders: httpRes.respHeaders,
         body: httpRes.body,
+        extent: 'whole',
         durationMs: httpRes.durationMs,
       })
       expectedExchangeIds.push(ex.id)

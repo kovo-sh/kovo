@@ -27,20 +27,27 @@ import { WORKOS } from './lab-workos.mjs'
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {{ path: string, content: string }} ServiceFile
  * @typedef {{ kind: 'fine' } | { kind: 'refused', services: import('./lab-boot-result.mjs').FailedLabService[], hint: string }} LabFit
- * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app
+ * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string },
+ *   names: Record<string, string> }} LabAround `appHosts`: the names Kovo opens the app
  *   under, to which a mailed link may lead back; `appOrigins`: where it opens the app itself, one for each it may turn out to be;
- *   `signIn`: whether the lab has a sign-in provider of its own too
+ *   `signIn`: whether the lab has a sign-in provider of its own too; `names`: the variables Kovo gives the lab file (`lab-own-names.mjs`)
  * @typedef {LabAround & { home: string, listen: { host: string, port: number, certFile: string, keyFile: string } }} ServicePlace
  *   `home`: where the volume is in the service
+ * @typedef {{ networks: string[], aliasOf: (name: string) => string }} LabNames `networks`: the keys of the lab's networks; `aliasOf`: a
+ *   name that only this lab has, the one in its addresses (`labHost`)
+ * @typedef {'none' | 'supabase' | 'server_too_old'} LabGatewayOf which other service of the lab has the one address beside the app's
+ *   that a scan tests (`lab-register.mjs`), if any; `server_too_old`: nobody has it, because Kovo's server cannot guard it yet
  * @typedef {{ service: string, files: (leaf: { cert: string, key: string }) => ServiceFile[],
  *   waitedFor: Record<string, { condition: string }>,
- *   containers: (labels: Record<string, string>) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
+ *   containers: (labels: Record<string, string>, lab: LabNames) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
  *   another service with a host of its own: its files, what the app waits for, and what compose gets for it
  * @typedef {{ name: string, what: string, turnOn: string, failing: string, endsWith: string | null,
  *   mistake: ((logTail: string[], words: { again: string, retry: string }) => string | null) | null }} OwnContainer
  *   `what`: "a name Kovo gives ..."; `turnOn`: "turn on ...", in place of a service of the lab file's own; `failing`: "... did not
  *   start"; `endsWith`: the container it waits for and ends with, which is blamed first; `mistake`: what to say when its log shows that
  *   a file of the app is why it did not start, null when it does not
+ * @typedef {import('./lab-engine.mjs').AddressForm} AddressForm
+ * @typedef {{ code: 'neon_needs_secure_address', message: string }} ServiceWarning
  * @typedef {{ name: string, what: string }} OwnVolume `what`: "which Kovo gives ..."
  * @typedef {{ kind: 'accounts', accounts: { email: string, password: string, persona?: unknown }[] }
  *   | { kind: 'invalid', reason: string }} ServiceAccounts
@@ -75,8 +82,10 @@ import { WORKOS } from './lab-workos.mjs'
  *   signInVia: (repo: string) => 'form' | 'sso',
  *   accountsAt: string,
  *   accounts: (repo: string) => ServiceAccounts,
- *   refuses: (on: On, model: any) => LabFit,
- *   report: (on: On) => { untested: string[], note: string },
+ *   refuses: (on: On, model: any, aliasOf: LabNames['aliasOf']) => LabFit,
+ *   events: (on: On) => { url: string, secretEnv: string } | null,
+ *   report: (on: On, form: AddressForm, gatewayOf: LabGatewayOf) => { untested: string[], note: string },
+ *   warnings: (on: On, form: AddressForm) => ServiceWarning[],
  * }} SignInService
  *   `name`: of the block in `.kovo/lab.json`, and of the vendor in routes and reports;
  *   `label`: what the messages call it, before the word "service";
@@ -93,7 +102,10 @@ import { WORKOS } from './lab-workos.mjs'
  *   `signInVia`: where the accounts sign in, on the app's own form or on a sign-in page of the lab, as the block says;
  *   `accountsAt`: where `.kovo/lab.json` lists them;
  *   `accounts`: those of the block that can sign in, none without the block;
- *   `refuses`: a lab file that turns on what the vendor does not do
+ *   `refuses`: a lab file that turns on what the vendor does not do, or gives a service the name of one of the entry's;
+ *   `events`: where the service sends the app its signed events, and the variable of `.kovo/.env` with their secret, null for a service
+ *   that sends none. One that does tells what became of them as `lab-workos/events.mjs` does ({@link eventsCommand});
+ *   `report`, `warnings`: what the ready message and its warnings say, for a lab with addresses of that form
  */
 /** @typedef {{ entry: SignInService<any>, on: any }} ServiceOn a service that `.kovo/lab.json` turns on, and its block as read */
 
@@ -139,6 +151,8 @@ const run = (entry, module) =>
   ['node', `${TRUST_DIR}/${entry.name}/lab-${entry.name}/${module}`, `${TRUST_DIR}/${settingsFile(entry)}`]
 /** The check of the running service, as its container starts it. @param {SignInService<any>} entry */
 export const checkCommand = entry => run(entry, 'check.mjs')
+/** What has the running service tell the app of the lab's accounts, and says what the app answered. @param {SignInService<any>} entry */
+export const eventsCommand = entry => run(entry, 'events.mjs')
 
 /**
  * The services `.kovo/lab.json` turns on, each block checked.
@@ -216,9 +230,10 @@ export function withServiceFiles(transparent, services, lab) {
  * but for those that a service itself waits for.
  * `egressOverride` puts them on the lab networks and mounts their files.
  * @param {string} aliases the override's services so far, JSON @param {any} model the lab file's normalized model
- * @param {ServiceOn[]} services @param {TransparentPlan} transparent {@link withServiceFiles} @returns {string}
+ * @param {ServiceOn[]} services @param {TransparentPlan} transparent {@link withServiceFiles} @param {LabNames['aliasOf']} aliasOf
+ * @returns {string}
  */
-export function withSignInServices(aliases, model, services, transparent) {
+export function withSignInServices(aliases, model, services, transparent, aliasOf) {
   if (services.length === 0) return aliases
   if (transparent.kind !== 'on') throw new Error('the sign-in services of the lab have no files')
   const parsed = JSON.parse(aliases)
@@ -257,7 +272,7 @@ export function withSignInServices(aliases, model, services, transparent) {
     if (entry.volume !== null) parsed.volumes[entry.volume] = {}
     Object.assign(parsed.volumes, container.volumes)
     for (const other of beside) {
-      const more = other.containers(labelsOf(other.service))
+      const more = other.containers(labelsOf(other.service), { networks: Object.keys(model.networks ?? {}), aliasOf })
       Object.assign(composed, more.services)
       Object.assign(parsed.volumes, more.volumes)
     }
@@ -284,11 +299,11 @@ export function recordsSignInServices(override, services) {
 
 /**
  * The services of the lab file that turn on what a vendor does not do, and why the lab does not start with them.
- * @param {ServiceOn[]} services @param {any} model the lab file's normalized model @returns {LabFit}
+ * @param {ServiceOn[]} services @param {any} model the lab file's normalized model @param {LabNames['aliasOf']} aliasOf @returns {LabFit}
  */
-export function checkServicesLab(services, model) {
+export function checkServicesLab(services, model, aliasOf) {
   for (const { entry, on } of services) {
-    const fit = entry.refuses(on, model)
+    const fit = entry.refuses(on, model, aliasOf)
     if (fit.kind === 'refused') return fit
   }
   return { kind: 'fine' }
@@ -296,13 +311,20 @@ export function checkServicesLab(services, model) {
 
 /**
  * The ready message's entries. A host that the lab's own sign-in provider also answers for stands in the entry of that one.
- * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @returns {import('./lab-vendors.mjs').VendorReport[]}
+ * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @param {AddressForm} form of the lab's addresses
+ * @param {LabGatewayOf} gatewayOf @returns {import('./lab-vendors.mjs').VendorReport[]}
  */
-export function serviceReports(services, signInRoutes) {
+export function serviceReports(services, signInRoutes, form, gatewayOf) {
   return services.map(({ entry, on }) => {
-    const { untested, note } = entry.report(on)
+    const { untested, note } = entry.report(on, form, gatewayOf)
     const own = entry.routes(on, []).filter(({ host }) => !signInRoutes.some(route => route.host === host))
     const routes = own.map(({ host, label }) => `${host} -> Kovo's ${label}`)
     return { vendor: entry.name, use: 'fake', decidedBy: 'kovo', untested, note, routes }
   })
 }
+
+/**
+ * What keeps Kovo from signing in to the app as the lab stands.
+ * @param {ServiceOn[]} services @param {AddressForm} form of the lab's addresses @returns {ServiceWarning[]}
+ */
+export const serviceWarnings = (services, form) => services.flatMap(({ entry, on }) => entry.warnings(on, form))

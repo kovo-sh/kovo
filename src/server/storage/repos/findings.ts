@@ -18,6 +18,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm'
 import type { Finding, OwaspCategory } from '../../../domain.ts'
 import type { OriginPolicy } from '../../core/dedup/composite-chain-dedup.ts'
+import type { CapturedResponseExtent } from '../../core/http/sealed-stored-body.ts'
+import { MAX_REDACT_INPUT_BYTES } from '../../core/redact/redact-heuristic.ts'
 import { isTerminalRunStatus } from '../../run-status.ts'
 import {
   RECORD_COVERAGE_CONTRACT, appendCoverageEvidenceMetadata, categoryToOwaspCoverageCategory,
@@ -79,6 +81,8 @@ export class FindingsRepository extends FindingsInventoryRepository {
     reqHeaders: Record<string, string>
     respHeaders: Record<string, string>
     body: string
+    /** Whether `body` (or `binaryBody`) is the whole response the app sent. */
+    extent: CapturedResponseExtent
     /** Exact bytes of a binary response body, already cleared of secrets by the broker's binary custody check. */
     binaryBody?: Uint8Array
     durationMs: number
@@ -97,6 +101,9 @@ export class FindingsRepository extends FindingsInventoryRepository {
     const cleanReqHeaders = redactHeaders(input.reqHeaders, secrets)
     const cleanRespHeaders = redactHeaders(input.respHeaders, secrets)
     const bodyPreview = cleanBody.slice(0, 8192)
+    // Each redaction cuts text past its window, and placeholders can push a whole body past it: then the blob is cut too.
+    const cutByRedaction =
+      !input.binaryBody && Math.max(input.body.length, cleanBody.length) > MAX_REDACT_INPUT_BYTES
     let bodyArtifactId: string | null = null
     let bodySha256: string
     if (cleanBody.length > 0) {
@@ -133,6 +140,7 @@ export class FindingsRepository extends FindingsInventoryRepository {
       bodyArtifactId, reqBodyArtifactId, credentialFingerprint: input.credentialFingerprint?.trim() || null,
       wireSeq: nextExchangeWireSeq(this.session.client), ...attribution,
       bodySha256,
+      extent: cutByRedaction ? 'cut' : input.extent,
       secretMatches: sanitizeSecretMatches(input.secretMatches, secrets),
       durationMs: Math.max(0, Math.round(input.durationMs)),
       createdAt: Date.now(),

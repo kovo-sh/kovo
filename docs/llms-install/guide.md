@@ -257,6 +257,9 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    the command in `remediation` that fits it: they pass the answer as `--budget quick|standard|deep` (a custom amount is
    `--budget-usd <n>`, never with `--budget`). Only a first scan asks. A user who starts a later scan in the dashboard
    can pick the matching `$10`, `$25` or `$50` budget chip.
+   Run it in the app's folder and leave `--origin` out: a scan covers every address of the lab's project (the app, its API, the
+   gateway of Supabase or Firestore), and in a lab `--origin` only says which lab. `data.target.covers` lists them. When
+   `data.target.notCovered` is not empty, tell the user which addresses the scan leaves out and why.
    Tell the user the text of each entry in `warnings[]`. `model_credit_below_cap`: the user's OpenRouter balance is below that cap, and
    the scan still starts and stops when credit runs out; let them choose: add credit, or the lower cap it names.
    `budget_too_small`: a budget depends on the model's prices, since it must pay for the first calls and for judging what they
@@ -271,8 +274,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
    top few (`data.verifiedFindings` is sorted by severity) each with its `route` and a one-line impact, and the
    `data.export.report` path when `data.export.kind` is `written`. Two parts of that report say what the scan leaves open: "Not tested"
-   names the services that the lab does not have, "Found but not requested" the routes that Kovo never called. A report without such a
-   part has nothing to say there.
+   names the services that the lab does not have and the addresses that the scan did not cover, "Found but not requested" the
+   routes that Kovo never called. A report without such a part has nothing to say there.
    Tell the user about the findings in `data.liveVerified` too, also when nothing else was found: Kovo saw them on the running app
    and judged them, but did not prove them, so never call them proven. If there are findings, offer to fix them together:
    add Kovo's MCP server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.

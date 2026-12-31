@@ -706,7 +706,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     return mintRedirectHopArmIdentity(
       this.wireAuthCustody,
       runKey,
-      this.hopWireAuthInput(s, req, grant, secrets),
+      this.hopWireAuthInput(s, req, grant, s.activeMethod, secrets),
     )
   }
 
@@ -809,6 +809,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       },
       'redaction-projection': ctx => {
         ctx.result = this.projectExchangeResult(s, req, grant, {
+          method: s.activeMethod,
           redirectOrigins: [...s.redirectOrigins],
           redirectPaths: s.redirectPaths,
           redirectOutcome: s.redirectOutcome,

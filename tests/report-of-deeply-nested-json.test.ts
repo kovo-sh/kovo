@@ -41,6 +41,7 @@ const request = (body: string): RecordedRequest => ({
   ...{ pathname: '/', headers: { 'content-type': 'application/json' }, body, sent: [] },
   ...{ status: 200, location: null, mediaType: '', answer: null, answerSha: '' },
   ...{ startedAt: 0, endedAt: 0, forkId: null, isControl: false },
+  productionOrigin: null,
 })
 
 /** What an app says before and after a change, and what the change sends, each below `levels` levels. */

@@ -64,9 +64,10 @@ import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, ownWords, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
-import type { HeldBackRequest, SignInObservation } from './sign-in-seen.ts'
+import type { HeldBackRequest, SignInObservation, UnopenedPage } from './sign-in-seen.ts'
 import { witnessPagesOn } from './signed-in-page-gets.ts'
 import { accountReadOf } from './account-answers.ts'
+import { notAtGateway } from './gateway-account-note.ts'
 import type { AccountAnswer } from './account-answers.ts'
 import type { AccountRead } from './account-read.ts'
 import type { AppSays } from './app-fact.ts'
@@ -111,6 +112,8 @@ interface PersonaAuthTestResult {
   signIn: SignInObservation | null
   /** What Kovo kept the page from sending in the sign-in of this check, which worked; one that failed has it in `signIn`. */
   heldBack: readonly HeldBackRequest[]
+  /** Where the browser of this check's own sign-in was led last, when that page did not open although the sign-in worked; else null. */
+  unopenedPage: UnopenedPage | null
   /** Seconds the server asked to wait on a `rate_limited` outcome; null when it named none, and on every other one. */
   retryAfterSec: number | null
   /** The session the check used: one Kovo already held, or a new sign-in's; null for a stored credential or no session. */
@@ -131,6 +134,8 @@ interface PersonaAuthTestResult {
   lastGoodAt: string | null
   /** What the app did not answer in time, in words, when that ended the check; else null. */
   unanswered: string | null
+  /** Why no request of a scan reaches the lab's gateway as this account, in one sentence; null when one does, or there is none. */
+  notAtGateway: string | null
 }
 
 /** What a check sends: the persona's stored credential, or a sign-in's session (`hint` says how Kovo got it). */
@@ -140,7 +145,10 @@ type CheckedSession =
   | {
       readonly kind: 'signed_in'
       readonly hint: string
+      /** A browser holds what the app gives to every visitor too, so only the check tells whether the app knows the account. */
+      readonly byBrowser: boolean
       readonly heldBack: readonly HeldBackRequest[]
+      readonly unopenedPage: UnopenedPage | null
     }
 
 /** A fresh sign-in either holds a session (`hint` names its adapter) or is itself the verdict of the check. */
@@ -156,8 +164,8 @@ type FreshSignIn =
 /** What a check that never opened its page says of a session and the signed-out answers. */
 const NOTHING_CHECKED = {
   ...{ session: null, signedOut: null, madeUp: null, appSays: null, stillGoodAt: null },
-  lastGoodAt: null,
-  ...{ heldBack: [], accountRead: null, refusal: null, unanswered: null },
+  ...{ lastGoodAt: null, unopenedPage: null },
+  ...{ heldBack: [], accountRead: null, refusal: null, unanswered: null, notAtGateway: null },
 } as const
 
 /**
@@ -413,11 +421,16 @@ async function signInAgain(
       authManager.custodyTelemetry(),
     )
     const secrets = personaSecrets(resolved)
-    const heldBack = authRes.heldBack.map(({ method, url, reason, makesNothing }) => ({
-      ...{ method, makesNothing, url: redact(url, secrets), reason: redact(reason, secrets) },
+    const heldBack = authRes.heldBack.map(({ url, reason, ...held }) => ({
+      ...{ ...held, url: redact(url, secrets), reason: redact(reason, secrets) },
     }))
-    const { pageGets, accountAnswers } = authRes
-    return { kind: 'signed_in', hint, pageGets, accountAnswers, heldBack }
+    const { pageGets, accountAnswers, adapterUsed, unopenedPage: page } = authRes
+    const unopenedPage = page && {
+      ...{ address: redact(page.address, secrets), reason: redact(page.reason, secrets) },
+    }
+    const byBrowser = adapterUsed === 'browser_session'
+    const kept = { heldBack, unopenedPage }
+    return { kind: 'signed_in', hint, byBrowser, pageGets, accountAnswers, ...kept }
   } catch (err) {
     if (err instanceof KillSwitchTrippedError) throw err
     if (ks.isActive(tenantId)) ks.assertAllowed(tenantId)
@@ -527,6 +540,13 @@ async function checkSession(
   }
   const { loginUrl: ownPage, loginApiUrl } = loginTargetsOf(persona.loginConfig)
   const loginUrl = recordedLoginUrl(storage, project.id, ownPage, origin)
+  const nothingAtGateway = notAtGateway(persona)
+  if (nothingAtGateway !== null && origin === persona.labGateway?.origin)
+    return {
+      ...{ ok: false, outcome: 'refused', origin, path: initialPath, method, status: null },
+      ...{ durationMs: 0, signIn: null, retryAfterSec: null, ...NOTHING_CHECKED },
+      ...{ authHint: nothingAtGateway, notAtGateway: nothingAtGateway },
+    }
   checksUnderWay.startsPage(persona.id)
   const asAccount = { persona: persona.handle, onRawResponse }
   const firstAuthRes = await sendCheck(scope, request, 'as the account', asAccount)
@@ -613,13 +633,18 @@ async function checkSession(
   if (res.status >= 300 && res.status < 400 && location) {
     hints.push(`redirect -> ${redact(location, secrets).slice(0, 80)}`)
   }
+  // Right after a sign-in in the browser nothing has expired: the app never took what the browser held for a session.
+  const signedOutNow =
+    session.kind === 'signed_in' && session.byBrowser
+      ? 'The app does not take the browser that just signed in for signed in'
+      : 'Session expired'
   if (finalExpiry.expired && finalExpiry.redirectTarget) {
-    hints.push('Session expired (redirected to login)')
+    hints.push(`${signedOutNow} (redirected to login)`)
   } else if (finalExpiry.reason === 'http_403_session_expired') {
-    hints.push('Session expired (HTTP 403)')
+    hints.push(`${signedOutNow} (HTTP 403)`)
   } else if (finalExpiry.expired && res.status >= 200 && res.status < 300) {
     // A signed-out 2xx (RPC login redirect, protocol denial, anonymous shell); 401/403 keep their hint.
-    hints.push(`Session expired (${finalExpiry.reason})`)
+    hints.push(`${signedOutNow} (${finalExpiry.reason})`)
   }
 
   // Signed-out signals (status, login redirects, RPC redirects) are `classifyAuthState`'s
@@ -713,6 +738,7 @@ async function checkSession(
   if (loginAdapterHint) {
     hints.push(loginAdapterHint)
   }
+  if (nothingAtGateway !== null) hints.push(nothingAtGateway)
 
   const outcome: PersonaAuthTestOutcome = ok
     ? 'ok'
@@ -736,6 +762,7 @@ async function checkSession(
     authHint: redact(hints.join(' · '), secrets),
     signIn: null,
     heldBack: session.kind === 'signed_in' ? session.heldBack : [],
+    unopenedPage: session.kind === 'signed_in' ? session.unopenedPage : null,
     retryAfterSec: outcome === 'rate_limited' ? (limited?.retryAfterSec ?? null) : null,
     session: session.kind === 'stored' ? null : session.kind,
     signedOut,
@@ -743,6 +770,6 @@ async function checkSession(
     ...{ appSays: says, accountRead: null },
     refusal,
     ...{ stillGoodAt: null, lastGoodAt: null },
-    unanswered: check.unanswered,
+    ...{ unanswered: check.unanswered, notAtGateway: nothingAtGateway },
   }
 }

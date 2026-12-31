@@ -104,6 +104,7 @@ function seedComposite(
       reqHeaders: {},
       status: 200,
       body: '{}',
+      extent: 'whole',
     })
   const ex1 = exchange(`/api/${label}/list`)
   const ex2 = exchange(`/api/${label}/read`)

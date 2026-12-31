@@ -67,7 +67,13 @@ export async function repeatableRun(t, origin = APP) {
     const { id } = store.recordExchange({
       ...{ runId: run.id, assignmentId: assignment.id, scopeRevision: run.scopeRevision },
       ...{ origin: APP, finalOrigin: APP, redirectOrigins: [], method, pathAndQuery, status },
-      ...{ personaHandle: 'writer', mediaType: 'application/json', body: answer, durationMs: 0 },
+      ...{
+        personaHandle: 'writer',
+        mediaType: 'application/json',
+        body: answer,
+        extent: 'whole',
+        durationMs: 0,
+      },
       ...{ secrets: [], respHeaders: {}, attribution: { forkId: 'fork-1' } },
       reqHeaders: {
         ...headers,

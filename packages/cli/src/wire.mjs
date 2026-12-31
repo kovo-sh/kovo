@@ -234,6 +234,7 @@ export const SERVER_FNS = Object.freeze({
   projectData: fn('src/actions.ts', 'GET'),
   createProject: fn('src/actions.ts', 'POST'),
   addProjectAsset: fn('src/actions.ts', 'POST'),
+  removeProjectAsset: fn('src/actions.ts', 'POST'),
   runData: fn('src/actions.ts', 'GET'),
   runShellData: fn('src/actions.ts', 'GET'),
   createRun: fn('src/actions.ts', 'POST'),

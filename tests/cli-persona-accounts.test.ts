@@ -977,3 +977,85 @@ test('scan in a lab repo defaults to the lab project and lists its personas for 
   assert.match(env.data.message, /--persona <handle>/)
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.approvedPersonaIds, undefined)
 })
+
+test('persona test names the calls of the Auth0 tenant that the lab does not have', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  mkdirSync(join(repo, '.kovo'))
+  const auth0 = {
+    domain: 'app-a.eu.auth0.com',
+    clients: [{ name: 'web', redirectUris: ['/auth/callback'] }],
+  }
+  const accounts = [{ email: 'alice@app-a.test', password: 'lab-alice' }]
+  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify({ signIn: { auth0, accounts } }))
+  const at = 'kovo-ext: Auth0 stand-in: '
+  const log = [
+    `${at}GET /api/v2/users/auth0%7Calice/organizations is not in the lab (404)`,
+    `${at}GET /api/v2/users/auth0%7Cbob/organizations is not in the lab (404)`,
+    `${at}GET /authorize refused (302 login_required)`,
+  ]
+  let answer = { code: 0, stdout: `${log.join('\n')}\n`, stderr: '' }
+  const asked: string[] = []
+  const runner = async (_cmd: string, args: string[]) => {
+    if (args.includes('logs')) {
+      asked.push(args.join(' '))
+      return answer
+    }
+    return { code: 0, stdout: args.includes('ps') ? 'c-ext\n' : '', stderr: '' }
+  }
+  const test = async () =>
+    JSON.parse(
+      (await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)], { runner })).stdout,
+    )
+  const named = await test()
+  assert.equal(named.status, 'ok')
+  assert.deepEqual(named.data.missingTenantCalls, ['GET /api/v2/users/<id>/organizations'])
+  assert.match(named.data.message, /does not have: GET \/api\/v2\/users\/<id>\/organizations\. /)
+  assert.match(asked[0] ?? '', /logs --since 2026-12-01T00:00:00\.000Z c-ext$/)
+
+  answer = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' }
+  const unread = await test()
+  assert.match(unread.data.message, /could not read which calls .* \(Cannot connect to the Docker/)
+})
+
+test('persona test says which name a server of the app has to use for another one', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const slug = labProjectName(repo).replace('kovo-lab-', '')
+  const host = `orders.${slug}.localhost`
+  const record = (origin: string) =>
+    writeFileSync(
+      join(home, 'labs', `${labProjectName(repo)}.json`),
+      JSON.stringify({ projectId: PROJECT_ID, origin, hostPorts: [] }),
+    )
+  const failed = `Failed to connect to ${host} port 3000 after 0 ms: Couldn't connect to server\n`
+  let log = { code: 0, stdout: '', stderr: failed }
+  const asked: string[] = []
+  const runner = async (_cmd: string, args: string[]) => {
+    if (args.includes('logs')) {
+      asked.push(args.slice(args.indexOf('logs')).join(' '))
+      return args.at(-1) === 'c-web' ? log : { code: 0, stdout: '', stderr: '' }
+    }
+    const rows = 'c-web web Up 1 minute\nc-orders orders Up 1 minute\nc-ext kovo-ext Up 1 minute\n'
+    return { code: 0, stdout: args.includes('ps') ? rows : '', stderr: '' }
+  }
+  const said = async (): Promise<string> => {
+    const args = ['persona', 'test', 'alice', ...conn(home, fake.url)]
+    const env = JSON.parse((await cli(repo, args, { runner })).stdout)
+    assert.equal(env.status, 'ok')
+    return env.data.message
+  }
+  record(`http://web.${slug}.localhost:3000`)
+  assert.ok((await said()).includes(`write \`http://orders:3000\` instead of \`${host}\``))
+  const since = 'logs --since 2026-12-01T00:00:00.000Z'
+  assert.deepEqual(asked.splice(0).sort(), [`${since} c-orders`, `${since} c-web`])
+  log = { code: 0, stdout: `GET http://${host}:3000/ 200\n`, stderr: '' }
+  assert.doesNotMatch(await said(), /Between containers|could not read/)
+  log = { code: 1, stdout: '', stderr: 'no such container' }
+  assert.match(await said(), /could not read what the app logged meanwhile \(no such container\)/)
+  // A lab without such names is not asked.
+  asked.length = 0
+  record(LAB_ORIGIN)
+  await said()
+  assert.deepEqual(asked, [])
+})

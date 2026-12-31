@@ -22,6 +22,7 @@ import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { healthAnswersText, lastHealthAnswer } from './lab-health-check.mjs'
 import { isInEveryLab } from './lab-helpers.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
@@ -30,6 +31,7 @@ import {
 import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { leadsOut, mountMarks, savedMeanwhile } from './lab-saved-files.mjs'
+import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { createApart, emptyAgain } from './lab-shared-volumes.mjs'
 import { signInContainers } from './lab-sign-in-services.mjs'
 import { calledReadyTooEarly, logsOfStart } from './lab-start-logs.mjs'
@@ -245,6 +247,12 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
       return known('start', 'compose_file', down, `${said} Fix ${names} in ${shown}, ${retry}.`)
     const port = refused.services.includes(EGRESS_SERVICE) ? refused.port : null
     if (port !== null) {
+      if (Number(port.published) === engine.kovoPort) {
+        const hint = `The lab did not start${again}: ${port.service} publishes port ${port.published} in ${shown}, and Kovo itself has ` +
+          'that port on this computer, for its dashboard. Publish another one there, such as ' +
+          `${portBeside(engine.kovoPort)}, and leave the port inside the container as it is, ${retry}.`
+        return known('start', 'compose_file', down, hint)
+      }
       const hint = `${said} ${port.service} publishes port ${port.published} in ${shown}, and Docker could not open it on this ` +
         `computer: publish another port there, or stop what uses this one, ${retry}.`
       return known('start', 'compose_file', down, hint)
@@ -254,7 +262,9 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
   }
   const states = await serviceStates(lab)
   const logTailOf = await logsOfStart(engine, boot, lab)
-  const services = await failedServices(logTailOf, model, states, up)
+  const hidden = [...secrets.lab.map(s => ({ ...s, from: LAB_ENV_FILE })), ...secrets.clerk.map(s => ({ ...s, from: secrets.clerkFrom }))]
+  const checkOf = (/** @type {string} */ id) => lastHealthAnswer(engine, id, labSecretScrub(hidden))
+  const services = await failedServices(logTailOf, checkOf, model, states, up)
   /** The log of a service only Kovo's override defines. */
   const ownLogTail = name => logTailOf(name, Buffer.from(override))
   const ext = states.find(s => s.service === LAB_EXT_SERVICE)
@@ -323,11 +333,16 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
       { text: 'Go on with the start: nothing has to change first', command: 'kovo lab boot --json' },
     ])
   const killed = killedNote(oom)
+  const checks = healthAnswersText(services)
   const hint =
-    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}.${killed} ` +
-    `${killed === '' ? 'Fix' : 'If the log tails show another error, fix'} ${shown} using the log tails, ${retry}.`
+    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}.${checks}${killed} ` +
+    `${killed === '' ? 'Fix' : 'If the log tails show another error, fix'} ${shown} using ${checks === '' ? '' : 'that and '}the log tails, ` +
+    `${retry}.`
   return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
 }
+
+/** Another port than Kovo's own, easy to tell from it. @param {number} port */
+const portBeside = port => (port + 10_000 < 65_536 ? port + 10_000 : port - 10_000)
 
 /**
  * What a failure calls the containers that every lab has. `kovo-ext` has a diagnosis of its own, as the Supabase stack does, and the
@@ -462,9 +477,9 @@ export async function leftRunning(ctx, lab, repo) {
   return ` What runs of the lab goes on running (${names}), for \`kovo lab logs --json\` and for the next boot; \`${stop}\` stops it.`
 }
 
-/** Every declared service with its health (a one-shot that exited 0 is done) and log tail; the failing compose output
- * when no container exists. */
-async function failedServices(logTailOf, model, states, up) {
+/** Every declared service with its health (a one-shot that exited 0 is done), log tail and the answer of its own check when that failed;
+ * the failing compose output when no container exists. */
+async function failedServices(logTailOf, checkOf, model, states, up) {
   const oneShots = oneShotServices(model)
   const services = []
   for (const name of Object.keys(model.services).sort()) {
@@ -472,7 +487,9 @@ async function failedServices(logTailOf, model, states, up) {
     const healthy =
       state !== undefined &&
       ((state.state === 'running' && (state.health === '' || state.health === 'healthy')) || completedOneShot(state, oneShots))
-    services.push({ name, healthy, logTail: state === undefined ? boundedLogTail(up.stderr) : await logTailOf(name) })
+    const check = state === undefined || healthy || state.health === '' ? null : await checkOf(state.id)
+    const logTail = state === undefined ? boundedLogTail(up.stderr) : await logTailOf(name)
+    services.push({ name, healthy, logTail, ...(check === null ? {} : { check }) })
   }
   return services
 }

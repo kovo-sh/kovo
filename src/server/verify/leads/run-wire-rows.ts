@@ -306,8 +306,8 @@ function requestBodyOf(
 export type WireRowEvent = 'hydrated' | 'request_unreadable'
 
 /**
- * The run's answered broker rows in record order with their recorded planes, hydrated one at a time. A response body that
- * fails its hash check rides under the broker cut mark (served, content unknown); an unreadable request body is reported
+ * The run's answered broker rows in record order with their recorded planes, hydrated one at a time. A response body not
+ * stored whole, or failing its hash check, rides under the broker cut mark (served, content unknown); an unreadable request body is reported
  * and left out, so its exchange stands for the whole path: neither ever hides an anonymous serve. A recorded exchange
  * never changes, so a row `decoded` holds is handed back at its present position, and nothing of it is hydrated again.
  */
@@ -372,8 +372,8 @@ export function* streamRunWireSummaries(
 }
 
 /**
- * One stored exchange as a kernel-shaped wire fact with both bodies (raw host facts only). A response body that cannot be
- * verified rides as its clipped preview under the broker cut mark. `null`: an unparsable target, or a recorded request
+ * One stored exchange as a kernel-shaped wire fact with both bodies (raw host facts only). A response body not stored
+ * whole, or not verified, rides as its clipped preview under the broker cut mark. `null`: an unparsable target, or a recorded request
  * body that cannot be read (its operation is unknown).
  */
 export function hydrateWireFact(

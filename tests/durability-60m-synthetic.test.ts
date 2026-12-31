@@ -19,6 +19,7 @@ import {
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { SOFT200_RPC_REAUTH_CHECKED_EVENT } from '../src/server/boundary/transport/broker-exchange-stages.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const entry = (
   callId: string,
@@ -166,7 +167,7 @@ describe('soft-200 RPC session expiry', () => {
     const origin = 'https://app.durability.example'
     let validToken = 'tok_v1_abcdef1234567890'
     let reauthCalls = 0
-    const events: string[] = []
+    const { store, events } = realRunStore(fn => t.after(fn))
     const persona: ResolvedPersona = {
       id: 'persona-member',
       handle: 'member',
@@ -211,9 +212,7 @@ describe('soft-200 RPC session expiry', () => {
       canRead: o => o === origin,
       audit: () => {},
       personas: new Map([['member', persona]]),
-      storage: {
-        event: (_run: unknown, kind: string) => events.push(kind),
-      } as unknown as Grant['storage'],
+      storage: store,
     }
     const send = (path: string) =>
       broker.executeHttp(
@@ -238,7 +237,7 @@ describe('soft-200 RPC session expiry', () => {
     const retried = await send('/dashboard')
     assert.equal(reauthCalls, 1)
     assert.equal(retried.body, '0:{}', 'retried with the refreshed session')
-    assert.ok(events.includes(SOFT200_RPC_REAUTH_CHECKED_EVENT))
+    assert.ok(events(SOFT200_RPC_REAUTH_CHECKED_EVENT).length > 0)
   })
 })
 

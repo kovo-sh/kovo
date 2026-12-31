@@ -13,11 +13,6 @@ import {
   type CapabilityTier,
 } from '../../src/domain.ts'
 import { defaultScanGoal } from './cli-scan-goal.ts'
-import {
-  buildReviewedLeadsDocument,
-  formatReviewedLeadsJson,
-  loadRunReviewedLeads,
-} from '../../src/server/app/export/leads-export.ts'
 import { getAppRuntime } from '../../src/server/app-runtime.ts'
 import {
   autoCertifyAdvisoriesForRun,
@@ -42,7 +37,6 @@ import {
   loadKnownAdvisoriesFile,
   type KnownAdvisoryRecord,
 } from '../../src/server/app/export/advisory-export.ts'
-import { loadExportRedactionPolicy } from '../../src/server/app/export/export-redaction-policy.ts'
 import {
   inspectExternalReport,
   stampExternalReportIntake,
@@ -65,8 +59,6 @@ import {
 import { listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { LabSensorsHandoff } from '../../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
-import { exportReportMarkdown } from '../../src/server/report-export.ts'
-import { exportReportSarif } from '../../src/server/sarif-export.ts'
 import { store as operatorStore, Store } from '../../src/server/store.ts'
 import {
   LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
@@ -78,7 +70,6 @@ import {
   armRunCodeAuditorBackend,
   disarmRunCodeAuditorBackend,
 } from '../../src/server/engine/code-auditor-backend.ts'
-import { cliAgentWireExchanges, cliScanVerdict } from './cli-scan-termination.ts'
 import { admitCliHostProcessOrigin, openCliLabSensorsHandoff } from './cli-lab-sensors.ts'
 import {
   CLI_DEFAULT_BUDGET_REQUESTS,
@@ -105,13 +96,8 @@ import {
   type CliModelProfileSource,
 } from './cli-lab-seed.ts'
 import { admitCliSeedPersonas } from '../../src/server/app/cli/seed-persona-admit.ts'
-import {
-  buildCliTierSummary,
-  determineExitCodeFromSarif,
-  sarifReportableFindings,
-} from './cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './cli-repo-mount.ts'
-import { openCliExportFiles } from './cli-export-files.ts'
+import { finishCliScan } from './cli-scan-finish.ts'
 import { assertCliObjectPrototypeIntegrity } from './cli-process-hardening.ts'
 import { installCliSignalReport, type CliDiagnosticState } from './cli-signal-report.ts'
 
@@ -182,11 +168,6 @@ function warnRecoveryFailure(step: string): (err: unknown) => void {
     console.error(
       `[kovo] ${step} failed; continuing: ${err instanceof Error ? err.message : String(err)}`,
     )
-}
-
-/** `summary.json` spend: the run row's `spentUsd` when numeric and finite, else `null` (unknown, never a fake 0). */
-export function cliSummarySpentUsd(run: { spentUsd?: unknown }): number | null {
-  return typeof run.spentUsd === 'number' && Number.isFinite(run.spentUsd) ? run.spentUsd : null
 }
 
 /** The shared lab runner's Docker CLI (same DooD host as every lab boot). */
@@ -659,98 +640,23 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       finalRun = storage.run(runId)
     }
 
-    // Gate-6 auto-certification runs before engine.stop() so the patch workflow still has its backend + lab.
-    const advisory = opts.advisoryOut
-      ? await autoCertifyAdvisoriesForRun({
-          engine,
-          storage,
-          runId,
-          outDir: opts.advisoryOut,
-          ...(knownAdvisories ? { knownAdvisories } : {}),
-        })
-      : null
-
-    await engine.stop()
-    const fixtureSnapshot = await closeLabSeed() // run boundary: restore + verify the generation, close its ext host
-
-    const detail = storage.runDetail(runId)
-    const latestReport = detail.reports[0]
-    const files = openCliExportFiles(storage, finalRun, {
-      outputDir: opts.outputDir,
-      sarifPath: opts.sarifPath,
+    return await finishCliScan({
+      ...{ storage, finalRun, opts, diffScopes, modelProfiles },
+      emit: (kind, message, detail) => engine.safeEvent(runId, kind, message, detail),
+      certifyAdvisories: async () =>
+        opts.advisoryOut
+          ? await autoCertifyAdvisoriesForRun({
+              engine,
+              storage,
+              runId,
+              outDir: opts.advisoryOut,
+              fix: opts.fix,
+              ...(knownAdvisories ? { knownAdvisories } : {}),
+            })
+          : null,
+      stopEngine: () => engine.stop(),
+      labSeed: seedGeneration ? { kind: 'open', close: closeLabSeed } : { kind: 'none' },
     })
-    if (latestReport)
-      files.write('markdown', () => {
-        const md = exportReportMarkdown(storage, runId, latestReport.id)
-        return { path: join(opts.outputDir, md.filename), content: md.content }
-      })
-    else files.noReport()
-
-    const sarif = files.write('sarif', () => {
-      const { filename, content, log } = exportReportSarif(storage, runId, latestReport?.id)
-      const path = opts.sarifPath ?? join(opts.outputDir, filename)
-      mkdirSync(resolve(path, '..'), { recursive: true })
-      return { path, content, log }
-    })
-
-    // Same scope SARIF uses; an empty approval set (never expected) falls back to unscoped so CI fails closed.
-    const scopedOrigins = finalRun.candidates
-      .filter(c => finalRun.approved.includes(c.id))
-      .map(c => c.origin)
-    const approvedOrigins = scopedOrigins.length ? scopedOrigins : undefined
-    const findingsExit = determineExitCodeFromSarif(sarif.log, opts.failOn, finalRun.status)
-    const verdict = cliScanVerdict(storage, runId, findingsExit, finalRun.status)
-    if (verdict.abnormalNotice !== null) console.error(`[kovo] ${verdict.abnormalNotice}`)
-    const sarifReportable = sarifReportableFindings(sarif.log)
-    // The reviewed advisory tiers, scoped like SARIF, feed `leads.json` and the `summary.json` tier counts.
-    const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
-    // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
-    const { path: leadsPath, leadsDoc } = files.write('leads', () => {
-      const leadsDoc = buildReviewedLeadsDocument(
-        runId,
-        loadRunReviewedLeads(storage, runId, inScope),
-      )
-      // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
-      const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, {
-        zdr: undefined,
-        extraSecrets: [],
-        context: 'leads.json export',
-      })
-      const content = formatReviewedLeadsJson(leadsDoc, leadsPolicy)
-      return { path: join(opts.outputDir, 'leads.json'), content, leadsDoc }
-    })
-    const tierSummary = buildCliTierSummary({
-      sarifReportable,
-      reviewedTierCounts: leadsDoc.tierCounts,
-    })
-    const summary = {
-      runId,
-      status: finalRun.status,
-      phase: finalRun.phase,
-      // How the engine ended (explicit `null`s, never omitted): a failed / unreported engine never exits 0.
-      outcome: verdict.outcome,
-      stopReason: verdict.stopReason,
-      settlement: verdict.settlement,
-      failOn: opts.failOn,
-      exitCode: verdict.exitCode,
-      // Reportable = runtime-confirmed + static-verified; confirmedCount is Tier 1 Proved only. Tier 2 Live Verified,
-      // Tier 3 Source-Evidenced and internal leads are counted separately (`tierCounts`) and never change the exit code.
-      ...tierSummary,
-      leadsPath,
-      spentUsd: cliSummarySpentUsd(finalRun),
-      agentWireExchanges: cliAgentWireExchanges(storage, runId),
-      sarifPath: sarif.path,
-      diffScopes,
-      fixtureSnapshot,
-      modelProfiles,
-      ...(advisory ? { advisory } : {}),
-    }
-    files.write('summary', () => ({
-      path: join(opts.outputDir, 'summary.json'),
-      content: JSON.stringify(summary, null, 2) + '\n',
-    }))
-    console.log(JSON.stringify(summary))
-    return verdict.exitCode
   } catch (err) {
     console.error(`[kovo] Scan failed: ${err instanceof Error ? err.message : String(err)}`)
     return 1

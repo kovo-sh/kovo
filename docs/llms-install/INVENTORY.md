@@ -49,6 +49,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S1-05 [ref:troubleshooting] A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
 - S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<commit>`» «`kovo up --pull --json`»
 - S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer it came from. «re-run the installer this Kovo came from»
+- S1-25 [ref:troubleshooting] An update that does not work is taken back with one command, after the user's yes. «`kovo upgrade --back --json`» «ask the user, and only after a yes run its `remediation[].command`»
 - S1-08 [start] A failed install changes nothing and never switches source. «Nothing was changed then» «never switches to another source by itself»
 - S1-09 [start] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»
 - S1-10 [start] If the installer fails, show the user its error. «If the installer fails, show the user its error»
@@ -218,7 +219,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-45 [ref:lab-file] With it, calls between containers take the plain service name. «**Between containers, use the plain service name.**» «`extra_hosts` does not help» «cannot use `secureAddress`»
 - S4-46 [ref:lab-file] Switching it gives the lab another project. «**Decide before the first boot.**» «`lab_project_changed` in `warnings`»
 - S4-47 [ref:test-accounts] After a switch, add the accounts again. «with `--login-url` at the new `data.origin`»
-- S4-48 [ref:troubleshooting] An app that needs HTTPS, a server that cannot reach another, and the commands of a report. «`crypto.subtle` is undefined» «Give that setting the plain service name» «publish the port that the report names»
+- S4-48 [ref:troubleshooting] An app that needs HTTPS, a server that cannot reach another, and the commands of a report. «`crypto.subtle` is undefined» «Give that setting the plain service name» «name the address to write when a log has such a name beside an error» «publish the port that the report names» «take another one in the lab file and in the command»
 - S4-42 [ref:lab-file] `--plan` in another repository than the chosen app gives no address, only the command for this folder. «`--plan` gave no address: run the command in `remediation`»
 - S4-41 [ref:troubleshooting] A service that is still starting when the start has waited long enough. «run `kovo lab boot --json` again, which goes on with them»
 - S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»
@@ -247,7 +248,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-20 [ref:external-services] List vendor features in `lab.json`. «`"vendors"`» «Fill `uses` from the app code yourself»
 - EX-21 [ref:external-services] Vendor questions and the command the user runs. «`kovo lab vendor <name> --use fake|test|off`» «it refuses live keys»
 - EX-22 [ref:external-services] Faked vendor hosts route inside the lab. «Routed inside the lab: api.stripe.com -> Kovo fake Stripe»
-- EX-23 [ref:external-services] Every lab service trusts the lab CA. «`/etc/kovo/lab-ca.pem`» «`NODE_EXTRA_CA_CERTS`»
+- EX-23 [ref:external-services] Every lab service trusts the lab CA. «`/etc/kovo/lab-ca.pem`» «`NODE_EXTRA_CA_CERTS`» «repeat its value in the lab file»
 - EX-24 [ref:external-services] Java and Deno trust lines; never turn TLS checks off. «keytool -importcert» «`DENO_CERT: /etc/kovo/lab-ca.pem`» «never a change that turns TLS checks off»
 - EX-25 [ref:external-services] Only HTTPS 443 is routed; `kovo-trust` is reserved. «Only HTTPS on port 443 is routed to a fake» «do not name a service or volume `kovo-trust`»
 - EX-26 [ref:external-services] Never copy a certificate into the repo. «do not copy any certificate into the repo»
@@ -273,7 +274,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
 - EX-66 [ref:external-services] The access token names the API's audience, never the client id by itself; rights must be listed; what to do when the API answers 401 after an update. «The API answers 401 since an update of Kovo: set `signIn.oidc.audience` to the audience the API checks.» «The word `"client"` stands for the app's client id» «Any other is left out»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
-- EX-67 [ref:external-services] Microsoft's answer as a form, and the apps that lose their cookie with it. «**a `SameSite=None` cookie of the app does not come with that form**» «Do not change the app for it; tell the user.»
+- EX-67 [ref:external-services] Microsoft's answer as a form, and the apps that need a secure address for it. «cookie of the app comes with that form only when `secureAddress` is set**» «answers "Correlation failed". Do not change the app for it.»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-48 [ref:external-services] What a Google account carries; where an app error after the sign-in shows. «Google accounts carry `email_verified`, `name`, `given_name`, `family_name`, `picture`» «read the app's own error with `kovo lab logs --json`»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
@@ -336,7 +337,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**The Realtime Database, Storage and Functions are not part of it**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
-- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`»
+- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`» «or is named `firestore`»
 - FB-15 [ref:firebase] What Kovo's browser sends to the service, who renews the session during a scan, and the hand-off after the sign-in, which may leave again to the same address. «Its pages may sign the account in once, read the account and read the project's settings.» «Kovo keeps the page of each sign-in open» «After the sign-in the page may hand its token over to the app» «only to the same address with the same method» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
 - FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
 - FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
@@ -349,6 +350,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-24 [ref:firebase] A crash is told at the next start, and the server comes back by itself. «After each of these the next start warns since when changes are lost: tell the user.» «it starts again within seconds and has its data»
 - FB-25 [ref:firebase] The service account in one variable, and in three. «FIREBASE_SERVICE_ACCOUNT=» «the project id, the email address and the private key in three variables» «$$(key private_key)»
 - FB-26 [ref:firebase] An app that insists on https: what a person sees in their own browser, and which settings help. «**Kovo's own browser is not affected**» «`FORCE_HTTPS` or `COOKIE_SECURE`»
+- FB-27 [ref:firebase] A scan tests Firestore by requests at an address of its own, each account with its own token, and Google's address is never the project's; what the check says when Kovo cannot tell whose token an account holds. «**A scan reads and writes there as each test account**» «other token goes there: not a guest's that the page also holds» «Google's own address is never part of the project.» «"No request of a scan goes to ... as this account"»
+- FB-28 [ref:firebase] Accounts older than that address are added again; what happens with Supabase beside it, and when the block goes. «**An account has only the addresses it was added with.**» «Firestore is not tested by requests» «A boot without `firestore` takes the address out of the project again» «Firestore is not tested by requests until Kovo's server is updated»
+- FB-29 [ref:firebase] The document that a check may name, and when to use it. «Check with it only if the rules let nobody else read it.»
 
 ## Neon (reference)
 
@@ -358,13 +362,16 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - NE-13 [ref:neon] Neon's own driver: how to tell it, the block and the address for the app. «**Neon's own driver**: `@neondatabase/serverless`, `drizzle-orm/neon-http`» «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app»
 - NE-14 [ref:neon] An app with both; which client the migration tools take. «**An app can have both.**» «`drizzle-kit` takes `pg` when it is installed»
 - NE-15 [ref:neon] What the driver's part refuses, and whose words those are. «An error that starts with `Kovo refused` comes from the lab» «`authToken` of the driver» «a second database or project at Neon»
-- NE-04 [ref:neon] Kovo's own browser cannot sign in to such an app yet, and what to tell the user. «**Kovo's own browser cannot sign in to such an app yet.**» «Whether one user can reach the data of another stays untested.»
+- NE-04 [ref:neon] `secureAddress` belongs to the block, and where the guide says what it changes. «**`secureAddress` is part of it.**» «"secureAddress": true,» «"When the app needs a secure address"»
 - NE-05 [ref:neon] The block, the address and the cookie secret for the app. «NEON_AUTH_BASE_URL: https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth» «NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}»
 - NE-06 [ref:neon] Organizations come from the tenants, roles from the privilege. «Each `tenant` is then one» «every other one is `member`»
 - NE-07 [ref:neon] The order of starting; a seed finds accounts and organizations. «**Kovo sets the order.**» «So a seed finds the accounts»
 - NE-08 [ref:neon] What a boot refuses. «which may be the user's real one, or with a database outside the lab»
 - NE-09 [ref:neon] Whose answers the request ids mark, and the copied cookie that works for 5 minutes. «come from Better Auth and not from the app**» «That is by design»
 - NE-10 [ref:neon] What the lab does not have, and the checks at every boot. «Name what the app uses of this to the user as untested» «One that is accepted, or one unclear answer, fails the boot.»
+- NE-16 [ref:neon] When a password needs a confirmed address, and which accounts have one. «set `true` when the user's Neon project has "Verify at Sign-up" on» «403 `EMAIL_NOT_VERIFIED`, and a new code by mail» «which `--all-lab-accounts` leaves out»
+- NE-17 [ref:neon] Where the mail is, and how an account signs in with a code. «`kovo lab mail --to <address> --latest --json`» «A code has six digits, is good for 5 minutes, three tries and one use» «"via": "mail-code"» «Better Auth takes the password from one whose address was not»
+- NE-18 [ref:neon] The link for a new password, and when the lab cannot open it. «**A link for a new password** leads through the app's own `/api/auth`» «The lab cannot open it in two cases»
 - NE-11 [ref:lab-file] The reserved names. «a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`»
 - NE-12 [ref:test-accounts-more] Where the accounts are. «has its accounts in `neon.auth.accounts` in `.kovo/lab.json`»
 
@@ -377,7 +384,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-01 [core] When the app signs people in with WorkOS, read the WorkOS page. «When the app signs people in with WorkOS (AuthKit), also read `kovo guide workos`»
 - WO-02 [ref:external-services] The vendor page leads there, and says that the rest of WorkOS is not in the lab. «Turn it on as `kovo guide workos` says»
 - WO-03 [ref:workos] The app stays as it is; never the user's key or environment. «it goes on calling WorkOS's address» «**Never use the user's own API key**»
-- WO-04 [ref:workos] An app that signs in from the browser alone cannot be signed in to yet: do not change it, tell the user. «**An app with `authkit-react` or `authkit-js` cannot be signed in to yet.**» «Do not change the app for it»
+- WO-04 [ref:workos] An app that signs in from the browser alone needs `secureAddress`; what a person's own browser cannot do yet. «**An app with `authkit-react` or `authkit-js` needs `secureAddress`**» «in their own browser cannot sign in there yet»
 - WO-05 [ref:workos] The block: addresses as paths, a public client id, another host name. «A path is one on the app's address in the lab» «`clientId` only when the app has one in its code»
 - WO-06 [ref:workos] Tenants are organizations; roles and their permissions. «`owner` and `admin` get the role `admin` there, all others `member`» «with their permissions»
 - WO-07 [ref:workos] The two variables, and the app's own address. «WORKOS_API_KEY: ${KOVO_WORKOS_API_KEY}» «NEXT_PUBLIC_WORKOS_REDIRECT_URI: ${KOVO_APP_URL}/callback» «Kovo refuses to boot a lab with another key»
@@ -390,6 +397,10 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-14 [ref:workos] An app with a sign-in form of its own: how to know it, and what to say in the block. «Look in the app's code for `authenticateWithPassword` or `authenticateWithMagicAuth`» «`"signInPage": "app"` makes Kovo's browser use the app's form»
 - WO-15 [ref:workos] Codes by mail and the link for a new password. «list the account under `signIn.mail` too» «`passwordResetUrl` is the app's page for a new password»
 - WO-16 [ref:workos] An address nobody confirmed is for the app's own step, not for Kovo's accounts. «Kovo cannot sign such an account in with a password»
+- WO-17 [ref:workos] An app that fills its tables from WorkOS's events: how to know it, the block, what the boot says. «Look in the app's code for `webhooks.constructEvent`» «Pass it to the service in the lab file» «Fix it and boot again: Kovo sends those once more.»
+- WO-18 [ref:workos] The wrong address after the sign-in: how one sees it, and the way without a change of the app. «the last address in the browser is `0.0.0.0` or `localhost`» «npx next start -H ${KOVO_HOST_WEB}»
+- WO-19 [ref:workos] The address of a second app service, for every folder. «An address of a second app service has the name the lab file gives it»
+- WO-20 [ref:workos] Whose pages may call WorkOS from the browser, how a refused one shows, and that a reload may ask again. «`webOrigins` is WorkOS's list under "Configure CORS"» «has a line with `origin_not_listed`» «a page that is loaded anew may ask for the sign-in again»
 
 ## Auth0
 
@@ -401,9 +412,13 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `${KOVO_APP_URL}`»
 - AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
 - AU-12 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
-- AU-13 [ref:auth0] An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.**» «Leave `legacySameSiteCookie` on.»
+- AU-13 [ref:auth0] An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The app's `SameSite=None` cookie comes with the form only when `secureAddress` is set**» «leave `legacySameSiteCookie` on»
 - AU-14 [ref:auth0] The Management API: a client's rights and where they come from, what its calls do, and that accounts are then made at the first start only. «**ask the user when neither says, and do not add rights to make a call work**» «Without `management` a client gets no token for the Management API.» «**With `management`, `accounts` are made at the lab's first start only.**» «403 `insufficient_scope` names the right that is missing.»
-- AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused»
+- AU-15 [ref:auth0] The page that shows who is signed in, for each library. «`/auth/profile` for `@auth0/nextjs-auth0` 4» «`/api/auth/session` for Auth.js»
+- AU-16 [ref:auth0] Organizations and invitations through the Management API: roles of a member, where the link leads, and who can take it. «**The `roles` of an account that is in an organization are its roles there, as a member**» «`loginUri` is Auth0's "Application Login URI"» «**The lab has no sign-up, so the invited address needs an account in `accounts`**» «**Connections, also an organization's own (`enabled_connections`), SCIM, and a user's second factors**»
+- AU-17 [ref:auth0] An app that signs in from the browser alone needs `secureAddress`; what a person's own browser cannot do yet. «**An app with `@auth0/auth0-react` or `@auth0/auth0-spa-js` needs `secureAddress`**» «in their own browser cannot sign in there yet»
+- AU-18 [ref:auth0] Whose pages may read the tenant's answers, how a refused one shows, and that a reload may ask again. «`webOrigins` is Auth0's "Allowed Web Origins"» «`refused (204 origin_not_listed)`» «a page that is loaded anew may ask for the sign-in again»
+- AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused» «`data.missingTenantCalls`»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts-more] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»
 - AU-11 [ref:auth0] Organizations: one for each tenant, or the list with the ids of the app's seed; who is a member, and what a client without one does. «**When the app's seed has ids already, give the list**» «each account is a member of its own» «ask the user what production has»
@@ -420,6 +435,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `warnings`»
 - BA-09 [ref:external-services] Better Auth needs no fake. «Better Auth is no service but a library in the app»
 - BA-10 [ref:test-accounts-more] Its accounts come from the seed. «An app that runs Better Auth itself keeps its accounts in its own database»
+- BA-11 [ref:better-auth] Cookies that stay `Secure` need `secureAddress`, not a change of the app. «leave the app as it is and set `secureAddress`»
 
 ## Lab boot
 
@@ -471,6 +487,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-56 [ref:test-accounts] A paid and a free account are a pair of their own in the coverage. «`data.personas[].entitlement`»
 - PA-57 [ref:test-accounts] When the second page is needed, too. «Read `kovo guide test-accounts-more` too when:»
 - PA-58 [ref:test-accounts-more] What every app with a sign-in needs is on the first page. «of this page, read the section that fits the app, or the problem»
+- PA-60 [ref:test-accounts-more] An app that needs a secure address takes its accounts like any other. «takes its accounts like any other once `secureAddress` is set»
 - PA-23 [ref:test-accounts-more] Read how the app links a Stripe customer to a user, then pick api or checkout mode. «read the app's code first» «--customer-metadata userId=user_ada» «--checkout-path '/api/checkout?plan=pro'»
 - PA-24 [cli:persona-subscribe.mjs] A lab on the user's real Stripe test account is refused, with the reason. «only in its fake Stripe»
 - PA-25 [ref:test-accounts-more] Token accounts for an API that ignores cookies: seed a made-up token, name its header and a verify path. «have the lab seed store a made-up token for each user» «--header-name X-Api-Key --verify-path /api/me»
@@ -536,6 +553,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-23 [core] The rule for the smallest sensible budget; tell the user the warning, the scan still starts. «it must pay for the first calls and for judging what they» «`budget_too_small`»
 - S5-05 [core] Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
 - S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json --no-wait`» «run `kovo wait <run-id> --json` with its `data.runId`»
+- S5-31 [core] A scan covers every address of the lab's project, with or without `--origin`; tell the user what it leaves out. «a scan covers every address of the lab's project» «in a lab `--origin` only says which lab» «When `data.target.notCovered` is not empty, tell the user which addresses the scan leaves out and why»
 - S5-24 [core] Copy Kovo's overview of the scan into the chat at the start, when it changed, and at the end; not on every check. «Copy it as you do in setup, and at the end beside the findings» «`kovo status --json` has the overview meanwhile»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»

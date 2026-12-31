@@ -326,6 +326,7 @@ test('R3-H-7: exportRunReceiptBundle emits a shell-safe commandHint for adversar
     },
     respHeaders: { 'content-type': 'application/json' },
     body: '{"ok":true}',
+    extent: 'whole',
     durationMs: 3,
   })
 

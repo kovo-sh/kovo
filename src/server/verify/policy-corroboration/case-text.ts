@@ -14,6 +14,7 @@
  *   delivery the probe caused (host-witnessed): ... (a mail or webhook its actor had sent out; omitted when none)
  *   live vault credential matched in response (host-attested): ... (whose; never its bytes; omitted when none)
  *   account sign-in with a value the probe wrote (host-recorded): ... (whose account; never the value; omitted when none)
+ *   minted credential (host-attested): ...       (which exchange minted the probe's token, for whom; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
@@ -314,6 +315,18 @@ const credentialSignInLines = (signedIn: DefenseCaseDoc['credentialSignIn']): re
         `  ${priorAccessText(signedIn)}. The value is withheld here.`,
       ]
 
+/** Whose request minted the probe's token and what the token states: whether it covers the probe is the reviewer's question. */
+const mintedCredentialLines = (minted: DefenseCaseDoc['mintedCredential']): readonly string[] =>
+  minted === 'none'
+    ? []
+    : [
+        `minted credential (host-attested): ${minted.probe} (probe) carried the bearer token minted in ` +
+          `exchange=${minted.mintExchangeId} by ${partyLine(minted.mintActor)}; its value is withheld here`,
+        minted.tokenClaims === 'opaque'
+          ? '  token payload: opaque; the scope and audience asked for, if any, stand in the minting exchange'
+          : `  token payload (as the token states it, unverified): ${minted.tokenClaims}`,
+      ]
+
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
@@ -345,6 +358,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...deliveryLines(doc.delivery),
     ...vaultMatchLines(doc.vaultMatch),
     ...credentialSignInLines(doc.credentialSignIn),
+    ...mintedCredentialLines(doc.mintedCredential),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

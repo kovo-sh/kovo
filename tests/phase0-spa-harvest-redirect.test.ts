@@ -141,7 +141,7 @@ function tapSite(respond: (pathAndQuery: string) => Served, runId?: string) {
 }
 
 describe('WireTap document redirect passthrough + jar mirroring + chunk cache', () => {
-  test('a document 3xx reaches Chromium with its scope-validated location; XHR keeps broker-followed redirects', async () => {
+  test('a document 3xx reaches Chromium with its scope-validated location; an XHR 3xx does as sent', async () => {
     const { site, hits, denied } = tapSite((path): Served =>
       path === '/'
         ? { status: 302, headers: { location: '/app/dashboard' } }
@@ -171,12 +171,9 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
 
     const xhr = fakeRoute({ url: `${APP}/api/me`, resourceType: 'fetch' })
     await interceptBrowserRequest(xhr.route, noopContext, deps, site)
-    assert.deepEqual(
-      hits.slice(2),
-      ['/api/me', '/api/me/v2'],
-      'the broker follows the XHR redirect',
-    )
-    assert.equal(xhr.out.fulfilled?.status, 200)
+    assert.deepEqual(hits.slice(2), ['/api/me'], 'Chromium follows it, by its own CORS rules')
+    assert.equal(xhr.out.fulfilled?.status, 302)
+    assert.equal(xhr.out.fulfilled?.headers?.location, '/api/me/v2')
 
     const created = fakeRoute({ url: `${APP}/api/items`, resourceType: 'fetch' })
     await interceptBrowserRequest(created.route, noopContext, deps, site)
@@ -185,7 +182,7 @@ describe('WireTap document redirect passthrough + jar mirroring + chunk cache', 
       '/api/items/9',
       'non-redirect Location stays readable',
     )
-    assert.deepEqual(hits.slice(4), ['/api/items'], 'a 201 Location is never followed')
+    assert.deepEqual(hits.slice(3), ['/api/items'], 'a 201 Location is never followed')
   })
 
   test('jar cookies mirror only for responses that rotate the jar', async () => {

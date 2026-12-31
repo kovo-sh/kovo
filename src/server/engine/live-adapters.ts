@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
+import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import { type NamedSecret, redact } from '../redact.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
@@ -27,7 +28,7 @@ import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
 } from '../runtime/llm/model-settings.ts'
-import type { Run, Store } from '../store.ts'
+import type { Run, Store, StorePart } from '../store.ts'
 import { MAIN_PART_STOPPED_AT_BUDGET_EVENT } from '../core/ports/llm-spend.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
 import {
@@ -46,6 +47,7 @@ import {
 import { readCompleteBrokerBody } from '../boundary/transport/broker-response-custody.ts'
 import { sessionScopeKey } from '../core/auth/principal-binding.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
+import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
 import { projectLabDataStores, projectLabNotes } from '../boundary/custody/lab-vendor-routes.ts'
 import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
@@ -157,7 +159,7 @@ interface SeamRunFailure {
 export const V9_MODEL_REQUIRED_CODE = 'V9_MODEL_REQUIRED'
 
 export function assertV9ModelConfigured(
-  storage: Pick<Store, 'event'>,
+  storage: StorePart<'event'>,
   run: Pick<Run, 'id'>,
   profiles: readonly ResolvedModelProfile[],
 ): void {
@@ -511,7 +513,9 @@ export function buildV9LiveSeam(
       ],
       phase0SpecDocuments: phase0Specs.primaryDocuments,
       labDataStores: projectLabDataStores(host.storage, run.projectId), // `kovo lab boot`: one line of the run facts
-      labNotes: projectLabNotes(host.storage, run.projectId), // the same: one line each
+      labGateway: projectLabGateway(host.storage, run.projectId), // one more, when the app's pages call it elsewhere
+      labNotes: projectLabNotes(host.storage, run), // the same: one line each
+      uncoveredOrigins: uncoveredOriginsOf(run), // what a refusal calls "not covered"
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
@@ -639,7 +643,7 @@ function bindLiveTurnDriver(
  * write failed is inserted instead.
  */
 export function bindSwarmLeadPersistence(
-  storage: Pick<Store, 'postBoardMessage' | 'routeBoardLead'>,
+  storage: StorePart<'postBoardMessage' | 'routeBoardLead'>,
   run: Run,
   secrets: readonly NamedSecret[],
 ): (lead: RuntimeSourceLead) => void {

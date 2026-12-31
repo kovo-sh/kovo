@@ -278,6 +278,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
       respHeaders: {},
       bodyPreview: '{}',
       bodySha256: '0'.repeat(64),
+      extent: 'whole',
       secretMatches: [],
       durationMs: 10,
       createdAt: Date.now(),

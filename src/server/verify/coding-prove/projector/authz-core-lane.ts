@@ -31,6 +31,8 @@ import {
   type KernelInputSnapshotV1,
 } from '../../replay/kernel-input-snapshot.ts'
 import type { KisAuthzCaptureMeta } from '../../replay/kis-authz-core-capsule.ts'
+import type { KisJarTakeoverPlane } from '../../replay/kis-takeover-db-codecs.ts'
+import { jarTakeoverPlaneOf } from '../prove-auth-jar-takeover.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { capsuleCustodyOf } from '../prove-prior-run-custody.ts'
@@ -80,6 +82,7 @@ function readingOf(
   round: AttestedRound,
   family: AuthzCoreFamily,
   priorRun: PriorRunReader,
+  takeovers: KisJarTakeoverPlane,
 ): AuthzCoreBuild<CoreJudge> {
   const { actorPersona } = round.probe.ex
   const custody = capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona, core.onCounter)
@@ -99,6 +102,7 @@ function readingOf(
         capture: outcome => {
           const meta: KisAuthzCaptureMeta = {
             ...custody,
+            ...takeovers,
             exchanges: round.rawExchanges,
             priorRunGrants: priorRun().map(kisFactOf),
           }
@@ -308,7 +312,7 @@ export function settleOnAuthzCore(
       : keep()
   const round = sealAttestedRound(core, state)
   if (round === null) return stand()
-  const reading = readingOf(core, round, family, priorRun)
+  const reading = readingOf(core, round, family, priorRun, jarTakeoverPlaneOf(state))
   const opened = (reason: PolicyOpenReason, readIntake: () => LiveIntake): RoundExecutionResult => {
     // The open policy is the served probe's; the refused write that landed is proved on the wire without it.
     if (provesRefusedWrite(standing)) {

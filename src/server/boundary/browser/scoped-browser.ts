@@ -496,4 +496,9 @@ export class ScopedBrowser {
     this.nonces.clear()
     await this.chromium.close()
   }
+
+  /** After `close()`, settled or not: kills every pooled Chromium that is still running and returns their pids. */
+  async killChromium(): Promise<readonly number[]> {
+    return await this.chromium.killProcesses()
+  }
 }

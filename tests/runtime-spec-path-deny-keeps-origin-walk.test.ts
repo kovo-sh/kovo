@@ -7,7 +7,7 @@
  * location on the same origin. The clean twin (no denylist) shows the stub otherwise finds the spec.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import {
   RequestAdmissionEngine,
@@ -18,6 +18,7 @@ import {
   runRuntimeDeclaredSpecDiscovery,
   type RuntimeSpecDiscoveryParams,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -53,16 +54,11 @@ async function discover(denylist: AdmissionExplicitDenylist) {
   const seam = new RequestBroker() as unknown as EnforceSeam
   const served: Record<string, string> = { '/v3/api-docs': OPENAPI }
   const attempted: string[] = []
-  const events: { kind: string; data: unknown }[] = []
+  const { store, events } = realRunStore(after, { runs: ['run-path-deny'] })
   const params = {
-    storage: {
-      event: (_run: string, kind: string, _label: string, data: unknown) =>
-        events.push({ kind, data }),
-      upsertEndpoint: () => ({ id: 'ep-1' }),
-      upsertEndpointParam: () => undefined,
-    },
+    storage: store,
     runId: 'run-path-deny',
-    scopeRevision: 1,
+    scopeRevision: 0,
     tier: 1,
     budgetRequests: 0,
     broker: {
@@ -98,7 +94,7 @@ async function discover(denylist: AdmissionExplicitDenylist) {
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)
-  const summary = events.find(e => e.kind === 'discovery.static_coverage')?.data as CoverageSummary
+  const summary = events('discovery.static_coverage')[0]?.detail as unknown as CoverageSummary
   return { summary, attempted }
 }
 

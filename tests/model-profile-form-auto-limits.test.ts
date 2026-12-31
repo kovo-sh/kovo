@@ -9,6 +9,7 @@ import {
   type ProfileFormDefaults,
   readAutoLimitFields,
   readHostChoiceFields,
+  untouchedAutoLimits,
 } from '../src/components/settings/model-profile-form.ts'
 import {
   DEFAULT_PROVIDER,
@@ -96,6 +97,47 @@ test('another region brings its listed price, and leaves every other price alone
   assert.equal(autoLimitPrefill(atTogether, 'outputCostPerMtok', together.model, togetherUs), '1.5')
   const inUs = { endpoint: editedProfile.endpoint, region: 'us' as const }
   assert.equal(autoLimitPrefill(editedProfile, 'outputCostPerMtok', 'vendor/model-a', inUs), '15')
+})
+
+test('another provider drops the window and prices of the previous one, and brings its listed prices', () => {
+  const [deepInfra, together] = ['deepinfra', 'together'].map(id =>
+    knownProviders.find(known => known.id === id)!,
+  )
+  const defaults = { ...editedProfile, ...defaultModelSetup(deepInfra!) }
+  const at = (endpoint: string, touched: string[] = []) =>
+    Object.fromEntries(
+      untouchedAutoLimits(defaults, new Set(touched), {
+        model: defaults.model,
+        endpoint,
+        region: 'any',
+      }),
+    )
+  const own = {
+    contextWindow: String(defaults.contextWindow),
+    inputCostPerMtok: '0.098',
+    cachedInputCostPerMtok: '0.00294',
+    outputCostPerMtok: '0.294',
+  }
+  assert.deepEqual(at(defaults.endpoint), own)
+  assert.deepEqual(at(` ${defaults.endpoint}/ `), own, 'the same address, written another way')
+  assert.deepEqual(at(together!.endpoint), {
+    contextWindow: '',
+    inputCostPerMtok: '0.3',
+    cachedInputCostPerMtok: '0.006',
+    outputCostPerMtok: '1.2',
+  })
+  // Blank: the server applies its conservative fallback.
+  assert.deepEqual(at('https://api.example.test/v1'), {
+    contextWindow: '',
+    inputCostPerMtok: '',
+    cachedInputCostPerMtok: '',
+    outputCostPerMtok: '',
+  })
+  // What the operator typed is never replaced.
+  assert.deepEqual(at(together!.endpoint, ['contextWindow', 'outputCostPerMtok']), {
+    inputCostPerMtok: '0.3',
+    cachedInputCostPerMtok: '0.006',
+  })
 })
 
 test('prompt storage and region are offered for OpenRouter base URLs only', () => {
