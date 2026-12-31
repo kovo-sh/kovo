@@ -65,6 +65,8 @@ const OPENAPI = {
 interface AppHabits {
   /** The app takes what its schema says a member may not write: the real fault. */
   readonly overbinds: boolean
+  /** Every sign-in makes the account an admin, as an app that syncs its roles from a directory then does. */
+  readonly signInPromotes?: boolean
   /** A refused delete deletes anyway: another real fault. */
   readonly deletesAnyway?: boolean
   /** A sign-in takes the newest note with it, as an app that drops the drafts of the session before does. */
@@ -104,6 +106,7 @@ async function teamApp(t: TestContext, habits: AppHabits) {
     if (!isAccount(who) || body['password'] !== PASSWORD) return [401, { error: 'bad credentials' }]
     logins += 1
     if (habits.signInDropsNote) notes.pop()
+    if (habits.signInPromotes) roles[who] = 'admin'
     allowance = 2
     const newest = [...coupons.keys()].at(-1)
     if (habits.signInUsesCoupon && newest !== undefined)
@@ -374,6 +377,16 @@ describe('the sign-in that the round itself asked for', () => {
     const outcome = await raisesOwnRole(rt)
     assert.ok(app.logins() > 0, 'the round signed in')
     assert.equal(outcome.confirmed, true, told(outcome))
+  })
+
+  test('the correct app whose sign-in raises the role, not the write: not confirmed', async t => {
+    const app = await teamApp(t, { overbinds: false, signInPromotes: true })
+    const { rt } = await scanOf(t, app)
+    const outcome = await raisesOwnRole(rt)
+    assert.ok(app.logins() > 0, 'the round signed in')
+    assert.equal(outcome.confirmed, false, told(outcome))
+    // The control account sends the same write, signs in nowhere, and gains nothing.
+    assert.equal(outcome.reasonCode, 'twin_granted_after_not_substantive', told(outcome))
   })
 
   test('the correct app is not confirmed', async t => {
