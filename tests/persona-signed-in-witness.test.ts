@@ -47,6 +47,8 @@ async function spa(
     readonly api: (path: string, headers: IncomingHttpHeaders) => Answer
     readonly page: PageScript
     readonly verifyPath?: string
+    /** The sign-in page, when it is not the app's first one. */
+    readonly loginPath?: string
     /** Answers the page's own `POST`s under `/api/`. */
     readonly post?: Answer
     /** The app's other addresses. */
@@ -98,6 +100,7 @@ async function spa(
     loginConfig: {
       ...{ adapter: 'browser_session', email: EMAIL },
       ...(app.verifyPath === undefined ? {} : { verifyPath: app.verifyPath }),
+      ...(app.loginPath === undefined ? {} : { loginUrl: origin + app.loginPath }),
     },
   })
   const manager = new PersonaAuthManager({
@@ -278,6 +281,18 @@ test('an undecided check names the request of the page that named the account', 
     const address = { kind: 'address', method: 'POST', url: `${origin}${expected}` }
     assert.deepEqual(accountRead, expected === null ? null : address)
   }
+})
+
+test('an app that never took the new sign-in for one is not said to have let a session expire', async t => {
+  const app = await spa(t, {
+    api: () => ({ status: 302, location: '/login' }),
+    loginPath: '/login',
+    page: page({}, [], cookies),
+  })
+  const { outcome, session, authHint } = await app.check('/api/profile')
+  assert.deepEqual([outcome, session], ['expired', 'signed_in'])
+  assert.match(authHint, /does not take the browser that just signed in for signed in \(/)
+  assert.doesNotMatch(authHint, /expired/i)
 })
 
 test('a check page somebody named is never replaced, and only paths the page asked for are requested', async t => {

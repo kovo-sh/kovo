@@ -3,6 +3,7 @@
 // `kovo persona list`). Leaf module: no I/O.
 import { appSaysReport } from './persona-app-says.mjs'
 import { heldBackLines } from './persona-held-back.mjs'
+import { unopenedPageLines } from './persona-unopened-page.mjs'
 import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
 
 /**
@@ -17,7 +18,7 @@ import { THIS_COMPUTER, kovoCommand } from './user-command.mjs'
  * @typedef {'yes' | 'no' | 'cannot_tell' | 'page_refused' | 'not_checked'} SignsIn what Kovo knows of the sign-in. `page_refused`: it
  *   worked, but the check page did not let the account in or is not there; `not_checked`: Kovo or the app did not let the check happen
  * @typedef {{ persona: PersonaView, status: TestStatus, signsIn: SignsIn, check: import('./persona-sign-in-check.mjs').SignInCheck, say: Say,
- *   appSays: import('./persona-app-says.mjs').AppSays | null,
+ *   appSays: import('./persona-app-says.mjs').AppSays | null, unopenedPage: import('./persona-unopened-page.mjs').UnopenedPage | null,
  *   note: AccountNote, rateLimit: import('./persona-sign-in-check.mjs').RateLimitWait | null, duplicateOf: string[] }} TestedPersona
  * @typedef {{ status: TestStatus, message: string, data: Record<string, unknown>, fixes: Fix[] }} TestReport
  */
@@ -62,9 +63,11 @@ const appSaysOf = (tested, projectId, ctx) =>
   appSaysReport(tested.flatMap(({ persona, check, appSays, duplicateOf }) =>
     (appSays === null ? [] : [{ persona, page: `${check.method} ${check.origin}${check.path}`, ...appSays, duplicateOf }])), projectId, ctx)
 
-/** What the app may lack of these accounts. @param {TestedPersona[]} tested @param {'terminal' | 'envelope'} reader */
-const heldBackOf = (tested, reader) =>
-  heldBackLines(tested.map(({ persona, check }) => ({ handle: persona.handle, heldBack: check.heldBack })), reader)
+/** What went wrong in sign-ins that worked. @param {TestedPersona[]} tested @param {'terminal' | 'envelope'} reader */
+function besideSignIns(tested, reader) {
+  const signIns = tested.map(({ persona: { handle }, check: { heldBack }, unopenedPage }) => ({ handle, heldBack, unopenedPage }))
+  return [...unopenedPageLines(signIns), ...heldBackLines(signIns, reader)]
+}
 
 /**
  * @param {TestedPersona} tested @param {string} projectId @param {'terminal' | 'envelope'} reader @param {{ platform: string }} ctx
@@ -76,7 +79,7 @@ function reportOne(tested, projectId, reader, ctx) {
   const app = appSaysOf([tested], projectId, ctx)
   const lines = [...app.lines.values()].map(line => ` The app says of ${line}.`)
   return {
-    status, message: [message, ...heldBackOf([tested], reader).map(text => ` ${text}`), ...lines, ...app.notes.map(text => ` ${text}`), note.message].join(''),
+    status, message: [message, ...besideSignIns([tested], reader).map(text => ` ${text}`), ...lines, ...app.notes.map(text => ` ${text}`), note.message].join(''),
     fixes: [...fixes, ...app.fixes, ...note.fixes],
     data: { projectId, persona: testedPersona(persona), check, duplicateOf },
   }
@@ -145,7 +148,7 @@ export function personaTestReport(tested, projectId, reader, ctx = THIS_COMPUTER
     : ['Compare what the app says of each account with how you added it' + (reader === 'envelope' ? ' (data.checks[].appSays).' : ':'),
       ...(reader === 'terminal' ? app.lines.values() : [])]
   const lines = [
-    countOf(tested) + sessions + same, ...heldBackOf(tested, reader), ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
+    countOf(tested) + sessions + same, ...besideSignIns(tested, reader), ...told, ...app.notes, ...groups.map(({ message }) => message), ...(reader === 'terminal' ? notes : []),
   ]
   return {
     status: worstOf(tested),

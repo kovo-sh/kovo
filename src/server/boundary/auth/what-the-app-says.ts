@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
-import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
+import { htmlDomTokens, type HtmlAttribute } from '../../core/http/html-dom-codec.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { readRecord } from '../transport/persona-self-principal.ts'
 import { bearerCredentialValue, isTokenLike, percentDecoded } from './credential-values.ts'
@@ -155,8 +155,19 @@ const ENTRIES: ReadonlyMap<string, boolean> = new Map([
   ['li', false],
 ])
 
+// @syntactic-regex: lexer HTML Standard 4.10.5.1.2 and 4.10.5.1.5 — the input types that show their value as text; '' is `text` too
+const SHOWN_INPUTS: ReadonlySet<string> = new Set(['', 'text', 'email'])
+
+/** What a field of the page shows as its text, still encoded; '' for one that hides its value, or is hidden itself. */
+function shownValue(attributes: readonly HtmlAttribute[]): string {
+  const valueOf = (name: string) => attributes.find(attribute => attribute.name === name)?.value
+  const type = decodeHtmlCharRefs(valueOf('type') ?? '', 'attribute').toLowerCase()
+  if (!SHOWN_INPUTS.has(type) || valueOf('hidden') !== undefined) return ''
+  return valueOf('value') ?? ''
+}
+
 /**
- * The texts of a page, with its tables and lists. An entry ends where the next one starts, as HTML has it: its end tag may be
+ * The texts of a page, with its tables and lists, and what its text and address fields hold. An entry ends where the next one starts, as HTML has it: its end tag may be
  * left out. A tag of the other kind than the innermost open list says nothing.
  */
 function pageNodes(html: string): PageNode[] {
@@ -168,9 +179,9 @@ function pageNodes(html: string): PageNode[] {
   }[] = []
   let into = page
   let within: Pressable | null = null
-  const add = (raw: string) => {
+  const add = (raw: string, mode: 'text' | 'attribute' = 'text') => {
     for (const part of raw.split('\n')) {
-      const text = decodeHtmlCharRefs(part, 'text').trim()
+      const text = decodeHtmlCharRefs(part, mode).trim()
       if (text === '') continue
       into.push({ text, within })
       within?.texts.push(text)
@@ -183,6 +194,10 @@ function pageNodes(html: string): PageNode[] {
       if (token.name === 'title') add(token.text)
     } else {
       const isStart = token.kind === 'startTag'
+      if (isStart && token.name === 'input') {
+        add(shownValue(token.attributes), 'attribute')
+        continue
+      }
       if (PRESSABLES.has(token.name)) {
         if (isStart) within = { name: token.name, texts: [] }
         else if (within?.name === token.name) within = null

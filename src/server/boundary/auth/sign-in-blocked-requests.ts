@@ -14,7 +14,12 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { unansweredNavigation, type UnansweredNavigation } from './sign-in-lab-reachability.ts'
 import type { PageOpening } from './sign-in-observation.ts'
 import { navigatesWindow } from './sign-in-page-activity.ts'
-import type { HeldBackRequest, SignInBlockedRequest, SignInRefuser } from './sign-in-seen.ts'
+import type {
+  HeldBackRequest,
+  SignInBlockedRequest,
+  SignInRefuser,
+  UnopenedPage,
+} from './sign-in-seen.ts'
 
 /** A request the sign-in browser's own router stopped before it reached the proxy. */
 export interface RefusedHop {
@@ -261,13 +266,25 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
     } else if (costOf(refusal.cost) >= costOf(known.refusal.cost))
       record[index] = { sight: { kind: 'refused', refusal }, attempt }
   }
+  /**
+   * Whether the page that was open at `index` of the record stands at `address`: a window went there last, and got an answer. The
+   * sign-in page itself is none of these before its browser went on from it: what it writes there may be the sign-in.
+   */
+  const isOpenPage = (index: number, address: string): boolean => {
+    const open = record.findLast(
+      ({ sight: { kind } }, i) => i < index && (kind === 'window' || kind === 'opening'),
+    )?.sight
+    if (open?.kind !== 'window' || open.address !== address) return false
+    const ended = record.findLast(({ sight }) => sight.kind === 'window' && sight.address === address)
+    return ended?.sight.kind === 'window' && ended.sight.visit.kind === 'answered'
+  }
   /** Each refusal with what kind of request it was, once per rule and address: of several attempts the one that counts. */
   const refusals = () => {
     const seen = new Map<
       string,
-      Refusal & { url: string; couldStop: boolean; ledNowhere: boolean }
+      Refusal & { url: string; couldStop: boolean; ledNowhere: boolean; toOwnPage: boolean }
     >()
-    for (const { sight, attempt: during } of record) {
+    for (const [index, { sight, attempt: during }] of record.entries()) {
       if (sight.kind !== 'refused') continue
       const { refusal } = sight
       // Fail closed: only a request the page announced can attest that the refusal took something it needed.
@@ -285,7 +302,10 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       const counts =
         known === undefined ||
         (known.ledNowhere === ledNowhere ? couldStop && !known.couldStop : known.ledNowhere)
-      if (counts) seen.set(key, { ...refusal, resourceType, url, couldStop, ledNowhere })
+      if (!counts) continue
+      const byScript = resourceType === 'fetch' || resourceType === 'xhr'
+      const toOwnPage = byScript && isOpenPage(index, addressOf(new URL(url)))
+      seen.set(key, { ...refusal, resourceType, url, couldStop, ledNowhere, toOwnPage })
     }
     return [...seen.values()]
   }
@@ -374,7 +394,11 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
         ({ kind: 'refused', reason: hideValues(reason, hidden, []), ledNowhere }) as const
       const windows = new Map<string, WindowVisit>()
       for (const { sight } of record)
-        if (sight.kind === 'window') windows.set(sight.address, sight.visit)
+        if (sight.kind === 'window') {
+          // Where a window went last stands last.
+          windows.delete(sight.address)
+          windows.set(sight.address, sight.visit)
+        }
       const visited = [...windows].flatMap(([where, visit]): FailedWindow[] => {
         const refusal = refusedAt.get(where)
         const address = shown(where)
@@ -403,11 +427,14 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       return said.sort((a, b) => first(b) - first(a)).map(({ cost: _, ...blocked }) => blocked)
     },
     heldBack: (hidden, counts) =>
-      refusals().flatMap(({ method, url, origin, reason, ledNowhere, gotPast, makesNothing }) => {
+      refusals().flatMap(refusal => {
+        const { method, url, origin, reason, ledNowhere, gotPast } = refusal
+        const { makesNothing, toOwnPage } = refusal
         const shown = shownAddress(url, hidden)
         if (method === null || shown === null || ledNowhere || gotPast() || !counts(origin))
           return []
-        return [{ method, url: shown, reason: hideValues(reason, hidden, []), makesNothing }]
+        const said = { url: shown, reason: hideValues(reason, hidden, []) }
+        return [{ method, ...said, makesNothing, toOwnPage }]
       }),
   }
 }
@@ -530,6 +557,20 @@ function whyNoWindow(why: FailedWindow['why']): string {
     default:
       return assertNever(why.observed)
   }
+}
+
+/**
+ * Where the browser of a sign-in that worked was led last, when that page did not open: it then stands on an error page of its
+ * own, at no web address. A page that is still on its way is none.
+ */
+export function unopenedPage(
+  standsAt: string,
+  failed: readonly FailedWindow[],
+): UnopenedPage | null {
+  if (URL.parse(standsAt)?.protocol !== 'chrome-error:') return null
+  const last = failed.findLast(({ inWindow }) => inWindow)
+  if (last === undefined || last.why.kind === 'still_waiting') return null
+  return { address: last.address, reason: whyNoWindow(last.why) }
 }
 
 /** Where the sign-in's page, the windows it opened and its controls went in vain, one sentence for each address; '' when nowhere. */

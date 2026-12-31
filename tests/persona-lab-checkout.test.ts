@@ -144,6 +144,7 @@ const signsIn = (page: AuthBrowserPage) => {
       pageGets: [],
       accountAnswers: [],
       heldBack: [],
+      unopenedPage: null,
     }
   }
   return { authenticatePersona }

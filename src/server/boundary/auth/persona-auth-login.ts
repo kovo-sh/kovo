@@ -62,7 +62,7 @@ import { signedInPageGets } from './signed-in-page-gets.ts'
 import { accountAnswers } from './account-answers.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
-import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { createSignInBlockRecorder, unopenedPage } from './sign-in-blocked-requests.ts'
 import { describeSignInFailure } from './sign-in-failure.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import { failedOpening, pageOpening } from './sign-in-observation.ts'
@@ -661,11 +661,12 @@ export async function browserLoginStrategy(
     })
     if (limited?.stoppedSignIn)
       throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
-    if (proof.kind === 'lab_provider' || proof.kind === 'provider_page') {
+    // The password or code may have been typed at a provider too, without a word of it in the account (`signInVia`).
+    if (proof.kind !== 'mailed') {
       const hidden = hiddenValues(secretsIn(seen.exchanges), typed)
       const at = { exchanges: seen.exchanges, page, signIn: labSignIn, isApp, hidden }
       const failed = await failedReturn(at)
-      if (failed !== null) throw new NoSessionError(refusalCode(proof), failed)
+      if (failed !== null) throw failed
     }
     // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
@@ -750,6 +751,10 @@ export async function browserLoginStrategy(
       heldBack: blocks.heldBack(
         hiddenNow(capture.exchanges),
         origin => responderOf(origin) !== null || asksFirestore(new URL(origin)),
+      ),
+      unopenedPage: unopenedPage(
+        page.url(),
+        blocks.failedWindows(hiddenNow(capture.exchanges)),
       ),
       session,
     }

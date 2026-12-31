@@ -587,7 +587,7 @@ export async function browserSessionLoginStrategy(
       },
       { recovery: 'none' as const },
     ),
-    ...{ pageGets: [], accountAnswers: [], heldBack: [] },
+    ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session: initial.session,
   }
 }
