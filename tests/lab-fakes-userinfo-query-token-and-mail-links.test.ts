@@ -78,7 +78,7 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
     { issuer: ISSUER, tokenLifetimeSec: 3600, grantBudgetBytes: BUDGET },
     nowMs,
   )
-  let idp = LabIdp.configure(config, null, { primary, grantBudgetBytes: BUDGET, nowMs })
+  let idp = LabIdp.configure(config, null, { primary, grantBudgetBytes: BUDGET, nowMs, log })
   const ask = (
     href: string,
     headers: Array<[string, string]> = [],
@@ -137,7 +137,7 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
     restart: (edit: (saved: string) => string) => {
       const saved = JSON.parse(edit(JSON.stringify([primary.snapshot(), idp.snapshot()])))
       primary = MockOidcProvider.restore(saved[0], nowMs)
-      idp = LabIdp.restore(saved[1], { primary, grantBudgetBytes: BUDGET, nowMs })
+      idp = LabIdp.restore(saved[1], { primary, grantBudgetBytes: BUDGET, nowMs, log })
     },
     signingKey: () => createPrivateKey({ key: primary.snapshot().signingJwk, format: 'jwk' }),
   }

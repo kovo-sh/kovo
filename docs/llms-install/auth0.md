@@ -1,0 +1,124 @@
+# An app that signs its users in with Auth0 (Kovo install guide reference)
+
+Read this before you write the lab file when the app signs people in with Auth0 (`@auth0/nextjs-auth0`, `express-openid-connect`,
+another library of Auth0's, or `AUTH0_`-like variables). It belongs to step 4 of `kovo guide`; the lab file rules are in
+`kovo guide lab-file`.
+
+Kovo's own sign-in provider plays the app's Auth0 tenant in the lab. The app stays as it is: it goes on calling its tenant's host, and
+the lab leads that host to Kovo. You only turn it on. Never write a service for it in the lab file, never list the tenant under
+`externalServices`, and never use the user's real tenant, client secret or accounts.
+
+## Turn it on in `.kovo/lab.json`
+
+```json
+{
+  "signIn": {
+    "auth0": {
+      "domain": "app-a.eu.auth0.com",
+      "clients": [{ "name": "web", "redirectUris": ["/auth/callback"] }],
+      "apis": [
+        { "audience": "https://api.app-a.test", "permissions": ["read:reports"], "rbac": true }
+      ]
+    },
+    "claimNames": { "roles": "https://app-a.test/roles" },
+    "accounts": [
+      {
+        "email": "ada@app-a.test",
+        "password": "lab-ada",
+        "roles": ["admin"],
+        "permissions": ["read:reports"],
+        "persona": { "tenant": "org-a", "privilege": "admin" }
+      },
+      { "email": "bob@app-b.test", "password": "lab-bob", "persona": { "tenant": "org-b" } }
+    ]
+  }
+}
+```
+
+- `domain` is the bare host the app calls, without `https://`: the tenant's (`....auth0.com`), or the user's own if the app uses a
+  custom domain. It is no secret. The lab file gives the app the same one.
+- `clients` has one entry per app of the tenant. `name` is yours, in lower case. `redirectUris` are the app's callback paths or full
+  URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
+  `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
+- `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
+  `"rbac": true` stands for "Enable RBAC" together with "Add Permissions in the Access Token" in Auth0's settings: then a token holds
+  only the rights of its account. Without it, **every account gets every right of that API it asks for**, as at Auth0. The code does not
+  say which one production has: ask the user.
+- `defaultAudience` only when the tenant has one ("Default Audience" in its settings). It is one of the `apis`.
+- `claimNames` only when an Action of the tenant puts roles or groups in a claim: the name the app reads them from. Kovo puts the claim
+  in the ID token, in the access token for an API and in `/userinfo`. Auth0 itself sends no roles, so without a name the app sees none,
+  and the boot warns (`auth0_sends_no_roles`). **Do not invent a name** the app does not read. `roles`, `groups`, `permissions` and
+  other names that Auth0 keeps to itself are refused, because such a claim never arrives in production either.
+- `accounts`, with made-up passwords. `permissions` are the account's rights at the `apis`. `id` is its whole user id (`auth0|ada`):
+  give one when the app's seed has rows that belong to it; without it Kovo makes one from the address, the same at every boot.
+  `"emailVerified": false` makes an account whose address is not confirmed.
+
+After a change boot the lab again: `kovo lab boot --json`.
+
+## What the app keeps, and what it gets
+
+Only the client id, the client secret and the app's own address change. Kovo makes the first two up once, in `.kovo/.env`:
+`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`, with the client's `name` in capitals and `_` for `-`. Hand them over
+under the names the app reads. A Next.js app with `@auth0/nextjs-auth0` 4, and an API that checks the token:
+
+```yaml
+services:
+  web:
+    environment:
+      AUTH0_DOMAIN: app-a.eu.auth0.com
+      AUTH0_CLIENT_ID: ${KOVO_AUTH0_WEB_CLIENT_ID}
+      AUTH0_CLIENT_SECRET: ${KOVO_AUTH0_WEB_CLIENT_SECRET}
+      AUTH0_SECRET: 7c1e0a94b2d85f3660e1c79ad4283b5f7c1e0a94b2d85f3660e1c79ad4283b5f # made up; seals the app's own cookie
+      APP_BASE_URL: http://app-a-0123abcd-web:3000 # data.origin
+  api:
+    environment:
+      ISSUER_BASE_URL: https://app-a.eu.auth0.com
+      AUDIENCE: https://api.app-a.test
+```
+
+- `APP_BASE_URL` is `data.origin` of `kovo lab boot --plan --service web --port 3000 --json`. The callback paths of `redirectUris` are
+  taken on that origin. Version 4 of the library uses `/auth/callback` and starts the sign-in at `/auth/login`; version 3 uses
+  `/api/auth/callback` and `/api/auth/login`, `AUTH0_BASE_URL` and `AUTH0_ISSUER_BASE_URL`.
+- Every service trusts the lab's certificate for the tenant's host by itself, except Java and a few more: "Faked vendor hosts" in
+  `kovo guide external-services`.
+- The issuer is `https://<domain>/`, with the slash at the end. Do not change how the app compares it.
+
+Add the accounts with `kovo persona add --all-lab-accounts --login-url '<data.origin>/auth/login' --json`
+(`kovo guide test-accounts`). Kovo proves each password to its own page without sending it.
+
+## What the tokens say
+
+| | In the lab, as at Auth0 |
+| --- | --- |
+| Access token with an `audience` | A JWT for that API, good for 24 hours. With the scope `openid` its `aud` is a list: the API and `https://<domain>/userinfo`. `scope` holds only rights of that API |
+| Access token without one | A text the app cannot read, for `/userinfo` alone. An API refuses it: the app has to ask for the `audience` |
+| ID token | For the app itself, good for 10 hours. `name`, `nickname`, `picture` and `updated_at` with the scope `profile`; `email` and `email_verified` with `email` |
+| Refresh token | Only with the scope `offline_access`. A renewal gives no new one |
+
+An API answers 401: compare the `audience` the app asks for with the one the API checks, and both with `apis`. Do not change the API's
+check. The picture is a link to Gravatar, which the lab does not reach. An access token stays good for its day whatever happens to the
+session: Auth0 means it that way, so it is no flaw of the app.
+
+## What the lab does not have
+
+- **Signing out at Auth0** (`/v2/logout`, `/oidc/logout`) and `/oauth/revoke`: the app ends its own session, and then the browser gets a 404.
+- **Organizations, the Management API (`/api/v2`)** and tokens for a server of its own (`client_credentials`).
+- **`response_mode=form_post`.** `express-openid-connect` uses it unless the app asks for a code (`response_type: 'code'`). Do not change
+  the app for it.
+- Apps that sign in in the browser alone (`@auth0/auth0-react`, `@auth0/auth0-spa-js`): they need a secure address, which a lab does not
+  have yet.
+- Auth0's sign-in inside the app's own form (auth0.js, Lock, the password grant), sign-up, password reset and second factors on the
+  hosted page, one sign-in for several apps, silent sign-in (`prompt=none` answers `login_required`), device sign-in, token exchange,
+  DPoP, mTLS, PAR, HS256, company connections, log streams, limits on tries, and what the tenant's Actions do beside the role claim.
+
+If the app needs one of these to sign in, tell the user that the scan covers only what a visitor without an account reaches. Else name
+what stays untested; the ready message lists the main ones.
+
+Every other address of the tenant answers 404. `kovo lab logs kovo-ext --json` shows each request that was refused, by its method and
+path, without keys, codes or tokens.
+
+## What Kovo checks at every boot
+
+Before the lab counts as ready, the tenant has to refuse forged tokens, a forged code, a wrong secret, an unknown client, a return address
+and an API that are not listed, and one sign-in request has to end at Kovo's own page. Anything else fails the boot.
+`data.credentialChecks` lists the checks; those with forged values are in the log too.

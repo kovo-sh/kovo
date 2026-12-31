@@ -102,8 +102,8 @@ first. Then test them all with the command in `remediation`.
 
 ### Accounts by sign-in service
 
-An app that signs in with Google, Microsoft or OpenID Connect gets its accounts from `signIn.accounts` in
-`.kovo/lab.json` (see `kovo guide external-services`). Give each
+An app that signs in with Google, Microsoft, Auth0 or OpenID Connect gets its accounts from `signIn.accounts` in
+`.kovo/lab.json` (see `kovo guide external-services`, for Auth0 `kovo guide auth0`). Give each
 one the `roles` and `groups` the app maps to its own roles: they arrive as claims in the ID token and userinfo. Then add
 the same email and password as a persona, with `--login-url` set to the app's own URL that starts that sign-in:
 
@@ -117,7 +117,7 @@ account `signIn.accounts` lists, Kovo follows that control, whatever its label, 
 the password to the fake provider without sending it there.
 
 When the sign-in page offers more than one provider, Kovo takes the first control that leads to any of them. To choose,
-give the account a `provider`, one of those `signIn` turns on (`google`, `microsoft` or `oidc`):
+give the account a `provider`, one of those `signIn` turns on (`google`, `microsoft`, `oidc` or `auth0`):
 
 ```json
 { "email": "ada@app-a.test", "password": "lab-ada", "roles": ["admin"], "provider": "oidc" }
@@ -125,7 +125,8 @@ give the account a `provider`, one of those `signIn` turns on (`google`, `micros
 
 `kovo persona add` saves the choice with the account: after changing it, boot the lab again, then remove the persona and add
 it again. Google sends no roles or groups: `kovo lab boot` warns (`google_sends_no_roles`) about an account that lists some
-but can only sign in through Google. Set those in the app's own data instead.
+but can only sign in through Google. Set those in the app's own data instead. Auth0 sends them only under a name that
+`signIn.claimNames` gives; without one the boot warns with `auth0_sends_no_roles`.
 
 An app that signs in through Supabase Auth gets its accounts from `supabase.accounts` in `.kovo/lab.json` (see
 `kovo guide supabase`). Kovo creates them when the lab boots, so add

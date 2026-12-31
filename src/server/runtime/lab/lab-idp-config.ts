@@ -1,6 +1,6 @@
 /**
  * What `kovo lab boot` tells the lab's `kovo-ext` service to serve (`packages/cli/src/lab-idp.mjs` writes it from the
- * lab file's `signIn`): the app's OAuth client per provider, the test accounts, and the role and group claim names.
+ * lab file's `signIn`): the app's OAuth clients per provider, the test accounts, and the role and group claim names.
  */
 import { z } from 'zod'
 import { labClaimNamesSchema } from '../../../domain/lab-idp-claims.ts'
@@ -23,6 +23,40 @@ const accountSchema = z.strictObject({
 })
 export type LabIdpAccount = z.infer<typeof accountSchema>
 
+/** `signIn.auth0`: one tenant with its clients and APIs, and what only Auth0 knows of the accounts. */
+const auth0Schema = z.strictObject({
+  kind: z.literal('auth0'),
+  /** The host the app calls: the tenant's, or its own custom one. */
+  domain: z.hostname(),
+  /** `clientSecret: null`: a public client, which proves itself by its code challenge alone. */
+  clients: z.array(client.extend({ clientSecret: z.string().min(1).nullable() })).min(1),
+  apis: z.array(
+    z.strictObject({
+      audience: z.string().min(1),
+      permissions: z.array(z.string().min(1)),
+      /** Role-based access control: an account gets only the rights it has. */
+      rbac: z.boolean(),
+    }),
+  ),
+  /** The API of a request that names none; null when the tenant has no such setting. */
+  defaultAudience: z.string().min(1).nullable(),
+  /** The claim the tenant's own code puts roles or groups in; null when it adds none, as Auth0 itself never does. */
+  claimNames: z.strictObject({
+    roles: z.string().min(1).nullable(),
+    groups: z.string().min(1).nullable(),
+  }),
+  /** One entry per account of the lab, by its email. `id`: the user id, null to make one up from the email. */
+  accounts: z.array(
+    z.strictObject({
+      email: z.email(),
+      id: z.string().min(1).nullable(),
+      permissions: z.array(z.string().min(1)),
+      emailVerified: z.boolean(),
+    }),
+  ),
+})
+export type LabIdpAuth0Config = z.infer<typeof auth0Schema>
+
 const providerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('google'), client }),
   z.strictObject({ kind: z.literal('microsoft'), client, tenantId: z.uuid() }),
@@ -36,6 +70,7 @@ const providerSchema = z.discriminatedUnion('kind', [
     audience: z.array(z.string().min(1)).optional(),
     scopes: z.array(z.string().min(1)).optional(),
   }),
+  auth0Schema,
 ])
 export type LabIdpProviderConfig = z.infer<typeof providerSchema>
 /** A provider answering on a vendor's real hosts; the plain `oidc` one answers on the lab's own issuer. */

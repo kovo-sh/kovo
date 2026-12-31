@@ -1,5 +1,5 @@
 /**
- * The Google and Microsoft shapes of Kovo's fake sign-in provider: which path of which real host is which endpoint, the
+ * The vendor shapes of Kovo's fake sign-in provider (Auth0's own are in `lab-idp-auth0.ts`): which path of which real host is which endpoint, the
  * claims an account carries at each provider, and the discovery and profile documents. Data and pure functions only;
  * `lab-idp.ts` serves them over {@link MockOidcProvider}, which owns every credential check and serves the plain OpenID
  * Connect issuer's own paths.
@@ -13,9 +13,10 @@ import { roleGroupClaims } from '../../../domain/lab-idp-claims.ts'
 import type { LabClaimNames } from '../../../domain/lab-idp-claims.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_IDP_ORIGINS } from '../../core/auth/lab-idp-challenge.ts'
-import type { OidcCheckedToken, OidcClaims } from './ext-mock-oidc.ts'
-import { OPENID_SCOPES } from './ext-oidc-tokens.ts'
-import type { OidcAccess } from './ext-oidc-tokens.ts'
+import type { OidcCheckedToken, OidcClaims, OidcClient } from './ext-mock-oidc.ts'
+import { OPENID_SCOPES, plainOidcRules } from './ext-oidc-tokens.ts'
+import type { OidcRules } from './ext-oidc-tokens.ts'
+import { AUTH0_PATHS, auth0Issuer, auth0Rules, auth0Subject, auth0Url } from './lab-idp-auth0.ts'
 import type { LabIdpAccount, LabIdpProviderConfig, LabIdpVendorConfig } from './lab-idp-config.ts'
 
 /** Google's token-check answers: the legacy v1 and v2 names, or the claim names of v3 and `oauth2.googleapis.com`. */
@@ -32,8 +33,8 @@ export type LabIdpEndpoint =
   /** The profile picture Google's `picture` claim links to; anyone may read it. */
   | { readonly kind: 'avatar' }
 
-/** Whose userinfo answer: Google's OpenID Connect one, its older v1/v2 one, Graph's OpenID Connect one or Graph `/me`. */
-type UserinfoProfile = 'google_openid' | 'google_v2' | 'graph_openid' | 'graph_me'
+/** Whose userinfo answer: Google's OpenID Connect one, its older v1/v2 one, Graph's two, or Auth0's. */
+type UserinfoProfile = 'auth0' | 'google_openid' | 'google_v2' | 'graph_openid' | 'graph_me'
 
 const GOOGLE_ISSUER = LAB_IDP_ORIGINS.google
 const MICROSOFT_LOGIN = LAB_IDP_ORIGINS.microsoft
@@ -47,6 +48,8 @@ export function labIdpIssuer(provider: LabIdpVendorConfig): string {
       return GOOGLE_ISSUER
     case 'microsoft':
       return `${MICROSOFT_LOGIN}/${provider.tenantId}/v2.0`
+    case 'auth0':
+      return auth0Issuer(provider)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
@@ -121,6 +124,23 @@ function microsoftEndpoint(tenantId: string, host: string, path: string): LabIdp
   }
 }
 
+function auth0Endpoint(issuer: string, path: string): LabIdpEndpoint | null {
+  switch (path) {
+    case AUTH0_PATHS.discovery:
+      return { kind: 'discovery', issuer, tenant: '' }
+    case AUTH0_PATHS.jwks:
+      return { kind: 'jwks' }
+    case AUTH0_PATHS.authorize:
+      return { kind: 'authorize' }
+    case AUTH0_PATHS.token:
+      return { kind: 'token' }
+    case AUTH0_PATHS.userinfo:
+      return userinfo('auth0')
+    default:
+      return null
+  }
+}
+
 /** The endpoint a request to one of the provider's hosts is for; null when it serves none there. */
 export function labIdpEndpoint(
   provider: LabIdpVendorConfig,
@@ -132,6 +152,8 @@ export function labIdpEndpoint(
       return googleEndpoint(`${host}${path}`)
     case 'microsoft':
       return microsoftEndpoint(provider.tenantId, host, path)
+    case 'auth0':
+      return host === provider.domain ? auth0Endpoint(auth0Issuer(provider), path) : null
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
@@ -153,6 +175,13 @@ function endpointUrls(provider: LabIdpVendorConfig, tenant: string) {
         token_endpoint: `${MICROSOFT_LOGIN}/${tenant}/oauth2/v2.0/token`,
         userinfo_endpoint: 'https://graph.microsoft.com/oidc/userinfo',
         jwks_uri: `${MICROSOFT_LOGIN}/${tenant}/discovery/v2.0/keys`,
+      }
+    case 'auth0':
+      return {
+        authorization_endpoint: auth0Url(provider, 'authorize'),
+        token_endpoint: auth0Url(provider, 'token'),
+        userinfo_endpoint: auth0Url(provider, 'userinfo'),
+        jwks_uri: auth0Url(provider, 'jwks'),
       }
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
@@ -179,6 +208,19 @@ function vendorCapabilities(provider: LabIdpVendorConfig) {
         subject_types_supported: ['pairwise'],
         scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
         claims_supported: [...claims, 'auth_time', 'nonce', 'preferred_username', 'tid', 'ver'],
+      }
+    case 'auth0':
+      return {
+        subject_types_supported: ['public'],
+        scopes_supported: OPENID_SCOPES,
+        claims_supported: [...claims, 'auth_time', 'email_verified', 'nickname', 'picture'],
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        code_challenge_methods_supported: ['S256'],
+        token_endpoint_auth_methods_supported: [
+          'client_secret_basic',
+          'client_secret_post',
+          'none',
+        ],
       }
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
@@ -281,39 +323,47 @@ export function labIdpSubject(
           ...roleGroupClaims(account, names),
         },
       }
+    case 'auth0':
+      return auth0Subject(provider, account)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
 }
 
+/** The app's clients at the provider: Auth0 has several, one per app of the tenant. */
+export const labIdpClients = (provider: LabIdpProviderConfig): readonly OidcClient[] =>
+  provider.kind === 'auth0' ? provider.clients : [provider.client]
+
 /** The word in `signIn.oidc.audience` that stands for the app's own client id. */
 const AUDIENCE_CLIENT = 'client'
 
 /**
- * Whom the provider's access tokens are for, and the rights they may hold. Never the app's client id unless the lab file
+ * What the provider's tokens say: whom access tokens are for, and the rights they may hold. Never the app's client id unless the lab file
  * asks for it: an API that checks `aud` would otherwise take an ID token too. `ownUserinfo`: the plain issuer's.
  */
-export function labIdpAccess(provider: LabIdpProviderConfig, ownUserinfo: string): OidcAccess {
+export function labIdpRules(provider: LabIdpProviderConfig, ownUserinfo: string): OidcRules {
   switch (provider.kind) {
     case 'google':
       // An app may ask for the email and the profile by their full names, the ones Google reports.
-      return {
+      return plainOidcRules({
         audience: [endpointUrls(provider, '').userinfo_endpoint],
         scopes: [...OPENID_SCOPES, EMAIL_SCOPE, PROFILE_SCOPE],
-      }
+      })
     case 'microsoft':
-      return {
+      return plainOidcRules({
         audience: [endpointUrls(provider, provider.tenantId).userinfo_endpoint],
         scopes: OPENID_SCOPES,
-      }
+      })
     case 'oidc': {
       const { client, audience = [], scopes = [] } = provider
       const named = audience.map(name => (name === AUDIENCE_CLIENT ? client.clientId : name))
-      return {
+      return plainOidcRules({
         audience: [...new Set([...named, ownUserinfo])],
         scopes: [...new Set([...OPENID_SCOPES, ...scopes])],
-      }
+      })
     }
+    case 'auth0':
+      return auth0Rules(provider)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
@@ -325,6 +375,7 @@ export function labIdpProfile(
   claims: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   switch (profile) {
+    case 'auth0':
     case 'google_openid':
       return { ...claims }
     case 'graph_openid': {

@@ -1,13 +1,14 @@
-// Sign-in for a lab app through the lab's own fake provider (`lab-ext.mjs`): Google, Microsoft, or a plain OpenID Connect
-// issuer. The lab file `.kovo/lab.json` opts in per provider and lists the test accounts with the roles and groups they carry:
+// Sign-in for a lab app through the lab's own fake provider (`lab-ext.mjs`): Google, Microsoft, Auth0 (`lab-idp-auth0.mjs`), or a
+// plain OpenID Connect issuer. The lab file `.kovo/lab.json` opts in per provider and lists the test accounts with the roles and
+// groups they carry:
 //
 //   { "signIn": { "google": { "redirectUris": ["/auth/google/callback"] },
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "roles": ["admin"] }] } }
 //
 //   run      the lab's `kovo-ext` service serves these clients and accounts (every lab has that service; without `signIn`
 //            it knows no client and refuses every sign-in).
-//   route    Google's and Microsoft's real hosts (`SIGN_IN_PROVIDERS`, the one list) join the faked vendor hosts, so the
-//            app's containers and Kovo's browsers reach the fake through the lab gate and never the real provider. The
+//   route    Google's and Microsoft's real hosts (`SIGN_IN_PROVIDERS`, the one list) and the Auth0 tenant's join the faked
+//            vendor hosts, so the app's containers and Kovo's browsers reach the fake through the lab gate and never the real provider. The
 //            plain issuer is a name of the lab itself, `http://mock-idp:8080`.
 //   client   Kovo makes up the app's client id and secret once, in `.kovo/.env`, and never prints them.
 //   probe    before the lab counts as ready, Kovo asks every routed endpoint, through that same gate, to accept a
@@ -21,9 +22,12 @@
 //
 // An account's password is a made-up lab value the lab file commits, like a seeded one. Kovo's sign-in browser proves it
 // to the fake without sending it (`src/server/core/auth/lab-idp-challenge.ts`).
-import { randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
+import {
+  AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0EnvNames, auth0Note, auth0Spec, losesRoles, parseAuth0, parseAuth0Account,
+} from './lab-idp-auth0.mjs'
 import { lastLine } from './lab-network.mjs'
 import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
@@ -32,15 +36,18 @@ import { saveLabSecret } from './lab-vendors.mjs'
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {import('./lab-vendors.mjs').FakeRoute} FakeRoute
- * @typedef {'google' | 'microsoft' | 'oidc'} SignInKind
+ * @typedef {'google' | 'microsoft' | 'oidc'} OneClientKind the providers with one client per lab
+ * @typedef {OneClientKind | 'auth0'} SignInKind
+ * @typedef {import('./lab-idp-auth0.mjs').Auth0Provider} Auth0Provider
+ * @typedef {import('./lab-idp-auth0.mjs').Auth0Account} Auth0Account
  * @typedef {{ email: string, password: string, name: string, roles: string[], groups: string[], hd: string | null }}
  *   IdpAccount what the fake serves
- * @typedef {IdpAccount & { provider: SignInKind | null }} SignInAccount `provider`: the one it signs in through; null:
- *   whichever the sign-in page's first control leads to
+ * @typedef {IdpAccount & { provider: SignInKind | null, auth0: Auth0Account }} SignInAccount `provider`: the one it signs in
+ *   through; null: whichever the sign-in page's first control leads to
  * @typedef {{ audience?: string[], scopes?: string[] }} ApiAccess whom the plain issuer's access tokens are for (`client`: the
  *   app's own client id) and the rights they may hold beside OpenID's own; only what the lab file sets
- * @typedef {{ kind: SignInKind, redirectUris: string[], access: ApiAccess }} SignInProvider `redirectUris`: as the lab file
- *   gives them, absolute or a path on the lab app's origin
+ * @typedef {{ kind: OneClientKind, redirectUris: string[], access: ApiAccess } | Auth0Provider} SignInProvider `redirectUris`: as
+ *   the lab file gives them, absolute or a path on the lab app's origin
  * @typedef {{ email: string, via: 'mail-link' | 'mail-code', hint: string | null }} MailAccount `hint`: which link or code,
  *   when the mail offers several: a part of the link, or the words right before the code
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string }
@@ -48,21 +55,28 @@ import { saveLabSecret } from './lab-vendors.mjs'
  *   LabSignIn
  * @typedef {{ clientId: string, clientSecret: string, redirectUris: string[] }} SignInClient
  * @typedef {{ kind: 'google', client: SignInClient } | { kind: 'oidc', client: SignInClient } & ApiAccess
- *   | { kind: 'microsoft', client: SignInClient, tenantId: string }} IdpProvider
+ *   | { kind: 'microsoft', client: SignInClient, tenantId: string } | IdpAuth0} IdpProvider
+ * @typedef {Omit<Auth0Provider, 'clients'> & { clients: { clientId: string, clientSecret: string | null, redirectUris: string[] }[],
+ *   accounts: (Auth0Account & { email: string })[] }} IdpAuth0
  * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
- * @typedef {{ code: 'google_sends_no_roles', message: string }} SignInWarning accounts whose roles or groups the app never sees
+ * @typedef {{ code: 'google_sends_no_roles' | 'auth0_sends_no_roles', message: string }} SignInWarning accounts whose
+ *   roles or groups the app never sees
  * @typedef {{ name: string, scheme: 'http' | 'https', host: string, port: number, method: 'GET' | 'POST', path: string,
- *   headers: Record<string, string>, body: string | null }} IdpCheck one request the fake must refuse
+ *   headers: Record<string, string>, body: string | null, leadsTo?: 'sign_in_page' | 'app_error' }} IdpCheck one request the fake must
+ *   refuse, with an error status or, when `leadsTo` says so, by a redirect to its own sign-in page or to the app with an error
  */
 
+/** The fake's sign-in page (`LAB_IDP_SIGN_IN_PATH` in `src/server/core/auth/lab-idp-challenge.ts`). */
+const SIGN_IN_PAGE = '/kovo/sign-in'
 /** Vendor id of the routed hosts (`LAB_IDP_VENDOR` in `src/server/core/auth/lab-idp-challenge.ts`). */
 const IDP_VENDOR = 'mock-idp'
 /** The tenant a Microsoft-shaped fake signs for, in URLs that take the tenant id. */
 const TENANT = '{tenant}'
 
 /**
- * Every provider: the outside hosts its client libraries call for a sign-in, Google's profile pictures, and nothing else
+ * Every provider with one client and hosts that are the same for every app: the outside hosts its client libraries call for a
+ * sign-in, Google's profile pictures, and nothing else
  * (none for the plain issuer, a name of the lab itself), the endpoints Kovo probes there,
  * and the prefix of its variables in `.kovo/.env`.
  */
@@ -111,10 +125,14 @@ const SIGN_IN_PROVIDERS = Object.freeze({
     clientId: () => `kovo-lab-${randomBytes(8).toString('hex')}`,
   },
 })
-const KINDS = /** @type {SignInKind[]} */ (Object.keys(SIGN_IN_PROVIDERS))
+const ONE_CLIENT_KINDS = /** @type {OneClientKind[]} */ (Object.keys(SIGN_IN_PROVIDERS))
+/** @type {SignInKind[]} */
+const KINDS = [...ONE_CLIENT_KINDS, 'auth0']
+/** @param {{ kind: OneClientKind } | { kind: 'auth0', domain: string }} provider */
+const specOf = provider => (provider.kind === 'auth0' ? auth0Spec(provider.domain) : SIGN_IN_PROVIDERS[provider.kind])
 const SIGN_IN_KEYS = [...KINDS, 'accounts', 'claimNames', 'mail']
 const MAIL_ACCOUNT_KEYS = ['email', 'via', 'hint', 'persona']
-const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'provider', 'persona']
+const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'provider', 'persona', ...AUTH0_ACCOUNT_KEYS]
 
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isTextList = v => Array.isArray(v) && v.every(isText)
@@ -169,7 +187,7 @@ export function readLabMailAccounts(repo) {
 /**
  * `audience` and `scopes` of one provider in `signIn`. Google's and Microsoft's own access tokens name neither an app's API
  * nor its rights, so only the plain issuer takes them.
- * @param {SignInKind} kind @param {any} raw @returns {{ kind: 'access', access: ApiAccess } | { kind: 'wrong', why: string }}
+ * @param {OneClientKind} kind @param {any} raw @returns {{ kind: 'access', access: ApiAccess } | { kind: 'wrong', why: string }}
  */
 function parseApiAccess(kind, raw) {
   const wrong = why => ({ kind: /** @type {const} */ ('wrong'), why: `.${kind}${why}` })
@@ -204,7 +222,7 @@ export function readLabSignIn(repo) {
   if (Object.keys(signIn).join() === 'mail') return { kind: 'off' }
   /** @type {SignInProvider[]} */
   const providers = []
-  for (const kind of KINDS.filter(k => signIn[k] !== undefined)) {
+  for (const kind of ONE_CLIENT_KINDS.filter(k => signIn[k] !== undefined)) {
     // An app that signs in through the lab's Supabase has no callback of its own: boot adds the gateway's.
     const viaSupabase = signsInThrough(supabase, kind)
     const { redirectUris = viaSupabase ? [] : null } = signIn[kind] ?? {}
@@ -213,6 +231,15 @@ export function readLabSignIn(repo) {
     const api = parseApiAccess(kind, signIn[kind])
     if (api.kind === 'wrong') return invalid(api.why)
     providers.push({ kind, redirectUris, access: api.access })
+  }
+  /** @type {Auth0Provider | null} */
+  let auth0 = null
+  if (signIn.auth0 !== undefined) {
+    const takenHosts = ONE_CLIENT_KINDS.flatMap(kind => SIGN_IN_PROVIDERS[kind].hosts)
+    const tenant = parseAuth0(signIn.auth0, signIn.claimNames, { isRedirect, isScope, takenHosts })
+    if (tenant.kind === 'wrong') return invalid(tenant.why)
+    auth0 = tenant.provider
+    providers.push(auth0)
   }
   if (providers.length === 0) return invalid(` names no provider: add one of ${KINDS.join(', ')}`)
   const raw = signIn.accounts
@@ -236,19 +263,24 @@ export function readLabSignIn(repo) {
     if (accounts.some(b => b.email === email)) return invalid(`.accounts lists ${email} twice`)
     if (mail.accounts.some(b => b.email === email))
       return invalid(` lists ${email} in both \`accounts\` and \`mail\`: keep the one it signs in with`)
-    accounts.push({ email, password, name, roles, groups, hd, provider })
+    const own = parseAuth0Account(a, at, auth0)
+    if (own.kind === 'wrong') return invalid(own.why)
+    const { id } = own.account
+    if (id !== null && accounts.some(b => b.auth0.id === id)) return invalid(`.accounts has the id ${id} twice`)
+    accounts.push({ email, password, name, roles, groups, hd, provider, auth0: own.account })
   }
   const claimNames = { roles: 'roles', groups: 'groups', ...(isObject(signIn.claimNames) ? signIn.claimNames : {}) }
   const named = Object.keys(claimNames).length === 2 && isText(claimNames.roles) && isText(claimNames.groups)
   if (!named || claimNames.roles === claimNames.groups || (signIn.claimNames !== undefined && !isObject(signIn.claimNames)))
     return invalid('.claimNames takes `roles` and `groups`, two different claim names')
-  const routed = providers.flatMap(p => SIGN_IN_PROVIDERS[p.kind].hosts)
+  const routed = providers.flatMap(p => specOf(p).hosts)
   const listed = (Array.isArray(externalServices) ? externalServices : []).find(s => routed.includes(s?.host))
   if (listed !== undefined)
     return invalid(` fakes ${listed.host}, which externalServices also lists; Kovo never forwards a faked host. Remove one`)
   return { kind: 'on', providers, accounts, claimNames }
 }
 
+/** @param {OneClientKind} kind */
 const envNames = kind => {
   const { env } = SIGN_IN_PROVIDERS[kind]
   return { clientId: `${env}_CLIENT_ID`, clientSecret: `${env}_CLIENT_SECRET`, tenantId: `${env}_TENANT_ID` }
@@ -265,10 +297,20 @@ export function mintSignInClients(repo, signIn) {
   const keep = (name, value) => {
     if (!have.has(name)) saveLabSecret(repo, name, value)
   }
-  for (const { kind } of signIn.providers) {
+  const secret = () => `kovo-lab-${randomBytes(24).toString('hex')}`
+  for (const provider of signIn.providers) {
+    if (provider.kind === 'auth0') {
+      for (const { name, clientId, public: isPublic } of provider.clients) {
+        const names = auth0EnvNames(name)
+        if (clientId === null) keep(names.clientId, randomBytes(16).toString('hex'))
+        if (!isPublic) keep(names.clientSecret, secret())
+      }
+      continue
+    }
+    const { kind } = provider
     const names = envNames(kind)
     keep(names.clientId, SIGN_IN_PROVIDERS[kind].clientId())
-    keep(names.clientSecret, `kovo-lab-${randomBytes(24).toString('hex')}`)
+    keep(names.clientSecret, secret())
     if (kind === 'microsoft') keep(names.tenantId, randomUUID())
   }
 }
@@ -280,17 +322,27 @@ export function mintSignInClients(repo, signIn) {
  */
 export function planLabIdp(repo, signIn, origins) {
   const env = new Map(readLabSecrets(repo).map(s => [s.name, s.value]))
-  const providers = signIn.providers.map(({ kind, redirectUris, access }) => {
-    const names = envNames(kind)
-    const read = name => {
-      const value = env.get(name)
-      if (value === undefined) throw new Error(`.kovo/.env has no ${name}`)
-      return value
+  const read = name => {
+    const value = env.get(name)
+    if (value === undefined) throw new Error(`.kovo/.env has no ${name}`)
+    return value
+  }
+  const atOrigins = redirectUris => [...new Set(redirectUris.flatMap(u => (u.startsWith('/') ? origins.map(o => `${o}${u}`) : [u])))]
+  const providers = signIn.providers.map(provider => {
+    if (provider.kind === 'auth0') {
+      const clients = provider.clients.map(({ name, clientId, public: isPublic, redirectUris }) => ({
+        clientId: clientId ?? read(auth0EnvNames(name).clientId),
+        clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
+        redirectUris: atOrigins(redirectUris),
+      }))
+      return { ...provider, clients, accounts: signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 })) }
     }
+    const { kind, redirectUris, access } = provider
+    const names = envNames(kind)
     const client = {
       clientId: read(names.clientId),
       clientSecret: read(names.clientSecret),
-      redirectUris: [...new Set(redirectUris.flatMap(u => (u.startsWith('/') ? origins.map(o => `${o}${u}`) : [u])))],
+      redirectUris: atOrigins(redirectUris),
     }
     switch (kind) {
       case 'microsoft':
@@ -301,15 +353,15 @@ export function planLabIdp(repo, signIn, origins) {
         return { kind, client }
     }
   })
-  const accounts = signIn.accounts.map(({ provider: _browserOnly, ...account }) => account)
+  const accounts = signIn.accounts.map(({ provider: _browserOnly, auth0: _ofTheTenant, ...account }) => account)
   return { providers, accounts, claimNames: signIn.claimNames }
 }
 
 /** The routed sign-in hosts, served by the lab's `kovo-ext`. @param {LabSignIn} signIn @returns {FakeRoute[]} */
 export function signInRoutes(signIn) {
   if (signIn.kind !== 'on') return []
-  return signIn.providers.flatMap(({ kind }) => {
-    const { hosts, label } = SIGN_IN_PROVIDERS[kind]
+  return signIn.providers.flatMap(provider => {
+    const { hosts, label } = specOf(provider)
     return hosts.map(host => ({ host, vendor: IDP_VENDOR, label, composeService: LAB_EXT_SERVICE }))
   })
 }
@@ -333,7 +385,14 @@ export function signInReports(signIn) {
     const note = `${label}: Kovo fake at ${LAB_OIDC_ISSUER}, off until \`signIn\` in .kovo/lab.json turns it on`
     return [{ vendor: 'oidc', use: 'fake', decidedBy: 'kovo', untested: [], note, routes: [] }]
   }
-  return signIn.providers.map(({ kind }) => {
+  return signIn.providers.map(provider => {
+    if (provider.kind === 'auth0') {
+      return {
+        vendor: 'auth0', use: 'fake', decidedBy: 'kovo', untested: [...AUTH0_UNTESTED], note: auth0Note(provider),
+        routes: [`${provider.domain} -> Kovo fake ${AUTH0_LABEL}`],
+      }
+    }
+    const { kind } = provider
     const { label, hosts, issuer } = SIGN_IN_PROVIDERS[kind]
     const { clientId, clientSecret } = envNames(kind)
     return {
@@ -349,21 +408,41 @@ export function signInReports(signIn) {
  * @param {import('./lab-vendors.mjs').VendorReport[]} reports @returns {{ label: string, origin: string }[]}
  */
 export function signInOrigins(reports) {
-  return KINDS.filter(kind => reports.some(r => r.vendor === kind && r.routes.length > 0)).map(kind => {
-    const { label, issuer } = SIGN_IN_PROVIDERS[kind]
-    return { label, origin: new URL(issuer).origin }
+  return KINDS.flatMap(kind => {
+    const route = reports.find(r => r.vendor === kind && r.routes.length > 0)?.routes[0]
+    if (route === undefined) return []
+    // The tenant's host is the app's own, so only its report has it.
+    const { label, issuer } = kind === 'auth0' ? auth0Spec(route.split(' ')[0]) : SIGN_IN_PROVIDERS[kind]
+    return [{ label, origin: new URL(issuer).origin }]
   })
 }
 
 /**
- * Accounts that can only sign in through Google although they list roles or groups: Google's ID token and userinfo carry
- * neither, so the app would silently see an account without them. @param {LabSignIn} signIn @returns {SignInWarning[]}
+ * Accounts with roles or groups that no provider they can sign in through sends, so the app would silently see an account
+ * without them: Google has none in its ID token and userinfo, and Auth0 none that the tenant's own code does not add.
+ * @param {LabSignIn} signIn @returns {SignInWarning[]}
  */
 export function signInWarnings(signIn) {
   if (signIn.kind !== 'on') return []
-  const googleOnly = signIn.providers.every(p => p.kind === 'google')
-  const unseen = signIn.accounts.filter(a =>
-    (googleOnly || a.provider === 'google') && a.roles.length + a.groups.length > 0)
+  const through = a => signIn.providers.filter(p => a.provider === null || p.kind === a.provider)
+  const isLost = (a, p) => (p.kind === 'auth0' ? losesRoles(p)(a) : p.kind === 'google' && a.roles.length + a.groups.length > 0)
+  const lost = signIn.accounts.filter(a => through(a).every(p => isLost(a, p)))
+  const viaAuth0 = lost.filter(a => through(a).some(p => p.kind === 'auth0'))
+  const unseen = lost.filter(a => !viaAuth0.includes(a))
+  return [...googleWarning(unseen), ...auth0Warning(viaAuth0)]
+}
+
+/** @param {SignInAccount[]} unseen @returns {SignInWarning[]} */
+function auth0Warning(unseen) {
+  if (unseen.length === 0) return []
+  const message = 'Auth0 itself sends no roles or groups, so the app never sees the ones .kovo/lab.json signIn.accounts gives '
+    + `${unseen.map(a => a.email).join(', ')}. If an Action of the tenant puts them in a claim, name that claim in signIn.claimNames `
+    + '(such as "roles": "https://app-a.test/roles"). If none does, set them where the app reads them, such as its own data.'
+  return [{ code: 'auth0_sends_no_roles', message }]
+}
+
+/** @param {SignInAccount[]} unseen @returns {SignInWarning[]} */
+function googleWarning(unseen) {
   if (unseen.length === 0) return []
   const message = `Google sends no roles or groups, so the app never sees the ones .kovo/lab.json signIn.accounts gives `
     + `${unseen.map(a => a.email).join(', ')}. Set them in the app's own data (the lab seed), or sign these accounts in `
@@ -374,20 +453,24 @@ export function signInWarnings(signIn) {
 /**
  * A token shaped like the provider's own, signed by nobody. An access token names its app in `client_id`, so that only the
  * signature can be why it is refused. @param {'id_token' | 'access_token'} kind @param {string} issuer @param {string} clientId
+ * @param {'client_id' | 'azp'} appClaim the provider's name for that claim
  */
-function forgedToken(kind, issuer, clientId) {
+function forgedToken(kind, issuer, clientId, appClaim) {
   const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
   const now = Math.floor(Date.now() / 1000)
-  const app = kind === 'id_token' ? { aud: clientId } : { aud: issuer, client_id: clientId, scope: 'openid' }
+  const app = kind === 'id_token' ? { aud: clientId } : { aud: issuer, [appClaim]: clientId, scope: 'openid' }
   const claims = { iss: issuer, sub: 'kovo-bogus', ...app, iat: now, exp: now + 3600 }
   return `${part({ alg: 'RS256', typ: 'JWT' })}.${part(claims)}.${randomBytes(256).toString('base64url')}`
 }
 
 /** Every request the provider's routed endpoints must refuse. @param {IdpProvider} provider @returns {IdpCheck[]} */
 export function idpChecks(provider) {
-  const spec = SIGN_IN_PROVIDERS[provider.kind]
+  const spec = specOf(provider)
+  const isAuth0 = provider.kind === 'auth0'
   const at = url => new URL(provider.kind === 'microsoft' ? url.replaceAll(TENANT, provider.tenantId) : url)
-  const { clientId, clientSecret, redirectUris } = provider.client
+  // Of a tenant's clients one that has a secret to get wrong, if there is one.
+  const client = isAuth0 ? provider.clients.find(c => c.clientSecret !== null) ?? provider.clients[0] : provider.client
+  const { clientId, clientSecret, redirectUris } = client
   const [redirectUri] = redirectUris
   const bogus = `kovo-bogus-${randomBytes(18).toString('hex')}`
   const where = url => {
@@ -406,29 +489,53 @@ export function idpChecks(provider) {
     name, ...where(at(url)), method: 'POST', path: at(url).pathname,
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
-      grant_type: 'authorization_code', code: bogus, redirect_uri: redirectUri, client_id: id, client_secret: secret,
+      grant_type: 'authorization_code', code: bogus, redirect_uri: redirectUri, client_id: id,
+      ...(secret === null ? {} : { client_secret: secret }),
     }).toString(),
   })
-  const forged = kind => forgedToken(kind, at(spec.issuer).href.replace(/\/$/, ''), clientId)
+  // Auth0's issuer ends with the slash, the others' do not.
+  const issuer = isAuth0 ? spec.issuer : at(spec.issuer).href.replace(/\/$/, '')
+  const forged = kind => forgedToken(kind, issuer, clientId, isAuth0 ? 'azp' : 'client_id')
   return [
     ...spec.userinfo.map(u => get('a forged token', at(u), { authorization: `Bearer ${forged('access_token')}` })),
     ...spec.tokeninfo.flatMap(u => /** @type {const} */ (['id_token', 'access_token']).map(name =>
       get(`a forged ${name}`, new URL(`?${new URLSearchParams({ [name]: forged(name) })}`, u), {}))),
     ...spec.token.flatMap(u => [
       redeem('a forged code', u, clientId, clientSecret),
-      redeem('a wrong client secret', u, clientId, bogus),
+      ...(clientSecret === null ? [] : [redeem('a wrong client secret', u, clientId, bogus)]),
       redeem('an unknown client id', u, bogus, bogus),
     ]),
     ...spec.authorize.flatMap(u => [
       ask('an unknown client id', u, { client_id: bogus, redirect_uri: redirectUri }),
       ask('an unregistered redirect URI', u, { client_id: clientId, redirect_uri: `https://${bogus}.test/callback` }),
     ]),
+    ...(isAuth0 ? auth0Checks({ ask, get, spec, clientId, redirectUri, bogus }) : []),
+  ]
+}
+
+/**
+ * What only Auth0 has: an access token nobody can read, and a sign-in request for an API.
+ * @param {{ ask: (name: string, url: string, query: Record<string, string>) => IdpCheck,
+ *   get: (name: string, url: URL, headers: Record<string, string>) => IdpCheck, spec: ReturnType<typeof auth0Spec>,
+ *   clientId: string, redirectUri: string, bogus: string }} of @returns {IdpCheck[]}
+ */
+function auth0Checks({ ask, get, spec, clientId, redirectUri, bogus }) {
+  const [authorize] = spec.authorize
+  const request = {
+    client_id: clientId, redirect_uri: redirectUri, code_challenge_method: 'S256',
+    code_challenge: createHash('sha256').update(bogus).digest('base64url'),
+  }
+  return [
+    get('a made-up token that is no JWT', new URL(spec.userinfo[0]), { authorization: `Bearer ${randomBytes(200).toString('base64url')}` }),
+    { ...ask('a sign-in without an account', authorize, request), leadsTo: 'sign_in_page' },
+    { ...ask('an API that is not listed', authorize, { ...request, audience: `https://${bogus}.test/` }), leadsTo: 'app_error' },
   ]
 }
 
 /**
  * `node -e` probe run inside the Kovo server container: reads `{ proxy, ca, checks }` on stdin (so no secret is on a
- * command line), sends each check through the lab gate as Kovo's browsers do, and prints each status, or 0 for no answer.
+ * command line), sends each check through the lab gate as Kovo's browsers do, and prints each status, or 0 for no answer. For a check
+ * with `leadsTo` it prints the status with where the answer led: `[302, '/kovo/sign-in?...']`.
  */
 export const IDP_PROBE_SCRIPT = [
   "const http=process.getBuiltinModule('node:http'),tls=process.getBuiltinModule('node:tls');",
@@ -444,7 +551,7 @@ export const IDP_PROBE_SCRIPT = [
   "const headers={host:c.scheme==='https'?c.host:c.host+':'+c.port,connection:'close',...c.headers};",
   "if(c.body!==null)headers['content-length']=Buffer.byteLength(c.body);",
   'const req=http.request({createConnection:()=>stream,method:c.method,path:c.path,headers,timeout:timeoutMs},r=>{',
-  'r.resume();done(r.statusCode)});',
+  "r.resume();done(c.leadsTo?[r.statusCode,r.headers.location||'']:r.statusCode)});",
   "req.on('error',fail).on('timeout',()=>req.destroy(new Error('timeout')));req.end(c.body??undefined)};",
   "if(c.scheme==='http')return send(socket.on('error',fail));",
   "const secure=tls.connect({socket,servername:c.host,ca:[ca]},()=>send(secure));secure.on('error',fail)});tunnel.end()});",
@@ -452,10 +559,23 @@ export const IDP_PROBE_SCRIPT = [
   'process.stdout.write(JSON.stringify(statuses),()=>process.exit(0))})',
 ].join('')
 
+/** How the fake refuses with a redirect (`IdpCheck` `leadsTo`), in words. */
+const REDIRECTS = Object.freeze({ sign_in_page: ' by leading to its own page', app_error: ' with an error at the app' })
 /** The statuses an OAuth endpoint refuses with (RFC 6749 5.2, RFC 6750 3.1). */
 const REFUSALS = Object.freeze([400, 401, 403])
-/** @param {number} status 0 for no answer @returns {import('./lab-emulate.mjs').CredentialCheck['result']} */
-const resultOf = status => {
+/**
+ * @param {IdpCheck} check @param {number | [status: number, location: string]} answer 0 for no answer
+ * @returns {import('./lab-emulate.mjs').CredentialCheck['result']}
+ */
+const resultOf = (check, answer) => {
+  if (Array.isArray(answer) && answer[0] === 302 && URL.canParse(answer[1], 'https://lab.invalid')) {
+    const { pathname, searchParams } = new URL(answer[1], 'https://lab.invalid')
+    if (searchParams.has('code')) return 'accepted'
+    return (check.leadsTo === 'sign_in_page' ? pathname === SIGN_IN_PAGE : searchParams.has('error')) ? 'refused' : 'unproven'
+  }
+  // Any other answer to a check that has to lead somewhere: the app could not sign anybody in.
+  if (check.leadsTo !== undefined) return 'unproven'
+  const status = Number(answer)
   if (REFUSALS.includes(status)) return 'refused'
   return status >= 200 && status < 400 ? 'accepted' : 'unproven'
 }
@@ -469,7 +589,7 @@ const resultOf = status => {
  *   | { kind: 'failed', reason: string })>}
  */
 export async function probeLabIdp(engine, { kovoId, config, gateAddress, caPem, timeoutMs }) {
-  const asked = config.providers.flatMap(p => idpChecks(p).map(check => ({ service: SIGN_IN_PROVIDERS[p.kind].label, check })))
+  const asked = config.providers.flatMap(p => idpChecks(p).map(check => ({ service: specOf(p).label, check })))
   const checks = asked.map(a => a.check)
   const input = Buffer.from(JSON.stringify({ proxy: { host: gateAddress, port: GATE_PORT }, ca: caPem, timeoutMs, checks }))
   const res = await engine.docker(['exec', '-i', kovoId, 'node', '-e', IDP_PROBE_SCRIPT], { input })
@@ -486,15 +606,18 @@ export async function probeLabIdp(engine, { kovoId, config, gateAddress, caPem, 
     const port = check.scheme === 'https' ? '' : `:${check.port}`
     return `${check.method} ${check.scheme}://${check.host}${port}${check.path.split('?')[0]}`
   }
-  const results = asked.map(({ service, check }, i) => ({ service, tried: `${check.name}: ${shown(check)}`, result: resultOf(statuses[i]) }))
+  const results = asked.map(({ service, check }, i) =>
+    ({ service, tried: `${check.name}: ${shown(check)}`, result: resultOf(check, statuses[i]) }))
   for (const [i, check] of checks.entries()) {
     if (results[i].result === 'refused') continue
-    const answer = statuses[i] === 0 ? 'gave no answer' : `answered ${statuses[i]}`
+    const [status] = [statuses[i]].flat()
+    const answer = status === 0 ? 'gave no answer' : `answered ${status}`
+    const how = check.leadsTo === undefined ? '' : REDIRECTS[check.leadsTo]
     return {
       kind: 'failed',
       checks: results,
-      reason: `Kovo's fake sign-in provider did not refuse ${check.name}: ${shown(check)} ${answer}. Kovo stops here, because findings ` +
-        'against a provider that accepts forged credentials would be fabricated. This is a Kovo problem, not your lab file.',
+      reason: `Kovo's fake sign-in provider did not refuse ${check.name}${how}: ${shown(check)} ${answer}. Kovo stops here, because ` +
+        'findings against a provider that accepts forged credentials would be fabricated. This is a Kovo problem, not your lab file.',
     }
   }
   return { kind: 'refuses_bogus', checks: results }

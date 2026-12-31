@@ -1,7 +1,7 @@
 /**
  * The sign-in side of a booted lab's `kovo-ext` service (`lab-external-host.ts`), when its lab file has `signIn`. The
- * plain OpenID Connect issuer is the host's own {@link MockOidcProvider}; Google and Microsoft sign-in, on their real
- * hosts, are two more of them recording into that provider's issuance ledger. Each signs its tokens and refuses unknown
+ * plain OpenID Connect issuer is the host's own {@link MockOidcProvider}; Google, Microsoft and Auth0 sign-in, on their
+ * real hosts, are more of them recording into that provider's issuance ledger. Each signs its tokens and refuses unknown
  * clients, wrong secrets, unregistered redirect URIs, forged or reused codes and tokens it did not sign. This module
  * adds only the vendors' paths and shapes (`lab-idp-shapes.ts`), the sign-in page, and its own part of the saved state.
  *
@@ -19,6 +19,7 @@ import {
 import { LAB_IDP_TOKEN_LIFETIME_SEC } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
+import { auth0Refusal, auth0TokenRequest } from './lab-idp-auth0.ts'
 import { labIdpConfigSchema } from './lab-idp-config.ts'
 import type {
   LabIdpAccount,
@@ -29,17 +30,18 @@ import type {
 import {
   googleTokenInfo,
   LAB_AVATAR_SVG,
-  labIdpAccess,
+  labIdpClients,
   labIdpDiscovery,
   labIdpEndpoint,
   labIdpIssuer,
   labIdpProfile,
+  labIdpRules,
   labIdpSubject,
 } from './lab-idp-shapes.ts'
 import type { LabIdpEndpoint } from './lab-idp-shapes.ts'
 
 const sealedRequestSchema = z.strictObject({
-  provider: z.enum(['google', 'microsoft', 'oidc']),
+  provider: z.enum(['google', 'microsoft', 'oidc', 'auth0']),
   query: z.string(),
 })
 
@@ -57,7 +59,9 @@ interface ServedVendor extends Served {
 const labIdpStateSchema = z.strictObject({
   config: labIdpConfigSchema,
   sealKey: z.string().min(1),
-  vendors: z.array(z.strictObject({ kind: z.enum(['google', 'microsoft']), state: z.unknown() })),
+  vendors: z.array(
+    z.strictObject({ kind: z.enum(['google', 'microsoft', 'auth0']), state: z.unknown() }),
+  ),
 })
 export type LabIdpState = z.infer<typeof labIdpStateSchema>
 
@@ -66,6 +70,8 @@ export interface LabIdpOptions {
   readonly primary: MockOidcProvider
   readonly grantBudgetBytes: number
   readonly nowMs: () => number
+  /** One line of the service's own log; never a query, a header or a body. */
+  readonly log: (line: string) => void
 }
 
 const basePath = (issuer: string): string => {
@@ -116,9 +122,11 @@ export class LabIdp {
   readonly #sealKey: Buffer
   readonly #config: LabIdpConfig
   readonly #nowMs: () => number
+  readonly #log: (line: string) => void
 
   constructor(state: LabIdpState, options: LabIdpOptions) {
-    const { primary, nowMs, grantBudgetBytes } = options
+    const { primary, nowMs, grantBudgetBytes, log } = options
+    this.#log = log
     this.#config = state.config
     this.#nowMs = nowMs
     this.#sealKey = Buffer.from(state.sealKey, 'base64url')
@@ -142,7 +150,7 @@ export class LabIdp {
     })
     for (const own of state.config.providers) {
       const provider = this.#vendors.find(v => v.kind === own.kind)?.provider ?? primary
-      provider.serveAccess(labIdpAccess(own, provider.userinfoEndpoint))
+      provider.serveRules(labIdpRules(own, provider.userinfoEndpoint))
     }
   }
 
@@ -163,7 +171,7 @@ export class LabIdp {
     const idp = new LabIdp({ config, sealKey, vendors: previous?.vendors ?? [] }, options)
     const register = (provider: MockOidcProvider, own: LabIdpProviderConfig | undefined): void =>
       provider.replaceRegistrations(
-        own === undefined ? [] : [own.client],
+        own === undefined ? [] : labIdpClients(own),
         own === undefined
           ? []
           : config.accounts.map(account => {
@@ -191,6 +199,18 @@ export class LabIdp {
   handle(host: string, req: ExtHttpRequest): ExtHttpReply {
     if (!req.path.startsWith('/')) return json(404, { error: 'not_found' })
     const url = new URL(`https://lab.invalid${req.path}`)
+    const answer = this.#answer(host, req, url)
+    const isAuth0 = this.#vendors.some(
+      ({ config }) => config.kind === 'auth0' && config.domain === host,
+    )
+    const line = isAuth0
+      ? auth0Refusal({ method: req.method, path: url.pathname }, answer)
+      : null
+    if (line !== null) this.#log(line)
+    return answer
+  }
+
+  #answer(host: string, req: ExtHttpRequest, url: URL): ExtHttpReply {
     if (url.pathname === LAB_IDP_SIGN_IN_PATH) return this.#signIn(req, url)
     if (host === new URL(this.#primary.provider.issuer).hostname) {
       return url.pathname === `${this.#primary.base}/authorize`
@@ -224,8 +244,12 @@ export class LabIdp {
         const key = createPublicKey({ key: { kty: 'RSA', n, e }, format: 'jwk' })
         return json(200, { [kid]: key.export({ type: 'spki', format: 'pem' }) })
       }
-      case 'token':
-        return provider.handle({ ...req, path: `${base}/token` })
+      case 'token': {
+        const asked = served.kind === 'auth0' ? auth0TokenRequest(req) : req
+        return asked === null
+          ? json(400, { error: 'invalid_request', error_description: 'the JSON body is not valid' })
+          : provider.handle({ ...asked, path: `${base}/token` })
+      }
       case 'userinfo': {
         const asked = served.kind === 'google' ? withQueryToken(req, url) : req
         if (asked === null)

@@ -1,11 +1,12 @@
 /**
  * Kovo's sign-in browser on the lab's fake sign-in provider (`runtime/lab/lab-idp.ts`): the app sent the persona to
- * "Google", "Microsoft" or its OpenID Connect provider, and the lab gate answers for that host. The persona's password
+ * "Google", "Microsoft", "Auth0" or its OpenID Connect provider, and the lab gate answers for that host. The persona's password
  * never goes there: the browser submits the persona's email and {@link labIdpProof}, computed here for that one page.
  */
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { LabVendorRoutes, MailSignIn, PersonaLoginConfig } from '../../../domain.ts'
 import {
+  LAB_IDP_AUTH0_LABEL,
   LAB_IDP_FIELDS,
   LAB_IDP_ORIGINS,
   LAB_IDP_SIGN_IN_PATH,
@@ -50,9 +51,10 @@ export function signInThrough(
 ): PersonaSignIn {
   if (via === undefined || via === 'sso') return signIn
   const { vendorRoutes: routes } = signIn
-  const { hostname } = new URL(LAB_IDP_ORIGINS[via])
-  const own = (h: { host: string; vendor: string }): boolean =>
-    h.host === hostname && h.vendor === LAB_IDP_VENDOR
+  const startsAt = via === 'auth0' ? null : new URL(LAB_IDP_ORIGINS[via]).hostname
+  const own = (h: { host: string; vendor: string; label: string }): boolean =>
+    h.vendor === LAB_IDP_VENDOR &&
+    (startsAt === null ? h.label === LAB_IDP_AUTH0_LABEL : h.host === startsAt)
   return {
     ...signIn,
     idpOrigins: [],
