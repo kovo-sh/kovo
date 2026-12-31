@@ -76,7 +76,12 @@ describe('(a) provers a host can run at once', () => {
     kind: 'lab_forks',
     ...{ hostCpus, forkMemoryBytes: LAB_PRIMARY_DEFAULT_MEMORY_BYTES },
   })
-  const provers = (freeGib: number, proverCapacity: ProverHostCapacity, opened = 0, unopened = 0) => {
+  const provers = (
+    freeGib: number,
+    proverCapacity: ProverHostCapacity,
+    opened = 0,
+    unopened = 0,
+  ) => {
     const agents = resolveSwarmAgentHostCeiling(
       {
         memAvailableBytes: freeGib * GIB,
@@ -210,7 +215,9 @@ async function sealed(oracle: string, tenants: Parameters<typeof proveOnForks>[0
 /** `out` with other sealed claims (`null`: recorded before the host named them). */
 function withClaims(out: ProofScriptOutcome, sealedClaims: readonly string[] | null) {
   const copy = structuredClone(out)
-  const { fact } = (copy.rejectionFacts as unknown as { witness: { fact: Record<string, unknown> } }).witness
+  const { fact } = (
+    copy.rejectionFacts as unknown as { witness: { fact: Record<string, unknown> } }
+  ).witness
   if (sealedClaims === null) delete fact['sealedClaims']
   else fact['sealedClaims'] = sealedClaims
   return copy
@@ -384,9 +391,7 @@ const mountedApp = (guard: 'raw_path' | 'none') => async (): Promise<AppCopy> =>
     req.on('data', c => (raw += String(c)))
     req.on('end', () => {
       const send = (status: number, body: unknown) =>
-        void res
-          .writeHead(status, { 'content-type': 'application/json' })
-          .end(JSON.stringify(body))
+        void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       const who = USERS.get(req.headers.authorization ?? '')
       if (who === undefined) return send(401, { error: 'unauthenticated' })
       const url = req.url ?? '/'
@@ -483,7 +488,11 @@ describe('(c) a lead spelled without the mount of its app', () => {
     const shown: string[] = []
     const boundary = freshTurnBoundary()
     const deps = {
-      o: { board: h.board, workerId: 'w2', role: { kind: 'subworker', duty: 'prover', brief: 'x' } },
+      o: {
+        board: h.board,
+        workerId: 'w2',
+        role: { kind: 'subworker', duty: 'prover', brief: 'x' },
+      },
       session: {
         seenSeq: h.board.head,
         append: async (m: { content: string }) => void shown.push(m.content),

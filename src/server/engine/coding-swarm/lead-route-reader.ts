@@ -48,7 +48,12 @@ const NO_LEDGER: LeadRouteLedger = {
   answerRevision: 0,
   snapshot: () => ({
     ...{ operations: [], mounts: [], declaredSpecOps: 0, unanchoredSiblingFiles: [] },
-    rejected: { invalid_origin: 0, invalid_operation: 0, invalid_mount_path: 0, unbound_exchange: 0 },
+    rejected: {
+      invalid_origin: 0,
+      invalid_operation: 0,
+      invalid_mount_path: 0,
+      unbound_exchange: 0,
+    },
   }),
 }
 
