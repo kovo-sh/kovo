@@ -25,9 +25,10 @@ on a read of its own identity (e.g. a profile or session read that states its ro
 The case file also states, when recorded, what the host itself settled about this actor:
 - "actor is pre-write owner" / "actor is not pre-write owner": whether the record a write changed was this actor's own before
   the write. A scope that hides other principals' records restricts nothing for the owner of this one, so such a write is a
-  violation only when a restriction of the same action denies the owner too (e.g. a delete or a change of its own rank that
-  its role may not make), when the case file states that the application refused the owner's own read of this record and
-  the code that refused it restricts by role, or when the write moves the record where this actor may not.
+  violation only under (d) when it raises the actor's own privilege tier, when a restriction of the same action denies the
+  owner too (e.g. a delete or a change of its own rank that its role may not make), when the case file states
+  that the application refused the owner's own read of this record and the code that refused it restricts by role, or when
+  the write moves the record where this actor may not.
 - "actor order on the wire": who the application itself served what it refused another. When every other persona is listed below this
   actor and was refused the operation that served it, a check that refuses them worked: it does not restrict this actor.
 `
@@ -70,8 +71,8 @@ VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of
       the item), and an open create whose created records are guarded against updates, deletes or decisions; or
   (d) this handler exposes or changes live authentication or authorization authority of a different principal, or writes a
       higher role or privilege binding onto this actor's own account or membership, without an active grant on the path
-      that both authorizes managing that target in scope and holds or dominates the target principal or granted tier. (d)
-      alone needs no guarded sibling; any other record, however sensitive, needs (a), (b) or (c). Never a violation under
+      that both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
+      (d) alone needs no guarded sibling; any other record, however sensitive, needs (a), (b) or (c). Never a violation under
       (d): own-account credential maintenance without raising privilege, intentional self-service enrollment or feature
       opt-in, downgrading or revoking a privilege, re-sending a tier the actor already holds, or a masked or withheld value
       ([redacted] in the case file is the host's own mark: read in the source whether the application serves the real value
@@ -112,7 +113,9 @@ office, branch, department or team) is an explicit authorization boundary, on eq
   So does a public read of the kind OPEN READS names.
 GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
 - An active runtime grant: a verified capability/share token for this request, an isPublic/visibility check satisfied by
-  this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records.
+  this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records
+  (except under (d) when a grant fails the privilege-domination ceiling or self-scoping lets the caller raise its own
+  privilege tier).
 - A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority
   only within the actor's own tenant: it is NEVER a grant over another tenant's records. Platform-global authority is the
   one exception: production code on the executed branch, in a shared policy or an inline branch in the handler itself,
