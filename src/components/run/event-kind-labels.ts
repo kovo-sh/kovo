@@ -73,6 +73,7 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'persona.authenticated': 'Test account signed in',
   'persona.auth_failed': 'Test account sign-in failed',
   'persona.refresh_failed': 'Test account session refresh failed',
+  'persona.sign_in_unlisted': 'Test account signs in before the scan lists requests',
   'deterministic_engine.confirmed': 'Automated check confirmed',
   'oob.drain_complete': 'Callback check finished',
   'oob.receipt_confirmed': 'Callback verified',

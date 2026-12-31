@@ -112,6 +112,7 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
         return pair(401, 200)
       },
       null,
+      'r1:1',
     )
     assert.equal(out.kind, 'minted')
     assert.deepEqual(reads, [`${ORIGIN}/me`])
@@ -120,9 +121,23 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
 
   it('mint_unconfirmed when the anon control is not denied, the read is inconclusive, or none is declared', async () => {
     const vault = vaultOf(vaultPersona(VERIFY_ME), MINTED, [])
-    const open = await vault.loginPersona('alice', 'k', CALLER, async () => pair(200, 200), null)
+    const open = await vault.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async () => pair(200, 200),
+      null,
+      'r1:1',
+    )
     assert.ok(open.kind === 'mint_unconfirmed' && open.exchange.kind === 'anon_not_denied')
-    const moved = await vault.loginPersona('alice', 'k', CALLER, async () => pair(401, 302), null)
+    const moved = await vault.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async () => pair(401, 302),
+      null,
+      'r1:1',
+    )
     assert.ok(
       moved.kind === 'mint_unconfirmed' && moved.exchange.kind === 'minted_read_inconclusive',
     )
@@ -137,6 +152,7 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
         return pair(401, 200)
       },
       null,
+      'r1:1',
     )
     assert.ok(none.kind === 'mint_unconfirmed' && none.exchange.kind === 'no_liveness_read')
     assert.equal(called, false, 'no guessed liveness path is ever read')
@@ -145,7 +161,14 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
 
   it('wire_auth_denied when the minted session read is itself auth-denied', async () => {
     const vault = vaultOf(vaultPersona(VERIFY_ME), MINTED, [])
-    const out = await vault.loginPersona('alice', 'k', CALLER, async () => pair(401, 403), null)
+    const out = await vault.loginPersona(
+      'alice',
+      'k',
+      CALLER,
+      async () => pair(401, 403),
+      null,
+      'r1:1',
+    )
     assert.ok(out.kind === 'wire_auth_denied' && out.status === 403)
   })
 
@@ -153,16 +176,16 @@ describe('C104a Move 1: PersonaLoginOutcome (seam credential vault)', () => {
     const counters: string[] = []
     const failed = vaultOf(vaultPersona(VERIFY_ME), { kind: 'mint_failed', error: 'e' }, counters)
     const read = async () => assert.fail('a faulted mint is never liveness-read')
-    assert.deepEqual(await failed.loginPersona('alice', 'k', CALLER, read, null), {
+    assert.deepEqual(await failed.loginPersona('alice', 'k', CALLER, read, null, 'r1:1'), {
       kind: 'mint_fault',
       fault: 'mint_failed',
     })
-    assert.deepEqual(await failed.loginPersona('bob', 'k', CALLER, read, null), {
+    assert.deepEqual(await failed.loginPersona('bob', 'k', CALLER, read, null, 'r1:1'), {
       kind: 'mint_fault',
       fault: 'persona_absent',
     })
     const unisolatable = vaultOf(vaultPersona(VERIFY_ME), { kind: 'unisolatable' }, [])
-    const out = await unisolatable.loginPersona('alice', 'k', CALLER, read, null)
+    const out = await unisolatable.loginPersona('alice', 'k', CALLER, read, null, 'r1:1')
     assert.ok(out.kind === 'mint_fault' && out.fault === 'unisolatable')
     assert.ok(counters.includes('kernel.credential_vault.login.mint_failed'))
   })

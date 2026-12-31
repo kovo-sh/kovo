@@ -113,6 +113,11 @@ export interface CredentialTakeoverWitness {
   /** The same write without credentials: refused. */
   readonly unauthWriteDeniedExchangeId: string
   readonly incumbencyKind: TakeoverIncumbency
+  /**
+   * `server_issued`: the write's own answer issued the secret, and the sign-in refused before it sent another one. Absent:
+   * the write itself set the secret.
+   */
+  readonly secretOrigin?: 'server_issued'
 }
 
 export type SealedDbEffectPort =

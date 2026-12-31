@@ -225,7 +225,8 @@ const strictlyBefore = (a: OobSentinelReceipt, b: OobSentinelReceipt): boolean =
  * validated `redirect_served` receipts on the live token; `watch` = the control's closed watch). Always: `r` is an
  * `internal_hit` on an unreserved per-probe sentinel token (never the live token, never the run-shared IMDS sentinel,
  * never a hop), and the live and sentinel tokens are absent from every control request / response plane (every
- * decoded view). Then either (stored trigger, `storedControlFirst`) every control action completed before the probe
+ * decoded view; on a stored trigger the caller passes the control's stored write as well as its trigger hop). Then
+ * either (stored trigger, `storedControlFirst`) every control action completed before the probe
  * create was sent, so no control action can have caused a fetch of a URL that did not exist yet, and a background pass
  * fetching stored URLs would have hit the silent control inside the extended watch; or (first order) a live-token hop
  * outside the control watch, at/after the probe's HTTP callback, named the sentinel (digest = sha256 of the token) and

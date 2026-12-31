@@ -516,6 +516,7 @@ export async function browserSessionLoginStrategy(
             }),
             containment: { killSwitch: deps.killSwitch, tenantId: effectiveTenantId },
             timers: deps.signInTimers,
+            beginWrites: deps.beginWrites,
             storageState: playwrightStorageStateOf(capture),
             originAllowlist: persona.originAllowlist,
             ...(approvedIdpOrigins && approvedIdpOrigins.length > 0

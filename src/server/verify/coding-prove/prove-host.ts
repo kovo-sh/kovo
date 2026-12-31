@@ -12,6 +12,7 @@
  * `prove-host-settlement.ts`, `prove-host-sandbox.ts`, `prove-round-runner.ts` (one isolated round + its quiet-window
  * replay), `prove-explore-script.ts` (explore mode) and `prove-dry-run-capabilities.ts` (dry-run capability facts).
  */
+import { evidenceFactLog } from './prove-host-ports.ts'
 import {
   PROVE_DRY_RUN_STAGE,
   type ProofCleanupWarning,
@@ -720,7 +721,10 @@ export class CodingProveHost {
     const { onCounter } = this.core
     onCounter?.('coding_prove.confirmed')
     const rounds = second === null ? [first] : [first, second]
-    const [own, ...additional] = confirmedClaimsOf(input.oracle, this.core.runId, first, second)
+    const [own, ...additional] = confirmedClaimsOf(
+      ...([input.oracle, this.core.runId, first, second] as const),
+      evidenceFactLog(this.core.evidence),
+    )
     decisive.probe = own.probeExchangeId
     decisive.additional = additional
     const candidateRejects = rounds.flatMap(r => candidateRejectsOf(r.result, r.record, onCounter))

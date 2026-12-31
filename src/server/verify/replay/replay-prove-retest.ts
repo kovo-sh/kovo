@@ -48,6 +48,7 @@ import {
   grantProvePersonaAttestationsOf,
 } from '../coding-prove/support/host-tenancy-helpers.ts'
 import { bindProberIdentityPort } from '../fact-log-prober-identity.ts'
+import { listSignIns } from '../scan-sign-in-marks.ts'
 import { RETEST_WIRE_BODY_RECORDED, sendBrokerProveHop } from './broker-prove-hop.ts'
 import type {
   ReplayVerificationResult,
@@ -319,6 +320,7 @@ export async function retestPersistedProveArtifact(
     brokerProveSend(params, factLog, tenantOf, exchanges, exchangeIds),
   )
   // The retest owns a fresh fact log + kernel; RBAC settles on the persisted role premise; the broker drops its jars per round.
+  const endListing = listSignIns(loaded.runId, params.grant, factLog)
   const settled = await retestProveScript(raw, {
     runId: loaded.runId,
     send: recording.send,
@@ -335,7 +337,7 @@ export async function retestPersistedProveArtifact(
       }),
     ),
     positiveControl: { kind: 'none', reason: 'replay_retest_no_unpatched_baseline' },
-  })
+  }).finally(endListing)
   const controlLeg = retestControlLeg(exchanges, origin)
   // A kernel refutation over hops the target never answered is an outage, not a fix.
   const outcome =

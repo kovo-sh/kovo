@@ -526,6 +526,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     // probe, a retry or a request that opted out of recovery is never probed for.
     const settlesRedirect =
       shared &&
+      !s.signal?.aborted &&
       req.forkDial === undefined &&
       req.probeClass !== PERSONA_LIVENESS_PROBE_CLASS &&
       !reauthAttempted &&
@@ -571,6 +572,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       // Recovery re-executes the ORIGINAL request: a write the target already answered with a redirect may have been
       // applied, so no later hop of its exchange recovers (a write is sent once; the next exchange heals the session).
       autoReauth:
+        !s.signal?.aborted && // nobody waits for the answer (`askedBy`)
         !(ctx.hop.index > 0 && this.isMutatingMethod(req.method, req.body)) &&
         (jar.kind !== 'tripped' || classified.expired) &&
         req.disableAutoReauth !== true &&
@@ -612,10 +614,12 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const { recovery, evidence } =
       req.forkDial === undefined
         ? { recovery: await runPersonaSessionSentinel(sentinel), evidence: 'valid' }
-        : await runForkSessionSentinel(
-            sentinel,
-            this.forkPageReads(s, req, grant, req.forkDial, signal.expired),
-          )
+        : s.signal?.aborted
+          ? { recovery: null, evidence: 'session_doubt' }
+          : await runForkSessionSentinel(
+              sentinel,
+              this.forkPageReads(s, req, grant, req.forkDial, signal.expired),
+            )
     // A signed-out answer in the persona's name, and no login on the fork replaced it: no access-control evidence.
     if (evidence === 'void') s.evidenceInvalid = 'stale_generation'
     if (evidence === 'session_doubt') s.sessionDoubt = true

@@ -6,6 +6,9 @@ import type {
   ConfirmedProofClaim,
   SettledProofClaim,
 } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import { confirmedChainCompositeOf } from './prove-chain-settlement.ts'
+import { HANDSHAKE_HOP_ROLE, sealedRoundFactOf } from './prove-handshake-ledger.ts'
 import { attestedOwnersOf } from './prove-probe-owners.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import type { RejectedRoundRecord } from './prove-rejection-diagnostics.ts'
@@ -43,6 +46,28 @@ function confirmationsOf(result: RoundExecutionResult): readonly Confirmation[] 
   }))
 }
 
+/**
+ * The receipt as it is persisted: a hop of the round's own sign-in (`user.loginAs`), which the round holds under a ledger
+ * id, is cited by the id of its sealed fact. One without a fact keeps its ledger id, which the sink refuses. Every other
+ * receipt stays the object it is; a composite chain's always does, since the object is what binds it to its chain.
+ */
+function receiptOnFactLog(
+  { result: { receipt }, attempt }: ConfirmedRound,
+  factLog: HostFactLog | undefined,
+): RoundExecutionResult['receipt'] | null {
+  if (receipt === undefined) return null
+  if (factLog === undefined || confirmedChainCompositeOf(receipt) !== null) return receipt
+  const cited = receiptExchangeIdsOf(receipt)
+  const signInHops = attempt.exchanges.filter(
+    e => e.roleTag === HANDSHAKE_HOP_ROLE && cited.has(e.exchangeId),
+  )
+  if (signInHops.length === 0) return receipt
+  const facts = new Map(
+    signInHops.map(e => [e.exchangeId, sealedRoundFactOf(e, factLog)?.exchangeId]),
+  )
+  return { ...receipt, exchangeIds: [...cited].map(id => facts.get(id) ?? id) }
+}
+
 /** The oracles a confirmed round stands under: the settled ones, else the declared one. */
 export const confirmedOraclesOf = (
   declared: string,
@@ -58,6 +83,7 @@ export function confirmedClaimsOf(
   runId: string,
   first: ConfirmedRound,
   second: ConfirmedRound | null,
+  factLog: HostFactLog | undefined,
 ): readonly [SettledClaim, ...SettledClaim[]] {
   const { attempt, record } = second ?? first
   const in1 = confirmationsOf(first.result)
@@ -93,8 +119,8 @@ export function confirmedClaimsOf(
         // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
         receiptId: `${runId}:${[...new Set(cited)].join('+')}`,
         receipt: {
-          round1: r1.result.receipt ?? null,
-          round2: in2 === null ? null : (result.receipt ?? null),
+          round1: receiptOnFactLog({ ...first, result: r1.result }, factLog),
+          round2: second === null ? null : receiptOnFactLog({ ...second, result }, factLog),
         },
       },
     }

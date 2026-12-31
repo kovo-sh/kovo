@@ -104,6 +104,8 @@ export interface AuthBrowserPorts {
   readonly listening: FirestoreListening
   readonly launch: (pins: PinnedHosts) => Promise<AuthBrowserDriver>
   readonly guard: (context: AuthBrowserContext, pins: PinnedHosts) => Promise<AuthContextGuard>
+  /** Marks a time in which its pages may write to `origins`, until the returned (idempotent) call (`sign-in-marks.ts`). */
+  readonly beginWrites: (origins: Iterable<string>) => () => void
 }
 
 export interface AuthBrowserSessionRequest extends AuthBrowserPorts {
@@ -122,6 +124,10 @@ export interface AuthBrowserSession {
   readonly context: AuthBrowserContext
   readonly page: AuthBrowserPage
   readonly activity: SignInPageActivity
+  /** Its pages may write to the account's origins again. They may from the start; `close` ends that too. Idempotent. */
+  readonly beginWrites: () => void
+  /** Its pages write nothing any more while they stay open. Idempotent. */
+  readonly endWrites: () => void
   /** Idempotent. */
   readonly close: () => Promise<void>
 }
@@ -141,9 +147,19 @@ export async function openAuthBrowserSession(
   }))
   const onAbort = (): void => void teardown.close({ includeProxy: false })
   signal?.addEventListener('abort', onAbort, { once: true })
+  let marked: (() => void) | null = null
+  const beginWrites = (): void => void (marked ??= request.beginWrites(policy.personaOrigins))
+  const endWrites = (): void => {
+    marked?.()
+    marked = null
+  }
   const close = async (): Promise<void> => {
     signal?.removeEventListener('abort', onAbort)
-    await teardown.close({ includeProxy: true })
+    try {
+      await teardown.close({ includeProxy: true })
+    } finally {
+      endWrites()
+    }
   }
   try {
     const pins = await resolvePinnedHosts(request.resolveHost, policy, request.extraHosts)
@@ -165,13 +181,14 @@ export async function openAuthBrowserSession(
     activity.attach(context)
     const installed = await request.guard(context, pins)
     guard = { close: installed.dispose }
+    beginWrites()
     page = await context.newPage()
     throwIfRefreshAborted(signal, 'during page setup')
     await installed.attachPage(page)
     activity.attachPage(page)
     if (context.newCDPSession) await activity.followSession(await context.newCDPSession(page))
     request.observer.attach(page)
-    return { context, page, activity, close }
+    return { context, page, activity, beginWrites, endWrites, close }
   } catch (err) {
     await close()
     throw err
@@ -236,6 +253,7 @@ export function browserSessionPorts(p: {
     | undefined
   readonly resolveHost: ResolveHost | undefined
   readonly timeoutMs: number | undefined
+  readonly beginWrites: AuthBrowserPorts['beginWrites']
 }): AuthBrowserPorts & { readonly resolveHost: ResolveHost } {
   const { cell } = p
   const resolveHost = p.resolveHost ?? defaultResolveHost
@@ -246,6 +264,7 @@ export function browserSessionPorts(p: {
   return {
     resolveHost,
     listening: LISTENS_NOWHERE,
+    beginWrites: p.beginWrites,
     openProxy: pins =>
       createAuthLoopbackProxy(cell, {
         ...p.containment,

@@ -236,7 +236,7 @@ function runWindowGap(
       universes: dispatches.universesOf(facts),
       opening: { kind: 'fact_anchored' },
     },
-    roundQuiesceScopeOf(core, state.session),
+    roundQuiesceScopeOf(core, state.session, 'none'),
   )
   const reject = quiesceWindowReject(window, 'read')
   if (reject === null) return null

@@ -10,6 +10,7 @@ import {
   type AfterSignIn,
 } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
   PersonaAuthManager,
@@ -23,7 +24,7 @@ import type {
 /** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
 class LabManager extends PersonaAuthManager {
   deps(timers: SignInTimers | undefined, upstreams: VirtualUpstreamMap) {
-    const { strategyDeps } = this
+    const strategyDeps = this.strategyDepsFor(ASKED_BY_HOST)
     return {
       ...strategyDeps,
       ...(timers === undefined ? {} : { signInTimers: timers }),

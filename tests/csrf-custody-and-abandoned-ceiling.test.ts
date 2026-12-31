@@ -40,6 +40,7 @@ import {
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
@@ -125,7 +126,11 @@ describe('origin dispatch ledger abandoned ceiling', () => {
       { kind: 'recorded', factLog: log, recordedIds: new Set() } as never,
       round,
       judgedQuiesceSpan(round),
-      { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+      {
+        inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
+        leaseWindowOf: () => ({ kind: 'hop_lease' }),
+      },
     )
     assert.equal(w.kind, 'run_window')
     if (w.kind !== 'run_window') return

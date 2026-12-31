@@ -150,6 +150,8 @@ export interface CredentialSignInRefs {
   readonly accountRead: string
   readonly refusedAnonymousWrite: string
   readonly priorAccess: PriorAccountAccess
+  /** Whether the write itself set the sign-in value, or the write's own answer issued it. */
+  readonly valueFrom: 'write' | 'answer'
   /** Every wire spelling of the host mints both the write and the sign-in sent: the renderer withholds each one. */
   readonly withheldValues: readonly string[]
 }
@@ -347,6 +349,7 @@ function credentialSignInOf(
     accountRead: witness.enrolledMeExchangeId,
     refusedAnonymousWrite: witness.unauthWriteDeniedExchangeId,
     priorAccess: priorAccessOf(witness.incumbencyKind),
+    valueFrom: witness.secretOrigin === undefined ? 'write' : 'answer',
     withheldValues: [
       ...new Set(
         canaries.filter(c => sent.every(f => sendsMint(f, c))).flatMap(c => mintWireSpellings(c)),

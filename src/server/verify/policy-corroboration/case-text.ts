@@ -306,10 +306,12 @@ const credentialSignInLines = (signedIn: DefenseCaseDoc['credentialSignIn']): re
   signedIn === 'none'
     ? []
     : [
-        `account sign-in with a value the probe wrote (host-recorded): persona=${signedIn.actor.persona} sent ${signedIn.probe} (probe);`,
+        `account sign-in with a value the ${signedIn.valueFrom === 'answer' ? "probe's answer issued" : 'probe wrote'} ` +
+          `(host-recorded): persona=${signedIn.actor.persona} sent ${signedIn.probe} (probe);`,
         `  the sign-in answered ${signedIn.signIn.status} in ${signedIn.signIn.exchangeId}, and its new session read the account of ` +
           `persona=${signedIn.target.persona} (${signedIn.accountRead.status} in ${signedIn.accountRead.exchangeId});`,
-        `  the same sign-in where the write had not run was refused (${signedIn.refusedWithoutWrite.status} in ` +
+        `  the same sign-in ${signedIn.valueFrom === 'answer' ? 'with another value before the write' : 'where the write had not run'} ` +
+          `was refused (${signedIn.refusedWithoutWrite.status} in ` +
           `${signedIn.refusedWithoutWrite.exchangeId}), and so was the same write without credentials ` +
           `(${signedIn.refusedAnonymousWrite.status} in ${signedIn.refusedAnonymousWrite.exchangeId});`,
         `  ${priorAccessText(signedIn)}. The value is withheld here.`,
