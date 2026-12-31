@@ -25,6 +25,7 @@ import {
   type HarScratchRecord,
   type HarVisitMeta,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
+import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -204,11 +205,14 @@ describe('live egress: per-worker worker_id attribution', () => {
 })
 
 function frame(path: string, status: number): WireTapCapturedFrame {
+  const origin = 'https://app.example'
+  const url = `${origin}${path}`
   return {
+    ...wireFrameOperationOf({ origin, method: 'GET', url, headers: new Map(), body: null }),
     capturedAt: new Date(0).toISOString(),
     method: 'GET',
-    url: `https://app.example${path}`,
-    origin: 'https://app.example',
+    url,
+    origin,
     resourceType: 'fetch',
     persona: null,
     requestHeaders: new Map([['accept', 'application/json']]),

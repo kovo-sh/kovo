@@ -193,7 +193,7 @@ function executedFieldKeysOf(opId: string, basis: GraphqlAnswerBasis): readonly 
   )
   if (basis.kind === 'status_only') return selected.map(s => s.key)
   const { envelope } = basis
-  if (envelope.kind === 'none') return []
+  if (envelope.kind !== 'graphql_envelope') return []
   const executed = new Set([...envelope.dataKeys, ...envelope.forbiddenPaths])
   return selected.filter(s => executed.has(s.field)).map(s => s.key)
 }
