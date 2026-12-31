@@ -39,6 +39,8 @@ import { KillSwitchTrippedError, globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { egressUniverseOf, type EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { mintedSessionToIsolatedResult } from '../../broker-session-isolation.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
@@ -48,6 +50,7 @@ import { CredentialTransport } from './credential-transport.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
 import { runSignInPair } from './sign-in-pair.ts'
 import { serverSignInTurns, type SignInTurns } from './sign-in-turns.ts'
+import { serverSignInMarks } from './sign-in-marks.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { browserSessionLoginStrategy, launchDefaultChromium } from './persona-auth-browser.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
@@ -231,7 +234,9 @@ export class PersonaAuthManager {
       timeoutMs,
     })
     this.transport = transport
+    const beginWrites = (origins: Iterable<string>) => serverSignInMarks().begin(origins, this.universe())
     this.strategyDeps = Object.freeze<PersonaAuthStrategyDeps>({
+      beginWrites,
       killSwitch: this.killSwitch,
       timeoutMs,
       signInTimers: { schedule: (...args) => this.signInTimers().schedule(...args) },
@@ -240,8 +245,15 @@ export class PersonaAuthManager {
       launchBrowserSession: options.launchBrowserSession,
       mfaAbortMessage,
       assertCredentialTarget: (...args) => transport.assertCredentialTarget(...args),
-      credentialFetch: (url, init, target, _purpose, ...rest) =>
-        transport.credentialFetch(url, init, target, ...rest),
+      credentialFetch: async (url, init, target, _purpose, ...rest) => {
+        const mayWrite = !isReplaySafeReadMethod(init.method ?? 'GET')
+        const endWrites = beginWrites(mayWrite ? [target.url.origin] : [])
+        try {
+          return await transport.credentialFetch(url, init, target, ...rest)
+        } finally {
+          endWrites()
+        }
+      },
       finishSession,
       browserHostSafety: (...args) => transport.browserHostSafety(...args),
       createFormLoopbackProxy: params => transport.createFormLoopbackProxy(params),
@@ -263,6 +275,11 @@ export class PersonaAuthManager {
     return liveHostRuntime
   }
 
+  /** Where this manager's sign-ins write. */
+  protected universe(): EgressUniverse {
+    return egressUniverseOf(null)
+  }
+
   /** The line of form sign-ins at one provider: the whole server's, unless a subclass owns its clock. */
   protected signInTurns(): SignInTurns {
     return serverSignInTurns()
@@ -282,7 +299,7 @@ export class PersonaAuthManager {
         // The fork serves neither the lab's external parties nor an embedder's own transport: both stay out of it.
         const { fetchImpl: _transport, labHosts: _parties, egressBoundary, ...rest } = this.options
         const egress = forkLoginEgress(egressBoundary ?? defaultEgressBoundary, universe.dial)
-        return new ForkPersonaAuthManager({ ...rest, egressBoundary: egress })
+        return new ForkPersonaAuthManager({ ...rest, egressBoundary: egress }, universe.dial)
       }
       default:
         return assertNever(universe, 'LoginUniverse')
@@ -337,6 +354,14 @@ export class PersonaAuthManager {
     if (adapter === null) {
       throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Unsupported login adapter "${String(config.adapter)}".`)
     }
+    if (runId !== undefined && adapter !== 'imported' && !serverSignInMarks().watches(runId))
+      storage.event(
+        runId,
+        'persona.sign_in_unlisted',
+        `Persona "${persona.handle}" signs in while this run has no list of requests to mark it on. ` +
+          'A proof that starts meanwhile gets the mark; one under way would not know of the sign-in.',
+        { persona: persona.handle },
+      )
     // Plaintext credentials only for Kovo's own lab: a local-lab project on a lab-enabled server, and then only to
     // exactly allowlisted lab origins (`isLabCredentialOrigin`); every other project stays HTTPS-only.
     const plaintext: CredentialPlaintextGrant =
@@ -572,6 +597,17 @@ export class PersonaAuthManager {
 
 /** The login host of ONE lab fork (`loginHostIn`): every sign-in transport it owns is confined to the fork's egress. */
 class ForkPersonaAuthManager extends PersonaAuthManager {
+  readonly #dial: RuntimeForkDial
+
+  constructor(options: PersonaAuthManagerOptions, dial: RuntimeForkDial) {
+    super(options)
+    this.#dial = dial
+  }
+
+  protected override universe(): EgressUniverse {
+    return egressUniverseOf(this.#dial)
+  }
+
   /** A fork reaches none of the lab's external parties, the mail catcher included: no mail of its app ever comes. */
   protected override signInOf(...args: Parameters<typeof personaSignIn>): PersonaSignIn {
     const signIn = super.signInOf(...args)

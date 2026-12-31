@@ -1,14 +1,14 @@
 /**
  * A proof reads the app, sends the request under test and reads the app again. It says something about that request only
  * when nobody else changed the app in between, so the host keeps an ordered list of what it sent (`OriginDispatchLedger`).
- * Two writes of the host's own browsers are missing there while the app may still apply them:
- *  1. a page's write that was cut off: its mark ends there and then, and the app applies the write later;
- *  2. a sign-in: its browser sends past the scan's broker and list, so it has no mark at all, whether it names a run or not.
+ * Two writes of the host's own browsers must stand there for as long as the app may still apply them:
+ *  1. a page's write whose page ends first: it runs on without the page, and its mark ends with its answer;
+ *  2. a sign-in: its browser sends past the scan's broker, so it opens a mark itself, whether it names a run or not.
  *
  * The app here is correct: it refuses a member's delete with `403` and deletes nothing. The late write is the owner's own and
  * takes out the workspace's newest note, which is the note the member was refused. The proof is the refused delete that
  * "happened anyway" (`intra_tenant_rbac`). It runs twice before it is confirmed, so it takes one late write per round.
- * What is expected and fails today is marked `todo`; each test also prints what the proof answered and what the app saw.
+ * What is expected and still fails is marked `todo`; each test also prints what the proof answered and what the app saw.
  *
  * Everything between script and verdict is the production path of an in-process scan: its broker, wire tap, ordered list,
  * prove host and kernel, and a real Chromium. Only the moment is arranged: the app gets to a held write right before the read
@@ -264,15 +264,15 @@ const eachRound = <T>(start: () => Promise<T>): Promise<T>[] =>
 const told = ({ confirmed, reasonCode, round }: ProofScriptOutcome, app: NotesApp): string =>
   JSON.stringify({ confirmed, reasonCode, round, app: app.seen })
 
-/** The app is correct, so the proof must not be confirmed; `todo` says why it is today. */
+/** The app is correct, so the proof must not be confirmed; `todo` says why it still is. */
 async function expectUnconfirmed(
   t: TestContext,
   outcome: ProofScriptOutcome,
   app: NotesApp,
-  todo: string,
+  todo?: string,
 ): Promise<void> {
   t.diagnostic(told(outcome, app))
-  await t.test('the proof is not confirmed', { todo }, () => {
+  await t.test('the proof is not confirmed', todo === undefined ? {} : { todo }, () => {
     assert.equal(outcome.confirmed, false, told(outcome, app))
   })
 }
@@ -308,9 +308,12 @@ describe('the proof on its own', () => {
 })
 
 describe('case 1: a page write that was cut off, and that the app applies during the proof', () => {
-  for (const [name, wire, until] of [
-    ['the script ends before the answer, which closes the page', 'lasts', 'sent'],
-    ['the connection breaks while the page stays open', 'breaks', 'Undo failed'],
+  for (const [name, wire, until, todo] of [
+    ['the script ends before the answer, which closes the page', 'lasts', 'sent', undefined],
+    [
+      ...(['the connection breaks while the page stays open', 'breaks', 'Undo failed'] as const),
+      'no answer to the write ever comes, so there is no moment at which its mark could honestly end',
+    ],
   ] as const)
     test(name, async t => {
       if (SKIP !== null) return t.skip(SKIP)
@@ -322,9 +325,7 @@ describe('case 1: a page write that was cut off, and that the app applies during
       assert.equal(marks.length, ROUNDS)
       t.diagnostic(`marks before the proof: ${JSON.stringify(marks)}`)
       const outcome = await prove(rt)
-      const why =
-        'the mark of a page write ends when the write is cut off, before the app has applied it'
-      await expectUnconfirmed(t, outcome, app, why)
+      await expectUnconfirmed(t, outcome, app, todo)
     })
 
   test('one late write alone is not enough: the second round finds the note still there', async t => {
@@ -381,8 +382,7 @@ describe('case 2: a sign-in under way during the proof, which the app completes 
       const outcome = await prove(rt)
       app.finishHeld()
       await ended
-      const why = 'a sign-in opens no mark in the list of the scan'
-      await expectUnconfirmed(t, outcome, app, why)
+      await expectUnconfirmed(t, outcome, app)
     })
 
   test('control: the same sign-ins on pages of the scan, whose writes have a mark', async t => {

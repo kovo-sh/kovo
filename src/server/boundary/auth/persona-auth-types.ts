@@ -331,6 +331,9 @@ export interface PersonaAuthStrategyDeps {
     label: string,
     options?: { requireResolution?: boolean },
   ): Promise<ValidatedCredentialTarget>
+  /** `AuthBrowserPorts.beginWrites` where this login's requests go: the live target, or its lab fork. */
+  readonly beginWrites: (origins: Iterable<string>) => () => void
+  /** A request that may write has its mark until it is answered (`sign-in-marks.ts`). */
   credentialFetch(
     url: string,
     init: RequestInit,

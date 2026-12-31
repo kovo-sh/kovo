@@ -42,6 +42,8 @@ export interface SignInBrowser extends AuthBrowserSession {
    * its answer, for at most `timeoutMs`: one may be made late, and a scan would then meet it. Throws when one got none.
    */
   readonly endSignIn: (timeoutMs: number) => Promise<void>
+  /** After {@link endSignIn}, on a local lab: the operator's command drives the page, which may write again. */
+  readonly beginOperatorStep: () => void
   /** The first error that the page threw and nobody caught, as the page wrote it, or null. */
   readonly pageError: () => string | null
 }
@@ -134,6 +136,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
           labVendorUpstreams: relay.upstreams,
         }),
       launch: deps.launchBrowser,
+      beginWrites: deps.beginWrites,
       guard: async (context, pinnedHosts) => {
         await installFormContextEgressGuards(deps, context, policy)
         if (policy.allowLocalLab) subtleAskedAt = await watchSubtleAsks(context, isLabOrigin)
@@ -163,6 +166,15 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       signal.throwIfAborted()
       if (changes !== 'none') throw new UnansweredChangeError()
       writes.markSignedIn()
+      void writes.appAnswered().then(() => {
+        if (!operated) session.endWrites()
+      })
+    }
+    let operated = false
+    const beginOperatorStep = (): void => {
+      writes.beginOperatorStep()
+      operated = true
+      session.beginWrites()
     }
     return {
       ...session,
@@ -174,6 +186,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       subtleAskedAt,
       pageError,
       endSignIn,
+      beginOperatorStep,
     }
   } catch (error) {
     await relay.close()
