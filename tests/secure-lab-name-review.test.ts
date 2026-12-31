@@ -1,7 +1,8 @@
 /**
  * A review of a lab's secure address, `http://<service>.<app>-<8 hex digits>.localhost:<port>`, by somebody who did not write
  * it: which names count as one, what a project that is no local lab gets by it, and whether two services of a lab stay two.
- * Counted is what arrived at a server of the test. Where such a name leads: `secure-lab-name-review-this-computer.test.ts`. In a real browser: `tests/ui/secure-lab-name-review-browser.test.ts`.
+ * Counted is what arrived at a server of the test. Where such a name leads: `secure-lab-name-review-this-computer.test.ts`. In
+ * a real browser: `tests/ui/secure-lab-name-review-browser.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
