@@ -338,7 +338,9 @@ test('a __Host- cookie dropped on a lab origin names the lab setting for it of t
     (err: unknown) =>
       err instanceof PersonaAuthError &&
       err.code === 'AUTH_FAILED' &&
-      /__Secure- or __Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/.test(err.message),
+      /__Secure- or __Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/.test(
+        err.message,
+      ),
   )
 })
 
