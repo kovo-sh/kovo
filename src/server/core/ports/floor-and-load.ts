@@ -146,14 +146,30 @@ export function whenCanonicalOrigin(
 }
 
 /**
+ * A lab's secure address: `<service>.<app>-<8 hex digits>.localhost`, in lowercase. The browser takes `*.localhost` for a
+ * secure origin over plain HTTP, and Docker leads this one to the service's container.
+ */
+// @syntactic-regex: wire-grammar RFC 1123 labels of the one host name `kovo lab boot` gives a service
+const SECURE_LAB_HOST =
+  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.([a-z0-9][a-z0-9-]*-[0-9a-f]{8})\.localhost$/
+
+/**
+ * The `<app>-<8 hex digits>` of a lab's secure host name (URL form: lowercase, no trailing dot), or `null` for any other
+ * name. The ONE reader of that form: whether a name is a lab's is asked here and nowhere else.
+ */
+export function secureLabAppOf(hostname: string): string | null {
+  return SECURE_LAB_HOST.exec(hostname)?.[1] ?? null
+}
+
+/**
  * Zero-trust origin binding for local-lab auto-approval (invariant: a project labeled
  * `local-lab` must still never auto-approve probes against an external hostname).
  *
  * Accepted: loopback (127.0.0.0/8, localhost, ::1), RFC1918 lab/container subnets
- * (10/8, 172.16/12, 192.168/16), and single-label Docker/LabRunner service aliases
- * such as `app` or `kovo-lab-web-1a2b3c4d5e`.
+ * (10/8, 172.16/12, 192.168/16), single-label Docker/LabRunner service aliases
+ * such as `app` or `kovo-lab-web-1a2b3c4d5e`, and a lab's secure name ({@link secureLabAppOf}).
  *
- * Rejected: public hostnames (`EVIL.example.com`), public IPs, link-local/metadata
+ * Rejected: public hostnames (`EVIL.example.com`), any other `*.localhost` name, public IPs, link-local/metadata
  * addresses (169.254.0.0/16, fe80::/10), unspecified/other special-use ranges.
  */
 export function isLocalLabAutoApprovalOrigin(origin: string): boolean {
@@ -174,6 +190,7 @@ export function isLocalLabAutoApprovalOrigin(origin: string): boolean {
   // containers would be ULA/link-local; only loopback `::1` is allowed (never an IPv4-mapped spelling).
   if (ip) return ip.range === 'loopback' || (ip.kind === 'ipv4' && ip.range === 'private')
   if (host.includes(':')) return false
+  if (secureLabAppOf(host) !== null) return true
 
   // Single-label hostname: Docker network alias / LabRunner container name. These are only
   // resolvable on the isolated lab network, never a public FQDN.

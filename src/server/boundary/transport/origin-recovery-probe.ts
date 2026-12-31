@@ -13,6 +13,7 @@
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { ORIGIN_RECOVERY_PROBE_BUDGETS } from '../../run-safety-budgets.ts'
+import { refuseStoppedLab } from '../egress/gateway-address.ts'
 
 export type OriginRecoveryOutcome =
   | { readonly kind: 'recovered'; readonly status: number; readonly attempts: number }
@@ -37,6 +38,8 @@ export async function awaitOriginRecovery(
     const windowTruncated = remaining < attemptTimeoutMs
     const timeout = runtime.deadline(Math.min(attemptTimeoutMs, remaining))
     try {
+      // Another server of this computer is no recovery of the lab.
+      await refuseStoppedLab(new URL(url))
       const res = await fetch(url, {
         method: 'GET',
         redirect: 'manual',

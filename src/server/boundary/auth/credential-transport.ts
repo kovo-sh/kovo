@@ -96,6 +96,12 @@ async function fetchWithInjectedTransport(
   }
 }
 
+/** A stopped lab's name leads to no address a sign-in may reach: read as one that did not resolve. */
+function noAddressOfStoppedLab(err: unknown): string[] {
+  if (err instanceof EgressDeniedError && err.code === 'lab_not_running') return []
+  throw err
+}
+
 export interface CredentialTransportOptions {
   /** Test/embedder transport; `undefined` sends through `egress`. */
   readonly fetchImpl: typeof fetch | undefined
@@ -247,7 +253,10 @@ export class CredentialTransport {
     if (options.requireResolution === false || (this.fetchImpl && !this.resolveHostInjected)) {
       return { url: parsed, addresses: [], exactAllowlisted, labOrigin }
     }
-    const addresses = await this.resolveHost(parsed.hostname)
+    const addresses = await this.resolveHost(parsed.hostname).catch((err: unknown) => {
+      if (err instanceof EgressDeniedError) throw new PersonaAuthError('AUTH_FAILED', err.message)
+      throw err
+    })
     if (addresses.length === 0) {
       throw new PersonaAuthError(
         'AUTH_FAILED',
@@ -287,7 +296,7 @@ export class CredentialTransport {
     const addresses =
       cached && Date.now() - cached.at < 5_000
         ? cached.addresses
-        : (await this.resolveHost(host)).map(stripBracketsAndZone)
+        : (await this.resolveHost(host).catch(noAddressOfStoppedLab)).map(stripBracketsAndZone)
     if (cached?.addresses !== addresses) this.hostSafety.set(host, { at: Date.now(), addresses })
     const exactAllowlisted = policy.targetOrigins.some(entry => {
       try {

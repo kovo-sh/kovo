@@ -334,7 +334,8 @@ export async function launchPlaywrightChromium<TBrowser>(
 
 /**
  * Disables in-page WebRTC/WebTransport constructors (raw UDP would bypass the loopback proxy), and takes `SharedWorker`
- * away as `--disable-shared-workers` does: a page asks whether it exists.
+ * away as `--disable-shared-workers` does: a page asks whether it exists. `navigator.serviceWorker`, which every context
+ * blocks and a lab's secure address would offer, goes the same way; pages ask with `in`, so the property itself is removed.
  */
 const WEBRTC_GUARD_SCRIPT = `(() => {
   const deny = function () { throw new Error('WebRTC/WebTransport are disabled inside Kovo browser sessions.'); };
@@ -342,6 +343,7 @@ const WEBRTC_GUARD_SCRIPT = `(() => {
     try { Object.defineProperty(window, name, { configurable: false, writable: false, value: deny }); } catch (e) { void e; }
   }
   try { Object.defineProperty(window, 'SharedWorker', { configurable: false, writable: false, value: undefined }); } catch (e) { void e; }
+  if (typeof Navigator === 'function') delete Navigator.prototype.serviceWorker;
 })();`
 
 /**

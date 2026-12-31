@@ -51,13 +51,14 @@ function headersWith(...setCookies: string[]): Headers {
 }
 
 describe('trustworthy-origin cookie custody (unit)', () => {
-  test('isTrustworthyCookieOrigin: https + loopback literals only', () => {
+  test('isTrustworthyCookieOrigin: https, loopback literals and the secure lab name only', () => {
     for (const origin of [
       'https://app.example.com',
       'http://localhost:3000',
       'http://127.0.0.1:8000',
       'http://127.10.0.2',
       'http://[::1]:8080',
+      'http://web.shop-0123abcd.localhost:3000',
     ])
       assert.equal(isTrustworthyCookieOrigin(new URL(origin)), true, origin)
     for (const origin of [
@@ -65,6 +66,9 @@ describe('trustworthy-origin cookie custody (unit)', () => {
       'http://10.0.0.5',
       'http://app.internal:8000',
       'http://localhost.attacker.example',
+      'http://evil.localhost',
+      'http://web.shop.localhost',
+      'http://web.shop-0123abcd.localhost.attacker.example',
       'http://[fd00::1]',
       'ws://127.0.0.1',
     ])

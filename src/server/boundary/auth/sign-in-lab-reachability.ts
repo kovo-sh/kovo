@@ -90,7 +90,8 @@ export function unansweredNavigation(response: unknown): UnansweredNavigation | 
   const said = headers.call(response)
   const own = ownAnswerReason(at.href, said)
   if (own !== null) return { url: at, observed: own }
-  return headerCI(said, 'x-kovo-egress-denied') === 'dns_empty'
+  const denied = headerCI(said, 'x-kovo-egress-denied')
+  return denied === 'dns_empty' || denied === 'lab_not_running'
     ? { url: at, observed: 'host_unresolved' }
     : null
 }

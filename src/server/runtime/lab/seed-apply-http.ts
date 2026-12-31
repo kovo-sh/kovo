@@ -1,5 +1,6 @@
 /** The one seed HTTP primitive + response expectations for the seed-recipe executor (split from `seed-apply.ts`). */
 import type { SeedRecipeDriftStage } from '../../../domain/seed-recipe.ts'
+import { refuseStoppedLab } from '../../boundary/egress/gateway-address.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { SeedApplyState } from './seed-apply.ts'
 import { describeSentCarriers, seedDrift } from './seed-apply-drift.ts'
@@ -154,6 +155,7 @@ export async function sendSeedRequest(
   }
   let res: Response
   try {
+    await refuseStoppedLab(url)
     res = await fetch(url, {
       method: req.method,
       headers,

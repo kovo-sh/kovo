@@ -5,7 +5,11 @@ import {
 } from '../../core/http/cookie-scope.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  isLoopbackLiteral,
+  secureLabAppOf,
+  type CanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
@@ -14,15 +18,17 @@ import type { ObservedCustodyManifest, PlaywrightIndexedDb } from './vault-types
 
 /**
  * W3C Secure Contexts "potentially trustworthy" origin for cookie `Secure` / `SameSite=None` semantics: `https:`, or
- * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`), where Chromium stores `Secure`
- * cookies and attaches `SameSite=None; Secure` cookies to cross-site requests. Non-loopback `http:` (RFC1918, DNS
- * names that merely resolve to loopback) is never trustworthy. The ONE predicate shared by cookie capture
+ * plain `http:` on a loopback literal host (`localhost`, `127.0.0.0/8`, `[::1]`) or a lab's secure name
+ * (`secureLabAppOf`), where Chromium stores `Secure` cookies and attaches `SameSite=None; Secure` cookies to cross-site
+ * requests. Any other `http:` (RFC1918, another `*.localhost` name, DNS names that merely resolve to loopback) is never
+ * trustworthy. The ONE predicate shared by cookie capture
  * (`cookieCodec.readSetCookie`), HTTP replay (`frameForSessionOrigin`) and browser seeding (`filterCookiesForOrigin`,
  * `pageCookieOf`), so a cookie the vault keeps is attached identically in HTTP and browser modes.
  */
 export function isTrustworthyCookieOrigin(url: URL): boolean {
   if (url.protocol === 'https:') return true
-  return url.protocol === 'http:' && isLoopbackLiteral(url.hostname)
+  if (url.protocol !== 'http:') return false
+  return isLoopbackLiteral(url.hostname) || secureLabAppOf(url.hostname) !== null
 }
 
 /** A single cookie captured for a persona session (including `HttpOnly` cookies). */
