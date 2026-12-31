@@ -148,6 +148,7 @@ export function extractConciseProviderErrorDetail(
       const parsed = JSON.parse(errText) as {
         error?: { message?: unknown } | string
         message?: unknown
+        detail?: unknown
       }
       if (parsed && typeof parsed === 'object') {
         if (
@@ -160,6 +161,8 @@ export function extractConciseProviderErrorDetail(
           detail = parsed.error
         } else if (typeof parsed.message === 'string') {
           detail = parsed.message
+        } else if (typeof parsed.detail === 'string') {
+          detail = parsed.detail
         }
       }
     } catch {

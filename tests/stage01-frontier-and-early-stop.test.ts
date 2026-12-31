@@ -114,7 +114,7 @@ function run(t: TestContext) {
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },
     ...{ board, host, rootId: 'root', leadPacket: () => null, now: () => 0 },
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const counters = { turns: 1, wireHops: 1, proves: 0, confirmed: 0, elapsedSec: 1 }
   const facts = (workerId: string) => ({ workerId, area: 'src', ...counters })

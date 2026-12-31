@@ -8,7 +8,7 @@ import { activeRuns } from './active-scans.mjs'
 import { isListedFinding, isReportableFinding } from './fix-prompt.mjs'
 import { blockLines, blockRoom, keepShown, lastShown } from './overview-block.mjs'
 import { listWorkspace, rpcCall } from './rpc.mjs'
-import { runTurn } from './run-hold.mjs'
+import { runMark, runTurn } from './run-hold.mjs'
 import { isScanAtWork } from './scan-record.mjs'
 import { barText, CHAT_MARKS, elapsedText, liveBlock, PLAIN_MARKS, screenOf } from './terminal-progress.mjs'
 import { assertNever, CliError } from './util.mjs'
@@ -44,11 +44,8 @@ function standingOf(home, data) {
       return { kind: 'working' }
     case 'scope_open':
       return isScanAtWork(home, data.run.id) ? { kind: 'working' } : { kind: 'person', asks: 'scope' }
-    case 'needs_user': {
-      const { hold } = turn
-      const about = hold.kind === 'awaiting_approval' ? hold.approvals.map(({ id }) => id) : [data.run.budgetUsd]
-      return { kind: 'person', asks: [hold.kind, ...about].join(' ') }
-    }
+    case 'needs_user':
+      return { kind: 'person', asks: runMark(data) }
     case 'over':
       return { kind: 'over', status: data.run.status }
     default:

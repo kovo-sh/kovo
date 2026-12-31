@@ -259,7 +259,7 @@ describe('no field on any node', () => {
   test('a coding job still gets the plain spread decision over the whole set', () => {
     for (const { nodes: all, inflight, o } of states) {
       const nodes = all.filter(n => n.name !== 'kovo-worker-3') // the one machine with a role
-      const opts = { ...o, minHeadroom: admissionFloor(CODING) }
+      const opts = { ...o, minHeadroom: admissionFloor(CODING), cpuMargin: 'reserve' as const }
       const plain = selectWithPlacementSpread(nodes, resolveProfile(CODING), CODING, inflight, opts)
       const got = selectNode(nodes, CODING, inflight, o)
       assert.deepEqual([got.action, got.node, got.reason], [plain.action, plain.node, plain.reason])

@@ -502,7 +502,7 @@ describe('the Root plans with what the main part may still spend', () => {
       board: new SwarmBoard(() => assert.fail('no truncation expected')),
       host,
       rootId: 'root',
-      hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+      hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
       leadPacket: () => null,
       now: () => NOW,
     })
@@ -573,7 +573,7 @@ describe('the Root plans with what the main part may still spend', () => {
     account.begin(pricesOf(flash()))
     account.setWaiting(waitingCases(10))
     const { root } = rootOn(storage, runId)
-    assert.equal(root.topology.maxChildren, 127)
+    assert.equal(root.topology.maxChildren, 128, '64 GiB free beside the running Root')
     assert.match(root.hostFacts(), /^left=unbounded \/ 600s /)
     assert.match(root.narrationOnly().notice, / spend=\$3\.00\/unbounded elapsed=30s\/630s\.$/)
   })

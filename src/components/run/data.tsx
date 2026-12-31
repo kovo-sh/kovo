@@ -13,8 +13,10 @@
 // when a run-status or finding-count-changing event arrives.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { commandRun, readExchange, readRunEventsPage, runData, runShellData } from '../../actions.ts'
+import { readExchange, readRunEventsPage, runData, runShellData } from '../../actions.ts'
 import type { RunCommand } from '../../domain.ts'
+import { PermissionDeniedError, postRunCommand } from './run-command.ts'
+import type { SendOptions } from './run-command.ts'
 import { buildRunModel, buildVerdict, computeRunEnd, normalizeRunDetail } from './model.ts'
 import { operatorErrorCopy } from './format.ts'
 import { Button } from '../ui/button.tsx'
@@ -64,7 +66,7 @@ export interface RunContextValue {
   connection: Connection
   refresh: () => Promise<void>
   /** Send a real run command. Resolves after the command succeeded and the detail refreshed; rejects on failure. */
-  send: (command: Command) => Promise<unknown>
+  send: (command: Command, options?: SendOptions) => Promise<unknown>
   /** Number of commands in flight. */
   pending: number
   /** Last command error, else the stale-snapshot refresh error, if any (also surfaced as a toast by the shell). */
@@ -647,17 +649,19 @@ export function RunDataProvider({ initial, children, onError }: {
     }
   }, [runId, refreshDetail, loadShell, quarantineStream])
 
-  const send = useCallback(async (command: Command) => {
+  const send = useCallback(async (command: Command, options?: SendOptions) => {
     setPending(p => p + 1)
     setError('')
     try {
-      const result = await commandRun({ data: { ...command, runId, requestId: crypto.randomUUID() } as RunCommand })
+      const result = await postRunCommand({ ...command, runId, requestId: crypto.randomUUID() } as RunCommand)
       await refresh()
       return result
     } catch (failure) {
       const message = failure instanceof Error || typeof failure === 'string' ? operatorErrorCopy(failure) : 'Kovo could not complete the action.'
-      setError(message)
-      onErrorRef.current?.(message)
+      // Being refused by role is not a problem with the run: no run-error banner, and no toast when the caller shows it.
+      const denied = failure instanceof PermissionDeniedError
+      if (!denied) setError(message)
+      if (!denied || !options?.showsDenialInline) onErrorRef.current?.(message)
       if (command.action === 'scope') await refresh()
       throw failure
     } finally {

@@ -22,9 +22,10 @@ import {
   writePinnedOrigin,
 } from './lib/serve-local-session.ts'
 import {
-  allowedOrigins, BodyTooLargeError, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin, isTopLevelDocumentNavigation,
-  mime, openRouterReturnPathRegex, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession,
-  resolveListenHost, runOfPath, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
+  allowedOrigins, BodyTooLargeError, isAllowedRequestSite, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin,
+  isTopLevelDocumentNavigation, mime, openRouterReturnPathRegex, parseHttpsForwardedHost, parseOptionalPort,
+  receiptExportPathRegex, reject, rejectSession, resolveListenHost, runOfPath, sendJson, shouldReturnJsonAuthError,
+  type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
@@ -320,11 +321,11 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       return sendBootstrapHandoff(req, res, path, origin, sessionCookie(token, origin))
     }
 
-    // OpenRouter sends the browser back from its own site, so no SameSite=Strict cookie comes along. The one-time id in
-    // the path and its `state` admit the request, and the answer shows nothing of the dashboard.
+    // OpenRouter sends the browser back from its own site, and maybe to `localhost` when the session is on `127.0.0.1`.
+    // The one-time id in the path and its `state` admit the request, and the answer shows nothing of the dashboard.
     const signInReturn = method === 'GET' && openRouterReturnPathRegex.test(path.pathname)
     const session = signInReturn || isSessionAuthorized(req.headers.cookie, token)
-    if (!signInReturn && !isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) {
+    if (!signInReturn && !isAllowedRequestSite(req, readOnly, path.pathname)) {
       return reject(res, 403, 'Open Kovo directly.')
     }
     if (!session) {

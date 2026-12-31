@@ -92,6 +92,7 @@ import { readUsageQuota } from './lib/pool-disk-quota.mjs'
 import {
   GATE_PRIORITY_ADMISSION_RATIO, STANDARD_ADMISSION_RATIO, computeHeadroom, gateDemandRemotes, leaseInflight,
 } from './lib/pool-headroom.mjs'
+import { GATE_HOST_UNHEALTHY_REASON, HELD_FOR_CRITICAL_REASON, withWithheldNodes } from './lib/pool-headroom-limits.mts'
 import { formatGateDemandStatus } from './lib/pool-gate-demand.mts'
 import { formatGateCoreReserve } from './lib/pool-gate-core-reserve.mts'
 import { gateReserveInflight } from './lib/pool-gate-reserve-demand.mts'
@@ -406,8 +407,8 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   // A gate class skips quarantined and drained hosts (lib/gate-worker-health.mts), before any pin. Barred nodes
   // stay visible so selectNode refuses them (`node_gate_disabled`, permanent: pollers stop) instead of waiting.
   const eligible = gateHostNodes(all, prof, env)
-  const nodes = all.filter((n) => eligible.includes(n) || barred(n))
-    .filter((n) => (pins.length === 0 || pins.some((p) => is(n, p))) && !(excludeNode && is(n, excludeNode)))
+  const asked = all.filter((n) => (pins.length === 0 || pins.some((p) => is(n, p))) && !(excludeNode && is(n, excludeNode)))
+  const nodes = asked.filter((n) => eligible.includes(n) || barred(n))
   const now = leaseOpts.now ?? Date.now()
   let seen = []
   // The nodes that can ever take this pick: the merge-gate class drops gateDisabled nodes, unless they are all it can reach
@@ -420,6 +421,11 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const board = leaseOpts.board ?? priorityBoard(env)
   const contest = yieldToCritical(job, priority, candidates.map((n) => n.name), boardWaiters(board, job), ownerPid)
   const open = contest.kind === 'yield' ? candidates.filter((n) => !contest.nodes.has(n.name)) : candidates
+  // Nodes the selection below never sees, for a reason that passes: a refusal names them (pool-headroom-limits.mts).
+  const withheld = [
+    ...asked.filter((n) => !nodes.includes(n)).map((n) => ({ node: n.name, reason: GATE_HOST_UNHEALTHY_REASON })),
+    ...candidates.filter((n) => !open.includes(n)).map((n) => ({ node: n.name, reason: HELD_FOR_CRITICAL_REASON })),
+  ]
   const behind = contest.kind === 'yield' ? `${contest.by.job}:critical` : null
   const yielded = open.length === 0 && behind
     ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
@@ -439,7 +445,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
       const d = among(open.filter((n) => is(n, p)))
       if (d.action === 'place') return d
     }
-    return among(open)
+    return withWithheldNodes(among(open), withheld)
   }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
   // gate); else the pause renews and never lifts.

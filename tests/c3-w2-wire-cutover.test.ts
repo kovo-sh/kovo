@@ -234,8 +234,8 @@ describe('the production engine over the W2 wiring', () => {
     assert.match(opened, /alice now holds \[alice:rotated\]/)
     for (const value of [BOOT_SECRET, ROTATED_SECRET]) assert.ok(!opened.includes(value), value)
 
-    // 11 agents of MemAvailable - 4 of standby reserve = 7 agents: the Root and 6 children ($50 affords far more).
-    assert.equal(swarm('root.max_children'), 6)
+    // 11 slots of MemAvailable - 4 of standby reserve = 7 free beside the running Root: 7 children ($50 affords far more).
+    assert.equal(swarm('root.max_children'), 7)
 
     // Both children swept the source over the shared pool.
     assert.equal(swarm('root.spawn'), 2)
@@ -260,7 +260,7 @@ describe('the production engine over the W2 wiring', () => {
   })
 
   it('a worker on the shared pool still spawns past the opening width of the container slots', async t => {
-    const r = runEngine(t, 6) // 6 - 4 of standby reserve = 2 container slots
+    const r = runEngine(t, 5) // 5 - 4 of standby reserve = 1 free slot, which no reader on the pool uses up
     await r.run
     assert.equal(r.counters.get('coding_swarm.root.max_children'), 1)
     assert.equal(r.counters.get('coding_swarm.root.spawn'), 2)

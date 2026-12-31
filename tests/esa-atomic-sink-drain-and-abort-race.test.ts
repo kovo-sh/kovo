@@ -426,8 +426,8 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
   const failed: unknown[] = []
   const seam = await createSeamScanRuntime({ target: 'http://127.0.0.1:9' })
   t.after(() => seam.dispose())
-  const opensIn = 'sticky_workspace' as const
-  const workspaces = { kind: 'provisioned', open, opensIn, leaseModeOf: () => opensIn } as const
+  const leaseModeOf = () => 'sticky_workspace' as const
+  const workspaces = { kind: 'provisioned', open, leaseModeOf } as const
   const rt: MinimalSwarmRuntime = { ...seam, workspaces }
   const board = new SwarmBoard(() => {})
   const pool = new SwarmWorkerPool({

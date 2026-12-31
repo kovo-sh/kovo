@@ -179,23 +179,34 @@ export interface RaceTwinPass {
   readonly db: ProveDbSnapshotPort
   /** The fork's rows at its checkout, before the script started. */
   readonly checkout: ForkRows
+  /** The pass reached its race: from here on every hop stays on its fork ({@link SecondOriginHops}). */
+  racing: boolean
   /** The last setup the pass's script ran (`null`: none completed yet); the pass's twin starts from it. */
   setup: TwinSetupRun | null
 }
 
 /**
- * The round's whole-round race replay. `demanded`: a race was met on the round's own fork after it had sent requests, so
+ * Where a race replay's hops to a second approved origin go. `refused`: every hop of the replay stays on forks, so the twins
+ * share nothing. `live`: no fork holds a copy of that origin, so a pass reaches the live one until its race starts (a
+ * single-use ticket the target then redeems). The twins share that origin's state, so the serial ones run first.
+ */
+export type SecondOriginHops = 'refused' | 'live'
+
+/**
+ * The round's whole-round race replay. `demanded`: a race was met that only twins on their own forks can run, so
  * the runner replays the round. `replaying`: this round is that replay; its script runs once per race twin
  * (`prove-twin-race.ts` `runRaceTwinPasses`), `pass` is the running one (`null`: between passes), `runs` the twins so far
  * and `plan` the twins the burst pass called for (`null` until that pass ended).
- * `off_target`: live twins of a forkable target are running, so no hop of theirs may reach that target's own origin.
+ * `off_target`: live twins of a forkable target are running, so no hop of theirs may reach that target's own origin;
+ * `replayable` once one was refused that a replay with live second-origin hops can carry.
  */
 export type RaceTwinReplay =
   | { readonly kind: 'none' }
-  | { readonly kind: 'demanded' }
-  | { readonly kind: 'off_target' }
+  | { readonly kind: 'demanded'; readonly secondOrigin: SecondOriginHops }
+  | { readonly kind: 'off_target'; replayable: boolean }
   | {
       readonly kind: 'replaying'
+      readonly secondOrigin: SecondOriginHops
       pass: RaceTwinPass | null
       readonly runs: ProveTwinRun[]
       plan: RaceTwinPlan | null
@@ -259,6 +270,12 @@ export function activeDialOf({ universe }: Pick<RoundForkLedger, 'universe'>): H
       return assertNever(universe, 'RoundUniverseState')
   }
 }
+
+/** Whether a hop of the running replay pass to a second approved origin reaches that live origin. */
+export const secondOriginLive = ({ raceTwins }: Pick<RoundForkLedger, 'raceTwins'>): boolean =>
+  raceTwins.kind === 'replaying' &&
+  raceTwins.secondOrigin === 'live' &&
+  raceTwins.pass?.racing === false
 
 /** Which universe the round committed its wire to: none yet, the live target, or a fork. */
 export type RoundUniverseUse = 'none' | 'live' | 'fork'

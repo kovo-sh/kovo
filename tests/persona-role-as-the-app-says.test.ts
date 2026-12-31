@@ -576,7 +576,7 @@ test('the role stays in an account table with links or buttons to change each va
   }
 })
 
-test('a role that is itself a link or a button is said of its own row only', () => {
+test('beside a role in a button or link nothing of another member is read, and settings rows keep the role', () => {
   const button = (text: string) => `<button>${text}</button>`
   const link = (text: string) => `<a href="/role">${text}</a>`
   const table = (...rows: string[][]) =>
@@ -596,7 +596,7 @@ test('a role that is itself a link or a button is said of its own row only', () 
       // A third member with the role of the account, or with that of the other one.
       for (const role of ['Owner', 'Manager'])
         says(show(max, ['pia', press(role)], olga), 'olga', 'Owner')
-      // Rows of different length: what stands in the same place still differs, and what has no other beside it says nothing.
+      // Rows of different length, and a button that no other row has.
       says(show([...max, press('Remove')], olga, ['pia']), 'olga', 'Owner')
       says(show(['olga', press('Log out')], ['Owner']), 'olga', 'Log out', 'Owner')
       // The same in every row is something to press.
@@ -609,7 +609,7 @@ test('a role that is itself a link or a button is said of its own row only', () 
       const address = (row: string[]) => [row[0]!, `${row[0]}@app-a.test`, row[1]!]
       says(show(address(max), address(olga)), 'olga', 'olga', 'Owner')
     }
-  // The place is the cell, also after one that is empty or holds more than one text.
+  // Cells that are empty, hold more than one text, or are missing in the other row.
   says(
     table(['<i>M</i> max', '', button('Manager')], ['olga', '', button('Owner')]),
     'olga',
@@ -617,6 +617,38 @@ test('a role that is itself a link or a button is said of its own row only', () 
   )
   const apart = table(['Name', 'olga', button('Change')], ['Role', 'Owner', '', button('Reset')])
   says(apart, 'Name', 'olga', 'Change', 'Role', 'Owner', 'Reset')
+})
+
+test('a role that is itself a button or link tells the account from the other members', () => {
+  const cell = (text: string) => `<td>${text}</td>`
+  const table = (...rows: string[][]) =>
+    `<table><tr><th>Name<th>Role</tr>${rows.map(row => `<tr>${row.map(cell).join('')}</tr>`).join('')}</table>`
+  const list = (...rows: string[][]) => items(...rows.map(row => row.join(' ')))
+  const button = (role: string) => `<button><span>${role}</span></button>`
+  const link = (role: string) => `<a href="/role">${role}</a>`
+  for (const show of [table, list])
+    for (const press of [button, link])
+      for (const end of [[], ['<button>Remove</button>']]) {
+        const row = (name: string, role: string) => [`<b>${name}</b>`, press(role), ...end]
+        // Somebody else may have the same role.
+        const [max, olga, pia] = [row('max', 'Cook'), row('olga', 'Cook'), row('pia', 'Owner')]
+        const initials = [max, olga, pia].map(([name = '', ...rest], at) => [
+          ...[`<i>${'MOP'[at]}</i>`, name, ...rest],
+        ])
+        for (const rows of [[max, olga, pia], [olga, pia], initials]) {
+          const page = show(...rows)
+          const { facts } = readOf(page)
+          assert.ok(facts.includes('olga') && facts.includes('Cook'), page)
+          for (const other of ['max', 'pia', 'Owner']) assert.ok(!facts.includes(other), page)
+        }
+      }
+  // Where a label says what the value is, each value may have a button of its own.
+  const own = table(
+    ['Name', 'olga', button('Edit name')],
+    ['Password', button('Change password')],
+    ['Role', 'Owner'],
+  )
+  assert.ok(readOf(own).facts.includes('Owner'))
 })
 
 test('beside an item with only the account, somebody with an address is still left out', () => {

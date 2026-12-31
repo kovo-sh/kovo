@@ -2,7 +2,7 @@
  * The run's one compare-and-swap lease table, on its one `SwarmBoard`: every `kovo-board lead`, and every operation or
  * source directory of the open work (`board-frontier.ts`) a worker took. A frontier row has only the first two steps:
  *
- *   open -> claimed                 `kovo-board claim`: exactly one worker holds a lead
+ *   open -> claimed                 `kovo-board claim` (`--next-lead`: the oldest open one): exactly one worker holds a lead
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event)
  *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked wire basis
  *   open | claimed -> routed        `kovo-board attach`: an unrouted lead's request is known; its routed post carries on
@@ -656,6 +656,16 @@ export class BoardLeadLifecycle {
     const seqs = this.openRows().map(r => `#${r.lead.seq}`)
     return refused(`#${seq} is not a lead (open leads: ${seqs.join(' ') || 'none'})`)
   }
+}
+
+/** Take the oldest open lead in one synchronous step, so two workers never get the same one (`empty`: none is open). */
+export function claimNextOpenLead(
+  lifecycle: BoardLeadLifecycle,
+  workerId: string,
+  host: Pick<BoardLeadHost, 'readWire'>,
+): LeadClaimResult | { readonly kind: 'empty' } {
+  const [next] = lifecycle.openRows()
+  return next === undefined ? { kind: 'empty' } : lifecycle.claim(next.lead.seq, workerId, host)
 }
 
 /** What moves a held unrouted lead on (`''`: the lead names its route). */

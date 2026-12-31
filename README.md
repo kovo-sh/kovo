@@ -91,7 +91,7 @@ KOVO_VERSION=v0.0.5-rc.1 docker compose up
 
 Works out of the box on **macOS Docker Desktop**, **WSL2**, and **Linux** (worker scratch space uses named-volume subpaths, which require Docker Engine 26.0+).
 
-Then open the **one-time bootstrap URL** printed in the `kovo` logs (for example, `http://127.0.0.1:8000/?bootstrap=...`). Opening it once consumes the secret and sets a local `HttpOnly`, `SameSite=Strict` session cookie; every unauthenticated request fails closed with `401`.
+Then open the **one-time bootstrap URL** printed in the `kovo` logs (for example, `http://127.0.0.1:8000/?bootstrap=...`). Opening it once consumes the secret and sets a local `HttpOnly`, `SameSite=Lax` session cookie; every unauthenticated request fails closed with `401`.
 
 See [docs/DOCKER.md](docs/DOCKER.md) for `KOVO_PORT`, `KOVO_VERSION`, the `KOVO_HOST_SCRATCH_DIR` bind-mount alternative, and the `docker-socket-proxy` security model.
 

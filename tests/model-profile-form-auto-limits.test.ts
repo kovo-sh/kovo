@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   autoLimitPrefill,
+  defaultModelSetup,
   hostChoiceNotes,
   hostsLeftSentence,
   pickOption,
@@ -12,6 +13,7 @@ import {
 import {
   DEFAULT_PROVIDER,
   isOpenRouterEndpoint,
+  knownProviders,
   providerProtocols,
   providerSettings,
   providerSettingsInput,
@@ -78,6 +80,16 @@ test('model profile form drops the previous model window and prices once the mod
     model: DEFAULT_PROVIDER.model,
   }
   assert.equal(autoLimitPrefill(newCustom, 'contextWindow', DEFAULT_PROVIDER.model), '')
+})
+
+test('another region brings its listed price, and leaves every other price alone', () => {
+  const fireworks = knownProviders.find(({ id }) => id === 'fireworks')!
+  const defaults = { ...editedProfile, ...defaultModelSetup(fireworks) }
+  const us = { endpoint: defaults.endpoint, region: 'us' as const }
+  assert.equal(autoLimitPrefill(defaults, 'outputCostPerMtok', defaults.model, us), '1.8')
+  assert.equal(autoLimitPrefill(defaults, 'contextWindow', defaults.model, us), '1048576')
+  const inUs = { endpoint: editedProfile.endpoint, region: 'us' as const }
+  assert.equal(autoLimitPrefill(editedProfile, 'outputCostPerMtok', 'vendor/model-a', inUs), '15')
 })
 
 test('prompt storage and region are offered for OpenRouter base URLs only', () => {
@@ -187,6 +199,14 @@ test('the table names a choice about hosts only where it differs from the defaul
     'United States only',
   ])
   assert.deepEqual(hostChoiceNotes({ endpoint: 'https://api.example.test/v1', ...changed }), [])
+  assert.deepEqual(
+    hostChoiceNotes({ endpoint: 'https://api.deepinfra.com/v1/openai', ...changed }),
+    [],
+  )
+  assert.deepEqual(
+    hostChoiceNotes({ endpoint: 'https://api.fireworks.ai/inference/v1', ...changed }),
+    ['United States only'],
+  )
 })
 
 test('the sheet says how many hosts are left and what they cost, and warns when none is', () => {

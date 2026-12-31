@@ -42,7 +42,7 @@ import {
   type ProviderOptions,
 } from './provider-core-options.ts'
 import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
-import { classifyProviderFailure } from './provider-failure-classifier.ts'
+import { classifyProviderFailure, knownProviderFailure } from './provider-failure-classifier.ts'
 import { attributeOpenRouterUpstream, noHostLeft, withProviderRouting } from './provider-routing.ts'
 import {
   SseUsageAccumulator,
@@ -362,8 +362,10 @@ export function makeFetch(
               : `The model provider returned HTTP ${effectiveStatus}.`)
           // The provider's structured body types the failure first (e.g. `context_length_exceeded`); only an untyped 400
           // after local scrubbing is diagnosed as a local request mutation, so the diagnostic never erases a wire code.
-          const noHost = noHostLeft(route, effectiveStatus)
-          const typedFailure = classifyProviderFailure(noHost ?? statusMessage, {
+          const explained =
+            noHostLeft(route, effectiveStatus) ??
+            knownProviderFailure(settings.endpoint, effectiveStatus)
+          const typedFailure = classifyProviderFailure(explained ?? statusMessage, {
             status: effectiveStatus,
             retryAfterMs,
             emitted: false,
@@ -374,7 +376,7 @@ export function makeFetch(
             effectiveStatus === 400 && !typedFailure
               ? diagnoseLocalMutation400(errText, locallyMutated, settings.key, currentSecrets)
               : null
-          const message = noHost?.message ?? localMutationDiagnostic ?? statusMessage
+          const message = explained?.message ?? localMutationDiagnostic ?? statusMessage
           attempt.failure = typedFailure ?? undefined
           const error = JSON.stringify({ error: { message } })
           hold?.settle({ kind: 'not_charged' })

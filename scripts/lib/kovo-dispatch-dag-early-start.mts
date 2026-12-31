@@ -74,6 +74,7 @@ interface FinishAt {
   readonly self: string
   readonly env: Env
   readonly stderr: { write: (s: string) => unknown }
+  readonly stop: AbortSignal | undefined
 }
 interface LandRow {
   readonly branch: string

@@ -1,8 +1,9 @@
 import type { z } from 'zod'
-import type { providerSettings } from '../../../domain.ts'
+import type { ModelPrice, providerSettings } from '../../../domain.ts'
 import {
   CONSERVATIVE_FALLBACK_PRICING,
   isDefaultFlashModel,
+  knownProviderPrice,
   resolveProfilePricing,
   type ProfilePricingInput,
 } from '../../provider-runtime-policy.ts'
@@ -21,6 +22,19 @@ function assertNoNullOrNegativePricing(raw: Record<string, unknown>): void {
         `Invalid ${field}: pricing must be a finite non-negative number (null pricing is forbidden because it would disable the hard USD cap).`,
       )
     }
+  }
+}
+
+/** The prices `input` names itself. */
+function explicitPrices({
+  inputCostPerMtok,
+  cachedInputCostPerMtok,
+  outputCostPerMtok,
+}: z.input<typeof providerSettings>): Partial<ModelPrice> {
+  return {
+    ...(inputCostPerMtok === undefined ? {} : { inputCostPerMtok }),
+    ...(cachedInputCostPerMtok === undefined ? {} : { cachedInputCostPerMtok }),
+    ...(outputCostPerMtok === undefined ? {} : { outputCostPerMtok }),
   }
 }
 
@@ -43,17 +57,24 @@ export function normalizeModelProfilePricingInput(
   const hasExplicitOutput = typeof input.outputCostPerMtok === 'number'
   const hasExplicitCached = typeof input.cachedInputCostPerMtok === 'number'
 
+  const { endpoint, region } = input
+  const listed = knownProviderPrice({ endpoint, model, region })
+
   if (hasExplicitInput && hasExplicitOutput) {
     return {
       ...input,
       cachedInputCostPerMtok: hasExplicitCached
         ? input.cachedInputCostPerMtok
-        : input.inputCostPerMtok,
+        : (listed?.cachedInputCostPerMtok ?? input.inputCostPerMtok),
     }
   }
 
+  // The stored prices belong to the stored region: a provider that lists its prices has another one for the US.
+  const sameRegion = (opts.existing?.region ?? 'any') === (region ?? 'any')
   const sameModelUpdate = Boolean(
-    opts.existing && opts.existing.model.trim().toLowerCase() === model.toLowerCase(),
+    opts.existing &&
+    opts.existing.model.trim().toLowerCase() === model.toLowerCase() &&
+    (sameRegion || listed === null),
   )
   if (sameModelUpdate && opts.existing) {
     const preserved = resolveProfilePricing(opts.existing)
@@ -66,6 +87,8 @@ export function normalizeModelProfilePricingInput(
       outputCostPerMtok: hasExplicitOutput ? input.outputCostPerMtok : preserved.outputCostPerMtok,
     }
   }
+
+  if (listed) return { ...input, ...listed, ...explicitPrices(input) }
 
   if (opts.requireExplicitPricing) {
     throw new Error(

@@ -18,7 +18,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -47,6 +46,7 @@ import {
 } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
 import { createLandingTiming } from '../scripts/lib/merge-batch-landing-timing.mts'
+import { fakeBashTool } from './helpers/fake-tool.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'mbl-df-host-fault-'))
 const savedPath = process.env.PATH
@@ -105,11 +105,10 @@ sh(`${g} add -A && ${g} commit -qm loud`, repo)
 const loudTip = sh('git rev-parse HEAD', repo)
 const bin = join(tmp, 'bin')
 mkdirSync(bin)
-writeFileSync(
+fakeBashTool(
   join(bin, 'docker'),
-  `#!/usr/bin/env bash\n[[ "$*" == *'-f '* ]] && echo ${sh(`git rev-parse ${tip}:worker`, repo)}\nexit 0\n`,
+  `[[ "$*" == *'-f '* ]] && echo ${sh(`git rev-parse ${tip}:worker`, repo)}\nexit 0\n`,
 )
-chmodSync(join(bin, 'docker'), 0o755)
 process.env.PATH = `${bin}:${savedPath}`
 process.env.KOVO_TMPDIR = join(tmp, 'kovo-tmp')
 mkdirSync(process.env.KOVO_TMPDIR)

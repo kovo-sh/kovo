@@ -96,9 +96,7 @@ export type SwarmWorkspaceProvider =
       readonly kind: 'provisioned'
       /** Open one worker's dedicated container + `/kovo-scratch` mount. */
       readonly open: (workerId: string, signal: AbortSignal) => Promise<SwarmWorkspace>
-      /** The mode a new workspace opens in. */
-      readonly opensIn: WorkspaceLeaseMode
-      /** The mode a worker's workspace is in now (`opensIn` until it is promoted). */
+      /** The mode a worker's workspace is in now. */
       readonly leaseModeOf: (workerId: string) => WorkspaceLeaseMode
     }
   | { readonly kind: 'host_only'; readonly reason: string }
@@ -119,10 +117,9 @@ export async function openSwarmWorkspace(
   }
 }
 
-/** The running sub-workers that own no container, and the mode the next one opens in. */
+/** How many running sub-workers own no container. */
 export interface WorkerLeases {
   readonly containerless: number
-  readonly opensIn: WorkspaceLeaseMode
 }
 
 /** Sub-worker leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge. */
@@ -133,10 +130,10 @@ export function workerLeasesOf(
   switch (provider.kind) {
     case 'provisioned': {
       const lazy = workerIds.filter(id => provider.leaseModeOf(id) === 'lazy_shared_pool')
-      return { containerless: lazy.length, opensIn: provider.opensIn }
+      return { containerless: lazy.length }
     }
     case 'host_only':
-      return { containerless: 0, opensIn: 'sticky_workspace' }
+      return { containerless: 0 }
     default:
       return assertNever(provider, 'SwarmWorkspaceProvider')
   }

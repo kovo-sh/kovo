@@ -181,7 +181,7 @@ export function fanoutReply(
   if (exit.kind === 'inconclusive') return inconclusive(exit.fault, `${exit.detail}: ${r.stderr}`)
   let outcome: InfraVerdict<{
     plan?: unknown
-    result?: Pick<PreEnqueueStats, 'testsBeforePrimaryMs' | 'checksNodeOs'>
+    result?: Partial<PreEnqueueStats>
   } | null>
   try {
     outcome = JSON.parse(r.stdout) as typeof outcome
@@ -196,7 +196,7 @@ export function fanoutReply(
   const result = parseTreeResult(JSON.stringify(outcome.value.result))
   // A red checks step may settle the check before there is a plan.
   const tests = plan ? parseShardTestList(JSON.stringify(plan.tests), result?.ok === false) : null
-  const { testsBeforePrimaryMs, checksNodeOs } = outcome.value.result ?? {}
+  const { testsBeforePrimaryMs, checksNodeOs, macWaitMs, linuxLeaseMs } = outcome.value.result ?? {}
   if (
     !tests ||
     typeof plan?.selection !== 'string' ||
@@ -211,5 +211,7 @@ export function fanoutReply(
     sharded: result.sharded,
     ...(testsBeforePrimaryMs === undefined ? {} : { testsBeforePrimaryMs }),
     ...(checksNodeOs === undefined ? {} : { checksNodeOs }),
+    ...(macWaitMs === undefined ? {} : { macWaitMs }),
+    ...(linuxLeaseMs === undefined ? {} : { linuxLeaseMs }),
   })
 }

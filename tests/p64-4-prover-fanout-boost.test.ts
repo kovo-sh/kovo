@@ -48,7 +48,7 @@ const opening = (budgetUsd: number, slots: number) =>
     budgetUsd,
     resolveSwarmAgentHostCeiling(
       { memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 },
-      { containerized: 1, containerless: 0, nextAgent: 'containerless' },
+      { containerized: 1, containerless: 0 },
     ),
     TABLES,
   )
@@ -67,7 +67,7 @@ function sharedPoolRoot(slots: number) {
     isRunning: () => true,
     stopWorker: () => 'not_running',
     activeChildren: () => running,
-    workerLeases: () => ({ containerless: running, opensIn: 'lazy_shared_pool' }),
+    workerLeases: () => ({ containerless: running }),
     uncollectedReports: () => 0,
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
@@ -89,7 +89,7 @@ function sharedPoolRoot(slots: number) {
     board: new SwarmBoard(() => assert.fail('no truncation expected')),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => NOW,
   })

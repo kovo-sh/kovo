@@ -9,9 +9,12 @@
  *    memory / IO keep `peak` (thrashing and Btrfs lock storms genuinely linger).
  *  - `/proc/stat` `procs_running` (R: runnable threads, the reader itself included) and `procs_blocked`
  *    (D: threads in uninterruptible IO sleep), the instantaneous analogues of `load1`.
- *  - `/proc/stat` aggregate `cpu ` jiffies sampled twice CPU_SAMPLE_WINDOW_MS apart -> `cpuBusyRatio` in [0, 1]
- *    (POOL-INSTANT-CPU a): measured busy cores replace the 1-minute `load1` EMA, which keeps reporting a merge
- *    gate's load for minutes after the node went idle.
+ *  - `/proc/stat` aggregate `cpu ` jiffies of two instants -> `cpuBusyRatio` in [0, 1] (POOL-INSTANT-CPU a): measured
+ *    busy cores replace the 1-minute `load1` EMA, which keeps reporting a merge gate's load for minutes after the node
+ *    went idle. On a remote node the earlier instant is a sample an earlier probe left there (`CPU_COUNTERS_FILE`), at
+ *    least CPU_STEADY_WINDOW_MS old: a 200 ms reading of a busy node dips far below its real load, and many jobs poll,
+ *    so every dip would admit one. Without a usable sample (first probe, reboot, none for CPU_STEADY_MAX_AGE_MS) the
+ *    probe samples twice CPU_SAMPLE_WINDOW_MS apart, as the local probe always does.
  *  - cgroup v2 `cpu.stat` `usage_usec` of the root cgroup and of the pool user's `kovo.slice` (systemd user manager:
  *    `kovo-gates.slice`, `kovo-workers.slice`, `kovo-advisory.slice` all nest under it), sampled at the same two
  *    instants -> `poolCpuShare` in [0, 1]: the share of the node's CPU time the pool's own slices used. Load outside
@@ -20,17 +23,25 @@
  *    takes a shard, so `readFastNodePressure` leaves it null.
  *
  * Ceilings (`computeFastPressureCeiling`) follow pool-headroom's conventions: a ratio in [0, 1] that only ever
- * lowers headroom, `cpu <= 1 - cpu%`, `mem <= 1 - MEM_PSI_WEIGHT * mem%`, plus physical queue saturation:
- * `cpu <= 1 - (R - 1) / cores` (the probing thread is runnable by construction) and `io <= min(1 - io%,
- * 1 - D / cores)`. There are no static worker caps; an unknown / unreadable signal (null) never caps.
- *
- * Zero dependencies.
+ * lowers headroom, `cpu <= 1 - cpu%`, `mem <= 1 - MEM_PSI_WEIGHT * mem%` and `io <= min(1 - io%, 1 - D / cores)`.
+ * `procs_running` is telemetry only: it counts the tasks that are on a core too, so a well-used node reads as full.
+ * There are no static worker caps; an unknown / unreadable signal (null) never caps.
  */
+import { HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
 
 /** Memory stalls hurt more than run-queue waits (pool-headroom.mjs re-exports this weight). */
 export const MEM_PSI_WEIGHT = 4
-/** Wall-clock gap between the two `/proc/stat` `cpu ` samples behind `cpuBusyRatio` (local and remote). */
+/** Gap between the two `/proc/stat` `cpu ` samples of a probe that has no earlier sample to compare with. */
 export const CPU_SAMPLE_WINDOW_MS = 200
+/** Youngest sample a remote `cpuBusyRatio` is measured from. Steady polling keeps the window under twice this. */
+const CPU_STEADY_WINDOW_MS = 5_000
+/**
+ * Oldest usable sample: the time a new lease's launch charge takes to decay (pool-headroom LAUNCH_CPU_DECAY_MS). Over a
+ * longer window a job would lose its charge before the measured load shows it.
+ */
+const CPU_STEADY_MAX_AGE_MS = HEAVY_RAMP_MS
+/** The two newest samples on the node, newest first: `uptime_s total idle root_usec slice_usec` (-1: unknown). */
+const CPU_COUNTERS_FILE = '.cache/kovo/pool-cpu-counters'
 
 export type PsiSome = {
   readonly avg10: number | null
@@ -53,7 +64,7 @@ export type FastNodePressure = {
   readonly io: PsiSome | null
   readonly procsRunning: number | null
   readonly procsBlocked: number | null
-  /** Busy share of all cores over the last CPU_SAMPLE_WINDOW_MS (`/proc/stat` delta), or null when unsampled. */
+  /** Busy share of all cores over the probe's CPU window (module doc; `/proc/stat` delta), or null when unsampled. */
   readonly cpuBusyRatio: number | null
   /** Share of the node's CPU time `kovo.slice` used over the same window (cgroup v2), or null when unsampled. */
   readonly poolCpuShare: number | null
@@ -64,7 +75,6 @@ export type FastPressureInput = {
   readonly cpuPeak: number | null | undefined
   readonly memPeak: number | null | undefined
   readonly ioPeak: number | null | undefined
-  readonly procsRunning: number | null | undefined
   readonly procsBlocked: number | null | undefined
   readonly cores: number | null | undefined
 }
@@ -208,24 +218,21 @@ export function readFastNodePressure({
 }
 
 /**
- * Fast pressure ceilings (ratios in [0, 1]); see the module doc for the formulas. Queue terms need a known
+ * Fast pressure ceilings (ratios in [0, 1]); see the module doc for the formulas. The IO queue term needs a known
  * `cores` (> 0); every null / unknown signal leaves its term at 1.
  */
 export function computeFastPressureCeiling(input: FastPressureInput): FastPressureCeiling {
   const cpuPeak = known(input.cpuPeak)
   const memPeak = known(input.memPeak)
   const ioPeak = known(input.ioPeak)
-  const running = known(input.procsRunning)
   const blocked = known(input.procsBlocked)
   const cores = known(input.cores) || null
   const psiCpu = cpuPeak == null ? 1 : clamp01(1 - cpuPeak / 100)
-  const runQueue =
-    running == null || cores == null ? 1 : clamp01(1 - Math.max(0, running - 1) / cores)
   const memCeiling = memPeak == null ? 1 : clamp01(1 - (MEM_PSI_WEIGHT * memPeak) / 100)
   const psiIo = ioPeak == null ? 1 : clamp01(1 - ioPeak / 100)
   const ioQueue = blocked == null || cores == null ? 1 : clamp01(1 - blocked / cores)
   const ceilings: readonly (readonly [FastPressureBottleneck, number])[] = [
-    ['cpu', round3(Math.min(psiCpu, runQueue))],
+    ['cpu', round3(psiCpu)],
     ['memory', round3(memCeiling)],
     ['io', round3(Math.min(psiIo, ioQueue))],
   ]
@@ -257,11 +264,16 @@ const PROC_ROOT_RE = /^\/[\w./-]*$/
 
 /**
  * POSIX sh fragment: ONE awk process (getline on each file, so a missing / unreadable file is non-fatal) printing
- * `cpu10 cpu60 mem10 mem60 io10 io60 procsR procsD cpuBusy poolCpuShare` on one line, `-1` for unknown. `cpuBusy`
- * re-reads the `/proc/stat` `cpu ` line after `sleep` CPU_SAMPLE_WINDOW_MS (inside the same ssh probe call; same math
- * as `parseProcStatCpuTotals` + `computeInstantBusyCores`); `poolCpuShare` reads the root and the awk process uid's
- * `user@<uid>.service/kovo.slice` cgroup `cpu.stat` `usage_usec` beside both `/proc/stat` reads (delta ratio; a
- * missing slice or root `cpu.stat` stays `-1`). `procRoot` / `cgroupRoot` are only for tests.
+ * `cpu10 cpu60 mem10 mem60 io10 io60 procsR procsD cpuBusy poolCpuShare` on one line, `-1` for unknown. One sample is
+ * the `/proc/stat` `cpu ` line (same math as `parseProcStatCpuTotals` + `computeInstantBusyCores`) beside the root and
+ * the awk process uid's `user@<uid>.service/kovo.slice` cgroup `cpu.stat` `usage_usec`; `cpuBusy` and `poolCpuShare`
+ * are the deltas of two samples (a missing slice or root `cpu.stat` stays `-1`).
+ *
+ * The earlier sample comes from `$HOME/CPU_COUNTERS_FILE` when it holds one of a usable age, else the probe sleeps
+ * CPU_SAMPLE_WINDOW_MS between two of its own. Several processes probe one node, so the file keeps two samples: a probe
+ * replaces it only when the newest is CPU_STEADY_WINDOW_MS old, and until then readers use the older one. The rename is
+ * atomic and either of two racing writers leaves two valid samples. `$$` is the probe's shell, so no two writers share a
+ * temporary file. A failed write only costs the next probe its window. `procRoot` / `cgroupRoot` are only for tests.
  */
 export function buildRemoteFastPsiProbeSnippet({
   procRoot = '/proc',
@@ -271,6 +283,8 @@ export function buildRemoteFastPsiProbeSnippet({
     if (!PROC_ROOT_RE.test(root))
       throw new Error(`pool-psi-probe: unsafe probe root ${JSON.stringify(root)}`)
   const sleepSec = (CPU_SAMPLE_WINDOW_MS / 1000).toFixed(3)
+  const steadySec = CPU_STEADY_WINDOW_MS / 1000
+  const maxAgeSec = CPU_STEADY_MAX_AGE_MS / 1000
   const awk = [
     'function psi(f,  l,n,i,a,s10,s60){s10=-1;s60=-1',
     'while((getline l<f)>0)if(l~/^some /){n=split(l,a," ")',
@@ -283,19 +297,30 @@ export function buildRemoteFastPsiProbeSnippet({
     // us(f): cgroup v2 `cpu.stat` usage_usec, "" when absent.
     'function us(f,  l,a,v){v="";while((getline l<f)>0)if(l~/^usage_usec /){split(l,a," ");v=a[2];break}',
     'close(f);return v}',
+    // smp(): one sample line ("" without /proc/stat); age(x): seconds from sample x to c0, -1 when unusable.
+    'function smp(  c,l,a,t,x,y){c=cpu(f);if(c=="")return "";t=-1;if((getline l<(p"/uptime"))>0){split(l,a," ");t=a[1]}',
+    'close(p"/uptime");x=us(g"/cpu.stat");y=id==""?"":us(k);return t" "c" "(x==""?-1:x)" "(y==""?-1:y)}',
+    'function age(x,  a,b){if(split(x,a," ")!=5||x!~/^[0-9. -]+$/)return -1;split(c0,b," ")',
+    'return a[1]<0||b[1]<a[1]?-1:b[1]-a[1]}',
+    // use(x,y): u / s from two samples; 0 when the counters did not advance or went backwards.
+    'function use(x,y,  a,b,dt,di,dg,dk){split(x,a," ");split(y,b," ");dt=b[2]-a[2];di=b[3]-a[3]',
+    'if(!(dt>0&&di>=0&&di<=dt))return 0;u=sprintf("%.4f",1-di/dt);dg=b[4]-a[4];dk=b[5]-a[5]',
+    'if(a[4]>=0&&a[5]>=0&&b[4]>=0&&b[5]>=0&&dg>0&&dk>=0)s=sprintf("%.4f",dk>dg?1:dk/dg);return 1}',
     `BEGIN{p="${procRoot}";g="${cgroupRoot}";r=-1;b=-1;f=p"/stat"`,
     'while((getline l<(p"/self/status"))>0)if(l~/^Uid:/){split(l,a," ");id=a[2]};close(p"/self/status")',
     'k=g"/user.slice/user-"id".slice/user@"id".service/kovo.slice/cpu.stat"',
-    'g0=us(g"/cpu.stat");k0=us(k);c0=cpu(f)',
+    'c0=smp()',
     'while((getline l<f)>0){split(l,a," ");if(a[1]=="procs_running")r=a[2];if(a[1]=="procs_blocked")b=a[2]}',
-    `close(f);u=-1;s=-1;if(c0!=""){system("sleep ${sleepSec}");c1=cpu(f);g1=us(g"/cpu.stat");k1=us(k)`,
-    'if(c1!=""){split(c0,x," ");split(c1,y," ");dt=y[1]-x[1];di=y[2]-x[2]',
-    'if(dt>0&&di>=0&&di<=dt)u=sprintf("%.4f",1-di/dt)}',
-    'if(id!=""&&g0!=""&&g1!=""&&k0!=""&&k1!=""){dg=g1-g0;dk=k1-k0',
-    'if(dg>0&&dk>=0)s=sprintf("%.4f",dk>dg?1:dk/dg)}}',
+    `close(f);u=-1;s=-1;if(c0!=""){q=ENVIRON["HOME"]"/${CPU_COUNTERS_FILE}"`,
+    'n="";o="";if((getline n<q)>0)if((getline o<q)<=0)o="";close(q);an=age(n);ao=age(o)',
+    `from=an>=${steadySec}?n:(an>=0&&ao>=${steadySec}?o:"")`,
+    `if(from==""||age(from)>${maxAgeSec}||!use(from,c0)){system("sleep ${sleepSec}");c1=smp();if(c1!="")use(c0,c1)}`,
+    // Rotate: this probe's sample first, the replaced newest one second (itself when the file held none).
+    `m="q=\\"$HOME/${CPU_COUNTERS_FILE}\\";mkdir -p \\"\${q%/*}\\"&&printf \\"%s\\\\n\\" \\""c0"\\" \\""(an<0?c0:n)`,
+    `m=m"\\" >\\"$q."w"\\"&&mv -f \\"$q."w"\\" \\"$q\\"";if(c0!~/^-/&&(an<0||an>=${steadySec}))system(m)}`,
     'print psi(p"/pressure/cpu")" "psi(p"/pressure/memory")" "psi(p"/pressure/io")" "r" "b" "u" "s}',
   ].join(';')
-  return `awk '${awk}' </dev/null 2>/dev/null`
+  return `awk -v w=$$ '${awk}' </dev/null 2>/dev/null`
 }
 
 /** Parse the snippet's output line into FastNodePressure (negative / non-numeric fields -> null). */

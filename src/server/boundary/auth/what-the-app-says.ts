@@ -128,8 +128,8 @@ interface PageText {
   readonly within: Pressable | null
 }
 
-/** A text of a page, or a table or list in it: what each row or item holds. `cell`: which one of its row it stands in. */
-type PageNode = (PageText | { readonly entries: PageNode[][] }) & { readonly cell: number }
+/** A text of a page, or a table or list in it: what each row or item holds. */
+type PageNode = PageText | { readonly entries: PageNode[][] }
 
 // @syntactic-regex: lexer HTML Standard 4.5.1 and 4.10.6 — the link and button elements
 const PRESSABLES: ReadonlySet<string> = new Set(['a', 'button'])
@@ -148,9 +148,6 @@ const ENTRIES: ReadonlyMap<string, boolean> = new Map([
   ['li', false],
 ])
 
-// @syntactic-regex: lexer HTML Standard 4.9.9 and 4.9.10 — the table cell elements
-const CELLS: ReadonlySet<string> = new Set(['td', 'th'])
-
 /**
  * The texts of a page, with its tables and lists. An entry ends where the next one starts, as HTML has it: its end tag may be
  * left out. A tag of the other kind than the innermost open list says nothing.
@@ -161,8 +158,6 @@ function pageNodes(html: string): PageNode[] {
     readonly isTable: boolean
     readonly entries: PageNode[][]
     readonly around: PageNode[]
-    /** How many cells of the row have started. */
-    cell: number
   }[] = []
   let into = page
   let within: Pressable | null = null
@@ -170,7 +165,7 @@ function pageNodes(html: string): PageNode[] {
     for (const part of raw.split('\n')) {
       const text = decodeHtmlCharRefs(part, 'text').trim()
       if (text === '') continue
-      into.push({ text, within, cell: open.at(-1)?.cell ?? 0 })
+      into.push({ text, within })
       within?.texts.push(text)
     }
   }
@@ -189,20 +184,16 @@ function pageNodes(html: string): PageNode[] {
       const list = LISTS.get(token.name)
       if (list !== undefined && isStart) {
         const entries: PageNode[][] = []
-        into.push({ entries, cell: open.at(-1)?.cell ?? 0 })
-        open.push({ isTable: list, entries, around: into, cell: 0 })
+        into.push({ entries })
+        open.push({ isTable: list, entries, around: into })
         continue
       }
       const inner = open.at(-1)
-      if (inner?.isTable && isStart && CELLS.has(token.name)) inner.cell += 1
       if (inner === undefined || inner.isTable !== (list ?? ENTRIES.get(token.name))) continue
       into = inner.around
       within = null
       if (list !== undefined) open.pop()
-      else if (isStart) {
-        inner.entries.push((into = []))
-        inner.cell = 0
-      }
+      else if (isStart) inner.entries.push((into = []))
     }
   }
   return page
@@ -211,48 +202,39 @@ function pageNodes(html: string): PageNode[] {
 const textsOf = (nodes: readonly PageNode[]): PageText[] =>
   nodes.flatMap(node => ('text' in node ? [node] : node.entries.flatMap(textsOf)))
 
-/** The texts of a row or item, each with its place: the cell, and which text of that cell it is. */
-function placedTexts(entry: readonly PageNode[]): (PageText & { readonly place: string })[] {
-  const inCell = new Map<number, number>()
-  return entry.flatMap(node =>
-    textsOf([node]).map(text => {
-      const at = inCell.get(node.cell) ?? 0
-      inCell.set(node.cell, at + 1)
-      return { ...text, place: `${node.cell}.${at}` }
-    }),
+/**
+ * Whether `entry` has links or buttons like `pressable`, but none that says the same. "Edit" stands in each row; the role of a
+ * member, in a button that changes it, does not.
+ */
+function differsIn(entry: readonly PageText[], pressable: Pressable | null): boolean {
+  const alike = entry.flatMap(({ within }) =>
+    within !== null && within.name === pressable?.name ? [within.texts.join(' ')] : [],
   )
+  return alike.length > 0 && !alike.includes(pressable?.texts.join(' ') ?? '')
 }
 
-/**
- * Tells which links and buttons differ from row to row, such as a role that opens a menu: another row has the same element with
- * another text in the same place. What is the same in every row ("Edit") is only something to press.
- */
-function differingPressables(rows: readonly ReturnType<typeof placedTexts>[]) {
-  const textsAt = new Map<string, Set<string>>()
-  const keyOf = (place: string, { name }: Pressable) => `${name} ${place}`
-  for (const { text, within, place } of rows.flat()) {
-    if (within === null) continue
-    const key = keyOf(place, within)
-    textsAt.set(key, (textsAt.get(key) ?? new Set()).add(oneLine(text)))
-  }
-  return (place: string, within: Pressable): boolean =>
-    (textsAt.get(keyOf(place, within))?.size ?? 0) > 1
+/** Whether `text` is what an avatar shows for `name`: "O" or "OL" for "Olga Lovelace". It is no label. */
+function isInitials(text: string, name: string): boolean {
+  const letters = spaced(name)
+    .trim()
+    .split(' ')
+    .map(([letter = '']) => letter)
+  return letters.join('').startsWith(spaced(text).trim())
 }
 
 /**
  * Every text of a page. Where one row or item of a table or list names the account and says more of it, such as its role, the
  * others are strangers; where none names it, all of them are once two have an address. A row or item with only the account's
  * name, or a label and that ("Email", then its address), leaves the role to the others: they are about the account too, unless
- * they have an address of their own. A link or a button beside the name ("Edit") is something to press and says nothing of the
- * account; one that has the name in it does, and so does one that differs from row to row.
+ * they have an address of their own. A link or a button beside a label and the name ("Edit") is something to press and says
+ * nothing of the account; beside the name alone it may be the role, see `differsIn`.
  */
 function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | null = null): Value[] {
   return nodes.flatMap(node => {
     if ('text' in node) return [{ path: null, text: node.text, of }]
     const { entries } = node
     if (of !== null) return entries.flatMap(entry => pageValues(entry, names, of))
-    const texts = entries.map(placedTexts)
-    const differs = differingPressables(texts)
+    const texts = entries.map(textsOf)
     const named = texts.map(entry => entry.some(({ text }) => names(text)))
     const people = texts.map(
       (entry, at) =>
@@ -260,11 +242,14 @@ function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | nul
     )
     const onlyNamesIt = texts.every((entry, at) => {
       if (!named[at]) return true
-      const [, ...rest] = entry.filter(
-        ({ within, place }) =>
-          within === null || within.texts.some(names) || differs(place, within),
+      const isBeside = ({ within }: PageText) => within !== null && !within.texts.some(names)
+      const [first = '', ...rest] = entry.filter(text => !isBeside(text)).map(({ text }) => text)
+      if (!rest.every(names)) return false
+      const hasLabel = !names(first) && !rest.some(name => isInitials(first, name))
+      return (
+        hasLabel ||
+        !entry.some(text => isBeside(text) && texts.some(other => differsIn(other, text.within)))
       )
-      return rest.every(({ text }) => names(text))
     })
     const hasOwn = named.includes(true)
     const othersAreStrangers = hasOwn ? !onlyNamesIt : people.filter(Boolean).length > 1

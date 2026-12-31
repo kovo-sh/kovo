@@ -14,6 +14,8 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PREFLIGHT_INFRA_FAULT } from './dag-runner.mts'
 import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL } from './host-deliverable-gate.mts'
+import { sweepGroupOnExit } from './dispatch-teardown.mts'
+import { reapGroup } from './process-group-reaper.mts'
 import { spawnCollect, type CollectedRun } from './kovo-dispatch-merge-spawn.mts'
 
 type Env = Record<string, string | undefined>
@@ -47,6 +49,8 @@ export interface DeliverableResumeDeps {
   readonly self: string
   readonly env: Env
   readonly stderr: { write: (s: string) => unknown }
+  /** The run's stop: it ends the hook, which may be waiting for a machine (absent: a dispatch without one). */
+  readonly stop: AbortSignal | undefined
   /** The first-pass settle (+ auto-repair) of one batch job: the ONE landing path. */
   readonly settleRow: (bj: ResumeBatchJob) => Promise<ResumeSettledRow>
   /**
@@ -74,19 +78,33 @@ export function attachDeliverableResume<
   })
 }
 
-/** Spawn the real `job-done` hook as an async child on the run's current ctx (its stderr is relayed when it exits). */
+/**
+ * Spawn the real `job-done` hook as an async child on the run's current ctx (its stderr is relayed when it exits). It
+ * leads its own process group, ended with the run: its wait for a machine has no limit of its own.
+ */
 export async function runJobDoneHook(
-  at: Pick<DeliverableResumeDeps, 'ctxFile' | 'ctxJson' | 'repoRoot' | 'self' | 'stderr'>,
+  at: Pick<DeliverableResumeDeps, 'ctxFile' | 'ctxJson' | 'repoRoot' | 'self' | 'stderr' | 'stop'>,
   jobEnv: Env,
   extraArgs: readonly string[],
 ): Promise<CollectedRun> {
   writeFileSync(at.ctxFile, JSON.stringify(at.ctxJson), { mode: 0o600 })
   const args = [at.self, 'job-done', '--ctx', at.ctxFile, ...extraArgs]
+  let end = () => {}
+  let unregister = () => {}
   const r = await spawnCollect(process.execPath, args, {
     cwd: at.repoRoot,
     env: jobEnv,
     maxBuffer: RESUME_OUTPUT_MAX_BYTES,
+    detached: true,
+    onChild: child => {
+      unregister = sweepGroupOnExit(child.pid)
+      end = () => void reapGroup(child.pid)
+      if (at.stop?.aborted) end()
+      else at.stop?.addEventListener('abort', end, { once: true })
+    },
   })
+  at.stop?.removeEventListener('abort', end)
+  unregister()
   if (r.stderr) at.stderr.write(r.stderr.endsWith('\n') ? r.stderr : `${r.stderr}\n`)
   return r
 }

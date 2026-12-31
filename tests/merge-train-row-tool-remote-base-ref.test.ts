@@ -21,7 +21,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -56,6 +55,7 @@ import {
   runTrainChild,
   TRAIN_CHILD_KILL_AFTER_MS,
 } from '../scripts/lib/merge-train-kernel-review-child.mts'
+import { fakeTool } from './helpers/fake-tool.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
@@ -119,25 +119,9 @@ function sandbox(t: TestContext, tipCount: number) {
   const bin = join(dir, 'bin')
   mkdirSync(bin)
   const ssh = join(bin, 'ssh')
-  writeFileSync(
-    ssh,
-    ['#!/bin/sh', 'while [ "$1" != -- ]; do shift; done', 'shift 2', 'exec sh -c "$*"', ''].join(
-      '\n',
-    ),
-  )
+  fakeTool(ssh, 'while [ "$1" != -- ]; do shift; done\nshift 2\nexec sh -c "$*"\n')
   const scp = join(bin, 'scp')
-  writeFileSync(
-    scp,
-    [
-      '#!/bin/sh',
-      'while [ "$1" != -- ]; do shift; done',
-      'shift',
-      'exec cp "${1#*:}" "${2#*:}"',
-      '',
-    ].join('\n'),
-  )
-  chmodSync(ssh, 0o755)
-  chmodSync(scp, 0o755)
+  fakeTool(scp, 'while [ "$1" != -- ]; do shift; done\nshift\nexec cp "${1#*:}" "${2#*:}"\n')
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: dir,
@@ -282,7 +266,7 @@ trap 'echo yes >${ended}; exit 143' TERM; sleep 1000 & echo "$$ $!" >${pids}; wa
   const { env } = suiteRun([NODE, OTHER_NODE], cmd)
   const bin = join(dir, 'no-docker')
   mkdirSync(bin)
-  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  fakeTool(join(bin, 'docker'), 'exit 1\n')
   const script = `set -u
 ms='${join(ROOT, 'scripts/merge-stream.sh')}'; SCRIPT_DIR='${join(ROOT, 'scripts')}'
 eval "$(awk '/^DOCKER_FIDELITY_TEST=/{p=1} p{print} p&&/^}$/{exit}' "$ms")"
@@ -394,7 +378,7 @@ for (const [name, exit] of [
     git(local, 'commit', '-qm', 'a suite')
     const bin = join(dir, 'no-docker')
     mkdirSync(bin)
-    writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    fakeTool(join(bin, 'docker'), 'exit 1\n')
     const call = suiteRun([NODE, OTHER_NODE], `${PRINTS}; exit ${exit}`)
     const gate = join(dir, 'gate')
     const env = { ...call.env, KOVO_GATE_STATE_DIR: gate, PATH: `${bin}:${process.env.PATH}` }
@@ -432,7 +416,7 @@ function lane(
   const merged = git(local, 'rev-parse', 'HEAD')
   const bin = join(dir, 'no-docker')
   mkdirSync(bin)
-  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  fakeTool(join(bin, 'docker'), 'exit 1\n')
   mkdirSync(join(dir, 'tmp'), { recursive: true })
   const run = <T>(name: string, body: string, over: NodeJS.ProcessEnv = {}) => {
     const at = mkdtempSync(join(dir, `${name}-`))

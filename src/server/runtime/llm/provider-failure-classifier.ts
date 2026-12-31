@@ -1,15 +1,48 @@
 /** `classifyProviderFailure`: the single classifier of what went wrong with one provider attempt. */
+import { knownRefusal } from '../../../domain.ts'
 import { EgressDeniedError } from '../../boundary/egress/gateway.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   BudgetExceededError,
   ProviderFailureError,
   ProviderRequestMutationError,
+  QuotaExhaustedError,
   classifyUntypedProviderError,
   failureFromHttpStatus,
   withProviderFailureContext,
   type FailureContext,
 } from './provider-core-errors.ts'
 import { StreamFault } from './provider-stream-inbound.ts'
+
+/**
+ * The failure behind an HTTP status whose meaning a provider Kovo knows by name documents, in words that name it.
+ * `null`: the status means what it means everywhere.
+ */
+export function knownProviderFailure(
+  endpoint: string,
+  status: number,
+): ProviderFailureError | null {
+  const refusal = knownRefusal(endpoint, status)
+  if (refusal === null) return null
+  const { means, says } = refusal
+  switch (means) {
+    case 'refused_key':
+      return new ProviderFailureError(says, { kind: 'auth', status })
+    case 'no_money':
+      return new QuotaExhaustedError(says)
+    case 'no_model':
+      return new ProviderFailureError(says, {
+        kind: 'server',
+        status,
+        retryable: false,
+        hard: true,
+      })
+    case 'not_in_region':
+      return new ProviderFailureError(says, { kind: 'no_allowed_host', status })
+    default:
+      return assertNever(means, 'KnownRefusal')
+  }
+}
 
 /**
  * Single authoritative provider failure classifier across `makeFetch`, `providerPool`,

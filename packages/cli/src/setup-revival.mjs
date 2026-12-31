@@ -156,7 +156,7 @@ const stoppedLab = (ctx, home, repo) => ({ kind: 'stopped', repo, off: whyHeld(c
  */
 function heldBy(ctx, home, repo, off) {
   if (off === null) return null
-  if (off.kind === 'unfinished') markRead(home, labJobName(repo), ctx.now(), end => end.kind === 'crashed')
+  if (off.kind === 'unfinished') markRead(ctx, home, labJobName(repo), end => end.kind === 'crashed')
   return off.kind === 'unknown' ? { kind: 'error', reason: off.reason, fixes: [] } : { kind: 'stopped', repo, off }
 }
 

@@ -5,9 +5,9 @@
 import type { RealizedAgentBurn } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { RootSurfaceHost } from './root-surface-facts.ts'
 
-/** Counter (under `coding_swarm.`): samples whose window held at least one agent not waiting out an outage. */
+/** Counter (under `coding_swarm.`): samples whose window held at least one agent not in a `$0` wait. */
 const PRODUCTIVE_SAMPLES_COUNTER = 'burn_meter.productive_samples'
-/** Counter (under `coding_swarm.`): agent-milliseconds of `$0` provider-outage waits left out of the burn. */
+/** Counter (under `coding_swarm.`): agent-milliseconds of `$0` provider-outage and fork-checkout waits left out of the burn. */
 const CREDITED_STALL_MS_COUNTER = 'burn_meter.credited_stall_agent_ms'
 
 /** The host reads the meter integrates, and its counter sink. */
@@ -20,7 +20,7 @@ export type BurnMeterHost = Pick<
 export interface ProductiveBurnSample {
   /** Wall seconds since the meter started. */
   readonly totalElapsedSec: number
-  /** Agent-seconds spent waiting out a `$0` provider outage (two agents waiting one second credit two). */
+  /** Agent-seconds spent in a `$0` provider-outage or fork-checkout wait (two agents waiting one second credit two). */
   readonly creditedStallSec: number
   /** Agent-seconds of every other agent: the only divisor of the realized burn. */
   readonly activeTurnAgentSec: number
@@ -29,7 +29,7 @@ export interface ProductiveBurnSample {
 /**
  * Realized USD per agent-second since the Root started (Harness Law #2 live burn): agent-seconds integrate
  * `1 + active_children` over host-clock samples taken at every Root tool call, footer and outage-wait edge, less the
- * agents waiting out a provider outage (`beginStall`), so a `$0` cooldown never reads as a cheaper model.
+ * agents waiting out a provider outage or for a lab fork (`beginStall`), so a `$0` wait never reads as a cheaper model.
  * The burn stays `unmeasured` until `warmupAgentSec` productive agent-seconds were integrated, so the Root's cold
  * Turn 0 alone (one agent, a full uncached prefix) never extrapolates into an under-sized opening wave.
  */
@@ -39,7 +39,7 @@ export class AgentBurnMeter {
   private readonly spend0: number
   private readonly startSec: number
   private lastAgents = 1
-  /** Agents waiting out a provider outage right now. */
+  /** Agents in a `$0` wait right now. */
   private stalledAgents = 0
   private totals: ProductiveBurnSample = {
     totalElapsedSec: 0,
@@ -74,7 +74,7 @@ export class AgentBurnMeter {
     return this.totals
   }
 
-  /** One agent starts waiting out a provider outage; the returned call (idempotent) ends that wait. */
+  /** One agent starts a `$0` wait (a provider outage, a fork checkout); the returned call (idempotent) ends that wait. */
   beginStall(): () => void {
     this.sample()
     this.stalledAgents += 1

@@ -6,11 +6,12 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { scanLedger } from '../scripts/check-post-merge-review.mts'
 import type { FindingRecord, LedgerRecord } from '../scripts/lib/post-merge-review-ledger.mts'
+import { fakeTool } from './helpers/fake-tool.ts'
 import { ABSENT, closed, ENV, fixture, p0, reasons, TS } from './helpers/release-scope-rig.ts'
 
 test('without --commit every open P0 blocks, and the output names no release scope', t => {
@@ -372,11 +373,7 @@ test('a main commit: what git cannot place or read blocks', t => {
   const bin = join(f.dir, 'bin')
   mkdirSync(bin)
   for (const broken of ['rev-list', 'log', 'cat-file']) {
-    writeFileSync(
-      join(bin, 'git'),
-      `#!/bin/sh\n[ "$1" = ${broken} ] && exit 128\nexec '${real}' "$@"\n`,
-    )
-    chmodSync(join(bin, 'git'), 0o755)
+    fakeTool(join(bin, 'git'), `[ "$1" = ${broken} ] && exit 128\nexec '${real}' "$@"\n`)
     const PATH = `${bin}:${process.env.PATH}`
     const { code, json } = f.checkWith({ PATH }, f.repo, '--commit', m2)
     assert.deepEqual([code, reasons(json)], [1, unread], `git ${broken} fails`)
@@ -553,8 +550,7 @@ function spawnCounter(f: ReturnType<typeof fixture>, commit: string) {
   const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
   const [bin, log] = [join(f.dir, 'bin'), join(f.dir, 'git.log')]
   mkdirSync(bin)
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho x >> '${log}'\nexec '${real}' "$@"\n`)
-  chmodSync(join(bin, 'git'), 0o755)
+  fakeTool(join(bin, 'git'), `echo x >> '${log}'\nexec '${real}' "$@"\n`)
   return () => {
     writeFileSync(log, '')
     const PATH = `${bin}:${process.env.PATH}`

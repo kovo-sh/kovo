@@ -54,7 +54,7 @@ function rootHarness(agents = 4) {
       deadlineMs: undefined,
     },
     ...{ board, host, rootId: 'root', leadPacket: () => null, now: () => 0 },
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const call = async (name: string, args: object): Promise<string> => {
     const out = await root.dispatch({

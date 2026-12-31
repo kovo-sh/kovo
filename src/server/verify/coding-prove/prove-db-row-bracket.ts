@@ -465,7 +465,7 @@ export async function bracketDbRowPreWindow(
     liveOwnedIn(state, ['s0PreControl']),
     hop.persona,
   )
-  const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
+  const demandKey = controlDemandKeyOf(state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const deferred =
     state.bracketPeer !== 'required' &&

@@ -430,10 +430,10 @@ export function FindingFooter({
     setVerifying(true)
     setVerifyError(null)
     try {
-      await send({ action: 'retest_finding', findingId: f.id })
+      await send({ action: 'retest_finding', findingId: f.id }, { showsDenialInline: true })
       toast.show('Verify Fix queued', { icon: 'replay', sub: f.title || 'Untitled finding' })
     } catch (e) {
-      // `send` also raises the global toast; the inline strip keeps the failure next to the button.
+      // The strip keeps the failure next to the button. `send` also raises a toast, except for a permission denial.
       setVerifyError(operatorErrorCopy(e))
     } finally {
       setVerifying(false)

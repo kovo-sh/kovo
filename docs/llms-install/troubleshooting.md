@@ -363,6 +363,21 @@ instead. A host that stays blocked even then has a private address, or is a vend
   `model_key` as `skipped` with the command that finishes it (`kovo setup --json --model-key`). The user can also add
   the key in the dashboard.
 
+## DeepInfra or Fireworks instead of OpenRouter
+
+Setup itself only signs in at OpenRouter. A user who wants DeepInfra or Fireworks skips that step
+(`kovo setup --json --skip-model-key`) and adds the key in the dashboard: Settings, Models, "Add model profile", then the
+provider's name. Only the key is pasted there; Kovo knows the address, the model's name and the price. Never ask for the key
+in the chat.
+
+- Keys are made at https://deepinfra.com/dash/api_keys and https://app.fireworks.ai/settings/users/api-keys.
+- Fireworks offers "United States" under "Where the model runs"; it costs more. DeepInfra has no such choice.
+- "The key was saved, but the account has no credit": add money at the provider, then press "Test" on the model. Fireworks says
+  the same of an account it suspended, for example at its monthly spending limit.
+- "This DeepInfra key may not run models": the key lacks the `inference` scope. Change its scopes at DeepInfra or make a new key.
+- "has no model with this ID that your account may use": check the model ID of the profile, and at the provider whether the
+  account may use that model.
+
 ## The dashboard in a remote (SSH) session
 
 In a remote session (`data.remote` is `true`), setup opens no browser and spends no sign-in link: the dashboard runs

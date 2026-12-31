@@ -8,6 +8,7 @@
  * or `pick: priority_yield`) is a wait, not a verdict: the offload is re-run every post-job-placement
  * POST_JOB_WAIT_PROBE_MS
  * (`POST_JOB_OFFLOAD_WAIT` on `say`) until it places or the caller's own `timeoutMs` has passed since the first pick.
+ * The deliverable check passes no limit (`Infinity`): it waits until a machine takes it or its process is stopped.
  * A spent wait stays `unplaced` (`cause: 'capacity'`, the reason names the budget); the caller fails closed. Only a
  * repo the pool serves (post-job-placement `poolServesRepo`) can ever be shipped to a remote, so a capacity miss on any
  * other repo (a temp fixture) is a routing miss at once: no later pick could place it.
@@ -30,7 +31,7 @@ export interface CapacityWaitSpec {
   readonly env: Env
   /** The job kind `offload` picks for (its admission-board waiter's job). */
   readonly jobKind: string
-  /** The command's run timeout; also the budget of the capacity wait (from the first pick). */
+  /** The budget of the capacity wait, from the first pick: the command's run timeout, or `Infinity` = until it places. */
   readonly timeoutMs: number
   /** The wait's clock (production: post-job-placement `wallClock`). */
   readonly clock: WaitClock
@@ -61,7 +62,7 @@ function pickUntilPlaced(s: CapacityWaitSpec, offload: () => OffloadOutcome): Of
     if (!poolServesRepo(s.cwd, s.env))
       return { ...out, cause: 'routing', reason: `${out.reason}; repo-not-pool-served` }
     const waited = s.clock.now() - start
-    const budget = `waited_ms=${waited} budget_ms=${s.timeoutMs}`
+    const budget = `waited_ms=${waited} budget_ms=${Number.isFinite(s.timeoutMs) ? s.timeoutMs : 'none'}`
     if (waited >= s.timeoutMs)
       return { ...out, reason: `${out.reason}; capacity wait spent (${budget})` }
     s.say(

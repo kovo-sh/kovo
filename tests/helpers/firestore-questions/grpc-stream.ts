@@ -64,10 +64,11 @@ export function createGrpcStream(calls: Calls) {
       this.opened = { status: Number((await answered)[':status'] ?? 0), text: '' }
     }
 
-    async send(message: object): Promise<void> {
-      this.#call?.write(
-        framed(messageBytes(`${this.#kind}Request`, JSON.parse(JSON.stringify(message)))),
-      )
+    async send(...messages: readonly object[]): Promise<void> {
+      for (const message of messages)
+        this.#call?.write(
+          framed(messageBytes(`${this.#kind}Request`, JSON.parse(JSON.stringify(message)))),
+        )
     }
 
     /** Leaves as the browser library does in Node: it says nothing more, and the service ends the stream. */

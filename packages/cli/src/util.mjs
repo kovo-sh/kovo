@@ -231,6 +231,10 @@ export function createContext(overrides = {}) {
     write: s => out(s),
     /** What this command has to tell about labs, whatever its answer is (`lab-news.mjs`). A copy of this context shares it. */
     labNews: /** @type {import('./lab-news.mjs').LabNews[]} */ ([]),
+    /** The ends that the answer of this command tells (`told.mjs`). A copy of this context shares it. */
+    namedEnds: /** @type {import('./told.mjs').Names['namedEnds']} */ ([]),
+    /** Whether what was written has reached whoever reads it: a closed pipe says so only here. @type {() => Promise<boolean>} */
+    printed: overrides.stdout ? async () => true : () => new Promise(done => process.stdout.write('', error => done(!error))),
     /** The app folder of the lab that this command stops or removes (`lab-without-record.mjs`). */
     takesDown: /** @type {string | null} */ (null),
   }
