@@ -68,7 +68,9 @@ export function createFakeChannels({ find, mayUse }: Data) {
           : { documentChange: { document, targetIds: [id] } },
       ])
     const mark = { resumeToken: 'AAE=', readTime }
-    say(channel, isFirst ? change('CURRENT', id, mark) : [{ targetChange: mark }])
+    if (isFirst) say(channel, change('CURRENT', id, mark))
+    // Up to when everything it was told holds, for no target in particular: only then the library shows a page what it has.
+    say(channel, [{ targetChange: mark }])
   }
   function take(channel: Channel, form: URLSearchParams): void {
     for (let i = 0; i < Number(form.get('count')); i++) {

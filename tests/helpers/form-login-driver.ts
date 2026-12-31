@@ -46,6 +46,8 @@ export interface DriveOptions {
   readonly launchBrowser?: PersonaAuthManagerOptions['launchBrowser']
   /** No sign-in provider of the lab accepts a one-time code for the account. */
   readonly code?: 'none'
+  /** The seed of the account's own one-time codes. */
+  readonly totpSeed?: string
   /** The account has no password: it signs in with what the app mails it. */
   readonly mail?: SignInMail
   /** The lab's sign-in provider the account belongs to. */
@@ -108,6 +110,7 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
       ...{ kind: 'credential', persona, email, password: ACCOUNT.password },
       config: {
         ...{ adapter: 'browser_session', email, loginUrl: `${origin}/login` },
+        ...(options.totpSeed ? { totpSeed: options.totpSeed } : {}),
         ...(verifyPath ? { verifyPath } : {}),
         ...(options.emailField ? { emailField: options.emailField } : {}),
         ...(options.passwordField ? { passwordField: options.passwordField } : {}),

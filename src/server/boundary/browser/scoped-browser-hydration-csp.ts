@@ -15,6 +15,7 @@
  * gates a finding, or admits a request.
  */
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
+import type { FirestoreListening } from '../egress/lab-firestore-listening.ts'
 import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
 import { cdpObj } from './browser-witness-wire-ledger.ts'
 import type { BrowserCspTelemetry } from '../../core/ports/kovo-scan-runtime-browser.ts'
@@ -67,6 +68,8 @@ const NO_REQUESTS: InitiatorCounts = { parser: 0, script: 0, other: 0 }
 /** Host CDP channel of one visit: in-flight request ids, initiators per origin and node-bound CSP issue tallies. */
 class CdpHydrationChannel {
   private readonly inflight = new Set<string>()
+  /** The requests in which the page waits for news of the lab's Firestore, as long as it is open. */
+  private readonly waits = new Map<string, { readonly method: string; readonly url: string }>()
   private readonly pending = new Set<Promise<void>>()
   private issues = 0
   private nonceNodeBlocked = 0
@@ -74,21 +77,30 @@ class CdpHydrationChannel {
   private readonly initiators = new Map<string, InitiatorCounts>()
   private readonly session: HostCdpSession
   private readonly nonce: string | null
+  private readonly listening: FirestoreListening
 
-  constructor(session: HostCdpSession, nonce: string | null) {
+  constructor(session: HostCdpSession, nonce: string | null, listening: FirestoreListening) {
     this.session = session
     this.nonce = nonce
+    this.listening = listening
   }
 
+  /** One that waits for news counts while the page has no first answer yet to what it asked for there. */
   inflightRequests(): number {
-    return this.inflight.size
+    const awaiting = [...this.waits.values()].filter(
+      ({ method, url }) => (this.listening.awaitedBy(method, url) ?? []).length > 0,
+    )
+    return this.inflight.size + awaiting.length
   }
 
   observeRequest(params: unknown): void {
     const { requestId: id, type, request, initiator } = cdpObj(params)
-    this.countInitiator(cdpObj(request).url, cdpObj(initiator).type)
+    const { method, url } = cdpObj(request)
+    this.countInitiator(url, cdpObj(initiator).type)
     if (typeof id !== 'string' || type === EVENT_STREAM_RESOURCE_TYPE) return
-    this.inflight.add(id)
+    const asked = { method: String(method), url: String(url) }
+    if (this.listening.awaitedBy(asked.method, asked.url) !== null) this.waits.set(id, asked)
+    else this.inflight.add(id)
   }
 
   /** `parser` = document markup, `script` = a running script inserted it, anything else = `other`. */
@@ -106,7 +118,9 @@ class CdpHydrationChannel {
 
   observeSettled(params: unknown): void {
     const id = cdpObj(params).requestId
-    if (typeof id === 'string') this.inflight.delete(id)
+    if (typeof id !== 'string') return
+    this.inflight.delete(id)
+    this.waits.delete(id)
   }
 
   observeIssue(params: unknown): void {
@@ -158,18 +172,19 @@ type HydrationCspProbe =
 
 /**
  * Attach the visit's hydration/CSP CDP channel before navigation. `nonce` is the visit's minted attestation nonce
- * (`null` = unarmed: no CSP listener, quiescence only). A page without a CDP channel reports `unavailable`; a refused
+ * (`null` = unarmed: no CSP listener, quiescence only), `listening` what its browser listens to at the lab's Firestore. A page without a CDP channel reports `unavailable`; a refused
  * `Audits.enable` leaves the request tracking of the visit attached.
  */
 export async function attachHydrationCspProbe(
   context: unknown,
   page: object,
   nonce: string | null,
+  listening: FirestoreListening,
 ): Promise<HydrationCspProbe> {
   try {
     const session = await hostCdpSessionOf(context, page)
     if (session === null) return { kind: 'unavailable', reason: 'cdp_session_unavailable' }
-    const channel = new CdpHydrationChannel(session, nonce)
+    const channel = new CdpHydrationChannel(session, nonce, listening)
     session.on('Network.requestWillBeSent', p => channel.observeRequest(p))
     session.on('Network.loadingFinished', p => channel.observeSettled(p))
     session.on('Network.loadingFailed', p => channel.observeSettled(p))

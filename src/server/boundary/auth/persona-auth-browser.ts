@@ -39,13 +39,14 @@ import {
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-service.ts'
+import { waitsForNews } from '../egress/lab-firestore-service.ts'
 import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import {
   asRawCallerHeaders,
   singleHeaderValue,
   toLosslessHeaderList,
 } from '../../core/http/header-planes.ts'
-import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
+import type { LabVendorSession, VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
@@ -97,6 +98,10 @@ export async function launchDefaultChromium(
   return await launchPlaywrightChromium(launchOptions, deps?.launch)
 }
 
+/** How long an answer of the lab may take. One that waits for news comes when there are any: the server ends it, or the session does. */
+const timeLimitOf = (method: string, { href }: URL, timeoutMs: number): readonly AbortSignal[] =>
+  waitsForNews(method, href) ? [] : [AbortSignal.timeout(timeoutMs)]
+
 /** Form/OIDC login context egress guard: exact allowed origins, loopback-only `ws:` judged per message, host SSRF safety. */
 export async function installFormContextEgressGuards(
   deps: PersonaAuthStrategyDeps,
@@ -124,7 +129,8 @@ export interface FormLoginRouteGuard {
   readonly vendor: {
     readonly routes: LabVendorRoutes
     readonly session: LabVendorSession
-    readonly secrets: readonly string[]
+    /** What no vendor host may be sent, as of now. */
+    readonly secrets: () => readonly VendorSecret[]
   }
   readonly declaredHeaders: DeclaredSignInHeaders
   /** What no log may show of an address, as of now. */
@@ -306,7 +312,7 @@ export async function installFormLoginRouteGuard(
     }
     const method = rawMethod.toUpperCase()
     // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless but for what the
-    // lab's Firebase sign-in service gets, lab-CA TLS), never through the browser's own network.
+    // lab's Firebase sign-in service and its Firestore get, lab-CA TLS), never through the browser's own network.
     const vendor = matchLabVendorHost(guard.vendor.routes, parsed)
     if (vendor.kind === 'vendor') {
       const fulfill = route.fulfill?.bind(route)
@@ -375,8 +381,11 @@ export async function installFormLoginRouteGuard(
         guard.vendor.session,
         vendor,
         { method, url: parsed, headers, body },
-        guard.vendor.secrets,
-        AbortSignal.any([AbortSignal.timeout(deps.timeoutMs), ...writes.endsWith(asked)]),
+        guard.vendor.secrets(),
+        AbortSignal.any([
+          ...timeLimitOf(method, parsed, deps.timeoutMs),
+          ...writes.endsWith(asked),
+        ]),
       )
       if (outcome.kind === 'answered') return
       writes.onBeforeResponse(asked, { kind: 'lost' })
