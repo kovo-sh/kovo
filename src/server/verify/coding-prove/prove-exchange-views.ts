@@ -16,6 +16,7 @@ import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import {
   causalSlotRefusalMessage,
   resolveCausalSlot,
+  type CausalSlotExchange,
   type CausalSlotRefusal,
 } from './prove-causal-slot-resolver.ts'
 import { afterPreRound, roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
@@ -291,8 +292,8 @@ export function toOutcomeOracleExchange(ex: RecordedRoundExchange): ComputeExprE
   }
 }
 
-/** The wire facts the causal receipt view reads: the role binding plus the resolver's host order, method and jar. */
-type RoleBoundExchange = Pick<RecordedRoundExchange, 'seq' | 'method' | 'actorPersona' | 'roleTag'>
+/** The wire facts the causal receipt view reads: the role binding plus the resolver's host order, request and jar. */
+type RoleBoundExchange = CausalSlotExchange & Pick<RecordedRoundExchange, 'seq' | 'roleTag'>
 
 /**
  * The causal receipt of each role of a round, or the first role whose bindings do not resolve to one receipt. A role

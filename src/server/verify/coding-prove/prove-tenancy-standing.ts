@@ -143,7 +143,8 @@ const fieldNameOf = (position: string): string => {
   return steps.findLast((s): s is readonly ['k', string] => s[0] === 'k')?.[1] ?? ''
 }
 
-const isSameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+/** The same request sent again by the same persona, its body included. */
+export const isSameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.actorPersona === b.actorPersona &&
   a.method === b.method &&
   a.origin === b.origin &&

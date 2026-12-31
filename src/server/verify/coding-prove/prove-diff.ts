@@ -16,7 +16,7 @@
  * commits them in that phase's async context), in host commit order (`seq`). Every refusal fails closed as
  * `sandbox_api_misuse` before settlement:
  *
- *   - Redirect chains collapse first: a replay-safe read Chromium followed from an earlier hop of the phase continues
+ *   - Redirect chains collapse first: a read Chromium followed from an earlier hop of the phase continues
  *     that hop (a Post-Redirect-Get form submit is ONE write; a 307 / 308 write continuation stays its own write).
  *   - The tag-free causal slot resolver (`prove-causal-slot-resolver.ts`) then picks the phase's single state-changing
  *     request, else its single request, all sent by one jar; no request, two jars, two writes or two reads are refused.
@@ -118,6 +118,7 @@ import {
 import type { KovoPage } from './prove-playwright-page.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
+import { isReadOperationRequest } from './prove-request-targets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
@@ -395,21 +396,21 @@ function attributionOf(
   if (unanswered.length < run.unrecordedPageHops.length)
     throw noLedgerRow(label, 'opened a page whose request the host refused to send')
   // It may have changed state, so it is a candidate for the slot whatever else the phase sent.
-  const lostWrite = unanswered.find(h => !isReplaySafeReadMethod(h.method))
+  const lostWrite = unanswered.find(h => !isReadOperationRequest(h))
   if (lostWrite !== undefined)
     throw noLedgerRow(label, `sent a ${lostWrite.method} page request that got no broker answer`)
   const receipt = browserReceipt(run.recorded, run.pageHopIds)
   if (receipt.kind === 'plant' && (label === 'control' || label === 'probe'))
     return receipt.exchange
   const byId = new Map(run.recorded.map(e => [e.exchangeId, e]))
-  // A replay-safe read Chromium followed from an earlier hop of this phase continues that hop (a 307 / 308 write
+  // A read Chromium followed from an earlier hop of this phase continues that hop (a 307 / 308 write
   // continuation stays its own state-changing request).
   const headOf = (e: RecordedProveExchange): RecordedProveExchange => {
     let cur = e
     for (;;) {
       const from = run.redirects.get(cur.exchangeId)
       const prev = from === undefined ? undefined : byId.get(from)
-      if (prev === undefined || !isReplaySafeReadMethod(cur.method)) return cur
+      if (prev === undefined || !isReadOperationRequest(cur)) return cur
       cur = prev
     }
   }
@@ -426,10 +427,10 @@ function attributionOf(
           `phase sent (a passive static resource is never an operation)${PAGE_IN_PHASE}`,
       )
     const head = headOf(hit)
-    const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
+    const writes = units.filter(e => !isReadOperationRequest(e))
     // Every write of a `visit` is its page's own background one: the returned document stays the phase's request.
     const isMixed = resolved.kind === 'refused' && resolved.refusal.kind === 'mixed_jar_lineage'
-    if (receipt.kind === 'visit' && !isMixed && isReplaySafeReadMethod(head.method)) return head
+    if (receipt.kind === 'visit' && !isMixed && isReadOperationRequest(head)) return head
     if (writes.some(w => w !== head))
       throw misuse(
         `${label} returned a response but sent ${writes.length} state-changing request(s), at least one of them not ` +
@@ -447,7 +448,7 @@ function attributionOf(
   // A lone write of a `visit` is its page's own background one: the phase is the document, never that write.
   if (
     receipt.kind === 'visit' &&
-    !(resolved.kind === 'resolved' && isReplaySafeReadMethod(resolved.exchange.method))
+    !(resolved.kind === 'resolved' && isReadOperationRequest(resolved.exchange))
   )
     return receipt.exchange
   if (resolved.kind === 'resolved') return resolved.exchange
