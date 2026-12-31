@@ -6,13 +6,9 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import {
-  createServer as createPlainServer,
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http'
+import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
-import { type AddressInfo, createServer, type Server, Socket } from 'node:net'
+import { type AddressInfo, Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -29,6 +25,7 @@ import { LabRunner } from '../src/server/lab-runner.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import type { SeedApplyState } from '../src/server/runtime/lab/seed-apply.ts'
 import { sendSeedRequest } from '../src/server/runtime/lab/seed-apply-http.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { fakeLabCopyGate, plainAnswer } from './helpers/fake-lab-copy-gate.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import {
@@ -219,18 +216,25 @@ function clockOf(t: TestContext) {
   const arm = (socket: Socket, ms: number) => {
     clearTimeout(limits.get(socket)?.timer)
     limits.delete(socket)
-    if (ms > 0)
-      limits.set(socket, { ms, timer: setTimeout(() => socket.emit('timeout'), ms) })
+    if (ms > 0) limits.set(socket, { ms, timer: setTimeout(() => socket.emit('timeout'), ms) })
   }
-  t.mock.method(Socket.prototype, 'setTimeout', function (this: Socket, ms: number, done?: () => void) {
-    arm(this, ms)
-    if (done) this.once('timeout', done)
-    return this
-  })
-  t.mock.method(Socket.prototype as never, '_unrefTimer' as never, function (this: Socket) {
-    const limit = limits.get(this)
-    if (limit) arm(this, limit.ms)
-  } as never)
+  t.mock.method(
+    Socket.prototype,
+    'setTimeout',
+    function (this: Socket, ms: number, done?: () => void) {
+      arm(this, ms)
+      if (done) this.once('timeout', done)
+      return this
+    },
+  )
+  t.mock.method(
+    Socket.prototype as never,
+    '_unrefTimer' as never,
+    function (this: Socket) {
+      const limit = limits.get(this)
+      if (limit) arm(this, limit.ms)
+    } as never,
+  )
   return {
     /** Moves the clock, then lets what ended come out. */
     async passes(seconds: number) {
@@ -256,21 +260,20 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
     step.result.then(end, end)
     return step
   }
-  async function portOf(t: TestContext, server: Server): Promise<number> {
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    t.after(() => void server.close())
-    return (server.address() as AddressInfo).port
+  async function secureApp(t: TestContext, answer: RequestListener): Promise<{ port: number }> {
+    const app = createSecureServer(trustedLoopbackCert(t, 'IP:127.0.0.1'), answer)
+    t.after(() => {
+      app.close()
+      app.closeAllConnections()
+    })
+    await once(app.listen(0, '127.0.0.1'), 'listening')
+    return app.address() as AddressInfo
   }
   /** An app whose answers the test writes, and one step that arrived there. */
   async function arrived(t: TestContext, scheme = 'http') {
     const asked = Promise.withResolvers<ServerResponse>()
-    const answer = (_req: IncomingMessage, res: ServerResponse) => asked.resolve(res)
-    const app =
-      scheme === 'https'
-        ? createSecureServer(trustedLoopbackCert(t, 'IP:127.0.0.1'), answer)
-        : createPlainServer(answer)
-    const port = await portOf(t, app)
+    const answer: RequestListener = (_req, res) => asked.resolve(res)
+    const { port } = await (scheme === 'https' ? secureApp : listenDisposable)(t, answer)
     const clock = clockOf(t)
     const step = sent(`${scheme}://127.0.0.1:${port}`)
     // A step that fails before it arrives says why.
@@ -281,11 +284,15 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
   test('10 seconds for a connection that nobody answers', async t => {
     const clock = clockOf(t)
     const dialed = Promise.withResolvers<void>()
-    const { mock } = t.mock.method(Socket.prototype, 'connect', function (this: Socket & { connecting: boolean }) {
-      this.connecting = true
-      dialed.resolve()
-      return this
-    })
+    const { mock } = t.mock.method(
+      Socket.prototype,
+      'connect',
+      function (this: Socket & { connecting: boolean }) {
+        this.connecting = true
+        dialed.resolve()
+        return this
+      },
+    )
     const step = sent('http://127.0.0.1:9')
     await dialed.promise
     mock.restore()
@@ -298,11 +305,12 @@ describe("a seed step waits as long as Node's own `fetch` did", () => {
 
   test('10 seconds for a connection whose TLS handshake nobody answers', async t => {
     const reached = Promise.withResolvers<void>()
-    const silent = createServer(socket => {
-      socket.on('error', () => {})
-      socket.once('data', () => reached.resolve())
+    const { port, server } = await listenDisposable(t, () => {})
+    // It takes the connection and says nothing: its first listener is the one that reads HTTP and answers.
+    server.off('connection', server.listeners('connection')[0] as () => void)
+    server.on('connection', (socket: Socket) => {
+      socket.on('error', () => {}).once('data', () => reached.resolve())
     })
-    const port = await portOf(t, silent)
     const clock = clockOf(t)
     const step = sent(`https://127.0.0.1:${port}`)
     await reached.promise
