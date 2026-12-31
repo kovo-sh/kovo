@@ -9,11 +9,13 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   earlyStartPlan,
+  earlyStartRule,
   type EarlyStartNode,
 } from '../scripts/lib/kovo-dispatch-dag-early-rule.mts'
 import { replayOwnChange } from '../scripts/lib/kovo-dispatch-dag-early-replay.mts'
 import { createEarlyStarts } from '../scripts/lib/kovo-dispatch-dag-early-start.mts'
 import { runDag } from '../scripts/lib/kovo-dispatch-dag-run.mts'
+import { branchKernelScope } from '../scripts/lib/kovo-dispatch-kernel-guard.mjs'
 import { resolveMergeTrainQueueDir } from '../scripts/lib/kovo-state-dir.mts'
 import { recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
 import {
@@ -240,6 +242,118 @@ describe('early start', { concurrency: true }, () => {
     assert.deepEqual(await published('agents/unchecked', null, false, 0), [])
   })
 
+  it('run-wide kernel switches, no kernel file in either change: starts early', async () => {
+    const f = fixture()
+    let working = () => {}
+    const downWorks = new Promise<void>(r => (working = r))
+    const r = await run(f, {
+      jobs: [
+        { ...UP, lease: ['docs/up.md'] },
+        { ...DOWN, lease: ['docs/down.md'] },
+      ],
+      work: {
+        up: writes({ 'docs/up.md': 'up\n' }, 'up'),
+        down: (wt, fx) => {
+          working()
+          fx.put(wt, { 'docs/down.md': 'down\n' }, 'down')
+        },
+      },
+      landing: { up: { when: downWorks } },
+      argv: ['--kernel-review', '--allow-kernel'],
+    })
+    assert.equal(r.code, 0, r.log)
+    assert.ok(r.events.indexOf('work:down') < r.events.indexOf('landed:up'), r.events.join())
+    assert.ok(r.events.indexOf('landed:up') < r.events.indexOf('enqueue:down'), r.events.join())
+    assert.deepEqual(r.enqueued.down!.files, ['docs/down.md'])
+    // The guards and the kernel review of the early job judge its replayed change, after the landing.
+    const lineOf = (hit: RegExp) => r.lines.findIndex(l => hit.test(l))
+    const review = lineOf(/KERNEL_REVIEW_SKIP .*down/)
+    assert.ok(review > lineOf(/DAG_DONE id=up exit=0/), r.log)
+  })
+
+  /** The real rule, scheduler and diff reader: did `down` start before `up` landed? */
+  const startsAhead = async (o: {
+    upFile: string
+    down: Rec
+    job?: Rec
+    unreadableDiff?: boolean
+  }) => {
+    const f = fixture()
+    const sha = (() => {
+      const wt = join(f.root, 'wt/up')
+      f.git(f.repo, 'worktree', 'add', '-q', '-b', 'agents/up', wt, f.base)
+      return f.put(wt, { [o.upFile]: 'changed\n' }, 'up')
+    })()
+    recordPreEnqueueVerdict(resolveMergeTrainQueueDir(f.env), {
+      branch: 'agents/up',
+      sha,
+      result: {
+        ok: true,
+        tsc: 'ok',
+        elapsedMs: 1,
+        selected: 0,
+        deferredBuild: 0,
+        selection: 'fixture',
+      },
+    })
+    const starts = createEarlyStarts({
+      repoRoot: f.repo,
+      git: gitPort(f),
+      say: () => {},
+      kernelScope: branchKernelScope,
+      env: f.env,
+      now: Date.now,
+    })
+    const job = { mode: 'implement', ...o.job }
+    const nodes: EarlyStartNode[] = [
+      { id: 'up', kind: 'job', dependsOn: [], job },
+      { id: 'down', kind: 'job', dependsOn: ['up'], job, ...o.down },
+    ]
+    let ahead = false
+    const results = await runDag(nodes, {
+      runNode: async (n, start) => {
+        if (n.id === 'down') {
+          ahead = start.unlanded.length > 0
+          return { exit: 0 }
+        }
+        const opened = await starts.open('up', 'up', start)
+        assert.ok(opened.kind === 'run')
+        const baseSha = o.unreadableDiff ? 'f'.repeat(40) : f.base
+        const row = { branch: 'agents/up', sha }
+        return opened.nodeStart.land(row, { baseSha }, async () => ({ exit: 0 }))
+      },
+      earlyStart: earlyStartRule(
+        { autoMerge: true, allowKernel: true, kernelReview: true },
+        f.repo,
+      ),
+    })
+    assert.equal(results.get('down')?.status, 'ok')
+    return ahead
+  }
+  const docs = { lease: ['docs/**'] }
+  const KERNEL_FILE = 'src/kernel.md' // the one file of the fixture's manifest
+
+  it('the diff of the first job decides: a kernel file or an unreadable diff makes the second wait', async () => {
+    assert.equal(await startsAhead({ upFile: 'docs/up.md', down: docs }), true)
+    assert.equal(await startsAhead({ upFile: KERNEL_FILE, down: docs }), false)
+    assert.equal(
+      await startsAhead({ upFile: 'docs/up.md', down: docs, unreadableDiff: true }),
+      false,
+    )
+  })
+
+  it('a second job that may change the kernel waits: a kernel lease, or a switch and no lease', async () => {
+    for (const lease of [[KERNEL_FILE], ['docs/**', 'src/*.md'], ['src/']])
+      assert.equal(
+        await startsAhead({ upFile: 'docs/up.md', down: { lease } }),
+        false,
+        lease.join(),
+      )
+    assert.equal(await startsAhead({ upFile: 'docs/up.md', down: {} }), false)
+    const off = { allowKernel: false, kernelReview: false } // a job's own value wins over the run's
+    assert.equal(await startsAhead({ upFile: 'docs/up.md', down: {}, job: off }), true)
+  })
+
   it('a landed retry of the failed upstream restarts the skipped early job', async () => {
     let retried = false
     let failUp = () => {}
@@ -311,11 +425,10 @@ describe('excluded edges keep the landed-only rule', () => {
   }
   const RUN = { autoMerge: true }
   const down = (over: Rec = {}) => job({ id: 'down', dependsOn: ['up'], ...over })
-  const starts = (up: EarlyStartNode, d: EarlyStartNode, runOpts: Rec = RUN) =>
-    earlyStartPlan([up, d], runOpts).find(r => r.id === 'down')!.aheadOf.length > 0
+  const { repo } = fixture()
+  const starts = (up: EarlyStartNode, d: EarlyStartNode, runOpts: Rec = RUN, root = repo) =>
+    earlyStartPlan([up, d], runOpts, root).find(r => r.id === 'down')!.aheadOf.length > 0
   const cases: Array<[string, Rec]> = [
-    ['allowKernel', { allowKernel: true }],
-    ['kernelReview', { kernelReview: true }],
     ['targetBranch', { targetBranch: 'agents/int' }],
     ['hold', { autoMerge: false }],
     ['exclusive', { exclusive: true }],
@@ -327,6 +440,23 @@ describe('excluded edges keep the landed-only rule', () => {
     it(`${name}, on either side`, () => {
       assert.equal(starts(job({ id: 'up', ...over }), down()), false)
       assert.equal(starts(job({ id: 'up' }), down(over)), false)
+    })
+  for (const over of [{ allowKernel: true }, { kernelReview: true }])
+    it(`${Object.keys(over)[0]}: only a second job that may change the kernel waits`, () => {
+      const docs = { ...over, lease: ['docs/**'] }
+      assert.equal(
+        starts(job({ id: 'up', ...over }), down()),
+        true,
+        'the diff of the first decides',
+      )
+      assert.equal(starts(job({ id: 'up' }), down(over)), false, 'no lease')
+      assert.equal(starts(job({ id: 'up' }), down({ ...over, lease: ['src/**'] })), false)
+      assert.equal(starts(job({ id: 'up' }), down(docs)), true)
+      assert.equal(
+        starts(job({ id: 'up' }), down(docs), RUN, join(repo, 'none')),
+        false,
+        'manifest',
+      )
     })
   it('cmd nodes, on either side', () => {
     const cmd = (id: string, dependsOn: string[]) => ({ id, kind: 'cmd', dependsOn })
@@ -373,6 +503,25 @@ describe('excluded edges keep the landed-only rule', () => {
     assert.match(r.summary, /down: could start once up passed the pre-enqueue check/)
     assert.match(r.summary, /last: waits for landing \(upstream down: may start early itself\)/)
     assert.match(r.summary, /kept: waits for landing \(hold\)/)
+  })
+
+  it('--dry-run with kernel switches: the change of the first job decides', async () => {
+    const f = fixture()
+    const lease = ['docs/**']
+    const jobs = [
+      { ...UP, lease },
+      { ...DOWN, lease },
+      { stream: 'last', dependsOn: ['down'], lease },
+      { ...DOWN, stream: 'kernel', lease: ['src/kernel.md'] },
+    ]
+    const r = await run(f, { jobs, work: {}, argv: ['--dry-run', '--kernel-review'] })
+    assert.equal(r.code, 0, r.log)
+    assert.match(
+      r.summary,
+      /down: could start once up passed the pre-enqueue check, unless the change of up touches the kernel/,
+    )
+    assert.match(r.summary, /last: waits for landing \(upstream down: may start early itself\)/)
+    assert.match(r.summary, /kernel: waits for landing \(kernel file in the lease\)/)
   })
 })
 
