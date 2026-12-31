@@ -280,7 +280,7 @@ test('hostile scratch: planted relay-dir / token symlinks fail closed, never red
 })
 
 test('wave-0 dispatch refuses in-container builtins as usage_refused; close() unplugs the shims', async t => {
-  // A scratch path past `sun_path` (107 bytes) still binds (via `/proc/self/fd/<dirfd>`).
+  // A scratch path past `sun_path` (107 bytes) still binds (via `pinnedSocketPath`).
   const scratch = join(base, 'd'.repeat(60), 'e'.repeat(60))
   assert.ok(Buffer.byteLength(join(scratch, RELAY_SOCKET_NAME)) > 107)
   // The client side stays short, as `/kovo-scratch` is in the container: a symlink plays the mount.

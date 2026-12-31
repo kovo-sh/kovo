@@ -4,8 +4,8 @@
  * regression (a quadratic scan, a slow guard) without flaking. Keep each converted bound at its old wall-clock value.
  *
  *  - `spawnSyncCpu`: `spawnSync` plus the child's CPU time, including every descendant the child reaped. Read as
- *    the delta of this process's reaped-children times (`/proc/self/stat` cutime + cstime) around the spawn, so it is
- *    Linux-only and throws elsewhere (it never falls back to the wall clock).
+ *    the delta of this process's reaped-children times (`reapedChildCpuMs`, Linux and macOS) around the spawn; a time
+ *    that cannot be read throws (it never falls back to the wall clock).
  *  - `spawnSyncCpuRelative`: a child's CPU time as a ratio over a calibration child run right before and after it.
  *    Absolute CPU time is NOT load-invariant on a shared SMT host: a busy sibling hyperthread and frequency scaling
  *    stretch the same work's CPU time ~2.5x (a ~2.1s guard measured 5.6s under gate concurrency). Both children pay
@@ -21,47 +21,13 @@ import {
   type SpawnSyncReturns,
   spawnSync,
 } from 'node:child_process'
-// Harness metrology: under a shadow gate unit tracer this helper's own `getconf` / `/proc/self/stat` are not inputs.
+// Harness metrology: under a shadow gate unit tracer this helper's own CPU readings are not inputs.
 import { metrology } from '../../scripts/lib/gate-unit-metrology.mts'
-
-let clockTicksPerSecond: number | null = null
-
-/** `getconf CLK_TCK`: the unit of the /proc/self/stat time fields (read once per test process). */
-function clockTicks(): number {
-  if (clockTicksPerSecond !== null) return clockTicksPerSecond
-  let out: string
-  try {
-    out = metrology().execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' })
-  } catch (err) {
-    throw new Error(`cpu-time: getconf CLK_TCK failed: ${(err as Error).message}`)
-  }
-  const ticks = Number(out.trim())
-  if (!Number.isInteger(ticks) || ticks <= 0)
-    throw new Error(`cpu-time: getconf CLK_TCK returned ${JSON.stringify(out)}`)
-  clockTicksPerSecond = ticks
-  return ticks
-}
-
-/** cutime + cstime of this process, in clock ticks: CPU time of the children it has reaped so far. */
-function reapedChildTicks(): number {
-  let stat: string
-  try {
-    stat = metrology().readFileSync('/proc/self/stat', 'utf8')
-  } catch (err) {
-    throw new Error(`cpu-time: child CPU time needs /proc/self/stat (Linux): ${String(err)}`)
-  }
-  // Fields after the parenthesised comm start at field 3 (state); cutime and cstime are fields 16 and 17.
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-  const cutime = Number(fields[16 - 3])
-  const cstime = Number(fields[17 - 3])
-  if (!Number.isInteger(cutime) || !Number.isInteger(cstime))
-    throw new Error(`cpu-time: malformed /proc/self/stat: ${stat}`)
-  return cutime + cstime
-}
+import { reapedChildCpuMs } from '../../scripts/lib/host-counters.mts'
 
 export interface CpuTimedSpawn {
   readonly result: SpawnSyncReturns<string>
-  /** User + sys CPU of the child and its reaped descendants, in ms (clock-tick resolution, usually 10 ms). */
+  /** User + sys CPU of the child and its reaped descendants, in ms (10 ms resolution on Linux). */
   readonly cpuMs: number
 }
 
@@ -71,10 +37,9 @@ export function spawnSyncCpu(
   args: readonly string[],
   options: SpawnSyncOptionsWithStringEncoding,
 ): CpuTimedSpawn {
-  const ticks = clockTicks()
-  const before = reapedChildTicks()
+  const before = reapedChildCpuMs(metrology())
   const result = spawnSync(command, args, options)
-  const cpuMs = ((reapedChildTicks() - before) * 1000) / ticks
+  const cpuMs = reapedChildCpuMs(metrology()) - before
   return { result, cpuMs }
 }
 
