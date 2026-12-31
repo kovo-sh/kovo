@@ -49,7 +49,10 @@ describe('shared Set-Cookie codec', () => {
     const suffixHost = cookieCodec.parseSetCookie('sid=v; Domain=co.uk', new URL('https://co.uk/'))
     assert.equal(suffixHost?.hostOnly, true)
     for (const host of ['localhost', 'shop-0123abcd-web']) {
-      const own = cookieCodec.parseSetCookie(`sid=v; Domain=${host}`, new URL(`http://${host}:3000/`))
+      const own = cookieCodec.parseSetCookie(
+        `sid=v; Domain=${host}`,
+        new URL(`http://${host}:3000/`),
+      )
       assert.deepEqual([own?.hostOnly, own?.domain], [true, host])
     }
     // As in Chromium, nobody else may set one for `localhost`.

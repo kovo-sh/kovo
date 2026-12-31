@@ -151,8 +151,8 @@ export function whenCanonicalOrigin(
  * a to z, digits and hyphens; a name of another alphabet, which a URL writes as `xn--…`, is none of its. Exported for the
  * script that asks it inside a page (`launch.ts`); a caller here asks {@link secureLabAppOf}.
  */
-// @syntactic-regex: wire-grammar RFC 1123 labels of the one host name `kovo lab boot` gives a service
 export const LAB_HOST =
+  // @syntactic-regex: wire-grammar RFC 1123 labels of the one host name `kovo lab boot` gives a service
   /^(?!xn--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.((?!xn--)[a-z0-9][a-z0-9-]*-[0-9a-f]{8})\.localhost$/
 
 /**
@@ -177,7 +177,9 @@ export function labAppsOf(hostname: string): readonly string[] {
   if (hostname.includes('.') || hostname.startsWith('xn--')) return []
   const parts = hostname.split('-')
   return parts.flatMap((part, at) =>
-    at > 0 && at < parts.length - 1 && isProjectHash(part) ? [parts.slice(0, at + 1).join('-')] : [],
+    at > 0 && at < parts.length - 1 && isProjectHash(part)
+      ? [parts.slice(0, at + 1).join('-')]
+      : [],
   )
 }
 
