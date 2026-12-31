@@ -358,14 +358,46 @@ export interface MarkDueInput {
  * Mark sign-offs due (see `MarkDueScope`): open -> SIGNOFF_DUE (`dueAt = now`); an already due record only gains
  * shas / run ids (its `dueAt` clock keeps running); an accepted milestone record is due again only when new shas /
  * run ids land. Returns every targeted record that is `SIGNOFF_DUE` afterwards.
+ *
+ * The git landing walk can outlast the lock's `staleMs`, so it never runs under the ledger lock: a locked pass that
+ * meets a record without a landing verdict writes nothing and hands it back, the walk runs unlocked, and the next
+ * pass judges the then-current ledger. A verdict only covers the branches and base it was walked for.
  */
 export function markSignoffDue(input: MarkDueInput, file: string): PendingSignoff[] {
+  const verdicts: LandingVerdicts = new Map()
+  for (;;) {
+    const pass = markDuePass(input, file, verdicts)
+    if (pass.kind === 'marked') return pass.due
+    const landed = branchesLanded(pass.scope.repoRoot, pass.scope.warn)
+    for (const r of pass.unwalked) verdicts.set(landingKey(r), landed(r))
+  }
+}
+
+/** Landing verdict per `landingKey`. */
+type LandingVerdicts = Map<string, boolean>
+const landingKey = (r: PendingSignoff): string =>
+  JSON.stringify([r.milestoneId, r.baseSha, r.expectedBranches])
+
+type MarkDuePass =
+  | { readonly kind: 'marked'; readonly due: PendingSignoff[] }
+  | {
+      readonly kind: 'needs_walk'
+      readonly scope: Extract<MarkDueScope, { kind: 'room' }>
+      readonly unwalked: readonly PendingSignoff[]
+    }
+
+/** One locked read-modify-write of `markSignoffDue`; `needs_walk` left the ledger untouched. */
+function markDuePass(
+  input: MarkDueInput,
+  file: string,
+  verdicts: Readonly<Pick<LandingVerdicts, 'get' | 'has'>>,
+): MarkDuePass {
   const room = signoffSlug(input.originRoom, 'originRoom')
   const scope = input.scope
   const shas = input.landedShas.map((s, i) => sha(s, `sha[${i}]`))
   const runs = input.dagRunIds.map((d, i) => signoffSlug(d, `dag[${i}]`))
   const now = iso(input.now, 'now')
-  return mutate(file, records => {
+  return mutate<MarkDuePass>(file, records => {
     const live = records.filter(r => r.originRoom === room && r.status !== 'ACCEPTED')
     let keys: string[]
     let reopen = false
@@ -374,9 +406,13 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
         keys = [signoffSlug(scope.milestoneId, 'milestone')]
         break
       case 'room': {
-        const landed = branchesLanded(scope.repoRoot, scope.warn)
+        const unwalked = live.filter(r => r.expectedBranches.length && !verdicts.has(landingKey(r)))
+        if (unwalked.length)
+          return { records: null, result: { kind: 'needs_walk', scope, unwalked } }
         keys = live.length
-          ? live.filter(r => !r.expectedBranches.length || landed(r)).map(r => r.milestoneId)
+          ? live
+              .filter(r => !r.expectedBranches.length || verdicts.get(landingKey(r)))
+              .map(r => r.milestoneId)
           : [room]
         reopen = !live.length
         break
@@ -406,7 +442,7 @@ export function markSignoffDue(input: MarkDueInput, file: string): PendingSignof
     }
     const due = next.filter(r => keys.some(k => sameKey(r, room, k)) && r.status === 'SIGNOFF_DUE')
     const changed = JSON.stringify(next) !== JSON.stringify(records)
-    return { records: changed ? next : null, result: due }
+    return { records: changed ? next : null, result: { kind: 'marked', due } }
   })
 }
 
