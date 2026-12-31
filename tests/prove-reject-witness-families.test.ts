@@ -313,7 +313,6 @@ describe('protocol_custody_gap: all 9 sub-gaps', () => {
   it('token_custody rides the closed arm and its sanitizer unchanged', () => {
     const f = protocolCustodyFactsOf('jwt_oauth_bypass', {
       gap: 'token_custody',
-      tamperKind: 'alg_none',
     })!
     assert.deepEqual(
       rejectFactsWithLeaves(f, s => `<${s}>`),

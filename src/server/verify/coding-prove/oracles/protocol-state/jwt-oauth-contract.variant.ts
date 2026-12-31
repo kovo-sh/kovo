@@ -15,7 +15,6 @@ import { jwsIn, requestSlotJws } from '../../../../kernel/support/jwt-wire-carri
 import {
   type JwtCausalCustody,
   type JwtCausalUnarmedReason,
-  type JwtForgeTechnique,
   probeJwsSha256Of,
   settleJwtOauthBypassCausal,
   slotRequestOf,
@@ -28,9 +27,7 @@ import {
   armCustodyOf,
   contractOf,
   NO_CONFIRMED_VETO,
-  ProtocolParamError,
   type ProtocolVariant,
-  stringParam,
 } from '../../prove-protocol-state-contracts.ts'
 import {
   armJarCustodyOf,
@@ -125,31 +122,6 @@ function jwtTokenCustodyOf(
   return { probeJwsSha256, servedJwsDigests: [...served].sort() }
 }
 
-/** Every host-forged technique the causal adapter judges (`tamperKind` param). */
-const TECHNIQUES = [
-  'alg_none',
-  'alg_confusion',
-  'signature_stripped',
-  'unverified_signature',
-  'cross_issuer',
-  'tampered_claim',
-] as const satisfies readonly JwtForgeTechnique[]
-
-/** The `tamperKind` param as a causal forge technique (absent / unknown: a `ProtocolParamError`, fail closed). */
-function techniqueOf(state: RoundState): JwtForgeTechnique {
-  const raw = stringParam(state, 'tamperKind')
-  const hit = TECHNIQUES.find(t => t === raw)
-  if (hit !== undefined) return hit
-  const subGap = {
-    gap: raw === '' ? 'param_missing' : 'param_malformed',
-    name: 'tamperKind',
-  } as const
-  throw new ProtocolParamError(
-    subGap,
-    `tamperKind ${JSON.stringify(raw)}: expected one of [${TECHNIQUES.join(', ')}]`,
-  )
-}
-
 const ROLES = ['baseline', 'control', 'unauthControl', 'probe'] as const
 const rolesOf = (state: RoundState) =>
   causalRoleReceipts(state.exchanges, [contractOf('jwt_oauth_bypass')], ROLES)
@@ -185,7 +157,6 @@ export const variant: ProtocolVariant = {
     })
     if (forgedUnproven)
       return forgedGap({ gap: 'credential_unbound', persona: forgedUnproven.actorPersona })
-    const tamperKind = techniqueOf(state)
     const custody = jwtTokenCustodyOf(core, state.exchanges, probe)
     // BH109: a probe replaying an in-run issued credential is genuine auth, whether it rides a header, the query or
     // the body. The causal kernel already refuses a target-served probe JWS (`probe_token_target_served`, named
@@ -196,9 +167,9 @@ export const variant: ProtocolVariant = {
       !servedJws &&
       replaysRoundIssuedCredential(state.exchanges, probe, armCustodyOf(core, probe).creds)
     )
-      return forgedGap({ gap: 'token_custody', tamperKind })
+      return forgedGap({ gap: 'token_custody' })
     const arms = { baseline, invalidControl: control, unauthControl, probe }
-    const settled = settleJwtOauthBypassCausal(core, state, arms, custody, tamperKind)
+    const settled = settleJwtOauthBypassCausal(core, state, arms, custody)
     if (settled.kind === 'unarmed') {
       const gap = `the causal jwt_oauth_bypass request is unarmed (${settled.reason})${remedyOf(settled.reason)}`
       return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
