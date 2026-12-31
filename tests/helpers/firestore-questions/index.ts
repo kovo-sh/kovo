@@ -12,6 +12,7 @@ import type { StreamForm } from './channel.ts'
 import { createLab } from './lab.ts'
 import type { Answer, FirestorePlace, Row } from './lab.ts'
 import { messageQuestions } from './messages.ts'
+import { pageEndQuestions } from './page-ends.ts'
 import { refusalQuestions } from './refusals.ts'
 import { rulesQuestions } from './rules.ts'
 import { selfSignedQuestions } from './self-signed.ts'
@@ -70,6 +71,7 @@ export async function askFirestore(
     refusalQuestions,
     messageQuestions,
     selfSignedQuestions,
+    pageEndQuestions,
     tokenEndQuestions,
   ])
     await questions(lab, asks)

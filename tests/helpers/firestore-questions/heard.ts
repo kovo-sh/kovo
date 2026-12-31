@@ -34,7 +34,7 @@ export abstract class Heard {
 
   /** Opens the stream with its first message and starts to listen. */
   abstract open(first: object): Promise<void>
-  abstract send(message: object): Promise<unknown>
+  abstract send(...messages: readonly object[]): Promise<unknown>
   abstract close(): Promise<void>
 
   /** The documents a page shows now. */
