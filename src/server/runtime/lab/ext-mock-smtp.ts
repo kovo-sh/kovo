@@ -25,6 +25,14 @@ export interface CapturedMail {
   receivedAtMs: number
 }
 
+/** A plain-text mail that Kovo's own service writes, for a provider it stands for. */
+export interface OutgoingMail {
+  readonly from: string
+  readonly to: string
+  readonly subject: string
+  readonly text: string
+}
+
 /** What a reader of the mail would see, in the media type the app sent it in. */
 export interface MailBody {
   type: 'text/plain' | 'text/html'
@@ -205,6 +213,29 @@ export class MockSmtpInbox {
 
   recordError(code: SmtpProtocolErrorCode): void {
     this.#errors[code] += 1
+  }
+
+  /** Host-only: {@link capture}s a mail of Kovo's own service. No client delivers it, so there is no peer. */
+  deliver({ from, to, subject, text }: OutgoingMail): number | null {
+    // Encoded, no text of an app can start a header or a part of its own.
+    const encoded = (value: string): string => Buffer.from(value, 'utf8').toString('base64')
+    const lines = encoded(text).match(/.{1,76}/g) ?? []
+    const data = [
+      `From: <${from}>`,
+      `To: <${to}>`,
+      `Subject: =?utf-8?B?${encoded(subject)}?=`,
+      `Date: ${new Date(this.#nowMs()).toUTCString()}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      ...lines,
+      '',
+    ]
+    const bytes = Buffer.from(data.join(CRLF), 'utf8')
+    const envelopeBytes = Buffer.byteLength(from) + Buffer.byteLength(to)
+    const envelope = { mailFrom: from, rcptTo: [to] }
+    return this.capture(envelope, bytes, envelopeBytes, { kind: 'host_observer' })
   }
 
   /**
