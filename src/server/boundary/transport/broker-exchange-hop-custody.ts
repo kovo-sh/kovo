@@ -3,6 +3,8 @@
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
+import type { PersonaHopStanding } from './persona-session-window.ts'
 import type { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
 import {
   cookieHeaderPairs,
@@ -163,6 +165,11 @@ export interface ExchangeHopState {
   evidenceInvalid: 'stale_generation' | null
   /** The hop's refusal may be the answer to nobody signed in (`ForkSentinelResult`, or `cookies_in_part`). */
   sessionDoubt: boolean
+  /** Broker counter before the exchange was sent (`PersonaSessionWindows`). */
+  readonly sessionSentAt: number
+  sessionStanding: PersonaHopStanding
+  /** `null`: no judged hop of a shared or isolated persona session. */
+  personaSession: PersonaSessionStamp | null
   /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
   personaLease: PersonaRoundLease | null
   /** DJ-RCP S2: the exchange's jar lineage across its hops (`stampHopJarLineage`, minted at projection). */
