@@ -17,7 +17,7 @@ import {
   FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE,
 } from './lab-firebase-names.mjs'
 import { EMULATOR_ADDRESS, EMULATOR_VOLUMES, emulatorService } from './lab-firestore-emulator.mjs'
-import { emulatorStart } from './lab-firestore-save.mjs'
+import { emulatorStart, savesItsData } from './lab-firestore-save.mjs'
 import { PROJECT_LABEL, SERVICE_LABEL, serviceContainer } from './lab-network.mjs'
 import { programFiles } from './lab-program-files.mjs'
 
@@ -138,7 +138,7 @@ export async function firestoreEmptied(engine, { project, override, attempt, bef
   /** @returns {Promise<import('./lab-firestore-save.mjs').EmulatorStart>} */
   const asked = async () => {
     // An older Kovo started this lab, and saved nothing.
-    if (!service.volumes.some(({ source }) => source === FIRESTORE_DATA_VOLUME)) return { kind: 'empty' }
+    if (!savesItsData(service)) return { kind: 'empty' }
     return container.kind === 'found' ? emulatorStart(engine, container.id) : { kind: 'unknown' }
   }
   const start = await asked()
