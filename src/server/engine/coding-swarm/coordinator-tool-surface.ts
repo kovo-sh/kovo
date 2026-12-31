@@ -146,7 +146,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
           'differential, never a source reading): while runway remains, first check ' +
           'the open surface in [host progress] (open_work, open_leads, unsent_operations, refused_writes, ' +
           'anchored_dirs, live_routes; ' +
-          'route_coverage is the jq-able file with one raw row per operation).',
+          'route_coverage is the jq-able file with one raw row per operation) and the [host facts] lines under it ' +
+          '(unproved_served_claims, route_files).',
       },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },
     },

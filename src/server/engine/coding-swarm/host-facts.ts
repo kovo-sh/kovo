@@ -74,20 +74,30 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   live_routes: 'distinct METHOD /template operations the wire answered 2xx / 3xx',
   verbs_sent: 'sends per HTTP method, all rounds',
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
-  unanchored_sibling_files: 'files with no registered route beside one that has (kovo-board route)',
+  unanchored_sibling_files:
+    'files with no registered route beside one that has (kovo-board route); route_files shows what was read of the rest',
   open_work:
     'left to try (none: nothing): untried or unsettled 2xx writes, unsent writes, unproved reads and redirects (access control); ' +
     'unsent_source_reads named in source; all open proofs beside access control; unplaced GraphQL fields and open leads',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
     'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each open_operations, get_only_paths ' +
-    'and unsent_allowed_methods row, each unanchored_sibling_files path (jq it)',
+    'and unsent_allowed_methods row, each unanchored_sibling_files path and route_files row (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
 export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
   ROOT_PROGRESS_LEGEND,
 ) as RootFooterKey[]
+
+/** The lists named under a `[host progress]` line (`root-open-work-lines.ts`). */
+export type RootOpenWorkKey = 'unproved_served_claims' | 'route_files'
+
+/** What each {@link RootOpenWorkKey} line says. */
+const ROOT_OPEN_WORK_LEGEND =
+  'unproved_served_claims: writes and cross-persona reads the app served with access control unproved (their open claim ' +
+  'classes); route_files: files with a registered route: ops=<operations registered there> read=<lines bash showed any ' +
+  'session>/<all lines>'
 
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */
 export function renderRootProgressLegend(): string {
@@ -97,7 +107,8 @@ export function renderRootProgressLegend(): string {
     'route_coverage and changed facts (one that drops out reads ' +
     '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
-    `carry the full footer: ${rows.join('; ')}.`
+    `carry the full footer: ${rows.join('; ')}. ` +
+    `[host facts] lines under it name rows, later only new or changed (+) and closed (-) ones: ${ROOT_OPEN_WORK_LEGEND}.`
   )
 }
 

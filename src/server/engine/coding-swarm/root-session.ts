@@ -45,6 +45,7 @@ import {
   type RootFooterDeltaState,
 } from './root-finish-telemetry.ts'
 import type { RootFrontier } from './root-surface-facts.ts'
+import { FRESH_OPEN_WORK, renderRootOpenWork, type RootOpenWork } from './root-open-work-lines.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
@@ -264,14 +265,19 @@ export function acknowledgeRoleDeliveries(role: SwarmSessionRole): void {
 /** What a session was already shown of its per-turn role facts. */
 export interface RoleProgressState {
   readonly footer: RootFooterDeltaState
+  readonly openWork: RootOpenWork
 }
 
 /** A fresh session's baseline: its first `[host progress]` line carries every fact. */
-export const FRESH_ROLE_PROGRESS: RoleProgressState = { footer: FRESH_ROOT_FOOTER }
+export const FRESH_ROLE_PROGRESS: RoleProgressState = {
+  footer: FRESH_ROOT_FOOTER,
+  openWork: FRESH_OPEN_WORK,
+}
 
 /**
  * Role facts appended to the `[host progress]` line, against what the session was already shown (`state`) and returned
- * with the next one: the Root's footer delta (`renderRootFooterDelta`), `''` for a sub-worker.
+ * with the next one: the Root's footer delta (`renderRootFooterDelta`) and, under it, its named open work
+ * (`renderRootOpenWork`); `''` for a sub-worker.
  */
 export function roleProgressFacts(
   role: SwarmSessionRole,
@@ -282,9 +288,11 @@ export function roleProgressFacts(
     case 'root': {
       counter('root.host_facts_injected')
       const footer = renderRootFooterDelta(role.orchestrator.footerSegments(), state.footer)
+      const openWork = role.orchestrator.openWork()
+      const named = renderRootOpenWork(openWork, state.openWork)
       return {
-        text: footer.text === '' ? '' : ` · ${footer.text}`,
-        state: { footer: footer.state },
+        text: `${footer.text === '' ? '' : ` · ${footer.text}`}${named}`,
+        state: { footer: footer.state, openWork },
       }
     }
     case 'subworker':

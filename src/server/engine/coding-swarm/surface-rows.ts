@@ -22,7 +22,20 @@ import type {
   UnsentMutatingRow,
 } from './method-sibling-frontier.ts'
 import type { RouteLedgerFactKind } from './seam-surface-anomaly.ts'
+import type { SourceRead } from './source-read-ranges.ts'
 import type { RouteUniverse } from './swarm-hop-tap.ts'
+
+/**
+ * A file that holds a registered route's handler. One registered route says nothing of the file's other handlers, so the
+ * count stands beside the lines the run was served, and the model judges whether the file is done.
+ */
+export interface RouteFileRow {
+  readonly path: string
+  /** Distinct operations registered at a line of it. */
+  readonly registeredOperations: number
+  /** `null`: the host saw no line of it in any `bash` result. */
+  readonly read: SourceRead | null
+}
 
 /** One operation of the run's surface as `route-coverage.json` lists it: every raw fact the ledger holds on it. */
 export interface SurfaceOperationRow {
@@ -57,6 +70,7 @@ export interface SurfaceCoverage {
   readonly unplaced_graphql_operations: readonly DeclaredGraphqlRow[]
   /** `RunSurfaceSnapshot.unanchoredSiblingFiles`: every path the footer's count stands for. */
   readonly unanchored_sibling_files: readonly string[]
+  readonly route_files: readonly RouteFileRow[]
 }
 
 /**
@@ -121,7 +135,7 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
   return segments.length === 0 ? null : segments.join(' ')
 }
 
-/** Raw surface counts (the footer's `siblings`, `open_work`, and `route_ledger` through `unanchored_sibling_files`). */
+/** Raw surface counts (the footer's `siblings`, `open_work`, and `route_ledger` through `unanchored_sibling_files`) and the route files. */
 export interface RouteLedgerTally {
   /** Every operation with a proof family still open (`openOperationsOf`). */
   readonly open: readonly OpenOperationRow[]
@@ -145,6 +159,7 @@ export interface RouteLedgerTally {
   readonly declaredSpecOps: number
   /** Files beside a route's handler file that hold no registered route. */
   readonly unanchoredSiblingFiles: number
+  readonly routeFiles: readonly RouteFileRow[]
   /** Declared GraphQL root fields no answered request has shown a path for yet. */
   readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
   /** Markers one persona's write stored and another persona's later read showed. */

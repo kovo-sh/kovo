@@ -40,6 +40,7 @@ import type { FrontierItem } from './board-frontier.ts'
 import { dirOf } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
+import { fileOfAnchor, recordServedSource } from './source-read-ranges.ts'
 import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { spellingOf } from './surface-spelling.ts'
@@ -141,7 +142,7 @@ const filesInDir =
       .flatMap(p => (p.kind === 'rejected' ? [] : [p.path]))
 
 /** The handler file of a registered row (`at` without its line). */
-const handlerFileOf = ({ at }: SourceRouteRow): string => at.slice(0, at.lastIndexOf(':'))
+const handlerFileOf = ({ at }: SourceRouteRow): string => fileOfAnchor(at)
 
 /** Whether the file a verified row is anchored at spells the row's words. */
 function fileSpells(load: SourceLoader, row: SourceRouteRow): boolean {
@@ -390,6 +391,13 @@ export class SourceRouteSink {
       wireSent,
       refusedRows: reasons,
     }
+  }
+
+  /** Note which checkout lines a `bash` result (`text`) of a command of `words` served its session. */
+  noteServedText(words: readonly string[], text: string): void {
+    const load = this.loader()
+    if (this.state.kind === 'unbound' || typeof load === 'string') return
+    recordServedSource(this.state.run.routeLedger.sourceReads, words, text, load)
   }
 
   /** The handler file registered for a route's exact operation, else for its bare URL (`null`: none), as a lead's area. */

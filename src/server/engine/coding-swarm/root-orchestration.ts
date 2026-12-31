@@ -54,7 +54,6 @@ import {
   boardLeadRows,
   isDisposition,
   renderRootFooter,
-  renderUnprovedServedClaims,
   rootFooterSegments,
   splitTotal,
   unprovedServedWritesOf,
@@ -64,6 +63,7 @@ import {
   type RootFooterFacts,
   type RootFooterSegment,
 } from './root-finish-telemetry.ts'
+import { rootOpenWorkOf, type RootOpenWork } from './root-open-work-lines.ts'
 import {
   rootFooterFactsOf,
   rootFrontierOf,
@@ -401,6 +401,11 @@ export class RootOrchestrator {
     return rootFooterSegments(this.liveFooterFacts())
   }
 
+  /** The open work named under the `[host progress]` line, as of now. */
+  openWork(): RootOpenWork {
+    return rootOpenWorkOf(this.o.host.surfaceTally())
+  }
+
   private liveFooterFacts(): RootFooterFacts {
     this.burnMeter.sample()
     return this.footerFacts(this.o.board.readDeltaSince(0).events)
@@ -725,15 +730,9 @@ export class RootOrchestrator {
     this.o.host.counter('root.finish.held_same_turn_tool_results')
     const reason = `tool calls returned tool_results=${this.unreadToolResults} that no earlier turn has read yet`
     return answer(
-      `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies` +
-        this.unprovedServedClaims(),
+      `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies`,
       { kind: 'held_back', reason },
     )
-  }
-
-  /** The open claims on served operations a held `finish_scan` names (a raw fact: it holds nothing itself). */
-  private unprovedServedClaims(): string {
-    return renderUnprovedServedClaims(this.o.host.surfaceTally().open)
   }
 
   /** Sub-workers still running (the live `active_children`) or settled reports not yet delivered to the Root. */
@@ -756,7 +755,7 @@ export class RootOrchestrator {
       `[host facts] finish_scan not applied: ${why} (${counts}): ` +
         `${this.hostFacts()}\n` +
         '[host facts] each report is pushed to you as [worker events] before a later turn; a finish_scan applies once no sub-worker ' +
-        `result is outstanding${this.unprovedServedClaims()}`,
+        'result is outstanding',
       { kind: 'held_back', reason: `${why} (${counts})` },
     )
   }

@@ -174,6 +174,7 @@ const fullFacts: RootFooterFacts = {
     },
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
+    routeFiles: [],
     unplacedGraphql: [],
     tracedSinks: [],
     openWork: {

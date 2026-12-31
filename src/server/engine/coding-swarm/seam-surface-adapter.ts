@@ -77,6 +77,7 @@ import {
 } from './served-openapi-ops.ts'
 import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
 import { graphqlErrorsOf, hopFactsOf, RoutePriorIndex, type RouteHop } from './swarm-hop-tap.ts'
+import { SourceReadRanges } from './source-read-ranges.ts'
 import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
 import type {
   RouteLedgerDelta,
@@ -134,6 +135,8 @@ export interface RunSurfaceAdapterOptions {
 
 /** Run-scoped: one per run, shared by every worker. */
 export class RunSurfaceAdapter {
+  /** The source lines the run's sessions were served (`SourceRouteSink.noteServedText`). */
+  readonly sourceReads = new SourceReadRanges()
   private readonly ledger: RunSurfaceLedger
   private readonly params: ParamFrontier
   private readonly target: CanonicalOrigin
@@ -489,6 +492,7 @@ export class RunSurfaceAdapter {
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       personas: this.personas,
       unplaced: this.graphql.unplaced(),
+      sourceReads: this.sourceReads,
       verbsSent: this.verbsSent,
       tracedSinks: this.tracedSinks(),
     })
@@ -503,6 +507,7 @@ export class RunSurfaceAdapter {
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       personas: this.personas,
       unplaced: this.graphql.unplaced(),
+      sourceReads: this.sourceReads,
     })
   }
 

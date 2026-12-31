@@ -340,6 +340,15 @@ function readBashArgs(rawArgs: string): BashArgs {
   return { command: a.command, stdin }
 }
 
+/** The words of the shell command a `bash` call ran (`[]`: a plain host builtin, or no command that parses). */
+export function shellWordsOf(call: SwarmLlmToolCall): readonly string[] {
+  if (call.function.name !== 'bash') return []
+  const a = readBashArgs(call.function.arguments)
+  if (typeof a === 'string') return []
+  const parsed = parseCodingSwarmCommand(a.command, a.stdin, 'execute')
+  return parsed.kind === 'shell' || parsed.kind === 'relay' ? (parsed.lineArgv ?? []) : []
+}
+
 /**
  * How one call of a multi-call turn is scheduled by `runToolCallBatch`. `ordered`: it runs alone, after every
  * earlier call settled and before any later one starts — a `kovo-run --prove` (its kernel rounds see exactly the

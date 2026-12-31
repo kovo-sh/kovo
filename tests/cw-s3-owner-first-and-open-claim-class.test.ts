@@ -8,6 +8,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import {
+  FRESH_OPEN_WORK,
+  renderRootOpenWork,
+} from '../src/server/engine/coding-swarm/root-open-work-lines.ts'
+import {
   RootOrchestrator,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
@@ -179,12 +183,12 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
           arguments: JSON.stringify({ disposition: 'inconclusive', summary: 'done' }),
         },
       })
-    /** The claims a call held by a running worker names (`null`: no such line). */
+    /** The claims a turn names while a worker runs (`null`: no such line). */
     const claims = async (): Promise<string | null> => {
       children = 1
-      const held = await finish()
-      assert.ok(held.kind === 'output')
-      return /unproved_served_claims=(.*)$/m.exec(held.text)?.[1] ?? null
+      assert.equal((await finish()).kind, 'output')
+      const shown = renderRootOpenWork(root.openWork(), FRESH_OPEN_WORK)
+      return /unproved_served_claims=(.*)$/m.exec(shown)?.[1] ?? null
     }
     const finishAlone = () => {
       children = 0
