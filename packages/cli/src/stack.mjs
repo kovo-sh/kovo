@@ -10,6 +10,7 @@ import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
   resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackRuntime, stoppedDistroError,
 } from './stack-engine.mjs'
+import { beforeNewServer, newServerWorks, unhealthyError } from './stack-back.mjs'
 import {
   COPY_GATE_SERVICE, SERVICES, dataVolumeName, materializeStack, renderLocalLabFile, renderPinFile, stackPaths, writeAtomic, writeState,
 } from './stack-files.mjs'
@@ -144,6 +145,7 @@ export async function startStack(ctx, flags) {
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
+  await beforeNewServer(ctx, config, log)
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
   await pullProxyImage(ctx, config, flags)
 
@@ -177,10 +179,10 @@ export async function startStack(ctx, flags) {
   }
   if (!health.ok) {
     const failure = `Kovo did not become healthy within ${timeoutSec}s (last: ${describeHealth(health)})`
-    throw await stoppedDistroError(ctx, config, failure) ?? new CliError(`${failure}.`, {
-      hint: 'Inspect `kovo logs --service kovo` and `kovo doctor`.',
-    })
+    throw await stoppedDistroError(ctx, config, failure) ??
+      await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo` and `kovo doctor`.')
   }
+  newServerWorks(home)
   const sandbox = await assertChromiumSandbox(ctx, config)
   if (sandbox.kind === 'unknown') {
     log(`[kovo] Chromium sandbox: ${sandbox.detail}`)

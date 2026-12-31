@@ -2,15 +2,21 @@
  * `kovo upgrade` moves the server to the version of the CLI that runs it. When the server has that version already, it does not
  * say "upgraded": it says which version runs, and names the one command that gets a newer Kovo for the way this one was installed.
  *
+ * And an update can be taken back: every start of a new server looks at the database first, a failed one names what gets the user
+ * back, and `kovo upgrade --back` does it. The look and the way back are the server's own, on a real database in a temp dir.
+ *
  * Each case runs a copy of the CLI, stamped with a version, from the folder where that way of installing puts it. Docker is a
  * fake, homes are temp dirs, and a request to anything but the local server fails the test.
  */
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { goBack, lookAtStore } from '../src/server/storage/store-before-migration.ts'
+import { openSqliteDatabase, STORE_SCHEMA_VERSION } from '../src/server/storage/store-session.ts'
+import { Store } from '../src/server/store.ts'
 
 const CLI = join(import.meta.dirname, '..', 'packages', 'cli')
 const RAW = 'https://raw.githubusercontent.com/kovo-sh/kovo'
@@ -38,7 +44,11 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
   materializeStack(home)
 
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
-  const docker = { upFails: false, serverUp: false, starts: 0 }
+  // `data`: the folder with the database, which the new server changes when it starts, unless `changes` is false.
+  const docker = { upFails: false, serverUp: false, starts: 0, stops: 0, sick: false, data: null, changes: true, room: Infinity }
+  /** What the server's own program answers, in a container of the new image. */
+  const onDatabase = action =>
+    action === 'back' ? goBack(docker.data) : lookAtStore(docker.data, STORE_SCHEMA_VERSION, () => docker.room)
   const runner = async (_command, args) => {
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
@@ -49,19 +59,25 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       const tag = /:(v[^:]+)$/.exec(args.at(-1))?.[1] ?? readState(home).tag
       return ok(JSON.stringify({ 'org.opencontainers.image.version': tag }))
     }
+    if (args.includes('run') && docker.data !== null)
+      return ok(`${JSON.stringify(onDatabase(args.at(-1)))}\n`)
+    if (args.includes('stop')) docker.stops += 1
     if (args.includes('up')) {
       if (docker.upFails) return { code: 1, stdout: '', stderr: 'no space' }
-      docker.serverUp = true
+      if (docker.data !== null && docker.changes) new Store(docker.data).close()
+      docker.serverUp = !docker.sick
       docker.starts += 1
     }
     return ok()
   }
   /** `flags.dir` undefined: the Kovo home comes from KOVO_HOME, as the usual one. */
-  const upgrade = async (flags = {}) => {
+  const upgrade = async (flags = {}, overrides = {}) => {
     let stdout = ''
-    docker.serverUp = false
+    let waited = 0
+    docker.serverUp = overrides.serverUp ?? false
     const ctx = createContext({
-      ...{ homedir, platform, env: { KOVO_HOME: home }, runner, sleep: async () => {} },
+      ...{ homedir, platform, env: { KOVO_HOME: home }, runner },
+      ...{ now: () => Date.now() + waited, sleep: async ms => void (waited += ms) },
       request: async url => {
         assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
         if (!docker.serverUp) throw new TypeError('fetch failed')
@@ -78,7 +94,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       ...{ kind: 'ready', engine: 'docker', dockerHost: null },
       ...{ dockerArgv: argv(['docker']), composeArgv: argv(['docker', 'compose']) },
     }
-    const code = await cmdUpgrade(ctx, { dir: home, ...flags })
+    const code = await cmdUpgrade(ctx, { dir: home, ...flags }, overrides)
     return { code, stdout }
   }
   /** The server as an earlier start with Kovo `from` left it. */
@@ -254,4 +270,103 @@ test('the previous CLI rolls the server back; `--tag` of the newer one does not,
 
   for (const path of [join(CLI, 'README.md'), join(CLI, '..', '..', 'README.md')])
     assert.doesNotMatch(readFileSync(path, 'utf8'), /To roll back, run\s+`kovo upgrade --tag/)
+})
+
+/** Kovo 0.0.6 ran on a database of the form before; then this one, 0.0.7, was installed. */
+async function updated(t) {
+  const pc = await computer(t, { folder: PLACED, version: RELEASE })
+  pc.ran('0.0.6')
+  const data = mkdtempSync(join(tmpdir(), 'kovo-upgrade-data-'))
+  t.after(() => rmSync(data, { recursive: true, force: true }))
+  new Store(data).close()
+  const path = join(data, 'kovo.sqlite')
+  const sql = text => {
+    const db = openSqliteDatabase(path)
+    db.exec(text)
+    db.close()
+  }
+  sql(`UPDATE workspaces SET name = 'before'; PRAGMA user_version = ${STORE_SCHEMA_VERSION - 1}`)
+  pc.docker.data = data
+  const json = async (flags, more) => JSON.parse((await pc.upgrade({ json: true, ...flags }, more)).stdout)
+  const name = () => {
+    const db = openSqliteDatabase(path)
+    const [row] = db.prepare('SELECT name FROM workspaces').all()
+    db.close()
+    return row.name
+  }
+  const files = () => readdirSync(data).filter(file => file.startsWith('kovo.sqlite'))
+  return { ...pc, json, sql, name, files }
+}
+const commands = ({ remediation }) => remediation.map(fix => fix.command).filter(Boolean)
+const EARLIER = `curl -fsSL ${RAW}/v0.0.6/install/install.sh | KOVO_INSTALL_REF=v0.0.6 sh -s -- --no-setup`
+
+test('a good update can be taken back: it asks first, says what is lost, and names the line that installs the version before', async t => {
+  const pc = await updated(t)
+  assert.equal((await pc.json()).data.kind, 'upgraded')
+  pc.sql("UPDATE workspaces SET name = 'since the update'")
+
+  const unasked = await pc.json({ back: true }, { serverUp: true })
+  assert.equal(unasked.status, 'error', 'nobody could ask this server for its scans')
+  assert.match(unasked.data.message, /Could not check for active scans/)
+
+  const question = await pc.json({ back: true })
+  assert.deepEqual([question.command, question.status, question.exitCode], ['upgrade', 'needs_human', 0])
+  assert.match(question.data.message, /What was done in Kovo since then is lost .*: scans, findings, accounts, settings and model keys\./)
+  assert.deepEqual(commands(question), [`kovo upgrade --back --yes --dir ${pc.home} --json`])
+  const asked = []
+  const no = await pc.upgrade({ back: true }, { interactive: true, ask: async words => (asked.push(words), '') })
+  assert.deepEqual([no.code, no.stdout, asked.length], [0, 'Kovo changed nothing.\n', 1])
+  assert.deepEqual([pc.docker.stops, pc.name()], [0, 'since the update'])
+
+  const back = await pc.json({ back: true, yes: true })
+  assert.deepEqual([back.status, back.data.kind, pc.docker.stops, pc.name()], ['ok', 'back', 1, 'before'])
+  assert.deepEqual(commands(back), [EARLIER, `kovo up --dir ${pc.home} --json`])
+  assert.ok(back.data.message.includes(`run \`${EARLIER}\`, then \`kovo up --dir ${pc.home}\``))
+  assert.deepEqual(pc.files(), ['kovo.sqlite', back.data.kept])
+
+  const twice = await pc.json({ back: true, yes: true })
+  assert.equal(twice.status, 'error')
+  assert.match(twice.data.message, /There is no copy .*, so Kovo changed nothing\. The version before can open the database as it is\. To install Kovo v0\.0\.6, run/)
+  assert.deepEqual([pc.docker.stops, pc.name()], [1, 'before'])
+
+  // This version once more: an update like the first one.
+  assert.equal((await pc.json()).status, 'ok')
+  assert.deepEqual(commands(await pc.json({ back: true, yes: true })).slice(0, 1), [EARLIER])
+})
+
+test('a failed update names --back only when it changed the database, also when it is tried again', async t => {
+  const pc = await updated(t)
+  Object.assign(pc.docker, { sick: true, changes: false })
+  const same = await pc.json()
+  assert.equal(same.status, 'error')
+  assert.match(same.data.message, /did not change Kovo's database, so going back needs no more than the version before\. To install Kovo v0\.0\.6, run/)
+  assert.deepEqual(commands(same), [EARLIER, `kovo up --dir ${pc.home} --json`])
+
+  pc.docker.changes = true
+  const changed = await pc.json()
+  assert.match(changed.data.message, /The update changed Kovo's database, so the version before cannot open it as it is\./)
+  assert.deepEqual(commands(changed), [`kovo upgrade --back --dir ${pc.home} --json`])
+  assert.deepEqual(commands(await pc.json({ back: true, yes: true })).slice(0, 1), [EARLIER])
+  assert.equal(pc.name(), 'before')
+
+  // Once the new server has worked, a start that fails is no failed update.
+  pc.docker.sick = false
+  assert.equal((await pc.json()).status, 'ok')
+  pc.docker.sick = true
+  assert.doesNotMatch(JSON.stringify(await pc.json()), /--back|the version before/)
+})
+
+test('an update without room for the copy stops before it touches the server', async t => {
+  const pc = await updated(t)
+  const pin = join(pc.home, 'compose.kovo-cli.yml')
+  pc.docker.room = 0
+  const before = pc.saved()
+  const refused = await pc.json()
+  assert.equal(refused.status, 'error')
+  assert.match(refused.data.message, /^Kovo left its database as it is, .* is missing on the disk with Kovo's data\.$/)
+  assert.deepEqual([pc.docker.starts, pc.saved().tag, pc.name()], [0, before.tag, 'before'])
+  assert.match(readFileSync(pin, 'utf8'), /kovo:v0\.0\.6/)
+  assert.deepEqual(pc.files(), ['kovo.sqlite'])
+  pc.docker.room = Infinity
+  assert.equal((await pc.json()).data.kind, 'upgraded')
 })

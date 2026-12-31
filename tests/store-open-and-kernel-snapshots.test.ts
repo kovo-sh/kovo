@@ -1,10 +1,11 @@
 /**
- * The two modules behind the `Store` facade that own the data directory's open modes (`store-facade-open.ts`) and the
- * kernel input snapshot statements (`store-facade-kernel-snapshots.ts`), driven directly over a real store.
+ * The modules behind the `Store` facade that own the data directory's open modes (`store-facade-open.ts`), the copy from before
+ * an update and the way back to it (`store-before-migration.ts`), and the kernel input snapshot statements
+ * (`store-facade-kernel-snapshots.ts`), driven directly over a real store.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -20,7 +21,20 @@ import {
   openStoreReadOnly,
   releaseProcessLock,
 } from '../src/server/storage/store-facade-open.ts'
-import { ftsModes } from '../src/server/storage/store-session.ts'
+import { openReadOnlySqlite } from '../src/server/storage/sqlite-read-only.ts'
+import {
+  changeStoreForm,
+  goBack,
+  lookAtStore,
+} from '../src/server/storage/store-before-migration.ts'
+import {
+  ftsModes,
+  openSqliteDatabase,
+  SchemaDowngradeError,
+  STORE_SCHEMA_VERSION,
+  type MigrationStep,
+} from '../src/server/storage/store-session.ts'
+import { Store } from '../src/server/store.ts'
 import { openPrimedStore, STORE_DB_FILE } from './helpers/store-template.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
 
@@ -100,6 +114,159 @@ test('a read-only open of a database whose schema drifted fails closed', t => {
   db.exec('CREATE TABLE workspaces (id TEXT)')
   db.close()
   assert.throws(() => openStoreReadOnly(path, 'off'))
+})
+
+const OLD_FORM = STORE_SCHEMA_VERSION - 1
+const oldCopy = `${STORE_DB_FILE}.form-${OLD_FORM}`
+
+/** The names of the projects in a database file, and its form. */
+function contentOf(path: string): { form: unknown; projects: unknown[] } {
+  const db = openReadOnlySqlite(path)
+  try {
+    return {
+      form: db.prepare('PRAGMA user_version').get()?.user_version,
+      projects: db
+        .prepare('SELECT name FROM projects ORDER BY name')
+        .all()
+        .map(row => row.name),
+    }
+  } finally {
+    db.close()
+  }
+}
+
+function addProject(dir: string, name: string): void {
+  const store = new Store(dir, { autoRecover: false })
+  store.createProject(
+    newProject.parse({ requestId: randomUUID(), name, seeds: ['https://app-a.example.test'] }),
+  )
+  store.close()
+}
+
+/** A data folder as a Kovo of the form before left it. The steps of a form can run over their own result. */
+function olderStore(t: TestContext): string {
+  const dir = scratch(t)
+  openPrimedStore(dir).close()
+  addProject(dir, 'before')
+  const db = new DatabaseSync(join(dir, STORE_DB_FILE))
+  db.exec(`PRAGMA user_version = ${OLD_FORM}`)
+  db.close()
+  return dir
+}
+
+const beside = (dir: string) => readdirSync(dir).filter(name => name.startsWith(STORE_DB_FILE))
+
+test('a change of form first saves the whole database, once; no other start does', t => {
+  const fresh = scratch(t)
+  new Store(fresh).close()
+  assert.deepEqual(beside(fresh), [STORE_DB_FILE], 'a new database')
+
+  const dir = olderStore(t)
+  cpSync(join(dir, STORE_DB_FILE), join(dir, `${STORE_DB_FILE}.form-${OLD_FORM - 1}`))
+  addProject(dir, 'after')
+  assert.deepEqual(beside(dir), [STORE_DB_FILE, oldCopy], 'the newest copy replaces the older one')
+  assert.deepEqual(contentOf(join(dir, oldCopy)), { form: OLD_FORM, projects: ['before'] })
+  assert.equal(statSync(join(dir, oldCopy)).mode, statSync(join(dir, STORE_DB_FILE)).mode)
+
+  const { mtimeMs } = statSync(join(dir, oldCopy))
+  new Store(dir).close()
+  assert.equal(statSync(join(dir, oldCopy)).mtimeMs, mtimeMs, 'the form stays, so does the copy')
+})
+
+test('a crash after the copy or in the middle of the change leaves the old form, and the next start opens it', t => {
+  const dir = olderStore(t)
+  const path = join(dir, STORE_DB_FILE)
+  const crashes = { afterCopy: scratch(t), midChange: scratch(t) }
+  // What is on the disk at that moment is what a crash leaves.
+  const steps: MigrationStep[] = [
+    { version: OLD_FORM + 1, name: 'one', up: () => cpSync(dir, crashes.afterCopy, { recursive: true }) },
+    {
+      version: OLD_FORM + 2,
+      name: 'two',
+      up({ client }) {
+        client.exec("UPDATE projects SET name = 'half changed'")
+        cpSync(dir, crashes.midChange, { recursive: true })
+        throw new Error('the change fails')
+      },
+    },
+  ]
+  const client = openSqliteDatabase(path)
+  assert.throws(() => changeStoreForm(client, path, steps), /two\) failed: the change fails/)
+  client.close()
+  for (const left of [dir, crashes.afterCopy, crashes.midChange]) {
+    const old = { form: OLD_FORM, projects: ['before'] }
+    assert.deepEqual(contentOf(join(left, oldCopy)), old)
+    assert.deepEqual(contentOf(join(left, STORE_DB_FILE)), old, 'all steps or none')
+    new Store(left).close()
+    assert.deepEqual(contentOf(join(left, STORE_DB_FILE)), {
+      form: STORE_SCHEMA_VERSION,
+      projects: ['before'],
+    })
+  }
+})
+
+test('without room for the copy nothing changes, and one sentence says how much is missing', t => {
+  const dir = olderStore(t)
+  const path = join(dir, STORE_DB_FILE)
+  const before = readFileSync(path)
+  const client = openSqliteDatabase(path)
+  const refusal =
+    /^Kovo left its database as it is, because the copy .* needs \d+ MB, and \d+ MB of that is missing on the disk with Kovo's data\.$/
+  assert.throws(() => changeStoreForm(client, path, Store.migrations, () => 0), {
+    code: 'NO_ROOM_FOR_COPY',
+    message: refusal,
+  })
+  client.close()
+  assert.deepEqual(readFileSync(path), before)
+  assert.deepEqual(beside(dir), [STORE_DB_FILE])
+
+  const look = lookAtStore(dir, STORE_SCHEMA_VERSION, () => 0)
+  assert.ok(look.kind === 'database')
+  assert.match(look.refusal ?? '', refusal)
+  // A database that keeps its form needs no room, and one of a newer form is refused with the way back.
+  for (const [reads, said] of [
+    [OLD_FORM, null],
+    [OLD_FORM - 1, new SchemaDowngradeError(OLD_FORM, OLD_FORM - 1).message],
+  ] as const) {
+    const other = lookAtStore(dir, reads, () => 0)
+    assert.equal(other.kind === 'database' && other.refusal, said)
+  }
+  assert.match(new SchemaDowngradeError(2, 1).message, /`kovo upgrade --back`/)
+  assert.deepEqual(beside(dir), [STORE_DB_FILE], 'a look leaves nothing behind')
+  assert.deepEqual(lookAtStore(scratch(t)), { kind: 'none' })
+})
+
+test('going back puts the copy in place, keeps the newer database beside it, and does nothing a second time', t => {
+  const dir = olderStore(t)
+  // The copy of a change that never came about: the database has what was done since.
+  cpSync(join(dir, STORE_DB_FILE), join(dir, oldCopy))
+  assert.deepEqual(goBack(dir), { kind: 'nothing_to_put_back' })
+  assert.deepEqual(beside(dir), [STORE_DB_FILE, oldCopy])
+
+  addProject(dir, 'after')
+  // The end of a server that was killed: its last work is only in the log.
+  const image = scratch(t)
+  const live = new DatabaseSync(join(dir, STORE_DB_FILE))
+  live.exec("UPDATE projects SET name = 'after, in the log' WHERE name = 'after'")
+  cpSync(dir, image, { recursive: true })
+  live.close()
+  assert.ok(existsSync(join(image, `${STORE_DB_FILE}-wal`)))
+
+  const lock = acquireProcessLock(image)
+  assert.throws(() => goBack(image), /Another Kovo server/)
+  releaseProcessLock(lock)
+  const back = goBack(image)
+  assert.ok(back.kind === 'back')
+  assert.equal(back.form, OLD_FORM)
+  assert.deepEqual(beside(image), [STORE_DB_FILE, back.kept])
+  assert.match(back.kept, new RegExp(`\\.newer-form-${STORE_SCHEMA_VERSION}\\.`))
+  assert.deepEqual(contentOf(join(image, STORE_DB_FILE)), { form: OLD_FORM, projects: ['before'] })
+  assert.deepEqual(contentOf(join(image, back.kept)), {
+    form: STORE_SCHEMA_VERSION,
+    projects: ['after, in the log', 'before'],
+  })
+  assert.deepEqual(goBack(image), { kind: 'nothing_to_put_back' })
+  assert.deepEqual(beside(image), [STORE_DB_FILE, back.kept])
 })
 
 test('snapshots take the next attempt index of their own run and store each cited body once', t => {
