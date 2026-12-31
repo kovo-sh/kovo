@@ -23,13 +23,9 @@ const lib = (f: string) => new URL(`../scripts/${f}`, import.meta.url).href
 const { createAdmissionBoard, admitPending } = await import(lib('lib/run-batch-admission.mjs'))
 const { createInflightLedger } = await import(lib('lib/run-batch-leases.mjs'))
 const { createMemoryLeaseStore } = await import(lib('lib/pool-leases.mjs'))
-const {
-  LAUNCH_CPU_DECAY_MS,
-  STANDARD_ADMISSION_RATIO,
-  computeHeadroom,
-  leaseInflight,
-  resolveProfile,
-} = await import(lib('pool-scheduler.mjs'))
+const { LAUNCH_CPU_DECAY_MS, computeHeadroom, leaseInflight, resolveProfile } = await import(
+  lib('pool-scheduler.mjs')
+)
 
 const STATE = mkdtempSync(`${tmpdir()}/kovo-admission-charges-`)
 const priorState = process.env.KOVO_STATE_DIR
@@ -96,11 +92,14 @@ describe('admission charges placed leases until the probe sees them', () => {
       t.after(h.release)
       const solo = [node('kovo-worker-0')]
       const seen: number[] = []
+      const free: number[] = []
       let firstWait: Decision | null = null
       for (let i = 0; i < 20 && !firstWait; i++) {
         const d = h.admit({ name: `w${i}`, kind: 'coding-worker' }, solo)
-        if (d.action === 'place') seen.push(Number(d.effectiveFreeRatio))
-        else firstWait = d
+        if (d.action === 'place') {
+          seen.push(Number(d.effectiveFreeRatio))
+          free.push(Number(d.headroom?.freeCores))
+        } else firstWait = d
         h.advance(gapMs)
       }
       for (let i = 1; i < seen.length; i++)
@@ -110,13 +109,11 @@ describe('admission charges placed leases until the probe sees them', () => {
         `the charged headroom ran out before 20 placements (${seen.length} placed)`,
       )
       assert.ok(seen.length >= 2, `${seen.length} placed`)
-      assert.ok(
-        Math.min(...seen) >= STANDARD_ADMISSION_RATIO,
-        `admitted down to ${Math.min(...seen)}`,
-      )
       // The node is still probed idle: only the ledger's charge keeps it from reading as free.
       const fold = leaseInflight(h.store.ledger.leases, h.now())['kovo-worker-0']
       const billed = resolveProfile('coding-worker').cores
+      // The node's reserve is the only CPU margin: every placed job fitted into the cores left after it.
+      assert.ok(Math.min(...free) >= billed, `admitted down to ${Math.min(...free)} free cores`)
       assert.equal(fold.leasedCores, billed * seen.length)
       assert.equal(computeHeadroom(solo[0], fold).leasedCores, billed * seen.length)
     })

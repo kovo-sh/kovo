@@ -68,7 +68,7 @@ describe('placement headroom reads fast pressure', () => {
     assert.equal(spike.pressureBottleneck, 'cpu')
   })
 
-  it('IO stalls and blocked (D) queues cap the effective ratio; run queue caps CPU', () => {
+  it('IO stalls and blocked (D) queues cap the effective ratio; the run queue caps nothing', () => {
     const io = pool.computeHeadroom(headless(fast({ io: some(60, 10) })))
     assert.deepEqual([io.ioCeiling, io.effectiveFreeRatio, io.pressureBottleneck], [0.4, 0.4, 'io'])
     const blocked = pool.computeHeadroom(headless(fast({ procsBlocked: 32 })))
@@ -78,7 +78,7 @@ describe('placement headroom reads fast pressure', () => {
       'kw-1',
     )
     const runnable = pool.computeHeadroom(headless(fast({ procsRunning: 17 })))
-    assert.equal(runnable.freeCpuRatio, 0.5)
+    assert.equal(runnable.freeCpuRatio, 1, 'it counts the tasks on a core too')
   })
 
   it('fails open without /proc/pressure: unreadable sources are reported, never capping', async () => {

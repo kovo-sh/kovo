@@ -94,6 +94,17 @@ export function admissionFloor(jobKind: string | JobProfile): number {
   return isGatePriorityKind(jobKind) ? GATE_PRIORITY_ADMISSION_RATIO : STANDARD_ADMISSION_RATIO
 }
 
+/**
+ * What a job's CPU must leave free on a headless node (pool-headroom `cpuMargin`). Standard worker jobs, critical ones
+ * too: the node's own reserve, so a critical job never waits where a normal one enters. Merge gates, static checks,
+ * merge-train checks and callers with their own `minHeadroom`: the free share of their floor.
+ */
+function cpuMarginOf(jobKind: string, profile: JobProfile, ownFloor: boolean): 'reserve' | 'ratio' {
+  const worker = (profile.workloadClass ?? 'worker') === 'worker'
+  const standard = worker && !isGatePriorityKind(jobKind) && !ownFloor
+  return standard ? 'reserve' : 'ratio'
+}
+
 /** Node-role split (pool-profiles `partitionByNodeRole`) of `nodes` for a `jobKind` job of resolved `profile`. */
 function partitionByJobRole<N extends PlacementNode>(
   nodes: readonly N[],
@@ -150,7 +161,8 @@ export function roleAdmittedNodes<N extends PlacementNode>(
  * `poolState` is probePool()'s
  * result (or its `nodes` array); `inflightByNode` maps node name -> { cores, ramGb, jobs } already scheduled there
  * (pool-headroom leaseInflight). `lastPlacedAt` maps node name -> epoch ms of its last placement.
- * `opts.minHeadroom` defaults to the job's admission tier (`admissionFloor`); an explicit value overrides it.
+ * `opts.minHeadroom` defaults to the job's admission tier (`admissionFloor`); an explicit value overrides it, for CPU
+ * too, where a standard job otherwise only leaves the node's reserve free (`cpuMarginOf`).
  * `opts.profile` replaces the kind's cost profile (pool-daemon per-request cores/ramGb) while `jobKind` stays the
  * string that drives the gate-priority tier, coordinator reserve and benchmark aversion. `opts.gateDemand` (the
  * ledger's fresh gate demand) holds `worker`-class jobs unless `opts.lightweight` and reserves merge-gate capacity
@@ -203,7 +215,8 @@ export function selectNode(
   // Every capable node refused by role is permanent (no re-probe heals it): refuse so pollers stop instead of waiting.
   if (capable.length === 0 && roles.refused.length > 0)
     return { action: 'refuse', reason: roles.refused[0].reason, rejected }
-  const tiered = { ...rest, minHeadroom, gateDemand }
+  const cpuMargin = cpuMarginOf(jobKind, profile, opts.minHeadroom !== undefined)
+  const tiered = { ...rest, minHeadroom, cpuMargin, gateDemand }
   // rank-only spread
   const pickAs = (prof: JobProfile) => (ns: readonly PlacementNode[]) =>
     selectWithPlacementSpread([...ns], prof, jobKind, inflightByNode, tiered) as PlacementDecision

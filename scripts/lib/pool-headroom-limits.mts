@@ -8,7 +8,10 @@ import { HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
 import { JOB_PROFILES, NODE_GATE_RUNNING_REASON } from './pool-profiles.mjs'
 
 export const MIN_HEADROOM = 0.15
-/** Admission floor for standard jobs. */
+/**
+ * Admission floor for standard jobs: the free share of RAM, memory pressure and IO, and of CPU on an interactive node. On
+ * a headless node the CPU margin is the node's reserve alone (pool-headroom `cpuMargin`).
+ */
 export const STANDARD_ADMISSION_RATIO = 0.22
 /** Admission floor for priority gates. */
 export const GATE_PRIORITY_ADMISSION_RATIO = 0.08
