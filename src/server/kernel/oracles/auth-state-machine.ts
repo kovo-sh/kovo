@@ -18,6 +18,7 @@
  * body kept only pre-parsed (or unobservable) never credits.
  */
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import {
   hasReflectionInRequest,
@@ -33,6 +34,7 @@ import {
 } from '../support/evidence-binding.ts'
 import { actingPrincipalOf, actingViews, actorIsPrincipal } from '../support/attested-actor.ts'
 import {
+  isOpenGrantSegment,
   objectHasPublicAudience,
   publicishScalar,
   visibilityValueIsPublic,
@@ -935,12 +937,22 @@ export function evaluateAuthStateMachineOracle(
       'non-denied exchange between negative control and transition',
       ctx,
     )
-  // A grant may name the anonymous caller as `public`, `everyone`, `guest`, wildcard `*`, or a public visibility toggle
-  // on any non-transport request plane (path, query, form, JSON, or custom header).
-  const isPublicGrantPair = (k: string, val: string): boolean =>
-    val.trim() === '*' ||
+  // A grant may name the anonymous caller as `public`, `everyone`, `guest`, wildcard `*`, an open-grant / publish route
+  // or operation, or a public visibility toggle on any decoded request plane (path, query, form, JSON, multipart, XML,
+  // GraphQL args, or non-transport header), including JSON-in-string values.
+  const jsonStringHasPublic = (raw: string): boolean => {
+    const text = raw.trim()
+    if (!text.startsWith('{') && !text.startsWith('[')) return false
+    const parsed = parseWireJsonText(text)
+    if (parsed.kind === 'unique') return objectHasPublicAudience(parsed.value)
+    if (parsed.kind === 'duplicate_key')
+      return objectHasPublicAudience(parsed.firstWins) || objectHasPublicAudience(parsed.lastWins)
+    return parsed.reason === 'truncated' || parsed.reason === 'budget_exceeded'
+  }
+  const isPublicGrantPair = (k: string, val: string | number | boolean): boolean =>
+    (typeof val === 'string' &&
+      (val.trim() === '*' || publicishScalar(val) || jsonStringHasPublic(val))) ||
     publicishScalar(k) ||
-    publicishScalar(val) ||
     visibilityValueIsPublic(k, val, undefined) === true
   // Veto reading: a segment with a malformed escape is still read, so one bad `%` never hides a grant beside it.
   const pairsOf = (text: string): readonly (readonly [string, string])[] => {
@@ -948,14 +960,33 @@ export function evaluateAuthStateMachineOracle(
     return plane.kind === 'pairs' ? plane.pairs : plane.segmentPairs
   }
   const grantsAnyone = (ex: FactExchange): boolean => {
-    const sr = sealedReq(v, ex)
+    const pathPart = pathOnly(ex)
     if (
-      [ex.pathAndQuery, reqBody(ex), ...fieldValues(sr, ex).vals].some(
+      isOpenGrantSegment(pathPart) ||
+      isOpenGrantSegment(ex.opId) ||
+      pathPart.split('/').some(seg => seg === '*' || seg === '%2a')
+    )
+      return true
+    const sr = sealedReq(v, ex)
+    const wire = extractWireLeafSet({
+      body:
+        sr.body === null ? reqBody(ex).trim() || null : sr.body.text === '' ? null : sr.body.text,
+      json: sr.body?.json,
+      headers: ex.requestHeaders,
+    })
+    if (wire.truncated) return true
+    const bodyLeaves = wire.leaves.filter(l => l.format !== 'hdr' && l.format !== 'cookie')
+    const leafScalar = (l: (typeof bodyLeaves)[number]): string | number | boolean =>
+      l.kind === 'number' ? Number(l.value) : l.kind === 'boolean' ? l.value === 'true' : l.value
+    if (
+      [ex.pathAndQuery, reqBody(ex), ...bodyLeaves.map(l => l.value)].some(
         s => s.trim() === '*' || publicishScalar(s),
       )
     )
       return true
+    if (bodyLeaves.some(l => isPublicGrantPair(l.key, leafScalar(l)))) return true
     if (sr.body?.json !== undefined && objectHasPublicAudience(sr.body.json)) return true
+    if (objectHasPublicAudience(ex.args)) return true
     const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
       qi = q.indexOf('?')
     const pairs = [

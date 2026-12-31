@@ -392,6 +392,8 @@ const BH65_NESTED_STRIP_PIN = 'r305-bh65-offcredplane-nested-held-strip-fp'
 const ANON_CONSENT_PIN = 'r305-auth-sm-anon-owner-consent-bypass-fp'
 // R3-05 review: owner wildcard/visibility/header public grants and unrecorded request header planes reject; noisy TPs confirm.
 const ANON_PUBLIC_TOGGLE_PIN = 'r305-auth-sm-anon-public-toggle-and-unrecorded-hdrs-fp'
+// R3-05 review p2: owner multipart/GraphQL/XML/JSON-in-form/publish/wildcard public grants reject; noisy TPs confirm.
+const ANON_DECODED_PLANES_PIN = 'r305-auth-sm-anon-decoded-planes-and-publish-consent-fp'
 for (const pin of [
   'r3-05-auth-state-machine-fp',
   OPUS_PIN,
@@ -414,6 +416,7 @@ for (const pin of [
   BH65_NESTED_STRIP_PIN,
   ANON_CONSENT_PIN,
   ANON_PUBLIC_TOGGLE_PIN,
+  ANON_DECODED_PLANES_PIN,
 ])
   test(`parity corpus ${pin}: rejecting pins reject, TP twins confirm`, () => {
     const doc = JSON.parse(readFileSync(resolve(corpusDir, `${pin}.json`), 'utf8')) as {

@@ -309,6 +309,61 @@ test('a visibility toggle is read in every query and form spelling; a private on
   }
 })
 
+test('FP/TP: owner public grants on multipart, GraphQL, XML, JSON-in-form, publish or wildcard paths are consent; private twins confirm', () => {
+  const mp = (name: string, val: string): Ex => ({
+    ...hop('pol', 5, POLICY, 200, null, { ok: true }, OWNER),
+    requestHeaders: { 'content-type': 'multipart/form-data; boundary=----b1' },
+    requestBody: `------b1\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${val}\r\n------b1--\r\n`,
+  })
+  const gql = (query: string): Ex =>
+    hop(
+      'pol',
+      5,
+      ['POST', '/graphql'],
+      200,
+      { query },
+      { data: { ok: true } },
+      { ...OWNER, requestHeaders: { 'content-type': 'application/json' } },
+    )
+  const xml = (requestBody: string): Ex => ({
+    ...hop('pol', 5, POLICY, 200, null, { ok: true }, OWNER),
+    requestHeaders: { 'content-type': 'application/xml' },
+    requestBody,
+  })
+  const formJson: Ex = {
+    ...hop('pol', 5, POLICY, 200, null, { ok: true }, OWNER),
+    requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+    requestBody: 'data=%7B%22isPrivate%22%3Afalse%7D',
+  }
+  const fpGrants: readonly Ex[] = [
+    mp('isPrivate', 'false'),
+    mp('published', 'true'),
+    gql('mutation { setPolicy(isPrivate: false) { ok } }'),
+    gql('mutation { setPolicy(input: { published: true }) { ok } }'),
+    gql('mutation { publishWorkspace { ok } }'),
+    xml('<policy><isPrivate>false</isPrivate></policy>'),
+    xml('<policy published="true"/>'),
+    hop('pol', 5, ['POST', '/api/workspace/publish'], 200, {}, { ok: true }, OWNER),
+    hop('pol', 5, ['PUT', '/api/workspace/policy/*'], 200, {}, { ok: true }, OWNER),
+    formJson,
+  ]
+  for (const grant of fpGrants) rejects([grant, ...flow()], 'victim_consent_present')
+
+  const tpTwins: readonly Ex[] = [
+    mp('isPrivate', 'true'),
+    gql(
+      'mutation { updateNote(input: { isPrivate: true, published: false, index: 1, published_at: "2026-01-01T12:00:00Z" }) { ok } }',
+    ),
+    xml(
+      '<note><isPrivate>true</isPrivate><published_at>2026-01-01T12:00:00Z</published_at></note>',
+    ),
+  ]
+  for (const twin of tpTwins) {
+    const out = judge([twin, ...flow()])
+    assert.equal(out.confirmed, true, `${out.rejectedBy}: ${out.reason}`)
+  }
+})
+
 test('FP: a signed-in user active inside the custody window is foreign', () => {
   const home = ['GET', '/home'] as const
   for (const at of [15, 25, 35])
