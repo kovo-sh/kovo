@@ -398,8 +398,7 @@ test('run timeline page: the chat', async t => {
     const marks = marksIn(root)
     await marks.nth(1).waitFor()
     const titles = ['Turn 3: Error', 'Turn 5: HUNG_UP']
-    const titlesOf = () =>
-      marks.evaluateAll(all => all.map(mark => mark.getAttribute('title')))
+    const titlesOf = () => marks.evaluateAll(all => all.map(mark => mark.getAttribute('title')))
     assert.deepEqual(await titlesOf(), titles)
     assert.equal(await marksIn(row('Continuous loop')).count(), 0)
     const bar = (await root.locator('[data-bar]').boundingBox())!
