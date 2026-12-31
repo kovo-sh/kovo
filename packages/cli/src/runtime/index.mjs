@@ -388,6 +388,15 @@ export const olderNeedsFolders = (ctx, engine) => machineOfEngine(ctx, engine)?.
 export const openMachineFolders = (ctx, home) =>
   windows.openFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir, arch: arch() }, home)
 
+/**
+ * The files that containers of the user's own wrote into that machine, at places of this computer that an older Kovo sees there instead.
+ * @param {string} home @returns {Promise<{ kind: 'listed', paths: string[] } | { kind: 'failed', reason: string }>}
+ */
+export async function usersFilesInMachine(ctx, home) {
+  const files = await windows.usersFiles(hostFor(ctx, false), home)
+  return files.kind === 'listed' ? files : { kind: 'failed', reason: windows.wslFailure(files.result) }
+}
+
 /** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
 export const onSystemDocker = (ctx, home) => ctx.platform !== 'win32' && !existsSync(setupStatePath(home))
 

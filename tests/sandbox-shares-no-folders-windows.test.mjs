@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs'
@@ -35,7 +36,7 @@ import { runtimeCommandContext } from '../packages/cli/src/runtime/index.mjs'
 import { importRepo } from '../packages/cli/src/runtime/windows.mjs'
 import { provisionDistro } from '../packages/cli/src/runtime/windows-distro.mjs'
 import { wslComposeArgv } from '../packages/cli/src/runtime/windows-engine.mjs'
-import { giveFolder } from '../packages/cli/src/runtime/windows-files.mjs'
+import { giveFolder, usersFiles } from '../packages/cli/src/runtime/windows-files.mjs'
 import { sharedFolders } from '../packages/cli/src/runtime/windows-folders.mjs'
 import { jobDeps, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { reviveStack } from '../packages/cli/src/setup-revival.mjs'
@@ -691,6 +692,93 @@ test(
     assert.equal((await olderUp(c)).code, 0)
     await thisUp(c)
     for (const name of users) assert.equal(readFileSync(join(there, name), 'utf8'), 'only here')
+  },
+)
+
+test(
+  "kovo upgrade --back names the user's own files in the sandbox, in the question and in the answer, and only when there are some",
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    const there = join(c.disk, c.home)
+    const none = await c.cli('upgrade', '--back', '--json')
+    assert.equal(none.envelope.status, 'needs_human')
+    // Docker makes an empty folder for each mount, and starts of labs leave files of Kovo's.
+    mkdirSync(join(there, 'empty', 'inside'), { recursive: true })
+    for (const name of LIVE) put(join(there, name), 'a copy')
+    const { message } = (await c.cli('upgrade', '--back', '--json')).envelope.data
+    assert.equal(message, none.envelope.data.message)
+
+    // The container of a lab that an older Kovo started for an app in the Kovo home wrote the last one.
+    const users = ['data/deep/app.db', 'docker/more/x', 'labs/notes.txt', 'apps/shop/.cache/a b']
+    for (const name of users) put(join(there, name), 'only here')
+    const names = ['data', 'docker/more', 'labs/notes.txt', 'apps']
+    const question = (await c.cli('upgrade', '--back', '--json')).envelope.data.message
+    const back = await c.cli('upgrade', '--back', '--yes', '--json')
+    assert.equal(back.envelope.status, 'ok', back.said)
+    for (const said of [question, back.envelope.data.message]) {
+      const listed = /does not see them: (.*?)\. A container of yours starts there with/.exec(said)
+      const shown = listed[1]
+        .split(', ')
+        .map(path => path.slice(path.indexOf(there) + there.length + 1))
+      assert.deepEqual(shown.sort(), names.sort())
+      assert.match(said, /They are back at their place after the next update\./)
+    }
+    const kept = () =>
+      users.forEach(name => assert.equal(readFileSync(join(there, name), 'utf8'), 'only here'))
+    kept()
+    assert.equal((await c.cli('upgrade', '--back', '--json')).envelope.status, 'ok')
+    kept()
+    await thisUp(c)
+    kept()
+  },
+)
+
+test(
+  "the user's files are named by their paths on Windows, also beside the Kovo home",
+  POSIX,
+  async t => {
+    const disk = tempDir(t, 'kovo-distro-')
+    const sh = distroShell(disk, () => false)
+    const exec = async (_cmd, args) => {
+      const words = args.slice(args.indexOf('--exec') + 1)
+      const answer = await sh(words)
+      return { ...answer, stdout: answer.stdout.replaceAll(disk, '') }
+    }
+    const user = join(disk, 'mnt/c/Users/tom')
+    for (const name of ['.kovo/.env', '.kovo/docker-compose.yml', '.kovo/db/a', 'beside/b'])
+      put(join(user, name))
+    const { paths } = await usersFiles({ exec }, 'C:\\Users\\tom\\.kovo')
+    assert.deepEqual(paths.sort(), ['C:\\Users\\tom\\.kovo\\db', 'C:\\Users\\tom\\beside'])
+  },
+)
+
+test(
+  'nothing that Kovo removes in the distro is reached through a link that a container put there',
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    const there = join(c.disk, c.home)
+    const outside = join(c.disk, 'var', 'users')
+    const files = [
+      `${c.LAB}.checked-1/env-0`,
+      `${c.LAB}/dockerfiles/Dockerfile`,
+      'chromium-seccomp.json',
+    ]
+    for (const name of files) put(join(outside, name), 'not of Kovo')
+    for (const name of ['docker', 'labs', 'lab-images']) {
+      rmSync(join(there, name), { recursive: true, force: true })
+      symlinkSync(outside, join(there, name))
+    }
+    await dropEndedStarts(c.ctx, c.home, null)
+    const given = join(c.home, 'lab-images', c.LAB, 'dockerfiles')
+    put(join(given, 'Dockerfile'), 'FROM a')
+    const ofBoot = filesInDistro(c.ctx)
+    assert.equal((await ofBoot.give(given)).kind, 'failed')
+    await ofBoot.clear(given)
+    assert.equal((await c.cli('upgrade', '--back', '--yes', '--json')).envelope.status, 'ok')
+    for (const name of files)
+      assert.equal(readFileSync(join(outside, name), 'utf8'), 'not of Kovo', name)
   },
 )
 

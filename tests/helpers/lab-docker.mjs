@@ -55,7 +55,9 @@ export function dockerOf(homedir, mark = '') {
       }
       if (cmd.endsWith(`--filter label=${PROJECT} --format {{.Label "${PROJECT}"}}`))
         return ok(
-          [...containers.values()].flatMap(one => (isOn(one) ? [one.project] : [])).join('\n'),
+          [...containers.values()]
+            .flatMap(one => (isOn(one) || args.includes('-a') ? [one.project] : []))
+            .join('\n'),
         )
       const listed = label === undefined ? [] : of(label)
       return ok(
@@ -126,7 +128,8 @@ export function dockerOf(homedir, mark = '') {
   }
   return {
     ...{ engine, changes, asked, world },
-    up: project => {
+    /** `memory`: the limit that the lab file has. */
+    up: (project, memory = 0) => {
       for (const [name, policy] of Object.entries(POLICIES)) {
         const id = `${mark}${name}-of-${project}`
         const fresh = {
@@ -134,7 +137,7 @@ export function dockerOf(homedir, mark = '') {
           project,
           name,
           policy,
-          ...{ memory: 0, swap: -1 },
+          ...{ memory, swap: memory > 0 ? 2 * memory : -1 },
           networks: { lab: { NetworkID: 'n1' } },
           state: {},
         }
@@ -154,7 +157,10 @@ export function dockerOf(homedir, mark = '') {
     asOlderKovoLeftIt: project => {
       for (const one of of(project)) {
         delete one.networks[LOCK]
-        Object.assign(one, { policy: POLICIES[one.name], swap: -1 })
+        Object.assign(one, {
+          policy: POLICIES[one.name],
+          swap: one.memory > 0 ? 2 * one.memory : -1,
+        })
       }
     },
     shutdown,

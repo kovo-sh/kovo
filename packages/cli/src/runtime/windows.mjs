@@ -26,7 +26,7 @@ export {
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
 export { distroStopped, startsDockerd, toWslPath, wslComposeArgv } from './windows-engine.mjs'
-export { feedDistro } from './windows-files.mjs'
+export { feedDistro, usersFiles } from './windows-files.mjs'
 export { setToShare, sharedFolders } from './windows-folders.mjs'
 export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'
 export { DISTRO, RESUME_COMMAND, wslFailure } from './windows-host.mjs'

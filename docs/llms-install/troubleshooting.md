@@ -38,6 +38,10 @@ If an update does not work, its error says whether the version before can still 
 `remediation[].command` is `kovo upgrade --back --json`, which puts back the copy that Kovo saved before it changed the
 database. What was done in Kovo since the update is lost to the older version, so it answers `needs_human` first: ask the
 user, and only after a yes run its `remediation[].command`. Then run the commands it returns, which install and start the version before.
+That version can start the labs again. Kovo keeps a lab off when it cannot tell that the folder at its path is still the lab's:
+relay what `message` says about it. The lab's data stays, and after the next update the `kovo lab boot` command named there starts it,
+after a question to the user. `message` also has the command that removes the newer database: run it only when the user asks for that.
+On Windows it may name files of the user's own containers that stay in Kovo's sandbox until the next update; relay that too.
 
 ## Setting up on a remote machine (SSH)
 

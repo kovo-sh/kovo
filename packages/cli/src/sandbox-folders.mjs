@@ -8,12 +8,12 @@ import { LAB_COPY_LABEL } from './lab-copy-leftovers.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { PROJECT_LABEL } from './lab-network.mjs'
 import { labProjectOf } from './lab-scope.mjs'
-import { runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
+import { heldLabs, letLabsGo, runningLabJobs, stopRunningLabs } from './lab-stop.mjs'
 import { askFirst } from './lab-without-record.mjs'
 import { closeMachineFolders, machineFolders, openMachineFolders } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
 import { usersOwnInMachine, whyStaysOn } from './sandbox-stop.mjs'
-import { stackRuntime } from './stack-engine.mjs'
+import { isOwnEngine, stackRuntime } from './stack-engine.mjs'
 import { isKovoLabelled } from './stack-owner.mjs'
 import { assertNever, capital } from './util.mjs'
 
@@ -103,15 +103,31 @@ export async function closeSandboxFolders(ctx, config, scanUse, onRestart) {
 }
 
 /**
- * End Kovo's WSL distro as an older Kovo needs it (`runtime/windows-folders.mjs`). The labs that ran are marked, as by `kovo down`: the
- * next start of a Kovo brings them back. @param {object} ctx @param {StackConfig} config
- * @returns {Promise<{ kind: 'open' } | { kind: 'failed', reason: string }>}
+ * The labs that an older Kovo cannot start. @param {object} ctx @param {StackConfig} config
+ * @returns {Promise<{ due: boolean, stay: import('./lab-stop.mjs').LabNotLetGo[] }>} `due`: {@link leaveSandbox} changes that for one;
+ *   `stay`: those for which it does not
  */
-export async function openSandboxFolders(ctx, config) {
-  const labRuns = await stopLabs(ctx, config)
+export async function labsInTheWay(ctx, config) {
+  const held = await heldLabs(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
+  return held.kind === 'read' ? { due: held.mine.length > 0, stay: held.others } : { due: false, stay: [] }
+}
+
+/**
+ * Leave the sandbox as an older Kovo needs it: its labs can be started without this one, and with `opens` Kovo's WSL distro ends, set as
+ * that Kovo needs it (`runtime/windows-folders.mjs`). The labs that ran in that distro are marked, as by `kovo down`: the next start of a
+ * Kovo brings them back. In this order, because Docker is off after it. @param {object} ctx @param {StackConfig} config
+ * @param {boolean} opens
+ * @returns {Promise<{ kind: 'left', held: import('./lab-stop.mjs').LabNotLetGo[] } | { kind: 'failed', reason: string }>} `held`: the
+ *   labs that only this Kovo starts
+ */
+export async function leaveSandbox(ctx, config, opens) {
+  const labRuns = opens ? await stopLabs(ctx, config) : null
   if (labRuns !== null) return { kind: 'failed', reason: labRuns }
-  const opened = await openMachineFolders(ctx, config.home)
-  return opened.kind === 'failed' ? { kind: 'failed', reason: redactText(opened.reason).replace(/\.$/, '') } : opened
+  const labs = await letLabsGo(ctx, labEngine(ctx, config.home, config), config.home, isOwnEngine(await stackRuntime(ctx, config)))
+  if (labs.kind === 'failed') return { kind: 'failed', reason: `Docker in it did not list the labs (${redactText(labs.reason)})` }
+  const opened = opens ? await openMachineFolders(ctx, config.home) : null
+  if (opened?.kind === 'failed') return { kind: 'failed', reason: redactText(opened.reason).replace(/\.$/, '') }
+  return { kind: 'left', held: labs.left }
 }
 
 const RETRY = [{ title: 'Try again', command: 'kovo setup --json' }]

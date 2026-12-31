@@ -59,6 +59,19 @@ export function stackPaths(home) {
   }
 }
 
+/**
+ * What Compose reads from the Kovo home for Kovo's own stack, and so all that Kovo's WSL distro gets for it. The Compose file is always
+ * there, every other one only sometimes. @param {string} home
+ * @returns {{ named: string[], found: string[] }} `named`: those it is told with `-f`, in this order; `found`: those it looks for itself
+ */
+export function composeFiles(home) {
+  const paths = stackPaths(home)
+  return {
+    named: [paths.compose, paths.pin, paths.localLab, paths.copies, paths.userOverride],
+    found: [paths.seccomp, paths.env],
+  }
+}
+
 export function writeAtomic(file, content, mode = 0o644) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`

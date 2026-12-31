@@ -191,5 +191,12 @@ test(
     const again = await kovo('older', 'up')
     assert.equal(again.status, 'ok', JSON.stringify(again))
     assert.deepEqual(databases(), { 'kovo.sqlite': old, [back.data.kept]: changed })
+
+    // The command that the way back named for later, as the user's shell runs it.
+    const [, remove] =
+      /removes it for good, while Kovo runs: `([^`]+)`/.exec(back.data.message) ?? []
+    assert.ok(remove, back.data.message)
+    execFileSync('sh', ['-c', remove])
+    assert.deepEqual(databases(), { 'kovo.sqlite': old })
   },
 )

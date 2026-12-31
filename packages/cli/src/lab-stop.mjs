@@ -8,8 +8,9 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, hasNoStartRecord, heldRestarts, heldSwaps, hold, isOwnFolder,
-  isRestorable, labsToBringBack, markComesBack, markKeptByUninstall, markStoppedByDown, placeAt, recordStart, rememberedLabFolders,
+  clearStoppedByDown, clearStoppedByUser, dropHeld, dropRestoreOfOther, hasNoStartRecord, hasStartRecord, heldRestarts, heldSwaps, hold,
+  isOwnFolder, isRestorable, labsToBringBack, markComesBack, markKeptByUninstall, markLetGo, markStoppedByDown, placeAt, recordStart,
+  rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -363,6 +364,60 @@ export async function letStart(engine, home, project) {
     const open = failure === null ? '' : ` Docker may start the lab by itself, because Kovo could not prevent that: ${failure}`
     return { kind: 'failed', reason: `${error?.message ?? error}${open}` }
   }
+}
+
+/**
+ * @typedef {{ project: string, repo: string | null, why: { kind: 'unknown_folder' } | { kind: 'failed', reason: string } }} LabNotLetGo
+ *   `unknown_folder`: nothing says that the folder at its path is still the lab's
+ */
+
+/**
+ * The labs of this Kovo that Docker does not start as their lab file says, because Kovo holds them.
+ * @param {Clock} ctx @param {Engine} engine @param {string} home @param {boolean} ownEngine as for {@link stopRunningLabs}
+ * @returns {Promise<{ kind: 'read', mine: { project: string, repo: string }[], others: LabNotLetGo[] }
+ *   | { kind: 'failed', reason: string }>}
+ *   `mine`: each has a start record, and the folder of that start is at its path now
+ */
+export async function heldLabs(ctx, engine, home, ownEngine) {
+  const found = await findLabs(ctx, engine, home, 'all')
+  if (found.kind === 'failed') return found
+  /** @type {Extract<Awaited<ReturnType<typeof heldLabs>>, { kind: 'read' }>} */
+  const held = { kind: 'read', mine: [], others: [] }
+  for (const project of found.projects) {
+    const repo = labFolder(ctx, home, project)
+    if (!ownEngine && repo === null && readLabRecord(home, project) === null) continue
+    try {
+      const containers = await labContainers(engine, project)
+      const isLocked = containers.some(one => startsOnlyThroughKovo(one) || one.swap === REFUSED_SWAP)
+      const policies = heldRestarts(home, project)
+      if (repo !== null && hasStartRecord(home, project) && isOwnFolder(home, project, repo)) {
+        if (isLocked || containers.some(({ id }) => Object.hasOwn(policies, id))) held.mine.push({ project, repo })
+      } else if (isLocked) held.others.push({ project, repo, why: { kind: 'unknown_folder' } })
+    } catch (error) {
+      if (isQuestion(error)) throw error
+      held.others.push({ project, repo, why: { kind: 'failed', reason: String(error?.message ?? error) } })
+    }
+  }
+  return held
+}
+
+/**
+ * Before an older Kovo starts, which does not know the hold of this one: Docker can start every resting lab again, as its lab file says,
+ * whose folder is surely still its own. Cut off anywhere, the next call does the rest, and a start of this Kovo instead holds the labs
+ * again (`lab-without-record.mjs`).
+ * @param {Clock} ctx @param {Engine} engine @param {string} home @param {boolean} ownEngine
+ * @returns {Promise<{ kind: 'done', left: LabNotLetGo[] } | { kind: 'failed', reason: string }>} `left`: those that stay held
+ */
+export async function letLabsGo(ctx, engine, home, ownEngine) {
+  const held = await heldLabs(ctx, engine, home, ownEngine)
+  if (held.kind === 'failed') return held
+  const left = [...held.others]
+  for (const { project, repo } of held.mine) {
+    markLetGo(home, project)
+    const begun = await letStart(engine, home, project)
+    if (begun.kind === 'failed') left.push({ project, repo, why: begun })
+  }
+  return { kind: 'done', left }
 }
 
 /** The background jobs that boot or restore a lab now. @param {string} home @param {number} now */
