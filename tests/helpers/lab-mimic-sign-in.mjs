@@ -18,6 +18,9 @@ const mimicEntry = signInVia => ({
   makeKeys: () => {},
   service: 'kovo-mimic',
   volume: 'kovo-mimic-data',
+  download: () => null,
+  container: () => ({ before: [], service: {}, volumes: {} }),
+  mistake: null,
   program: ['lab-sign-in'],
   settings: ({ host }, { listen }) => ({ host, listen }),
   routes: ({ host }) => [
@@ -27,6 +30,7 @@ const mimicEntry = signInVia => ({
   beside: () => [],
   more: { containers: [], volumes: [] },
   signInVia,
+  accountsAt: 'mimic.accounts',
   accounts: repo => {
     const accounts = blockOf(repo)?.accounts ?? []
     return Array.isArray(accounts)

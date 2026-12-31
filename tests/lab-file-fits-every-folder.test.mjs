@@ -113,6 +113,10 @@ function computer(t, files) {
       },
       docker: async args => {
         const cmd = args.join(' ')
+        // The check of Kovo's WorkOS service, which `lab-workos-check.test.mjs` has.
+        if (cmd.startsWith('ps') && cmd.includes('service=kovo-workos')) return ok('workos\n')
+        if (args[0] === 'exec' && args[2] === 'workos')
+          return ok('{"kind":"asked","checks":[{"tried":"a made-up key","result":"refused","answered":true}]}')
         if (cmd.startsWith('ps -q --filter'))
           return ok(cmd.includes('kovo-lab-') ? '' : `${KOVO_ID}\n`)
         if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
@@ -275,6 +279,34 @@ test('with `secureAddress` plan, boot, restore and check name the address that b
     assert.ok(calls.length > 0)
     for (const { args, env } of calls.filter(call => call.args.includes('-f')))
       assert.equal(env.KOVO_APP_URL, app, args.join(' '))
+  }
+})
+
+test('WorkOS leads back to the address the app is opened at, with `secureAddress` to the secure one alone', async t => {
+  const ada = { email: 'ada@app-a.test', password: 'lab-ada', persona: { tenant: 'org-a' } }
+  const workos = { redirectUris: ['/callback'], signOutUris: ['/'], accounts: [ada] }
+  const { calls, mia } = computer(t, EVERYWHERE)
+  const plain = `http://${mia.at('web')}:3000`
+  const secure = `http://web.${mia.project.slice('kovo-lab-'.length)}.localhost:3000`
+  // The setting is off again before the restart: only the next boot goes by it.
+  for (const [start, setting, app] of [
+    [mia.boot, {}, plain],
+    [mia.boot, { secureAddress: true }, secure],
+    [mia.restore, {}, secure],
+  ]) {
+    mia.write('.kovo/lab.json', JSON.stringify({ ...setting, workos }))
+    calls.length = 0
+    const result = await start()
+    isReady(result)
+    assert.equal(result.origin, app)
+    const up = calls.find(({ args }) => args.includes('up') && args.includes('--wait'))
+    const { configs } = yaml.load(
+      up.input.toString('utf8').replaceAll(/!(?:reset|override)/g, ''),
+    )
+    const { redirectUris, signOutUris } = JSON.parse(
+      configs['kovo-workos-workos-settings.json'].content.replaceAll('$$', '$'),
+    )
+    assert.deepEqual([redirectUris, signOutUris], [[`${app}/callback`], [`${app}/`, app]])
   }
 })
 

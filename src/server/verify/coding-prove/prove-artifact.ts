@@ -13,6 +13,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { ProofScriptInput, ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type { SettledProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
@@ -73,6 +74,11 @@ export interface PersistedProveArtifact {
   readonly queryEvidence: ProveArtifactQueryEvidence
   /** The lab DB planes the confirming rounds settled on (empty: the wire alone confirmed). */
   readonly confirmingLabPlanes: readonly ProveArtifactLabPlane[]
+  /**
+   * The claims of a universal proof its finding holds; a retest judges these alone. Empty: a named oracle, or a universal
+   * row persisted before this field (a retest cannot tell whose confirmation it then sees, so none reads `reproduced`).
+   */
+  readonly settledClaims: readonly SettledProofClaim[]
   /** Epoch ms. */
   readonly createdAt: number
 }
@@ -150,6 +156,8 @@ export function buildPersistedProveArtifact(input: {
   readonly personas: readonly CodingProvePersonaInfo[]
   /** The confirming outcome's receipt; absent reads `unrecorded` (an SQL retest then fails closed). */
   readonly receipt?: ProofScriptOutcome['receipt']
+  /** The confirming outcome's claim; absent on a universal proof, no retest confirmation reads `reproduced`. */
+  readonly settledClaim?: ProofScriptOutcome['settledClaim']
   readonly createdAt: number
 }): PersistedProveArtifact {
   const { proof } = input
@@ -177,9 +185,24 @@ export function buildPersistedProveArtifact(input: {
     },
     queryEvidence: queryEvidenceOf(input.receipt),
     confirmingLabPlanes: confirmingLabPlanesOf(input.receipt),
+    settledClaims: input.settledClaim === undefined ? [] : [input.settledClaim],
     createdAt: input.createdAt,
   })
 }
+
+/**
+ * The artifact of a finding that holds two claims of one proof: a retest judges both, and trusts a refutation only over the
+ * evidence each of them rests on.
+ */
+export const foldedProveArtifact = (
+  held: PersistedProveArtifact,
+  next: PersistedProveArtifact,
+): PersistedProveArtifact => ({
+  ...held,
+  settledClaims: [...held.settledClaims, ...next.settledClaims],
+  queryEvidence: held.queryEvidence === next.queryEvidence ? held.queryEvidence : 'unrecorded',
+  confirmingLabPlanes: [...new Set([...held.confirmingLabPlanes, ...next.confirmingLabPlanes])],
+})
 
 /** The retired one-cell narrowing key rows persisted before it was deleted (read-only: never written again). */
 const LEGACY_MATRIX_CELL_KEY = 'matrixCell'
@@ -198,6 +221,7 @@ const ARTIFACT_KEYS: ReadonlySet<string> = new Set([
   'roleBindings',
   'queryEvidence',
   'confirmingLabPlanes',
+  'settledClaims',
   LEGACY_MATRIX_CELL_KEY,
   'createdAt',
 ])
@@ -324,6 +348,25 @@ function parseConfirmingLabPlanes(
   )
 }
 
+/** A row persisted before the field existed carries none: no claim is known. */
+function parseSettledClaims(v: unknown): readonly SettledProofClaim[] {
+  if (v === undefined) return []
+  if (!Array.isArray(v))
+    return fail('prove_artifact_field_invalid', 'settledClaims must be an array')
+  return v.map((c: unknown, i) => {
+    const as = isPlainObject(c) ? c['settledAs'] : null
+    if (isPlainObject(c) && typeof c['oracle'] === 'string' && isPlainObject(as)) {
+      const { oracle } = c
+      if (as['kind'] === 'chain_composite')
+        return { oracle, settledAs: { kind: 'chain_composite' as const } }
+      const mode = as['mode']
+      if (as['kind'] === 'mode' && (mode === null || typeof mode === 'string'))
+        return { oracle, settledAs: { kind: 'mode' as const, mode } }
+    }
+    return fail('prove_artifact_field_invalid', `settledClaims[${i}] is malformed`)
+  })
+}
+
 /** Fail-closed structural validation (unknown version / key / field shape, or a tampered script seal). */
 export function validatePersistedProveArtifact(raw: unknown): PersistedProveArtifact {
   return validateArtifactAtVersion(raw, PROVE_ARTIFACT_VERSION)
@@ -402,6 +445,7 @@ function validateArtifactAtVersion(raw: unknown, currentVersion: number): Persis
       oracle,
       queryEvidence,
     ),
+    settledClaims: parseSettledClaims(raw['settledClaims']),
     createdAt,
   }
 }

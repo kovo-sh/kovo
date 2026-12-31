@@ -301,6 +301,9 @@ const MERGE_GATE_PROFILE = billedProfile(JOB_PROFILES['merge-gate'], 'merge-gate
 // Admission + selection
 // ---------------------------------------------------------------------------------------------
 
+/** Whether a merge gate waiting for a node could ever get this one: never a `gateDisabled` or a tests-only machine. */
+const gateDrainsTo = node => node.gateDisabled !== true && node.testsOnly !== true
+
 /**
  * The ONE gate-demand eligibility rule (pool-gate-demand): the remotes a merge gate could drain to (non-local, not
  * gateDisabled, online and admitted for the billed merge-gate profile). pool-scheduler `pickWithLeases` and the sharded gate's
@@ -308,8 +311,7 @@ const MERGE_GATE_PROFILE = billedProfile(JOB_PROFILES['merge-gate'], 'merge-gate
  */
 export function gateDemandRemotes(nodes) {
   return nodes.filter(
-    n =>
-      n && !n.local && n.gateDisabled !== true && admissionRefusal(n, MERGE_GATE_PROFILE) === null,
+    n => n && !n.local && gateDrainsTo(n) && admissionRefusal(n, MERGE_GATE_PROFILE) === null,
   )
 }
 
@@ -513,7 +515,7 @@ function nodeNeed(node, prof) {
 function priorityRefusal(node, prof, h, gateDemand) {
   const v = admitByPriorityReservation({
     workloadClass: prof.workloadClass ?? 'worker',
-    gateDemand: node.gateDisabled === true ? null : gateDemand,
+    gateDemand: gateDrainsTo(node) ? gateDemand : null,
     view: { ioSomeAvg10: h.ioSomeAvg10, freeCores: h.freeCores, freeRamGb: h.freeRamGb },
     need: nodeNeed(node, prof),
     mergeGateReserve: nodeNeed(node, MERGE_GATE_PROFILE),

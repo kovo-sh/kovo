@@ -22,8 +22,12 @@ const check = (lab, tamper = asIs, changes = {}) =>
     ask: async question => {
       assert.equal(question.host, HOST)
       const { path, method, headers, body } = question
-      const { status, body: json, headers: said } = await lab.ask(path, { method, headers, body })
-      return tamper(question, { status, body: json ?? null, location: said.location ?? null })
+      const {
+        status,
+        body: json,
+        headers: answered,
+      } = await lab.ask(path, { method, headers, body })
+      return tamper(question, { status, body: json ?? null, headers: answered })
     },
   })
 
@@ -73,7 +77,7 @@ test('the service as it is passes, also in a lab without organizations, and keep
   assert.ok(![KEY, CHECK_EMAIL].some(secret => lab.log.join('\n').includes(secret)))
 
   // One that a stopped check left goes first.
-  const broken = { status: 503, body: null, location: null }
+  const broken = { status: 503, body: null, headers: {} }
   const left = await check(lab, ({ method }, real) =>
     method === 'DELETE' && real.status === 200 ? broken : real,
   )
@@ -91,10 +95,10 @@ test('each question that is answered wrongly once fails the boot, and the accoun
   const before = kept(lab)
   const { checks } = await check(lab)
   const wrong = [
-    [{ status: 200, body: {}, location: null }, 'accepted'],
-    [{ status: 302, body: null, location: 'https://app-b.test/' }, 'accepted'],
-    [{ status: 400, body: { error: 'something_else' }, location: null }, 'unproven'],
-    [{ status: 0, body: null, location: null }, 'unproven'],
+    [{ status: 200, body: {}, headers: {} }, 'accepted'],
+    [{ status: 302, body: null, headers: { location: 'https://app-b.test/' } }, 'accepted'],
+    [{ status: 400, body: { error: 'something_else' }, headers: {} }, 'unproven'],
+    [{ status: 0, body: null, headers: {} }, 'unproven'],
   ]
   for (const [n, { tried }] of checks.entries())
     for (const [reply, result] of wrong) {
@@ -118,7 +122,7 @@ test('what has to work and does not fails the boot too', async t => {
   const lab = await startWorkos(t)
   const other = await startWorkos(t)
   const before = kept(lab)
-  const no = { status: 503, body: null, location: null }
+  const no = { status: 503, body: null, headers: {} }
   /** Whether an answer let something happen, by the call. */
   const right =
     (path, method, more = () => true) =>
@@ -141,7 +145,7 @@ test('what has to work and does not fails the boot too', async t => {
     [right('/sso/jwks', 'GET'), no, 'the published token keys'],
     [
       right('/sso/jwks', 'GET'),
-      { status: 200, body: strangers, location: null },
+      { status: 200, body: strangers, headers: {} },
       'the published token keys',
     ],
     [

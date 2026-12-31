@@ -52,7 +52,7 @@ import {
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labFirestore } from './lab-firebase.mjs'
 import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
-import { getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
+import { proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import { readLabSignIn, signInReports, signInRoutes } from './lab-idp.mjs'
 import { awaitLabelledOneShots, labelledOneShots, oneShotsToRefill, runsOneShots } from './lab-oneshot.mjs'
 import {
@@ -63,7 +63,9 @@ import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { probeSignInService } from './lab-sign-in-checks.mjs'
-import { checkServicesLab, readSignInServices, recordsSignInServices, serviceReports } from './lab-sign-in-services.mjs'
+import {
+  checkServicesLab, makeServiceKeys, readSignInServices, recordsSignInServices, serviceDownloads, serviceReports,
+} from './lab-sign-in-services.mjs'
 import { engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { setStandingAside, unusualLabFile } from './lab-state.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
@@ -286,6 +288,7 @@ async function restoreAndReport(ctx, input) {
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
   const copyIsDue = trackLabWrites(input.home, labProjectName(input.repo), input.repo)
   mintLabSupabase(input.repo, supabase, ctx.now())
+  makeServiceKeys(input.repo, signInServices)
   const vendors = await settleLabVendors(input.repo, args => ctx.runner('git', args, {}))
   // The last write to `.kovo/` is behind us: a new writer belongs above this line.
   const copyDue = copyIsDue()
@@ -467,8 +470,10 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (ready.kind === 'failed')
       return fail('start', ready.fixBy, [{ name: 'supabase images', healthy: false, logTail: ready.logTail }], ready.hint)
   }
-  const emulator = await getFirestoreEmulator(engine, override, onDownload)
-  if (emulator.kind === 'failed') return fail('start', emulator.fixBy, [], emulator.reason)
+  for (const { get } of serviceDownloads(signInServices)) {
+    const ready = await get(engine, override, onDownload)
+    if (ready.kind === 'failed') return fail('start', ready.fixBy, [], ready.reason)
+  }
   const upLab = tellingStops(lab, project, old =>
     input.onProgress(old === null ? starting : { ...starting, label: `${starting.label}: waiting for ${old} to stop` }))
   if (downloaded) input.onProgress(starting)
