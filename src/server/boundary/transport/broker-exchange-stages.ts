@@ -5,7 +5,8 @@
  *
  * Split out of `broker.ts` (behavior-preserving). `RequestBroker` in `./broker.ts` is the only concrete subclass.
  */
-import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
+import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
+import type { HostExchangeKind } from '../../core/ids/host-exchange-kind.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
@@ -54,6 +55,7 @@ import { ExchangeWireDeadline } from './broker-wire-deadline.ts'
 import { observed, preferredPinnedAddress } from './broker-helpers.ts'
 import { parseCookieHeaderPairs } from './broker-jar.ts'
 import {
+  type BrokerExchangeResult,
   type BrokerHttpRequest,
   normalizeHeaders,
   normalizeRunKey,
@@ -75,7 +77,13 @@ export { projectRequestBody } from './broker-wire-custody.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
 import { BrokerExchangeProjectionBase } from './broker-exchange-projection.ts'
 import {
+  type HostExchangeSink,
+  type IdentityBaselineInput,
+  IdentityBaselines,
+} from './broker-identity-baseline.ts'
+import {
   identityReadRequest,
+  type ProofCookie,
   RENEWAL_PROOF_FAILED_EVENT,
   ridesOwnSession,
   settleUnprovenRenewal,
@@ -258,6 +266,96 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     }
   }
 
+  /** The identity questions of every live run (`broker-identity-baseline.ts`). */
+  private readonly identityBaselines = new IdentityBaselines(this.runtime)
+  /** Run -> where its host-made identity reads are stored (`bindRunHostExchanges`). */
+  private readonly hostExchangeSinks = new Map<string, HostExchangeSink>()
+
+  /** Store every identity read the host sends for run `runId` through `sink`, until the run is disposed. */
+  bindRunHostExchanges(runId: string, sink: HostExchangeSink): void {
+    this.hostExchangeSinks.set(normalizeRunKey(runId), sink)
+  }
+
+  /** The stored id of one host-made read; `null`: nothing stores this run's exchanges. */
+  private recordHostExchange(
+    exchangeKind: HostExchangeKind,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    exchange: BrokerExchangeResult,
+  ): string | null {
+    const sink = this.hostExchangeSinks.get(this.resolveScopeRunKey(req, grant))
+    if (sink === undefined) return null
+    const attribution = {
+      ...{ exchangeKind, forkId: exchangeUniverseIdOf(egressUniverseOf(req.forkDial)) },
+      ...(req.assignmentId !== undefined ? { workerId: req.assignmentId } : {}),
+    }
+    return sink({ exchange, secrets: this.collectRequestSecrets(req, grant), attribution })
+  }
+
+  private runEventOf(runKey: string, grant: Grant): CustodyHost['event'] {
+    return (kind, message, detail) =>
+      (this.options.storage ?? grant.storage)?.event(
+        runKey === 'default' ? null : runKey,
+        kind,
+        message,
+        detail,
+      )
+  }
+
+  /** One host-made identity read and its whole body before redaction (`null`: the broker did not keep all of it). */
+  private async askAsHost(
+    read: BrokerHttpRequest,
+    grant: Grant,
+    signal: AbortSignal,
+    options: Omit<Parameters<RequestBroker['executePreparedHttp']>[4], 'bypassConcurrency'>,
+  ): Promise<{ readonly res: BrokerExchangeResult; readonly body: string | null }> {
+    const got: { body: CapturedResponseBody | null } = { body: null }
+    const res = await this.executePreparedHttp(
+      null,
+      { ...read, onRawResponse: raw => (got.body = readCompleteBrokerBody(raw)) },
+      grant,
+      signal,
+      { bypassConcurrency: true, reauthAttempted: true, ...options },
+    )
+    return { res, body: got.body?.kind === 'complete' ? got.body.text : null }
+  }
+
+  /**
+   * Before the first persona hop of a run on an origin gets its jar, ask the app once who each caller is
+   * (`IdentityBaselines`). A lab fork, a host probe and a hop that alters its session never start or wait for it.
+   */
+  protected async ensureIdentityBaseline(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+  ): Promise<void> {
+    const { personas } = grant
+    if (s.personaHandle === undefined || req.forkDial !== undefined || !ridesOwnSession(req)) return
+    if (req.probeClass === PERSONA_LIVENESS_PROBE_CLASS || personas === undefined) return
+    const runKey = this.resolveScopeRunKey(req, grant)
+    if (runKey === 'default') return
+    const x = { origin: s.initialOrigin, personas, from: req }
+    const event = this.runEventOf(runKey, grant)
+    const inputOf = (signal: AbortSignal): IdentityBaselineInput => ({
+      ...x,
+      ask: async read => {
+        const { res, body } = await this.askAsHost(read, grant, signal, { identityBaseline: true })
+        this.recordHostExchange('host_identity_read', read, grant, res)
+        return { status: res.status, body, exchange: res }
+      },
+      releaseVisitorJar: session => void this.releaseRoundSessionJar(runKey, session),
+      note: (pathAndQuery, reader, answer) =>
+        this.authCustody.identityReads.note(
+          { runKey, origin: x.origin, pathAndQuery },
+          reader,
+          answer,
+          { event },
+        ),
+      event,
+    })
+    await this.identityBaselines.ensure(runKey, x, inputOf, s.signal ?? s.deadline)
+  }
+
   /** Identity reads in flight, by jar: hops of one jar wait for the one read (`proveHopRenewal`). */
   private readonly renewalProofs = new Map<string, Promise<void>>()
 
@@ -277,20 +375,13 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const ledger = this.wireAuthCustody.renewed(runKey)
     if (ledger.unprovenOn(store) === null) return
     const signal = s.signal ?? s.deadline
-    const event: CustodyHost['event'] = (kind, message, detail) =>
-      (this.options.storage ?? grant.storage)?.event(
-        runKey === 'default' ? null : runKey,
-        kind,
-        message,
-        detail,
-      )
+    const event = this.runEventOf(runKey, grant)
     const persona = grant.personas?.get(personaHandle)
     const credential = {
       personaCookieRaw: headerCI(s.personaHeaders, 'cookie'),
       ...{ persona, login: s.effectivePersona },
     }
-    const wouldSend = (pathAndQuery: string): ReadonlyMap<string, string> | null => {
-      if (Object.keys(s.personaHeaders ?? {}).some(k => k.toLowerCase() !== 'cookie')) return null
+    const wouldSend = (pathAndQuery: string): ReadonlyMap<string, string> => {
       const url = new URL(pathAndQuery, s.initialOrigin)
       const { mergedCookies } = mergeHopCookies({
         ...{ ...credential, url, isCrossSiteHop: false, activeMethod: 'GET' },
@@ -301,19 +392,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         [...mergedCookies].map(([k, v]) => [k, this.wireAuthCustody.bind(runKey, v.trim())]),
       )
     }
-    const ask = async (pathAndQuery: string, as: 'persona' | 'signed_out') => {
-      const got: { body: CapturedResponseBody | null } = { body: null }
-      const read = identityReadRequest(req, { origin: s.initialOrigin, pathAndQuery }, as)
-      const res = await this.executePreparedHttp(
-        null,
-        { ...read, onRawResponse: raw => (got.body = readCompleteBrokerBody(raw)) },
-        grant,
-        signal,
-        { bypassConcurrency: true, reauthAttempted: true, renewalProof: true },
-      )
-      const body = got.body?.kind === 'complete' ? got.body.text : ''
+    const ask = async (pathAndQuery: string, only: readonly ProofCookie[]) => {
+      const read = identityReadRequest(req, { origin: s.initialOrigin, pathAndQuery })
+      const { res, body } = await this.askAsHost(read, grant, signal, {
+        ...{ renewalProof: true, renewalProofOnlyCookies: only, credentialPlace: 'cookie' },
+      })
+      const exchangeId = this.recordHostExchange('host_renewal_proof', read, grant, res)
       const atoms = res.wireAuth?.wireCredentialAtoms ?? []
-      return { status: res.status, mediaType: res.mediaType, body, atoms }
+      return { status: res.status, body, atoms, exchangeId }
     }
     const reads = this.authCustody.identityReads
     const inFlight = this.renewalProofs.get(jar.jarKey)
@@ -413,6 +499,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   /** Per-run cleanup also releases the run's persona-keeper entries (the broker outlives runs). */
   override disposeRun(runId: string): void {
     super.disposeRun(runId)
+    this.identityBaselines.disposeRun(normalizeRunKey(runId))
+    this.hostExchangeSinks.delete(normalizeRunKey(runId))
     this.personaKeeper?.disposeRun(normalizeRunKey(runId))
     this.lineageRegistry.disposeRun(normalizeRunKey(runId))
     this.sessionEnds.disposeRun(normalizeRunKey(runId))
@@ -720,6 +808,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       wireDeadline: new ExchangeWireDeadline(this.runtime),
       includePersona: false,
       ...{ discardResponseCookies: false, crossSite: null, loginRide: 'whole' },
+      identityBaseline: false,
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,

@@ -651,6 +651,10 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       raceBurst?: boolean
       /** The host's own identity read (`broker-renewal-proof.ts`): it rides the unproven cookie it asks about. */
       renewalProof?: boolean
+      /** The cookies that read asks about: it carries them, by exact value, and no other credential. */
+      renewalProofOnlyCookies?: readonly { readonly name: string; readonly valueHmac: string }[]
+      /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
+      identityBaseline?: boolean
     },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.

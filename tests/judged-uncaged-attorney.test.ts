@@ -239,6 +239,7 @@ describe('1. close ordering', () => {
         broker: {
           runtime: liveHostRuntime,
           bindRunEgressSeal: () => undefined,
+          bindRunHostExchanges: () => undefined,
           executeHttp: async () => Promise.reject(new Error('no network')),
         } as never,
         personaAuth,

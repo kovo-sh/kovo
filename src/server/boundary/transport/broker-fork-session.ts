@@ -29,6 +29,7 @@ import {
   type CheckAnswer,
   type SignedOutDifferential,
 } from '../auth/signed-out-differential.ts'
+import { personaVerifyPathOn } from '../custody/persona-verify-path.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
@@ -103,16 +104,10 @@ export interface ForkPageReads {
 }
 
 /** The page a sign-in of `persona` is verified on, when `origin` serves it. */
-export function signedInPageOf(
+export const signedInPageOf = (
   persona: ResolvedPersona | undefined,
   origin: CanonicalOrigin,
-): string | null {
-  const { verifyPath, verifyOrigin } = persona?.loginConfig ?? {}
-  const page = verifyPath
-    ? URL.parse(verifyPath, verifyOrigin ?? origin)
-    : URL.parse(persona?.livenessCalibration?.url ?? '')
-  return page !== null && page.origin === origin ? `${page.pathname}${page.search}` : null
-}
+): string | null => personaVerifyPathOn(persona, origin)
 
 /** One wire answer as a side of the comparison (`redirect`: where a `3xx` points, without its query). */
 export const forkPageAnswer = (
