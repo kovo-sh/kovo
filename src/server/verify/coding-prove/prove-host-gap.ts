@@ -36,6 +36,7 @@ import {
   liveIntakeOf,
   namesReviewStanding,
   PLANT_CANARY_MOVE,
+  shownIntakeOf,
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
@@ -388,7 +389,7 @@ function withReviewStanding(
   )
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
   const intake = intakes.find(i => i.kind === 'live_effect') ?? intakes[0]!
-  const result = withNextMove(settled, intake, isOwnCreate)
+  const result = withNextMove(settled, shownIntakeOf(intake, state), isOwnCreate)
   if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
   const { facts } = result
   switch (facts?.kind) {

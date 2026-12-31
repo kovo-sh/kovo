@@ -128,6 +128,18 @@ const hop = (
   ...over,
 })
 const PROBE = hop('p', 'member_a', 'GET', DOC, 200, { id: 7, title: 'Plan' })
+const DENIED = hop('peer', 'admin', 'GET', DOC, 403, {})
+const SHARE = hop(
+  'g',
+  'owner_a',
+  'POST',
+  `${DOC}/shares`,
+  201,
+  { id: 's41', to: 'member_a' },
+  {
+    requestBody: { to: 'member_a' },
+  },
+)
 const capsule = (facts: readonly KisFact[], oracle = 'access_control'): KernelInputSnapshotV1 =>
   ({
     schemaVersion: 1,
@@ -155,6 +167,17 @@ const capsule = (facts: readonly KisFact[], oracle = 'access_control'): KernelIn
   }) as unknown as KernelInputSnapshotV1
 const hintOf = (s: KernelInputSnapshotV1): string =>
   liveIntakeHintOf(liveIntakeOf(() => s, 'run', WIRE_ONLY))
+
+test('a polluted round names the write behind it and stays refused; a clean one names none', () => {
+  const polluted = capsule([SHARE, DENIED, PROBE])
+  const intake = liveIntakeOf(() => polluted, 'run', WIRE_ONLY)
+  assert.ok(intake.kind === 'refused' && intake.reason === 'intervening_state_pollution')
+  assert.match(
+    liveIntakeHintOf(intake),
+    /The state change came from: POST \/api\/docs\/7\/shares -> 201 \(exchanges g\)\./,
+  )
+  assert.doesNotMatch(hintOf(capsule([DENIED, PROBE])), /state change came from/)
+})
 
 test('a defect claim answered like its safe twin is sent to a sink oracle', () => {
   assert.match(
