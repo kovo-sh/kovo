@@ -8,6 +8,7 @@ import {
   briefLeasePaths,
   formatLeaseBriefTelemetry,
   injectLeaseWithTurn0Neighborhood,
+  kernelLinesBytes,
 } from './dispatch-lease-prompt-inject.mts'
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './dispatch-lease-rules.mts'
 import { applyPathPreflight, indexTrackedFiles, listTrackedFiles } from './dispatch-preflight.mts'
@@ -21,6 +22,7 @@ import {
   targetLockDir,
 } from './kovo-dispatch-helpers.mjs'
 import { buildJobPlan } from './kovo-dispatch-job-plan.mts'
+import { isKernelJob } from './kovo-dispatch-kernel-launch.mts'
 import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { premergePlan } from './kovo-dispatch-preflight-review.mjs'
 import { KovoDispatchUsageError } from './kovo-dispatch-results.mjs'
@@ -140,7 +142,10 @@ export function buildDispatchPlan(
     const injectedRules = rules.map(r => r.relPath)
     const briefBytes = Buffer.byteLength(prompt)
     const audit = job.auditBranch ? `\n\n${auditBriefSection(job.auditBranch)}` : ''
-    const room = MAX_PROMPT_BYTES - briefBytes - Buffer.byteLength(audit) - 2
+    const leaseGlobs = leaseByStream.get(job.stream)
+    const kernelJob = isKernelJob(job, opts)
+    const kernelBytes = leaseGlobs && kernelJob ? kernelLinesBytes(leaseGlobs) : 0
+    const room = MAX_PROMPT_BYTES - briefBytes - Buffer.byteLength(audit) - 2 - kernelBytes
     const section = briefBytes ? formatInjectedRulesSection(rules, room) : ''
     const suffix = (section && `\n\n${section}`) + audit
     if (injectedRules.length && !section && briefBytes > 0 && briefBytes <= MAX_PROMPT_BYTES) {
@@ -158,20 +163,23 @@ export function buildDispatchPlan(
       prompt,
       tracked,
       countLines,
-      MAX_PROMPT_BYTES - Buffer.byteLength(suffix),
+      MAX_PROMPT_BYTES - Buffer.byteLength(suffix) - kernelBytes,
     )
     const seamOff = opts.noSeamPreamble || Boolean(ctx.external)
     // DAG lease -> host lease section + Turn-0 neighborhood, budgeted behind rule pointers and the seam preamble.
-    const leaseGlobs = leaseByStream.get(job.stream)
     if (leaseGlobs) {
       const seamBytes =
         job.mode === 'implement' && !seamOff ? Buffer.byteLength(SEAM_CONTRACT_PREAMBLE) + 3 : 0
+      const promptRoom = MAX_PROMPT_BYTES - Buffer.byteLength(suffix)
+      // A brief the seam preamble cannot join anyway keeps no room for it.
+      const seamFits = Buffer.byteLength(pre.prompt) + seamBytes <= promptRoom
       const leased = injectLeaseWithTurn0Neighborhood({
         promptText: pre.prompt,
         lease: leaseGlobs,
-        allowKernel: kernel.allowKernel === true,
+        allowKernel: kernelJob,
         symbols,
-        maxBytes: MAX_PROMPT_BYTES - Buffer.byteLength(suffix) - seamBytes,
+        maxBytes: seamFits ? promptRoom - seamBytes : promptRoom,
+        kernelMaxBytes: promptRoom,
       })
       process.stderr.write(`${formatLeaseBriefTelemetry(job.stream, leased)}\n`)
       pre.prompt = leased.injection.promptText

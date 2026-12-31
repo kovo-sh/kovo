@@ -29,7 +29,7 @@ const BOUNCE = {
 
 type StopAt = 'never' | 'bounce' | 'rebase' | 'repair-setup'
 
-async function run(t: TestContext, stopAt: StopAt) {
+async function run(t: TestContext, stopAt: StopAt, kernel = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-dag-abort-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -39,6 +39,11 @@ async function run(t: TestContext, stopAt: StopAt) {
     execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args])
   mkdirSync(join(repo, 'scripts'))
   writeFileSync(join(repo, 'scripts', 'kovo-dispatch.mjs'), '// stub\n')
+  if (kernel)
+    writeFileSync(
+      join(repo, 'scripts', 'kernel-manifest.json'),
+      JSON.stringify({ files: ['a.ts'] }),
+    )
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
   git('checkout', '-q', '-b', BRANCH)
@@ -53,6 +58,7 @@ async function run(t: TestContext, stopAt: StopAt) {
     promptFile: join(root, 'brief.md'),
     model: 'opus',
     mode: 'implement',
+    ...(kernel ? { lease: ['a.ts'], allowKernel: true } : {}),
   }
   writeFileSync(manifest, JSON.stringify({ jobs: [job] }))
 
@@ -115,6 +121,12 @@ async function run(t: TestContext, stopAt: StopAt) {
 test('without a stop the bounced branch gets its repair worker', async t => {
   const r = await run(t, 'never')
   assert.ok(r.workers.length > 1, r.err)
+})
+
+test('the bounced branch of a kernel job gets its repair worker too: the launch check never refuses it', async t => {
+  const r = await run(t, 'never', true)
+  assert.ok(r.workers.length > 1, r.err)
+  assert.doesNotMatch(r.err, /KERNEL_LEASE_NEEDS_FLAG/)
 })
 
 for (const at of ['bounce', 'rebase', 'repair-setup'] as const)
