@@ -87,7 +87,8 @@ async function labOf(t, lab, refuse = new Map()) {
       ...{ env: {}, homedir: home, cwd: repo, sleep: async () => {} },
       ...{ stdout: s => (out += s), stderr: s => (out += s) },
       personaIo: {
-        readStdin: async () => one?.password ?? assert.fail('no password is read'),
+        readStdin: async () =>
+          one === null ? assert.fail('no password is read') : { kind: 'text', text: one.password },
         prompt: async () => assert.fail('no password is asked for'),
         fetch: async () => assert.fail('no other service is called'),
       },
