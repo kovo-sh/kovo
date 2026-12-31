@@ -18,8 +18,8 @@
  * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe,
  * or only made the record it addresses, or whose token the actor read off the app, or that an anonymous caller sent before an
  * anonymous probe it is not linked to, or is an earlier step of the actor's own chain or an edit of what the probed user may do,
- * neither of which helped the actor on the wire (`wordTieReaderOf` decides all of these). The review intake shows its raw exchange to the reviewer
- * (`WindowGrantReading`); every other reader counts it as pollution.
+ * neither of which helped the actor on the wire (`wordTieReaderOf` decides all of these). The review intake shows its raw
+ * exchange to the reviewer (`WindowGrantReading`); every other reader counts it as pollution.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'

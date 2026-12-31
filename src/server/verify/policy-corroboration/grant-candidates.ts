@@ -628,7 +628,7 @@ export type WordTie = Extract<
  * whose request names the probed object off the probed path and opens it to no audience, and the one exchange that minted
  * the token the probe rode, by the token's own HMAC, whoever sent it. `target_principal_write`: somebody else's edit of the
  * account of the user the probe addresses. Either stays `tied` when it names the actor, handed it more than the id of a
- * record, or may have lifted its refusal. A tied grant beside one still counts, and so does the mint of any other token.
+ * record, may have set its session, or may have lifted its refusal. A tied grant beside one still counts, and so does the mint of any other token.
  *
  * An anonymous probe has no account a write could belong to: that nobody signed in sent either says nothing. So an
  * anonymous write before it is tied only by what the wire shows (`anonymousTieOf`).
@@ -711,6 +711,7 @@ export function wordTieReaderOf(
     helpsActor: f =>
       reach.actor(f) ||
       mayHaveUnlocked(f, round) ||
+      mayHaveSetCredentialOf(f, probe) ||
       !ofActor.every(r => r === f || round.isBefore(r, f) || handedOnlyRecordIds(f, r)),
     // The record a write made is no earlier target: only its request says what it was aimed at.
     namesTarget: ({ responseBody: _body, responseJson: _json, ...sent }) => namesTarget(sent),

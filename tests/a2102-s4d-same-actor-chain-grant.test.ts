@@ -244,6 +244,10 @@ describe('CLEAN: a write that may have helped the actor still pollutes', () => {
       }),
     ],
     ['it opened the object to an audience', round([strip({}, { visibility: 'public' })])],
+    [
+      'it set the actor a cookie',
+      round([strip({ responseHeaders: { ...JSON_TYPE, 'set-cookie': 'sid=1' } })]),
+    ],
     ['the host flagged it', round([strip({ isShareOrGrantMutation: true })])],
     ['sent by nobody recorded', round([strip({ actorPersona: null })])],
     [

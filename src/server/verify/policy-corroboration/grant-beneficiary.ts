@@ -12,7 +12,7 @@ import { segmentsNamedBy, sentLeavesOf } from './record-id-handover.ts'
 import { identitiesOf, sharesAccount } from './shared-account.ts'
 
 export type GrantBeneficiary =
-  /** The actor: it names the actor, handed it a value, or came after the actor was refused the probed request. */
+  /** The actor: it names the actor, handed it a value or a session, or came after the actor was refused the probed request. */
   | 'actor'
   /**
    * Whoever may reach the probed object: the write names it beside a visibility argument or a public value, or lands on the
@@ -28,7 +28,7 @@ export type GrantBeneficiary =
 
 /** What the caller reads off the round for one write. */
 export interface BeneficiaryReading {
-  /** `f` names the actor, handed it something it could redeem, or may have lifted a refusal of the probed request. */
+  /** `f` names the actor, handed it a value or a session, or may have lifted a refusal of the probed request. */
   readonly helpsActor: (f: KisFact) => boolean
   /** `f` names what the probe names, by more than a scope both ran under. */
   readonly namesTarget: (f: KisFact) => boolean
