@@ -13,7 +13,6 @@ import {
   type BoundCallbackListener,
   type BoundDnsListener,
   type CallbackServer,
-  closeListener,
   type InternalListener,
   listenCanaryServer,
   type PublicBase,
@@ -154,6 +153,11 @@ export function toReadbackJsonUrl(readbackUrl: string): string {
   const base = qIdx >= 0 ? readbackUrl.slice(0, qIdx) : readbackUrl
   const query = qIdx >= 0 ? readbackUrl.slice(qIdx) : ''
   return base.toLowerCase().endsWith('.json') ? readbackUrl : `${base}.json${query}`
+}
+
+async function closeListener({ server }: BoundCallbackListener): Promise<void> {
+  server.closeAllConnections()
+  await new Promise<void>(resolve => server.close(() => resolve()))
 }
 
 export abstract class CanaryBrokerListenerBase {

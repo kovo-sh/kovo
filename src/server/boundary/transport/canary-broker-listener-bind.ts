@@ -54,11 +54,6 @@ export type PublicBase =
   | { readonly phase: 'waiting'; readonly configured: string }
   | { readonly phase: 'resolved'; readonly configured: string; readonly url: string }
 
-export async function closeListener({ server }: BoundCallbackListener): Promise<void> {
-  server.closeAllConnections()
-  await new Promise<void>(resolve => server.close(() => resolve()))
-}
-
 /**
  * A listening server from `create` on exactly `host:port` (port 0: a free one the OS picks). Each attempt listens on a
  * fresh server and closes it when the bind is refused; a port still held after the last attempt rejects, so a requested
