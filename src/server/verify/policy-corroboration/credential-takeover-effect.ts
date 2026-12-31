@@ -18,19 +18,23 @@ import {
   outcomeIsClientRejection,
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
+import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
+import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { isJarAccountPersona } from '../coding-prove/persona-aliases.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { SealedJarTakeoverFact } from '../replay/kis-takeover-db-codecs.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
-import { identitiesOf } from './shared-account.ts'
+import { identitiesOf, sharesAccount } from './shared-account.ts'
 import {
+  argumentValuesOf,
   claimReferencedIds,
   decodedRequestOf,
   isAnonymousKisFact,
   isSameOperation,
   isTypedForbiddenFact,
+  objectArgsOf,
   outcomeExchangeOf,
   principalOf,
   responseLeavesOf,
@@ -134,6 +138,27 @@ function isAnothersAccount(
   )
 }
 
+/**
+ * The sign-in names the target's account and no other persona's, by the identities the host attests. A read cannot stand in
+ * for this: a workspace record shows its owner to every member. A bare number in a request may count anything.
+ */
+function signsInAsTarget(
+  snapshot: KernelInputSnapshotV1,
+  { login }: Ceremony,
+  target: string,
+): boolean {
+  const args = objectArgsOf(login, decodedRequestOf(login))
+  if (args === null) return false
+  const sent = new Set([...argumentValuesOf(JSON.stringify(args))].map(selfIdNorm))
+  const isNamed = (persona: string): boolean =>
+    [...identitiesOf(snapshot, persona)].some(id => sent.has(id) && !isNumericSegment(id))
+  const attested = snapshot.runGrantCustody?.personaIdentities ?? []
+  return (
+    isNamed(target) &&
+    attested.every(({ persona }) => !isNamed(persona) || sharesAccount(snapshot, persona, target))
+  )
+}
+
 /** The fresh session was shown an identity the host attests for the target, where the target's own read shows it. */
 function readsAttestedAccount(
   snapshot: KernelInputSnapshotV1,
@@ -187,6 +212,7 @@ function isHandedOver(snapshot: KernelInputSnapshotV1, steps: Ceremony, target: 
     case 'unauthenticated':
       return (
         isTokenGatedWrite(snapshot, steps, sender.wrongToken, target) &&
+        signsInAsTarget(snapshot, steps, target) &&
         readsAttestedAccount(snapshot, steps, target)
       )
     default:

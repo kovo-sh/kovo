@@ -194,6 +194,12 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
       },
     },
     {
+      // The outer process starts, but cannot start bash.
+      name: 'inner-spawn-error',
+      fault: 'spawn',
+      opts: { bundle: true, exit: 0, extraEnv: { PATH: '/nonexistent' } },
+    },
+    {
       // The real timeout path: the replay's own command carries the liveness bound; a 300ms stand-in fires it.
       name: 'timeout',
       fault: 'timeout',

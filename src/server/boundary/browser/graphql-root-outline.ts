@@ -3,7 +3,7 @@
  * operation and fragment head with its root selections, without argument lists, nested selection sets and comments. The ONE
  * parser then reads it, so it types, selects and names the operation as it does for a short document.
  *
- * Discovery only: it names a captured frame's operation. The kernel's GraphQL codec keeps such a document `opaque`.
+ * Discovery and recorded-wire joins only. The kernel's GraphQL codec keeps such a document `opaque`.
  */
 
 /** Index past the string or block string that opens at `at` (`-1`: it never closes). */
@@ -32,7 +32,7 @@ function closerOf(c: string): string | null {
 }
 
 /** Index past the bracket group that opens at `at` (`-1`: it never closes, or its brackets do not pair up). */
-function groupEnd(source: string, at: number): number {
+function groupEnd(source: string, at: number, onArguments: () => void): number {
   const closers: string[] = []
   let i = at
   while (i < source.length) {
@@ -47,6 +47,7 @@ function groupEnd(source: string, at: number): number {
       continue
     }
     const closer = closerOf(c)
+    if (c === '(') onArguments()
     if (closer !== null) closers.push(closer)
     else if (c === ')' || c === ']' || c === '}') {
       if (closers.pop() !== c) return -1
@@ -62,8 +63,14 @@ function isNameChar(c: string): boolean {
 }
 
 /** `null`: a string or bracket group never closes, so the text is no whole document. */
-export function graphqlRootOutline(source: string): string | null {
+export function graphqlRootOutline(
+  source: string,
+): { readonly document: string; readonly hasArgumentGroups: boolean } | null {
   const out: string[] = []
+  let hasArgumentGroups = false
+  const onArguments = (): void => {
+    hasArgumentGroups = true
+  }
   // Open selection sets the outline keeps: a definition's own, and those of inline fragments at its root.
   let sets = 0
   // After `...`: whether a named spread or an inline fragment follows is still open, or the fragment's own set is next.
@@ -79,9 +86,12 @@ export function graphqlRootOutline(source: string): string | null {
       i = commentEnd(source, i)
       out.push(' ')
     } else if (c === '(' || (c === '{' && sets > 0 && spread === 'none')) {
-      i = groupEnd(source, i)
+      i = groupEnd(source, i, onArguments)
       if (i < 0) return null
       out.push(' ')
+    } else if (c === ' ' || c === '\t' || c === '\r' || c === '\n' || c === ',') {
+      if (out.at(-1) !== ' ') out.push(' ')
+      i += 1
     } else if (source.startsWith('...', i)) {
       spread = 'opened'
       out.push('...')
@@ -97,11 +107,12 @@ export function graphqlRootOutline(source: string): string | null {
       if (c === '{') {
         sets += 1
         spread = 'none'
-      } else if (c === '}') sets -= 1
-      else if (c === '@' && spread === 'opened') spread = 'inline'
+      } else if (c === '}') {
+        if (--sets < 0) return null
+      } else if (c === '@' && spread === 'opened') spread = 'inline'
       out.push(c)
       i += 1
     }
   }
-  return out.join('')
+  return sets === 0 ? { document: out.join(''), hasArgumentGroups } : null
 }

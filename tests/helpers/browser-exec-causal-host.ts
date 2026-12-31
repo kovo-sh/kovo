@@ -33,6 +33,7 @@ import {
   sealedDocumentLoadOf,
   settleSealedBrowserExec,
 } from '../../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
+import { ANONYMOUS_PERSONA } from '../../src/server/verify/coding-prove/persona-aliases.ts'
 import type { CodingProveHostOptions } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type {
@@ -195,7 +196,8 @@ export function sealedProveRun(
       rawRequestBody: hop.body,
       responseHeaders: { ...hop.responseHeaders },
       rawResponseBody: hop.responseBody,
-      actor: persona,
+      // As live egress records it: a hop that rode no persona names no actor.
+      actor: persona === ANONYMOUS_PERSONA ? null : persona,
       wireAuthCustody: brokerCustodyOf(credential, persona),
       startedAt,
       endedAt,

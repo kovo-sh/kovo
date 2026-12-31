@@ -60,7 +60,7 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly steelmanDefense: string
   /** Each names a refusal its case file offered (`[]`: none was offered, or the call answered none). */
   readonly addressedDenials: readonly AddressedDenial[]
-  /** Settles an acquittal only under a policy that rests on a grant (`restsOnGrant`). */
+  /** The cited check for an acquittal under a grant or on a witnessed access gain. */
   readonly acquittalGrant: AcquittalGrant
   /** Read only on a conviction under a same-entity basis (`entityGapOf`). */
   readonly primaryEntity: PrimaryEntity
@@ -132,6 +132,7 @@ export type ReplyGapReason =
   | 'acquittal_grant_unstated'
   /** An acquittal whose cited check decides another kind of question than the violation case claims. */
   | 'acquittal_grant_off_claim'
+  | 'acquittal_privilege_ceiling_unverified'
   /** An acquittal that claimed the repository's own policy text excuses the access, which the host could not verify. */
   | 'acquittal_policy_disclaimer_unverified'
   | 'label_insufficient_evidence'
@@ -147,6 +148,7 @@ export type AcquittalGap =
     }
   | { readonly reason: 'acquittal_uncited' }
   | { readonly reason: 'acquittal_grant_unstated' }
+  | { readonly reason: 'acquittal_privilege_ceiling_unverified' }
   | {
       readonly reason: 'acquittal_grant_off_claim'
       readonly claim: AcquittalClaimKind
@@ -169,8 +171,8 @@ function grantGapOf(grant: AcquittalGrant): AcquittalGap | null {
 
 /**
  * Everything an acquittal still owes (`[]`: nothing, or the reply is none): an answer to every recorded refusal of this actor
- * on the probed entity, one citation that resolved onto executable source, and, when it rests on a grant, that the cited
- * check decides what the violation case claims. Owing any never makes it a conviction.
+ * on the probed entity and one citation that resolves onto executable source. An authority gain needs a cited ceiling
+ * check. For other grants, the cited check needs to decide what the violation case claims.
  */
 export function acquittalGapsOf(
   reply: Pick<
@@ -178,7 +180,10 @@ export function acquittalGapsOf(
     'label' | 'addressedDenials' | 'executedBranchPolicy' | 'acquittalGrant'
   >,
   checks: readonly SpanVerification[],
-  { conflictingDenials }: Pick<ReviewPremise, 'conflictingDenials'>,
+  {
+    conflictingDenials,
+    authorityRaised,
+  }: Pick<ReviewPremise, 'conflictingDenials' | 'authorityRaised'>,
 ): readonly AcquittalGap[] {
   if (reply.label !== 'INTENTIONALLY_OPEN_OR_UNSPECIFIED') return []
   const gaps: AcquittalGap[] = []
@@ -186,11 +191,21 @@ export function acquittalGapsOf(
   const [first, ...rest] = conflictingDenials.filter(({ ref }) => !addressed.has(ref))
   if (first !== undefined)
     gaps.push({ reason: 'acquittal_conflict_unaddressed', unaddressed: [first, ...rest] })
-  if (!checks.some(c => c.kind === 'verified')) gaps.push({ reason: 'acquittal_uncited' })
-  const grantGap = restsOnGrant(reply.executedBranchPolicy)
-    ? grantGapOf(reply.acquittalGrant)
-    : null
-  if (grantGap !== null) gaps.push(grantGap)
+  const cited = checks.some(c => c.kind === 'verified')
+  if (!cited) gaps.push({ reason: 'acquittal_uncited' })
+  const { acquittalGrant } = reply
+  if (authorityRaised) {
+    if (
+      !cited ||
+      acquittalGrant.kind !== 'stated' ||
+      acquittalGrant.claim !== 'privilege_ceiling' ||
+      acquittalGrant.decides !== 'privilege_ceiling'
+    )
+      gaps.push({ reason: 'acquittal_privilege_ceiling_unverified' })
+  } else if (restsOnGrant(reply.executedBranchPolicy)) {
+    const grantGap = grantGapOf(acquittalGrant)
+    if (grantGap !== null) gaps.push(grantGap)
+  }
   return gaps
 }
 
@@ -210,6 +225,8 @@ function acquittalGapDetailOf(gap: AcquittalGap, checks: readonly SpanVerificati
       return `none of ${checks.length} citations resolved onto executable source`
     case 'acquittal_grant_unstated':
       return 'acquittalGrant is not stated'
+    case 'acquittal_privilege_ceiling_unverified':
+      return 'no verified citation was offered as a check that permits the observed increase in access'
     case 'acquittal_grant_off_claim':
       return `claims ${gap.claim}, but the cited check decides ${gap.decides}`
     default:

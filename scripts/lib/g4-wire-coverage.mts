@@ -108,6 +108,7 @@ export async function runG4GateBypassed(
         thinWireEffectOf(s.snapshot, { runId: lead.runId, port: { kind: 'wire_only' } }),
       ),
       effectPlane: 'state',
+      authorityRaised: false,
       conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
     }
     const invocation = await argued(port, {

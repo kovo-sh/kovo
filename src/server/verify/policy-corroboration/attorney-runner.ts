@@ -358,13 +358,12 @@ const settle = (
 /** The one caller of `record`, and of `onAbstain` for an argued case. */
 function recordSettled(
   pass: Tier2JudgedPass,
-  { lead, question, shownDenials, shown, entry }: BriefedCase,
+  { lead, shown, entry }: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
   const { verdict, reply } = settled.review
   switch (verdict.tier) {
     case 'abstain': {
-      const ref = { lead, question, shownDenials }
       const outcome: AbstainedOutcome = {
         kind: 'abstain',
         abstention: {
@@ -372,7 +371,7 @@ function recordSettled(
           assessment: verdict,
           reply,
           observedDenialCount: shown.denials,
-          acquittalKey: sealAcquittal(pass.repo.intakeHeadSha, ref, settled),
+          acquittalKey: sealAcquittal(pass.repo.intakeHeadSha, entry, settled),
         },
       }
       pass.onAbstain(outcome)

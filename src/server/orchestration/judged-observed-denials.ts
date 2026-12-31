@@ -136,6 +136,10 @@ function requestKindOf(
 const isTypedRefusal = (fact: ObservedExchangeFact | ObservedCallFact): boolean =>
   callOf(fact)?.isTypedRefusal === true
 
+/** The outline is for case-file joins. The recorded row still carries its whole-request reading. */
+const forCaseFile = <T extends DecodedWire>(wire: T): T =>
+  wire.graphqlJoin === null ? wire : { ...wire, ...wire.graphqlJoin }
+
 /**
  * A `403` on a REST read naming no object, or only a query (the case file shows that one only when it filters by an id the
  * probed record held), which never served the refused persona either, before or after a role grant (that
@@ -169,8 +173,9 @@ export function observedDenialIndexOf(
   const groups = new Map<string, RouteGroup>()
   for (const row of input.rows) {
     const handle = row.personaHandle ?? null
-    const wire = handle === null ? null : readWireOf(row)
-    if (handle === null || wire === null) continue
+    const recorded = handle === null ? null : readWireOf(row)
+    if (handle === null || recorded === null) continue
+    const wire = forCaseFile(recorded)
     const { status, opId } = wire
     const typed = wire.reading === 'refused_document' && wire.call !== null
     const refused = typed || denialOutcomeOf(status) !== null
@@ -327,7 +332,8 @@ function identityReadIndexOf({
 ) => readonly IdentityReadFact[] {
   const isFlipped = flippedReaderOf(flips)
   const byOrigin = new Map<string, Map<string, IdentityRow>>()
-  for (const row of rows) {
+  for (const recorded of rows) {
+    const row = forCaseFile(recorded)
     const { personaHandle: handle, method, pathAndQuery, forkId, target } = row
     if (handle === null || row.reading !== 'served') continue
     if (!row.isReadOperation && !row.issuesCredential) continue

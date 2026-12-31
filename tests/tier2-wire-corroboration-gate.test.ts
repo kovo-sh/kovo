@@ -233,6 +233,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   const premise = {
     operation: { kind: 'decoded', effect: 'read' },
     effectPlane: 'state',
+    authorityRaised: false,
     conflictingDenials: [],
   } as const
   const base = {

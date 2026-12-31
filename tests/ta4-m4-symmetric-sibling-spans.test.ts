@@ -74,7 +74,12 @@ describe('1. blind by type and by content', () => {
       selectWireLeads({ rows: [{ id: DOC.id, snapshot: g4SnapshotOf(DOC) }], confirmed: [] })
         .leads[0]!,
     )
-    const ref = { lead, question: settledQuestionOf('tenancy_canary'), shownDenials: [] }
+    const ref = {
+      lead,
+      question: settledQuestionOf('tenancy_canary'),
+      shownDenials: [],
+      authorityRaised: false,
+    }
     // @ts-expect-error a first review may still be reopened, so it has no key
     const early = sealAcquittal('head', ref, first)
     assert.equal(early, null)

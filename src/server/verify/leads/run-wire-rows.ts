@@ -7,17 +7,34 @@
  *   - `hydrateWireFact` / `recordedReadsCapsuleOf` re-read whole bodies only for the recorded reads that rank a run's
  *     principals, and for the earlier writes of the same universe that touch them.
  */
+import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
+import {
+  graphqlRequestByOutline,
+  graphqlSlotResultsOf,
+} from '../../boundary/browser/wire-frame-operation.ts'
 import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
-import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
+import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
-import { canonicalRouteKeyOf, type LeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  canonicalLeadOperationKey,
+  canonicalRouteKeyOf,
+  type LeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
-import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
+import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
+import { inspectGraphqlRequestSlots, type GraphqlSlotInfo } from '../../protocol/operation-ir.ts'
 import { operationCallIds } from '../../protocol/operation-calls.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { isRecord } from '../../protocol/wire-error.ts'
+import {
+  authDenialOf,
+  foldOutcome,
+  foldStatus,
+  outcomeIsOk,
+  statusAdmitsOk,
+} from '../../protocol/wire-outcome.ts'
 import { tryParseJson } from '../coding-prove/support/json-leaves.ts'
 import { RUN_CAPSULE_UNREADABLE } from '../policy-corroboration/state-pollution.ts'
 import { withRowUniverse } from '../policy-corroboration/fork-universe-scope.ts'
@@ -51,7 +68,7 @@ export interface WireTarget {
   readonly objectKey: string
   /** Every scalar the decoded arguments name; `null`: no narrower object than the path. */
   readonly values: ReadonlySet<string> | null
-  /** The GraphQL document(s) the request asked, token-exact; `null` on any other transport. */
+  /** The GraphQL document(s), token-exact or keyed by the whole wire request; `null` on any other transport. */
   readonly document: string | null
 }
 
@@ -105,6 +122,11 @@ export interface DecodedWire {
   readonly servesAnonymously: boolean
   /** The answer handed its caller a credential (`issuesCredential`): it may be a sign-in. */
   readonly issuesCredential: boolean
+  /** Root names recovered from an oversized GraphQL document, for case-file joins only. */
+  readonly graphqlJoin: Pick<
+    DecodedWire,
+    'operationKey' | 'opId' | 'call' | 'target' | 'reading' | 'isReadOperation' | 'namesNoObject'
+  > | null
 }
 
 /** Where one recorded exchange sits in its run. */
@@ -168,31 +190,43 @@ function factOf(row: WireRow, status: number): KisFact {
   }
 }
 
-/** The protocol calls of a request (GraphQL root fields, batch entries); none when it names no observed operation. */
-function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> {
-  const none = { calls: [], document: null }
-  const decoded = decodedRequestOf(f)
-  if (protocolOpIdOf(decoded.opId) === '' || !isObservedOperation(decoded)) return none
-  const slots = inspectGraphqlRequestSlots({
+const graphqlCallsOf = (slots: readonly GraphqlSlotInfo[]): readonly string[] =>
+  slots.flatMap(s =>
+    s.rootSelections.length === 0 ? [s.opId] : s.rootSelections.map(r => `${s.type}:${r.field}`),
+  )
+
+/** The calls and full document identity used for the ordinary wire reading and the advisory join. */
+function callsOf(f: KisFact) {
+  const req = {
     origin: f.origin,
     method: f.method,
     path: kisLosslessPathOf(f),
     ...(f.query ? { query: f.query } : {}),
-    ...(f.requestHeaders ? { headers: f.requestHeaders } : {}),
+    headers: f.requestHeaders,
     body: f.requestBody,
-  })
-  if (slots === null) return { calls: operationCallIds(decoded), document: null }
-  if (slots.some(s => s.truncated)) return none
-  return {
-    calls: slots.flatMap(s =>
-      s.rootSelections.length === 0 ? [s.opId] : s.rootSelections.map(r => `${s.type}:${r.field}`),
-    ),
-    document: JSON.stringify(slots.map(s => s.canonicalSignature)),
   }
+  const decoded = decodedRequestOf(f)
+  if (isObservedOperation(decoded) && protocolOpIdOf(decoded.opId) !== '') {
+    const slots = inspectGraphqlRequestSlots(req)
+    if (slots === null) return { calls: operationCallIds(decoded), document: null, outline: null }
+    if (!slots.some(s => s.truncated))
+      return {
+        calls: graphqlCallsOf(slots),
+        document: JSON.stringify(slots.map(s => s.canonicalSignature)),
+        outline: null,
+      }
+  }
+  const outline =
+    f.requestBody == null || typeof f.requestBody === 'string'
+      ? graphqlRequestByOutline(req, decoded)
+      : null
+  return { calls: [], document: null, outline }
 }
 
-function targetOf(f: KisFact): WireTarget {
-  const { calls, document } = callsOf(f)
+function targetOf(
+  f: KisFact,
+  { calls, document }: Pick<WireTarget, 'calls' | 'document'>,
+): WireTarget {
   const isCall = calls.length > 0
   const object = isCall ? probedObjectOf(NO_CAPSULE, f) : { kind: 'path' as const }
   const query = [...kisQueryPairsOf(f)].sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))
@@ -200,6 +234,61 @@ function targetOf(f: KisFact): WireTarget {
   const base = { path: f.path, calls, objectKey, document }
   if (object.kind === 'path') return { ...base, values: null }
   return { ...base, values: argumentValuesOf(object.key) }
+}
+
+/** A join uses the actual response and the whole recorded request's identity. The outline supplies only root names. */
+function outlinedJoinOf(
+  f: KisFact,
+  target: WireTarget,
+  outline: NonNullable<ReturnType<typeof graphqlRequestByOutline>>,
+  wireReading: WireReading,
+): NonNullable<DecodedWire['graphqlJoin']> {
+  const { decoded, slots, namesNoObject } = outline
+  const { opId, isReadOperation } = decoded
+  const path = pathAndQueryOf(f)
+  const document = createHash('sha256')
+    .update(JSON.stringify([path, f.requestBody]))
+    .digest('hex')
+  const joinTarget = {
+    ...target,
+    calls: graphqlCallsOf(slots),
+    document,
+    objectKey: JSON.stringify([target.objectKey, document]),
+  }
+  let reading = wireReading
+  if (outcomeIsOk(foldStatus(f.status))) {
+    reading = 'unanswered'
+    const body = f.responseBody
+    const results =
+      typeof body === 'string' && !carriesBrokerCutMark(f.responseHeaders)
+        ? graphqlSlotResultsOf(body, decoded.isBatch === true, slots.length)
+        : null
+    if (results !== null && typeof body === 'string') {
+      if (statusAdmitsOk(f.status, 'credit') && isTypedEnvelopeForbidden(f.status, body, decoded))
+        reading = 'refused_document'
+      else if (
+        slots.every(({ rootSelections }, i) => {
+          const { data, errors } = results[i]!
+          return (
+            isRecord(data) &&
+            rootSelections.length > 0 &&
+            (!Array.isArray(errors) || errors.length === 0) &&
+            rootSelections.every(({ responseKey }) => Object.hasOwn(data, responseKey))
+          )
+        })
+      )
+        reading = 'served'
+    }
+  }
+  return {
+    operationKey: canonicalLeadOperationKey(f.method, path, opId),
+    opId,
+    call: { opId, args: null },
+    target: joinTarget,
+    reading,
+    isReadOperation,
+    namesNoObject,
+  }
 }
 
 function readingOf(f: KisFact, { calls }: WireTarget): WireReading {
@@ -238,11 +327,13 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
   const { status } = row
   if (status === null) return null
   const fact = factOf(row, status)
-  const target = targetOf(fact)
+  const callReading = callsOf(fact)
+  const target = targetOf(fact, callReading)
   const decoded = decodedRequestOf(fact)
   const endpointKey = canonicalRouteKeyOf(row.method, pathAndQueryOf(fact), { kind: 'rest' })
   const isProtocolCall = target.calls.length > 0
   const isAnonymous = fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact)
+  const reading = readingOf(fact, target)
   return {
     status,
     endpointKey,
@@ -250,13 +341,17 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
     opId: isProtocolCall ? protocolOpIdOf(decoded.opId) : '',
     call: isProtocolCall ? protocolCallOf(fact) : null,
     target,
-    reading: readingOf(fact, target),
+    reading,
     isReadOperation: decoded.isReadOperation,
     namesNoObject: namesNoObject(fact),
     isAnonymous,
     anonymousHeadersKey: isAnonymous ? gateHeadersKeyOf(fact) : '',
     servesAnonymously: servesAnonymously(fact),
     issuesCredential: issuesCredential(fact),
+    graphqlJoin:
+      callReading.outline === null
+        ? null
+        : outlinedJoinOf(fact, target, callReading.outline, reading),
   }
 }
 

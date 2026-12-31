@@ -124,6 +124,7 @@ function host(
     exchanges,
     personas: ['alice', 'bob'],
     credentialOf: p => p,
+    declaredPrivilegeOf: () => 'low',
     port,
     log: undefined,
     budget: { remainingMs },

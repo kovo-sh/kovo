@@ -79,6 +79,7 @@ const decodeOn = (premise: ReviewPremise, basis = WRITE_BASIS) =>
 const UNSTATED: ReviewPremise = {
   operation: { kind: 'unstated' },
   effectPlane: 'state',
+  authorityRaised: false,
   conflictingDenials: [],
 }
 
@@ -110,7 +111,12 @@ describe('ReviewedOperation', () => {
   test('clean twin: a read the host decoded from the wire still vetoes a write restriction, which admits nothing', () => {
     const operation = operationOf(LIVE)
     assert.deepEqual(operation, { kind: 'decoded', effect: 'read' })
-    const decoded = decodeOn({ operation, effectPlane: 'state', conflictingDenials: [] })
+    const decoded = decodeOn({
+      operation,
+      effectPlane: 'state',
+      authorityRaised: false,
+      conflictingDenials: [],
+    })
     assert.ok(decoded.kind === 'fact_rejected')
     assert.equal(decoded.reason, 'restriction_basis_not_offered')
     assert.deepEqual([decoded.fault, decoded.detail], ['not_offered', WRITE_BASIS])
@@ -123,7 +129,12 @@ describe('ReviewedOperation', () => {
     const operations = [operationOf(missing), { kind: 'decoded', effect: 'write' }] as const
     for (const operation of operations)
       assert.equal(
-        decodeOn({ operation, effectPlane: 'state', conflictingDenials: [] }).kind,
+        decodeOn({
+          operation,
+          effectPlane: 'state',
+          authorityRaised: false,
+          conflictingDenials: [],
+        }).kind,
         'parsed',
         operation.kind,
       )
