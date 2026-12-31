@@ -62,6 +62,7 @@ function harness(round: 0 | 1) {
         truncatedFrames: 0,
         truncatedBytes: 0,
         captureTruncated: false,
+        closeFrameReceived: false,
         closeCode: null,
         closeReason: null,
         error: null,

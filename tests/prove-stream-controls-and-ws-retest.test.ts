@@ -89,6 +89,7 @@ function wsResult(
     truncatedBytes: 0,
     captureTruncated: false,
     originAttestation: null,
+    closeFrameReceived: closeCode !== null,
     closeCode,
     closeReason: null,
     error: null,

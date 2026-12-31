@@ -1292,6 +1292,7 @@ function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     receivedFrames: 1,
     totalBytes: 8,
     frames: [frame('sent', 'ping'), frame('received', 'pong')],
+    closeFrameReceived: true,
     closeCode: 1000,
     closeReason: null,
     error: null,
