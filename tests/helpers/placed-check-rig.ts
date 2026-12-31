@@ -58,7 +58,11 @@ export function rigFor(
     ...(o.offline ? { [o.offline]: null } : {}),
     ...o.probes,
   }
-  const rig = fanoutRig(t, { probes, files: TESTS, moreMacs: [MAC2, ...(o.offline ? [o.offline] : [])] })
+  const rig = fanoutRig(t, {
+    probes,
+    files: TESTS,
+    moreMacs: [MAC2, ...(o.offline ? [o.offline] : [])],
+  })
   if (o.change) rig.change(o.change)
   const genesis = spawnSync('git', ['-C', REPO, 'cat-file', 'commit', POOL_REPO_GENESIS])
   const written = spawnSync(

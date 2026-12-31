@@ -30,7 +30,10 @@ const checksOnMachines = (runs: readonly RigRun[], n: number) =>
 /** The most runs that `node` had at one time. */
 const mostAtOnce = (runs: readonly RigRun[], node: string) => {
   let now = 0
-  return Math.max(0, ...runs.filter(r => r.node === node).map(r => (now += r.phase === 'start' ? 1 : -1)))
+  return Math.max(
+    0,
+    ...runs.filter(r => r.node === node).map(r => (now += r.phase === 'start' ? 1 : -1)),
+  )
 }
 const ended = (runs: readonly RigRun[], kind: RigRun['kind']) =>
   runs.filter(r => r.kind === kind && r.phase === 'end').length
