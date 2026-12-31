@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { createBatchDispatch } from '../scripts/lib/gate-batch-dispatch.mts'
 import { gateLogHostRuns } from '../scripts/lib/gate-worker-health-evidence.mts'
 import { harvestShardFlakeRows } from '../scripts/lib/flake-ledger-sink.mts'
@@ -53,8 +53,8 @@ const share = (g: Gate) => {
   return { node: m[1], handed: Number(m[2]), proven: Number(m[3]), open: Number(m[4]) }
 }
 const provenIn = (g: Gate): string[] => {
-  const files = /^MAC_PROVEN node=\S+ files=(\S+)$/m.exec(g.log)?.[1] ?? '-'
-  return files === '-' ? [] : files.split(',')
+  const runs = [...g.log.matchAll(/^MAC_PROVEN node=\S+ files=(\S+)$/gm)]
+  return runs.flatMap(([, files = '-']) => (files === '-' ? [] : files.split(',')))
 }
 const green = (g: Gate) => {
   assert.deepEqual([g.r.ok, g.r.unavailable], [true, false], `${g.log}\n${g.stderr}`)
@@ -312,6 +312,44 @@ describe('who joins', { concurrency: 4 }, () => {
     assert.match(g.log, /SHARD_GATE_DEMAND nodes=1/)
     green(g)
     assert.ok(share(g).proven > 0)
+  })
+
+  const macRuns = (g: Gate) =>
+    g.runs.filter(r => r.node === MAC && r.phase === 'start').map(r => r.files)
+
+  const [H0 = '', H1 = '', TOO_LONG = '', LONG = '', , , SHORT = ''] = FILES
+  /** The machine's first run gets `LONG` and nothing after it: a pool shard has taken `TOO_LONG`. Short files still pay. */
+  const longFirst = (t: TestContext, then: 'mac-away' | 'mac-back', mac: NodeScript = {}) => {
+    const seconds = Object.fromEntries(FILES.map((f, i) => [f, i === 4 || i === 5 ? 20 : 1]))
+    return macGateRig(t).gate(
+      {
+        [PRIMARY]: { pullAfter: 'mac-started', thenAfter: then },
+        [LINUX]: { pullAfter: then },
+        [MAC]: { ...mac, holdFor: `${PRIMARY}:batch` },
+      },
+      {
+        heads: [[H0], [H1]],
+        batches: [[TOO_LONG], [LONG], ...FILES.slice(4).map(f => [f])],
+        seconds: { ...seconds, [TOO_LONG]: 1000, [LONG]: 450 },
+      },
+    )
+  }
+
+  test('its run ended after a long file: it comes back for the short ones while they still pay', async t => {
+    const g = await longFirst(t, 'mac-back')
+    green(g)
+    assert.deepEqual(macRuns(g).slice(0, 2), [[LONG], [SHORT]])
+    for (const f of [LONG, SHORT]) assert.ok(provenIn(g).includes(f), f)
+  })
+
+  test('its run left a file open, or was lost: it does not come back, though short files still pay', async t => {
+    const red = await longFirst(t, 'mac-away', { fail: [LONG] })
+    const lost = await macGateRig(t).gate({ ...pool('mac-away'), [MAC]: { die: true } })
+    for (const g of [red, lost]) {
+      green(g)
+      assert.equal(macRuns(g).length, 1)
+      assert.equal(g.stderr.match(/TESTS_ONLY_JOIN/g)?.length, 1)
+    }
   })
 
   test('a nearly drained queue: it takes none', async t => {
