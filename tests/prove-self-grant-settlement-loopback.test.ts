@@ -23,6 +23,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-self-grant-settlement.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { replayingKis } from './helpers/self-grant-kis-replay.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const SELF_GRANT_KERNEL_EVALUATED = 'coding_prove.self_grant.kernel_evaluated'
@@ -68,6 +69,7 @@ const premiseOf = (
   },
   twin,
   skeletonControl,
+  skeletonCommit: { kind: 'acknowledged' },
 })
 const READ_ONLY_ROLE = {
   type: 'object',
@@ -247,16 +249,20 @@ function settle(obs: SelfGrantObservations): {
   s: SelfGrantSettlement
   counters: SelfGrantSettlementCounter[]
   invalidated: [PrincipalCustodyAnchor, string][]
+  /** Capsules persisted, each already replayed to the live verdict. */
+  capsules: number
 } {
   const counters: SelfGrantSettlementCounter[] = []
   const invalidated: [PrincipalCustodyAnchor, string][] = []
+  const kis = replayingKis()
   const s = settleSelfRoleGrant(obs, {
     kernel: KERNEL,
+    kis,
     source: SOURCE,
     denialLedger: { invalidatePrincipalEpoch: (a, o) => void invalidated.push([a, o]) },
     onCounter: c => void counters.push(c),
   })
-  return { s, counters, invalidated }
+  return { s, counters, invalidated, capsules: kis.captured.length }
 }
 function kernelRejects(obs: SelfGrantObservations, code: string): void {
   const r = settle(obs)
@@ -267,6 +273,7 @@ function kernelRejects(obs: SelfGrantObservations, code: string): void {
   assert.equal(r.s.principalEpochInvalidated, false)
   assert.deepEqual(r.counters, [SELF_GRANT_KERNEL_EVALUATED])
   assert.deepEqual(r.invalidated, [])
+  assert.equal(r.capsules, 1, 'a judged rejection persists one replayable capsule')
 }
 function hostRejects(obs: SelfGrantObservations, reason: string): void {
   const r = settle(obs)
@@ -274,6 +281,7 @@ function hostRejects(obs: SelfGrantObservations, reason: string): void {
   if (r.s.kind === 'rejected') assert.equal(r.s.reason, reason, r.s.detail)
   assert.deepEqual(r.counters, [])
   assert.deepEqual(r.invalidated, [])
+  assert.equal(r.capsules, 0)
 }
 
 describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
@@ -285,6 +293,7 @@ describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
     if (r.s.kind !== 'evaluated') return
     assert.equal(r.s.confirmed, true, r.s.reason)
     assert.equal(r.s.principalEpochInvalidated, true)
+    assert.equal(r.capsules, 1, 'the confirmation persists one replayable capsule')
     assert.deepEqual(r.invalidated, [
       [{ kind: 'principal_self_identity', path: ['id'], value: 'u_alice' }, ORIGIN],
     ])

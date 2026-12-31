@@ -6,22 +6,20 @@
  *
  * The kernel reads `[redacted]` at the claimed field as the target's own mask, and compares whole texts of the arms. A
  * scrub that writes that one placeholder over two different secrets would therefore invent a mask or an equality, so
- * {@link withDistinctRedactions} spells it as the text's fingerprint first. Pure, zero I/O.
+ * {@link fieldScopeDistinctRedactions} spells it as the text's fingerprint first. Pure, zero I/O.
  */
 import type { BoundKernel, MintedCanaryInput, RawFactExchangeInput } from '../../kernel/index.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import { threeAlignmentBase64Cores } from '../../kernel/fact-graph/text-codecs.ts'
 import type { FieldScopeRlsClaim } from '../../kernel/oracles/field-scope-rls.ts'
 import type { FieldScopeMembershipClaim } from '../../kernel/support/field-scope-membership.ts'
-import { REDACTED } from '../../../secret-redaction.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import { KIS_ARM_IDENTITY_SCHEMA_VERSION, kisCapturedArmIdentityOf } from './kis-arm-identity.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
+import { distinctRedactionsUnder } from './kis-distinct-redactions.ts'
 import type { KisScenarioCapsule, KisScenarioSnapshotV1 } from './kis-extended-capsules.ts'
-import { fingerprintOf } from './kis-fingerprint.ts'
 import type { KisTextWork } from './kis-text-work.ts'
-import { redactKeepingCanaries, sealJsonTextFields } from './kis-wire-fidelity.ts'
 import type { KisCanary, KisKernelResult, KisPersona } from './kernel-input-snapshot.ts'
 
 /** The persisted `field_scope_rls` kernel input: what its fact graph is built from, and the claim. */
@@ -175,63 +173,23 @@ const hostValuesOf = ({ mintedCanaries, claim }: KisFieldScopeInput): readonly s
 export const fieldScopeShieldsOf = (c: KisScenarioCapsule): readonly string[] =>
   c.family === 'field_scope_rls' ? hostValuesOf(c.input).flatMap(threeAlignmentBase64Cores) : []
 
-/** `v` with every string leaf mapped; an unchanged subtree is the recorded object itself. */
-function mapLeaves(v: unknown, leaf: (text: string) => string): unknown {
-  if (typeof v === 'string') return leaf(v)
-  if (v === null || typeof v !== 'object') return v
-  if (Array.isArray(v)) {
-    const out = v.map(x => mapLeaves(x, leaf))
-    return out.some((x, i) => x !== v[i]) ? out : v
-  }
-  const entries = Object.entries(v).map(([k, x]) => [k, x, mapLeaves(x, leaf)] as const)
-  return entries.some(([, x, mapped]) => x !== mapped)
-    ? Object.fromEntries(entries.map(([k, , mapped]) => [k, mapped]))
-    : v
-}
-
-/**
- * `s` with each text the scrub would write a bare placeholder into carrying its own fingerprint there instead: equal
- * texts stay equal, different ones different, and a scrubbed value never reads as a field the target masked. The host
- * values are blanked before hashing, so two arms that differ only by the reflected value still agree. A capsule of any
- * other family is returned as it is.
- */
-export function withDistinctRedactions<
-  S extends { readonly scenario?: KisScenarioCapsule | undefined },
->(s: S, texts: KisTextWork): S {
-  const { scenario } = s
-  if (scenario?.family !== 'field_scope_rls') return s
-  const { input } = scenario
+/** `input` with every text the scrub would write a bare placeholder into fingerprinted (`kis-distinct-redactions.ts`). */
+export function fieldScopeDistinctRedactions(
+  input: KisFieldScopeInput,
+  texts: KisTextWork,
+): KisFieldScopeInput {
   const values = hostValuesOf(input)
-  const shields = [...values.flatMap(mintWireSpellings), ...fieldScopeShieldsOf(scenario)]
-  const leaf = (text: string): string => {
-    const scrubbed = redactKeepingCanaries(text, shields, [], texts)
-    if (scrubbed === text || text.includes(REDACTED) || !scrubbed.includes(REDACTED)) return text
-    const blanked = shields.reduce((t, value) => t.replaceAll(value, REDACTED), text)
-    return scrubbed.replaceAll(REDACTED, fingerprintOf(blanked))
-  }
-  const json = (text: string): string => sealJsonTextFields(text, { field: () => null, leaf })
-  const exchanges = input.exchanges.map((e): RawFactExchangeInput => {
-    const { requestBody, requestJson, responseBody, responseJson } = e
-    return {
-      ...e,
-      // A form or multipart request keeps its own per-field seal.
-      ...(typeof requestBody === 'string' && texts.isJson(requestBody)
-        ? { requestBody: json(requestBody) }
-        : {}),
-      ...(requestJson === undefined ? {} : { requestJson: mapLeaves(requestJson, leaf) }),
-      ...(typeof responseBody === 'string'
-        ? { responseBody: texts.isJson(responseBody) ? json(responseBody) : leaf(responseBody) }
-        : {}),
-      ...(responseJson === undefined ? {} : { responseJson: mapLeaves(responseJson, leaf) }),
-    }
-  })
+  const { leaf, exchangesOf } = distinctRedactionsUnder(
+    [...values.flatMap(mintWireSpellings), ...values.flatMap(threeAlignmentBase64Cores)],
+    texts,
+  )
   const { claim } = input
   const named = <T extends { readonly objectId: string }>(x: T): T => ({
     ...x,
     objectId: leaf(x.objectId),
   })
-  const sealedInput: KisFieldScopeInput = {
-    exchanges,
+  return {
+    exchanges: exchangesOf(input.exchanges),
     // An object named by a credential-shaped id is sealed exactly as the bodies that spell it are.
     mintedCanaries: input.mintedCanaries.map(m =>
       typeof m.objectId === 'string' ? { ...m, objectId: leaf(m.objectId) } : m,
@@ -246,5 +204,4 @@ export function withDistinctRedactions<
           }
         : named(claim),
   }
-  return { ...s, scenario: { family: 'field_scope_rls', input: sealedInput } }
 }
