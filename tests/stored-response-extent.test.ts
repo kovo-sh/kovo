@@ -146,6 +146,9 @@ describe('a response reloads as it was kept', () => {
       const cut = store.getExchange(app.run.id, long)
       assert.equal(cut.extent, 'cut')
       assert.equal(reasonOf(cut.sealedBody), 'wire_cut')
+      // All the host kept can still be read, far past the 8 KiB preview.
+      const kept = cut.sealedBody.kind === 'truncated' ? cut.sealedBody.preview.clippedText : ''
+      assert.ok(kept.length > 1024 * 1024 && LONG.startsWith(kept.slice(0, 1024 * 1024)))
       // The stored bytes hash to the row's digest: only the recorded extent tells them from a whole answer.
       assert.equal(
         reasonOf(
@@ -237,7 +240,7 @@ test('a database from before v17 opens, and its rows load as unrecorded', async 
   assert.equal(reasonOf(row.sealedBody), 'wire_unrecorded')
   assert.equal(
     row.sealedBody.kind === 'truncated' && row.sealedBody.preview.clippedText,
-    SHORT.slice(0, 8192),
+    SHORT,
   )
   // The lead pipeline still lists the row as an answer whose content is unknown.
   const [summary] = [...streamRunWireSummaries(store, app.run.id, () => undefined)]

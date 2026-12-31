@@ -27,7 +27,10 @@ export type WholeText = string & { readonly [wholeTextBrand]: true }
 
 declare const clippedBodyPreviewBrand: unique symbol
 
-/** The stored 8 KiB preview of a body that is not known to be whole. Display/telemetry only. */
+/**
+ * What there is to show of a body that is not known to be whole: everything the host kept when its blob verifies, else the
+ * stored 8 KiB preview. Display/telemetry only.
+ */
 export interface ClippedBodyPreview {
   readonly [clippedBodyPreviewBrand]: true
   readonly clippedText: string
@@ -72,31 +75,45 @@ const complete = (text: string): SealedStoredBody => ({ kind: 'complete', text: 
 
 const truncated = (
   reason: SealedBodyTruncationReason,
-  row: SealedStoredBodyRow,
+  clippedText: string,
 ): SealedStoredBody => ({
   kind: 'truncated',
   reason,
-  preview: { clippedText: row.bodyPreview } as ClippedBodyPreview,
+  preview: { clippedText } as ClippedBodyPreview,
 })
+
+type KeptBody =
+  | { readonly text: string }
+  | { readonly text: null; readonly reason: 'blob_missing' | 'blob_unreadable' | 'sha256_mismatch' }
+
+/** The text the host kept, verified against the row's digest. It says nothing about what the host did not keep. */
+function keptBody(
+  row: SealedStoredBodyRow,
+  readExchangeBlob: (blobId: string) => string | Uint8Array,
+): KeptBody {
+  if (!row.bodyArtifactId)
+    return row.bodySha256 === EMPTY_BODY_SHA256
+      ? { text: '' }
+      : { text: null, reason: 'blob_missing' }
+  let blob: string | Uint8Array
+  try {
+    blob = readExchangeBlob(row.bodyArtifactId)
+  } catch {
+    return { text: null, reason: 'blob_unreadable' }
+  }
+  return sha256Hex(blob) === row.bodySha256
+    ? { text: typeof blob === 'string' ? blob : BLOB_TEXT.decode(blob) }
+    : { text: null, reason: 'sha256_mismatch' }
+}
 
 /** Lossless, hash-verified body hydration of one stored exchange row (fail closed; never a silent preview). */
 export function resolveSealedStoredBody(
   row: SealedStoredBodyRow,
   readExchangeBlob: (blobId: string) => string | Uint8Array,
 ): SealedStoredBody {
-  if (row.extent !== 'whole') return truncated(`wire_${row.extent}`, row)
-  if (!row.bodyArtifactId) {
-    return row.bodySha256 === EMPTY_BODY_SHA256 ? complete('') : truncated('blob_missing', row)
-  }
-  let blob: string | Uint8Array
-  try {
-    blob = readExchangeBlob(row.bodyArtifactId)
-  } catch {
-    return truncated('blob_unreadable', row)
-  }
-  return sha256Hex(blob) === row.bodySha256
-    ? complete(typeof blob === 'string' ? blob : BLOB_TEXT.decode(blob))
-    : truncated('sha256_mismatch', row)
+  const kept = keptBody(row, readExchangeBlob)
+  if (row.extent !== 'whole') return truncated(`wire_${row.extent}`, kept.text ?? row.bodyPreview)
+  return kept.text === null ? truncated(kept.reason, row.bodyPreview) : complete(kept.text)
 }
 
 /**
