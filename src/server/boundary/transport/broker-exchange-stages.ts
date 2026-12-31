@@ -567,6 +567,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           ? null
           : (this.authCustody.leases.lease(s.personaLease.id) ?? s.personaLease),
       callerSignal: s.signal,
+      sessionEnded: jar.kind === 'dead_jar' || jar.kind === 'tripped',
       callerRevocation: req.allowSessionDestructive === true,
       // A mutated credential's rejection is the probe's evidence: an auth-mutated hop never re-auths or retries.
       // Recovery re-executes the ORIGINAL request: a write the target already answered with a redirect may have been
@@ -590,6 +591,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       },
       personaHeaders: s.personaHeaders,
       host: custodyHost,
+      flightHost: signal => this.brokerCustodyHost(req, grant, personaHandle, signal, signal),
       refresh: !handler
         ? null
         : async flightSignal => {

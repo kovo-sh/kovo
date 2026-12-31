@@ -325,6 +325,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           prepared.resolvedPersonaHeaders,
           options.refreshedPersonaHeaders,
           s.extraSecrets,
+          s.signal,
           options.raceBurst,
         )
         const persona = grant.personas?.get(s.personaHandle ?? '')

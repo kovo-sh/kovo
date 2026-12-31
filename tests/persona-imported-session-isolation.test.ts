@@ -119,7 +119,7 @@ async function signedInRun(
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     mintIsolatedSession: input =>
       manager.mintIsolatedPersonaSession(input.personaHandle, input.runId, {
-        ...{ storage, origin: input.origin, universe: input.universe },
+        ...{ storage, origin: input.origin, universe: input.universe, waiting: input.waiting },
       }),
   })
   t.after(() => broker.disposeRun(runId))
@@ -148,6 +148,7 @@ async function signedInRun(
       storage,
       origin,
       universe: CANONICAL_LOGIN,
+      waiting: new AbortController().signal,
     })
   return { app, send, mint, sharedHeader: () => buildPersonaHeader(personas.get(HANDLE)!, origin) }
 }

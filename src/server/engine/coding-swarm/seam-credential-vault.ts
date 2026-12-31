@@ -140,7 +140,7 @@ export function seamCredentialVaultPort(
       // An unknown persona sends nothing in any universe (`persona_absent`).
       return record === undefined ? 'round_universe' : personaLoginUniverseOf(record, targetOrigin)
     },
-    loginPersona: async (persona, sessionKey, caller, liveness, forkDial, round) => {
+    loginPersona: async (persona, sessionKey, caller, liveness, forkDial, round, signal) => {
       const record = vault.get(persona)
       if (record === undefined) {
         bump('kernel.credential_vault.login.persona_absent')
@@ -155,6 +155,7 @@ export function seamCredentialVaultPort(
         origin: targetOrigin,
         forkDial,
         round,
+        signal,
       })
       bump(`kernel.credential_vault.login.${outcome.kind}`)
       if (outcome.kind === 'mint_failed') {

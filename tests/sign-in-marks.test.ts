@@ -164,6 +164,7 @@ test('a sign-in in a copy of the lab marks that copy only', async t => {
   }
   const minted = manager.mintIsolatedPersonaSession('olga', scan.runId, {
     ...{ storage, projectId, personaId, universe: { kind: 'fork', dial } },
+    waiting: new AbortController().signal,
   })
   const answer = await copy.nextWrite()
   assert.deepEqual(

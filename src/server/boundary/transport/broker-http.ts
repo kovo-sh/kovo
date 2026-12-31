@@ -370,6 +370,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     fallbackHeaders: Record<string, string> | undefined,
     refreshedHeaders: Record<string, string> | undefined,
     extraSecrets: NamedSecret[],
+    signal: AbortSignal,
     raceBurst?: boolean,
   ) {
     this.captureS0Vault(req, grant)
@@ -384,6 +385,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       isolatedSessions: req.forkDial === undefined ? this.isolatedSessions : this.forkSessions,
       forkLogins: this.forkLogins,
       s0Vault: this.s0Vault,
+      signal,
       ...(this.mintIsolatedSessionHandler !== undefined
         ? { mintIsolatedSession: this.mintIsolatedSessionHandler }
         : {}),
