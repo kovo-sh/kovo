@@ -5,7 +5,8 @@
 //                 "roles": [{ "slug": "admin", "permissions": ["posts:write"] }, { "slug": "member" }],
 //                 "organizations": [{ "id": "org_a", "name": "org-a" }],
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "id": "user_ada", "firstName": "Ada",
-//                                "persona": { "tenant": "org-a", "privilege": "admin" } }] } }
+//                                "persona": { "tenant": "org-a", "privilege": "admin" } }],
+//                 "signInPage": "app", "passwordResetUrl": "/reset-password" } }
 //
 //   service    `kovo-workos`, with `assets/lab-workos/`. Its keys, accounts and sessions are in its volume
 //   addresses  a path is one on the app's own address in the lab, which differs from folder to folder; a whole address stays as it is.
@@ -14,6 +15,9 @@
 //              So is the client id, unless the block has it: that one is public, and stands in the app's code
 //   accounts   `persona.tenant` is the organization of an account, by its name or id; one that is not listed is made. `persona.privilege`
 //              `owner` and `admin` are the role `admin` there and all others `member`, as in the lab's Clerk, unless `role` names another
+//   forms      an app with sign-in forms of its own says `"signInPage": "app"`: Kovo then signs the accounts in there. The service does
+//              the same either way. Its mail goes to the lab's mail catcher, and `passwordResetUrl` is the app's page for a new password.
+//              With `"emailVerified": false` nobody confirmed the address of an account yet, so only the app's form can sign it in
 //
 // No message repeats a password or a key.
 import { CHECK_EMAIL, CHECK_ID } from '../assets/lab-workos/users.mjs'
@@ -21,6 +25,7 @@ import { newNumber } from '../assets/lab-workos/store.mjs'
 import { parseSettings } from '../assets/lab-workos/settings.mjs'
 import { randomBytes } from 'node:crypto'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
+import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { isHostName, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { saveLabSecret } from './lab-vendor-keys.mjs'
@@ -29,10 +34,13 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  * @typedef {{ slug: string, permissions?: string[] }} Role
  * @typedef {{ id?: string, name: string }} Organization
  * @typedef {{ email: string, password: string, id?: string, firstName?: string, lastName?: string,
- *   memberships: { organization: string, role: string }[] }} Account as the service gets it
- * @typedef {{ clientId: string | null, apiHostname: string, redirectUris: string[], signOutUris: string[], roles: Role[],
- *   organizations: Organization[], accounts: Account[] }} Block what the service is started from; `clientId`: null when Kovo makes one
- * @typedef {{ kind: 'on', repo: string, block: Block }} WorkosOn `repo`: its folder on this computer, where the lab's key is
+ *   emailVerified?: boolean, memberships: { organization: string, role: string }[] }} Account as the service gets it
+ * @typedef {{ clientId: string | null, apiHostname: string, redirectUris: string[], signOutUris: string[],
+ *   passwordResetUrl?: string, roles: Role[], organizations: Organization[], accounts: Account[] }} Block what the service is started
+ *   from; `clientId`: null when Kovo makes one
+ * @typedef {'app' | 'workos'} SignInPage
+ * @typedef {{ kind: 'on', repo: string, block: Block, signInPage: SignInPage }} WorkosOn `repo`: its folder on this computer, where
+ *   the lab's key is; `signInPage`: whose page the accounts sign in on, which only Kovo's own browser has to know
  */
 
 const LABEL = 'WorkOS sign-in'
@@ -47,14 +55,15 @@ const NOT_COVERED = Object.freeze([
   'apps that sign in from the browser alone (authkit-react, authkit-js)',
   'sign-up on the hosted page',
   'second factor, passkeys and Radar',
-  "calls of the app's server other than createUser and deleteUser",
+  "calls of the app's server other than createUser, deleteUser and those of its own sign-in forms",
   'widgets and the Admin Portal',
   'Directory Sync and single sign-on connections',
   'AuthKit for MCP clients',
   'fine-grained authorization, Vault, Pipes and feature flags',
   'JWT templates',
   'device sign-in',
-  'limits on tries',
+  'limits on tries, other than three for a mailed code',
+  'the rules for a new password',
 ])
 
 const KEYS = [
@@ -65,14 +74,26 @@ const KEYS = [
   'roles',
   'organizations',
   'accounts',
+  'signInPage',
+  'passwordResetUrl',
 ]
-const ACCOUNT_KEYS = ['email', 'password', 'id', 'firstName', 'lastName', 'role', 'persona']
+const ACCOUNT_KEYS = [
+  'email',
+  'password',
+  'id',
+  'firstName',
+  'lastName',
+  'role',
+  'persona',
+  'emailVerified',
+]
 const ROLE_KEYS = ['slug', 'permissions']
 const ORGANIZATION_KEYS = ['id', 'name']
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isPath = uri => /^\/(?!\/)/.test(uri)
+const isUri = uri => isText(uri) && (uri.startsWith('/') ? isPath(uri) : URL.canParse(uri))
 
 /**
  * The addresses for the service. The front page has two texts, with its last slash and without: apps write both.
@@ -105,9 +126,7 @@ function objectWith(value, at, keys) {
 /** @param {unknown} value @param {string} at @returns {string[]} */
 function readUris(value, at) {
   const uris = listOf(value, at, 'addresses')
-  const wrong = uris.findIndex(
-    uri => !isText(uri) || (uri.startsWith('/') ? !isPath(uri) : !URL.canParse(uri)),
-  )
+  const wrong = uris.findIndex(uri => !isUri(uri))
   if (wrong !== -1 || uris.length === 0)
     throw new Wrong(
       `${at}${wrong === -1 ? '' : `[${wrong}]`} must have a path of the app, such as /callback, or a whole address`,
@@ -117,10 +136,11 @@ function readUris(value, at) {
 
 /**
  * The account as the service gets it. A tenant that `organizations` lacks is added there.
- * @param {unknown} listed @param {string} at @param {Role[]} roles @param {Organization[]} organizations @returns {Account}
+ * @param {unknown} listed @param {string} at @param {Role[]} roles @param {Organization[]} organizations
+ * @param {SignInPage} signInPage @returns {Account}
  */
-function readAccount(listed, at, roles, organizations) {
-  const { email, password, id, firstName, lastName, role, persona } = objectWith(
+function readAccount(listed, at, roles, organizations, signInPage) {
+  const { email, password, id, firstName, lastName, role, persona, emailVerified } = objectWith(
     listed,
     at,
     ACCOUNT_KEYS,
@@ -129,6 +149,11 @@ function readAccount(listed, at, roles, organizations) {
     throw new Wrong(`${at} needs an \`email\` and a made-up lab \`password\``)
   if (email.toLowerCase() === CHECK_EMAIL || id === CHECK_ID)
     throw new Wrong(`${at} is an account Kovo keeps for its own check`)
+  if (emailVerified === false && signInPage !== 'app')
+    throw new Wrong(
+      `${at}.emailVerified is false, and the lab's own sign-in page cannot confirm an address. Only an app with a form of its own ` +
+        '(`"signInPage": "app"`) can',
+    )
   const parsed = parsePersonaLabels(persona)
   if (parsed.kind === 'wrong') throw new Wrong(`${at}${parsed.why}`)
   const { tenant, privilege } = parsed.labels
@@ -138,7 +163,11 @@ function readAccount(listed, at, roles, organizations) {
     ...(id !== undefined && { id }),
     ...(firstName !== undefined && { firstName }),
   }
-  const account = { ...own, ...(lastName !== undefined && { lastName }) }
+  const account = {
+    ...own,
+    ...(lastName !== undefined && { lastName }),
+    ...(emailVerified !== undefined && { emailVerified }),
+  }
   if (tenant === null) {
     if (role === undefined) return { ...account, memberships: [] }
     throw new Wrong(
@@ -161,12 +190,20 @@ function readAccount(listed, at, roles, organizations) {
   return { ...account, memberships: [{ organization: tenant, role: wanted }] }
 }
 
-/** @param {unknown} given @param {unknown} externalServices @returns {Block} */
+/** @param {unknown} given @param {unknown} externalServices @returns {Pick<WorkosOn, 'block' | 'signInPage'>} */
 function readBlock(given, externalServices) {
   const block = objectWith(given, '', KEYS)
   const redirectUris = readUris(block.redirectUris, '.redirectUris')
   const signOutUris = readUris(block.signOutUris ?? ['/'], '.signOutUris')
-  const { clientId = null, apiHostname = API_HOST } = block
+  const { clientId = null, apiHostname = API_HOST, signInPage = 'workos', passwordResetUrl } = block
+  if (signInPage !== 'app' && signInPage !== 'workos')
+    throw new Wrong(
+      '.signInPage must be "app" when the app has a sign-in form of its own, and "workos" or left out when it leads to WorkOS\'s page',
+    )
+  if (passwordResetUrl !== undefined && !isUri(passwordResetUrl))
+    throw new Wrong(
+      '.passwordResetUrl must be the path of the app\'s page for a new password, such as /reset-password, or its whole address',
+    )
   if (clientId !== null && !(isText(clientId) && /^client_[\w-]+$/.test(clientId)))
     throw new Wrong(
       ".clientId must be the client id in the app's code, which begins with client_. Leave it out if the code has none",
@@ -202,15 +239,22 @@ function readBlock(given, externalServices) {
     },
   )
   const accounts = listOf(block.accounts ?? [], '.accounts', 'test accounts').map((listed, i) =>
-    readAccount(listed, `.accounts[${i}]`, roles, organizations),
+    readAccount(listed, `.accounts[${i}]`, roles, organizations, signInPage),
   )
-  return { clientId, apiHostname: host, redirectUris, signOutUris, roles, organizations, accounts }
+  return {
+    signInPage,
+    block: {
+      ...{ clientId, apiHostname: host, redirectUris, signOutUris },
+      ...(passwordResetUrl !== undefined && { passwordResetUrl }),
+      ...{ roles, organizations, accounts },
+    },
+  }
 }
 
 /** The settings of the service. @param {Block} block @param {{ clientId: string, apiKey: string, origins: string[], dataDir: string,
  *   listen: import('./lab-sign-in-services.mjs').ServicePlace['listen'] }} lab */
 const settingsOf = (
-  { apiHostname, redirectUris, signOutUris, clientId: _, ...rest },
+  { apiHostname, redirectUris, signOutUris, passwordResetUrl, clientId: _, ...rest },
   { origins, ...lab },
 ) => ({
   ...lab,
@@ -218,6 +262,11 @@ const settingsOf = (
   host: apiHostname,
   redirectUris: atOrigins(redirectUris, origins),
   signOutUris: atOrigins(signOutUris, origins),
+  // A mail has one link, so the app's first address counts.
+  ...(passwordResetUrl !== undefined && {
+    passwordResetUrl: atOrigins([passwordResetUrl], origins)[0],
+  }),
+  smtp: { host: LAB_EXT_SERVICE, port: LAB_EXT_PIPES.find(({ socket }) => socket === 'smtp.sock')?.port },
 })
 
 /**
@@ -230,7 +279,7 @@ function readLabWorkos(repo) {
   const { workos, externalServices } = read.value
   if (workos === undefined) return { kind: 'off' }
   try {
-    const block = readBlock(workos, externalServices)
+    const { block, signInPage } = readBlock(workos, externalServices)
     try {
       // The service's own rules, so that it never stops at its start over the block. What the lab adds stands in here.
       const listen = { host: '0.0.0.0', port: 443, certFile: '/cert', keyFile: '/key' }
@@ -246,7 +295,7 @@ function readLabWorkos(repo) {
     } catch (error) {
       throw new Wrong(` is not right: ${String(/** @type {Error} */ (error).message)}`)
     }
-    return { kind: 'on', repo, block }
+    return { kind: 'on', repo, block, signInPage }
   } catch (error) {
     if (!(error instanceof Wrong)) throw error
     return { kind: 'invalid', reason: `.kovo/lab.json workos${error.message}. Fix it, then retry.` }
@@ -336,17 +385,31 @@ function report({ block }) {
     `WORKOS_API_KEY to \${${API_KEY}}${client} in the lab file: Kovo keeps what it made in ${LAB_ENV_FILE}. ` +
     'New `accounts` of .kovo/lab.json are made at the next boot, those there stay as they are, and `kovo persona add --all-lab-accounts` ' +
     `adds them as test accounts. An access token stays good for up to 5 minutes after the sign-out, as at WorkOS. Not in the lab, so ` +
-    `untested: ${NOT_COVERED.join('; ')}`
+    `untested: ${NOT_COVERED.join('; ')}. Mail with a code or a link to reset a password is in \`kovo lab mail --json\``
   return { untested: [...NOT_COVERED], note }
 }
 
-/** Those of the block, for `kovo persona add --all-lab-accounts`. @param {string} repo */
+/**
+ * Those of the block, for `kovo persona add --all-lab-accounts`. One with an address that nobody confirmed is there for the app's own
+ * step: its password alone signs nobody in.
+ * @param {string} repo
+ */
 function accounts(repo) {
   const workos = readLabWorkos(repo)
   if (workos.kind === 'invalid') return workos
   const read = readManifestObject(repo)
   if (read.kind === 'invalid') return read
-  return { kind: /** @type {const} */ ('accounts'), accounts: read.value.workos?.accounts ?? [] }
+  const listed = read.value.workos?.accounts ?? []
+  return {
+    kind: /** @type {const} */ ('accounts'),
+    accounts: listed.filter((/** @type {any} */ { emailVerified }) => emailVerified !== false),
+  }
+}
+
+/** @param {string} repo */
+function signInVia(repo) {
+  const workos = readLabWorkos(repo)
+  return workos.kind === 'on' && workos.signInPage === 'app' ? 'form' : 'sso'
 }
 
 /** @type {import('./lab-sign-in-services.mjs').SignInService<WorkosOn>} */
@@ -362,7 +425,12 @@ export const WORKOS = Object.freeze({
   makeKeys,
   service: SERVICE,
   volume: 'kovo-workos-data',
-  program: ['lab-workos', 'lab-sign-in', 'lab-firebase/certificate.mjs'],
+  program: [
+    'lab-workos',
+    'lab-sign-in',
+    'lab-firebase/certificate.mjs',
+    'emulate-compat/resend/smtp.mjs',
+  ],
   settings,
   routes: ({ block }) => [
     { vendor: 'workos', label: LABEL, host: block.apiHostname, composeService: SERVICE },
@@ -370,7 +438,7 @@ export const WORKOS = Object.freeze({
   appFolders: [],
   beside: () => [],
   more: { containers: [], volumes: [] },
-  signInVia: 'sso',
+  signInVia,
   accounts,
   refuses,
   report,

@@ -43,9 +43,10 @@ function readLabAccounts(repo) {
   const viaService = SIGN_IN_SERVICES.flatMap(({ accounts, signInVia }) => {
     const read = accounts(repo)
     if (read.kind === 'invalid') throw new CliError(read.reason, { hint: HINT })
-    return read.accounts.map(account => ({ signInVia, account }))
+    const via = signInVia(repo)
+    return read.accounts.map(account => ({ via, account }))
   })
-  const ofServices = (/** @type {'form' | 'sso'} */ via) => viaService.flatMap(({ signInVia, account }) => signInVia === via ? [account] : [])
+  const ofServices = (/** @type {'form' | 'sso'} */ wanted) => viaService.flatMap(({ via, account }) => via === wanted ? [account] : [])
   /** @type {Map<string, LabAccount>} */
   const accounts = new Map()
   const { signIn: { accounts: viaProvider = [], mail = [] } = {}, supabase: { accounts: viaSupabase = [] } = {} } = file.value

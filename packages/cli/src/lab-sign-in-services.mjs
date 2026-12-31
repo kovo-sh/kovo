@@ -61,7 +61,7 @@ import { WORKOS } from './lab-workos.mjs'
  *   appFolders: { folder: string, at: string }[],
  *   beside: (on: On) => Beside[],
  *   more: { containers: OwnContainer[], volumes: OwnVolume[] },
- *   signInVia: 'form' | 'sso',
+ *   signInVia: (repo: string) => 'form' | 'sso',
  *   accounts: (repo: string) => ServiceAccounts,
  *   refuses: (on: On, model: any) => LabFit,
  *   report: (on: On) => { untested: string[], note: string },
@@ -76,7 +76,7 @@ import { WORKOS } from './lab-workos.mjs'
  *   `routes`: every host it answers for. It gets those of the lab's sign-in provider, and answers for the ones it takes from them;
  *   `appFolders`: folders of its volume that every service of the lab file finds read-only `at` a path;
  *   `more`: every container and volume that `beside` may add, whatever the block says;
- *   `signInVia`: where the accounts sign in, on the app's own form or on a sign-in page of the lab;
+ *   `signInVia`: where the accounts sign in, on the app's own form or on a sign-in page of the lab, as the block says;
  *   `accounts`: those of the block that can sign in, none without the block;
  *   `refuses`: a lab file that turns on what the vendor does not do
  */
