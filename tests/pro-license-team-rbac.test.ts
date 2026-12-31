@@ -115,24 +115,39 @@ describe('license keys', () => {
 })
 
 describe('role policy', () => {
-  test('every listed server function exists in its module', () => {
-    for (const [module, permissions] of Object.entries(SERVER_FUNCTION_PERMISSIONS)) {
-      const source = readFileSync(module, 'utf8')
-      for (const name of Object.values(permissions).flat()) {
-        assert.ok(
-          source.includes(`export const ${name} = createServerFn(`),
-          `${module} has no ${name}`,
-        )
-      }
-    }
+  test('the table lists exactly the server functions of the source, each once', () => {
+    const inSource = readdirSync('src', { recursive: true, encoding: 'utf8' })
+      .filter(file => /\.tsx?$/.test(file))
+      .flatMap(file => {
+        const module = `src/${file.replaceAll('\\', '/')}`
+        const source = readFileSync(module, 'utf8')
+        const names = [...source.matchAll(/^export const (\w+) = createServerFn\(/gm)].map(m => m[1])
+        assert.equal(names.length, source.split('createServerFn(').length - 1, module)
+        return names.map(name => `${module} ${name}`)
+      })
+    const listed = Object.entries(SERVER_FUNCTION_PERMISSIONS).flatMap(([module, permissions]) =>
+      Object.values(permissions)
+        .flat()
+        .map(name => `${module} ${name}`),
+    )
+    assert.deepEqual(listed.sort(), inSource.sort())
   })
 
-  test('an unlisted mutation needs an admin', () => {
-    const operation = requestOperation(
-      'POST',
-      `/_serverFn/${serverFunctionId('src/actions-new.ts', 'newAction')}`,
-    )
-    assert.equal(operation.permission, 'administer')
+  test('an unlisted server function needs an admin, whatever the HTTP method', () => {
+    for (const method of ['POST', 'GET', 'HEAD']) {
+      const operation = requestOperation(
+        method,
+        `/_serverFn/${serverFunctionId('src/actions-new.ts', 'newAction')}`,
+      )
+      assert.equal(operation.permission, 'administer')
+      assert.equal(operation.name, 'unlisted_server_function')
+    }
+    const signIn = `/_serverFn/${serverFunctionId('src/actions.ts', 'startOpenRouterSignIn')}`
+    assert.deepEqual(requestOperation('POST', signIn), {
+      name: 'startOpenRouterSignIn',
+      permission: 'administer',
+      audit: 'boundary',
+    })
     // The listed permission applies whatever the HTTP method.
     const saveModel = `/_serverFn/${serverFunctionId('src/actions.ts', 'saveModel')}`
     assert.equal(requestOperation('GET', saveModel).permission, 'administer')

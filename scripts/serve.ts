@@ -13,6 +13,7 @@ import { configureGlobalKillSwitch } from '../src/server/kill-switch.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isQaAnomaliesEnabled, recordQaAnomaly } from '../src/server/qa-anomalies.ts'
 import { runInRequestScope } from '../src/server/app/action-context.ts'
+import { readRequestPath } from '../src/server/app/request-path.ts'
 import { openTeamRequest, type TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
 import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
@@ -243,8 +244,9 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       }
       return reject(res, 421, 'Unexpected host.')
     }
-    const path = new URL(req.url ?? '/', origin)
-    if (path.origin !== origin) return reject(res, 421, 'Unexpected request URL.')
+    const requested = new URL(req.url ?? '/', origin)
+    if (requested.origin !== origin) return reject(res, 421, 'Unexpected request URL.')
+    const { path, decodable } = readRequestPath(requested)
     if (!readOnly) {
       if (req.headers.origin !== origin) return reject(res, 403, 'Unexpected origin.')
       if (!isAllowedSecFetchSite(req.headers['sec-fetch-site'], false)) {
@@ -324,7 +326,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     // OpenRouter sends the browser back from its own site, and maybe to `localhost` when the session is on `127.0.0.1`.
     // The one-time id in the path and its `state` admit the request, and the answer shows nothing of the dashboard.
     const signInReturn = method === 'GET' && openRouterReturnPathRegex.test(path.pathname)
-    const teamInput = storeHandle ? { method, origin, store: storeHandle, options: options.teamAuth ?? {} } : null
+    const teamInput = storeHandle ? { method, origin, decodable, store: storeHandle, options: options.teamAuth ?? {} } : null
     // Kovo Pro: a member's GitHub session replaces the local one, and a signed-out browser may reach the sign-in page.
     const session = signInReturn || isSessionAuthorized(req.headers.cookie, token)
       || (teamInput !== null && teamAdmitsWithoutLocalSession({ ...teamInput, req, path }))
@@ -524,7 +526,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       if (!limiter.destroyed) limiter.destroy()
     })
     const body = readOnly ? undefined : Readable.toWeb(limiter) as ReadableStream<Uint8Array>
-    const request = new Request(path, {
+    const request = new Request(requested, {
       method, headers, body, signal: abort.signal, ...(body ? { duplex: 'half' } : {}),
     } as RequestInit)
     let response: Response

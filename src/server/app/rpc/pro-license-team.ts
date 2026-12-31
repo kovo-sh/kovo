@@ -37,15 +37,23 @@ export interface TeamRequestInput {
   readonly store: Store
   readonly options: TeamAuthOptions
   readonly method: string
+  /** The path the router uses, from `readRequestPath`. */
   readonly pathname: string
+  /** False for a path the router and this check could read differently. A team workspace refuses it. */
+  readonly decodable: boolean
   readonly origin: string
   readonly cookieHeader: string | undefined
 }
 
+interface RequestDenial {
+  readonly status: 400 | 401 | 403
+  readonly message: string
+}
+
 export interface TeamRequest {
   readonly actor: RequestActor
-  /** Null when allowed, else the sentence to show. */
-  readonly denial: string | null
+  /** Null when allowed, else the HTTP status and the sentence to show. */
+  readonly denial: RequestDenial | null
   readonly scope: RequestScope
   /** `Set-Cookie` values the handler produced; read them after it has finished. */
   readonly cookies: readonly string[]
@@ -122,12 +130,25 @@ export function teamRequestActor(
   return identifyRequest(input).actor
 }
 
+const UNREADABLE_ADDRESS: Operation = {
+  name: 'unreadable_address',
+  permission: 'administer',
+  audit: 'boundary',
+}
+
+function requestDenial(actor: RequestActor, operation: Operation): RequestDenial | null {
+  if (operation === UNREADABLE_ADDRESS && actor.kind !== 'local_owner')
+    return { status: 400, message: 'Kovo cannot read this address. Check the link and try again.' }
+  const message = accessDenial(actor, operation.permission)
+  return message === null ? null : { status: actor.kind === 'anonymous' ? 401 : 403, message }
+}
+
 /** Identify who is asking and decide whether they may, before any handler runs. */
 export function openTeamRequest(input: TeamRequestInput): TeamRequest {
-  const { store, options, method, pathname, origin } = input
+  const { store, options, method, pathname, decodable, origin } = input
   const { now, token, license, actor } = identifyRequest(input)
-  const operation = requestOperation(method, pathname)
-  const denial = accessDenial(actor, operation.permission)
+  const operation = decodable ? requestOperation(method, pathname) : UNREADABLE_ADDRESS
+  const denial = requestDenial(actor, operation)
   auditRequest(store, actor, operation, denial, method)
 
   const cookies: string[] = []
@@ -160,7 +181,7 @@ function auditRequest(
   store: Store,
   actor: RequestActor,
   operation: Operation,
-  denial: string | null,
+  denial: RequestDenial | null,
   method: string,
 ): void {
   if (actor.kind === 'local_owner') return
