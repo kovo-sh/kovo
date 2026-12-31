@@ -14,7 +14,6 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { shownAddress, type HiddenValues } from './login-observation.ts'
-import { createCustodyExchangeRecorder } from './observed-custody-manifest.ts'
 import {
   PersonaAuthError,
   PersonaRateLimitedError,
@@ -119,8 +118,6 @@ interface Throttled {
 
 /** One time that Kovo opens the page again. */
 interface Opening {
-  /** Records what the app answers meanwhile, and nothing else of an open page. */
-  readonly recorder: ReturnType<typeof createCustodyExchangeRecorder>
   readonly answered: Set<string>
   /** Who gave no answer to the page's navigation, or to a request to the provider. */
   readonly unanswered: Map<string, 'app' | 'provider'>
@@ -161,8 +158,9 @@ class SignedInPage {
     this.#of = of
     this.#inUse = inUse
     this.#answered = new Set(of.answered)
-    const { browser, afterSignIn, containment, isProvider } = of
+    const { browser, afterSignIn, containment, isProvider, session } = of
     browser.context.on?.('response', response => {
+      session.onResponse(response)
       this.#noteThrottled(response)
       this.#noteAnswer(response)
     })
@@ -170,7 +168,6 @@ class SignedInPage {
       // The page itself gave such a request up.
       if (request.failure?.()?.errorText !== 'net::ERR_ABORTED') this.#noteUnanswered(request)
     })
-    browser.page.on?.('response', response => this.#opening?.recorder.onResponse(response))
     watchPageNews({
       ...{ browser, isProvider },
       endsLater: tokens => (endOf(tokens, Date.now())?.expiresAtMs ?? 0) > this.#inUse.endsAtMs,
@@ -222,7 +219,7 @@ class SignedInPage {
     const onlyLooks = (): boolean => onlyByTime && Date.now() < this.#inUse.endsAtMs
     do {
       this.#news = false
-      const already = await this.#newer([])
+      const already = await this.#newer()
       assertOpen()
       if (already !== null) return this.#take(already)
     } while (this.#news && onlyLooks())
@@ -232,12 +229,12 @@ class SignedInPage {
     }
     if ((this.#throttled?.untilMs ?? 0) > Date.now()) this.#assertNotThrottled()
     this.#throttled = null
-    const opened = await this.#openAgain()
-    const renewed = await this.#newer(opened.exchanges)
+    const unreached = await this.#openAgain()
+    const renewed = await this.#newer()
     assertOpen()
     if (renewed !== null) return this.#take(renewed)
     this.#assertNotThrottled()
-    if (opened.unreached !== null) throw opened.unreached
+    if (unreached !== null) throw unreached
     throw this.#failed('its page brought no newer one, also when Kovo opened it again')
   }
 
@@ -247,10 +244,8 @@ class SignedInPage {
   }
 
   /** What the browser holds now, when that is newer than the session in use. */
-  async #newer(
-    answers: Parameters<SignedInSession['read']>[0],
-  ): Promise<{ readonly reading: SessionReading; readonly inUse: InUse } | null> {
-    const reading = await this.#of.session.read(answers)
+  async #newer(): Promise<{ readonly reading: SessionReading; readonly inUse: InUse } | null> {
+    const reading = await this.#of.session.read()
     if (reading === null) return null
     if (isOfAnother(this.#inUse, reading.tokens))
       throw this.#failed('its page holds a token of another account')
@@ -271,10 +266,10 @@ class SignedInPage {
   }
 
   /**
-   * Opens the page's own address once more, and waits until it falls silent. Returns what the app answered meanwhile, and the
-   * error to end with when somebody the session needs could not be reached.
+   * Opens the page's own address once more, and waits until it falls silent. Returns the error to end
+   * with when somebody the session needs could not be reached.
    */
-  async #openAgain() {
+  async #openAgain(): Promise<PersonaUnreachableError | null> {
     const { browser, deps, afterSignIn, isForOnce } = this.#of
     const { page, activity } = browser
     const url = URL.parse(this.#stoodAt ?? page.url())
@@ -286,8 +281,7 @@ class SignedInPage {
       throw this.#failed('its page brought no newer one, and the run has changed that page')
     // With its fragment the same address would only be scrolled to.
     url.hash = ''
-    const recorder = createCustodyExchangeRecorder()
-    const opening: Opening = { recorder, answered: new Set(), unanswered: new Map() }
+    const opening: Opening = { answered: new Set(), unanswered: new Map() }
     this.#opening = opening
     const unreached = (): PersonaUnreachableError | null => {
       const error = this.#unreachedBy(opening)
@@ -306,8 +300,7 @@ class SignedInPage {
         })
       const { quietSettleMs } = BROWSER_REFRESH_BUDGET
       await activity.quiet(afterSignIn.until, deps.timeoutMs, quietSettleMs)
-      const { exchanges } = await recorder.settle()
-      return { exchanges, unreached: unreached() }
+      return unreached()
     } finally {
       this.#opening = null
     }
