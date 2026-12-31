@@ -62,9 +62,13 @@ without an account reaches. Whether one user can reach the data of another stays
 
 An app that keeps its data in Firestore may get that in the lab too: Google's own emulator, which judges the app's security rules as
 production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when the app asks Firestore from
-its server in plain calls**: `firebase/firestore/lite`, or REST. These do not work with it yet:
+its server**: with Google's libraries (`firebase-admin`, `@google-cloud/firestore`, Python's `google-cloud-firestore`), with
+`firebase/firestore/lite`, or by REST. These do not work with it yet:
 
-- Google's libraries for servers (`firebase-admin`, `@google-cloud/firestore`), which speak gRPC;
+- `onSnapshot` on a server. Node's library tries again for about two minutes before it reports an error. The log below shows it at once,
+  as the call `Listen`;
+- `BulkWriter`, `recursiveDelete`, `getPartitions`, pipelines, `explain`, `findNearest` and reads at an earlier time (`readTime`): the lab
+  refuses them with `UNIMPLEMENTED`;
 - pages that use `firebase/firestore`: it listens for changes, also for a single `getDoc`;
 - a query whose index is missing: the lab answers it, and production refuses it;
 - Kovo's own browser, which is refused every call there.
@@ -90,6 +94,8 @@ stays untested.
   library sends the word `owner` in place of a token. Kovo refuses to boot such a lab.
 - The first boot downloads the emulator from Google (140 MB) and a Java image (110 MB), once for all labs. `kovo uninstall --purge` removes
   that file again, unless another Kovo or a container there uses it.
+- A server library needs nothing but the lab's service account key ("The app's own server" below). For its certificates Kovo sets
+  `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, unless the lab file does.
 - An access token that the app's server asks for with the scope `https://www.googleapis.com/auth/datastore` alone opens Firestore and no
   accounts, as in production.
 - **The data stays when the lab stops.** Kovo saves it when a boot is done and when the lab stops, so a crash or a power cut loses what
@@ -150,8 +156,8 @@ app for it: tell the user. A session made by hand (`--storage-state`) does not h
 reason. See in the app's code what it makes. If the app needs that, such as a record of the person, let the lab's seed make it.
 
 If `kovo persona test` says that Firebase accepted the password and the app did not finish its sign-in, do not change the password. The
-message has the app's answer to the token and the outside hosts that the page or the app's server asked in vain. An app that waits for
-Firestore needs Google's emulator: see "Firebase" in `kovo guide external-services`.
+message has the app's answer to the token and the outside hosts that the page or the app's server asked in vain. An app whose server
+waits for Firestore needs it in the lab: see "Firestore" above.
 
 ## Mail
 
