@@ -1,12 +1,12 @@
 /** `scripts/newer-default-model.mts` against a small saved list in the shape of OpenRouter's `/models`; no network. */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { whatToDo } from '../scripts/newer-default-model.mts'
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const DEFAULT = DEFAULT_PROVIDER.model
 const NEWER = 'deepseek/flash-next'
@@ -113,23 +113,25 @@ test('the script ends with 0, 1 or 2 and prints its lines', async t => {
     res.end(JSON.stringify(withNewer))
   })
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => server.close())
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const script = join(import.meta.dirname, '..', 'scripts', 'newer-default-model.mts')
+  const cwd = join(import.meta.dirname, '..')
   const run = (...args: string[]) =>
-    new Promise<{ code: unknown; stdout: string; stderr: string }>(done => {
-      execFile(process.execPath, [script, ...args], (error, stdout, stderr) =>
-        done({ code: error ? error.code : 0, stdout, stderr }),
-      )
+    spawnAsync(t, process.execPath, ['scripts/newer-default-model.mts', ...args], {
+      cwd,
+      signal: t.signal,
     })
   const [found, nothing, unread] = await Promise.all([
     run('--url', `${base}/models`),
     run('--url', `${base}/models`, '--known', NEWER),
     run('--url', `${base}/down`),
   ])
-  assert.equal(found.code, 1, found.stderr)
+  assert.equal(found.status, 1, found.stderr)
   assert.match(found.stdout, /^newer version: [^\n]*\n$/)
-  assert.deepEqual([nothing.code, nothing.stdout], [0, 'nothing new\n'])
-  assert.deepEqual([unread.code, unread.stdout], [2, ''])
+  assert.deepEqual([nothing.status, nothing.stdout], [0, 'nothing new\n'])
+  assert.deepEqual([unread.status, unread.stdout], [2, ''])
   assert.match(unread.stderr, /returned HTTP 503\n$/)
 })
