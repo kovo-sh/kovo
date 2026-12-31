@@ -36,8 +36,8 @@ const pageErrorOf = (err: Error, g: Guards): LivePageError =>
 export interface LivePageStandardPorts {
   readonly guards: Guards
   readonly respond: (r: Response | null) => ScopedLiveResponse | null
-  /** The script is about to drive a history navigation. */
-  readonly onNavigate: () => void
+  /** The script is about to drive a history navigation, which starts once this settles. */
+  readonly onNavigate: () => void | Promise<void>
   readonly onDialog: (listener: (dialog: LivePageEvents['dialog']) => unknown) => void
 }
 
@@ -59,11 +59,11 @@ export function livePageStandard(
   return {
     title: async () => g.scrub(await g.latch.run(() => page.title())),
     goBack: async options => {
-      onNavigate()
+      await onNavigate()
       return respond(await g.latch.run(() => page.goBack(options)))
     },
     goForward: async options => {
-      onNavigate()
+      await onNavigate()
       return respond(await g.latch.run(() => page.goForward(options)))
     },
     consoleMessages: async () =>

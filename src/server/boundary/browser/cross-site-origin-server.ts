@@ -294,11 +294,16 @@ export function wrapCrossSiteLivePage(deps: {
   readonly latch: LiveFailureLatch
   readonly click: LocatorClickDispatch
   readonly onInput: () => void
+  /** Reads every finished response body before a script navigation discards it (never rejects). */
+  readonly settleBodies: () => Promise<void>
   /** Live broker run-registered secrets (`RequestBroker.getRegisteredSecrets`), read on every scrub. */
   readonly registeredSecrets: () => readonly NamedSecret[]
 }): ScopedLivePage {
   const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch, click } = deps
-  const { onInput, registeredSecrets } = deps
+  const { onInput, settleBodies, registeredSecrets } = deps
+  const settleOpen = async (): Promise<void> => {
+    if (!page.isClosed()) await settleBodies()
+  }
   const scrub = (text: string): string => {
     const secrets = wsRedactionSecrets(grant, undefined, registeredSecrets())
     return secrets.length > 0 ? redact(text, secrets) : text
@@ -350,19 +355,25 @@ export function wrapCrossSiteLivePage(deps: {
   const sentResponse = (r: Parameters<typeof liveResponse>[0]) =>
     liveResponseAsSent(liveResponse(r, guards))
   const respond = (r: Awaited<ReturnType<Page['goto']>>) => (r === null ? null : sentResponse(r))
+  const navigate = async (go: () => ReturnType<Page['goto']>) => {
+    await settleOpen()
+    const response = await latch.run(go)
+    await settleOpen()
+    return respond(response)
+  }
   const scoped: ScopedLivePage = {
     ...livePageLocators(page, guards, click),
     ...livePageStandard(page, {
       guards,
       respond,
-      onNavigate: () => undefined,
+      onNavigate: settleOpen,
       onDialog: listener => observer.addListener(listener),
     }),
     goto: async (url, options) => {
       const target = screenUrl(url)
-      return respond(await latch.run(() => page.goto(target.href, options)))
+      return navigate(() => page.goto(target.href, options))
     },
-    reload: async options => respond(await latch.run(() => page.reload(options))),
+    reload: options => navigate(() => page.reload(options)),
     url: () => scrub(page.url()),
     content: async () => scrub(await latch.run(() => page.content())),
     waitForURL: (matcher, options) =>
@@ -392,19 +403,7 @@ export function wrapCrossSiteLivePage(deps: {
         )
       const popup = await latch.run(() => page.waitForEvent('popup', options))
       await onPopup(popup)
-      return wrapCrossSiteLivePage({
-        page: popup,
-        root: false,
-        crossSiteOrigin,
-        grant,
-        onPopup,
-        closeRoot,
-        observers,
-        latch,
-        click: playwrightClick,
-        onInput,
-        registeredSecrets,
-      })
+      return wrapCrossSiteLivePage({ ...deps, page: popup, root: false, click: playwrightClick })
     },
     keyboardPress: async key => {
       onInput()
@@ -756,6 +755,10 @@ export async function openCrossSiteOriginPage(deps: {
       click: witnessedClick,
       onInput: () => {
         inputs += 1
+      },
+      settleBodies: async () => {
+        if (combined.aborted) return
+        await Promise.allSettled(recorders.map(r => r.bus.settleBodies(combined)))
       },
       registeredSecrets: deps.registeredSecrets,
     })

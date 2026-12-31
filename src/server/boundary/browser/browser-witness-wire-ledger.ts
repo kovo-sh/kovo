@@ -359,6 +359,21 @@ export class CdpWireLedger {
     return [...this.chains.values()].some(c => !c.released && openEnded(c))
   }
 
+  /** Whether a finished load's body is still being read. */
+  readingBodies(): boolean {
+    return this.bodyReads.size > 0
+  }
+
+  /** Whether a load whose body would be read may have ended without its end having arrived yet. */
+  hasOpenChains(): boolean {
+    // Past the ceiling no further body is read.
+    if (this.overflowedAt !== null) return false
+    return [...this.chains.values()].some(chain => {
+      const last = chain.hops.at(-1)
+      return !chain.released && chain.end === 'open' && last !== undefined && !binaryAsset(last)
+    })
+  }
+
   /** The frame's load began in another session, and its end may have gone unreported. */
   loadUnobserved(frameId: string): void {
     this.loading.delete(frameId)
