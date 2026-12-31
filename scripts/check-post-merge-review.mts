@@ -91,7 +91,6 @@ import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import type { AbsenceProofPorts } from './lib/post-merge-review-absence-proof.mts'
 import {
   type AbsenceProofRecord,
   absenceProofOf,
@@ -640,7 +639,6 @@ export async function main(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   deps?: ReplaySpawnDeps,
-  proofPorts?: AbsenceProofPorts,
 ): Promise<number> {
   const out = (s: string) => process.stdout.write(`${s}\n`)
   const err = (s: string) => process.stderr.write(`${TAG}: ${s}\n`)
@@ -701,7 +699,7 @@ export async function main(
   }
   if (o.mode === 'prove') {
     const { proveAbsent } = await import('./lib/post-merge-review-absence-proof-cli.mts')
-    return proveAbsent(o, env, { out, err }, proofPorts)
+    return proveAbsent(o, env, { out, err })
   }
   let snap: Awaited<ReturnType<typeof snapshotPendingScan>> | null
   let scan: GateScan
