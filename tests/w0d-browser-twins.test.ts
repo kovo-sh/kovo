@@ -140,8 +140,9 @@ test('a live probe whose hydration was never observed refuses to confirm', async
   assert.equal(out.reasonCode, 'browser_exec_probe_hydration_unsettled')
 })
 
-/** One host render of a page: how often it called the binding, and the status its document answered. */
+/** One host render of a page: its accepted and refused binding calls, and the status its document answered. */
 interface Page {
+  readonly refused?: number
   readonly calls?: number
   readonly status?: number
 }
@@ -154,7 +155,7 @@ const SIBLING = '/docs/41'
  */
 async function plantedRound(o: {
   readonly reads: readonly string[]
-  readonly prior?: 'DELETE'
+  readonly prior?: 'DELETE' | 'PUT'
   readonly render: (path: string, sent: number) => Page
 }) {
   const state = newState()
@@ -170,10 +171,14 @@ async function plantedRound(o: {
   const sweep: BrowserExecRenderSweep = {
     ...(silentSweep().sweep as Extract<BrowserExecRenderSweep, { kind: 'bound' }>),
     port: {
-      visit: req => {
+      visit: async req => {
         const path = req.url.slice(ORIGIN.length)
         captured.push(`${sent}:${path}`)
-        return open(req.url, o.render(path, sent))
+        const page = o.render(path, sent)
+        const visit = await open(req.url, page)
+        if (visit.kind !== 'loaded') return visit
+        const attestation = { ...visit.attestation, rejectedAttempts: page.refused ?? 0 }
+        return { ...visit, attestation }
       },
     },
   }
@@ -263,6 +268,26 @@ test('TP twin: read, delete, upload: the twin rendered before the delete backs t
   assertConfirmed(out)
 })
 
+test('TP twin: an old payload the round replaced before the plant never speaks for the page', async () => {
+  const render = (_path: string, sent: number): Page => ({ refused: sent === 0 ? 1 : 0 })
+  assertConfirmed((await plantedRound({ reads: [DOC], prior: 'PUT', render })).out)
+})
+
+test('clean twin: a refused call still on the page at the plant, or on the only served render, rejects', async () => {
+  const still = await plantedRound({
+    reads: [DOC],
+    prior: 'PUT',
+    render: (_path, sent) => ({ refused: sent }),
+  })
+  assertRejected(still.out, 'clean_twin_fired')
+  const deleted = await plantedRound({
+    reads: [DOC],
+    prior: 'DELETE',
+    render: (_path, sent) => (sent === 0 ? { refused: 1 } : { status: 404 }),
+  })
+  assertRejected(deleted.out, 'clean_twin_fired')
+})
+
 test('clean twin: whichever capture fired speaks for the page', async () => {
   for (const firing of [0, 1])
     for (const status of [200, 404]) {
@@ -315,6 +340,10 @@ test('TP twin: a live page that closed before its late render is judged on the s
     elapsedMs: 9,
   } as const
   assertRejected(await settled({ calls: 0, hydration }), 'browser_exec_probe_hydration_unsettled')
+  // With no clean twin the kernel cannot judge the settled silence: the script's own page still names the reject.
+  const untwinned = { viewerArm: 'probe', twin: 'missing', settledVisit: { calls: 0 } } as const
+  const { out } = await liveRound('bob', 0, undefined, untwinned)
+  assertRejected(out, 'browser_exec_probe_hydration_unsettled')
   // The script typed the nonce into the page itself: the host never opens it again.
   const typed = await settled({ calls: 1 }, 'silent', (lease, armed) =>
     lease.noteValue(armed, 'fill'),

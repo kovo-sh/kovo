@@ -190,8 +190,9 @@ export type RenderSweepResult =
   | { readonly kind: 'write_not_observed' }
 
 /**
- * Which of two pre-write renders of one URL speaks for it: one that called the binding, accepted before refused, whichever
- * came first; else the later one, unless only the earlier was served its own page (the round has since deleted it).
+ * Which of two pre-write renders of one URL speaks for it: one whose binding call was accepted, whichever came first; else
+ * the later one, unless it is silent and only the earlier was served its own page (the round has since deleted it). A
+ * refused call of the earlier one (an old round's payload the round has since replaced) says nothing of the later page.
  */
 function telling(earlier: SweptRender, later: SweptRender): SweptRender {
   const accepted = (r: SweptRender) => r.attestation.callbackCount > 0
@@ -199,8 +200,9 @@ function telling(earlier: SweptRender, later: SweptRender): SweptRender {
   const served = ({ url, documentLoad }: SweptRender) =>
     isHttp2xx(documentLoad.status) &&
     withoutFragment(documentLoad.finalUrl) === withoutFragment(url)
-  const called = [later, earlier].find(accepted) ?? [later, earlier].find(refused)
-  return called ?? (served(earlier) && !served(later) ? earlier : later)
+  const fired = [later, earlier].find(accepted)
+  if (fired !== undefined) return fired
+  return !refused(later) && served(earlier) && !served(later) ? earlier : later
 }
 
 /**

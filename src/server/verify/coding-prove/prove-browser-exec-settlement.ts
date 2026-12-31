@@ -699,7 +699,11 @@ export async function sealBrowserExecRoundWithRenderSweep(
     const mint = state.browserExecNonces.find(m => m.nonce === page.attestationNonce)
     if (mint === undefined || carriesNonceOf(page, mint)) return sealLive(live.silent)
     const judged = await observedLiveRecordOf(state, page, PROBE_TAG, controlBrowser)
-    return sealLive({ probe: judged, twin: prewriteTwinForProbe(state, judged, mint, prewrite) })
+    const twin = prewriteTwinForProbe(state, judged, mint, prewrite)
+    const sealed = sealLive({ probe: judged, twin })
+    // A settled silence only refutes: with no round the kernel can judge it in, the script's own page names the reject.
+    const unjudged = judged.callbackCount === 0 && sealed.kind === 'settled'
+    return unjudged ? sealLive(live.silent) : sealed
   }
   if (sweep.kind === 'unavailable') return unswept()
   const swept = await sweptNavigationsOf(state, sweep)
