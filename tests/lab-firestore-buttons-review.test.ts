@@ -323,13 +323,14 @@ async function startBroker(
     documents: readonly (readonly string[])[],
     signal = AbortSignal.timeout(5_000),
     cut: () => void = () => undefined,
+    onLeaving: () => void = () => undefined,
   ): Promise<ChangeTurn> =>
     scanChangeTurns({
       ...{ broker, grant, persona, runId: RUN, assignmentId: undefined, secrets: [] },
       ...{
         requestGuard: UNGUARDED_REQUESTS,
         quiesceOf: HOP_LEASE_ONLY,
-        onLeaving: () => undefined,
+        onLeaving,
       },
     }).begin({ writes: [], documents, told: '' }, signal, cut)
   /** Why it may not make it; or `begun`. */
@@ -564,6 +565,16 @@ describe("what the scan's guards refuse", () => {
     assert.match(await ordinary('eve', NOTE.join('/')), /BrokerCircuitOpen/)
     assert.equal(await begins('eve', [NOTE]), 'no_room')
     assert.match(whyNoTurn('no_room'), /too many errors/)
+  })
+
+  test('a change that the scan cannot note down does not leave, and no proof waits for it', async t => {
+    const { broker, turnOf, origin } = await startBroker(t, forkableAtS0)
+    const cannot = () => assert.fail('the storage is busy')
+    const turn = await turnOf('eve', [NOTE], undefined, undefined, cannot)
+    assert.equal(turn.kind, 'refused')
+    const proof = { runId: RUN, assignmentId: 'proof', origin }
+    const held = await broker.acquireQuiesceLease(proof, AbortSignal.timeout(1_500))
+    broker.releaseQuiesceLease(RUN, held)
   })
 
   test('the end of the run ends a change that never gets an answer, and only of that run', async t => {

@@ -224,16 +224,18 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
       const changes = plainWrites(change, commit)
       const { takesSlot } = await broker.admitPageWrite(asked, changes, grant, signal)
       const leave = await broker.enterPageWrite(asked, grant, signal)
-      await takesSlot().catch((error: unknown) => {
+      try {
+        await takesSlot()
+        mark.chargeUnrecorded()
+        visit.onLeaving({
+          ...{ url: commit, headers: asRawCallerHeaders(headers) },
+          ...{ body: { kind: 'text', text: body }, sentAtMs: Date.now() },
+        })
+        return leave
+      } catch (error) {
         leave()
         throw error
-      })
-      mark.chargeUnrecorded()
-      visit.onLeaving({
-        ...{ url: commit, headers: asRawCallerHeaders(headers) },
-        ...{ body: { kind: 'text', text: body }, sentAtMs: Date.now() },
-      })
-      return leave
+      }
     })
   },
 })
