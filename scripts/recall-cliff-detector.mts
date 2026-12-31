@@ -441,6 +441,7 @@ function enqueueCliffs(
         track: 'recall',
         priority: c.councilCandidate ? 'p0' : 'p1',
         urgency: 'pull',
+        defect: 'missed_finding',
         files: [STAGE_OWNER[c.stage]],
         summary:
           `Recall cliff #${i + 1} ${STAGE_LABEL[c.stage]} (\`${c.mode}\`): ${c.bugsLost} bug(s) lost, ` +
