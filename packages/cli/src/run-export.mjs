@@ -19,7 +19,7 @@ import { appFolders, knownFolder } from './app-folder.mjs'
 import { gitTopLevel } from './app-pick.mjs'
 import { writeFileDurable } from './durable-write.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
-import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactText } from './fix-prompt.mjs'
+import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactCode, redactText } from './fix-prompt.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { databaseGap } from './lab-database.mjs'
@@ -248,7 +248,7 @@ function buildFiles(input, repo) {
     runId: run.id,
     levels: levelCounts(verified, live),
     findings: [...verified, ...seenLive, ...findings.filter(f => !f.reportable)],
-  })
+  }, isFindingCode)
   return {
     'report.md': redactText(
       reportMarkdown(runInfo, findings, routeSurface(data), gaps, {
@@ -259,7 +259,7 @@ function buildFiles(input, repo) {
       { max: Number.POSITIVE_INFINITY },
     ),
     'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
-    'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
+    'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent), isSarifCode), null, 2)}\n`,
     'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
   }
 }
@@ -282,14 +282,27 @@ function isoOrNull(ms) {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null
 }
 
-/** Deep copy with every string redacted and every credential-named key's value replaced (no item or depth caps). */
-function redactDeep(value) {
-  if (typeof value === 'string') return redactText(value, { max: Number.POSITIVE_INFINITY })
-  if (Array.isArray(value)) return value.map(redactDeep)
+/** Source code by SARIF's own fields: the text a fix inserts, and the snippet of a region or its context. */
+function isSarifCode(path) {
+  const [region, holder, field] = path.slice(-3)
+  return field === 'text' && (holder === 'insertedContent' || (holder === 'snippet' && (region === 'region' || region === 'contextRegion')))
+}
+
+/** The cited source lines of a finding in `findings.json`. */
+const isFindingCode = path => path.join('.') === 'findings.codeLocations.snippet'
+
+/**
+ * Deep copy with every string redacted and every credential-named key's value replaced (no item or depth caps).
+ * @param {any} value @param {(path: string[]) => boolean} isCode whether the string at this path of the document is source code
+ * @param {string[]} path the keys that lead to `value`; a list adds none
+ */
+function redactDeep(value, isCode = () => false, path = []) {
+  if (typeof value === 'string') return isCode(path) ? redactCode(value) : redactText(value, { max: Number.POSITIVE_INFINITY })
+  if (Array.isArray(value)) return value.map(item => redactDeep(item, isCode, path))
   if (value && typeof value === 'object') {
     const out = {}
     for (const [key, val] of Object.entries(value)) {
-      out[key] = isSensitiveName(key) && val !== null && val !== '' && typeof val !== 'boolean' ? REDACTED : redactDeep(val)
+      out[key] = isSensitiveName(key) && val !== null && val !== '' && typeof val !== 'boolean' ? REDACTED : redactDeep(val, isCode, [...path, key])
     }
     return out
   }
