@@ -7,18 +7,9 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import {
-  servedObjectIdsOf,
-  UNTRACKED_DISPOSABLE_OBJECTS,
-} from '../src/server/boundary/transport/run-disposable-objects.ts'
+import { after, before, describe, it, type TestContext } from 'node:test'
+import { servedObjectIdsOf } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   frontierItemNamed,
   renderFrontierItem,
@@ -38,16 +29,12 @@ import {
   withServedIdParams,
 } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact-log.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { realRunStore } from './helpers/real-run-store.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { realSeamRun } from './helpers/real-seam-run.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-const brokerStore = primedEventStore('p80-2a-wire-param-frontier', after)
 
 /** SYNTHETIC ids the app serves: opaque, numeric and a plain word, so no shape tells one from a filter value. */
 const FIRST = 'obj_7f3a9c21d4'
@@ -118,42 +105,6 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-function egressCtx(factLog: HostFactLog): V9EgressCtx {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(),
-  }
-  let n = 0
-  return {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({ rejectUnauthorized: false, storage: brokerStore }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-p80-2a', scopeRevision: 1 },
-    assignmentId: 'asg-p80-2a',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-}
-
 /** One refutation per proof family every operation is asked. */
 const REFUTED = [
   ['tenancy_canary', 'public_operation_veto'],
@@ -161,8 +112,10 @@ const REFUTED = [
   ['header_contract', 'public_operation_veto'],
 ] as const
 
-function run() {
-  const factLog = new HostFactLog()
+function run(t: TestContext) {
+  const { transport, factLog, st } = realSeamRun(
+    watchedRun(t, { origins: [origin], maxRpsPerOrigin: 200 }),
+  )
   const ledger = new RunSurfaceLedger()
   const adapter = new RunSurfaceAdapter({
     target: origin,
@@ -171,13 +124,6 @@ function run() {
     personas: [{ id: 'anonymous', authenticated: false }],
     onAnomaly: () => {},
   })
-  const transport = createV9BrokerTransport(egressCtx(factLog))
-  const seam = createTestExecutionSeam({
-    storage: realRunStore(after, { runs: ['run-p80-2a'] }).store,
-    swarmRuntime: { factLog, persistSwarmLead: () => {} },
-    v9Transport: transport,
-  })
-  const st = createTestSeamBridgeState('run-p80-2a', seam)
   const { send, servedIdParamsOf } = createSeamSend(
     st,
     new Set(),
@@ -243,8 +189,8 @@ const BETA = 'GET /api/items?beta=:id'
 const BOTH = 'GET /api/items?alpha=:id&beta=:id'
 
 describe('the open work of one route', () => {
-  it('keeps two served-id parameters apart until each is proved', async () => {
-    const s = run()
+  it('keeps two served-id parameters apart until each is proved', async t => {
+    const s = run(t)
     await s.get('/api/catalog')
     await s.get(`/api/items?alpha=${FIRST}`)
     await s.get(`/api/items?beta=${SECOND}`)
@@ -260,8 +206,8 @@ describe('the open work of one route', () => {
     assert.deepEqual(s.open(), [], 'another served object in the same parameter is the same row')
   })
 
-  it('has a row per combination, however many parameters and in whatever order', async () => {
-    const s = run()
+  it('has a row per combination, however many parameters and in whatever order', async t => {
+    const s = run(t)
     await s.get('/api/catalog')
     await s.get(`/api/items?beta=${SECOND}&alpha=${FIRST}`)
     await s.get(`/api/items?alpha=${SECOND}&page=1&beta=${FIRST}`)
@@ -275,8 +221,8 @@ describe('the open work of one route', () => {
     assert.deepEqual(s.open(), [three])
   })
 
-  it('never splits on a value the app served as no object id', async () => {
-    const s = run()
+  it('never splits on a value the app served as no object id', async t => {
+    const s = run(t)
     await s.get('/api/catalog')
     // `active` and `unlisted` were served, but not as an object's own id.
     for (const query of ['', '?filter=active', '?page=2', '?alpha=not-served', '?q=unlisted'])
@@ -286,8 +232,8 @@ describe('the open work of one route', () => {
     assert.deepEqual(s.open(), [])
   })
 
-  it('reads an id as served only from an earlier answer', async () => {
-    const s = run()
+  it('reads an id as served only from an earlier answer', async t => {
+    const s = run(t)
     await s.get('/api/late?alpha=late-object')
     assert.deepEqual(
       s.open('/api/late'),
@@ -298,8 +244,8 @@ describe('the open work of one route', () => {
     assert.deepEqual(s.open('/api/late'), ['GET /api/late', 'GET /api/late?alpha=:id'])
   })
 
-  it('reads a linked parameter as served on the first request, once its answer shows that id', async () => {
-    const s = run()
+  it('reads a linked parameter as served on the first request, once its answer shows that id', async t => {
+    const s = run(t)
     await s.get('/late-links')
     const linked = '/api/late?alpha=late-object&page=2'
     const first = await s.get(linked)
@@ -308,8 +254,8 @@ describe('the open work of one route', () => {
     assert.deepEqual(s.open('/api/late'), ['GET /api/late?alpha=:id'], 'a replay is the same row')
   })
 
-  it('is claimed by the name each row prints; a bare path never picks one of several', async () => {
-    const s = run()
+  it('is claimed by the name each row prints; a bare path never picks one of several', async t => {
+    const s = run(t)
     await s.get('/api/catalog')
     await s.get(`/api/items?alpha=${FIRST}`)
     const claim = (text: string) => frontierItemNamed(s.adapter.frontier(), text)
@@ -327,8 +273,8 @@ describe('the open work of one route', () => {
     assert.match(JSON.stringify(claim('GET /api/items?gamma=:id')), /is no row of kovo-board open/)
   })
 
-  it("never lends a readback's parameters to the browser's own request, which is stamped without a query", async () => {
-    const { ledger, factLog, servedIdParamsOf, get } = run()
+  it("never lends a readback's parameters to the browser's own request, which is stamped without a query", async t => {
+    const { ledger, factLog, servedIdParamsOf, get } = run(t)
     await get('/api/catalog')
     const readback = await get(`/api/items?alpha=${FIRST}`)
     assert.deepEqual(servedIdParamsOf(readback), ['alpha'])
@@ -352,8 +298,8 @@ describe('the open work of one route', () => {
     assert.deepEqual(proved, [['/api/email', []]])
   })
 
-  it('stays split when the run resumes from its checkpoint', async () => {
-    const s = run()
+  it('stays split when the run resumes from its checkpoint', async t => {
+    const s = run(t)
     await s.get('/api/catalog')
     await s.get(`/api/items?beta=${SECOND}`)
     await s.prove(`/api/items?alpha=${FIRST}`)
@@ -361,7 +307,7 @@ describe('the open work of one route', () => {
     for (const id of [FIRST, SECOND]) assert.ok(!saved.includes(id), 'names only, never a value')
     const read = parseSurfaceCheckpoint(JSON.parse(saved))
     assert.ok(read.kind === 'loaded')
-    const resumed = run()
+    const resumed = run(t)
     resumed.ledger.restore(read.surface)
     declareClosedSchema(resumed.ledger, origin, 'GET /api/items') // a resumed run reads its specs again
     assert.deepEqual(resumed.open(), [BETA])
@@ -383,28 +329,28 @@ describe('an app that answers with pages and redirects', () => {
     assert.deepEqual(s.open('/view'), [])
   }
 
-  it('keeps two parameters apart when only a redirect Location served their ids', async () => {
-    const s = run()
+  it('keeps two parameters apart when only a redirect Location served their ids', async t => {
+    const s = run(t)
     await s.get('/go/first', 302)
     await s.get('/go/second', 302)
     await assertSplit(s, MOVED, MOVED_TOO)
   })
 
-  it('keeps two parameters apart when only a link and a form action served their ids', async () => {
-    const s = run()
+  it('keeps two parameters apart when only a link and a form action served their ids', async t => {
+    const s = run(t)
     await s.get('/items')
     await assertSplit(s, LINKED, SUBMITTED)
   })
 
-  it('reads a link through <base href>, and the path of a 2xx answer itself', async () => {
-    const s = run()
+  it('reads a link through <base href>, and the path of a 2xx answer itself', async t => {
+    const s = run(t)
     await s.get('/based')
     await s.get('/api/things/20846')
     await assertSplit(s, BASED, '20846')
   })
 
-  it('never splits on an id another origin, a comment, a template or a refusal named', async () => {
-    const s = run()
+  it('never splits on an id another origin, a comment, a template or a refusal named', async t => {
+    const s = run(t)
     await s.get('/go/away', 302)
     for (const page of ['/items', '/based-away']) await s.get(page)
     await s.get('/gone/77401', 404)
@@ -425,8 +371,8 @@ describe('a request body that carries served ids', () => {
       .map(name => name.replace(` @${origin}`, ''))
       .sort()
 
-  it('names the form field and the JSON path, one open row per distinct set', async () => {
-    const s = run()
+  it('names the form field and the JSON path, one open row per distinct set', async t => {
+    const s = run(t)
     await s.get('/api/catalog')
     const form = await s.post('/api/move', FORM, `item=${FIRST}&note=not-served&item=${SLUG}`)
     assert.deepEqual(s.servedIdParamsOf(form), ['item'])
