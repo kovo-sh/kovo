@@ -184,8 +184,8 @@ const cardLook = (card: Locator) =>
       const { left, right, top, bottom } = node.getBoundingClientRect()
       return { left, right, top, bottom }
     }
-    const [title, error, button] = ['a', '[data-error]', 'button'].map(
-      part => el.querySelector(part)!,
+    const [title, error, button] = ['a', '[data-error]', 'button'].map(part =>
+      el.querySelector(part)!,
     )
     const footer = button!.closest('.justify-between')!
     const css = getComputedStyle(el)
