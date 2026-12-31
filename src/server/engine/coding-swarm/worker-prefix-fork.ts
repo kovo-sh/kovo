@@ -26,6 +26,7 @@ import {
   oracleRefSettles,
   parseOracleRef,
   routesOfLabel,
+  type OracleRef,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
@@ -142,13 +143,24 @@ export function confirmationSettlesLead(lead: SettleableLead, c: AttemptConfirma
 }
 
 /**
+ * What a lead naming `oracle` is about: the oracle itself, or the one route sealed under that name, since a lead may name
+ * the claim (`access_control`) instead of the route (`intra_tenant_rbac`). A name several routes are sealed under is neither's.
+ */
+export function leadOracleRefOf(oracle: string): OracleRef {
+  const named = parseOracleRef(oracle)
+  const [route, ...others] = named.kind === 'unlisted' ? routesOfLabel(oracle) : []
+  return route === undefined || others.length > 0 ? named : parseOracleRef(route.canonical)
+}
+
+/**
  * Whether a confirmation is of the route `anchor` names (on its origin, when it names one) AND its
- * oracle, compared as `OracleRef`s so an alias (`idor`) matches its route but a sibling class of the route never does
+ * oracle, compared as `OracleRef`s so an alias (`idor`) or the claim its route is sealed under (`access_control`) matches its
+ * route but a sibling class of the route never does
  * (a lead naming no oracle: never, whoever confirmed; `settleClaimedOracleAgnosticLead` settles the prover's own).
  */
 export function confirmationNamesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
   if (anchor.route === null || anchor.oracle === null || c.operationKey === null) return false
-  const named = parseOracleRef(anchor.oracle)
+  const named = leadOracleRefOf(anchor.oracle)
   if (!c.settles.some(proved => oracleRefSettles(named, proved))) return false
   const { origin, route } = anchor
   return operationMatchesLeadRoute(

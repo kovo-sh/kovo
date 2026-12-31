@@ -152,14 +152,18 @@ function originMountsOf({
   operations,
   mounts,
 }: ReturnType<LeadRouteLedger['snapshot']>): ReadonlyMap<CanonicalOrigin, OriginMounts> {
-  const observed = observedMountsOf(operations, mounts)
+  // The base path of a served spec is a mount as it stands. A root redirect or a sign-in only hints at one (`/admin` names a
+  // page), so those two are evidence for `inferObservedLiveMountPrefixes` and never a prefix by themselves.
+  const observed = observedMountsOf(
+    operations,
+    mounts.filter(m => m.kind === 'served_spec'),
+  )
   const evidence = new Map<CanonicalOrigin, MountPrefixEvidence[]>()
   for (const [origin, paths] of observed.livePaths)
     evidence.set(
       origin,
       paths.map(path => ({ kind: 'live_shape', path })),
     )
-  // The base path of a served spec is a mount as it stands (`observedMountsOf`); these two only hint at one.
   for (const { kind, origin, path } of mounts)
     if (kind !== 'served_spec')
       evidence.set(origin, [...(evidence.get(origin) ?? []), { kind, path }])

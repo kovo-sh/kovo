@@ -50,7 +50,6 @@ import {
 import {
   oracleRefSettles,
   parseOracleRef,
-  routesOfLabel,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
@@ -78,6 +77,7 @@ import type { WireAnomaly, WireAnomalyKind } from './seam-surface-anomaly.ts'
 import {
   confirmationNamesLead,
   confirmationSettlesLead,
+  leadOracleRefOf,
   sameInput,
   type AttemptConfirmation,
   type SettleableLead,
@@ -697,11 +697,7 @@ export class BoardLeadLifecycle {
     if (!wasHeld)
       return `proof ${roundId} settled before you claimed the lead: prove it again and cite the new [p<N>]`
     if (at.oracle === null) return null
-    // A lead may name the claim a route is sealed under (`access_control`) instead of the route.
-    const [route, ...others] = routesOfLabel(at.oracle)
-    const isListed = parseOracleRef(at.oracle).kind !== 'unlisted'
-    const claim = isListed || route === undefined || others.length > 0 ? at.oracle : route.canonical
-    return oracleRefSettles(parseOracleRef(claim), parseOracleRef(proof.oracle))
+    return oracleRefSettles(leadOracleRefOf(at.oracle), parseOracleRef(proof.oracle))
       ? null
       : `proof ${roundId} judged ${proof.oracle}, not the lead's ${at.oracle}, so it rules nothing out here`
   }

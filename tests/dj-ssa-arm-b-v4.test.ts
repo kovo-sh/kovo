@@ -45,7 +45,10 @@ import {
   freshTurnBoundary,
 } from '../src/server/engine/coding-swarm/turn-boundary.ts'
 import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { leadInputOf } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import {
+  confirmationNamesLead,
+  leadInputOf,
+} from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../src/server/run-safety-budgets.ts'
 import {
   crossScript,
@@ -60,7 +63,7 @@ import {
 import { operationKey } from './helpers/branded-seams.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
-import { tapExchanges } from './helpers/route-hops.ts'
+import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
 import { boardLeadHost, FINISHED, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 useAuthzLoopbackHost()
@@ -178,6 +181,14 @@ function harness(t: TestContext, target = TARGET) {
     states: () => board.leads.rows().map(r => r.state.kind),
     stop: (workerId: string) =>
       void board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause: FINISHED }),
+    /** `GET path` answered `302` to `location`, as the seam send taps it. */
+    redirect: (path: string, location: string) =>
+      routeLedger.recordHop(
+        tappedHop({
+          ...{ url: new URL(path, target).href, persona: 'olga', status: 302, location },
+          exchangeId: `e${++sent}`,
+        }),
+      ),
     explore: (workerId: string, roundId: string, ...answers: [string, string, number][]) => {
       const exchanges = answers.map(([persona, op, status]): ExploreScriptExchange => {
         const [method = '', path = ''] = op.split(' ')
@@ -325,6 +336,36 @@ describe('(b) the claims a sealed proof settles', () => {
     h.ok('w2', ...acquit('2', 'p1'))
     h.refused('w2', /judged intra_tenant_rbac, not the lead's tenancy_canary/, ...acquit('3', 'p1'))
     assert.deepEqual(h.states(), ['acquitted', 'acquitted', 'claimed'])
+  })
+
+  it('a Tier 1 proof confirms the lead that names the claim its route is sealed under, and no tenancy lead', async t => {
+    const { out, why } = await proveOnForks({
+      ...{ oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE, guard: 'raw_path' },
+      script: readScript(true),
+    })
+    assert.equal(out.confirmed, true, why)
+    const subject = confirmedSubjectOf(out, undefined)
+    const origin = attestedOriginOf(out)
+    const { receiptId } = out
+    assert.ok(subject !== null && origin !== null && receiptId, why)
+    const h = harness(t, origin)
+    const oracles = ['access_control', 'intra_tenant_rbac', 'tenancy_canary', 'nobody_knows_it']
+    for (const oracle of oracles) h.lead('w1', subject, oracle)
+    const settles = settledOracleRefsOf('intra_tenant_rbac', null, out)
+    const input = agenticConfirmationOf(
+      ...([h.board, 'w2'] as const),
+      { oracle: 'intra_tenant_rbac', settles, subject, origin, receiptId },
+      'return 1',
+    )
+    const boarded = recordBoardConfirmation(h.board, { confirmedByOracle: {} }, input, () => {})
+    assert.ok(boarded.kind === 'boarded')
+    assert.deepEqual(h.states(), ['settled_confirmed', 'settled_confirmed', 'open', 'open'])
+    const confirmed = h.board.readDeltaSince(0).events.find(e => e.kind === 'confirmed')
+    assert.ok(confirmed?.kind === 'confirmed')
+    assert.deepEqual(
+      h.board.leads.rows().map(({ lead }) => confirmationNamesLead(lead, confirmed)),
+      [true, true, false, false],
+    )
   })
 
   it('in the production engine: a universal proof settles the claimed role lead for good', async () => {
@@ -543,6 +584,38 @@ describe('(c) a lead spelled without the mount of its app', () => {
     h.explore('w9', 'r1', ['olga', 'GET /en/users', 200])
     h.ledger.recordMount({ kind: 'root_redirect', origin: TARGET, path: '/en/' })
     assert.ok(matches(h, 'GET /users/:id', 'GET /en/users/7'))
+  })
+
+  it('takes no page a root redirect or a sign-in names for a mount, only the directory such a path shows', t => {
+    for (const [kind, path, route, sent, isMatch] of [
+      ['root_redirect', '/admin', 'GET /users/:id', 'GET /admin/users/7', false],
+      ['root_redirect', '/admin', 'GET /tokens', 'GET /admin/tokens', false],
+      ['auth_path', '/auth', 'GET /tokens', 'GET /auth/tokens', false],
+      ['auth_path', '/auth', 'GET /users/:id', 'GET /auth/users/7', false],
+      ['auth_path', '/ctx/api/auth', 'GET /users/:id', 'GET /ctx/api/users/7', true],
+    ] as const) {
+      const h = harness(t)
+      h.ledger.recordMount({ kind, origin: TARGET, path })
+      assert.equal(h.ledger.snapshot().mounts.length, 1)
+      assert.equal(matches(h, route, sent), isMatch, `${kind} ${path}: ${route} <- ${sent}`)
+    }
+  })
+
+  it('reads a 302 to the mounted path as no bare route, and a 302 anywhere else as one', t => {
+    for (const [location, isMatch] of [
+      ['/api/v1/users/7', true],
+      ['/login', false],
+    ] as const) {
+      const h = harness(t)
+      showMount(h, '/api/v1')
+      h.redirect('/users/7', location)
+      const bare = h.ledger.snapshot().operations.find(o => o.identity.operation.template === '/users/:id')
+      assert.deepEqual(
+        bare?.answers.map(a => a.status),
+        [302],
+      )
+      assert.equal(matches(h, 'GET /users/:id', 'GET /api/v1/users/7'), isMatch, location)
+    }
   })
 
   it('never matches a route the app also serves without the mount, whatever it answered', t => {
