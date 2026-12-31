@@ -9,8 +9,8 @@ import { docsAddress, INSTALL_DIR } from './version.mjs'
 
 /** The guide itself, among its pages. */
 const GUIDE = 'guide'
-/** A page has a lower-case name; `INVENTORY.md`, which is for the people who write the guide, has not. */
-const PAGE_FILE = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.md$/
+/** Every `.md` file directly in the folder is a page. */
+const PAGE_FILE = /^(.+)\.md$/
 
 /** Whether the Kovo in `cliDir` has a `kovo guide`. @param {string} cliDir */
 export const hasGuide = cliDir => existsSync(join(cliDir, 'guide', `${GUIDE}.md`))

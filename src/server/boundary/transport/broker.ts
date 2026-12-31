@@ -649,6 +649,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       /** Host read that asks what the app takes (`credential-place.ts`): send exactly these credentials. */
       credentialPlace?: CredentialPlace
       raceBurst?: boolean
+      /** The host's own identity read (`broker-renewal-proof.ts`): it rides the unproven cookie it asks about. */
+      renewalProof?: boolean
     },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.

@@ -527,11 +527,17 @@ export function pgServerSettingsRunner(conn: ServerConnection, executor: DbPlant
 }
 
 /**
- * Where a SQLite port's client stands: `fast_path` runs the in-container `sqlite3` CLI until one of its execs fails;
- * that failure resolves the client ladder once (`resolveSqliteClient`) and the port keeps the `resolved` client.
+ * Where a SQLite port's search for its client stands. Until it settles (`fast_path` or `resolved`), one read probes and
+ * concurrent reads wait on it, so parallel reads never resolve the client ladder several times.
  */
-type SqliteLadderState =
+type SqliteSearch =
+  /** No read has settled the client yet: the next one probes it. */
+  | { readonly kind: 'unproven' }
+  /** `done` settles, and never rejects, once the probing read has ended, its replay on another rung included. */
+  | { readonly kind: 'probing'; readonly done: Promise<void> }
+  /** The in-container `sqlite3` CLI answered; a later failure of it still resolves the ladder. */
   | { readonly kind: 'fast_path' }
+  /** The ladder (`resolveSqliteClient`) named the client the port keeps. */
   | { readonly kind: 'resolved'; readonly client: SqlClient }
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -548,19 +554,15 @@ export function createSqlClient(conn: DbConnection, executor: DbPlantExecutor): 
     const { wire } = DRIVERS[conn.engine]
     return clientOver(conn, signal => wire.resolve(conn, executor, signal), executor)
   }
-  let ladder: SqliteLadderState = { kind: 'fast_path' }
-  // Until one fast-path exec succeeds or the ladder resolves, ONE exec probes the client and concurrent execs wait on
-  // it, so parallel reads never resolve the ladder several times.
-  let fastPathProven = false
-  let probing: Promise<void> | null = null
+  let search: SqliteSearch = { kind: 'unproven' }
   const rung = (client: SqliteClient): SqlClient =>
     clientOver(conn, () => Promise.resolve(client), executor)
   const cli = rung({ kind: 'sqlite3_cli' })
-  const once = async (sql: string, access: SqliteAccess, signal: AbortSignal): Promise<string> => {
-    if (ladder.kind === 'resolved') return ladder.client.run(sql, access, signal)
+  const viaCli: SqlRun = async (sql, access, signal) => {
     try {
       const out = await cli.run(sql, access, signal)
-      fastPathProven = true
+      // Only the probe proves the CLI: a slower read must not undo a client resolved meanwhile.
+      if (search.kind === 'probing') search = { kind: 'fast_path' }
       return out
     } catch (err) {
       signal.throwIfAborted()
@@ -572,26 +574,38 @@ export function createSqlClient(conn: DbConnection, executor: DbPlantExecutor): 
         )
       const present = resolution.client.kind === 'sqlite3_cli'
       const client = present ? cli : rung(resolution.client)
-      ladder = { kind: 'resolved', client }
+      search = { kind: 'resolved', client }
       if (present) throw err
       return client.run(sql, access, signal)
     }
   }
-  const settled = (): boolean => fastPathProven || ladder.kind === 'resolved'
   const run: SqlRun = async (sql, access, signal) => {
-    while (!settled() && probing !== null) await untilAborted(probing, signal)
-    if (settled()) return once(sql, access, signal)
-    const probe = once(sql, access, signal)
-    const clear = (): void => void (probing = null)
-    probing = probe.then(clear, clear)
-    return probe
+    while (search.kind === 'probing') await untilAborted(search.done, signal)
+    switch (search.kind) {
+      case 'unproven': {
+        const probe = viaCli(sql, access, signal)
+        // A probe that settled nothing (aborted, or no client found) lets the next waiter try.
+        const ended = (): void => {
+          if (search.kind === 'probing') search = { kind: 'unproven' }
+        }
+        search = { kind: 'probing', done: probe.then(ended, ended) }
+        return probe
+      }
+      case 'fast_path':
+        return viaCli(sql, access, signal)
+      case 'resolved':
+        return search.client.run(sql, access, signal)
+      default:
+        return assertNever(search)
+    }
   }
   return {
     run,
     readSnapshot: async (signal, body) => {
       // One read settles which client the container has before a transaction is opened on it.
-      if (!settled()) await run('SELECT 1', 'read', signal)
-      return (ladder.kind === 'resolved' ? ladder.client : cli).readSnapshot(signal, body)
+      if (search.kind === 'unproven' || search.kind === 'probing')
+        await run('SELECT 1', 'read', signal)
+      return (search.kind === 'resolved' ? search.client : cli).readSnapshot(signal, body)
     },
   }
 }

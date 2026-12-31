@@ -706,7 +706,7 @@ PICK_JS
   if [ -f "$SRC_ROOT/docs/llms-install/guide.md" ]; then
     mkdir "$CLI_SRC/guide"
     for page in "$SRC_ROOT"/docs/llms-install/*.md; do
-      [ "${page##*/}" = 'INVENTORY.md' ] || cp "$page" "$CLI_SRC/guide/" || die "could not copy the guide page ${page##*/}."
+      cp "$page" "$CLI_SRC/guide/" || die "could not copy the guide page ${page##*/}."
     done
   fi
 fi

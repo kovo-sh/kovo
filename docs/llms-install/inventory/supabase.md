@@ -1,0 +1,21 @@
+# What `docs/llms-install/supabase.md` must say
+
+- Kovo runs the stack; never write its services, run the Supabase CLI or use the hosted project. «never write Supabase services in the lab file» «never point the lab at the user's hosted Supabase project»
+- Turn it on with its accounts, or none when the app's own seed makes them; fixed ids for seeded rows. «set `"accounts": []`» «Give an account a fixed `id` when `seed.sql` has rows that belong to it»
+- Copy the app's `config.toml` settings; the rest are defaults, and the ready result says whose. «Read `supabase/config.toml` and copy what it sets» «`from` (`lab.json`,» «`cli-default` or `hosted-default`)»
+- Look in the app's documents for what production sets, above all a confirmed address, which the lab asks for unless they say otherwise. «**Check in the app's documents what production sets.**» «do not copy it»
+- How a new sign-up is confirmed: its mail is in the mail catcher. «open the link of that mail in the lab»
+- What the gateway refuses, as a hosted project does. «the list of tables (`GET /rest/v1/`)»
+- Users' tokens are signed with a key pair; the one sign of an app that needs the legacy JWT secret, and its setting. «**The sign:** the app's own server code passes the JWT secret» «{ "auth": { "legacyJwtSecret": true } }»
+- List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Realtime, Edge Functions»
+- Which missing parts the ready message names, and how to find the others in the app's code. «not the app's code» «`.channel(` is Realtime» «Do not mention a part»
+- One Supabase URL, `${KOVO_SUPABASE_URL}`; keys from `.kovo/.env`. «`${KOVO_SUPABASE_URL}` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
+- Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»
+- Migrations once each, seed once; an app with its own migrations. «A later boot applies only new migrations.» «`DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`»
+- A failing migration: never edit the SQL; skip it and report it. «Do not edit the app's SQL.» «`supabase.skipMigrations`»
+- Google and Microsoft through Supabase. «Supabase's name for Microsoft is `azure`; its `signIn` name is `microsoft`.»
+- The forged-credential checks at every boot. «Any that is accepted fails the boot.»
+- GitHub through Supabase uses the GitHub fake and an OAuth app in its seed. «set `"external": ["github"]` and use Kovo's GitHub fake, not `signIn`» «`<data.supabase.url>/auth/v1/callback`»
+- Storage buckets, and the S3 endpoint and keys. «Kovo creates or updates each one after the seed, on every boot.» «`KOVO_SUPABASE_S3_ACCESS_KEY_ID`»
+- A database made from SQL files instead of the migrations, and the newer migrations. «name it in `schemaFiles`» «set `migrationsAfter` to the last version the file holds»
+- The app's own Auth mails. «If `config.toml` sets `auth.email.template.<name>`, copy it» «After you edit a template, boot the lab again.»
