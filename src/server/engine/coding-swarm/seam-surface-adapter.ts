@@ -121,8 +121,11 @@ export type {
   SurfaceOperationRow,
 } from './surface-rows.ts'
 
-/** A declared-spec row as the ledger takes it (`paramSlots` left out: the row says nothing of its parameters). */
-type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots'>>
+/**
+ * A declared-spec row as the ledger takes it (`paramSlots` left out: the row says nothing of its parameters; `paramRead` left
+ * out: nobody attests the list is whole, so an empty one is no word that it takes none).
+ */
+type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots' | 'paramRead'>>
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
@@ -245,23 +248,24 @@ export class RunSurfaceAdapter {
     for (const r of rows) {
       const key = this.discover(spellingOf(r, this.target), 'declared_spec')
       if (key === null) continue
-      if (r.paramSlots !== undefined) this.recordSpecSlots(key, r.method, r.paramSlots)
+      this.recordSpecInputs(key, r)
       this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
   /**
-   * Record what a spec row declares. An empty list on a read says that it takes no parameter; on a write it may also stand
-   * for a body the spec does not describe, so nothing is known there.
+   * Record what a spec row declares. An empty list read whole says that a read takes no parameter; on a write it may also
+   * stand for a body the spec does not describe, so nothing is known there. A list read in part bounds nothing.
    */
-  private recordSpecSlots(
+  private recordSpecInputs(
     key: ScopedOperationKey,
-    method: string,
-    slots: OpenapiRouteRow['paramSlots'],
+    { method, paramSlots, paramRead }: DeclaredRoute,
   ): void {
-    this.ledger.recordParamSlots(key, slots)
-    if (slots.length === 0 && !isStateChangingMethod(method)) this.ledger.recordNoInput(key)
+    if (paramSlots !== undefined) this.ledger.recordParamSlots(key, paramSlots)
+    if (paramRead === 'partial') this.ledger.recordUnreadParams(key)
+    else if (paramRead === 'whole' && paramSlots?.length === 0 && !isStateChangingMethod(method))
+      this.ledger.recordNoInput(key)
   }
 
   /**
@@ -402,7 +406,7 @@ export class RunSurfaceAdapter {
     for (const { row } of servedSpecOpsOf(f, this.servedSpecs, b => this.foldIntrospection(b))) {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
       if (key === null) continue
-      this.recordSpecSlots(key, row.method, row.paramSlots)
+      this.recordSpecInputs(key, row)
       const published = publishedSpecKeyOf(key, row)
       if (this.publishedSpecOps.has(published)) continue
       this.publishedSpecOps.add(published)

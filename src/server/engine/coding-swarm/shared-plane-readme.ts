@@ -141,8 +141,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'its live mount prefix may differ',
     schema:
       "{opKey, method, pathTemplate, sourceFile, line, security: {kind: 'undeclared'|'anonymous_only'} | " +
-      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots: [{name, location}]} " +
-      '(any one alternative suffices, all schemes inside it together; a nested body key is a dotted path, array entries ' +
+      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots: [{name, location}], " +
+      "paramRead: 'whole'|'partial'} (partial: the spec declares an input there the host could not read, such as a $ref " +
+      'to a missing file, so paramSlots may lack it; ' +
+      'any one alternative suffices, all schemes inside it together; a nested body key is a dotted path, array entries ' +
       'adding no segment: profile.tier; a schema used in several places is expanded at the first and only named at the ' +
       'others)',
     oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
@@ -240,7 +242,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       '2xx / 3xx explore request sent and no settled prove tested (a 400 / 401 / 403 / 422 leaves them listed), printed by ' +
       'kovo-board open as unsentParams= (body fields meta.source and meta.locale read body:meta.{source,locale}); ' +
       'exploredOnlyParams (explored_only= there): sent and answered 2xx / 3xx, but no input_execution prove settled on them; ' +
-      'input_execution stays outstanding until every declared parameter has one, and always where nothing declares any; unreadRequests: requests there whose ' +
+      'input_execution stays outstanding until every declared parameter has one, ' +
+      'and always where nothing declares any, a spec row there has paramRead partial, or two or more path ids or undeclared ' +
+      'parameters are left (a round that names no parameter shows one of them at most); unreadRequests: requests there whose ' +
       'parameter names the host could not all read)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },

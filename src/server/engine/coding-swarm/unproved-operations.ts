@@ -49,7 +49,7 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
  * What one settling verdict answers on its operation:
  * - `operation`: its family's question, for every request there.
  * - `input`: the inputs its round tested (`probed`). The family closes only where the app declares its parameters, once every
- *   declared or observed input was tested; a verdict that names none stands for one the host cannot name
+ *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
  *   ({@link closesInputs}).
  * - `object`: who may reach the served object, for the persona the probe was sent as.
  */
@@ -58,14 +58,8 @@ export type SettledClaim =
       readonly scope: 'operation'
       readonly family: Exclude<ProofFamily, 'authz' | 'input_execution'>
     }
-  | { readonly scope: 'input'; readonly family: 'input_execution'; readonly probes: InputProbes }
+  | { readonly scope: 'input'; readonly family: 'input_execution'; readonly probed: ProbedInput }
   | { readonly scope: 'object'; readonly family: 'authz'; readonly persona: string }
-
-/** The rounds of one verdict on an input, and what each tested. */
-interface InputProbes {
-  readonly probed: ProbedInput
-  readonly rounds: number
-}
 
 /**
  * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
@@ -144,11 +138,10 @@ const personasDrawing = (
 
 function settledClaimOf(
   family: ProofFamily,
-  { persona, probedInput = { kind: 'unattributed' }, attempts }: SurfaceProof,
+  { persona, probedInput = { kind: 'unattributed' } }: SurfaceProof,
 ): SettledClaim {
   if (family === 'authz') return { scope: 'object', family, persona }
-  if (family === 'input_execution')
-    return { scope: 'input', family, probes: { probed: probedInput, rounds: attempts } }
+  if (family === 'input_execution') return { scope: 'input', family, probed: probedInput }
   return { scope: 'operation', family }
 }
 
@@ -248,8 +241,8 @@ interface SettledCoverage {
 /**
  * What the run knows of an operation's inputs. `closed_schema`: a spec, schema or form declares its parameters, or a spec
  * or schema declares that it takes none (`ParamFrontier.declaresNoInput`); `left` counts the inputs no verdict tested, and
- * `pathIds` the ids of its path, which no verdict names. `open_or_schemaless`: nothing declares any, so the fields requests
- * happened to send are no bound on the ones its handler reads.
+ * `pathIds` the ids of its path, which no verdict names. `open_or_schemaless`: nothing declares any, or a spec declares one
+ * the host could not read, so the known names are no bound on the ones its handler reads.
  */
 type InputArity =
   | { readonly kind: 'closed_schema'; readonly left: InputsLeft; readonly pathIds: number }
@@ -266,25 +259,22 @@ function inputArityOf(
   const isDeclared = records.some(
     o => o.paramSlots.length > 0 || o.declaredParams.length > 0 || params.declaresNoInput(o),
   )
-  if (!isDeclared) return { kind: 'open_or_schemaless' }
+  if (!isDeclared || records.some(o => params.hasUnreadParams(o)))
+    return { kind: 'open_or_schemaless' }
   const left = inputsLeftOf(records, elsewhere, tested)
   return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
 }
 
 /**
  * Whether the settling verdicts behind `probes` leave no input there owed: never where nothing declares the inputs, nor
- * while a declared parameter has no verdict that names it. A round that names no input may have tested any one the host
- * cannot name: one id of the path each, or the only undeclared parameter sent where the path has no id.
+ * while a declared parameter has no verdict that names it. Rounds that name no input may all have tested the same one, so
+ * however many settled, they cover a single id of the path or undeclared parameter, and only where it is the last one left.
  */
-function closesInputs(probes: readonly InputProbes[], arity: InputArity): boolean {
+function closesInputs(probes: readonly ProbedInput[], arity: InputArity): boolean {
   if (arity.kind === 'open_or_schemaless') return false
   const { left, pathIds } = arity
   if (probes.length === 0 || left.kind === 'unread' || left.declared > 0) return false
-  const unnamedRounds = probes
-    .filter(p => p.probed.kind === 'unattributed')
-    .reduce((sum, p) => sum + p.rounds, 0)
-  if (left.observed === 0) return pathIds <= unnamedRounds
-  return left.observed + pathIds === 1 && unnamedRounds > 0
+  return left.observed + pathIds <= (probes.some(p => p.kind === 'unattributed') ? 1 : 0)
 }
 
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
@@ -301,8 +291,8 @@ function settledCoverageOf(
   const provedParams = settling.flatMap(({ proof: { probedInput }, family }) =>
     probedInput?.kind === 'params' ? probedInput.params.map(param => ({ param, family })) : [],
   )
-  const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probes] : []))
-  const arity = arityOf(probes.flatMap(({ probed: p }) => (p.kind === 'params' ? p.params : [])))
+  const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probed] : []))
+  const arity = arityOf(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
   const isInputClosed = closesInputs(probes, arity)
   const closed = new Set(
     claims.filter(c => c.scope !== 'input' || isInputClosed).map(c => c.family),
