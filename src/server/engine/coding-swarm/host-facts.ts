@@ -91,24 +91,38 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 ) as RootFooterKey[]
 
 /** The lists named under a `[host progress]` line (`root-open-work-lines.ts`). */
-export type RootOpenWorkKey = 'unproved_served_claims' | 'route_files'
+export type RootOpenWorkKey =
+  | 'unproved_served_claims'
+  | 'route_files'
+  | 'unsent_mutating_ops'
+  | 'unvisited_source_dirs'
+  | 'unsent_source_reads'
+  | 'unplaced_graphql_ops'
 
 /** What each {@link RootOpenWorkKey} line says. */
-const ROOT_OPEN_WORK_LEGEND =
-  'unproved_served_claims: writes the app carried out, redirects that set a cookie, and reads served across personas, issuing a ' +
-  'credential or showing a crossed marker (their open claim classes); route_files: files with a registered route: ops=<operations registered there> read=<lines bash showed any ' +
-  'session>/<all lines>'
+const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
+  unproved_served_claims:
+    'writes the app carried out, redirects that set a cookie, and reads served across personas, issuing a ' +
+    'credential or showing a crossed marker (their open claim classes)',
+  route_files:
+    'files with a registered route: ops=<operations registered there> read=<lines bash showed any session>/<all lines>',
+  unsent_mutating_ops: 'the footer count, named',
+  unvisited_source_dirs: 'topmost live-code directories with no anchor below them',
+  unsent_source_reads: 'other unsent operations, counted (+new -closed)',
+  unplaced_graphql_ops: 'schema fields with no known path, counted likewise',
+}
 
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
+  const openWork = Object.entries(ROOT_OPEN_WORK_LEGEND).map(([key, says]) => `${key}: ${says}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
     'route_coverage and changed facts (one that drops out reads ' +
     '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}. ` +
-    `[host facts] lines under it name rows, later only new or changed (+) and closed (-) ones: ${ROOT_OPEN_WORK_LEGEND}.`
+    `[host facts] lines under it name rows, later only new or changed (+) and closed (-) ones: ${openWork.join('; ')}.`
   )
 }
 
@@ -118,12 +132,9 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
     'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
-  unsentMutatingOps: 'discovered state-changing operations no request has reached',
-  unsentSourceReads: 'the other discovered operations no request has reached',
   unsentForms: 'operations a served page submits a <form> to that no request has reached',
   unsentAllowed: 'methods a 405 / OPTIONS Allow header named that no request used on that path',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
-  unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
   unprovedNonAuthzOps:
     'operations with open input_execution, header_contract, cross_site or protocol_state: 2xx responses, writes that acted ' +
     'and redirected, answers that issued a credential, ' +

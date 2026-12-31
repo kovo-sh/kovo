@@ -141,7 +141,11 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
   assert.match(progress[0]!, / idle_worker_slots=0 /)
   assert.doesNotMatch(next, /idle_worker_slots/, 'an unchanged zero is not repeated')
   assert.match(next, / live_routes=2 /)
-  assert.ok(!next.includes('\n'), 'counts only: no lead or route row')
+  assert.deepEqual(
+    next.split('\n').slice(1),
+    ['[host facts] unsent_mutating_ops=1 [POST /api/items/:id (sibling_2xx=bob)]'],
+    'the footer keeps counts, and no lead or served route has a row',
+  )
   const kv = guard.telemetry()
   assert.ok(kv.guardedTurns >= rootCalls.length)
   assert.deepEqual(

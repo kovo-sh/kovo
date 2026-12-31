@@ -380,7 +380,8 @@ describe('event-driven Root', () => {
     const [, , rejected, fresh, next] = run.roots()
     assert.equal(fresh!.id, `${ROOT}.r1`)
     assert.equal(pushesIn(rejected!).length, 1)
-    assert.match(pushesIn(rejected!)[0]!, /frontier_added.*GET \/pending/)
+    for (const { messages } of [rejected!, next!])
+      assert.ok(messages.some(m => m.includes('[host facts] unsent_source_reads=1 (rows: ')))
     assert.deepEqual(pushesIn(fresh!), pushesIn(rejected!), 'byte-identical')
     assert.equal(pushesIn(next!).length, 1, 'acknowledged: never pushed a third time')
     assert.equal(run.c('root.finish.inconclusive'), 1)
@@ -584,11 +585,13 @@ describe('event-driven Root', () => {
       const { content } = JSON.parse(push) as { content: string }
       const rows = content.split('\n')
       assert.ok(rows[1]!.startsWith(`report {"workerId":"${id}"`), content)
-      const frontier = rows.filter(row => row.startsWith('frontier_'))
       assert.deepEqual(
-        frontier,
-        turn === 2 ? ['frontier_added {"unsentSourceReads":["GET /pending"]}'] : [],
+        rows.filter(row => row.startsWith('frontier_')),
+        [],
       )
+      const { messages } = run.roots()[turn]!
+      const stated = messages.filter(m => m.includes('[host facts] unsent_source_reads='))
+      assert.equal(stated.length, 1, 'the unsent read is stated once, on a progress line')
       const coverage = rows.at(-1) ?? ''
       assert.match(coverage, /^route_coverage=\S+\/route-coverage\.json$/)
       const progress = run.roots()[turn]!.messages.findLast(m => m.includes('[host progress]'))
