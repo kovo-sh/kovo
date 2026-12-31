@@ -25,9 +25,7 @@
  * ./pool-gate-capacity.mts.
  */
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
 import { CAPACITY_WAIT_REASONS } from './pool-headroom.mjs'
 import { renewPlacementLease } from './pool-leases.mjs'
 import { probeConfiguredGatePoolCapacity } from './pool-gate-capacity.mts'
@@ -186,7 +184,7 @@ const USAGE =
   '       node scripts/lib/merge-gate-placement.mjs end-wait <wait id> <pid>\n' +
   '       node scripts/lib/merge-gate-placement.mjs gate-capacity\n'
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   const cmd = process.argv[2]
   if (cmd === 'pick-fields') {
     const d = parsePickDecision(readFileSync(0, 'utf8'))

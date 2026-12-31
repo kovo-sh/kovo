@@ -41,7 +41,6 @@
  * gets it alone, so never while a suite that resolved one has yet to start its container.
  */
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { DOCKER_SUITE_RETRY_TAG } from './docker-landing-lane.mts'
 import { redact } from './log-redact.mts'
@@ -403,7 +402,7 @@ function main(argv: readonly string[]): number {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   try {
     process.exitCode = main(process.argv.slice(2))
   } catch (err) {
