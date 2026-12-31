@@ -476,7 +476,7 @@ export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
 /** The run's raw surface facts (`SurfaceCoverage`), and its anchored and unvisited source directories, unclipped. */
 export interface RouteCoverageFacts extends SurfaceCoverage {
   readonly anchoredDirs: readonly string[]
-  /** `AnchoredDirShare.unvisited`: the live directories no verified anchor names (`null`: no file in the checkout). */
+  /** `unvisitedRootsOf`: the topmost live directories no verified anchor reaches (`null`: no file in the checkout). */
   readonly unvisitedDirs: readonly string[] | null
 }
 
