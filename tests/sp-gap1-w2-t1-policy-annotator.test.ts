@@ -99,7 +99,11 @@ async function annotated(run: Awaited<ReturnType<typeof confirmedRun>>) {
   const { s, session, bodies } = run
   const [before] = confirmedIn(s)
   const count = s.storage.findingsRepo.confirmedFindingCount(s.runId)
-  await close(s, scripted(async () => ACQUITS), { session })
+  await close(
+    s,
+    scripted(async () => ACQUITS),
+    { session },
+  )
   const [after, ...more] = confirmedIn(s)
   assert.ok(before !== undefined && after !== undefined && more.length === 0)
   const { securityPolicyDisclaimer: disclaimer, ...rest } = after
@@ -190,7 +194,12 @@ describe('app-b: text that is no such statement attaches nothing', () => {
       [states('docs/admins.md', 1), refutes('Key rotation by an administrator', 'l.1')],
       ...([2, 'contradicted'] as const),
     ],
-    ['a vendored document', [states(VENDORED, 3, 4), refutes(BOUNDARY, VENDORED)], 2, 'contradicted'],
+    [
+      'a vendored document',
+      [states(VENDORED, 3, 4), refutes(BOUNDARY, VENDORED)],
+      2,
+      'contradicted',
+    ],
     ['a comment in source code', [states('src/notes.js', 1)], 2, null],
     ['a path outside the repository', [states('../POLICY.md', 1)], 2, null],
     ['a finding nobody asked about', [states(VENDORED, 3, 4, 'F9')], 2, null],
@@ -266,7 +275,11 @@ describe('the finding decides what the text must cover', () => {
       .prepare(`UPDATE kernel_input_snapshots SET snapshot_json = '{}' WHERE run_id = ? AND attempt_index = (
         SELECT max(attempt_index) FROM kernel_input_snapshots WHERE run_id = ?)`)
       .run(s.runId, s.runId)
-    await close(s, scripted(async () => ACQUITS), { session })
+    await close(
+      s,
+      scripted(async () => ACQUITS),
+      { session },
+    )
     assert.equal(confirmedIn(s)[0]?.securityPolicyDisclaimer, undefined)
     assert.equal(bodies.length, 0)
     const [failed] = eventsOf(s, TIER1_POLICY_EVENT.failed)
@@ -285,8 +298,15 @@ describe('the finding decides what the text must cover', () => {
   test('a run that confirmed nothing asks no model', async t => {
     const s = await closeScan(t)
     const { bodies, profile } = await modelServer(t, [STATES_NONE])
-    const session = s.open('ahead', undefined, { backend: backendOf(() => ''), profiles: [profile] })
-    await close(s, scripted(async () => ACQUITS), { session })
+    const session = s.open('ahead', undefined, {
+      backend: backendOf(() => ''),
+      profiles: [profile],
+    })
+    await close(
+      s,
+      scripted(async () => ACQUITS),
+      { session },
+    )
     assert.equal(bodies.length, 0)
     assert.deepEqual(eventsOf(s, TIER1_POLICY_EVENT.started), [])
   })

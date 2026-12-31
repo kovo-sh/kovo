@@ -164,15 +164,10 @@ function* findingCasesOf(
   evidence: RunEvidence,
   findings: readonly ConfirmedFinding[],
 ): Generator<void, readonly FindingCase[]> {
-  const { storage } = session.graph
-  const proofs: SealedProof[] = []
-  for (const { id, outcome } of storage.listKernelInputSnapshots(session.run.id)) {
-    if (outcome !== 'confirmed') continue
-    const snapshot = evidence.snapshotOf({ kisSnapshotId: id })
-    if (snapshot === null) throw new SealedProofUnreadableError(id)
-    proofs.push({ probe: confirmedProbeOfCapsule(snapshot), snapshot })
-    yield
-  }
+  const proofs = (yield* evidence.readConfirmedInSteps()).map((snapshot): SealedProof => {
+    if (snapshot === null) throw new SealedProofUnreadableError('A sealed proof cannot be read back.')
+    return { probe: confirmedProbeOfCapsule(snapshot), snapshot }
+  })
   if (proofs.length === 0) return []
   yield* evidence.readWireInSteps()
   const routes = judgedRoutesOf(session)
@@ -183,7 +178,11 @@ function* findingCasesOf(
   for (const finding of findings) {
     const reviews = yield* reviewsOf(finding, proofs, standingOf, ({ probe, snapshot }) => {
       const { method, path: pathTemplate } = splitLeadOperationKey(probe.operationKey)
-      const lead = routedCaseLeadOf({ origin: probe.origin, method, pathTemplate }, snapshot, routes)
+      const lead = routedCaseLeadOf(
+        { origin: probe.origin, method, pathTemplate },
+        snapshot,
+        routes,
+      )
       const observedDenials = observedDenialsOf(lead)
       const shown = spanClaimProbeOf(
         defenseCaseDocOf({ lead, snapshot, secrets: session.secrets, draw, observedDenials }),
@@ -231,7 +230,8 @@ const SUBMIT_TOOL: PinnedReviewBrief['verdictTool'] = {
             },
             rationale: {
               type: 'string',
-              description: 'Which actor and which boundary the text names, and why they are those of the finding.',
+              description:
+                'Which actor and which boundary the text names, and why they are those of the finding.',
             },
           },
           required: ['finding', 'path', 'startLine', 'endLine', 'rationale'],
@@ -362,7 +362,12 @@ async function checkStatement(
     const report = await spanClaims.verify(
       {
         ...{ kind: 'policy_disclaimer_acquittal', review, violationCase },
-        ...{ steelmanDefense: rationale, addressedDenials: [], citedSpans: [], policySpans: [span] },
+        ...{
+          steelmanDefense: rationale,
+          addressedDenials: [],
+          citedSpans: [],
+          policySpans: [span],
+        },
       },
       signal,
       UNWATCHED_FACT_CHECK,
@@ -402,7 +407,8 @@ async function annotate(
   try {
     const submissions = statementSubmissions(cases, repo)
     const answer = await reviewer.review(briefOf(cases, session), submissions, signal)
-    if ('kind' in answer) return { outcome: answer.kind, attached: 0, spendUsd: reviewer.spendUsd() }
+    if ('kind' in answer)
+      return { outcome: answer.kind, attached: 0, spendUsd: reviewer.spendUsd() }
     const spanClaims = reviewer.spanClaimsOf(judgedSpanClaimMessagesOf)
     const statements = await Promise.all(
       answer.map(async cited => {
