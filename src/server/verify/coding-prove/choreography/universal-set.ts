@@ -13,7 +13,6 @@ import type { RoundExecutionResult } from '../prove-round-state.ts'
 import {
   crossSiteClaimOf,
   type ConfirmedSibling,
-  type ProveWitnessKind,
   type OracleCitation,
   type SealedRoundFacts,
   type UniversalCandidateReject,
@@ -96,17 +95,30 @@ const UNIVERSAL_NO_CANDIDATE = 'universal_no_candidate'
 const settlesUniversally = (facts: SealedRoundFacts): boolean =>
   facts.proveCalls > 0 || crossSiteClaimOf(facts) !== null
 
-/** The families still admitted by their label alone, by that label. No sealed fact yet tells their round from another. */
-const LABEL_HELD_ORACLE: Readonly<Partial<Record<ProveWitnessKind, string>>> = {
-  field_scope: 'field_scope_rls',
-  identity_binding: 'auth_state_machine',
-  protocol_state: 'protocol_state',
-}
-
-/** The one oracle a round labelled for a held family is judged by (`null`: any other round). */
+/**
+ * The one oracle a round labelled for a held family is judged by (`null`: any other round). Those three families are
+ * still admitted by their label alone: no sealed fact yet tells their round from another.
+ */
 function heldOracleOf({ witnesses }: Pick<SealedRoundFacts, 'witnesses'>): string | null {
   const [label, ...more] = witnesses
-  return label === undefined || more.length > 0 ? null : (LABEL_HELD_ORACLE[label] ?? null)
+  if (label === undefined || more.length > 0) return null
+  switch (label) {
+    case 'field_scope':
+      return 'field_scope_rls'
+    case 'identity_binding':
+      return 'auth_state_machine'
+    case 'protocol_state':
+      return 'protocol_state'
+    case 'browser_exec':
+    case 'handle_squat':
+    case 'oob_custody':
+    case 'secondary_fk':
+    case 'self_grant':
+    case 'timing_dose':
+      return null
+    default:
+      return assertNever(label, 'ProveWitnessKind')
+  }
 }
 
 /**
