@@ -63,7 +63,14 @@ const docker: DockerRunner = async (_cmd, args) => {
   return { code: 0, stdout: '', stderr: '' }
 }
 
-async function doctor(t: TestContext, env: Record<string, string>, runner = docker) {
+const HEALTHY = { status: 200, headers: {}, text: 'ok' }
+
+async function doctor(
+  t: TestContext,
+  env: Record<string, string>,
+  runner = docker,
+  health = HEALTHY,
+) {
   const home = scratch(t)
   materializeStack(home)
   let stdout = ''
@@ -73,7 +80,7 @@ async function doctor(t: TestContext, env: Record<string, string>, runner = dock
     nodeVersion: '24.1.0',
     platform: 'linux',
     runner,
-    request: async () => ({ status: 200, headers: {}, text: 'ok' }),
+    request: async () => health,
     readTextFile: () => {
       throw Object.assign(new Error('fixture has no AppArmor sysctl'), { code: 'ENOENT' })
     },
@@ -200,6 +207,35 @@ test('Docker keeps inhibit_ipv4 and reports BuildKit, userns and VM backing from
   assert.equal(profile.vm.operatingSystem, 'Docker Desktop')
   assert.deepEqual(profile.network, { kind: 'docker_bridge' })
   assert.equal(profile.labBridgeIpv4, 'inhibit_ipv4')
+})
+
+test('a Kovo that cannot reach a Docker with SELinux names SELinux until its proxy runs without a label', async t => {
+  const socketPath = await engineSocket(t, {
+    '/version': { body: { Version: '29.10.2', Components: [{ Name: 'Engine' }] } },
+    '/info': { body: { SecurityOptions: ['name=seccomp,profile=builtin', 'name=selinux'] } },
+    '/_ping': { body: 'OK' },
+  })
+  const health = {
+    status: 503,
+    headers: {},
+    text: JSON.stringify({ status: 'degraded', checks: { docker: 'unavailable' } }),
+  }
+  const hintWith = async (SecurityOpt: string[] | null) => {
+    const runner: DockerRunner = async (cmd, args) => {
+      if (args[0] === 'compose' && args.includes('ps'))
+        return { code: 0, stdout: 'abc123\n', stderr: '' }
+      if (args[0] === 'inspect')
+        return { code: 0, stdout: JSON.stringify([{ HostConfig: { SecurityOpt } }]), stderr: '' }
+      return docker(cmd, args)
+    }
+    const { checks } = await doctor(t, { DOCKER_HOST: `unix://${socketPath}` }, runner, health)
+    const row = checks.find((check: { id: string }) => check.id === 'health')
+    assert.equal(row.status, 'FAIL')
+    assert.match(row.remediation[0].command, /^kovo up /)
+    return row.hint
+  }
+  assert.match(await hintWith(null), /^SELinux is on in this Docker .*: kovo up /)
+  assert.doesNotMatch(await hintWith(['label=disable']), /SELinux/)
 })
 
 test('the runtime profile refuses plaintext and the compose proxy without dialing them', async t => {
