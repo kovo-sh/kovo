@@ -23,6 +23,7 @@ import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { recordScan } from '../packages/cli/src/scan-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
+import { personText } from '../packages/cli/src/setup-person.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness, parkedWindows } from './helpers/cli-setup-harness.ts'
@@ -33,7 +34,9 @@ const SSH = { SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }
 const SETUP = 'kovo setup --json'
 const REDO = 'kovo setup --json --model-key'
 const GOES_ON =
-  'Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.'
+  'If your coding agent still waits, it notices this by itself. If nothing happens there within a minute, write there: continue the Kovo setup.'
+const WAIT_AGAIN =
+  ' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.'
 // `--full` where a call shows the real link: it is long, and the harness counts a long text that an envelope has twice.
 const TELL_IT = "Go back to your coding agent and tell it you're done."
 const signInFile = home => join(runDir(home), 'openrouter-signin.json')
@@ -131,6 +134,7 @@ test('the answer with the link has it before the wait; two waits end with the ap
     message,
   )
   assert.ok(message.indexOf('Agent: first write') < message.indexOf('kovo wait --json'))
+  assert.ok(message.endsWith(`something for you to do.${WAIT_AGAIN}`), message)
   const status = await h.cli(['status', '--json', '--full'])
   assert.equal(status.data.next.command, 'kovo wait --json')
 
@@ -194,7 +198,7 @@ test('a key that OpenRouter refuses, a cancelled sign-in and a link that ends en
   let page = ''
   const out = await wait(refused, async () => void (page = await browser.approve()))
   assert.match(page, /Sign-in failed/)
-  assert.doesNotMatch(page, /goes on by itself/)
+  assert.doesNotMatch(page, /notices this by itself/)
   assert.equal(out.data.modelKey.kind, 'refused')
   assert.match(
     out.data.message,
@@ -769,7 +773,12 @@ test('two at once: it ends at the first that needs the agent, and says what goes
   const at = online(world)
   const scan = await wait(h, look => look === 2 && (world.runs[RUN] = runOf('complete')), at)
   assert.match(scan.data.message, new RegExp(`^Run ${RUN} passed.* Not over yet: Starting Kovo:`))
-  assert.ok(scan.data.message.includes(`and the scan ${OTHER_RUN}. \`${WAIT}\` waits for that.`))
+  assert.ok(
+    scan.data.message.includes(
+      `and the scan ${OTHER_RUN}. \`${WAIT}\` waits for that.${WAIT_AGAIN}`,
+    ),
+  )
+  assert.doesNotMatch(personText(scan.data.message), /your tool|your turn/)
   assert.deepEqual(scan.data.stillGoingOn, [
     { kind: 'setup', onUser: false, step: 'start' },
     { kind: 'scan', onUser: false, runId: OTHER_RUN },

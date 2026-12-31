@@ -13,6 +13,7 @@ import type {
   ProofScriptOutcome,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
+import { bindProberIdentityPort } from '../../src/server/verify/fact-log-prober-identity.ts'
 import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
 import type { PersonaPairing } from '../../src/server/verify/coding-prove/oracle-spec-persona-preamble.ts'
 import {
@@ -88,6 +89,7 @@ export async function runAdvertisedExample(
       publicRoutes: [],
     }),
   })
+  bindProberIdentityPort(factLog, new Map(personas.map(p => [p.id, [`u_${p.id}`]])))
   // No two hop stamps share a host millisecond: the kernel orders a round's windows by them.
   let lastMs = 0
   const stamp = async (): Promise<number> => {
@@ -99,7 +101,8 @@ export async function runAdvertisedExample(
   const send: CodingProveHostOptions['send'] = async (actor, req) => {
     const url = new URL(req.url)
     const persona = personas.find(p => p.id === actor) ?? null
-    const token = hash(`token:${actor}`).slice(0, 24)
+    const tokenOf = (id: string): string => hash(`token:${id}`).slice(0, 24)
+    const token = tokenOf(actor)
     const carrier = run.credential === 'cookie' ? 'cookie' : 'authorization'
     const value = run.credential === 'cookie' ? `sid=${token}` : `Bearer ${token}`
     const requestHeaders: Record<string, string> = {
@@ -126,13 +129,20 @@ export async function runAdvertisedExample(
     senders.push(persona === null ? null : actor)
     const atom = hash(`atom:${actor}`)
     const name = run.credential === 'cookie' ? 'sid' : 'authorization'
+    // As the broker seals it: whether no persona's vault credential rode the hop, on any carrier.
+    const sent = JSON.stringify([url.href, requestHeaders, body])
     const wireAuthCustody = {
-      wireCredentialAtoms: [
-        { carrier: run.credential === 'cookie' ? 'cookie' : 'header', name, valueHmac: atom },
-      ],
+      wireCredentialAtoms:
+        persona === null
+          ? []
+          : [{ carrier: run.credential === 'cookie' ? 'cookie' : 'header', name, valueHmac: atom }],
       setCookieTransitions: [],
       livenessAblatedAtomHmac: null,
-      hostPersonaBinding: { kind: 'persona', personaHandle: actor, atomHmacs: [atom] },
+      hostPersonaBinding:
+        persona === null
+          ? { kind: 'unbound' }
+          : { kind: 'persona', personaHandle: actor, atomHmacs: [atom] },
+      vaultSecretAbsent: !personas.some(p => sent.includes(tokenOf(p.id))),
     } as unknown as NonNullable<Parameters<HostFactLog['recordExchange']>[0]['wireAuthCustody']>
     factLog.recordExchange({
       ...{ exchangeId, method: req.method, url: url.href, origin: url.origin, status },
@@ -141,7 +151,7 @@ export async function runAdvertisedExample(
       actor: persona === null ? null : actor,
       actorTenant: persona?.tenant ?? null,
       ...{ timestampMs: startedAt, startedAt, endedAt: await stamp() },
-      ...(persona === null ? {} : { wireAuthCustody }),
+      wireAuthCustody,
       armIdentity: armIdentityOf({ persona, authorization: requestHeaders['authorization'] }),
     })
     return {

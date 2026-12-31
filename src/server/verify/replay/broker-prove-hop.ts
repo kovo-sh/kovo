@@ -233,7 +233,9 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     durationMs: res.durationMs,
     ...hop.clock,
     timestampMs: hop.clock.startedAt,
-    ...(req.session ? { sessionId: req.session } : {}),
+    // One stamp rule with the live seam: an anonymous hop's round jar is broker isolation, never an actor identity. A
+    // cookie that jar replays stays on the fact's own recorded `Cookie` header.
+    ...(req.persona && req.session ? { sessionId: req.session } : {}),
     // ABN R8: one stamp rule with the live seam: a persona hop's provenance only.
     ...(provenance ? { wireCredentialProvenance: provenance } : {}),
     ...(res.secretMatches?.length

@@ -6,6 +6,7 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
 import { brokerBodyFields } from '../../src/server/boundary/transport/broker-wire-body.ts'
+import { roundSessionBrokerHandle } from '../../src/server/broker-session-isolation.ts'
 import type { HttpMethod } from '../../src/domain.ts'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
@@ -108,6 +109,7 @@ function resolvedPersona(
     id: `persona-${p.handle}`,
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
+    tenantRef: p.tenant,
     originAllowlist: [origin, ...also],
     authKind: 'header',
     headerName: 'X-Fixture-Session',
@@ -218,6 +220,7 @@ export function loopbackBrokerSend(
       headers: { ...(req.headers ?? {}) },
       ...brokerBodyFields(req),
       ...(actor === 'anonymous' ? {} : { persona: actor }),
+      ...(req.session ? { session: roundSessionBrokerHandle(req.session) } : {}),
       ...(redirects === 'recorded' ? { followRedirects: false } : {}),
       ...(req.forkDial ? { forkDial: req.forkDial } : {}),
       ...(req.rawRateLimitProbe ? { rawRateLimitProbe: true } : {}),
@@ -229,7 +232,7 @@ export function loopbackBrokerSend(
       exchangeIdOf: () => `universal-loopback:x${++seq}`,
       scriptRequest: req,
       brokerRequest: brokerReq,
-      execute: () => broker.executeHttp(brokerReq, grant, signal),
+      execute: armed => broker.executeHttp(armed, grant, signal),
       grant,
       actorTenant: personas.find(p => p.handle === actor)?.tenant ?? null,
       onRecordedUnadmitted: () => undefined,
@@ -382,6 +385,8 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     const out = readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
     return out.ok ? out.snapshot : null
   }
+  const readResult = (row: LoopbackKisRow) =>
+    readKernelInputSnapshot(row.snapshotJson, sha256 => bodies.get(sha256) ?? null)
   return {
     port,
     prove,
@@ -390,6 +395,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
     read,
+    readResult,
   }
 }
 

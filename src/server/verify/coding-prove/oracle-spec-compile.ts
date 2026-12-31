@@ -31,6 +31,7 @@ const SETTLEMENT_KINDS = [
   'signed_url_upload_policy',
   'egress_exfil',
   'protocol_state',
+  'cross_account_enrollment',
   'timing_dose',
   'blind_exec_sentinel',
   'browser_exec',

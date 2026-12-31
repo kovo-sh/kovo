@@ -70,7 +70,7 @@ import { MethodSiblingFrontier, wasSent, type SiblingPersona } from './method-si
 import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import type { ProveDisposition } from './prove-rejection-disposition.ts'
-import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
+import { OPENAPI_ROUTES_DOC, takeSpecRow, type OpenapiRouteRow } from './seam-surface.ts'
 import {
   differentialsOf,
   renderSighting,
@@ -160,7 +160,7 @@ export class RunSurfaceAdapter {
   /** Last rendered fact per operation, kind and universe: a fact resurfaces only when its sightings change. */
   private readonly surfaced = new Map<string, string>()
   private readonly settlement: RouteLedgerSettlement
-  /** Declared operations (`publishedSpecKeyOf`) whose row this run's `openapi-routes.jsonl` already holds. */
+  /** What this run's `openapi-routes.jsonl` already says of the declared operations (`publishedSpecKeyOf`, `takeSpecRow`). */
   private readonly publishedSpecOps = new Set<string>()
   private readonly servedSpecs: ServedSpecScan
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
@@ -256,7 +256,7 @@ export class RunSurfaceAdapter {
       const key = this.discover(spellingOf(r, this.target), 'declared_spec')
       if (key === null) continue
       this.recordSpecInputs(key, r)
-      this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
+      takeSpecRow(this.publishedSpecOps, publishedSpecKeyOf(key, r), r)
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
@@ -416,10 +416,7 @@ export class RunSurfaceAdapter {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
       if (key === null) continue
       this.recordSpecInputs(key, row)
-      const published = publishedSpecKeyOf(key, row)
-      if (this.publishedSpecOps.has(published)) continue
-      this.publishedSpecOps.add(published)
-      rows.push(row)
+      if (takeSpecRow(this.publishedSpecOps, publishedSpecKeyOf(key, row), row)) rows.push(row)
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)

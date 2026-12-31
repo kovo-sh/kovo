@@ -14,17 +14,21 @@
 import {
   type BoundKernel,
   type CausalProofFacadeResult,
+  evaluateCrossAccountEnrollmentOracle,
+  type CrossAccountEnrollmentInput,
   type EconomicConservationInput,
   type HeaderContractInput,
   type HeaderContractVerdict,
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
+import type { EnrollmentArm } from '../../kernel/oracles/cross-account-enrollment.ts'
 import { sessionEvidenceTagsOf } from '../../kernel/fact-graph/types.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
 import {
   KIS_ARM_IDENTITY_SCHEMA_VERSION,
   kisArmIdentityOf,
+  kisArmIdentitySchemaOf,
   kisCapturedArmIdentityOf,
   withKisArmIdentity,
 } from './kis-arm-identity.ts'
@@ -83,6 +87,7 @@ import type {
 
 /** The persisted kernel input of one scenario oracle family. */
 export type KisScenarioCapsule =
+  | { readonly family: 'cross_account_enrollment'; readonly input: CrossAccountEnrollmentInput }
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: KisConservationInput }
   | {
@@ -115,6 +120,11 @@ interface ScenarioVerdict {
  */
 export type KisScenarioEvaluation =
   | {
+      readonly family: 'cross_account_enrollment'
+      readonly input: CrossAccountEnrollmentInput
+      readonly verdict: ScenarioVerdict
+    }
+  | {
       readonly family: 'same_tenant_refused_then_done'
       readonly input: RefusedThenDoneInput
       readonly verdict: ScenarioVerdict & { readonly operationKey: string | null }
@@ -126,6 +136,7 @@ export type KisScenarioEvaluation =
     }
 /** The hydrated native kernel request of a scenario capsule. */
 export type KisScenarioRequest =
+  | { readonly family: 'cross_account_enrollment'; readonly input: CrossAccountEnrollmentInput }
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: EconomicConservationInput }
   | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
@@ -151,19 +162,44 @@ type TappedCapsule = Extract<
 
 /** The persisted capsule of one live evaluation (conservation witnesses as plain data). */
 function capsuleOf(e: KisScenarioEvaluation): TappedCapsule {
-  switch (e.family) {
-    case 'same_tenant_refused_then_done':
-      return {
+  if (e.family === 'economic_conservation')
+    return { family: e.family, input: captureConservationInput(e.input) }
+  return e.family === 'cross_account_enrollment'
+    ? {
         family: e.family,
         input: { ...e.input, transcript: e.input.transcript.map(capturedLedgerArm) },
       }
-    case 'economic_conservation':
-      return { family: e.family, input: captureConservationInput(e.input) }
-  }
+    : {
+        family: e.family,
+        input: { ...e.input, transcript: e.input.transcript.map(capturedLedgerArm) },
+      }
 }
 
 /** Host-minted canaries the sanitizer must keep verbatim (the refused write's effect canaries). */
 function scenarioCanaries(c: TappedCapsule): KisCanary[] {
+  if (c.family === 'cross_account_enrollment') {
+    const mints = c.input.hostMints
+      .filter(m => m.entropyBits >= 128 && m.value !== c.input.victimCanary)
+      .map(m => ({
+        value: m.value,
+        purpose: 'cross_account_enrollment_mint',
+        ownerPersona: 'host',
+        ownerTenant: null,
+        mintedInExchangeId: null,
+        mintedSeq: null,
+      }))
+    return [
+      {
+        value: c.input.victimCanary,
+        purpose: 'cross_account_enrollment_canary',
+        ownerPersona: 'host',
+        ownerTenant: null,
+        mintedInExchangeId: c.input.canaryPlant.exchangeId,
+        mintedSeq: null,
+      },
+      ...mints,
+    ]
+  }
   if (c.family !== 'same_tenant_refused_then_done') return []
   const fx = c.input.effect
   const values =
@@ -189,6 +225,20 @@ function scenarioClaims(c: TappedCapsule): {
   claims: KisScenarioSnapshotV1['claims']
   personas: KisPersona[]
 } {
+  if (c.family === 'cross_account_enrollment') {
+    const i = c.input
+    return {
+      claims: {
+        probe: i.enrollment.exchangeId,
+        anchor: i.ownerPrivate.exchangeId,
+        after: i.enrolled.privateRead.exchangeId,
+        controls: [i.peerPrivate.before.exchangeId, i.actorPrivate.before.exchangeId],
+        anonControls: [i.anonPrivate.before.exchangeId, i.anonPrivate.after.exchangeId],
+        transcript: i.transcript.map(x => x.exchangeId),
+      },
+      personas: [],
+    }
+  }
   if (c.family === 'same_tenant_refused_then_done') {
     const i = c.input
     const fx = i.effect
@@ -408,6 +458,7 @@ export function captureHeaderContractSnapshot(
 
 /** Exhaustive over {@link KisScenarioFamily}: a new capsule family without a row is a `tsc` error. */
 const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
+  cross_account_enrollment: true,
   same_tenant_refused_then_done: true,
   economic_conservation: true,
   query_differential: true,
@@ -442,6 +493,21 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
     return queryDiffRoundParses(i) && armSendersParse(c.senders)
   if (c.family === 'economic_conservation') return conservationInputParses(i)
   if (c.family === 'field_scope_rls') return fieldScopeInputParses(i)
+  if (c.family === 'cross_account_enrollment')
+    return (
+      Array.isArray(i.transcript) &&
+      i.transcript.every(x => isRec(x) && isStr(x.exchangeId) && isRec(x.armIdentity)) &&
+      isRec(i.owner) &&
+      isRec(i.peer) &&
+      isStr(i.victimCanary) &&
+      isStr(i.targetName) &&
+      isRec(i.enrollment) &&
+      isRec(i.factor) &&
+      isRec(i.mechanism) &&
+      isRec(i.custody) &&
+      isRec(i.lineage) &&
+      isRec(i.enrolled)
+    )
   return (
     Array.isArray(i.transcript) &&
     i.transcript.every(isRec) &&
@@ -455,6 +521,17 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
 /** The captured native kernel request (conservation witnesses re-minted, every wire exchange re-sealed). */
 export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioRequest {
   const c = s.scenario
+  if (c.family === 'cross_account_enrollment')
+    return {
+      family: c.family,
+      input: {
+        ...c.input,
+        transcript: c.input.transcript.map(x => ({
+          ...x,
+          ...kisArmIdentityOf(x, kisArmIdentitySchemaOf(s)),
+        })),
+      },
+    }
   if (c.family === 'same_tenant_refused_then_done') return { family: c.family, input: c.input }
   if (c.family === 'query_differential') return { family: c.family, input: c.input }
   if (c.family === 'field_scope_rls') return { family: c.family, input: c.input }
@@ -473,6 +550,11 @@ export function evaluateScenarioSnapshot(
   s: KisScenarioSnapshotV1,
 ): KisKernelResult {
   const r = hydrateScenarioRequest(s)
+  if (r.family === 'cross_account_enrollment') {
+    const v = evaluateCrossAccountEnrollmentOracle(r.input)
+    const reasonCode = v.confirmed ? null : v.rejectedBy
+    return { confirmed: v.confirmed, reasonCode, rejectedBy: reasonCode, reason: v.reason }
+  }
   if (r.family === 'query_differential') return replayQueryDifferentialRound(r.input)
   if (r.family === 'field_scope_rls') return replayFieldScopeRound(kernel, r.input)
   const v =
@@ -487,10 +569,11 @@ export function evaluateScenarioSnapshot(
 // Tier 2 fact view of a capsule whose kernel input is not exchange facts
 // ------------------------------------------------------------------------------------------------
 
-/** One sealed raw fact-ledger arm (a causal request's `ledger`, a refused-then-done `transcript`). */
+/** One sealed raw fact-ledger arm (a causal request's `ledger`, a refused-then-done or enrollment `transcript`). */
 type KisRawLedgerFact =
   | KisCausalProofInput['ledger'][number]
   | RefusedThenDoneInput['transcript'][number]
+  | EnrollmentArm
 
 /**
  * `path` + its decoded query of a recorded `path?query` request line: a single-value record, or the ordered pairs when a
@@ -527,8 +610,8 @@ function headerBagOf(h: WireHeadersLike | null | undefined): Record<string, stri
 }
 
 const orderOf = (e: {
-  readonly sentOrder?: number | null
-  readonly doneOrder?: number | null
+  readonly sentOrder?: number | null | undefined
+  readonly doneOrder?: number | null | undefined
 }) => ({
   ...(typeof e.sentOrder === 'number' ? { sentOrder: e.sentOrder } : {}),
   ...(typeof e.doneOrder === 'number' ? { doneOrder: e.doneOrder } : {}),
@@ -539,27 +622,34 @@ function rawLedgerFactOf(e: KisRawLedgerFact, schema: ArmIdentitySchema): KisFac
   const line = e.pathAndQuery ? splitPathAndQuery(e.pathAndQuery) : null
   if (!e.origin || line === null || typeof e.status !== 'number') return null
   const requestBody = e.requestBody ?? e.requestJson
+  const requestHeaders = headerBagOf(e.requestHeaders)
+  const responseHeaders = headerBagOf(e.responseHeaders)
+  const actorPersona = 'actorPersona' in e ? e.actorPersona || null : null
+  const actorTenant = 'tenant' in e ? (e.tenant ?? null) : null
+  const actorRole = 'role' in e ? e.role : undefined
+  const wireAuthCustody = 'wireAuthCustody' in e ? e.wireAuthCustody : undefined
+  const responseBinary = 'responseBinary' in e ? e.responseBinary : undefined
   return {
     exchangeId: e.exchangeId,
     seq: e.seq,
     origin: e.origin,
     method: e.method,
     ...line,
-    ...(e.requestHeaders ? { requestHeaders: { ...e.requestHeaders } } : {}),
+    ...(requestHeaders ? { requestHeaders } : {}),
     ...(requestBody !== undefined && requestBody !== null ? { requestBody } : {}),
     status: e.status,
-    ...(e.responseHeaders ? { responseHeaders: { ...e.responseHeaders } } : {}),
+    ...(responseHeaders ? { responseHeaders } : {}),
     ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
     ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
-    ...(e.responseBinary ? { responseBinary: { ...e.responseBinary } } : {}),
-    actorPersona: e.actorPersona || null,
-    actorTenant: e.tenant ?? null,
-    ...(e.role !== undefined ? { actorRole: e.role } : {}),
-    ...(e.wireAuthCustody !== undefined ? { wireAuthCustody: e.wireAuthCustody } : {}),
+    ...(responseBinary ? { responseBinary: { ...responseBinary } } : {}),
+    actorPersona,
+    actorTenant,
+    ...(actorRole !== undefined ? { actorRole } : {}),
+    ...(wireAuthCustody !== undefined ? { wireAuthCustody } : {}),
     // COUNCIL-ARM-IDENTITY W1 (systemic-7f3a7c1298): the arm's sealed identity rides its fact, version-gated.
     ...kisArmIdentityOf(e, schema),
     ...orderOf(e),
-    ...sessionEvidenceTagsOf(e),
+    ...('actorPersona' in e ? sessionEvidenceTagsOf(e) : {}),
   }
 }
 
@@ -609,6 +699,8 @@ function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
     case 'fact':
       return a.arm
     case 'raw':
+      return rawLedgerFactOf(a.arm, schema)
+    case 'enrollment':
       return rawLedgerFactOf(a.arm, schema)
     case 'wire':
       return wireExchangeFactOf(a.arm, schema)
@@ -698,6 +790,7 @@ export function withCapsuleArmIdentities<S extends KisArmHolder>(
   return mapKisArms(s, {
     fact: f => withKisArmIdentity(f, schema),
     raw: (e, plane) => (plane === 'round' ? withKisArmIdentity(e, schema) : e),
+    enrollment: e => withKisArmIdentity(e, schema),
     wire: e => withKisArmIdentity(e, schema),
     queryDiff: e => e,
   })

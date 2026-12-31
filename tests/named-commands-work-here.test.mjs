@@ -404,6 +404,24 @@ describe(
         assert.deepEqual(others(await setup(pc)), [], bashrc)
       }
     })
+
+    test('a shell that never answers is ended, also when macOS says EPERM for its group that is over', async t => {
+      const pc = installed(t)
+      writeFileSync(join(pc.home, '.bashrc'), 'exec sleep 600\n')
+      const copy = pathToFileURL(join(pc.cli, 'src', 'which-kovo.mjs')).href
+      const { otherKovoWarnings } = await import(copy)
+      const kill = process.kill.bind(process)
+      const ended = t.mock.method(process, 'kill', (pid, signal) => {
+        kill(pid, signal)
+        throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+      })
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      const env = { HOME: pc.home, SHELL: BASH }
+      const warnings = otherKovoWarnings({ platform: 'linux', env, homedir: pc.home })
+      t.mock.timers.tick(10_000)
+      assert.deepEqual(await warnings, [])
+      assert.equal(ended.mock.callCount(), 1)
+    })
   },
 )
 

@@ -128,6 +128,7 @@ export async function startRig(t, settings = {}) {
     accountKey,
     ask,
     seconds,
+    port: () => server.port,
     /** Let time pass. @param {number} count seconds */
     pass: count => (clock.at += count * 1000),
     async restart() {

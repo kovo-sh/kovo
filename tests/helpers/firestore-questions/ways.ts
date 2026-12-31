@@ -275,7 +275,7 @@ export async function waysQuestions(lab: Lab, asks: (group: string) => boolean):
     )
     await q('J23', 'The same channel by long polling (each answer ends)', async () => {
       const res = await listenOnce('ada', oneDocument('kc_notes/j1'), { polling: true })
-      return { ...res, facts: { ...res.facts, severalAnswers: res.answers > 1 } }
+      return { ...res, varies: { severalAnswers: res.answers > 1 } }
     })
     await q('J21', 'Any page address (Origin) may open the channel', async () => {
       const res = await mayOpen()

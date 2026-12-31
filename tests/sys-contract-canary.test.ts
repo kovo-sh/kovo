@@ -248,10 +248,11 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(opening.match(/--mode <mode>/g)?.length, 1, kind)
     // A single-tenant run's facts close on the kernel's typed capability verdicts (missing key, then oracles), then
     // the host primitive that adds the missing principal.
-    assert.deepEqual(factLines.slice(-3), [
+    assert.deepEqual(factLines.slice(-4), [
       'Unwitnessed capability (distinct_tenants): cross_tenant_read, cross_tenant_write, tenancy_handle_squat, ' +
         'egress_exfil, dual_tenant_abac',
       'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
+      'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment',
       'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
         'kovo.users.anon.loginAs({ label, steps }).',
     ])
@@ -440,12 +441,13 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     const { head, facts } = split(workerPrompt(kind))
     const other = split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', kind))
     assert.notEqual(other.facts, facts, kind)
-    assert.deepEqual(other.facts.split('\n').slice(-3), [
-        'Unavailable this run (kernel): cross_tenant_read',
-        'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
-        'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
-          'kovo.users.anon.loginAs({ label, steps }).',
-      ])
+    assert.deepEqual(other.facts.split('\n').slice(-4), [
+      'Unavailable this run (kernel): cross_tenant_read',
+      'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure',
+      'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment',
+      'An unwitnessed pairing needs another principal: on an SSO / OIDC sign-in target, mint one now with ' +
+        'kovo.users.anon.loginAs({ label, steps }).',
+    ])
     assert.equal(other.head, head, kind)
     assert.equal(sha256(head), expected[kind], kind)
     assert.equal(workerPrompt(kind), workerPrompt(kind), kind)

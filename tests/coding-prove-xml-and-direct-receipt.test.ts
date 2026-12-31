@@ -142,6 +142,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     economic_conservation: 'race_condition',
     forced_session_invalidation: 'forced_session_invalidation',
     credential_redemption: 'auth_bypass',
+    cross_account_enrollment: 'auth_bypass',
     app_stated_limits: 'auth_bypass',
     browser_csrf: 'csrf',
     browser_clickjacking: 'clickjacking',

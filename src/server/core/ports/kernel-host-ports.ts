@@ -218,6 +218,8 @@ export interface HostWireAuthCustody {
   readonly livenessAblatedAtomHmac: WireBindingHmac | null
   readonly hostPersonaBinding: HostPersonaBinding
   readonly guestAtomHmacs?: readonly WireBindingHmac[]
+  /** Broker checked every request carrier against persona vault secrets before redaction. */
+  readonly vaultSecretAbsent?: boolean
 }
 
 /**
@@ -249,6 +251,9 @@ export function freezeHostWireAuthCustody(
       custody.setCookieTransitions.map(t => Object.freeze({ ...t })),
     ),
     livenessAblatedAtomHmac: custody.livenessAblatedAtomHmac,
+    ...(custody.vaultSecretAbsent === undefined
+      ? {}
+      : { vaultSecretAbsent: custody.vaultSecretAbsent === true }),
     hostPersonaBinding: Object.freeze(
       binding.kind === 'persona'
         ? { ...binding, atomHmacs: Object.freeze([...binding.atomHmacs]) }
