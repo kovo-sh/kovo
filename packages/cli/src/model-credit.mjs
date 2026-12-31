@@ -10,7 +10,7 @@
 // money is gone, the scan says what that provider answered (`refusedCalls` in `model-in-use.mjs`).
 import { redactText } from './fix-prompt.mjs'
 import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './live-target.mjs'
-import { modelProfile, OPENROUTER_PLACE, providerAt, wantedPlace } from './model-providers.mjs'
+import { modelProfile, OPENROUTER_PLACE, placeInUse, providerAt, wantedPlace } from './model-providers.mjs'
 import { lowCreditNotice, OPENROUTER_CREDITS_URL } from './openrouter-auth.mjs'
 import { rpcCall } from './rpc.mjs'
 import { localConnection } from './setup-recovery.mjs'
@@ -108,6 +108,12 @@ export async function assertModelCredit(ctx, home, conn, testModel = testModelPr
  */
 
 /**
+ * On whose account Kovo's scans spend money: every sentence about that asks here. A provider the user has only asked for is not paid
+ * yet, so that wish counts only where no key is in use. @param {SetupState} state
+ */
+const payerOf = state => providerAt(placeInUse(state) ?? wantedPlace(state)).name
+
+/**
  * A saved key whose last known spendable credit (balance or per-key limit, whichever is lower) is below a scan's
  * spend cap: the scan still starts and stops when credit runs out. An unknown balance (OpenRouter did not report it,
  * or a re-check cleared an old low warning) and an open `model_credit_low` warning (said already) say nothing.
@@ -124,17 +130,17 @@ export function creditBelowCap(state, capUsd, lowerCommand) {
   // `--budget-usd` takes at least 0.1: whole cents at or below the balance.
   const lower = Math.max(0.1, Math.floor(balanceUsd * 100) / 100).toFixed(2)
   const message =
-    `Your OpenRouter balance ($${balanceUsd.toFixed(2)}) is below the scan's cap ($${capUsd.toFixed(2)}); the scan ` +
+    `Your ${payerOf(state)} balance ($${balanceUsd.toFixed(2)}) is below the scan's cap ($${capUsd.toFixed(2)}); the scan ` +
     `stops when credit runs out. Add credit at ${OPENROUTER_CREDITS_URL} or lower the cap with \`${lowerCommand(lower)}\`.`
   return { kind: 'below_cap', balanceUsd, capUsd, warning: { code: 'model_credit_below_cap', message } }
 }
 
 /**
- * Who is paid for a scan, as the question about a live app names it. Which provider another Kovo has, this computer does not know.
+ * Who is paid for a scan of the Kovo at `conn`, for a sentence that names them. Which provider another Kovo has, this computer does not know.
  * @param {object} ctx @param {string} home @param {{url: string}} conn the scan's connection
  */
 export const paidProvider = (ctx, home, conn) =>
-  localConnection(ctx, home).url === conn.url ? providerAt(wantedPlace(loadSetupState(home, ctx.now()))).name : 'the AI model'
+  localConnection(ctx, home).url === conn.url ? payerOf(loadSetupState(home, ctx.now())) : 'the AI model'
 
 /** The below-cap warning for the first (lab) scan's default cap, if any. @param {SetupState} state */
 function firstScanWarnings(state) {

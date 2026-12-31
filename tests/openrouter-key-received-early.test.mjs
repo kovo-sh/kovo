@@ -412,6 +412,20 @@ test('a piped key is kept also when the call ends because of the folder it ran i
   assertReceived(out)
 })
 
+test('with a key that waits and a setup state that cannot be read, every answer comes out, and is the error about that file', async t => {
+  const h = watched(t, harness(t))
+  hold(h, 'start')
+  await h.agent()
+  await h.type()
+  writeFileSync(h.stateFile, '{')
+  for (const command of ['status', 'setup', 'wait']) {
+    const out = await h.cli([command, '--json'])
+    assert.equal(out.envelope.status, 'error', out.stdout)
+    assert.match(out.data.message, /setup-state\.json is not valid JSON/)
+    assert.equal(kind(out), 'received')
+  }
+})
+
 /** One home per kind of `data.modelKey`. */
 const KINDS = {
   missing: async () => {},
