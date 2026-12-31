@@ -338,7 +338,7 @@ test('hand-offs at the same moment, a third one and one after an error arrive; w
   app.seen.length = arrivedAt.length = 0
   const { heldBack } = await kovo.check('ada', '/home')
   const [path, method, ...sameAddress] = heldBack
-  const done = `the app had already handed over a token of this sign-in, with POST ${app.origin}/auth/verify-token, and after that only the same request may leave again, with a token the service gave, but this one `
+  const done = `the app had already handed over a token of this sign-in, with POST ${app.origin}/auth/verify-token, and after that only the same request may leave again, with a token the service gave, or one with the account's user id in its place, but this one `
   assert.equal(path?.reason, `${done}went to another address, so the POST was not sent`)
   assert.equal(method?.reason, `${done}had another method, so the PUT was not sent`)
   // The last of those to the same address stands for them.

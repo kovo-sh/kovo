@@ -46,10 +46,9 @@
  *     browser, changes nothing in the account or the app, and gives only a newer token of the same account, which is known
  *     here before the page has it. Every other call is refused, before the sign-in too.
  *   - From the moment the password left, the page writes nothing, unless the service answers with an error. One hand-off leaves,
- *     because apps swap the token for a cookie of their own, or make the person then: it carries a token the service gave
- *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the
- *     hand-off after an identity provider, tried again after an error too. Once the app took it the same request may leave again,
- *     between the steps too, until the sign-in is over.
+ *     because apps swap the token for a cookie of their own, or make the person then: it carries a token the service gave, or
+ *     that token's user id (`sign-in-account-service.ts`). It is a commit like the one after an identity provider, tried again
+ *     after an error too. Then the same may leave again, and the other kind once, between the steps too, until the sign-in is over.
  * - The lab's Firestore, the app's data, has the same route. What only reads there (`lab-firestore-service.ts`) passes in every phase
  *   as well, and nothing waits for its answer. A change passes from the service's token on until the sign-in is over, and uses up
  *   nothing here. Whose token and whose record it is, the lab's route judges; `endSignIn` in `sign-in-browser.ts` waits for it.
@@ -83,6 +82,7 @@ import {
   fragmentValues,
   headerCarriedValues,
   repeatsWrite,
+  signedWith,
   type SignInAnswer,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
@@ -113,7 +113,6 @@ const STILL_WAITING = 'an earlier write was still under way when the step ended'
 const STEP_OVER = 'the sign-in step was already over'
 const NO_STEP = 'no sign-in step was under way'
 const FROM_IDP = 'its headers carried a value an identity provider had given'
-const signedWith = (name: string): string => `it was signed with a credential header ("${name}")`
 
 /** Whose authority the browser may hold; it only ever grows. */
 type AuthCausalEpoch = 'anonymous' | 'idp_active' | 'secret_committed'
@@ -130,8 +129,8 @@ type CommitBy = 'typed_value' | 'host_navigation' | 'idp_handoff'
 type RequestRole =
   | { readonly kind: 'commit'; readonly by: CommitBy }
   | { readonly kind: 'uncommitted' }
-  /** The hand-off of the app's own sign-in service once more; it belongs to no step. */
-  | { readonly kind: 'handed_over_again' }
+  /** A hand-off of the app's own sign-in service after the first one; it belongs to no step. */
+  | { readonly kind: 'later_hand_off' }
   /** Sent by a script while the browser held nothing of the persona's. */
   | { readonly kind: 'anonymous' }
   | { readonly kind: 'identity_provider'; readonly spends: boolean }
@@ -301,7 +300,7 @@ export class SignInCustodyGate {
   allowsPlaintextWriteNow(): boolean {
     const { kind } = this.#phase
     // One that was let go between the steps may reach the proxy only once the sign-in is over.
-    if (this.#underWay().includes('handed_over_again')) return true
+    if (this.#underWay().includes('later_hand_off')) return true
     // An anonymous write that was let go may reach the proxy only after the host started typing.
     if (kind === 'idle') return this.#underWay().includes('anonymous')
     return kind !== 'unattested' && kind !== 'signed_in'
@@ -471,7 +470,7 @@ export class SignInCustodyGate {
     return sent?.role.kind === 'account_service' && sent.step ? [sent.step.over.signal] : []
   }
 
-  /** Whether the app took a token of its own sign-in service: the page may hand one over again. */
+  /** Whether the app took a hand-off of its own sign-in service: the page may send another one. */
   handedOver(): boolean {
     return this.#accountService.taken
   }
@@ -565,8 +564,10 @@ export class SignInCustodyGate {
           return this.#refuse(free ? null : after.reason, after.reason)
         }
         // It takes the cookies of its own time along, as a commit does.
-        if (after.kind === 'again' && this.#underWay().length === 0)
-          return this.#dispatch(request, null, { kind: 'handed_over_again' })
+        if (after.kind === 'later' && this.#underWay().length === 0) {
+          this.#accountService.handingOver(request)
+          return this.#dispatch(request, null, { kind: 'later_hand_off' })
+        }
         if (after.kind !== 'first') {
           await this.#changed.promise
           continue
@@ -714,10 +715,10 @@ export class SignInCustodyGate {
     const sent = this.#dispatched.get(request.id)
     this.#dispatched.delete(request.id)
     const step = sent !== undefined && this.#phase === sent.step ? sent.step : null
+    this.#accountService.handedOver(request, answer.kind === 'lost' ? null : answer.status)
     if (answer.kind === 'lost') {
       if (step !== null && sent?.role.kind === 'commit')
         step.latch = { kind: 'refuse_all', reason: 'the answer to the sign-in never came' }
-      if (sent?.role.kind === 'commit') this.#accountService.handedOver(null)
       this.#wake()
       return CONTINUE
     }
@@ -777,7 +778,7 @@ export class SignInCustodyGate {
         this.#index(this.#fromIdp, delivery.values)
         return
       case 'anonymous':
-      case 'handed_over_again':
+      case 'later_hand_off':
         return
       case 'uncommitted':
         // A step that is over takes no more notice, and an error signs nobody in.
@@ -791,7 +792,6 @@ export class SignInCustodyGate {
         }
         return
       case 'commit':
-        this.#accountService.handedOver(status)
         if (status >= 400) {
           if (role.by === 'idp_handoff') this.#handoff = { kind: 'open', signedIn: false }
           return

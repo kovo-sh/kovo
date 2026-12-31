@@ -215,7 +215,13 @@ every visit stays signed in, but the call to its server that waits for that toke
 After the sign-in the page may hand its token over to the app: apps swap it for a cookie that way, or make the person in their own
 database. That request has to carry the token of this sign-in, as `Authorization` (`Bearer ...`) or as a value in the body or the query
 (`?token=...`), never as a part of its path. Once the app has answered it without an error, the page may send it again, also with a fresh
-token, but only to the same address with the same method. Every other write to the app is refused.
+token, but only to the same address with the same method.
+
+**An app may also tell its own server who signed in, without the token**, as a server action that gets the user's id, email address and
+name does. A script of the page may send one such request. It has to carry the user id of the account that signed in (`uid`) as one whole
+value of the body or the query. The email address alone is not enough, and neither is the id inside a longer text or in the path. Once
+the app has answered it without an error, only exactly the same request may leave again. A page may do both, hand its token over and tell
+the user id, in either order. Every other write to the app is refused.
 
 At the lab's Firestore the page may read and listen the whole time. From the moment the account has its token until the sign-in is over,
 it may also **write the account's own record**, as often as it likes: every document it names must have the account's user id as the id of
