@@ -4,7 +4,7 @@ import { getOrgAdapter } from 'better-auth/plugins/organization'
 
 /**
  * @param {ReturnType<typeof import('./auth.mjs').createLabAuth>} auth
- * @param {Pick<import('./settings.mjs').Settings, 'accounts' | 'organizations'>} settings
+ * @param {Pick<import('./settings.mjs').AuthSettings, 'accounts' | 'organizations'>} settings
  */
 export async function makeAccounts(auth, { accounts, organizations }) {
   const context = await auth.$context

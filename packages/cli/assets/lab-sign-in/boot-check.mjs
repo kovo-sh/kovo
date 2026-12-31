@@ -85,15 +85,17 @@ export function bootCheck(codeOf) {
   return { expects, must, refuses, report }
 }
 
+/** @typedef {{ gate: { host: string, port: number }, caFile: string, timeoutMs: number }} Way the lab's gate, and its certificate */
+
 /**
- * Ask through the lab's gate, as Kovo's browsers do. @param {{ gate: { host: string, port: number }, caFile: string,
- *   timeoutMs: number }} way @returns {Ask}
+ * An encrypted connection to a host of the lab through its gate, as Kovo's browsers open one.
+ * @param {Way} way @returns {(host: string) => Promise<tls.TLSSocket>}
  */
-export function throughGate({ gate, caFile, timeoutMs }) {
+export function connectThroughGate({ gate, caFile, timeoutMs }) {
   const ca = readFileSync(caFile, 'utf8')
-  return ({ host, method, path, headers, body }) =>
-    new Promise(resolve => {
-      const none = () => resolve({ status: 0, headers: {}, text: '', body: null })
+  return host =>
+    new Promise((resolve, reject) => {
+      const none = () => reject(new Error('no connection through the gate'))
       const tunnel = http.request({ ...gate, method: 'CONNECT', path: `${host}:443`, timeout: timeoutMs, agent: false })
       tunnel.on('error', none).on('timeout', () => tunnel.destroy(new Error('timeout')))
       tunnel.on('response', none)
@@ -102,24 +104,37 @@ export function throughGate({ gate, caFile, timeoutMs }) {
           socket.destroy()
           return none()
         }
-        const secure = tls.connect({ socket, servername: host, ca: [ca] }, () => {
-          const length = { 'content-length': String(Buffer.byteLength(body)) }
-          const options = { createConnection: () => secure, method, path, headers: { host, connection: 'close', ...headers, ...length } }
-          const asked = http.request({ ...options, timeout: timeoutMs }, async answer => {
-            try {
-              const text = (await readMessageBody(answer, null)).toString('utf8')
-              resolve({ status: answer.statusCode ?? 0, headers: answer.headers, text, body: jsonOrNull(text) })
-            } catch {
-              none() // cut short: no answer
-            }
-          })
-          asked.on('error', none).on('timeout', () => asked.destroy(new Error('timeout')))
-          asked.end(body)
-        })
+        const secure = tls.connect({ socket, servername: host, ca: [ca] }, () => resolve(secure))
         secure.on('error', none)
       })
       tunnel.end()
     })
+}
+
+/** Ask through the lab's gate. @param {Way} way @returns {Ask} */
+export function throughGate(way) {
+  const connect = connectThroughGate(way)
+  return async ({ host, method, path, headers, body }) => {
+    const nothing = { status: 0, headers: {}, text: '', body: null }
+    const secure = await connect(host).catch(() => null)
+    if (secure === null) return nothing
+    return new Promise(resolve => {
+      const none = () => resolve(nothing)
+      secure.on('error', none)
+      const length = { 'content-length': String(Buffer.byteLength(body)) }
+      const options = { createConnection: () => secure, method, path, headers: { host, connection: 'close', ...headers, ...length } }
+      const asked = http.request({ ...options, timeout: way.timeoutMs }, async answer => {
+        try {
+          const text = (await readMessageBody(answer, null)).toString('utf8')
+          resolve({ status: answer.statusCode ?? 0, headers: answer.headers, text, body: jsonOrNull(text) })
+        } catch {
+          none() // cut short: no answer
+        }
+      })
+      asked.on('error', none).on('timeout', () => asked.destroy(new Error('timeout')))
+      asked.end(body)
+    })
+  }
 }
 
 /** @param {string} text */
