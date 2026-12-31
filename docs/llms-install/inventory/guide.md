@@ -152,6 +152,7 @@
 - End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard, also after a stop: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
 - No dashboard link before a scan unless the user asks; after one, `kovo login --run` gives the link again, for 24 hours. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «which works once, for 24 hours» «Never say the dashboard is open» «never give the bare dashboard URL»
 - When a scan stops: relay word for word, never decide for the user. «relay `data.message` to the user word for word and wait for their own answer» «never approve a step or raise a budget on your own»
+- Approve only the steps that the user saw, by their ids. «Show the user each step before you approve it: the commands name the steps of this answer, and one that comes later is a new question»
 
 ## Uninstall
 

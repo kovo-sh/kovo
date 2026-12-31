@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { detectActiveScans } from '../packages/cli/src/active-scans.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { createMcpServer } from '../packages/cli/src/mcp.mjs'
@@ -14,6 +15,7 @@ import { resolveConnection } from '../packages/cli/src/rpc.mjs'
 import { VM_ENGINE } from '../packages/cli/src/runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from '../packages/cli/src/runtime/macos-host.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import { resolveStackConfig } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { PROJECT, SYSTEMS } from './helpers/kovo-machines.mjs'
 
@@ -100,6 +102,9 @@ for (const [system, { make, machine, skip }] of Object.entries(SYSTEMS)) {
         },
         runner: world.runner,
       })
+      // Nor does the look for scans: without its machine no server runs.
+      const scans = await detectActiveScans(ctx, resolveStackConfig(ctx, home))
+      assert.deepEqual([scans, world.on, world.did], [{ checked: true, active: [] }, false, []])
       const mcp = createMcpServer({ ctx, conn: resolveConnection(ctx, { home }) })
       const ask = (id, method, params) => mcp.handle({ jsonrpc: '2.0', id, method, params })
       await ask(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {} })

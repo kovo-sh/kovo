@@ -12,6 +12,7 @@ import test from 'node:test'
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { macPaths, makeInstall, PINNED_ASSETS } from '../packages/cli/src/runtime/macos.mjs'
+import { holdRestart } from '../packages/cli/src/runtime/sick-vm.mjs'
 import * as sandboxUse from '../packages/cli/src/sandbox-use.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { resolveStackConfig, stackRuntime } from '../packages/cli/src/stack.mjs'
@@ -165,6 +166,16 @@ test('Linux: ssh is dead, Docker answers, and nobody can say whether a scan runs
   assert.match(held.reason, /could not check whether a scan is running \(not signed in\)/)
   assert.match(held.reason, /When no scan is running, restart this computer/)
   assert.equal(held.remediation[0].command, 'kovo setup --json')
+})
+
+test('a server that is slow to say whether Docker answers, but names a scan, is at work: no restart', () => {
+  const hold = (dockerAnswers, scans) => holdRestart({ why: 'it is silent', dockerAnswers, scans })
+  assert.match(
+    hold(null, SCAN).reason,
+    /Kovo's server in the VM still answers, and a scan has not finished \(run-7\)/,
+  )
+  // A VM that hangs answers nobody, and a Docker that the server calls dead runs no scan.
+  assert.deepEqual([hold(null, UNKNOWN), hold(null, { kind: 'none' }), hold(false, SCAN)], [null, null, null])
 })
 
 for (const scans of [SCAN, UNKNOWN]) {
@@ -549,14 +560,16 @@ test('a server that does not answer, or not to this user, is no proof that no sc
   assert.equal((await scansOf(t, { health: degraded, workspace, signedIn: false })).kind, 'unknown')
 })
 
-test('only a server that says so proves that Docker answers', async t => {
+test('only a server that says so proves that Docker answers, or that it is dead', async t => {
   const workspace = () => assert.fail('only its health is asked')
   const ask = health =>
     scansOf(t, { health, workspace, signedIn: false, ask: sandboxUse.serverReachesDocker })
   const healthy = () => ({ status: 200, text: JSON.stringify({ status: 'ok' }) })
   assert.equal(await ask(healthy), true)
   assert.equal(await ask(degraded), false)
-  assert.equal(await ask(() => Promise.reject(new Error('refused'))), false)
+  // One that is slow does not say it, and one that is not ready does not either.
+  assert.equal(await ask(() => Promise.reject(new Error('timed out'))), null)
+  assert.equal(await ask(() => ({ status: 503, text: 'starting' })), null)
 })
 
 for (const healthy of [true, false]) {

@@ -93,6 +93,7 @@ function fakeDocker({
       for (const c of state.containers.filter(isMine)) c.running = false
       return ok()
     }
+    if (command[0] === 'exec') return no('no local session')
     // Before a server that may be another one starts, the server's own program looks at the database. There is none here.
     if (command.join(' ') === LOOK) return ok('{"kind":"none"}\n')
     orphans()
@@ -235,7 +236,7 @@ function computer(t, engine, { project, env = {} } = {}) {
       platform: 'linux',
       sleep: async () => {},
       request: async () => {
-        throw new Error('connect ECONNREFUSED')
+        throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
       },
       // No AppArmor sysctl of this computer: Ubuntu 24.04 restricts user namespaces and the preflight refuses.
       readTextFile: path => {
@@ -254,6 +255,8 @@ function computer(t, engine, { project, env = {} } = {}) {
 
 const UP = 'up --no-wait --json'
 const UPGRADE = 'upgrade --no-wait --json'
+// No server answers here, so an upgrade cannot ask a running Kovo for its scans.
+const FORCED_UPGRADE = 'upgrade --force --no-wait --json'
 const PURGE = 'uninstall --purge --json'
 
 /** The user's project in a folder called `kovo`. */
@@ -312,7 +315,7 @@ test('a new install beside a project of the user named kovo takes another name, 
     [...ours, 'kovo-site-1', 'kovo_default', 'kovo_site-data'].sort(),
   )
 
-  for (const again of [UP, UPGRADE]) {
+  for (const again of [UP, FORCED_UPGRADE]) {
     const result = await pc.kovo(again)
     assert.equal(result.code, 0, result.said)
     assert.doesNotMatch(result.said, /that is not Kovo's|left alone/, 'said once')
@@ -417,7 +420,7 @@ function besideNamesake(t) {
 }
 
 test("an existing install keeps its name; a restart, an upgrade, down and a purge leave the user's project alone and name it", async t => {
-  for (const command of [UP, UPGRADE, 'down', 'down --volumes', PURGE]) {
+  for (const command of [UP, FORCED_UPGRADE, 'down', 'down --volumes', PURGE]) {
     const { engine, theirs, pc } = besideNamesake(t)
     const result = await pc.kovo(command)
     assert.equal(result.code, 0, `${command}: ${result.said}`)
@@ -500,7 +503,7 @@ test("a stop of a Kovo whose container the user's own project replaced does not 
 })
 
 test("a service an older Kovo had is removed, one of the user's compose.override.yml and an app in the Kovo folder are not", async t => {
-  for (const command of [UP, UPGRADE, 'down']) {
+  for (const command of [UP, FORCED_UPGRADE, 'down']) {
     const engine = fakeDocker({ services: ['kovo', 'docker-proxy', 'extra'] })
     const pc = computer(t, engine, { project: 'kovo' })
     const app = container('kovo', 'app', join(pc.home, 'apps', 'kovo'), { networks: [] })

@@ -426,13 +426,13 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
         options: { ...DIR, ...CONN, all: bool, scope: str, json: bool },
         load: runControl,
         run: ({ cmdRunsApprove }, ...given) => cmdRunsApprove(...given),
-        positionals: 2,
+        positionals: Infinity,
       },
       deny: {
         options: { ...DIR, ...CONN, all: bool, json: bool },
         load: runControl,
         run: ({ cmdRunsDeny }, ...given) => cmdRunsDeny(...given),
-        positionals: 2,
+        positionals: Infinity,
       },
       stop: {
         options: { ...DIR, ...CONN, json: bool },
@@ -461,9 +461,10 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
   kovo runs export <run-id> [--repo <path>] [--json]
   kovo runs export <run-id> --format sarif|markdown|json [--out <path>] [--json]
   kovo runs approvals <run-id> [--json]
-  kovo runs approve <run-id> <approval-id> [--scope once|route|prefix] [--json]
-  kovo runs approve <run-id> --all [--json]   (each step once)
-  kovo runs deny <run-id> <approval-id>|--all [--json]
+  kovo runs approve <run-id> <approval-id>... [--json]   (each step once)
+  kovo runs approve <run-id> <approval-id> --scope once|route|prefix [--json]
+  kovo runs deny <run-id> <approval-id>... [--json]
+  kovo runs approve|deny <run-id> --all       (in your own terminal: shows the steps and asks)
   kovo runs stop|pause|resume <run-id> [--json]
   kovo runs budget <run-id> --budget-usd <n> [--resume] [--json]
 
@@ -475,7 +476,7 @@ findings.sarif (SARIF 2.1.0) and run.json, secrets redacted; <repo>/.kovo/.gitig
 Without --repo, Kovo writes to the local repo it booted for the run's project and skips URL apps.
 --format/--out print one report instead (SARIF by default), or write it to --out (needed with --json).
 approvals/approve/deny: the steps a run waits on before sending them to the app. Approve or deny only with the
-user's own answer. --scope route|prefix also allows similar requests for a while (default once).
+user's own answer, and name the steps they saw: with --json, --all decides nothing and names the steps. --scope route|prefix also allows similar requests for a while (default once).
 budget: raise the run's spend cap (USD, up to 500); --resume continues a budget-paused run.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,

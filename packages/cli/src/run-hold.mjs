@@ -7,6 +7,8 @@ import { assertNever } from './util.mjs'
 /** The server's `raise_budget` / `scope` schema ceiling for `budgetUsd` (src/domain/run.ts). */
 export const MAX_BUDGET_USD = 500
 const ENDED = Object.freeze(['complete', 'failed', 'stopped'])
+/** The phases of a run before somebody has approved what it may scan. */
+const BEFORE_SCOPE = Object.freeze(['consent', 'discovery', 'review'])
 
 /**
  * A step the run asked the user to approve (an `approval_requests` row with status `pending`), secrets redacted.
@@ -80,8 +82,9 @@ export function runHold(data) {
 
 /**
  * Whose turn it is with a run: the one answer for `kovo scan` and `kovo wait`. The judging of what a scan found is part of its run.
- * @typedef {{ kind: 'working', at: string } | { kind: 'needs_user', hold: Exclude<RunHold, { kind: 'none' }> } | { kind: 'scope_open' }
- *   | { kind: 'over' }} RunTurn `at`: where it is; `scope_open`: Kovo has looked at the app, and nobody has approved what to scan
+ * @typedef {{ kind: 'working', at: string, hasScope: boolean } | { kind: 'needs_user', hold: Exclude<RunHold, { kind: 'none' }> } | { kind: 'scope_open' }
+ *   | { kind: 'over' }} RunTurn `at`: where it is; `hasScope`: what to scan is approved; `scope_open`: Kovo has looked at the app, and
+ *   nobody has approved that
  * @param {any} data `runData` @returns {RunTurn}
  */
 export function runTurn(data) {
@@ -90,7 +93,7 @@ export function runTurn(data) {
   if (hold.kind !== 'none') return { kind: 'needs_user', hold }
   if (ENDED.includes(run.status)) return { kind: 'over' }
   if (run.phase === 'review' && run.status === 'waiting' && !data.subdomainDiscoveryPending) return { kind: 'scope_open' }
-  return { kind: 'working', at: `${run.phase}/${run.status}` }
+  return { kind: 'working', at: `${run.phase}/${run.status}`, hasScope: !BEFORE_SCOPE.includes(run.phase) }
 }
 
 /**
@@ -171,8 +174,12 @@ export function nextCommands(runId, status, hold) {
         },
         { text: `If the user denies step ${first.id}`, command: kovoCommand(['runs', 'deny', runId, first.id]) },
       ]
-      if (hold.approvals.length > 1)
-        out.push({ text: 'If the user allows every listed step', command: kovoCommand(['runs', 'approve', runId, '--all']) })
+      if (hold.approvals.length > 1) {
+        // By name: a step that comes later is none that the user saw.
+        const ids = hold.approvals.map(({ id }) => id)
+        out.push({ text: 'If the user allows every listed step', command: kovoCommand(['runs', 'approve', runId, ...ids]) })
+        out.push({ text: 'If the user denies every listed step', command: kovoCommand(['runs', 'deny', runId, ...ids]) })
+      }
       return out
     }
     case 'budget_paused': {

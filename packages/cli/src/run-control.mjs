@@ -1,13 +1,16 @@
 // `kovo runs approvals|approve|deny|stop|pause|resume|budget`: steer a live run over the dashboard's own `commandRun`
 // server function. Every command prints one `kovo.agent/v1` envelope with --json, naming the exact next commands.
 import { randomUUID } from 'node:crypto'
+import { agentExitCode } from './agent-envelope.mjs'
 import { waitForRunText } from './agent-wait.mjs'
 import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
 import { liveVerifiedSentence, readLiveVerified } from './live-verified.mjs'
 import { approvalLine, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
-import { resolveHome, rpcCall } from './rpc.mjs'
+import { resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
 import { agentCommand, connect, requireRunId, summarizeRun } from './runs.mjs'
 import { shownScans } from './scan-overview.mjs'
+import { ask, confirm } from './setup-host.mjs'
+import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, parseNumberOption, table } from './util.mjs'
 
@@ -68,42 +71,97 @@ export function cmdRunsApprovals(ctx, flags, positionals) {
       ctx.out(`Run ${runId} has no steps waiting for approval.`)
       return 0
     }
-    ctx.out(table(pending.map(a => [a.id, a.riskLevel ?? '', `${a.method} ${a.url}`, a.rationale]), ['APPROVAL', 'RISK', 'REQUEST', 'WHY']))
+    ctx.out(stepsTable(pending))
     return 0
   })
 }
 
+/** The steps as a table for a person. @param {ReturnType<typeof pendingApprovals>} pending */
+const stepsTable = pending =>
+  table(pending.map(a => [a.id, a.riskLevel ?? '', `${a.method} ${a.url}`, a.rationale]), ['APPROVAL', 'RISK', 'REQUEST', 'WHY'])
+
 /**
- * `kovo runs approve|deny <run-id> <approval-id|--all> [--scope once|route|prefix]`. Only run it with the user's own
+ * Decide each of these steps. One that somebody else decided, or that expired, is left out, and the others go on.
+ * @param {ReturnType<typeof pendingApprovals>} steps @param {object} decision of `decide_approval`
+ * @returns {Promise<{ decided: ReturnType<typeof pendingApprovals>, late: string[] }>} `late`: no longer pending
+ */
+async function decideEach(ctx, conn, runId, steps, decision) {
+  const decided = []
+  const late = []
+  for (const step of steps) {
+    try {
+      await command(ctx, conn, runId, { action: 'decide_approval', approvalId: step.id, ...decision })
+      decided.push(step)
+    } catch (error) {
+      if (!(error instanceof RpcServerError)) throw error
+      const pending = pendingApprovals(await rpcCall(ctx, conn, 'runData', { runId }))
+      if (pending.some(({ id }) => id === step.id)) throw error
+      late.push(step.id)
+    }
+  }
+  return { decided, late }
+}
+
+/**
+ * `--all` without a person who reads the list here: nothing is decided, and the answer names the steps for the user to see.
+ * @param {ReturnType<typeof pendingApprovals>} pending
+ */
+function showSteps(ctx, emit, verb, runId, status, pending) {
+  const hold = /** @type {const} */ ({ kind: 'awaiting_approval', approvals: pending })
+  const next = nextCommands(runId, status, hold)
+  const message = `Kovo decided nothing: \`--all\` is for a person in a terminal, who sees the list. ${holdQuestion(runId, hold)}`
+  if (emit) return emit('needs_human', message, { runId, status, decided: [], pendingApprovals: pending, nextCommands: next }, next)
+  ctx.err(message)
+  for (const fix of next) ctx.err(`  ${fix.text}: ${fix.command}`)
+  return agentExitCode(`runs ${verb}`, 'needs_human')
+}
+
+/**
+ * `kovo runs approve|deny <run-id> <approval-id>... [--scope once|route|prefix]`. Only run it with the user's own
  * answer: approving lets Kovo send that request to their app. An approval is `once` unless the user asked for more.
+ * `--all` shows a person in a terminal the list, asks, and decides the steps of that list only.
  * @param {'approved' | 'denied'} decision
  */
 function decide(decision) {
   const verb = decision === 'approved' ? 'approve' : 'deny'
-  return (ctx, flags, positionals) => agentCommand(ctx, flags, `runs ${verb}`, async emit => {
+  const did = decision === 'approved' ? 'Approved' : 'Denied'
+  /** @param {{ interactive?: boolean, ask?: typeof ask }} [overrides] for tests */
+  return (ctx, flags, positionals, overrides = {}) => agentCommand(ctx, flags, `runs ${verb}`, async emit => {
     const runId = requireRunId(positionals[0])
-    const approvalId = positionals[1]
+    const ids = [...new Set(positionals.slice(1).map(id => id.toLowerCase()))]
     const listCmd = kovoCommand(['runs', 'approvals', runId])
-    if (approvalId !== undefined && flags.all) throw usage('Pass one approval id or --all, not both.', listCmd)
-    if (approvalId === undefined && !flags.all) throw usage(`Name the approval id to ${verb}, or pass --all.`, listCmd)
-    if (approvalId !== undefined && !UUID_RE.test(approvalId)) throw usage(`"${approvalId}" is not an approval id (UUID).`, listCmd)
+    if (ids.length > 0 && flags.all) throw usage('Pass approval ids or --all, not both.', listCmd)
+    if (ids.length === 0 && !flags.all) throw usage(`Name the approval ids to ${verb}.`, listCmd)
+    const wrong = ids.find(id => !UUID_RE.test(id))
+    if (wrong !== undefined) throw usage(`"${wrong}" is not an approval id (UUID).`, listCmd)
     if (flags.scope !== undefined && !APPROVE_SCOPES.includes(flags.scope)) {
       throw usage(`--scope must be one of ${APPROVE_SCOPES.join('|')} (got "${flags.scope}").`,
-        kovoCommand(['runs', 'approve', runId, approvalId ?? '--all']))
+        kovoCommand(['runs', 'approve', runId, ...(flags.all ? ['--all'] : ids)]))
     }
-    if (flags.scope !== undefined && flags.all) throw usage('--scope needs one approval id; --all approves each step once.', listCmd)
+    if (flags.scope !== undefined && ids.length !== 1) throw usage('--scope needs one approval id; several are approved once each.', listCmd)
     const conn = connect(ctx, flags)
-    const pending = pendingApprovals(await rpcCall(ctx, conn, 'runData', { runId }))
-    const chosen = flags.all ? pending : pending.filter(a => a.id === approvalId)
-    if (!flags.all && !chosen.length) throw new CliError(`Run ${runId} has no pending approval ${approvalId}.`, { hint: listCmd })
-    if (!chosen.length) return reportRun(ctx, conn, emit, runId, 'No steps were waiting for approval.', { decided: [] })
+    const data = await rpcCall(ctx, conn, 'runData', { runId })
+    const pending = pendingApprovals(data)
+    if (flags.all) {
+      if (pending.length === 0) return reportRun(ctx, conn, emit, runId, 'No steps were waiting for approval.', { decided: [] })
+      if (emit !== null || !inTerminal(overrides)) return showSteps(ctx, emit, verb, runId, data?.run?.status, pending)
+      ctx.err(stepsTable(pending))
+      const question = `${verb === 'approve' ? 'Approve' : 'Deny'} ${pending.length === 1 ? 'this step' : `these ${pending.length} steps`}?`
+      if ((await confirm(overrides.ask ?? ask, question, 'no')) !== 'yes') {
+        ctx.out('Kovo decided nothing.')
+        return 0
+      }
+    }
+    const chosen = flags.all ? pending : pending.filter(a => ids.includes(a.id))
     // An approval always names its scope: without one the server would also lease the whole route. Default once.
     const scope = decision === 'approved' ? { scope: flags.scope ?? 'once' } : {}
-    for (const a of chosen) await command(ctx, conn, runId, { action: 'decide_approval', approvalId: a.id, decision, ...scope })
-    const decided = chosen.map(a => ({ id: a.id, decision, request: approvalLine(a) }))
+    const { decided, late } = await decideEach(ctx, conn, runId, chosen, { decision, ...scope })
+    const notPending = [...ids.filter(id => !chosen.some(a => a.id === id)), ...late]
+    if (decided.length === 0) throw new CliError(`Run ${runId} has no pending approval ${notPending.join(', ')}.`, { hint: listCmd })
     const similar = flags.scope && flags.scope !== 'once' ? ` (and similar ${flags.scope} requests)` : ''
-    const done = `${decision === 'approved' ? 'Approved' : 'Denied'} ${chosen.length} step(s)${similar}.`
-    return reportRun(ctx, conn, emit, runId, done, { decided })
+    const left = notPending.length === 0 ? '' : ` No longer pending, so nothing was decided about ${notPending.join(', ')}.`
+    const steps = decided.map(a => ({ id: a.id, decision, request: approvalLine(a) }))
+    return reportRun(ctx, conn, emit, runId, `${did} ${decided.length} step(s)${similar}.${left}`, { decided: steps, notPending })
   })
 }
 
