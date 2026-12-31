@@ -19,11 +19,18 @@ const PREFIX = 'agent-wait-'
 /** What an agent runs once the user has the link, or the line for the key, and while Kovo itself is at work. */
 export const WAIT_COMMAND = 'kovo wait --json'
 
+/**
+ * Stands wherever an answer names the wait. Some agents end their turn while a command still runs, and then nothing wakes them. These
+ * very words kept them waiting where similar ones did not. With the space before it: a person reads none of it (`person-words.mjs`).
+ */
+export const WAIT_AGAIN = ' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.'
+
 /** What an answer says while Kovo is at work: the one place that words when to look again. */
-export const WAIT_UNTIL_OVER = `Run \`${WAIT_COMMAND}\`: it ends as soon as there is something for you to do.`
+export const WAIT_UNTIL_OVER = `Run \`${WAIT_COMMAND}\`: it ends as soon as there is something for you to do.${WAIT_AGAIN}`
 
 /** What the user reads in place of "tell your agent" while a wait is there. */
-export const AGENT_GOES_ON = 'Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.'
+export const AGENT_GOES_ON = 'If your coding agent still waits, it notices this by itself. ' +
+  'If nothing happens there within a minute, write there: continue the Kovo setup.'
 
 const runFolder = home => join(home, 'run')
 

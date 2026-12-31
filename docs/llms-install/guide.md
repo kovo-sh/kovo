@@ -29,8 +29,11 @@ once: they do not change while this Kovo is installed.
 - **Waiting.** When an answer names `kovo wait --json`, run it: it waits for whatever goes on now, Kovo's own work and what the
   user does outside this chat, and ends as soon as there is something for you to do. It prints nothing before that, has no time
   limit, and changes nothing. If your tool can run a command in the background and tells you when it ends, do that. Else run it in
-  the foreground with the longest time limit your tool allows, and again when it was cut off: that harms nothing. Its answer is
-  that of `kovo status --json` with what happened, or after a scan that of `kovo scan --json`: go on with its
+  the foreground with the longest time limit your tool allows, and again when it was cut off: that harms nothing. If your
+  tool comes back while the command still runs, do not end your turn: wait on it again, until it ends. Codex: poll the running
+  command with empty input and the longest wait (`write_stdin`, `yield_time_ms` 300000). Never end the turn with "I'll
+  continue" while it runs: nothing would wake you. If the user writes meanwhile, answer, then wait on it again in the same turn.
+  Its answer is that of `kovo status --json` with what happened, or after a scan that of `kovo scan --json`: go on with its
   `data.next.command`, or its `remediation`. `data.stillGoingOn` lists what is not over yet: run it again for that.
 - No other setup command waits for the user, and setup and lab boot do not wait for long work either. A call
   that checks on work already running, or on a finished setup, returns within a few seconds. A call that starts long
