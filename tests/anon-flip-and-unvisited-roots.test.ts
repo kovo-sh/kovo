@@ -108,6 +108,48 @@ describe('(a) an anonymous 401 lifted across a served write', () => {
     )
   })
 
+  test('TP twin: a header the refused request did not carry opened the gate, not the unrelated write', () => {
+    const plain = { requestHeaders: { accept: '*/*' } }
+    const FORGED: readonly Readonly<Record<string, string>>[] = [
+      { 'X-Forwarded-For': '127.0.0.1' },
+      { 'x-user-id': '1' },
+      { authorization: 'Bearer forged' },
+    ]
+    for (const forged of FORGED) {
+      const sent = { requestHeaders: { ...plain.requestHeaders, ...forged } }
+      const rows = [read('r', null, 401, plain), OPENS, read('p', null, 200, sent)]
+      assert.deepEqual(flipsOf(...rows), [])
+      assert.equal(pollutionOf(rows), null)
+      // Another value of the same header is another request too.
+      const other = Object.fromEntries(Object.keys(forged).map(name => [name, 'other']))
+      const tried = read('r', null, 401, { requestHeaders: other })
+      assert.equal(pollutionOf([tried, OPENS, read('p', null, 200, sent)]), null)
+    }
+  })
+
+  test('CLEAN twin: the same headers, or transport headers alone, still show the gate the write lifted', () => {
+    type Headers = Readonly<Record<string, string>>
+    const PAIRS: readonly (readonly [Headers, Headers])[] = [
+      [
+        { 'X-User-Id': '1', 'x-b': '2' },
+        { 'x-b': '2', 'x-user-id': '1' },
+      ],
+      [
+        { accept: '*/*', 'user-agent': 'a' },
+        { accept: 'text/html', 'x-request-id': 'zq81' },
+      ],
+    ]
+    for (const [before, after] of PAIRS) {
+      const [refused, served] = [{ requestHeaders: before }, { requestHeaders: after }]
+      const rows = [read('r', null, 401, refused), OPENS, read('p', null, 200, served)]
+      assert.equal(pollutionOf(rows)?.code, PERSONA_AUTHORITY_CHANGED)
+    }
+    // A forged probe between them hides nothing: the plain request was lifted as well.
+    const forged = { requestHeaders: { 'x-user-id': '1' } }
+    const rows = [read('r', null, 401), OPENS, read('p', null, 200, forged), read('s', null, 200)]
+    assert.equal(pollutionOf(rows)?.code, PERSONA_AUTHORITY_CHANGED)
+  })
+
   test("a persona's 401 is a lapsed session, and an anonymous flip never speaks for a persona", () => {
     assert.deepEqual(flipsOf(read('r', 'member_a', 401), OPENS, read('p', 'member_a', 200)), [])
     const rows = [read('r', null, 401), OPENS, read('s', null, 200), read('p', 'member_a', 200)]

@@ -8,6 +8,7 @@
  *     principals, and for the earlier writes of the same universe that touch them.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
@@ -99,6 +100,8 @@ export interface DecodedWire {
   readonly namesNoObject: boolean
   /** Sent without a host credential. */
   readonly isAnonymous: boolean
+  /** The headers an anonymous request chose to send that may themselves open a gate; `''`: a persona's request. */
+  readonly anonymousHeadersKey: string
   readonly servesAnonymously: boolean
   /** The answer handed its caller a credential (`issuesCredential`): it may be a sign-in. */
   readonly issuesCredential: boolean
@@ -220,6 +223,16 @@ function readingOf(f: KisFact, { calls }: WireTarget): WireReading {
   return answered ? 'served' : 'unanswered'
 }
 
+/** Every header that may carry a credential or a bypass (`isNonTransportRequestHeader`), whatever its case or order. */
+const gateHeadersKeyOf = ({ requestHeaders }: KisFact): string =>
+  JSON.stringify(
+    Object.entries(requestHeaders ?? {})
+      .map(([name, value]) => [name.trim().toLowerCase(), value] as const)
+      .filter(([name]) => isNonTransportRequestHeader(name))
+      .map(pair => JSON.stringify(pair))
+      .sort(),
+  )
+
 /** THE decoder of one recorded row; `null`: it recorded no answer. */
 export function decodedWireOf(row: WireRow): DecodedWire | null {
   const { status } = row
@@ -229,6 +242,7 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
   const decoded = decodedRequestOf(fact)
   const endpointKey = canonicalRouteKeyOf(row.method, pathAndQueryOf(fact), { kind: 'rest' })
   const isProtocolCall = target.calls.length > 0
+  const isAnonymous = fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact)
   return {
     status,
     endpointKey,
@@ -239,7 +253,8 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
     reading: readingOf(fact, target),
     isReadOperation: decoded.isReadOperation,
     namesNoObject: namesNoObject(fact),
-    isAnonymous: fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact),
+    isAnonymous,
+    anonymousHeadersKey: isAnonymous ? gateHeadersKeyOf(fact) : '',
     servesAnonymously: servesAnonymously(fact),
     issuesCredential: issuesCredential(fact),
   }
