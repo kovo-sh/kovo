@@ -93,6 +93,7 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 /** The lists named under a `[host progress]` line (`root-open-work-lines.ts`). */
 export type RootOpenWorkKey =
   | 'unproved_served_claims'
+  | 'traced_sinks'
   | 'route_files'
   | 'unsent_mutating_ops'
   | 'unvisited_source_dirs'
@@ -104,6 +105,8 @@ const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unproved_served_claims:
     'writes the app carried out, redirects that set a cookie, and reads served across personas, issuing a ' +
     'credential or showing a crossed marker (their open claim classes)',
+  traced_sinks:
+    '<write>(<persona>)-><read>(<persona>): a marker the write stored, shown by the read; raw, no verdict',
   route_files:
     'files with a registered route: ops=<operations registered there> read=<lines bash showed any session>/<all lines>',
   unsent_mutating_ops: 'the footer count, named',

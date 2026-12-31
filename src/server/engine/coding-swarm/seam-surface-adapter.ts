@@ -517,7 +517,7 @@ export class RunSurfaceAdapter {
     return frontierItemsOf({
       ...this.siblings.read(operations, mounts),
       open: openOperationsOf(operations, mounts, this.params, this.personas),
-      unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
+      paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       tracedSinks: this.tracedSinks(),

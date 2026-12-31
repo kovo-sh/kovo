@@ -176,7 +176,7 @@ function unprovedNonAuthzOf({
         owesIssuance(r) ||
         r.proveAttempts > 0 ||
         isTracedRow(r, tracedSinks) ||
-        (isSent(r) && r.unsentParams.names.length > 0)),
+        (isSent(r) && r.params.kind === 'declared' && r.params.unsent.names.length > 0)),
   )
   return opNamesOf(namedOpenRowsOf(rows)).map(
     (name, i) => `${name} (${nonAuthzFamiliesOf(rows[i]!).join(',')})`,

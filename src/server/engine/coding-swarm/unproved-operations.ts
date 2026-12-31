@@ -28,12 +28,11 @@ import { refutedReadingOf } from '../../verify/leads/reject-lattice.ts'
 import {
   type InputsLeft,
   inputsLeftOf,
-  type ParamCoverage,
+  type ParamKnowledge,
   type ParamFrontier,
   type ProvedParam,
-  type UnsentParams,
 } from './param-frontier.ts'
-import { type DeclaredParam, type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
+import { type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
 import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
 import { withServedIdParams } from './served-id-params.ts'
@@ -155,10 +154,8 @@ export interface OpenOperationRow {
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
   readonly untriedProofFamilies: readonly AskedProofFamily[]
-  /** Parameters the app declares there that no served request of any persona sent, nor a verdict tested. */
-  readonly unsentParams: UnsentParams
-  /** Declared parameters a served request sent and no `input_execution` verdict of this row tested. */
-  readonly exploredOnlyParams: readonly DeclaredParam[]
+  /** Whether anything declares its parameters, and how far this run got on the declared ones. */
+  readonly params: ParamKnowledge
 }
 
 /** Distinct personas `answers` shows drew an answer `is` admits, whatever phase saw it. */
@@ -273,7 +270,7 @@ interface SettledCoverage {
 
 /**
  * What the run knows of an operation's inputs. `closed_schema`: a spec, schema or form declares its parameters, or a spec
- * or schema declares that it takes none (`ParamFrontier.declaresNoInput`); `left` counts the inputs no verdict tested, and
+ * or schema declares that it takes none (`ParamFrontier.boundsInputs`); `left` counts the inputs no verdict tested, and
  * `pathIds` the ids of its path, which no verdict names. `open_or_schemaless`: nothing declares any, or a spec declares one
  * the host could not read, so the known names are no bound on the ones its handler reads.
  */
@@ -289,11 +286,7 @@ function inputArityOf(
   elsewhere: readonly string[],
   tested: readonly ParamName[],
 ): InputArity {
-  const isDeclared = records.some(
-    o => o.paramSlots.length > 0 || o.declaredParams.length > 0 || params.declaresNoInput(o),
-  )
-  if (!isDeclared || records.some(o => params.hasUnreadParams(o)))
-    return { kind: 'open_or_schemaless' }
+  if (!params.boundsInputs(records)) return { kind: 'open_or_schemaless' }
   const left = inputsLeftOf(records, elsewhere, tested)
   return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
 }
@@ -594,7 +587,7 @@ function openRowOf(
   origin: CanonicalOrigin,
   { key, template }: SurfaceOperation,
   { wireObservedServedIdParams, answers, proofs, settled }: ServedIdVariant,
-  coverage: ParamCoverage,
+  params: ParamKnowledge,
 ): OpenOperationRow | null {
   const outstandingProofFamilies = settled.outstanding
   if (outstandingProofFamilies.length === 0) return null
@@ -622,8 +615,7 @@ function openRowOf(
     servedOwners: servedOwnersOf(answers, settled),
     outstandingProofFamilies,
     untriedProofFamilies: settled.untried,
-    unsentParams: coverage.unsent,
-    exploredOnlyParams: coverage.exploredOnly,
+    params,
   }
 }
 
@@ -685,8 +677,13 @@ export function openOperationsOf(
         inputArityOf(spelledBy, params, at.template, elsewhere, tested),
       )
       for (const variant of variants) {
-        const coverage = params.coverageOn(declaredBy, origin, at.key, variant.settled.provedParams)
-        const row = openRowOf(origin, at, variant, coverage)
+        const knowledge = params.coverageOn(
+          declaredBy,
+          origin,
+          at.key,
+          variant.settled.provedParams,
+        )
+        const row = openRowOf(origin, at, variant, knowledge)
         if (row !== null) open.set(rowKeyOf({ op: at.key, ...row }), row)
       }
     }

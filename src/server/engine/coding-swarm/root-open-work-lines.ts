@@ -1,13 +1,14 @@
 /**
  * The Root's open work, on `[host facts]` lines of their own under each `[host progress]` line: which operations the app
- * acted on still owe a verdict, how much of each route file was read, and what no request or anchor reached yet.
+ * acted on still owe a verdict, where a stored marker was shown, how much of each route file was read, and what no
+ * request or anchor reached yet.
  * This is the one place these lists are rendered. Facts, never a reason to hold a `finish_scan` (Harness Law 3), so
  * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards. The two that grow
  * with an app's whole schema are stated by count and by the `route-coverage.json` field that holds every row.
  */
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { isTracedRow } from './board-frontier.ts'
+import { isTracedRow, type TracedSink } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -30,6 +31,7 @@ export type RootOpenWork = Readonly<Record<RootOpenWorkKey, NamedRows>>
 /** A fresh session has been shown nothing. */
 export const FRESH_OPEN_WORK: RootOpenWork = {
   unproved_served_claims: new Map(),
+  traced_sinks: new Map(),
   route_files: new Map(),
   unsent_mutating_ops: new Map(),
   unvisited_source_dirs: new Map(),
@@ -46,6 +48,7 @@ type OpenWorkSpelling =
 /** Every list's spelling, in line order. */
 const OPEN_WORK_SPELLING: Readonly<Record<RootOpenWorkKey, OpenWorkSpelling>> = {
   unproved_served_claims: { kind: 'named' },
+  traced_sinks: { kind: 'named' },
   route_files: { kind: 'named' },
   unsent_mutating_ops: { kind: 'named' },
   unvisited_source_dirs: { kind: 'named' },
@@ -89,6 +92,16 @@ function unprovedServedClaimsOf({
   )
 }
 
+/** `PATCH /api/me(ada)->GET /team(bob)`: each write whose marker a later read showed, whatever is proved on either. */
+function tracedSinkRowsOf(tracedSinks: readonly TracedSink[]): NamedRows {
+  const ends = tracedSinks.flatMap(({ write, sink }) => [write, sink])
+  // Named together, so a pair across origins spells both.
+  const names = opNamesOf(ends.map(({ route, ...end }) => ({ op: route, ...end }))).map(
+    (name, i) => `${name}(${ends[i]!.persona})`,
+  )
+  return bareRows(tracedSinks.map((_, i) => `${names[2 * i]}->${names[2 * i + 1]}`))
+}
+
 function readOf({ read }: RouteFileRow): string {
   if (read === null) return 'none'
   const ranges = read.ranges.map(({ start, end }) => `${start}-${end}`)
@@ -114,6 +127,7 @@ export const rootOpenWorkOf = (
   unvisitedDirs: readonly string[] | null,
 ): RootOpenWork => ({
   unproved_served_claims: unprovedServedClaimsOf({ open, tracedSinks }),
+  traced_sinks: tracedSinkRowsOf(tracedSinks),
   route_files: new Map(
     routeFiles.map(f => [f.path, `ops=${f.registeredOperations} read=${readOf(f)}`]),
   ),
