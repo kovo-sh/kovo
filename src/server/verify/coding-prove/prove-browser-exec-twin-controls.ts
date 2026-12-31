@@ -415,20 +415,6 @@ export function prewriteTwinForProbe(
 }
 
 /**
- * The clean twin of a live probe whose `own` document the host rendered before the write: that render, unless it was a
- * silent error page and the script's recorded `control` visit, at full B3 parity, was served `2xx` or called the binding.
- */
-export function ownDocumentTwinOrControl(
-  probe: BrowserAttestationRecord,
-  own: BrowserAttestationRecord,
-  control: BrowserAttestationRecord | null,
-): BrowserAttestationRecord {
-  if (control === null || control.documentLoad == null) return own
-  const parity = storedTwinParityDrift(probe, control, probe.attestationNonce) === null
-  return silentErrorPage(own) && parity && !silentErrorPage(control) ? control : own
-}
-
-/**
  * The host's pre-write render of the document a live `control` page loaded, as the same viewer under the same armed
  * nonce: the page the host itself watched settle, where the script's own page closed unobserved. `null` = none.
  */
@@ -444,20 +430,26 @@ export function prewriteTwinOfControl(
 }
 
 /**
- * A fired control keeps the clean-twin slot. A silent control yields to a fired pre-write stand-in, or to a
- * pre-write twin when the control drifted from the probe's request fingerprint.
+ * The one clean-twin choice between the script's recorded `control` visit and the `host` pre-write twin. A fired control
+ * always holds the slot, and one at parity drift yields to the host twin. Of two twins at parity, a silent error page (a
+ * `404` before the upload) yields to one that was served or called the binding; else `holder` keeps the slot: `host` when
+ * a live probe's own document was rendered before the write, `control` otherwise. A fired host twin displaces every
+ * silent control but one: a served control of a `control`-held slot whose host twin rendered the probe's own document.
  */
-export function manualOrPrewriteTwin(
+export function cleanTwinOf(
   probe: BrowserAttestationRecord,
-  twinSlot: BrowserAttestationRecord | null,
-  prewriteTwin: BrowserAttestationRecord | null,
+  control: BrowserAttestationRecord | null,
+  host: BrowserAttestationRecord | null,
+  holder: 'control' | 'host',
 ): BrowserAttestationRecord | null {
-  if (twinSlot === null || prewriteTwin === null) return twinSlot ?? prewriteTwin
-  return twinSlot.callbackCount === 0 &&
-    ((prewriteTwin.callbackCount > 0 && !sameWireDocument(probe, prewriteTwin)) ||
-      storedTwinParityDrift(probe, twinSlot, probe.attestationNonce) !== null)
-    ? prewriteTwin
-    : twinSlot
+  if (control === null || host === null) return control ?? host
+  if (control.callbackCount > 0) return control
+  if (storedTwinParityDrift(probe, control, probe.attestationNonce) !== null) return host
+  const controlServed = !silentErrorPage(control)
+  if (host.callbackCount > 0)
+    return holder === 'control' && controlServed && sameWireDocument(probe, host) ? control : host
+  if (holder === 'control') return controlServed || silentErrorPage(host) ? control : host
+  return silentErrorPage(host) && controlServed && control.documentLoad != null ? control : host
 }
 
 /** The host-observed navigation facts a request fingerprint is read from. */
