@@ -327,6 +327,31 @@ const mintedCredentialLines = (minted: DefenseCaseDoc['mintedCredential']): read
           : `  token payload (as the token states it, unverified): ${minted.tokenClaims}`,
       ]
 
+function authorityGainLines(gain: DefenseCaseDoc['authorityGain']): readonly string[] {
+  if (gain === 'none') return []
+  const { grantee, probe, before, after, otherPrincipal, anonymous } = gain
+  const reader =
+    grantee.kind === 'persona'
+      ? partyLine(grantee.party)
+      : grantee.kind === 'actor'
+        ? 'the actor'
+        : 'the holder of the issued credential'
+  const answer = ({ exchangeId, status }: typeof before): string =>
+    `${exchangeId} (status ${status})`
+  const control = (row: typeof otherPrincipal): string =>
+    row === 'not_shown' ? 'exchange row unavailable' : answer(row)
+  return [
+    `authority gain (host-recorded): the same read for ${reader} went from refused at ` +
+      `${answer(before)} to served at ${answer(after)}. ${probe} was the only write that may have landed between those reads on that fork.`,
+    `  same read served to another principal: ${control(otherPrincipal)}; refused without credentials: ${control(anonymous)}`,
+  ]
+}
+
+const presentedValueSourceLines = (steps: readonly string[]): readonly string[] =>
+  steps.length === 0
+    ? []
+    : ['', `possible sources of values the probe presented (host-recorded): ${steps.join(', ')}`]
+
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
@@ -359,12 +384,14 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...vaultMatchLines(doc.vaultMatch),
     ...credentialSignInLines(doc.credentialSignIn),
     ...mintedCredentialLines(doc.mintedCredential),
+    ...authorityGainLines(doc.authorityGain),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',
     'exchanges (host-shuffled order; step = timeline position):',
     ...priorFilesGuideOf(doc.exchanges),
     ...doc.exchanges.flatMap(r => exchangeLines(r, timelineAt.get(r.step), spillOf)),
+    ...presentedValueSourceLines(doc.presentedValueSources),
     ...suspectedGrantLines(doc.suspectedGrants),
     ...observedDenialLines(doc.observedDenials),
     ...identityLines(doc.actorIdentity),

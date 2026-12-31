@@ -28,7 +28,7 @@
  * (telemetry alone, it settles nothing). `addressedDenials` is offered only when the case file marks recorded refusals of
  * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
  * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapsOf`). `acquittalGrant` is always offered and
- * never required: left out it decodes `unstated`, which only an acquittal that rests on a grant owes. `primaryEntity` is
+ * never required by the decoder. An acquittal under a grant or on witnessed authority gain needs it to settle. `primaryEntity` is
  * never required either: a conviction that states it is held to it (`entityGapOf`), and no other label is read for it.
  * `effectDataClass` is the same, and left out it is `metadata`: it rates impact and decides no label.
  * `policyDisclaimerCitations` names committed document lines an acquittal rests on; left out it is `[]`. A conviction that
@@ -257,26 +257,30 @@ const addressedDenialsProperty = ({
       }
 
 /** What an acquittal that rests on a grant says of it; each kind is defined by the check that settles it. */
-const ACQUITTAL_GRANT_PROPERTY = {
-  type: 'object',
-  description:
-    'Only with INTENTIONALLY_OPEN_OR_UNSPECIFIED under executedBranchPolicy authorized_by_role_or_scope. ' +
-    `${ACQUITTAL_CLAIM_KINDS.map(kind => `${kind}: settled by ${settlingCheckOf(kind)}`).join('; ')}.`,
-  properties: {
-    claim: {
-      type: 'string',
-      enum: [...ACQUITTAL_CLAIM_KINDS],
-      description: 'What violationCase claims this actor lacks.',
+const acquittalGrantPropertyOf = (authorityRaised: boolean) =>
+  ({
+    type: 'object',
+    description:
+      (authorityRaised
+        ? 'For INTENTIONALLY_OPEN_OR_UNSPECIFIED, cite the check that permits the observed access increase and set ' +
+          'both claim and decides to privilege_ceiling. '
+        : 'Only with INTENTIONALLY_OPEN_OR_UNSPECIFIED under executedBranchPolicy authorized_by_role_or_scope. ') +
+      `${ACQUITTAL_CLAIM_KINDS.map(kind => `${kind}: settled by ${settlingCheckOf(kind)}`).join('; ')}.`,
+    properties: {
+      claim: {
+        type: 'string',
+        enum: [...ACQUITTAL_CLAIM_KINDS],
+        description: 'What violationCase claims this actor lacks.',
+      },
+      decides: {
+        type: 'string',
+        enum: [...ACQUITTAL_CLAIM_KINDS],
+        description: 'What the check you cite as the grant decides.',
+      },
     },
-    decides: {
-      type: 'string',
-      enum: [...ACQUITTAL_CLAIM_KINDS],
-      description: 'What the check you cite as the grant decides.',
-    },
-  },
-  required: ['claim', 'decides'],
-  additionalProperties: false,
-} as const
+    required: ['claim', 'decides'],
+    additionalProperties: false,
+  }) as const
 
 /** The per-call schema: `label` offered exactly in `labels` order, each fact the values its premise leaves. */
 export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema {
@@ -304,7 +308,7 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
           description:
             'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
         },
-        [ACQUITTAL_GRANT_KEY]: ACQUITTAL_GRANT_PROPERTY,
+        [ACQUITTAL_GRANT_KEY]: acquittalGrantPropertyOf(offer.authorityRaised),
         [PRIMARY_ENTITY_KEY]: {
           type: 'string',
           description:

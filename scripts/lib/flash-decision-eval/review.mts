@@ -150,6 +150,7 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
       thinWireEffectOf(snapshot, { runId: `flash-${item.app}`, port: { kind: 'wire_only' } }),
     ),
     effectPlane: 'state',
+    authorityRaised: false,
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }
   const open = item.expected === 'open'

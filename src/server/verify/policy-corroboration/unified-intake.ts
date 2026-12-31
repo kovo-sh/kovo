@@ -143,6 +143,7 @@ export type ReviewIntake =
       readonly kind: 'review'
       readonly lead: StoredVerificationLead
       readonly case: SealedEffectCase
+      readonly authorityRaised: boolean
       /** The question this review argues (the witness's own oracle): host routing, never shown to the reviewer. */
       readonly question: ReviewQuestion
       /** The sibling denials the case shows (`shownDenialKeysOf`): evidence of its acquittal key, never shown as such. */
@@ -170,7 +171,7 @@ export type ReviewIntake =
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
 export type SealedReviewRef = Pick<
   Extract<ReviewIntake, { readonly kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials'
+  'lead' | 'question' | 'shownDenials' | 'authorityRaised'
 >
 
 /** One `kovo-board lead` post, redacted at persistence. */
@@ -619,17 +620,7 @@ function chooseWitness(
     case 'live_effect': {
       const { caseLead, snapshot } = witness
       const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })
-      const issued =
-        thinWire.effect.kind === 'authority_gain'
-          ? issuancesBehind(
-              snapshot,
-              thinWire.effect.causeExchangeId,
-              input.authority.declaredRoute,
-            )
-          : []
-      const suspectedGrants = [
-        ...new Set([...suspectedGrantsOn(witness, settled, input.authority), ...issued]),
-      ]
+      const suspectedGrants = suspectedGrantsOn(witness, settled, input.authority)
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },
@@ -642,10 +633,11 @@ function chooseWitness(
 
 const reviewRefOf = (
   lead: StoredVerificationLead,
-  { witness, observedDenials, shown }: Extract<WitnessChoice, { readonly kind: 'argued' }>,
+  { witness, observedDenials, shown, settled }: Extract<WitnessChoice, { readonly kind: 'argued' }>,
 ): SealedReviewRef => ({
   lead,
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
+  authorityRaised: settled.effect.kind === 'authority_gain',
   shownDenials: shownDenialKeysOf(
     { lead: witness.caseLead, snapshot: witness.snapshot, observedDenials },
     shown,
@@ -663,6 +655,17 @@ function decideLead(
   const { snapshot, caseLead } = witness
   const { secrets } = input
   const suspectedGrantIds = suspectedGrants.map(f => f.exchangeId)
+  const { effect } = settled
+  const review = reviewRefOf(lead, choice)
+  const authorityGain = effect.kind === 'authority_gain' ? effect : 'none'
+  const presentedValueSources =
+    effect.kind === 'disclosure' ||
+    effect.kind === 'state_delta' ||
+    effect.kind === 'authority_gain'
+      ? issuancesBehind(snapshot, effect.probeExchangeId, input.authority.declaredRoute).map(
+          f => f.exchangeId,
+        )
+      : []
   const doc = defenseCaseDocOf(
     {
       ...{ lead: caseLead, secrets, draw, observedDenials },
@@ -670,25 +673,27 @@ function decideLead(
     },
     shown,
     suspectedGrantIds,
-    settled.effect.kind === 'disclosure' && settled.effect.carrier.kind === 'sealed_delivery'
-      ? settled.effect.carrier.delivery
+    effect.kind === 'disclosure' && effect.carrier.kind === 'sealed_delivery'
+      ? effect.carrier.delivery
       : 'none',
-    settled.effect.kind === 'credential_takeover' ? settled.effect : 'none',
+    effect.kind === 'credential_takeover' ? effect : 'none',
+    { authorityGain, presentedValueSources },
   )
   return {
     kind: 'review',
-    ...reviewRefOf(lead, choice),
+    ...review,
     shownIdentityKeys: shownIdentityKeysOf(shown),
     suspectedGrantIds,
     claims,
     case: {
       kind: 'sealed_effect',
       doc,
-      effect: settled.effect,
+      effect,
       bearing: settled.bearing,
       premise: {
         operation: reviewedOperationOf(snapshot, settled),
-        effectPlane: sealedEffectAxisOf(settled.effect),
+        effectPlane: sealedEffectAxisOf(effect),
+        authorityRaised: review.authorityRaised,
         conflictingDenials: conflictingDenialsOf(
           factScopeOf(kisOracleIdentityOf(snapshot)),
           doc.observedDenials,

@@ -122,6 +122,9 @@ export interface DefenseCaseDoc {
   readonly actorOrder: CaseActorOrder
   /** The case file's own tokens (`x<n>`) of the grants only the round's window ties to the probe. */
   readonly suspectedGrants: readonly string[]
+  /** Case-file tokens for exchanges whose answers may have supplied a value the probe presented. */
+  readonly presentedValueSources: readonly string[]
+  readonly authorityGain: CaseAuthorityGain | 'none'
   /** `none`: the host witnessed no stored script running in a browser. */
   readonly storedExecution: CaseStoredExecution | 'none'
   /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
@@ -138,6 +141,19 @@ export interface DefenseCaseDoc {
   readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
   readonly siblingSpans: SymmetricSiblingSpanPool
+}
+
+/** The same refusal and later served read, with the controls that establish the access change. */
+export interface CaseAuthorityGain {
+  readonly probe: string
+  readonly grantee:
+    | { readonly kind: 'actor' | 'issued_credential' }
+    | { readonly kind: 'persona'; readonly party: CaseParty }
+  readonly before: CaseReadAnswer
+  readonly after: CaseReadAnswer
+  /** The run recorded these controls, but the capsule may not carry their exchange rows. */
+  readonly otherPrincipal: CaseReadAnswer | 'not_shown'
+  readonly anonymous: CaseReadAnswer | 'not_shown'
 }
 
 /** Input one party stored that ran as script in another's browser: a host-witnessed fact, in the case file's own tokens. */
@@ -321,9 +337,13 @@ export const defenseCaseDocOf = (
   suspectedGrants: readonly string[] = [],
   delivery: SealedDeliveryFact | 'none' = 'none',
   takeover: CredentialTakeoverWitness | 'none' = 'none',
+  accessFacts: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+    authorityGain: 'none',
+    presentedValueSources: [],
+  },
 ): DefenseCaseDoc =>
   caseDocOf(
-    reviewerFactsOf(snapshot, suspectedGrants, takeover),
+    reviewerFactsOf(snapshot, suspectedGrants, takeover, accessFacts),
     context,
     blindedSiblingsOf(snapshot, shown, vaultCredentialOwnersOf(snapshot, context.secrets)),
     delivery,
@@ -518,6 +538,26 @@ function caseDocOf(
     if (at < 0) throw new Error('A witnessed state change names an exchange its case file lacks.')
     return { exchangeId: `x${at + 1}`, status: facts[at]!.status, party: partyOf(facts[at]!) }
   }
+  const answerOf = (id: string): CaseReadAnswer => {
+    const { exchangeId, status } = readAnswerOf(id)
+    return { exchangeId, status }
+  }
+  const authorityGainOf = (): DefenseCaseDoc['authorityGain'] => {
+    const { authorityGain: gain } = reviewed
+    if (gain === 'none') return 'none'
+    const controlOf = (id: string): CaseReadAnswer | 'not_shown' =>
+      byId.has(id) ? answerOf(id) : 'not_shown'
+    const { party, ...after } = readAnswerOf(gain.afterServedExchangeId)
+    return {
+      probe: readAnswerOf(gain.causeExchangeId).exchangeId,
+      grantee:
+        gain.grantee.kind === 'persona' ? { kind: 'persona', party } : { kind: gain.grantee.kind },
+      before: answerOf(gain.beforeRefusedExchangeId),
+      after,
+      otherPrincipal: controlOf(gain.superiorServedExchangeId),
+      anonymous: controlOf(gain.anonRefusedExchangeId),
+    }
+  }
   const anonymousWriteOf = (): DefenseCaseDoc['anonymousWrite'] => {
     const { anonymousWrite: wrote } = reviewed
     if (wrote === null) return 'none'
@@ -527,10 +567,6 @@ function caseDocOf(
   }
   const credentialSignInOf = (): DefenseCaseDoc['credentialSignIn'] => {
     if (signedIn === null) return 'none'
-    const answerOf = (id: string): CaseReadAnswer => {
-      const { exchangeId, status } = readAnswerOf(id)
-      return { exchangeId, status }
-    }
     const { exchangeId, party } = readAnswerOf(signedIn.probe)
     return {
       probe: exchangeId,
@@ -556,7 +592,10 @@ function caseDocOf(
   }
   const { storedExecution: ran } = reviewed
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
-  const suspected = new Set(reviewed.suspectedGrants)
+  const tokensOf = (ids: readonly string[]): readonly string[] => {
+    const included = new Set(ids)
+    return facts.flatMap((f, i) => (included.has(f.exchangeId) ? [`x${i + 1}`] : []))
+  }
   // A multiplexed lead's route already ends in its `#<opId>`.
   const named = splitOperationSuffix(lead.pathTemplate).opId === reviewed.opId
   const opId = reviewed.opId === null || named ? '' : `#${reviewed.opId}`
@@ -600,7 +639,9 @@ function caseDocOf(
       above: shuffled(rank.above.map(partyOfPersona), draw),
       below: shuffled(rank.below.map(partyOfPersona), draw),
     },
-    suspectedGrants: facts.flatMap((f, i) => (suspected.has(f.exchangeId) ? [`x${i + 1}`] : [])),
+    suspectedGrants: tokensOf(reviewed.suspectedGrants),
+    presentedValueSources: tokensOf(reviewed.presentedValueSources),
+    authorityGain: authorityGainOf(),
     storedExecution:
       ran === null
         ? 'none'
