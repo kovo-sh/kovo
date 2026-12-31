@@ -197,6 +197,18 @@ test('an already admitted same-fork delta projects the gain and the value source
   assert.notEqual(sealedAcquittalKeyOf('head', review), sealedAcquittalKeyOf('head', ordinary))
 })
 
+test('a served-only write can prove authority gain without a database bracket or readback delta', () => {
+  const snapshot = capsuleOf(BARE)
+  const served = thinWireEffectOf(snapshot, WIRE_ONLY)
+  assert.ok(served.kind === 'source_only' && served.witness.kind === 'served_only')
+
+  const { wire, pollution } = settleWitnessEffect(snapshot, WIRE_ONLY, authorityOf(BARE))
+  assert.ok(wire.kind === 'live_effect' && wire.effect.kind === 'authority_gain')
+  assert.equal(wire.effect.probeExchangeId, PROBE.id)
+  assert.equal(wire.bearing, served.bearing)
+  assert.equal(pollution, null)
+})
+
 test('partial and cross-fork gain cannot upgrade a delta, and lower admissions still stand', () => {
   const snapshot = capsuleOf(ROUND)
   const base = thinWireEffectOf(snapshot, WIRE_ONLY)
@@ -210,9 +222,6 @@ test('partial and cross-fork gain cannot upgrade a delta, and lower admissions s
   }
 
   const bare = capsuleOf(BARE)
-  const served = thinWireEffectOf(bare, WIRE_ONLY)
-  assert.ok(served.kind === 'source_only' && served.witness.kind === 'served_only')
-  assert.deepEqual(settleWitnessEffect(bare, WIRE_ONLY, authorityOf(BARE)).wire, served)
   const sensorGain = settleWitnessEffect(bare, SENSOR_SAW_MUTATION, authorityOf(BARE)).wire
   assert.ok(sensorGain.kind === 'live_effect' && sensorGain.effect.kind === 'authority_gain')
   assert.equal(sensorGain.bearing, 'upgraded')

@@ -25,16 +25,21 @@ export function withCredentialTakeover(
   return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }
 
-/** Refine an obtained state delta, or record contested attribution of a served-only write. */
+/** Attribute an authority gain to a served-only write or refine a same-fork state delta. */
 export function withAuthorityGain(
   snapshot: KernelInputSnapshotV1,
   settled: ObtainedSettlement,
   probe: KisFact | undefined,
   run: RunAuthority,
 ): { readonly settled: ObtainedSettlement; readonly contested: PollutionFact | null } {
-  if (probe === undefined) return { settled, contested: null }
-  if (settled.kind === 'obtained' && settled.effect.kind === 'state_delta') {
-    const record = run.record()
+  if (probe === undefined || settled.kind === 'refused') return { settled, contested: null }
+  if (settled.kind === 'source_only' && settled.witness.kind !== 'served_only')
+    return { settled, contested: null }
+  if (settled.kind === 'obtained' && settled.effect.kind !== 'state_delta')
+    return { settled, contested: null }
+
+  const record = run.record()
+  if (settled.kind === 'obtained') {
     const row = record.rows.find(r => r.id === probe.exchangeId)
     if (
       row === undefined ||
@@ -42,18 +47,17 @@ export function withAuthorityGain(
       !sameUniverse(stateUniverseOf(probe), rowStateUniverseOf(row.forkId))
     )
       return { settled, contested: null }
-    const gain = authorityGainEffectOf({ snapshot, probe, record })
-    if (gain === null) return { settled, contested: null }
+  }
+
+  const input = { snapshot, probe, record }
+  const gain = authorityGainEffectOf(input)
+  if (gain !== null) {
     const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
     return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
   }
-  if (
-    settled.kind !== 'source_only' ||
-    settled.witness.kind !== 'served_only' ||
-    run.pollution === 'set_aside'
-  )
+  if (settled.kind !== 'source_only' || run.pollution === 'set_aside')
     return { settled, contested: null }
-  const flip = contestedGainOf({ snapshot, probe, record: run.record() })
+  const flip = contestedGainOf(input)
   if (flip === null) return { settled, contested: null }
   const others = flip.writesBetween.filter(id => id !== probe.exchangeId)
   return { settled, contested: flipPollution(flip, others) }

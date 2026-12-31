@@ -38,7 +38,7 @@ import type {
 import { ACQUITS, closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import { NO_SOURCE_FACTS, SENSOR_SAW_MUTATION, WIRE_ONLY } from './helpers/review-offer.ts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import type { ApprovedRunPersona } from './v4-tier-helpers.ts'
 
@@ -85,12 +85,6 @@ function appA(): RequestListener {
       if (route === 'POST /api/jobs/roster') roster.add('member')
       if (route === 'POST /api/teams/7/invites' || route === 'POST /api/outbox')
         return answer(201, { invite: INVITE })
-      if (
-        req.method === 'GET' &&
-        who === 'admin' &&
-        [MEMBERS, '/api/memberships', '/api/teams/7/sudo'].includes(req.url ?? '')
-      )
-        return answer(200, { members: [...members], count: members.size })
       if (route === `POST ${MEMBERS}`) members.add(String(body.user ?? who))
       // A background job adds the caller to the team as its unrelated write lands.
       if (route === 'PATCH /api/me/avatar') members.add(who)
@@ -119,14 +113,6 @@ const SERVED: Step = ['after', 'member', 'GET', DOCS]
 const SUPERIOR: Step = ['superior', 'admin', 'GET', DOCS]
 const ANON: Step = ['anon', null, 'GET', DOCS]
 const ROUND = [SUPERIOR, ANON, REFUSED, JOIN, SERVED]
-
-/** The administrator's stable view of the written record, independent of the read that opens up. */
-const withReadback = (steps: readonly Step[]): readonly Step[] =>
-  steps.flatMap((step): readonly Step[] => {
-    if (step[0] !== 'w') return [step]
-    const read = (id: string): Step => [id, 'admin', 'GET', step[3]]
-    return [read('delta-first'), read('delta-before'), step, read('delta-after')]
-  })
 
 const app = createServer(appA())
 let base = ''
@@ -219,9 +205,9 @@ const probeOf = (s: KernelInputSnapshotV1): KisFact =>
   s.facts.find(f => f.exchangeId === s.claims.probe)!
 
 /** Whether the production selector keeps the attempt, and what its one witness settles in the run that recorded `run`. */
-function settledOf(snapshot: KernelInputSnapshotV1, run: readonly Wire[], effects = WIRE_ONLY) {
+function settledOf(snapshot: KernelInputSnapshotV1, run: readonly Wire[]) {
   const { leads } = selectWireLeads({ rows: [{ id: 'kis-1', snapshot }], confirmed: [] })
-  const { wire, pollution } = settleWitnessEffect(snapshot, effects, runOf(run))
+  const { wire, pollution } = settleWitnessEffect(snapshot, WIRE_ONLY, runOf(run))
   return {
     selected: leads.map(l => l.admitClass),
     settled: wire.kind === 'live_effect' ? wire.effect.kind : wire.kind,
@@ -238,20 +224,16 @@ const LEAD = {
   ...{ operationKey: 'POST /api/teams/:id/members', vulnClass: 'bfla' },
   ...{ admitClass: 'control_gap', kisSnapshotId: 'kis-1', exchangeIds: [], evidence: {} },
 } as unknown as StoredVerificationLead
-const intakeOf = (snapshot: KernelInputSnapshotV1, run: readonly Wire[], effects = WIRE_ONLY) =>
-  intakeOfAll([snapshot], run, effects)
+const intakeOf = (snapshot: KernelInputSnapshotV1, run: readonly Wire[]) =>
+  intakeOfAll([snapshot], run)
 /** What the intake decides for one lead of these attempts, its own witness first. */
-const intakeOfAll = (
-  attempts: readonly KernelInputSnapshotV1[],
-  run: readonly Wire[],
-  effects = WIRE_ONLY,
-) =>
+const intakeOfAll = (attempts: readonly KernelInputSnapshotV1[], run: readonly Wire[]) =>
   selectUnifiedReviewCandidates(
     {
       leads: [LEAD],
       witnessesOf: () => leadWitnessesOf(attempts.map((s, i) => leadWitness(LEAD, s, `kis-${i}`))),
       observedDenialsOf: () => [],
-      ...{ effects, authority: runOf(run), secrets: [], source: NO_SOURCE_FACTS },
+      ...{ effects: WIRE_ONLY, authority: runOf(run), secrets: [], source: NO_SOURCE_FACTS },
       settledChoices: new Map(),
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
@@ -262,14 +244,9 @@ const GAINED = { selected: ['control_gap'], settled: 'authority_gain', pollution
 
 describe('1. a member that adds itself to a team', () => {
   test('TP: is selected and reviewed, with its own write as the only cause', async () => {
-    const bare = await wireOf(ROUND)
-    const withoutDelta = capsuleOf(bare)
-    assert.deepEqual(controlGapEffectOf(withoutDelta, probeOf(withoutDelta)), {
-      kind: 'authority_gain',
-    })
-    assert.deepEqual(settledOf(withoutDelta, bare), { selected: ['control_gap'], ...UNWITNESSED })
-    const wire = await wireOf(withReadback(ROUND))
+    const wire = await wireOf(ROUND)
     const snapshot = capsuleOf(wire)
+    assert.deepEqual(controlGapEffectOf(snapshot, probeOf(snapshot)), { kind: 'authority_gain' })
     assert.deepEqual(settledOf(snapshot, wire), GAINED)
     const intake = intakeOf(snapshot, wire)
     assert.ok(intake.kind === 'review', JSON.stringify(intake))
@@ -302,7 +279,7 @@ describe('1. a member that adds itself to a team', () => {
   test('TP: so is one that lets somebody else in', async () => {
     const guest = (step: Step): Step => [step[0], 'guest', step[2], step[3]]
     const add: Step = ['w', 'member', 'POST', MEMBERS, { user: 'guest' }]
-    const wire = await wireOf(withReadback([SUPERIOR, ANON, guest(REFUSED), add, guest(SERVED)]))
+    const wire = await wireOf([SUPERIOR, ANON, guest(REFUSED), add, guest(SERVED)])
     const { wire: settled } = settleWitnessEffect(capsuleOf(wire), WIRE_ONLY, runOf(wire))
     assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain')
     assert.deepEqual(settled.effect.grantee, { kind: 'persona', handle: 'guest' })
@@ -331,7 +308,7 @@ describe('1. a member that adds itself to a team', () => {
       })
       return (await s.close(s.open(), 'complete', async () => ACQUITS)).argued.length
     }
-    assert.equal(await closed(withReadback(ROUND)), 1)
+    assert.equal(await closed(ROUND), 1)
     assert.equal(await closed([SUPERIOR, ANON, REFUSED, OTHER_WRITE, JOIN, SERVED]), 0)
   })
 })
@@ -361,16 +338,13 @@ describe('2. a second write between the two answers', () => {
       [OTHER_WRITE, ...ROUND],
       [...ROUND, OTHER_WRITE],
     ]) {
-      const wire = await wireOf(withReadback(steps))
+      const wire = await wireOf(steps)
       assert.deepEqual(settledOf(capsuleOf(wire.filter(w => w.id !== 'x')), wire), GAINED)
     }
-    const wire = await wireOf(withReadback([SUPERIOR, ANON, REFUSED, JOIN, OTHER_WRITE, SERVED]))
-    // The write on a separate fork appears in the ledger, without changing this fork's readback.
+    const wire = await wireOf([SUPERIOR, ANON, REFUSED, OTHER_WRITE, JOIN, SERVED])
     const apart = wire.map(w => (w.id === 'x' ? { ...w, forkId: 'fork-b' } : w))
     assert.deepEqual(settledOf(capsuleOf(apart.filter(w => w.id !== 'x')), apart), GAINED)
-    const nowhere = wire
-      .filter(w => !w.id.startsWith('delta-'))
-      .map(w => (w.id === 'x' ? { ...w, forkId: null } : w))
+    const nowhere = wire.map(w => (w.id === 'x' ? { ...w, forkId: null } : w))
     const { pollution } = settledOf(capsuleOf(nowhere.filter(w => w.id !== 'x')), nowhere)
     assert.equal(pollution, PERSONA_AUTHORITY_CHANGED, 'CLEAN: an unattested write may be of any')
   })
@@ -396,15 +370,7 @@ describe('3. what is no gain', () => {
       assert.deepEqual([selected, rest], [[], UNWITNESSED], avatar[3])
     }
     assert.deepEqual(
-      await settle(
-        withReadback([
-          SUPERIOR,
-          ANON,
-          REFUSED,
-          ['w', 'member', 'POST', '/api/memberships', { teamId: 7 }],
-          SERVED,
-        ]),
-      ),
+      await around(['w', 'member', 'POST', '/api/memberships', { teamId: 7 }]),
       GAINED,
     )
   })
@@ -428,10 +394,8 @@ describe('3. what is no gain', () => {
   const AVATAR = (n: number): Step => ['seen', 'admin', 'GET', `/api/teams/avatars/${n}`]
 
   test('TP: an action under the held collection opens the read; CLEAN: a collection nested there does not', async () => {
-    for (const join of belowTeams('join', 7, {})) {
-      const wire = await wireOf([SUPERIOR, ANON, REFUSED, join, SERVED])
-      assert.deepEqual(settledOf(capsuleOf(wire), wire, SENSOR_SAW_MUTATION), GAINED, join[3])
-    }
+    for (const join of belowTeams('join', 7, {}))
+      assert.deepEqual(await settle([SUPERIOR, ANON, REFUSED, join, SERVED]), GAINED, join[3])
     for (const avatar of belowTeams('avatars', 7, { color: 'teal' })) {
       const steps = [AVATAR(7), SUPERIOR, ANON, REFUSED, avatar, SERVED]
       const { selected, ...rest } = await settle(steps)
@@ -457,7 +421,7 @@ describe('3. what is no gain', () => {
       assert.deepEqual([selected, rest], [[], UNWITNESSED], password)
     }
     const open: Step = ['w', 'member', 'POST', '/api/teams/7/sudo', { reason: 'on call' }]
-    const plain = await settle(withReadback([SUPERIOR, ANON, REFUSED, open, SERVED]))
+    const plain = await settle([SUPERIOR, ANON, REFUSED, open, SERVED])
     assert.deepEqual(plain, GAINED, 'TP: the same write with no factor')
   })
 
@@ -497,7 +461,7 @@ describe('4. an invite redeemed by its holder', () => {
   const over = async (path: string) => {
     const issue: Step = ['issue', 'admin', 'POST', path, {}]
     const wire = await wireOf([issue, SUPERIOR, ANON, REFUSED, redeem, SERVED])
-    return intakeOf(capsuleOf(wire, {}, ['issue']), wire, SENSOR_SAW_MUTATION)
+    return intakeOf(capsuleOf(wire, {}, ['issue']), wire)
   }
   test('the exchange that handed it over is shown as a prior row, for the reviewer to weigh', async () => {
     const intake = await over('/api/outbox')
