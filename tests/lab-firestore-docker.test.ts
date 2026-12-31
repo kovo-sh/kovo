@@ -706,6 +706,8 @@ test(
     const cut = `truncate -s 100 ${folder}/save-*/data/all_namespaces/all_kinds/output-0`
     await did('exec', emulator, 'bash', '-c', cut)
     await did('kill', emulator)
+    // Else Kovo may still see it run, and then takes it for one that ran through.
+    await did('wait', emulator)
     const [told] = await startAgain()
     assert.match(told.message, /could not read the data that Kovo saved/)
     assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 404, 'it is empty')
