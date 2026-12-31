@@ -104,40 +104,52 @@ async function failLate(stream: ClientHttp2Stream): Promise<void> {
   assert.equal(seen, late, 'the late error really was emitted')
 }
 
-test('headers, then abort: the reason names the headers phase and the peer sees a cancel', TEST_OPTS, async t => {
-  const reason = timeout()
-  const cancelled = Promise.withResolvers<number>()
-  const x = await exchange(t, true, stream => {
-    stream.once('close', () => cancelled.resolve(stream.rstCode ?? -1))
-    x.controller.abort(reason)
-  })
-  assert.equal(await failureOf(x.send()), reason)
-  assert.equal(wireFailureOf(reason), 'headers_timeout')
-  assert.equal(await cancelled.promise, constants.NGHTTP2_CANCEL)
-})
+test(
+  'headers, then abort: the reason names the headers phase and the peer sees a cancel',
+  TEST_OPTS,
+  async t => {
+    const reason = timeout()
+    const cancelled = Promise.withResolvers<number>()
+    const x = await exchange(t, true, stream => {
+      stream.once('close', () => cancelled.resolve(stream.rstCode ?? -1))
+      x.controller.abort(reason)
+    })
+    assert.equal(await failureOf(x.send()), reason)
+    assert.equal(wireFailureOf(reason), 'headers_timeout')
+    assert.equal(await cancelled.promise, constants.NGHTTP2_CANCEL)
+  },
+)
 
-test('abort between the submission and the abort listener: the headers phase, no wait for the peer', TEST_OPTS, async t => {
-  const reason = timeout()
-  const x = await exchange(t, true, () => {})
-  onClientStream(t, 'created', () => x.controller.abort(reason))
-  assert.equal(await failureOf(x.send()), reason)
-  assert.equal(wireFailureOf(reason), 'headers_timeout')
-  assert.equal(x.streams[0]?.rstCode, constants.NGHTTP2_CANCEL)
-})
+test(
+  'abort between the submission and the abort listener: the headers phase, no wait for the peer',
+  TEST_OPTS,
+  async t => {
+    const reason = timeout()
+    const x = await exchange(t, true, () => {})
+    onClientStream(t, 'created', () => x.controller.abort(reason))
+    assert.equal(await failureOf(x.send()), reason)
+    assert.equal(wireFailureOf(reason), 'headers_timeout')
+    assert.equal(x.streams[0]?.rstCode, constants.NGHTTP2_CANCEL)
+  },
+)
 
-test('abort, then the response event: the abort stands and the body is never read', TEST_OPTS, async t => {
-  const reason = timeout()
-  const x = await exchange(t, true, partialBody)
-  const responded = Promise.withResolvers<number>()
-  onClientStream(t, 'finish', stream => {
-    // Registered last, so it runs after the exchange's own `response` listener.
-    stream.once('response', () => responded.resolve(stream.listenerCount('data')))
-    x.controller.abort(reason)
-  })
-  assert.equal(await failureOf(x.send()), reason)
-  assert.equal(wireFailureOf(reason), 'headers_timeout')
-  assert.equal(await responded.promise, 0, 'no body reader on a settled exchange')
-})
+test(
+  'abort, then the response event: the abort stands and the body is never read',
+  TEST_OPTS,
+  async t => {
+    const reason = timeout()
+    const x = await exchange(t, true, partialBody)
+    const responded = Promise.withResolvers<number>()
+    onClientStream(t, 'finish', stream => {
+      // Registered last, so it runs after the exchange's own `response` listener.
+      stream.once('response', () => responded.resolve(stream.listenerCount('data')))
+      x.controller.abort(reason)
+    })
+    assert.equal(await failureOf(x.send()), reason)
+    assert.equal(wireFailureOf(reason), 'headers_timeout')
+    assert.equal(await responded.promise, 0, 'no body reader on a settled exchange')
+  },
+)
 
 test('the response event, then abort: the reason names the body phase', TEST_OPTS, async t => {
   const reason = timeout()
@@ -150,39 +162,51 @@ test('the response event, then abort: the reason names the body phase', TEST_OPT
   assert.equal(x.streams[0]?.rstCode, constants.NGHTTP2_CANCEL)
 })
 
-test('a stream error before the headers, then its close: the error is the answer', TEST_OPTS, async t => {
-  const x = await exchange(t, true, stream => stream.close(constants.NGHTTP2_INTERNAL_ERROR))
-  const err = await failureOf(x.send())
-  assert.equal((err as { code?: unknown }).code, 'ERR_HTTP2_STREAM_ERROR')
-  assert.equal(wireFailureOf(err), null)
-})
+test(
+  'a stream error before the headers, then its close: the error is the answer',
+  TEST_OPTS,
+  async t => {
+    const x = await exchange(t, true, stream => stream.close(constants.NGHTTP2_INTERNAL_ERROR))
+    const err = await failureOf(x.send())
+    assert.equal((err as { code?: unknown }).code, 'ERR_HTTP2_STREAM_ERROR')
+    assert.equal(wireFailureOf(err), null)
+  },
+)
 
-test('a late stream error never escapes: after an abort in either phase, and after an answer', TEST_OPTS, async t => {
-  const uncaught = uncaughtErrors(t)
+test(
+  'a late stream error never escapes: after an abort in either phase, and after an answer',
+  TEST_OPTS,
+  async t => {
+    const uncaught = uncaughtErrors(t)
 
-  const beforeHeaders = await exchange(t, true, () => beforeHeaders.controller.abort(timeout()))
-  await failureOf(beforeHeaders.send())
-  await failLate(beforeHeaders.streams[0]!)
+    const beforeHeaders = await exchange(t, true, () => beforeHeaders.controller.abort(timeout()))
+    await failureOf(beforeHeaders.send())
+    await failLate(beforeHeaders.streams[0]!)
 
-  const inBody = await exchange(t, true, partialBody)
-  onClientStream(t, 'finish', stream => {
-    stream.once('response', () => inBody.controller.abort(timeout()))
-  })
-  await failureOf(inBody.send())
-  await failLate(inBody.streams[0]!)
-  assert.deepEqual(uncaught, [])
-})
+    const inBody = await exchange(t, true, partialBody)
+    onClientStream(t, 'finish', stream => {
+      stream.once('response', () => inBody.controller.abort(timeout()))
+    })
+    await failureOf(inBody.send())
+    await failLate(inBody.streams[0]!)
+    assert.deepEqual(uncaught, [])
+  },
+)
 
-test('an answer without its body, then a late stream error and an abort: the answer stands', TEST_OPTS, async t => {
-  const uncaught = uncaughtErrors(t)
-  const reason = timeout()
-  const x = await exchange(t, false, partialBody)
-  const res = await x.send()
-  assert.equal(res.status, 200)
-  assert.equal(res.body, '')
-  await failLate(x.streams[0]!)
-  x.controller.abort(reason)
-  await tick()
-  assert.equal(wireFailureOf(reason), null, 'an abort after the answer is not reported')
-  assert.deepEqual(uncaught, [])
-})
+test(
+  'an answer without its body, then a late stream error and an abort: the answer stands',
+  TEST_OPTS,
+  async t => {
+    const uncaught = uncaughtErrors(t)
+    const reason = timeout()
+    const x = await exchange(t, false, partialBody)
+    const res = await x.send()
+    assert.equal(res.status, 200)
+    assert.equal(res.body, '')
+    await failLate(x.streams[0]!)
+    x.controller.abort(reason)
+    await tick()
+    assert.equal(wireFailureOf(reason), null, 'an abort after the answer is not reported')
+    assert.deepEqual(uncaught, [])
+  },
+)
