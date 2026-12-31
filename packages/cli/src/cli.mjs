@@ -476,7 +476,8 @@ findings.sarif (SARIF 2.1.0) and run.json, secrets redacted; <repo>/.kovo/.gitig
 Without --repo, Kovo writes to the local repo it booted for the run's project and skips URL apps.
 --format/--out print one report instead (SARIF by default), or write it to --out (needed with --json).
 approvals/approve/deny: the steps a run waits on before sending them to the app. Approve or deny only with the
-user's own answer, and name the steps they saw: with --json, --all decides nothing and names the steps. --scope route|prefix also allows similar requests for a while (default once).
+user's own answer, and name the steps they saw: with --json, --all decides nothing and names the steps.
+--scope route|prefix also allows similar requests for a while (default once).
 budget: raise the run's spend cap (USD, up to 500); --resume continues a budget-paused run.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,
