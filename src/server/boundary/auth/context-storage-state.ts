@@ -61,6 +61,21 @@ async function readSessionStorage(
   }
 }
 
+/** How Firestore's browser library names the store in which it keeps documents, if the app wants that. */
+const FIRESTORE_STORE = 'firestore/'
+
+/**
+ * `state` without the documents that Firestore's library keeps in the browser. They are the app's data and no part of a session,
+ * the library loads them anew, and there may be more of them than a saved session may hold.
+ */
+const withoutDocuments = (state: PlaywrightStorageState): PlaywrightStorageState => ({
+  ...state,
+  origins: state.origins.map(({ indexedDB = [], ...entry }) => {
+    const kept = indexedDB.filter(({ name }) => !String(name).startsWith(FIRESTORE_STORE))
+    return kept.length === 0 ? entry : { ...entry, indexedDB: kept }
+  }),
+})
+
 /**
  * Snapshot a sign-in context including IndexedDB, where some apps keep their session, and `page`'s `sessionStorage`
  * (Playwright's snapshot has none). Playwright fails the whole snapshot when one database cannot be serialized, so
@@ -71,7 +86,7 @@ export async function readContextStorageState(
   page: Pick<AuthBrowserPage, 'evaluate' | 'url'>,
 ): Promise<ContextStorageRead> {
   const unread: UnreadStoragePlane[] = []
-  const state = await context.storageState({ indexedDB: true }).catch(async (err: unknown) => {
+  const whole = await context.storageState({ indexedDB: true }).catch(async (err: unknown) => {
     const plain = await context.storageState()
     unread.push({
       plane: 'indexeddb',
@@ -80,6 +95,7 @@ export async function readContextStorageState(
     })
     return plain
   })
+  const state = withoutDocuments(whole)
   const session = await readSessionStorage(page)
   if (session.kind === 'unread') return { state, unread: [...unread, session.plane] }
   const sessionStorage = session.entries

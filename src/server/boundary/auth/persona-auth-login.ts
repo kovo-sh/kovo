@@ -24,6 +24,7 @@ import {
   type SignedIn,
 } from './browser-login-session.ts'
 import { hasLabFirebase, isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
+import { asksFirestore } from '../egress/lab-firestore-service.ts'
 import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
@@ -490,9 +491,7 @@ export async function browserLoginStrategy(
     const settle = async (): Promise<void> => {
       // The answer to the app's first hand-off ended the step; one more, which may leave too, may be what sets its session.
       if (writes.handedOver()) await activity.quiet(containment.signal, deps.timeoutMs)
-      await page
-        .waitForLoadState?.('networkidle', { timeout: 5_000 })
-        .catch(reportCustodyFailure('page_settle'))
+      await activity.networkIdle(containment.signal, 5_000)
       // The code field may show a moment after the password page went away; a page that asked for no password was waited for.
       if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
         await firstReached(page, [renders(OTP_INPUT)], 500)
@@ -747,7 +746,7 @@ export async function browserLoginStrategy(
       ),
       heldBack: blocks.heldBack(
         hiddenNow(capture.exchanges),
-        origin => responderOf(origin) !== null,
+        origin => responderOf(origin) !== null || asksFirestore(new URL(origin)),
       ),
       session,
     }

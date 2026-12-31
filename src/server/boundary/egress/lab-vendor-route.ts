@@ -15,8 +15,9 @@
  *   custody  a vendor hop is credentialless. No Authorization, Cookie or Kovo placeholder header is forwarded, a hop
  *            whose URL, headers or body hold a persona secret is refused before it is sent, and the only cookies a
  *            vendor host ever gets back are the ones it set itself in this session (kept host-side, per host).
- *            One host is the app's own and no imitation: the lab's Firebase sign-in service. What it alone may be sent,
- *            and in which one place, is in `lab-firebase-service.ts`; the rest of such a request is searched like any other.
+ *            Two services are the app's own and no imitation: the lab's Firebase sign-in service and its Firestore. What
+ *            each may be sent, and in which one place, is in `lab-firebase-service.ts` and `lab-firestore-service.ts`; the
+ *            rest of such a request is searched like any other.
  *   moment   a request is let go once, in `exchangeThroughGate`: judged again when its connection stands, right before its
  *            bytes go. Until its answer is here, `end` of the session or the caller's signal ends that connection.
  *
@@ -39,12 +40,13 @@ import { parseRawHeadersNullProto } from './gateway-headers.ts'
 import {
   asksLabFirebase,
   LabFirebaseCustody,
-  renewalSearch,
   staysWithKovo,
   type Asking,
   type FirebaseBrowser,
   type FirebaseCall,
+  type Leaving,
 } from './lab-firebase-service.ts'
+import { asksFirestore, LabFirestoreCustody, type FirestoreRead } from './lab-firestore-service.ts'
 import { searchSecrets, type SentBody } from './secret-search.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
@@ -115,10 +117,15 @@ export type LabVendorOutcome =
 
 type Refused = Extract<LabVendorOutcome, { kind: 'refused' }>
 
-/** What of a request leaves, judged at that moment. `call`: of the lab's Firebase sign-in service, or null. */
+/** An admitted call to one of the lab's own Firebase services. */
+type OwnCall =
+  | { readonly at: 'sign_in'; readonly call: FirebaseCall }
+  | { readonly at: 'firestore'; readonly call: FirestoreRead }
+
+/** What of a request leaves, judged at that moment. `own`: null for one to an outside company's stand-in. */
 interface LetGo {
   readonly kind: 'let_go'
-  readonly call: FirebaseCall | null
+  readonly own: OwnCall | null
   readonly path: string
   readonly headers: ReadonlyMap<string, string>
   readonly body: Buffer | null
@@ -126,7 +133,7 @@ interface LetGo {
 
 export type LabVendorRefusal =
   | 'persona_secret_in_request'
-  /** A call the lab's Firebase sign-in service gets from no browser of Kovo's, or not now. */
+  /** A call the lab's Firebase sign-in service or its Firestore gets from no browser of Kovo's, or not now. */
   | 'sign_in_service_refused'
   | 'request_undecodable'
   | 'request_too_large'
@@ -154,20 +161,24 @@ const droppedResponseHeader = (lower: string): boolean =>
   HOP_BY_HOP_HEADERS.has(lower) ||
   CONNECTION_SPECIFIC.has(lower)
 
-/** Whose browser it is, for the lab's Firebase sign-in service; unless told, one that hands it no credential. */
+/** Whose browser it is, for the lab's own Firebase services; unless told, one that hands them no credential. */
 const NO_ACCOUNT: FirebaseBrowser = Object.freeze({ kind: 'no_account' })
 
 /**
  * One browser context's vendor hops: the cookies each vendor host set, sent back only to that host, and its calls to the
- * lab's Firebase sign-in service. Create one per browser context; it holds nothing else.
+ * lab's Firebase sign-in service and its Firestore. Create one per browser context; it holds nothing else.
  */
 export class LabVendorSession {
   readonly #jar = new Map<string, Map<string, string>>()
   readonly #firebase: LabFirebaseCustody
+  readonly #firestore: LabFirestoreCustody
   readonly #ended = new AbortController()
 
   constructor(browser: FirebaseBrowser = NO_ACCOUNT) {
     this.#firebase = new LabFirebaseCustody(browser)
+    this.#firestore = new LabFirestoreCustody(browser.kind, token =>
+      this.#firebase.gaveIdToken(token),
+    )
   }
 
   /** The browser is gone or was stopped: what is under way ends, and nothing more leaves. */
@@ -178,7 +189,7 @@ export class LabVendorSession {
   /**
    * Send one browser request to its vendor host through the lab gate (`match` from {@link matchLabVendorHost}),
    * refusing it when its URL, headers or body hold any of the context's persona `secrets`, or a token the lab's Firebase
-   * sign-in service gave this browser. That service gets a credential in the one place `lab-firebase-service.ts` names.
+   * sign-in service gave this browser. That service and the lab's Firestore get a credential in the one place their files name.
    */
   async exchange(
     match: VendorMatch,
@@ -188,8 +199,8 @@ export class LabVendorSession {
   ): Promise<LabVendorOutcome> {
     const judged = this.#judge(match, req, secrets, 'first')
     if (judged.kind === 'refused') return judged
-    const { call } = judged
-    if (call !== null) this.#firebase.leaves(call)
+    const { own } = judged
+    if (own?.at === 'sign_in') this.#firebase.leaves(own.call)
     const outcome = await exchangeThroughGate(
       match,
       req,
@@ -197,9 +208,29 @@ export class LabVendorSession {
       AbortSignal.any([signal, this.#ended.signal]),
     )
     if (outcome.kind === 'refused') return outcome
-    if (call !== null) this.#firebase.answered(call, outcome.response.status, outcome.response.body)
+    const { status, body } = outcome.response
+    if (own?.at === 'sign_in') this.#firebase.answered(own.call, status, body)
+    if (own?.at === 'firestore') this.#firestore.answered(own.call, status, body)
     this.#remember(match.host, outcome.setCookies)
     return { kind: 'answered', response: outcome.response }
+  }
+
+  /** What one of the lab's own Firebase services gets of `req`; null when it goes to an outside company's stand-in. */
+  #toOwnService(
+    match: VendorMatch,
+    req: LabVendorRequest,
+    secrets: readonly string[],
+    asking: Asking,
+  ): { readonly own: OwnCall; readonly leaving: Leaving } | Refused | null {
+    if (!asksLabFirebase(match, req.url)) return null
+    if (asksFirestore(req.url)) {
+      const asked = this.#firestore.admit(req)
+      if (asked.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
+      return { own: { at: 'firestore', call: asked.call }, leaving: asked.leaving }
+    }
+    const asked = this.#firebase.admit(req, secrets, asking)
+    if (asked.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
+    return { own: { at: 'sign_in', call: asked.call }, leaving: asked.leaving }
   }
 
   /** Whether `req` may leave as things stand now, and what of it does. */
@@ -209,32 +240,30 @@ export class LabVendorSession {
     secrets: readonly string[],
     asking: Asking,
   ): LetGo | Refused {
-    const asked = asksLabFirebase(match, req.url)
-      ? this.#firebase.admit(req, secrets, asking)
-      : null
-    if (asked?.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
+    const asked = this.#toOwnService(match, req, secrets, asking)
+    if (asked !== null && 'kind' in asked) return asked
+    const { own = null, leaving = null } = asked ?? {}
     const headers = new Map<string, string>()
     for (const [name, value] of Object.entries(req.headers)) {
       const lower = name.toLowerCase()
       if (droppedRequestHeader(lower) || lower.startsWith(':')) continue
-      if (asked === null || !staysWithKovo(lower)) headers.set(lower, value)
+      if (leaving === null || !staysWithKovo(lower)) headers.set(lower, value)
     }
-    const { body } = asked ?? req
+    const { body } = leaving ?? req
     const sent: SentBody =
-      asked !== null
-        ? { kind: 'texts', texts: asked.searched }
+      leaving !== null
+        ? { kind: 'texts', texts: leaving.searched.texts }
         : body === null
           ? { kind: 'none' }
           : { kind: 'bytes', bytes: body }
     const hidden = [...secrets, ...this.#firebase.issued()]
-    // Host and path of a call to the service are the same whoever signs in: `admit` knows them.
-    const address = asked === null ? req.url.href : req.url.search
-    const scan = searchSecrets(address, headers, sent, hidden)
+    const scan = searchSecrets(leaving?.searched.address ?? req.url.href, headers, sent, hidden)
     if (scan === 'secret')
-      return asked !== null
+      return own !== null
         ? refused(
             'sign_in_service_refused',
-            "it had a password or a token outside the one place where the lab's Firebase sign-in service reads one",
+            "it had a password or a token outside the one place where the lab's " +
+              `${own.at === 'firestore' ? 'Firestore' : 'Firebase sign-in service'} reads one`,
           )
         : refused(
             'persona_secret_in_request',
@@ -246,20 +275,17 @@ export class LabVendorSession {
         `Kovo refused a request to the faked vendor host ${match.host}: its URL or body has a malformed percent ` +
           'escape, so it cannot be checked for persona credentials.',
       )
-    // Everything of the page was searched; of a renewal only what was written anew leaves.
-    const renews = asked?.call === 'renewal'
-    if (renews) headers.clear()
+    // Everything of the page was searched, also what does not leave.
+    if (leaving?.withPageHeaders === false) headers.clear()
+    for (const [name, value] of leaving?.headers ?? []) headers.set(name, value)
     headers.set('accept-encoding', 'identity')
     const cookies = this.#jar.get(match.host)
     if (cookies !== undefined && cookies.size > 0)
       headers.set('cookie', [...cookies].map(([name, value]) => `${name}=${value}`).join('; '))
     if (body !== null) headers.set('content-length', String(body.length))
-    // The body of a call to the service was written anew: a renewal is a form, every other one JSON.
-    if (asked !== null && body !== null)
-      headers.set('content-type', renews ? 'application/x-www-form-urlencoded' : 'application/json')
     headers.set('host', req.url.host)
-    const path = req.url.pathname + (renews ? renewalSearch(req.url) : req.url.search)
-    return { kind: 'let_go', call: asked?.call ?? null, path, headers, body }
+    const path = leaving?.path ?? req.url.pathname + req.url.search
+    return { kind: 'let_go', own, path, headers, body }
   }
 
   #remember(host: string, setCookies: readonly string[]): void {

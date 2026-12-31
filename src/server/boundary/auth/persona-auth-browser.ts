@@ -39,6 +39,7 @@ import {
 import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-service.ts'
+import { waitsForNews } from '../egress/lab-firestore-service.ts'
 import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
 import {
   asRawCallerHeaders,
@@ -96,6 +97,10 @@ export async function launchDefaultChromium(
   })
   return await launchPlaywrightChromium(launchOptions, deps?.launch)
 }
+
+/** How long an answer of the lab may take. One that waits for news comes when there are any: the server ends it, or the session does. */
+const timeLimitOf = (method: string, { href }: URL, timeoutMs: number): readonly AbortSignal[] =>
+  waitsForNews(method, href) ? [] : [AbortSignal.timeout(timeoutMs)]
 
 /** Form/OIDC login context egress guard: exact allowed origins, loopback-only `ws:` judged per message, host SSRF safety. */
 export async function installFormContextEgressGuards(
@@ -306,7 +311,7 @@ export async function installFormLoginRouteGuard(
     }
     const method = rawMethod.toUpperCase()
     // A faked vendor page of this project's lab: answered through the lab's egress gate (credentialless but for what the
-    // lab's Firebase sign-in service gets, lab-CA TLS), never through the browser's own network.
+    // lab's Firebase sign-in service and its Firestore get, lab-CA TLS), never through the browser's own network.
     const vendor = matchLabVendorHost(guard.vendor.routes, parsed)
     if (vendor.kind === 'vendor') {
       const fulfill = route.fulfill?.bind(route)
@@ -376,7 +381,10 @@ export async function installFormLoginRouteGuard(
         vendor,
         { method, url: parsed, headers, body },
         guard.vendor.secrets,
-        AbortSignal.any([AbortSignal.timeout(deps.timeoutMs), ...writes.endsWith(asked)]),
+        AbortSignal.any([
+          ...timeLimitOf(method, parsed, deps.timeoutMs),
+          ...writes.endsWith(asked),
+        ]),
       )
       if (outcome.kind === 'answered') return
       writes.onBeforeResponse(asked, { kind: 'lost' })

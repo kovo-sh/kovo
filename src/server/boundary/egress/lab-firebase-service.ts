@@ -27,7 +27,8 @@
  * The service is known by the lab's own route (`firebase`) and by nothing else. On `www.googleapis.com` it shares the host with
  * the lab's stand-in for Google: only the sign-in paths of the old libraries are its own there. On `oauth2.googleapis.com`
  * only the app's server asks for Firebase, and a browser gets the rules of every stand-in. In a lab without a stand-in for Google
- * it is this service that answers there, a browser too.
+ * it is this service that answers there, a browser too. The lab's Firestore has the same route and a file of its own, which
+ * says what it gets (`lab-firestore-service.ts`).
  *
  * Not known as tokens: one in an answer with an error, and one in a field other than those of the service's two answers that
  * give any ({@link firebaseTokensOf}). A renewal token says nothing of itself that would tell it from any other text.
@@ -46,6 +47,8 @@ const SHARED_HOST = 'www.googleapis.com'
 /** Led to the service for the app's own server alone (`SHARED_HOSTS` in `packages/cli/assets/lab-firebase/hosts.mjs`). */
 const SERVER_HOST = 'oauth2.googleapis.com'
 const TOKEN_HOST = 'securetoken.googleapis.com'
+/** Where the lab's Firestore answers: the app's data, and nobody signs in there. */
+export const FIRESTORE_HOST = 'firestore.googleapis.com'
 const OLD_PATH = '/identitytoolkit/v3/relyingparty/'
 
 export type FirebaseCall = 'password_sign_in' | 'account_lookup' | 'project_settings' | 'renewal'
@@ -66,7 +69,10 @@ export function isLabFirebaseOrigin(routes: LabVendorRoutes, origin: CanonicalOr
     routes.kind === 'gate' &&
     routes.hosts.some(
       ({ host, vendor }) =>
-        vendor === VENDOR && host !== SERVER_HOST && origin === `https://${host}`,
+        vendor === VENDOR &&
+        host !== SERVER_HOST &&
+        host !== FIRESTORE_HOST &&
+        origin === `https://${host}`,
     )
   )
 }
@@ -75,7 +81,7 @@ export function isLabFirebaseOrigin(routes: LabVendorRoutes, origin: CanonicalOr
 export const hasLabFirebase = (routes: LabVendorRoutes): boolean =>
   routes.kind === 'gate' && routes.hosts.some(({ vendor }) => vendor === VENDOR)
 
-/** Whether a request to the routed `host` is one to the lab's Firebase sign-in service. */
+/** Whether a request to the routed `host` is one to the lab's Firebase sign-in service, or to its Firestore. */
 export function asksLabFirebase(
   { routes, host }: { readonly routes: LabVendorRoutes; readonly host: string },
   url: URL,
@@ -111,7 +117,7 @@ export function firebaseCallOf(method: string, { host, pathname }: URL): Firebas
 const RENEWAL_FIELDS: ReadonlySet<string> = new Set(['grant_type', 'refresh_token'])
 
 /** The query a renewal leaves with: the page's own without the form's fields, which the service reads from the body alone. */
-export function renewalSearch({ searchParams }: URL): string {
+function renewalSearch({ searchParams }: URL): string {
   const kept = [...searchParams].filter(([name]) => !RENEWAL_FIELDS.has(name.toLowerCase()))
   return kept.length === 0 ? '' : `?${new URLSearchParams(kept)}`
 }
@@ -196,19 +202,26 @@ export type FirebaseBrowser =
   /** `passwords`: what its accounts sign in with, which is no token. */
   | { readonly kind: 'scan'; readonly passwords: () => readonly string[] }
 
+/** What leaves of an admitted request to one of the lab's own Firebase services, written anew, and what is searched before. */
+export interface Leaving {
+  /** Path and query. */
+  readonly path: string
+  readonly body: Buffer | null
+  /** Headers that Kovo writes itself, once everything was searched. */
+  readonly headers: ReadonlyMap<string, string>
+  /** Whether the page's other headers leave too. They are searched either way. */
+  readonly withPageHeaders: boolean
+  /** Every text of the page in it but the known credential in its one place: of the address, and of the body. */
+  readonly searched: { readonly address: string; readonly texts: readonly string[] }
+}
+
 export type FirebaseAdmission =
   | { readonly kind: 'refused'; readonly reason: string }
-  /** `body`: what leaves. `searched`: every text of it but the known credential in its one place. */
-  | {
-      readonly kind: 'admitted'
-      readonly call: FirebaseCall
-      readonly body: Buffer | null
-      readonly searched: readonly string[]
-    }
+  | { readonly kind: 'admitted'; readonly call: FirebaseCall; readonly leaving: Leaving }
 
-type JsonObject = Readonly<Record<string, unknown>>
+export type JsonObject = Readonly<Record<string, unknown>>
 
-function jsonObject(text: string): JsonObject | null {
+export function jsonObject(text: string): JsonObject | null {
   try {
     const value: unknown = JSON.parse(text)
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -226,7 +239,11 @@ export type Asking = 'first' | 'again'
 const NOT_GIVEN =
   "the ID token in it was not one that the lab's Firebase sign-in service had given this browser"
 
-const refuse = (reason: string) => ({ kind: 'refused', reason }) as const
+/** The body of a call was written anew: a renewal is a form, every other one JSON. */
+export const JSON_TYPE = new Map([['content-type', 'application/json']])
+export const FORM_TYPE = new Map([['content-type', 'application/x-www-form-urlencoded']])
+
+export const refuse = (reason: string) => ({ kind: 'refused', reason }) as const
 
 /** The calls of ONE browser to the service, and the tokens it got there. */
 export class LabFirebaseCustody {
@@ -245,6 +262,11 @@ export class LabFirebaseCustody {
     return [...this.#idTokens, ...this.#refreshTokens]
   }
 
+  /** Whether the service gave this browser `token` as an ID token. */
+  gaveIdToken(token: string): boolean {
+    return this.#idTokens.has(token)
+  }
+
   /**
    * Whether a request to the service may leave, and as what. It changes nothing: {@link leaves} does. `secrets`: those of the
    * browser's accounts, the tokens they came with included.
@@ -260,11 +282,27 @@ export class LabFirebaseCustody {
   ): FirebaseAdmission {
     const call = firebaseCallOf(method, url)
     if (call === null) return refuse(refusedFirebaseCall(url))
-    if (call === 'project_settings') return { kind: 'admitted', call, body: null, searched: [] }
+    // Host and path of a call are the same whoever signs in, so only what the page adds to them is searched.
+    const { pathname, search } = url
+    const plain = { path: pathname + search, withPageHeaders: true }
+    if (call === 'project_settings') {
+      const searched = { address: search, texts: [] }
+      return {
+        ...{ kind: 'admitted', call },
+        leaving: { ...plain, body: null, headers: new Map(), searched },
+      }
+    }
     if (call === 'renewal') {
       const renewal = this.#renewal(body?.toString('utf8') ?? '')
       if (typeof renewal === 'string') return refuse(renewal)
-      return { kind: 'admitted', call, body: Buffer.from(String(renewal)), searched: [] }
+      const form = { body: Buffer.from(String(renewal)), headers: FORM_TYPE }
+      return {
+        ...{ kind: 'admitted', call },
+        leaving: {
+          ...{ ...form, path: pathname + renewalSearch(url), withPageHeaders: false },
+          searched: { address: search, texts: [] },
+        },
+      }
     }
     const asked = jsonObject(body?.toString('utf8') ?? '')
     if (asked === null || Object.values(asked).some(value => typeof value === 'object'))
@@ -276,9 +314,16 @@ export class LabFirebaseCustody {
         ? this.#withoutTyped(asked, asking)
         : this.#withoutToken(asked, secrets)
     if (typeof rest === 'string') return refuse(rest)
+    const texts = [...Object.entries(rest).flat().map(String), JSON.stringify(rest)]
+    const written = Buffer.from(JSON.stringify(asked))
     return {
-      ...{ kind: 'admitted', call, body: Buffer.from(JSON.stringify(asked)) },
-      searched: [...Object.entries(rest).flat().map(String), JSON.stringify(rest)],
+      ...{ kind: 'admitted', call },
+      leaving: {
+        ...plain,
+        body: written,
+        headers: JSON_TYPE,
+        searched: { address: search, texts },
+      },
     }
   }
 

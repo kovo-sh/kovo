@@ -11,6 +11,7 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
+import { waitsForNews } from '../egress/lab-firestore-service.ts'
 import {
   carriesTypedSecret,
   readSignInRequest,
@@ -79,6 +80,10 @@ export function requestKey(method: string, url: string): string {
 
 const keyOf = (request: RoutedSignInRequest): string =>
   requestKey(request.method?.() ?? '', request.url())
+
+/** A page that listens at the lab's Firestore always has one of these open: neither its start nor its end says that it does something. */
+const onlyWaits = (request: RoutedSignInRequest): boolean =>
+  waitsForNews(request.method?.() ?? '', request.url())
 
 /** The DevTools session of a page, or of one frame of it. */
 type PageSession = Pick<PlaywrightCdpSession, 'send'>
@@ -165,6 +170,8 @@ export class SignInPageActivity {
   #wrote = false
   /** The password typed last, and of each request since then whether it may have carried it; null before that. */
   #password: { readonly of: TypedAccount; readonly carried: Promise<boolean>[] } | null = null
+  /** Resolves once the page waits for news. */
+  readonly #listens = Promise.withResolvers<void>()
   /** Everyone who waits for the page to fall silent: a wait that is given up must not end another one. */
   readonly #waiting = new Set<() => void>()
 
@@ -176,6 +183,7 @@ export class SignInPageActivity {
     context.on?.('request', request => this.#started(request))
     for (const event of ['requestfinished', 'requestfailed'] as const)
       context.on?.(event, request => {
+        if (onlyWaits(request)) return
         this.#inFlight.delete(request)
         this.#awaited.delete(request)
         if (event === 'requestfailed' && this.#loading === request) this.#loading = null
@@ -212,7 +220,7 @@ export class SignInPageActivity {
   async followSession(session: Pick<PlaywrightCdpSession, 'send' | 'on'>): Promise<void> {
     session.on('Network.requestWillBeSent', ({ requestId, request, type }) => {
       if (!isReplaySafeReadMethod(request.method)) this.#noteWrite()
-      if (type === 'EventSource') return
+      if (type === 'EventSource' || waitsForNews(request.method, request.url)) return
       const key = requestKey(request.method, request.url)
       // Either of the two sessions may be the first to tell.
       if ([...this.#inFlight].some(told => keyOf(told) === key)) return
@@ -302,6 +310,7 @@ export class SignInPageActivity {
   }
 
   #started(request: RoutedSignInRequest): void {
+    if (onlyWaits(request)) return this.#listens.resolve()
     this.#sent = true
     if (this.#password !== null)
       this.#password.carried.push(
@@ -343,6 +352,24 @@ export class SignInPageActivity {
       startsWhen: () => true,
       endsWhen: () => false,
     })
+  }
+
+  /**
+   * Resolves when the network of the page is idle as Playwright counts it, or at `timeoutMs`. Playwright counts the request in which
+   * a page waits for news too, so for a page that listens it never is: that one has fallen silent instead ({@link quiet}).
+   */
+  async networkIdle(over: AbortSignal, timeoutMs: number): Promise<void> {
+    const done = new AbortController()
+    const idle = this.#page
+      ?.waitForLoadState?.('networkidle', { timeout: timeoutMs })
+      .catch((error: unknown) => {
+        if (!done.signal.aborted) reportCustodyFailure('page_settle')(error)
+      })
+    const silent = this.#listens.promise.then(() =>
+      this.quiet(AbortSignal.any([over, done.signal]), timeoutMs),
+    )
+    await Promise.race([idle, silent])
+    done.abort()
   }
 
   /**

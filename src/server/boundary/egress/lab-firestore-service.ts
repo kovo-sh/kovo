@@ -1,0 +1,338 @@
+/**
+ * What a sign-in browser of Kovo's may ask of the lab's Firestore (`packages/cli/assets/lab-firestore/`), the app's own data. A page
+ * reads its user's profile there right after the sign-in, and goes on listening for as long as it is open. It only reads:
+ *
+ *   call                                what may pass
+ *   the channel `Listen`                its opening, the messages of the page, the waiting `GET` that brings the news, the goodbye
+ *   `get`, `list`, `runQuery`,          the plain reads
+ *   `batchGet`, `runAggregationQuery`
+ *   everything else                     refused by name: every change, the channel `Write`, whatever belongs to a transaction
+ *
+ * Who asks is said by one ID token that the lab's sign-in service gave this very browser, in the one place its form has: the
+ * field `headers` of a channel's opening (libraries of today), `$httpHeaders` in the address of one (versions 8 and 9), or the
+ * header `Authorization` of a plain read. Without any the page asks as a visitor; two are refused, and so is one elsewhere. A
+ * channel belongs to the browser that opened it: whatever comes after the opening names it by the id from the first answer and
+ * carries no token.
+ *
+ * The token is taken out here, the caller searches everything else of the request for secrets, and what leaves is the address,
+ * form or JSON that was read, written anew. The waiting `GET` always asks for short answers (`CI=1`): the lab's route hands an
+ * answer on when it is whole, and one that lasts would reach the page when it is over.
+ *
+ * Which calls there are: `packages/cli/assets/lab-firestore/calls.mjs`, and `channels.mjs` beside it for the channels.
+ */
+import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import {
+  FIRESTORE_HOST,
+  FORM_TYPE,
+  jsonObject,
+  JSON_TYPE,
+  refuse,
+  staysWithKovo,
+  type FirebaseBrowser,
+  type Leaving,
+} from './lab-firebase-service.ts'
+
+type PlainRead = 'get' | 'list' | 'runQuery' | 'batchGet' | 'runAggregationQuery'
+/** `below`: the parts of the path that name the project, the database and what is read, as they came. */
+export type FirestoreRead =
+  | { readonly kind: 'plain'; readonly name: PlainRead; readonly below: readonly string[] }
+  | { readonly kind: 'opening' }
+  /** `id`: the channel's. */
+  | { readonly kind: 'message' | 'wait' | 'goodbye'; readonly id: string }
+
+type Refusal = { readonly kind: 'refused'; readonly reason: string }
+
+/** Whether a request to one of the lab's own Firebase services is one to its Firestore. */
+export const asksFirestore = ({ hostname }: URL): boolean => hostname === FIRESTORE_HOST
+
+const change = (name: string): Refusal =>
+  refuse(`Kovo does not let a page change data in Firestore during a sign-in yet (${name})`)
+const notRead = (what: string): Refusal =>
+  refuse(
+    `Kovo lets a page only read and listen in Firestore during a sign-in, and this was ${what}`,
+  )
+const UNKNOWN = notRead('no call that Kovo knows')
+
+/** The calls of a `POST` by the word after the colon. A word that is not here is not told: it is the page's own text. */
+const BY_WORD: ReadonlyMap<string, PlainRead | Refusal> = new Map<string, PlainRead | Refusal>([
+  ...(['runQuery', 'batchGet', 'runAggregationQuery'] as const).map(name => [name, name] as const),
+  ...['commit', 'batchWrite', 'write'].map(name => [name, change(name)] as const),
+  ...['beginTransaction', 'rollback', 'listCollectionIds', 'partitionQuery', 'listen'].map(
+    name => [name, notRead(name)] as const,
+  ),
+])
+
+function channelRead(method: string, query: URLSearchParams): FirestoreRead | Refusal {
+  const [id, second] = query.getAll('SID')
+  if (second !== undefined) return UNKNOWN
+  if (id === undefined) return method === 'POST' ? { kind: 'opening' } : UNKNOWN
+  if (query.get('TYPE') === 'terminate') return { kind: 'goodbye', id }
+  if (method === 'GET') return { kind: 'wait', id }
+  return method === 'POST' ? { kind: 'message', id } : UNKNOWN
+}
+
+/** Which read a request is, or why it is none. A path is read as the lab's server reads it. */
+function readOf(method: string, { pathname, searchParams }: URL): FirestoreRead | Refusal {
+  const parts = pathname.split('/')
+  const [, service, kind, tail, ...more] = parts
+  if (service === 'google.firestore.v1.Firestore' && tail === 'channel' && more.length === 0) {
+    if (kind === 'Write') return change('the channel Write')
+    return kind === 'Listen' ? channelRead(method, searchParams) : UNKNOWN
+  }
+  const [, version, projects, project, databases, database, ...rest] = parts
+  if (version !== 'v1' || projects !== 'projects' || databases !== 'databases') return UNKNOWN
+  // Only a POST has a word after a colon; elsewhere the colon belongs to the name of a document.
+  const last = rest.at(-1) ?? ''
+  const colon = method === 'POST' ? last.lastIndexOf(':') : -1
+  const [documents, ...ids] = colon < 0 ? rest : [...rest.slice(0, -1), last.slice(0, colon)]
+  if (!project || !database || documents !== 'documents') return UNKNOWN
+  const plain = (name: PlainRead) =>
+    ({ kind: 'plain', name, below: [project, database, ...ids] }) as const
+  switch (method) {
+    case 'GET':
+      if (ids.length === 0) return UNKNOWN
+      return plain(ids.length % 2 === 0 ? 'get' : 'list')
+    case 'POST': {
+      const known = colon < 0 ? change('createDocument') : BY_WORD.get(last.slice(colon + 1))
+      return typeof known === 'string' ? plain(known) : (known ?? UNKNOWN)
+    }
+    case 'PATCH':
+      return change('patch')
+    case 'DELETE':
+      return change('delete')
+    default:
+      return UNKNOWN
+  }
+}
+
+/** Why the lab's Firestore gets a request from no browser of Kovo's, whatever it carries; null for a read. */
+export function refusedAtFirestore(method: string, url: URL): string | null {
+  const read = readOf(method, url)
+  return read.kind === 'refused' ? read.reason : null
+}
+
+/**
+ * Whether a request is the `GET` in which a listening page waits for news: it lasts until there are any, or until the server
+ * ends it after half a minute, and the next one follows at once. So it is never something that a page still has under way.
+ */
+export function waitsForNews(method: string, address: string): boolean {
+  const url = URL.parse(address)
+  return url !== null && asksFirestore(url) && readOf(method, url).kind === 'wait'
+}
+
+/** Words of an address that Google reads as a token (`SYSTEM_WORDS` in `calls.mjs`). */
+// @syntactic-regex: wire-grammar Google API system parameters — the two that carry an access token
+const TOKEN_WORDS: ReadonlySet<string> = new Set(['access_token', 'oauth_token'])
+/** What belongs to a transaction in a read, in both spellings. */
+// @syntactic-regex: wire-grammar google.firestore.v1 — the two fields of a read that name a transaction
+const TRANSACTION_WORDS: ReadonlySet<string> = new Set([
+  'transaction',
+  'newTransaction',
+  'new_transaction',
+])
+
+const NOT_GIVEN =
+  "the token in it was not an ID token that the lab's Firebase sign-in service had given this browser"
+const TWO_TOKENS = 'it had more than one token, and nobody can tell which of them counts'
+const ELSEWHERE = "it had a token outside the one place where the lab's Firestore reads one"
+const OTHER_CHANNEL = 'it named a channel that this browser had not opened'
+
+/** The header lines that a library writes into a form or an address, without the tokens among them. */
+interface HeaderBlock {
+  /** What each `Authorization` line holds. */
+  readonly held: readonly string[]
+  readonly rest: readonly string[]
+}
+
+const nameOf = (line: string): string => line.slice(0, Math.max(0, line.indexOf(':')))
+
+function readBlock(block: string): HeaderBlock {
+  const lines = block.split('\r\n')
+  const isToken = (line: string): boolean => nameOf(line).toLowerCase() === 'authorization'
+  const rest = lines.filter(line => line !== '' && !isToken(line))
+  // One that only another reader would take for that header is no token of anybody, and never leaves.
+  const misspelled = rest
+    .flatMap(line => line.split(/[\r\n]/))
+    .filter(line => nameOf(line).trim().toLowerCase() === 'authorization')
+  return {
+    held: [...lines.filter(isToken).map(line => line.slice(line.indexOf(':') + 1)), ...misspelled],
+    rest: rest.filter(line => !staysWithKovo(nameOf(line).trim().toLowerCase())),
+  }
+}
+
+/** The fields of a form or an address: those that hold header lines (`blockName`), and all the others. */
+function splitFields(fields: URLSearchParams, blockName: string) {
+  const blocks = fields.getAll(blockName).map(readBlock)
+  const others = new URLSearchParams([...fields].filter(([name]) => name !== blockName))
+  return {
+    held: blocks.flatMap(({ held }) => held),
+    rest: blocks.flatMap(({ rest }) => rest),
+    others,
+  }
+}
+
+/** `fields` with one block of header lines; `token`: the line that says who asks, or null. */
+function withBlock(
+  { rest, others }: ReturnType<typeof splitFields>,
+  blockName: string,
+  token: string | null,
+): URLSearchParams {
+  const lines = token === null ? rest : [...rest, `Authorization:Bearer ${token}`]
+  const written = new URLSearchParams(others)
+  if (lines.length > 0) written.set(blockName, lines.map(line => `${line}\r\n`).join(''))
+  return written
+}
+
+/** The id that the answer to an opening gives the channel, `<length>\n[[0,["c",<id>,…]]]`; null when it gives none. */
+function channelIdIn(answer: string): string | null {
+  const start = answer.indexOf('\n') + 1
+  let read: unknown
+  try {
+    read = JSON.parse(answer.slice(start, start + Number(answer.slice(0, start))))
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+  const [first] = Array.isArray(read) ? read : []
+  const [, content] = Array.isArray(first) ? first : []
+  const [word, id] = Array.isArray(content) ? content : []
+  return word === 'c' && typeof id === 'string' ? id : null
+}
+
+export interface FirestoreRequest {
+  readonly method: string
+  readonly url: URL
+  readonly headers: RawCallerHeaders
+  readonly body: Buffer | null
+}
+
+export type FirestoreAdmission =
+  | Refusal
+  | { readonly kind: 'admitted'; readonly call: FirestoreRead; readonly leaving: Leaving }
+
+/** The reads of ONE browser at the lab's Firestore, and the channels it opened there. */
+export class LabFirestoreCustody {
+  readonly #browser: FirebaseBrowser['kind']
+  readonly #gave: (token: string) => boolean
+  readonly #channels = new Set<string>()
+
+  /** `gave`: whether the lab's sign-in service gave this browser that ID token. */
+  constructor(browser: FirebaseBrowser['kind'], gave: (token: string) => boolean) {
+    this.#browser = browser
+    this.#gave = gave
+  }
+
+  /** Whether a request may leave, and as what. It changes nothing. */
+  admit({ method, url, headers, body }: FirestoreRequest): FirestoreAdmission {
+    if (this.#browser !== 'sign_in')
+      return refuse("only Kovo's sign-in browser reads at the lab's Firestore")
+    const call = readOf(method, url)
+    if (call.kind === 'refused') return call
+    if ([...url.searchParams.keys()].some(word => TOKEN_WORDS.has(word.replace(/^\$/, ''))))
+      return refuse(ELSEWHERE)
+    const lines = Object.entries(headers)
+    const inHeader = lines
+      .filter(([name]) => name.toLowerCase() === 'authorization')
+      .map(([, value]) => value)
+    const query = splitFields(url.searchParams, '$httpHeaders')
+    if (call.kind === 'plain') {
+      const token = this.#token(inHeader, query.held)
+      return token.kind === 'refused'
+        ? token
+        : plainRead(call, url, query, body, token.value, lines)
+    }
+    const form = splitFields(new URLSearchParams(body?.toString('utf8') ?? ''), 'headers')
+    const inPlace = call.kind === 'opening' ? [...query.held, ...form.held] : []
+    const outside = call.kind === 'opening' ? inHeader : [...inHeader, ...query.held, ...form.held]
+    const token = this.#token(inPlace, outside)
+    if (token.kind === 'refused') return token
+    if (call.kind !== 'opening' && !this.#channels.has(call.id)) return refuse(OTHER_CHANNEL)
+    if (call.kind === 'wait') query.others.set('CI', '1')
+    const [inQuery, inForm] = form.held.length > 0 ? [null, token.value] : [token.value, null]
+    const search = withBlock(query, '$httpHeaders', inQuery)
+    const written = withBlock(form, 'headers', inForm)
+    const searched = withBlock(form, 'headers', null)
+    return {
+      ...{ kind: 'admitted', call },
+      leaving: {
+        path: `${url.pathname}?${search}`,
+        body: body === null ? null : Buffer.from(String(written)),
+        headers: new Map([...originOf(lines), ...(body === null ? [] : FORM_TYPE)]),
+        withPageHeaders: true,
+        searched: {
+          address: `?${withBlock(query, '$httpHeaders', null)}`,
+          texts: [...searched].flat(),
+        },
+      },
+    }
+  }
+
+  /** The one token that says who asks; null for a visitor. `inPlace`, `outside`: what stands where one belongs, and elsewhere. */
+  #token(
+    inPlace: readonly string[],
+    outside: readonly string[],
+  ): Refusal | { readonly kind: 'asks'; readonly value: string | null } {
+    const [held, second] = [...inPlace, ...outside]
+    if (second !== undefined) return refuse(TWO_TOKENS)
+    if (held === undefined) return { kind: 'asks', value: null }
+    if (outside.length > 0) return refuse(ELSEWHERE)
+    // @syntactic-regex: wire-grammar RFC 6750 §2.1 — `Bearer` credentials
+    const value = /^Bearer (\S+)$/.exec(held.trim())?.[1]
+    return value !== undefined && this.#gave(value) ? { kind: 'asks', value } : refuse(NOT_GIVEN)
+  }
+
+  /** The lab's Firestore answered `call`: from the opening on, the channel is this browser's. */
+  answered(call: FirestoreRead, status: number, body: Buffer): void {
+    switch (call.kind) {
+      case 'opening': {
+        const id = status === 200 ? channelIdIn(body.toString('utf8')) : null
+        if (id !== null) this.#channels.add(id)
+        return
+      }
+      case 'plain':
+      case 'message':
+      case 'wait':
+      case 'goodbye':
+        return
+      default:
+        assertNever(call)
+    }
+  }
+}
+
+/** Chromium wrote it, and the server answers no page without it. */
+const originOf = (lines: readonly (readonly [string, string])[]): [string, string][] =>
+  lines.flatMap(([name, value]) => (name.toLowerCase() === 'origin' ? [['origin', value]] : []))
+
+function plainRead(
+  call: Extract<FirestoreRead, { kind: 'plain' }>,
+  url: URL,
+  query: ReturnType<typeof splitFields>,
+  body: Buffer | null,
+  token: string | null,
+  lines: readonly (readonly [string, string])[],
+): FirestoreAdmission {
+  const asked = body === null ? {} : jsonObject(body.toString('utf8'))
+  if (asked === null)
+    return refuse("the lab's Firestore is asked with one JSON object, and this was none")
+  if ([...url.searchParams.keys(), ...Object.keys(asked)].some(word => TRANSACTION_WORDS.has(word)))
+    return notRead(`${call.name} in a transaction`)
+  const search = String(withBlock(query, '$httpHeaders', null))
+  const address = search === '' ? '' : `?${search}`
+  const text = JSON.stringify(asked)
+  return {
+    ...{ kind: 'admitted', call },
+    leaving: {
+      path: url.pathname + address,
+      body: body === null ? null : Buffer.from(text),
+      headers: new Map([
+        ...originOf(lines),
+        ...(body === null ? [] : JSON_TYPE),
+        ...(token === null ? [] : [['authorization', `Bearer ${token}`] as const]),
+      ]),
+      withPageHeaders: true,
+      searched: { address: call.below.join('/') + address, texts: [text] },
+    },
+  }
+}

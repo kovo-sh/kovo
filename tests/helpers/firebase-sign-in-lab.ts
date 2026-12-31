@@ -1,13 +1,14 @@
 /**
  * A lab whose app signs its users in with Firebase, as Kovo's own browsers meet it: the real `kovo-firebase` program behind the
  * lab gate, on the routes `kovo lab boot` registers, beside a stand-in for an outside company and one for Google. A recorder in
- * front of the program keeps what arrived there, whole; no test trusts what a page says it sent.
+ * front of the program keeps what arrived there, whole; no test trusts what a page says it sent. With `startFirestore` the lab has
+ * Kovo's Firestore server too, in front of the stand-in for Google's emulator.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingHttpHeaders } from 'node:http'
-import { createServer } from 'node:https'
+import { createServer, request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -33,6 +34,8 @@ import {
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { Store } from '../../src/server/store.ts'
 import { listenDisposable } from './disposable.ts'
+import { startFakeEmulator } from './fake-firestore-emulator.ts'
+import { FIRESTORE, startFirestoreLab } from './firestore-lab.ts'
 import { connectGate } from './lab-idp-lab.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
@@ -61,8 +64,37 @@ export interface Arrived {
   readonly answer: string
 }
 
-/** The service behind the gate, and everything that arrived at any host of the lab. */
-export async function startFirebaseLab(t: TestContext) {
+const RULES = readFileSync(
+  new URL('../fixtures/firestore-questions.rules', import.meta.url),
+  'utf8',
+)
+
+/** The lab's Firestore beside the sign-in service of `rig`: whatever arrives there is kept before it is answered. */
+export async function startFirestore(t: TestContext, rig: any) {
+  const emulator = await startFakeEmulator(t)
+  const { ask, started, place, log } = await startFirestoreLab(t, {
+    ...{ emulator: emulator.address, rules: RULES, beside: rig },
+  })
+  const arrived: Omit<Arrived, 'status' | 'answer'>[] = []
+  return {
+    ...{ emulator, arrived, log, port: started.port as number },
+    /** What an administrator changes, as somebody else than the page. */
+    async put(path: string, fields: object): Promise<void> {
+      const name = `/v1/projects/${place.project}/databases/(default)/documents/${path}`
+      const headers = { authorization: `Bearer ${await place.administrator()}` }
+      const body = JSON.stringify({ fields })
+      const { status, text } = await ask(name, { method: 'PATCH', headers, body })
+      assert.equal(status, 200, text)
+    },
+  }
+}
+export type LabFirestore = Awaited<ReturnType<typeof startFirestore>>
+
+/** The service behind the gate, and everything that arrived at any host of the lab. `data`: whether it has a Firestore. */
+export async function startFirebaseLab<Data extends 'no_data' | 'firestore' = 'no_data'>(
+  t: TestContext,
+  data?: Data,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-firebase-sign-in-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const accounts = [ADA, BOB].map(account => ({
@@ -70,6 +102,9 @@ export async function startFirebaseLab(t: TestContext) {
     ...{ emailVerified: true, disabled: false },
   }))
   const rig = await startRig(t, { webKey: WEB_KEY, accounts })
+  const firestore = (
+    data === 'firestore' ? await startFirestore(t, rig) : null
+  ) as Data extends 'firestore' ? LabFirestore : null
   const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com', firestore: { kind: 'on' } }
   const firebase = FIREBASE.routes(block, []) as {
     host: string
@@ -91,6 +126,20 @@ export async function startFirebaseLab(t: TestContext) {
     for await (const chunk of req) body += String(chunk)
     const [host, path, method] = [String(req.headers.host), String(req.url), String(req.method)]
     const { headers } = req
+    if (host === FIRESTORE && firestore !== null) {
+      firestore.arrived.push({ method, host, path, headers, body })
+      const to = { ...{ host: '127.0.0.1', port: firestore.port }, servername: host, agent: false }
+      const asked = httpsRequest(
+        { ...to, rejectUnauthorized: false, method, path, headers },
+        answer => {
+          res.writeHead(answer.statusCode ?? 0, answer.headers)
+          answer.on('error', () => res.destroy()).pipe(res)
+        },
+      )
+      asked.on('error', () => res.destroy()).end(body)
+      // Whoever gave up the request gave it up at the server too.
+      return void res.on('close', () => asked.destroy())
+    }
     const answer = isFirebase(host)
       ? await rig.ask(host, path, { method, headers, body })
       : { status: 200, headers: { 'access-control-allow-origin': '*' }, text: '{}' }
@@ -105,9 +154,9 @@ export async function startFirebaseLab(t: TestContext) {
   t.after(() => (front.closeAllConnections(), front.close()))
   const proxy = await connectGate(t, new Map(hosts.map(({ host }) => [`${host}:443`, port])))
   const routes: LabVendorRoutes = { kind: 'gate', proxy, caPem: ca.cert as string, hosts }
-  return { rig, routes, arrived, dir }
+  return { rig, routes, arrived, dir, firestore }
 }
-export type FirebaseLab = Awaited<ReturnType<typeof startFirebaseLab>>
+export type FirebaseLab = Omit<Awaited<ReturnType<typeof startFirebaseLab>>, 'firestore'>
 
 interface AppAnswer {
   readonly status?: number

@@ -15,6 +15,7 @@
  * gates a finding, or admits a request.
  */
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
+import { waitsForNews } from '../egress/lab-firestore-service.ts'
 import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
 import { cdpObj } from './browser-witness-wire-ledger.ts'
 import type { BrowserCspTelemetry } from '../../core/ports/kovo-scan-runtime-browser.ts'
@@ -86,8 +87,11 @@ class CdpHydrationChannel {
 
   observeRequest(params: unknown): void {
     const { requestId: id, type, request, initiator } = cdpObj(params)
-    this.countInitiator(cdpObj(request).url, cdpObj(initiator).type)
+    const { method, url } = cdpObj(request)
+    this.countInitiator(url, cdpObj(initiator).type)
     if (typeof id !== 'string' || type === EVENT_STREAM_RESOURCE_TYPE) return
+    // A page that listens at the lab's Firestore waits there for as long as it is open, too.
+    if (waitsForNews(String(method), String(url))) return
     this.inflight.add(id)
   }
 
