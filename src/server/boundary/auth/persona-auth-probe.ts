@@ -276,7 +276,7 @@ async function probePersonaAuth(
   check.request = request
   check.origin = origin
   if (named !== undefined) check.save = { origin, request: named }
-  const origins = checkOriginsOf(storage, project.id, persona.originAllowlist)
+  const origins = checkOriginsOf(storage, project.id, persona.originAllowlist, origin)
   check.key = undecidedCheckKey(new URL(origin), checkPage, request, origins)
   check.undecidedBefore =
     storage.boundaryRows.findProjectPersona(project.id, persona.id)?.signInCheck?.undecided ===
@@ -443,7 +443,7 @@ async function signInAgain(
 /**
  * The verdict of an unnamed check whose default page proves no session (`signedOut`, `madeUp`: why), from the
  * signed-in page's own `GET`s: the first one that passes the comparison a named page must pass (`compareSignedOut`) is the
- * check page, whichever of the persona's addresses in the project it is at. Null when none does or the app throttles; the
+ * check page, whichever address of the check (`checkOriginsOf`) it is at. Null when none does or the app throttles; the
  * first answer that does not come in time ends the check there.
  */
 async function checkOnPageGet(
