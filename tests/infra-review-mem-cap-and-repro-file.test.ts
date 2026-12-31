@@ -1,13 +1,14 @@
 /**
  * No child of a kernel review can take the host's memory: a reviewer's inline script once grew to 53 GB of RAM and
  * 23 GB of swap. The brief asks for scripts in files, and the agy session, the host repro gate and each repro run under
- * the worker memory cap. Real processes; `systemd-run` / `systemctl` are PATH shims that log their arguments, so no
+ * the worker memory cap, and so does the session's launcher, whose checkout may predate the cap. Real processes; `systemd-run` / `systemctl` are PATH shims that log their arguments, so no
  * scope is created on this host.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,13 +16,16 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { runAgyWorker } from '../scripts/lib/dispatch-agy.mts'
+import { resolveDispatchMemCapConfig } from '../scripts/lib/dispatch-worker-options.mts'
 import { reproScriptLines } from '../scripts/lib/kernel-review-prompts.mts'
 import { gateSessionFindings } from '../scripts/lib/kernel-review-repro-gate-cli.mts'
 import { buildKernelReviewPrompt } from '../scripts/lib/kovo-dispatch-kernel-review-brief.mts'
+import { runReviewerSession } from '../scripts/lib/kovo-dispatch-kernel-review-session.mts'
+import { runRemoteSession } from '../scripts/lib/post-job-remote-session.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -226,4 +230,147 @@ test('the repro gate and its scripts are capped; a gate the cap killed is a faul
 
   const invalid = gate(host(t, 'usable'), { ...h.env, KOVO_WORKER_MEM_MAX: 'lots' })
   assert.match(invalid.kind === 'fault' ? invalid.detail : '', /invalid KOVO_WORKER_MEM_MAX/)
+})
+
+const OLD_LAUNCHER = 'scripts/lib/dispatch-agy.mts'
+const SAYS_ENV = `console.log(JSON.stringify({
+  argv: process.argv.slice(2),
+  options: process.env.NODE_OPTIONS,
+  bus: process.env.DBUS_SESSION_BUS_ADDRESS,
+}))
+console.error('launcher stderr')
+process.exitCode = 7`
+
+/** A reviewed checkout from before the cap: an agy launcher that caps nothing, and no `child-mem-cap.mts`. */
+function oldCheckout(h: ReturnType<typeof host>, launcher = SAYS_ENV): string {
+  const wt = join(h.dir, 'old-wt')
+  mkdirSync(join(wt, 'scripts/lib'), { recursive: true })
+  writeFileSync(join(wt, OLD_LAUNCHER), launcher)
+  assert.equal(existsSync(join(wt, 'scripts/lib/child-mem-cap.mts')), false)
+  return wt
+}
+
+/** A remote session whose node is this host: the real command, run by bash in the reviewed checkout. */
+function remoteSession(wt: string, env: NodeJS.ProcessEnv) {
+  let command = ''
+  const sha = 'a'.repeat(40)
+  const ran = runRemoteSession(
+    { stream: 's', branch: 'agents/s', localWorktree: wt },
+    {
+      prompt: 'p',
+      argv: at => [OLD_LAUNCHER, 'keep ${HOME}', at.worktree, at.promptFile],
+    },
+    { host: 'h', node: 'n1' },
+    {
+      repoRoot: wt,
+      jobKind: 'post-job-session',
+      say: () => {},
+      git: () => ({ kind: 'exited', code: 0, stdout: sha, stderr: '' }),
+      scheduler: args => {
+        command = args[args.indexOf('--cmd') + 1]!
+        const r = spawnSync('bash', ['-c', command], { cwd: wt, env, encoding: 'utf8' })
+        return { status: r.status, stdout: '{}', stderr: r.stderr }
+      },
+    },
+  )
+  assert.ok('result' in ran)
+  const { status, stdout, stderr } = ran.result
+  return { command, status, stdout: String(stdout), stderr: String(stderr) }
+}
+
+test('a remote session is capped by its own command when the checkout has no cap', LINUX, t => {
+  const h = host(t, 'usable')
+  const wt = oldCheckout(h)
+  const r = remoteSession(wt, { ...h.env, NODE_OPTIONS: '--no-warnings' })
+  assert.match(r.command, /systemd-run --user --scope .*MemoryMax=.*MemorySwapMax=0/)
+  assert.equal(r.status, 7, r.stderr)
+  assert.match(r.stderr, /launcher stderr/)
+  assertCapped(h.scopes()[0])
+  assert.match(h.scopes()[0]!, /dispatch-agy\.mts/)
+  const said = JSON.parse(r.stdout)
+  assert.deepEqual(said.argv.slice(0, 2), ['keep ${HOME}', wt])
+  assert.equal(said.bus, 'disabled:')
+  assert.match(said.options, /^--no-warnings --max-old-space-size=\d+$/)
+  // The node sizes its heap as the capped children of this checkout do.
+  const inHost = runInHost(h.env, h.dir, 'console.log(process.env.NODE_OPTIONS)', {}).result
+  assert.equal(heapMb(said.options), heapMb(inHost.output))
+  for (const [given, want] of [
+    ['--max-old-space-size=300 --no-warnings', '--max-old-space-size=300 --no-warnings'],
+    [
+      '--max-old-space-size=99999 --no-warnings',
+      `--max-old-space-size=${heapMb(said.options)} --no-warnings`,
+    ],
+  ])
+    assert.equal(
+      JSON.parse(remoteSession(wt, { ...h.env, NODE_OPTIONS: given }).stdout).options,
+      want,
+    )
+})
+
+test('a remote session without an override gets the default cap of its node', LINUX, t => {
+  const h = host(t, 'usable')
+  const { KOVO_WORKER_MEM_MAX: _max, ...env } = h.env
+  assert.equal(remoteSession(oldCheckout(h), env).status, 7)
+  const { memMaxBytes } = resolveDispatchMemCapConfig({}, env, { totalMemBytes: totalmem() })
+  assert.ok(h.scopes()[0]?.includes(`MemoryMax=${memMaxBytes} `), h.scopes()[0])
+  const invalid = remoteSession(oldCheckout(h), { ...env, KOVO_WORKER_MEM_MAX: 'lots' })
+  assert.equal(invalid.status, 2)
+  assert.match(invalid.stderr, /invalid KOVO_WORKER_MEM_MAX 'LOTS'/)
+})
+
+test('a remote session on a node without scopes keeps the heap cap and warns', LINUX, t => {
+  const h = host(t, 'refuses-scopes')
+  const r = remoteSession(oldCheckout(h), h.env)
+  assert.equal(r.status, 7, r.stderr)
+  assert.ok(heapMb(JSON.parse(r.stdout).options) > 0)
+  assert.match(r.stderr, /no systemd user scope \(.*scope refused.*\); post-job runs with the Node/)
+  assert.deepEqual(h.scopes(), [])
+})
+
+/** The same session on this host, through the review chain. */
+function localSession(h: ReturnType<typeof host>, wt: string, env: NodeJS.ProcessEnv = h.env) {
+  const reviewer = { kind: 'neon', model: 'm', reason: 't', sumPct: null, node: 'local' } as const
+  const pool = JSON.stringify({ nodes: ['local', 'n1'] })
+  const at = { ...env, KOVO_POOL_OFF: '1', KOVO_COMPUTE_POOL: pool }
+  const up = { online: true, agyVersion: '1', signedIn: true, geminiRemainingPct: 50 }
+  const record = { ...up, node: 'local', updatedAt: '2026-01-01T00:00:00Z' }
+  const records = join(h.env.KOVO_STATE_DIR!, 'agy-nodes.json')
+  writeFileSync(records, JSON.stringify({ nodes: [record] }))
+  const got = runReviewerSession(
+    { stream: 's', branch: 'agents/s', localWorktree: wt },
+    'p',
+    'kovo-x-',
+    {
+      repoRoot: wt,
+      env: at,
+      say: () => {},
+      spawnSync,
+      opts: { cwd: wt, env: at, encoding: 'utf8', maxBuffer: 64 << 20 },
+    },
+    { reviewer },
+  )
+  assert.ok(got.kind === 'ran', JSON.stringify(got))
+  return got.result
+}
+
+test('a session on this host is capped when the launcher it starts caps nothing', LINUX, t => {
+  const h = host(t, 'usable')
+  const wt = oldCheckout(h)
+  const r = localSession(h, wt)
+  assert.equal(r.status, 7, String(r.stderr))
+  assertCapped(h.scopes()[0])
+  assert.match(h.scopes()[0]!, /dispatch-agy\.mts/)
+  assert.ok(heapMb(JSON.parse(String(r.stdout)).options) > 0)
+  const invalid = localSession(h, wt, { ...h.env, KOVO_WORKER_MEM_MAX: 'lots' })
+  assert.equal(invalid.status, 1)
+  assert.match(String(invalid.stderr), /invalid KOVO_WORKER_MEM_MAX/)
+})
+
+test('a session its cap killed exits 137 and says why, remote or local', LINUX, t => {
+  const h = host(t, 'usable', 'oom-kill')
+  const wt = oldCheckout(h, "process.kill(process.pid, 'SIGKILL')")
+  for (const r of [remoteSession(wt, h.env), localSession(h, wt)]) {
+    assert.equal(r.status, 137)
+    assert.match(String(r.stderr), /\[child-mem-cap\] post-job oom:MemoryMax=8G:result:oom-kill/)
+  }
 })
