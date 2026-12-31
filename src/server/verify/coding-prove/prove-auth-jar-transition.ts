@@ -207,6 +207,33 @@ export function roundAuthJarIdOf(state: RoundState, exchangeId: string): string 
   return ROUND_AUTH_JARS.get(state)?.byExchangeId.get(exchangeId)?.jarId ?? null
 }
 
+/** The bearer token one recorded jar hop's answer minted, and whether any exchange outside its jar shows it. */
+export interface RoundJarBearerMint {
+  readonly valueHmac: WireBindingHmac
+  readonly credentialPath: readonly string[]
+  readonly freshAcrossRun: boolean
+}
+
+/**
+ * What {@link sealAuthJarTransition} seals of a mint, for a round whose jar sent no read before it (`null`: the hop minted
+ * no bearer the host holds). `run` is every exchange of the run.
+ */
+export function roundJarBearerMintOf(
+  state: RoundState,
+  exchangeId: string,
+  run: readonly HostExchangeFact[],
+): RoundJarBearerMint | null {
+  const jar = ROUND_AUTH_JARS.get(state)?.byExchangeId.get(exchangeId)
+  if (jar?.bearer.kind !== 'declared') return null
+  const { custody } = jar.bearer
+  const outcome = custody.outcomeOf(exchangeId)
+  if (outcome?.kind !== 'minted') return null
+  const { valueHmac } = outcome
+  const outside = run.filter(f => !jar.exchangeIds.includes(f.exchangeId))
+  const freshAcrossRun = !custody.isSeenOn(outside, valueHmac)
+  return { valueHmac, credentialPath: custody.credentialPath, freshAcrossRun }
+}
+
 const jarMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.jar: ${problem}`, JAR_USAGE)
 
