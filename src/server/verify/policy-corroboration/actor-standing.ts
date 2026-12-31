@@ -10,13 +10,18 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import type { RequestObject } from './denial-object-binding.ts'
+import { withheldOutcomeOf, type RequestObject } from './denial-object-binding.ts'
 import { readOwnExactId } from './exact-id.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
 import { isOwnerRefusedRead } from './owner-refused-read.ts'
-import type { OwnerReference, PreWriteRecord } from './pre-write-owner.ts'
+import {
+  targetObjectOf,
+  type OwnerReference,
+  type PreWriteRecord,
+  type TargetObject,
+} from './pre-write-owner.ts'
 import { namingIdentitiesOf, standaloneRecordsOf } from './prober-recipient.ts'
 import { foldedName, isIdListKey, pathSegmentsOf, referentOf } from './referent-names.ts'
 import { sharesAccount } from './shared-account.ts'
@@ -53,13 +58,21 @@ export type ActorOwnerRelation =
 
 type PersonaProbe = KisFact & { readonly actorPersona: string }
 
-/** The pre-write exchange created the record: a write whose path does not name the record's own id yet. */
-const createdRecord = (stated: KisFact, objectIds: ReadonlySet<string>): boolean =>
-  !decodedRequestOf(stated).isReadOperation &&
-  !pathSegmentsOf(stated.path).some(segment => objectIds.has(selfIdNorm(segment)))
-
-const objectIdsOf = ({ bindings, innermost }: RequestObject): ReadonlySet<string> =>
-  new Set([...(innermost === null ? [] : (bindings.get(innermost) ?? []))].map(selfIdNorm))
+/** The pre-write exchange created the record: a write that does not name the record's own id yet. */
+function createdRecord(stated: KisFact, object: TargetObject): boolean {
+  switch (object.kind) {
+    case 'rest_path':
+      return (
+        !decodedRequestOf(stated).isReadOperation &&
+        !pathSegmentsOf(stated.path).some(segment => selfIdNorm(segment) === object.id)
+      )
+    case 'protocol_arg':
+      // A protocol call states the record only when its own argument names it (`answersObject`).
+      return false
+    default:
+      return assertNever(object, 'TargetObject')
+  }
+}
 
 /** The nested record behind `reference` also states an identity of `persona`, so it is an account and no other record. */
 function nestedAccountOf(
@@ -102,18 +115,14 @@ function heldBeforeAt(path: string, { references, heldIds }: PreWriteRecord): He
 }
 
 /** The write sets a reference the record did not hold with that value, or the host cannot read what it sets. */
-function movesRecord(
-  probe: KisFact,
-  before: PreWriteRecord,
-  objectIds: ReadonlySet<string>,
-): boolean {
+function movesRecord(probe: KisFact, before: PreWriteRecord, object: TargetObject): boolean {
   const sent = argumentReadingsOf(objectArgsOf(probe, decodedRequestOf(probe)) ?? undefined)
   if (sent === null) return decodedRequestOf(probe).argSlots.length > 0
   return [...sent].some(([path, readings]) => {
     const held = heldBeforeAt(path, before)
     switch (held.kind) {
       case 'recorded':
-        return !readings.some(value => held.ids.has(value) || objectIds.has(value))
+        return !readings.some(value => held.ids.has(value) || value === object.id)
       case 'unrecorded_list':
       case 'no_reference':
         return false
@@ -134,9 +143,10 @@ export function actorOwnerRelationOf(
 ): ActorOwnerRelation {
   const stated = snapshot.facts.find(f => f.exchangeId === before.exchangeId)
   const own = principalIds.get(probe.actorPersona)
-  if (stated === undefined || own === undefined || own.size === 0) return 'unstated'
+  const object = targetObjectOf(probed)
+  if (stated === undefined || object === null) return 'unstated'
+  if (own === undefined || own.size === 0) return 'unstated'
   const { references } = before
-  const objectIds = objectIdsOf(probed)
   const holdersOf = ({ value }: OwnerReference): readonly string[] =>
     [...principalIds].flatMap(([handle, ids]) => (ids.has(value) ? [handle] : []))
   const named = [...new Set(references.flatMap(holdersOf))]
@@ -147,8 +157,7 @@ export function actorOwnerRelationOf(
   const isCertainOwner = (): boolean => {
     if (named.length === 0 || !named.every(isOfNamedAccount)) return false
     const creator = stated.actorPersona
-    if (creator !== null && isOfNamedAccount(creator) && createdRecord(stated, objectIds))
-      return true
+    if (creator !== null && isOfNamedAccount(creator) && createdRecord(stated, object)) return true
     const [only, ...others] = references
     return (
       only !== undefined &&
@@ -159,7 +168,7 @@ export function actorOwnerRelationOf(
   }
   if (named.some(holder => sharesAccount(snapshot, holder, probe.actorPersona))) {
     if (!isOfNamedAccount(probe.actorPersona) || !isCertainOwner()) return 'may_be_owner'
-    if (movesRecord(probe, before, objectIds)) return 'is_owner_moving_record'
+    if (movesRecord(probe, before, object)) return 'is_owner_moving_record'
     return isOwnerRefusedRead(snapshot, probe, probed, stated)
       ? 'is_owner_refused_read'
       : 'is_owner'
@@ -221,7 +230,7 @@ const isRefusedRoleLine = (denials: readonly ObservedDenialFact[], actor: string
     d =>
       (d.kind === 'route_denial' || d.kind === 'unpaired_denial') &&
       d.refused.persona.handle === actor &&
-      outcomeIsAuthDenial(foldStatus(d.refused.status)),
+      withheldOutcomeOf(d.refused) === 'refused',
   )
 
 /**

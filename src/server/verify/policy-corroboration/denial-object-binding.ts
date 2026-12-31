@@ -7,7 +7,9 @@
  *   - a path placeholder is keyed by its collection, the nearest literal segment before it (`/items/{id}` -> `items`);
  *   - a query / RPC input leaf is keyed by its leaf path within its resource: the route's literal path, where a dotted
  *     final segment (`doc.get`, `doc.history`: an RPC procedure) keeps only its namespace. A route naming one call of a
- *     multiplexed endpoint keys them by that call too: `id` of one `/graphql` operation is no `id` of another.
+ *     multiplexed endpoint keys them by that call too: `id` of one `/graphql` operation is no `id` of another;
+ *   - a decoded protocol argument is keyed by what it refers to (`recordId`, or the `id` of a call named `record`), and by
+ *     its own call when it states no reference (`protocol-call.ts`).
  */
 import { erasedRoute } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -17,15 +19,24 @@ import {
   outcomeIsDeniedOrNotFound,
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
+import {
+  argumentBindingKeyOf,
+  argumentLeavesOf,
+  protocolArgumentOf,
+  type ProtocolArgument,
+  type ProtocolCall,
+} from './protocol-call.ts'
 
 /** The ids one recorded request names. */
 export interface RequestObject {
   /** Every binding: key -> values. */
   readonly bindings: ReadonlyMap<string, ReadonlySet<string>>
-  /** The keys naming the request's own object: the innermost path placeholder, else every query leaf. */
+  /** The keys naming the request's own object: its protocol argument, else the innermost path placeholder, else every leaf. */
   readonly objectKeys: readonly string[]
   /** The key of the innermost path placeholder; `null`: the path names no object. */
   readonly innermost: string | null
+  /** The decoded argument naming a protocol call's object; `null`: REST, or no one argument does. */
+  readonly argument: ProtocolArgument | null
 }
 
 /** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
@@ -77,6 +88,8 @@ export function requestObjectOf(
   template: string,
   pathAndQuery: string,
   query?: Readonly<Record<string, string>>,
+  /** The protocol call the request made; `null`: none was decoded, so its path and query alone name an object. */
+  call: ProtocolCall | null = null,
 ): RequestObject {
   const bindings = new Map<string, Set<string>>()
   const put = (key: string, value: string): void => {
@@ -85,8 +98,8 @@ export function requestObjectOf(
     bindings.set(key, values)
   }
   const tpl = erasedRoute(template).split('/')
-  const call = multiplexedCallOf(template)
-  const scope = `${resourceScopeOf(tpl)}${call === '' ? '' : `#${call}`}`
+  const declaredCall = multiplexedCallOf(template)
+  const scope = `${resourceScopeOf(tpl)}${declaredCall === '' ? '' : `#${declaredCall}`}`
   const putQuery = (name: string, value: string): void =>
     eachLeaf(name, value, (leaf, v) => put(`${scope}?${leaf}`, v))
   for (const [k, v] of Object.entries(query ?? {})) putQuery(k, v)
@@ -112,8 +125,12 @@ export function requestObjectOf(
       }
     }
   }
-  const objectKeys = innermost === null ? [...bindings.keys()] : [innermost]
-  return { bindings, objectKeys, innermost }
+  if (call !== null)
+    for (const [key, value] of argumentLeavesOf(call.args ?? {}))
+      put(argumentBindingKeyOf({ opId: call.opId, key }), value)
+  const argument = call === null ? null : protocolArgumentOf(call)
+  const own = argument === null ? innermost : argumentBindingKeyOf(argument)
+  return { bindings, objectKeys: own === null ? [...bindings.keys()] : [own], innermost, argument }
 }
 
 const sameValues = (a: ReadonlySet<string>, b: ReadonlySet<string> | undefined): boolean =>
@@ -172,6 +189,27 @@ interface RecordedRequest {
   readonly status: number
 }
 
+/** A protocol call as it was answered. */
+export interface AnsweredCall extends ProtocolCall {
+  /** A `2xx` whose whole answer is a clean typed refusal (`WireReading`: `refused_document`). */
+  readonly isTypedRefusal: boolean
+}
+
+/** A recorded request that made a protocol call: its path names neither the operation nor its object. */
+interface RecordedCall extends RecordedRequest {
+  readonly call: AnsweredCall
+}
+
+/** The protocol call of a recorded request; `null`: it made none. */
+export const callOf = (request: RecordedRequest | RecordedCall): AnsweredCall | null =>
+  'call' in request ? request.call : null
+
+/** The object a recorded request names on its route. */
+export const recordedObjectOf = (
+  routeTemplate: string,
+  request: RecordedRequest | RecordedCall,
+): RequestObject => requestObjectOf(routeTemplate, request.path, undefined, callOf(request))
+
 /**
  * How a sibling route withheld an object: `refused` (`401` / `403`, an authorization refusal) or `not_found` (`404`, as
  * consistent with a deleted or absent record as with a hidden one: shown as a raw fact, never credited as a refusal), or
@@ -184,33 +222,43 @@ export function denialOutcomeOf(status: number): Exclude<WithheldOutcome, 'redir
   return outcomeIsDeniedOrNotFound(outcome) ? 'not_found' : null
 }
 
+/** How the app withheld what one request asked: by its status, or by a typed refusal inside a protocol `2xx`. */
+export const withheldOutcomeOf = (
+  request: RecordedRequest | RecordedCall,
+): ReturnType<typeof denialOutcomeOf> =>
+  callOf(request)?.isTypedRefusal === true ? 'refused' : denialOutcomeOf(request.status)
+
+/** The app knew the caller and refused it: a `403`, or a typed refusal inside a protocol `2xx`. */
+export const isForbiddenAnswer = (request: RecordedRequest | RecordedCall): boolean =>
+  callOf(request)?.isTypedRefusal === true || foldStatus(request.status).kind === 'forbidden'
+
 /**
- * The app withheld (`denialOutcomeOf`) from one persona the very object it served (`2xx`) another. Every lab fork copies the
+ * The app withheld (`withheldOutcomeOf`) from one persona the very object it served (`2xx`) another. Every lab fork copies the
  * live target, so the two answers pair across universes; a row whose persona's authority moved during the run is
  * dropped before it is paired (`judged-observed-denials.ts`). A route naming no id at all pairs its own collection.
  */
 export const isSameObjectDenial = (
   routeTemplate: string,
-  refused: RecordedRequest,
-  served: RecordedRequest,
+  refused: RecordedRequest | RecordedCall,
+  served: RecordedRequest | RecordedCall,
 ): boolean => sameObjectDenialOn(routeTemplate)(refused, served)
 
-/** {@link isSameObjectDenial} on one route, for a caller pairing many requests of it: each path is read once. */
+/** {@link isSameObjectDenial} on one route, for a caller pairing many requests of it: each is read once. */
 export function sameObjectDenialOn(
   routeTemplate: string,
-): (refused: RecordedRequest, served: RecordedRequest) => boolean {
-  const objects = new Map<string, RequestObject>()
-  const objectOf = (path: string): RequestObject => {
-    const known = objects.get(path)
+): (refused: RecordedRequest | RecordedCall, served: RecordedRequest | RecordedCall) => boolean {
+  const objects = new Map<RecordedRequest | RecordedCall, RequestObject>()
+  const objectOf = (request: RecordedRequest | RecordedCall): RequestObject => {
+    const known = objects.get(request)
     if (known !== undefined) return known
-    const object = requestObjectOf(routeTemplate, path)
-    objects.set(path, object)
+    const object = recordedObjectOf(routeTemplate, request)
+    objects.set(request, object)
     return object
   }
   return (refused, served) => {
-    if (denialOutcomeOf(refused.status) === null) return false
+    if (withheldOutcomeOf(refused) === null || withheldOutcomeOf(served) !== null) return false
     if (!outcomeIsOk(foldStatus(served.status))) return false
-    const [r, s] = [objectOf(refused.path), objectOf(served.path)]
+    const [r, s] = [objectOf(refused), objectOf(served)]
     return r.bindings.size === 0 ? s.bindings.size === 0 : namesSameObject(r, s)
   }
 }

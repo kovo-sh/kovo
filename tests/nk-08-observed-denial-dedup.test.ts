@@ -126,3 +126,29 @@ test('clean twin: served to everyone, a different object, or the lead own route 
     assert.deepEqual(denialsOf('GET', SPELLINGS, pair('/api/projects/7'), own), [])
   }
 })
+
+test('a typed GraphQL refusal inside a 200 is one denial per object; an untyped error is none', () => {
+  const errorsOf = (error: object) => JSON.stringify({ data: null, errors: [error] })
+  const typed = errorsOf({ message: 'no', extensions: { code: 'FORBIDDEN' } })
+  const rowOf = (personaHandle: string, id: number, responseBody: string) => ({
+    ...{ id: `${personaHandle} ${id}`, origin: ORIGIN, method: 'POST', pathAndQuery: '/graphql' },
+    ...{ personaHandle, status: 200, forkId: null, responseBody },
+    requestHeaders: { 'content-type': 'application/json' },
+    requestBody: JSON.stringify({ query: `{ record(id: ${id}) { id } }` }),
+  })
+  const refusedIn = (answer: string) =>
+    observedDenialIndexOf({
+      flips: NO_RUN_AUTHORITY.flips,
+      rows: [7, 7, 8].flatMap(id => [
+        rowOf('member_a', id, answer),
+        rowOf('owner_a', id, JSON.stringify({ data: { record: { id } } })),
+      ]),
+      routes: [{ origin: ORIGIN, method: 'POST', pathTemplate: '/graphql#gql:query:record' }],
+      personas: PERSONAS,
+    })(LEAD)
+  assert.deepEqual(
+    pairedDenials(refusedIn(typed)).map(d => d.refused.persona.handle),
+    ['member_a', 'member_a'],
+  )
+  assert.deepEqual(refusedIn(errorsOf({ message: 'forbidden' })), [])
+})

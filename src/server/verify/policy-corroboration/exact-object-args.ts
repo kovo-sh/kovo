@@ -12,7 +12,7 @@ import { childPointer, type RequestArgsReading } from '../../protocol/request-ar
 type Args = Readonly<Record<string, unknown>>
 
 /** Names the slot of a verbatim numeral; its one member is the scalar every leaf walk reads. */
-const NUMERAL_SLOT = '$numeral'
+export const NUMERAL_SLOT = '$numeral'
 
 /** `null`: the request names no provable object (fail closed). */
 export function exactObjectArgs(reading: RequestArgsReading): Args | null {
