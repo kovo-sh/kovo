@@ -122,7 +122,9 @@ const target = createServer((req, res) => {
     const [status, value] = await answer(twin === 'vuln' ? 'vuln' : 'clean', req, url, raw, res)
     const { authorization, cookie } = req.headers
     const caller = authorization === undefined && cookie === undefined ? 'anon' : 'user'
-    hits.push(`${caller} ${req.method} ${url.pathname} ${status}`)
+    // The host may ask one page as a made-up account, whose login is nobody's: that is no leg of the round.
+    const isMadeUp = caller === 'user' && authorization !== MEMBER && !cookie?.includes(VICTIM_SID)
+    if (!isMadeUp) hits.push(`${caller} ${req.method} ${url.pathname} ${status}`)
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(value))
   })().catch((err: unknown) => {

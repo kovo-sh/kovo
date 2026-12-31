@@ -23,15 +23,18 @@ import { type ChildExit, INFRA_FAULT_EXIT, shellExit } from './merge-infra-verdi
 
 type Env = Record<string, string | undefined>
 
-/** Runs `"$@"`, then reports its status behind the nonce (`$0`) on stderr and exits with it. */
-const ATTEST_SCRIPT = `"$@"; rc=$?; printf '\\n%s%s\\n' "$0" "$rc" >&2; exit "$rc"`
+/**
+ * Runs `"$@"`, then reports its status behind the nonce (`$0`) on stderr and exits with it. The tool's stdout goes to
+ * stderr too: one stream keeps its order, so all the tool printed is before its status.
+ */
+const ATTEST_SCRIPT = `"$@" >&2; rc=$?; printf '\\n%s%s\\n' "$0" "$rc" >&2; exit "$rc"`
 
 export interface AttestedRowTool {
   /** The remote argv: the tool wrapped in the attesting `sh -c` (argv[0] = this node -> `node` on the remote). */
   readonly argv: readonly string[]
   /** A FAILED remote run's exit: the attested tool rc, else INFRA_FAULT_EXIT (the transport named no verdict). */
   readonly remoteExit: (stderr: string) => ChildExit
-  /** The tool's own stderr of a remote run: everything before its attested rc line (the transport's tail cut off). */
+  /** All the tool printed in a remote run: everything before its attested rc line (the transport's tail cut off). */
   readonly toolStderr: (stderr: string) => string
 }
 

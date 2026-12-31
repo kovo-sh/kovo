@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { buildArenaCellTelemetry, createArenaTranscriptSink } from '../scripts/lib/arena-cell-runtime.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -48,6 +48,7 @@ import { computeSubjectImpactRank } from '../src/server/core/dedup/root-violatio
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { attestedPersonas, testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -537,7 +538,8 @@ test('redaction: onTurn receives the same sanitized turn record the durable writ
     durability,
     close: async () => {},
   }
-  const st = createTestSeamBridgeState('run-t', createTestExecutionSeam(seam))
+  const { store } = realRunStore(after, { runs: ['run-t'] })
+  const st = createTestSeamBridgeState('run-t', createTestExecutionSeam({ storage: store, ...seam }))
   const binding = createSeamTranscript(st, writer, UNRECORDED_LOOP)
   binding.port.recordTurn({ sessionId: 'w1', turnIndex: 1, role: 'assistant', content: `using ${NAMED_SECRET}`, metadata: {
     thinking: `trace ${NAMED_SECRET}`,

@@ -159,13 +159,13 @@ test('429 + first-event stall storm on two profiles: the healthy third serves ev
       kernel: { runProofScript: async i => confirmed(i.oracle, `rcpt-${++receipts}`) },
     })
     const run = await runEngine(rt)
-    const diag = JSON.stringify({ run, events: events.map(e => [e.kind, e.detail?.failureKind]) })
+    const diag = JSON.stringify({ run, events: events().map(e => [e.kind, e.detail?.failureKind]) })
     assert.equal(run.kind, 'completed', diag)
     assert.ok(run.kind === 'completed')
     assert.equal(run.result.confirmedCount, 1, diag)
     assert.equal(c('stop.finished'), 1, `the Root's finish_scan ended the run: ${diag}`)
     const failoverKinds = new Set(
-      events.filter(e => e.kind === 'v9.option7.provider_failover').map(e => e.detail?.failureKind),
+      events('v9.option7.provider_failover').map(e => e.detail.failureKind),
     )
     assert.ok(failoverKinds.has('rate_limited'), `a 429 failed over: ${diag}`)
     assert.ok(failoverKinds.has('stall_timeout'), `a first-event stall failed over: ${diag}`)

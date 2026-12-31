@@ -353,6 +353,8 @@ export type WireAuthJar =
       /** What this hop sent (a followed redirect may have rewritten the exchange's own request). */
       readonly request: PersonaRequest
       readonly status: number
+      /** `PersonaStoreResponse.sessionVerifiedAlive`. */
+      readonly sessionVerifiedAlive: boolean
       /** The hop answered, or was reached by, a followed redirect. */
       readonly inRedirectChain: boolean
       /** Every cookie name the persona's vault or the jar held when the hop was sent, whatever its path. */
@@ -482,6 +484,7 @@ export function noteRenewedCookies(
   ledger.notePersonaHop(hop, atoms, {
     request: input.jar.request,
     status: input.jar.status,
+    sessionVerifiedAlive: input.jar.sessionVerifiedAlive,
     inRedirectChain: input.jar.inRedirectChain,
     setCookieUnparseable: issued.unparseable,
     clearedNames: transitions.flatMap(t => (t.kind === 'cleared' ? [t.name] : [])),

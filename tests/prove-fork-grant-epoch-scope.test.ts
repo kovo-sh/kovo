@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -48,6 +48,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, OWN_BOOT } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import type { LiveRoleDenialWitness } from '../src/server/verify/inline/role-denial-witness.ts'
@@ -226,7 +227,10 @@ async function forkedHost(t: TestContext, twin: Twin) {
   const { proveSend } = createSeamSend(
     createTestSeamBridgeState(
       runId,
-      createTestExecutionSeam({ v9Transport: transport }),
+      createTestExecutionSeam({
+        storage: realRunStore(after, { runs: [runId] }).store,
+        v9Transport: transport,
+      }),
       new Map<string, number>(),
     ),
     new Set<string>(WHO),

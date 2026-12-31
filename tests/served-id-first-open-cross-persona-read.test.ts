@@ -21,6 +21,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -104,6 +105,7 @@ async function startRun(t: TestContext, isOwnerChecked: boolean) {
     ],
   })
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: [RUN_ID] }).store,
     swarmRuntime: { factLog, persistSwarmLead: () => {} },
     v9Transport: transport,
   })

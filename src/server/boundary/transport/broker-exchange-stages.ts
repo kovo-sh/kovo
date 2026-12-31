@@ -34,6 +34,7 @@ import { vaultCarried } from './persona-caller-carrier.ts'
 import { forkRideOf } from './broker-token-alone.ts'
 import type { EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf } from './live-egress-judge.ts'
+import { isDeclaredHop } from './persona-session-window.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
 import {
   type PersonaSessionSentinel,
@@ -242,7 +243,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     return sink({ exchange, secrets: this.collectRequestSecrets(req, grant), attribution })
   }
 
-  private runEventOf(runKey: string, grant: Grant): CustodyHost['event'] {
+  protected runEventOf(runKey: string, grant: Grant): CustodyHost['event'] {
     return (kind, message, detail) =>
       (this.options.storage ?? grant.storage)?.event(
         runKey === 'default' ? null : runKey,
@@ -253,7 +254,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   }
 
   /** One host-made identity read and its whole body before redaction (`null`: the broker did not keep all of it). */
-  private async askAsHost(
+  protected async askAsHost(
     read: BrokerHttpRequest,
     grant: Grant,
     signal: AbortSignal,
@@ -557,17 +558,32 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
 
   /** Recover an expired persona session, then say what the hop's login stood for (`PersonaSessionWindows`). */
   protected async refreshExchangePersona(
-    ...args: Parameters<BrokerExchangeStagesBase['recoverExchangePersona']>
+    ctx: ExchangeCtx,
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    reauthAttempted: boolean | undefined,
   ): ReturnType<BrokerExchangeStagesBase['recoverExchangePersona']> {
-    const [, s, req, grant] = args
     const windows = this.authCustody.sessionWindows
     const answeredAt = windows.tick()
-    const recovery = await this.recoverExchangePersona(...args)
+    s.custodyExchange = null
+    s.sessionVerifiedAlive = false
+    const settled = await this.recoverExchangePersona(
+      ...([ctx, s, req, grant, reauthAttempted, answeredAt] as const),
+    )
+    // The check page still serves the session: nobody retries on that.
+    const lives = settled?.kind === 'session_lives'
+    const recovery = lives ? null : settled
     if (!s.includePersona || !s.personaHandle) return recovery
     const runKey = this.resolveScopeRunKey(req, grant)
     const { recoveryKey } = s.effectivePersona
     const personaKey = personaSessionKeeperKey(runKey, s.personaHandle, recoveryKey)
-    windows.settle(s, req, { personaKey, origin: s.url.origin }, answeredAt)
+    const { origin } = s.url
+    windows.settle(s, req, { personaKey, origin }, answeredAt)
+    s.sessionVerifiedAlive =
+      s.sessionStanding === 'open' &&
+      req.forkDial === undefined &&
+      (lives || windows.wasVerifiedAliveAfter(personaKey, origin, s.sessionSentAt))
     return recovery
   }
 
@@ -578,6 +594,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     req: BrokerHttpRequest,
     grant: Grant,
     reauthAttempted: boolean | undefined,
+    answeredAt: number,
   ): Promise<Awaited<ReturnType<RequestBroker['refreshPersonaHeadersForRetry']>> | null> {
     const { personaHandle } = s,
       wire = ctx.hop.wire
@@ -615,10 +632,13 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       },
       callerAuthHeaders: s.wireCredentialProvenance.callerAuthHeaderNames,
       withheldAuthHeaders: withheldPersonaHeaders(req, s.effectivePersona.personaHeaders),
+      declared: isDeclaredHop(req),
     }
+    s.custodyExchange = exchange
     const { sessionWindows, identityReads: reads } = this.authCustody
     const answered = { s, req, x: exchange, isExpired: read.expired, reads }
     if (ctx.hop.index === 0) sessionWindows.noteAnswer(answered, s.sessionSentAt)
+    if (!read.expired) sessionWindows.noteServed(answered, answeredAt)
     // Session-end tripwire: a dead / superseded jar is never evidence. A dead one re-auths when a re-login exists; the
     // killing hop itself re-auths + retries only when its answer is an expiry too (never replays a 200 session end).
     // A mutating dead-jar hop whose answer is not an expiry may have been applied: it stays non-evidence and is never
@@ -875,7 +895,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       evidenceInvalid: null,
       sessionDoubt: false,
       sessionSentAt: this.authCustody.sessionWindows.tick(),
-      ...{ sessionStanding: 'open', personaSession: null },
+      ...{ sessionStanding: 'open', personaSession: null, sessionVerifiedAlive: false },
+      ...{ custodyExchange: null, isMadeUpTwin: false },
       personaLease: null,
       rawBody: '',
       wireRequestBody: null,

@@ -635,7 +635,9 @@ function check(ctx: RepoInvariantContext): string[] {
       h =>
         `${h.path}:${h.line} new ${h.kind}: ${h.target}. This is a hand-made copy of our own code: the test proves the ` +
         'copy, not the product. Use the real part and script only the outside (model server, target app, container ' +
-        'program, clock, network); for the run store use `realRunStore` of tests/helpers/real-run-store.ts',
+        'program, clock, network). tests/helpers has the real parts: `realRunStore` (real-run-store.ts), `realGrant` ' +
+        '(real-grant.ts), `realEgressContext` (real-egress-context.ts), and a stand-in for the browser of a sign-in ' +
+        '(sign-in-browser-stand-in.ts)',
     )
 }
 

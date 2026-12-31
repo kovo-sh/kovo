@@ -42,6 +42,7 @@ import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/
 import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact-log.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 
@@ -172,6 +173,7 @@ function run() {
   })
   const transport = createV9BrokerTransport(egressCtx(factLog))
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: ['run-p80-2a'] }).store,
     swarmRuntime: { factLog, persistSwarmLead: () => {} },
     v9Transport: transport,
   })

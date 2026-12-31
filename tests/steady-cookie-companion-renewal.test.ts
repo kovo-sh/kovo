@@ -464,6 +464,7 @@ describe('a companion proof hop in the session lineage', () => {
     const isSteady = request.kind === 'companion_proof' && request.rides === 'steady'
     ledger.notePersonaHop(hopOf(isSteady), sent, {
       ...{ request, status, inRedirectChain: false, setCookieUnparseable: false },
+      sessionVerifiedAlive: false,
       clearedNames: clears ? ['sid'] : [],
       mints: sid === undefined ? [] : [{ name: 'sid', valueHmac: h(sid), scope }],
     })

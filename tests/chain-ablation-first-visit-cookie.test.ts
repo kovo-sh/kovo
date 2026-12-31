@@ -134,7 +134,9 @@ describe('a chain ablation decoy whose answer sets a cookie', () => {
   it("a later hop rides the cookie the real hop was set, never its decoy's", async t => {
     const twoReports = `${PERSONA_CHAIN}
 kovo.hop(await kovo.user('alice').fetch('/api/report?token=' + ref))`
-    const { hits } = await prove(t, 'required', twoReports, false)
+    const run = await prove(t, 'required', twoReports, false)
+    // Between two hops the host asks the report as a made-up account, whose token is nobody's.
+    const hits = run.hits.filter(h => h.authorization === `Bearer ${ALICE}`)
     assert.ok(hits.length >= 4)
     const [decoy, hop, laterDecoy, later] = hits
     assert.equal(decoy!.cookie, undefined)
