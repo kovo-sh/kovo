@@ -23,9 +23,14 @@ import {
   sealedRoundFactsOf,
   SILENT_HOST_SENSORS,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { factScopeOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
-import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  readKernelInputSnapshot,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import {
@@ -136,8 +141,8 @@ after(async () => {
   await new Promise<void>(r => server.close(() => r()))
 })
 
-/** One forged-token round the kernel cannot settle (no control sends an invalid token), as Tier 2 intake reads its capsule. */
-async function intakeOf(app: App) {
+/** One forged-token round the kernel cannot settle (no control sends an invalid token), sealed as its capsule. */
+async function capsuleOf(app: App) {
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host },
     {
@@ -164,28 +169,81 @@ async function intakeOf(app: App) {
     assert.ok(sealed, JSON.stringify([out, rows.map(r => r.oracle)]))
     const read = readKernelInputSnapshot(sealed.snapshotJson, reader.read)
     assert.ok(read.ok)
-    return thinWireEffectOf(read.snapshot, WIRE_ONLY)
+    return read.snapshot
   } finally {
     reader.dispose()
     await rt.dispose()
   }
 }
 
+/** The leads the selector opens on a capsule, and why it dropped the row. */
+const selected = (snapshot: KernelInputSnapshotV1) => {
+  const { leads, drops } = selectWireLeads({ rows: [{ id: 'k', snapshot }], confirmed: [] })
+  return { leads: leads.map(l => l.oracle), drops: Object.fromEntries(drops) }
+}
+
 describe('a forged token is an access-control claim', () => {
-  it('TP: the member data it reads reaches Tier 2 as a disclosure', async () => {
-    const settled = await intakeOf('vulnerable')
+  it('TP: the member data it reads opens a lead and reaches Tier 2 as a disclosure', async () => {
+    const snapshot = await capsuleOf('vulnerable')
+    const admitted = { leads: ['jwt_oauth_bypass'], drops: {} }
+    assert.deepEqual(selected(snapshot), admitted)
+    const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
     assert.ok(settled.kind === 'live_effect', JSON.stringify(settled))
     assert.equal(settled.effect.kind, 'disclosure')
+
+    const { probe: probeId, anonControls } = snapshot.claims
+    const edit = (isEdited: (f: KisFact) => boolean, change: (f: KisFact) => KisFact) => ({
+      ...snapshot,
+      facts: snapshot.facts.map(f => (isEdited(f) ? change(f) : f)),
+    })
+    const isProbe = (f: KisFact) => f.exchangeId === probeId
+    const isRefusal = (f: KisFact) => anonControls.includes(f.exchangeId)
+    const probe = snapshot.facts.find(isProbe)
+    const { armIdentity: arm, wireAuthCustody: wire } = probe ?? {}
+    assert.ok(arm?.kind === 'attested' && wire?.kind === 'projected')
+
+    // A token the script had tried before the round is still forged.
+    const atoms = arm.atoms.map(a => ({
+      ...a,
+      source: { kind: 'caller_supplied' as const, observedInRun: true },
+    }))
+    const retried = edit(isProbe, f => ({ ...f, armIdentity: { ...arm, atoms } }))
+    assert.deepEqual(selected(retried), admitted)
+
+    // Clean twins: the token belongs to an account, or nothing shows that this object is kept from anonymous.
+    const UNRECORDED = { kind: 'unattested', reason: 'broker_unprojected' } as const
+    const vaulted = { ...wire, custody: { ...wire.custody, vaultSecretAbsent: false } }
+    const twins: Readonly<Record<string, KernelInputSnapshotV1>> = {
+      'a vault secret rode along': edit(isProbe, f => ({ ...f, wireAuthCustody: vaulted })),
+      'the member sent the same token': edit(
+        f => f.actorPersona === 'member',
+        f => ({ ...f, wireAuthCustody: wire }),
+      ),
+      'no recorded custody': edit(isProbe, f => ({ ...f, armIdentity: UNRECORDED })),
+      'no refusal': { ...snapshot, facts: snapshot.facts.filter(f => !isRefusal(f)) },
+      'another object was refused': edit(isRefusal, f => ({ ...f, path: '/vulnerable/other' })),
+      'the refusal ran on a fork': edit(isRefusal, f => ({
+        ...f,
+        stateUniverse: { kind: 'fork', forkId: 'fork-1' },
+      })),
+    }
+    const dropped = { leads: [], drops: { probe_anonymous_on_access_control: 1 } }
+    for (const [name, twin] of Object.entries(twins))
+      assert.deepEqual(selected(twin), dropped, name)
   })
 
   it('clean twin: an app that checks the signature refuses it', async () => {
-    const settled = await intakeOf('clean')
+    const snapshot = await capsuleOf('clean')
+    assert.deepEqual(selected(snapshot), { leads: [], drops: { probe_not_live_2xx: 1 } })
+    const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
     assert.ok(settled.kind === 'refused', JSON.stringify(settled))
     assert.equal(settled.reason, 'probe_not_served')
   })
 
   it('clean twin: an object served to a bare anonymous caller stays vetoed', async () => {
-    const settled = await intakeOf('public')
+    const snapshot = await capsuleOf('public')
+    assert.deepEqual(selected(snapshot).leads, [])
+    const settled = thinWireEffectOf(snapshot, WIRE_ONLY)
     assert.ok(settled.kind === 'refused', JSON.stringify(settled))
     assert.equal(settled.reason, 'anonymous_public_object')
   })
