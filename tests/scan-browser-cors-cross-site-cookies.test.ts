@@ -70,7 +70,11 @@ async function signedIn(t: TestContext) {
     broker.executeHttp(
       {
         ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-cross-site' },
-        ...{ session: 'jar-cross-site', hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+        ...{
+          session: 'jar-cross-site',
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+        },
         ...(hostCrossSite === undefined ? {} : { hostCrossSite }),
       },
       grant,
@@ -122,7 +126,7 @@ describe('cookies on a request from another site', () => {
     }
     assert.deepEqual(await facts(), [undefined, 'attested', true])
     // The token rode, so a refusal is the persona's; what the jar sent is still not all of it.
-    assert.deepEqual(await facts('subresource'), [undefined, 'gap', false])
+    assert.deepEqual(await facts('subresource'), [undefined, 'unattested', false])
   })
 
   test('the value of a cookie it may not store is masked in its answer like that of a stored one', async t => {
@@ -199,10 +203,20 @@ describe('an expired login on a request from another site', () => {
 
   test('is renewed when its token or every cookie rode', async t => {
     assert.deepEqual(await expired(t, { cookies: [strict], token: true }, 'subresource'), {
-      ...{ status: 200, sessionDoubt: undefined, renewals: 1, arrivals: ['Bearer expired1', 'Bearer renewed2'] },
+      ...{
+        status: 200,
+        sessionDoubt: undefined,
+        renewals: 1,
+        arrivals: ['Bearer expired1', 'Bearer renewed2'],
+      },
     })
     assert.deepEqual(await expired(t, { cookies: [sid], token: false }, 'subresource'), {
-      ...{ status: 200, sessionDoubt: undefined, renewals: 1, arrivals: ['sid=expired1', 'sid=renewed2'] },
+      ...{
+        status: 200,
+        sessionDoubt: undefined,
+        renewals: 1,
+        arrivals: ['sid=expired1', 'sid=renewed2'],
+      },
     })
   })
 
