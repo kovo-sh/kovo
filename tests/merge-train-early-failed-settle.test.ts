@@ -193,8 +193,17 @@ async function batch(t: TestContext, sc: Scenario) {
     file,
   }).finally(() => t.mock.restoreAll())
   const text = lines.join('')
-  const ended = existsSync(ledger) ? /"outcome":"(\w+)","runMs"/.exec(readFileSync(ledger, 'utf8')) : null
-  return { ...rig, settled: s.queue.settled, whole, text, short: ended?.[1], batchSize: readQueue(file).batchSize }
+  const ended = existsSync(ledger)
+    ? /"outcome":"(\w+)","runMs"/.exec(readFileSync(ledger, 'utf8'))
+    : null
+  return {
+    ...rig,
+    settled: s.queue.settled,
+    whole,
+    text,
+    short: ended?.[1],
+    batchSize: readQueue(file).batchSize,
+  }
 }
 
 const EARLY = /^QUEUE_SETTLED_FAILED branch=agents\/b2 /m
@@ -308,7 +317,12 @@ test('claimed by another process: left alone while the batch runs', async t => {
   const r = await batch(t, {
     short: ({ file }) => {
       const claim = { claimedBy: process.ppid, claimOwner: bootIdentity(process.ppid) }
-      withQueue(file, q => Object.assign(q.entries.find(e => e.branch === B2)!, claim))
+      withQueue(file, q =>
+        Object.assign(
+          q.entries.find(e => e.branch === B2)!,
+          claim,
+        ),
+      )
       return redOn(A)
     },
     restOpen: untouched,
