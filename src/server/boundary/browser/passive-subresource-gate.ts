@@ -39,21 +39,29 @@ const PASSIVE_SUBRESOURCE_PIN_ENTRIES = 512
 const PASSIVE_SUBRESOURCE_PIN_BYTES = 33_554_432
 
 export interface SubresourcePins {
+  /** By {@link pinKeyOf}. */
   readonly entries: Map<string, PinnedSubresource>
   bytes: number
 }
 
 /**
  * Host read-through pin cache keyed by the visit grant (one bound grant spans a round's probe AND control visits) and
- * the exact subresource URL: both arms execute byte-identical (SHA-256 pinned) third-party code, and a re-visit never
- * re-fetches it (offline / no-egress benches stay deterministic). One store per `ScopedBrowser`, evicted per run by
- * `ScopedBrowser.releaseRun`.
+ * the exact subresource URL and `Origin` it was asked with: both arms execute byte-identical (SHA-256 pinned) third-party
+ * code, and a re-visit never re-fetches it (offline / no-egress benches stay deterministic). One store per
+ * `ScopedBrowser`, evicted per run by `ScopedBrowser.releaseRun`.
  */
 export type SubresourcePinStore = RunScopedGrantCache<SubresourcePins>
 
 export function createSubresourcePinStore(): SubresourcePinStore {
   return new RunScopedGrantCache<SubresourcePins>(() => ({ entries: new Map(), bytes: 0 }))
 }
+
+/**
+ * Which answer of the asset host a request is given: that to its own URL and `Origin` (none on a load in no CORS mode). A
+ * host may permit a read, or choose its bytes, by that header alone, so one kind's answer never stands in for another's.
+ */
+const pinKeyOf = (request: ReturnType<WireTapRoute['request']>, href: string): string =>
+  `${headerCI(request.headers(), 'origin')} ${href}`
 
 type WireTapHandler = (route: WireTapRoute) => Promise<void> | void
 
@@ -101,9 +109,9 @@ export type SubresourceGatePolicy =
  * and so does every hop to a faked vendor host of the grant's lab (`wire-tap-lab-vendor.ts` answers it, whatever its type).
  * An admitted request is a credential-free `GET` through the WireTap / broker as passive asset hydration (no persona,
  * session jar, cookie / `Authorization` / `x-*` header). The first 2xx bytes are SRI-checked when the document declares an
- * `integrity` (a mismatch or unparseable value refuses fail-closed) and SHA-256 pinned per URL; later pages of the grant
- * are served the pinned bytes, so probe and clean twin run identical third-party code. A redirect is pinned too, and
- * Chromium follows it: its target on the same origin is the same subresource. Everything else is refused.
+ * `integrity` (a mismatch or unparseable value refuses fail-closed) and SHA-256 pinned per URL and `Origin`; later pages
+ * of the grant are served the pinned bytes, so probe and clean twin run identical third-party code. A redirect is pinned
+ * too, and Chromium follows it: its target on the same origin is the same subresource. Everything else is refused.
  */
 export class PassiveSubresourceGate {
   readonly #deps: {
@@ -168,7 +176,7 @@ export class PassiveSubresourceGate {
     const admission = this.#admissionOf(url, request.method(), request.resourceType())
     if (admission.kind === 'refused') return this.#deny(route, admission.reason)
     const { href, origin } = url
-    const pinned = this.#deps.pins.entries.get(href)
+    const pinned = this.#deps.pins.entries.get(pinKeyOf(request, href))
     if (pinned !== undefined) return this.#serve(route, admission, href, pinned)
     // The WireTap resolves its site synchronously inside `next`: only this hop sees the widened passive asset grant.
     this.#admittedOrigin = origin
@@ -231,7 +239,6 @@ export class PassiveSubresourceGate {
     await route
       .fulfill({
         status: pin.status,
-        // Per request, not per pin: a later page may load the same bytes in CORS mode.
         headers: corsFulfillHeaders(route.request(), new URL(href), pin.headers ?? {}),
         ...(pin.contentType ? { contentType: pin.contentType } : {}),
         body: pin.bytes,
@@ -250,6 +257,7 @@ export class PassiveSubresourceGate {
   /** The brokered response pins (SRI-checked) before Chromium sees it; a concurrent earlier pin wins. */
   #pinning(route: WireTapRoute, admission: Admitted, href: string): WireTapRoute {
     const { pins } = this.#deps
+    const key = pinKeyOf(route.request(), href)
     return {
       request: () => route.request(),
       abort: code => route.abort(code),
@@ -259,7 +267,7 @@ export class PassiveSubresourceGate {
           return route.fulfill(response)
         const body = response.body ?? ''
         const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8')
-        const existing = pins.entries.get(href)
+        const existing = pins.entries.get(key)
         if (existing !== undefined) return this.#serve(route, admission, href, existing)
         // A subresource the host can no longer pin would differ between arms: refused fail-closed, never unpinned.
         if (
@@ -276,7 +284,7 @@ export class PassiveSubresourceGate {
           bytes,
           sha256: createHash('sha256').update(bytes).digest('hex'),
         }
-        pins.entries.set(href, pin)
+        pins.entries.set(key, pin)
         pins.bytes += bytes.length
         return this.#serve(route, admission, href, pin)
       },
