@@ -3,6 +3,7 @@
 // The real start code runs over a temp home. systemd and the guest's OpenRC are fakes that follow their documented rules
 // (systemd.unit(5) After=, openrc-run(8) "after"); the stop command of the unit and the guest's scripts run for real, against a
 // fake ssh and docker program. QEMU is a process that does nothing. No systemd, VM, Docker or real home.
+// @linux-only: the real scripts of the VM's Linux guest need `setsid`
 import assert from 'node:assert/strict'
 import {
   appendFileSync,

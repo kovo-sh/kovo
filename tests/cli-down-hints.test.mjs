@@ -1,6 +1,7 @@
 // Two quiet spots of the CLI on a fresh Linux box: `kovo persona test` with Kovo down names the command that starts it
 // again, and a refused `loginctl enable-linger` is said once in setup.log and shown by `kovo doctor`.
 // Stubbed commands and requests over temp homes: no Docker, systemd, network or real home dir.
+// @linux-only: `kovo doctor` finds the real background process in /proc
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'

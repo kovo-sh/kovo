@@ -3,13 +3,23 @@
 // Hermetic: the real `ensureRunning` on real files in a temp home, with fake processes on a virtual clock. One command runs at a
 // time, until it sleeps, so the interleaving is the same on every run.
 import assert from 'node:assert/strict'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { ensureRunning, linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import { fail, ok, tempHome } from './helpers/kovo-vm-computer.mjs'
 
+/** What of `fs` tells of this computer, outside the temp home. */
+const FAKED = ['readFile', 'access', 'open', 'readdir', 'readlink']
 /** How long a dockerd-rootless.sh lives that cannot start: longer than the first look at it, shorter than one poll. */
 const FAILED_START_MS = 500
 
@@ -51,7 +61,8 @@ function virtualClock() {
  * on the same runtime dir ends, like RootlessKit when another one holds the lock of its state dir. `damaged`: none starts on `data`.
  */
 function stoppedDocker(t, { bootMs, damaged = false }) {
-  const homedir = tempHome(t)
+  // Kovo goes by real paths, and the temp folder of macOS is behind a link.
+  const homedir = realpathSync(tempHome(t))
   const p = linuxPaths(homedir, {})
   const xdg = join(homedir, 'xdg')
   const database = join(p.dataRoot, 'volumes', 'kovo_data', 'kovo.sqlite')
@@ -111,7 +122,9 @@ function stoppedDocker(t, { bootMs, damaged = false }) {
       }
       return fail('')
     }
+    /** The rest of the computer: its only processes are the first one, which shows nothing, and the engines. */
     const system = path => {
+      if (path === '/proc') return ['1', ...engines.filter(alive).map(({ pid }) => String(pid))]
       const engine = engines.find(({ pid }) => path === `/proc/${pid}/cmdline`)
       if (engine && alive(engine)) return p.dockerdRootless
       throw Object.assign(new Error(`ENOENT ${path}`), { code: 'ENOENT' })
@@ -123,7 +136,7 @@ function stoppedDocker(t, { bootMs, damaged = false }) {
     return ensureRunning({
       homedir,
       exec,
-      fs: { ...fsp, ...Object.fromEntries(['readFile', 'access', 'open'].map(n => [n, over(n)])) },
+      fs: { ...fsp, ...Object.fromEntries(FAKED.map(name => [name, over(name)])) },
       env: { PATH: '/usr/bin:/bin', XDG_RUNTIME_DIR: xdg },
       fetch: async url => assert.fail(`nothing is downloaded: ${url}`),
       sleep: clock.pause,

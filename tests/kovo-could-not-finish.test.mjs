@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * A command takes something from a lab before a step that can fail: its restart policies before Kovo leaves a Docker, its place on Docker's
  * start list, the mark of `kovo down`. When that step fails, or Kovo is killed there, the lab stands again as it stood, at once or with the

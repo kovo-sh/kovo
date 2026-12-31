@@ -1,3 +1,4 @@
+// @linux-only: every case is about Kovo's Linux sandbox
 // `kovo doctor` on a computer whose Kovo VM does not run: what is on the disk decides the row, through the real runtime. The VM is
 // gone, only Kovo's docker, compose or buildx is damaged, or the VM itself does not start: three rows, each with its own advice.
 // Hermetic: a temp home, and shell scripts as the three programs, run for real; the network is off.

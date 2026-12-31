@@ -16,6 +16,7 @@ import {
 } from '../packages/cli/src/setup-state.mjs'
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
+import './helpers/linux-system-files.mjs'
 
 const SETUP = ['setup', '--json', '--skip-model-key', '--app-current']
 const change = to => ['setup', '--json', '--runtime', to]

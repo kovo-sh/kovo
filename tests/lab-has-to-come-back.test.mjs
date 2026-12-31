@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * That a lab has to come back is one mark. It is there before a command, a job or a change of Kovo's Docker takes anything from the lab,
  * and it stays until a start that began has ended, or until the user stops or removes the lab. So whatever is killed on the way, the next

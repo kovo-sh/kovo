@@ -1,3 +1,4 @@
+// @linux-only: the real script that starts the labs runs on Linux only
 // After an update of the CLI and a restart, the script that the older Kovo installed starts the labs. `kovo down` says what it waits
 // for, since when, and how to end that by force, just as for a start of its own, and the lab does not come back.
 // The scripts are those of the history and run for real; the docker program is a fake, and the clock runs fast. Each case has a home

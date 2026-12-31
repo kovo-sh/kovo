@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { tryEngineOn } from '../packages/cli/src/runtime/linux-engine.mjs'
 import { labsScript } from '../packages/cli/src/runtime/linux-lab-shutdown.mjs'
+import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import * as linux from '../packages/cli/src/runtime/linux.mjs'
 import { lockRecord } from '../packages/cli/src/setup-lock.mjs'
 import { startForTest } from './helpers/spawn-async.ts'
@@ -335,7 +336,9 @@ function holdTurn(t, pc, args) {
   const { child } = startForTest(t, process.execPath, [script, ...args], { cwd: pc.ctx.homedir })
   pc.files.set(`/proc/${child.pid}/cmdline`, [process.execPath, script, ...args, ''].join('\0'))
   mkdirSync(dirname(pc.p.engineLock), { recursive: true })
-  writeFileSync(pc.p.engineLock, JSON.stringify(lockRecord(child.pid, NOON)))
+  // With its identity on every system: without one Kovo goes by the time, and this process began at the real one, not at NOON.
+  const record = { ...lockRecord(child.pid, NOON), identity: identityOf(child.pid) }
+  writeFileSync(pc.p.engineLock, JSON.stringify(record))
   return { pid: child.pid, end: () => rmSync(pc.p.engineLock) }
 }
 

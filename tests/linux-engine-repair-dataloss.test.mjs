@@ -2,6 +2,7 @@
 // the data folder it serves, and a folder an engine was used on is never deleted. The engines are real processes (a small
 // shell script in the place of dockerd-rootless.sh) over temp homes; the docker client is a stub that asks the live one.
 // Each case has a home and engines of its own, and mostly waits for them: the cases run beside each other.
+// @linux-only: Kovo finds its real engine processes in /proc
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import fs, {
