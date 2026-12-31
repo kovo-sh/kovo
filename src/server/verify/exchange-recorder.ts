@@ -7,7 +7,8 @@
  * the C10 alias-invariant `credentialFingerprint` (broker `principalCredentialFingerprint`), copied headers,
  * finite status / latency, pre-scrub `secretMatches`, write-time body + header redaction (`Store.recordExchange`), and
  * the byte-exact binary response body the broker preserved (`rawResponseBodyBase64`, so an archived ZIP / XLSX / PDF still
- * parses), whether the response was kept whole (`extent`, from the broker's required `bodyTruncated`), and the broker's redacted request-body projection (`reqBody`) persisted as the row's `reqBodyArtifactId` blob.
+ * parses), whether the response was kept whole (`extent`, from the broker's required `bodyTruncated`), and the broker's
+ * redacted request-body projection (`reqBody`) persisted as the row's `reqBodyArtifactId` blob.
  * Storage stamps every row with the store-global monotonic `wireSeq`; hops that attest C47 multi-worker attribution
  * (`workerId`, `authGeneration`, `leaseMode`, `lockWaitMs`, `originMutationEpoch`) and the state universe the hop ran
  * against (`forkId`: a lab fork, or the live target) pass it through `attribution`; a broker exchange's
@@ -66,9 +67,10 @@ interface KeptResponse {
 }
 
 /**
- * The preserved or secret-masked bytes of a binary response body, or its text. The recorder may hold more run secrets than the
- * broker did, so the bytes pass the one binary custody check again under them: a further hit is masked in place, and bytes
- * it cannot mask (an archive) are archived as the redacted text instead, a lossy decoding that is `cut` as the broker's own is.
+ * The preserved or secret-masked bytes of a binary response body, or its text. The recorder may hold more run secrets than
+ * the broker did, so the bytes pass the one binary custody check again under them: a further hit is masked in place, and
+ * bytes it cannot mask (an archive) are archived as the redacted text instead. That text is a lossy decoding, so it is
+ * `cut`, as the broker's own is.
  */
 function keptResponseOf(ex: WireExchange, secrets: readonly NamedSecret[]): KeptResponse {
   const captured = readCompleteBrokerBody(ex)
