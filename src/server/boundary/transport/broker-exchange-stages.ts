@@ -69,6 +69,15 @@ export { projectRequestBody } from './broker-wire-custody.ts'
 
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
 import { BrokerExchangeProjectionBase } from './broker-exchange-projection.ts'
+import {
+  identityReadRequest,
+  RENEWAL_PROOF_FAILED_EVENT,
+  ridesOwnSession,
+  settleUnprovenRenewal,
+} from './broker-renewal-proof.ts'
+import { mergeHopCookies } from './broker-hop-cookie-merge.ts'
+import type { JarIsolationScope } from './broker-jar-key.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 
 export type {
   ExchangeHopState,
@@ -240,6 +249,79 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         { persona: handle, errorClass: err instanceof Error ? err.name : typeof err },
       )
     }
+  }
+
+  /** Identity reads in flight, by jar: hops of one jar wait for the one read (`proveHopRenewal`). */
+  private readonly renewalProofs = new Map<string, Promise<void>>()
+
+  /**
+   * Before a persona hop rides a session cookie a refused read minted, ask the app whose it is
+   * (`settleUnprovenRenewal`). A read that fails is reported and leaves the cookie unattested.
+   */
+  protected async proveHopRenewal(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest & JarIsolationScope,
+    grant: Grant,
+  ): Promise<void> {
+    const { jar, personaHandle } = s
+    if (!jar || !personaHandle || !s.personaHeaders || !ridesOwnSession(req)) return
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const store = { personaHandle, jarId: jar.jarKey, origin: s.initialOrigin }
+    const ledger = this.wireAuthCustody.renewed(runKey)
+    if (ledger.unprovenOn(store) === null) return
+    const signal = s.signal ?? s.deadline
+    const event: CustodyHost['event'] = (kind, message, detail) =>
+      (this.options.storage ?? grant.storage)?.event(
+        runKey === 'default' ? null : runKey,
+        kind,
+        message,
+        detail,
+      )
+    const persona = grant.personas?.get(personaHandle)
+    const credential = {
+      personaCookieRaw: headerCI(s.personaHeaders, 'cookie'),
+      ...{ persona, login: s.effectivePersona },
+    }
+    const wouldSend = (pathAndQuery: string): ReadonlyMap<string, string> | null => {
+      if (Object.keys(s.personaHeaders ?? {}).some(k => k.toLowerCase() !== 'cookie')) return null
+      const url = new URL(pathAndQuery, s.initialOrigin)
+      const { mergedCookies } = mergeHopCookies({
+        ...{ ...credential, url, isCrossSiteHop: false, activeMethod: 'GET' },
+        jarCookies: [...jar.cookies.values()],
+        jarVaultRefreshedAtMs: jar.vaultRefreshedAt ?? 0,
+      }).binding
+      return new Map(
+        [...mergedCookies].map(([k, v]) => [k, this.wireAuthCustody.bind(runKey, v.trim())]),
+      )
+    }
+    const ask = async (pathAndQuery: string, as: 'persona' | 'signed_out') => {
+      const got: { raw: { body: string; bodyTruncated: boolean } | null } = { raw: null }
+      const read = identityReadRequest(req, { origin: s.initialOrigin, pathAndQuery }, as)
+      const res = await this.executePreparedHttp(
+        null,
+        { ...read, onRawResponse: raw => (got.raw = raw) },
+        grant,
+        signal,
+        { bypassConcurrency: true, reauthAttempted: true, renewalProof: true },
+      )
+      const body = got.raw?.bodyTruncated === false ? got.raw.body : ''
+      const atoms = res.wireAuth?.wireCredentialAtoms ?? []
+      return { status: res.status, mediaType: res.mediaType, body, atoms }
+    }
+    const reads = this.authCustody.identityReads
+    const inFlight = this.renewalProofs.get(jar.jarKey)
+    if (inFlight !== undefined) return inFlight
+    const proof = settleUnprovenRenewal({ runKey, store, ledger, reads, wouldSend, ask, event })
+      .catch((err: unknown) => {
+        event(
+          RENEWAL_PROOF_FAILED_EVENT,
+          'The identity read of a renewed session cookie failed; the cookie stays unattested.',
+          { persona: personaHandle, errorClass: err instanceof Error ? err.name : typeof err },
+        )
+      })
+      .finally(() => this.renewalProofs.delete(jar.jarKey))
+    this.renewalProofs.set(jar.jarKey, proof)
+    return proof
   }
 
   /** Audit the observed status, feed the origin/route breaker, and project the public observation. */
