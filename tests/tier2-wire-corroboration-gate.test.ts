@@ -60,9 +60,8 @@ import {
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { bodylessExchange } from './helpers/run-wire-summaries.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { reviewedWitness } from './helpers/lead-witness.ts'
+import { reviewedAmong } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -485,23 +484,10 @@ test('(6a) a sealed lead whose target turned 404 -> 2xx across a served write ab
   const sealed = earlyExit([])
   type Row = readonly [who: string, method: string, path: string, status: number]
   const judge = (hits: readonly Row[]): string => {
-    const rows = hits.map(([personaHandle, method, pathAndQuery, status], i) => ({
-      id: `x${i}`,
-      origin: ORIGIN,
-      method,
-      pathAndQuery,
-      personaHandle,
-      status,
+    const rows = hits.map(([who, method, path, status], i) => ({
+      ...{ id: `x${i}`, origin: ORIGIN, method, path, who, status },
     }))
-    const storage = {
-      findingsRepo: { listRunBrokerOriginRows: () => rows },
-      getExchange: bodylessExchange,
-      listKernelInputSnapshots: () => [{ id: 'kis-1', snapshotJson: JSON.stringify(sealed) }],
-      createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-    }
-    return settledKindOf(
-      reviewedWitness(storage, 'run-1', { kisSnapshotId: 'kis-1', admitClass: 'premise_gap' }).wire,
-    )
+    return settledKindOf(reviewedAmong(rows, sealed).wire)
   }
   const WRITE: Row = ['victim', 'POST', '/api/v1/anything', 200]
   const flip = (from: number, path = DOC, who = 'attacker'): readonly Row[] => [

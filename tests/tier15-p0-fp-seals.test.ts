@@ -46,15 +46,14 @@ import {
   DEFENSE_ATTORNEY_LABELS,
   type LabelPermutation,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
-import {
-  saveKernelInputSnapshot,
-  type KernelInputSnapshotV1,
-  type KisCanary,
-  type KisFact,
-  type KisPersona,
+import type {
+  KernelInputSnapshotV1,
+  KisCanary,
+  KisFact,
+  KisPersona,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
-import { reviewedWitness } from './helpers/lead-witness.ts'
+import { reviewedAmong } from './helpers/lead-witness.ts'
 import { rankedAbove } from './helpers/wire-dominance.ts'
 
 const ORIGIN = 'http://app-a.test'
@@ -466,23 +465,6 @@ test('F8: a grant touching the probe abstains at $0 whether or not the kernel ci
   assert.equal(gate(withGrant('/api/teams/3/shares', 'other_reason')), 'ok')
 })
 
-/** The exact capsule JSON the production writer persists. */
-function persistedJsonOf(snapshot: KernelInputSnapshotV1): string {
-  let json = ''
-  const saved = saveKernelInputSnapshot(
-    {
-      insertKernelInputSnapshot: row => {
-        json = row.snapshotJson
-        return { ...row, id: 'kis', attemptIndex: 0, createdAt: '' }
-      },
-    },
-    snapshot,
-    { runId: 'run-1' },
-  )
-  assert.ok(saved.saved)
-  return json
-}
-
 test('F8b: a sealed read is never argued past a mid-run role change no prove round saw', () => {
   type Hit = readonly [id: string, who: string, method: string, path: string, status: number]
   const PROBE: Hit = ['probe', 'member_a', 'GET', '/api/projects/7', 200]
@@ -493,34 +475,17 @@ test('F8b: a sealed read is never argued past a mid-run role change no prove rou
   ]
   const EARLY: Hit = ['x-early', 'member_a', 'GET', '/api/projects/7', 403]
   const PROMOTE: Hit = ['x-role', 'owner_a', 'PATCH', '/api/teams/3', 200]
-  const snapshotJson = persistedJsonOf(
-    capsule(
-      [PROBE, PEER].map(([id, who, method, path, status]) =>
-        fact(id, who, method, path, status, { id: 7 }),
-      ),
-      { claims: { controls: ['x-peer'] } },
+  const sealed = capsule(
+    [PROBE, PEER].map(([id, who, method, path, status]) =>
+      fact(id, who, method, path, status, { id: 7 }),
     ),
+    { claims: { controls: ['x-peer'] } },
   )
   const judge = (hits: readonly Hit[]): string => {
-    const rows = [...RANKING, ...hits].map(([id, personaHandle, method, pathAndQuery, status]) => ({
-      id,
-      origin: ORIGIN,
-      method,
-      pathAndQuery,
-      personaHandle,
-      status,
-      reqHeaders: {},
-      respHeaders: { 'content-type': 'application/json' },
-      sealedBody: { kind: 'complete', text: '{"id":7}' },
+    const rows = [...RANKING, ...hits].map(([id, who, method, path, status]) => ({
+      ...{ id, origin: ORIGIN, method, path, who, status, body: '{"id":7}' },
     }))
-    const storage = {
-      findingsRepo: { listRunBrokerOriginRows: () => rows },
-      getExchange: (_run: string, id: string) => rows.find(r => r.id === id),
-      listKernelInputSnapshots: () => [{ id: 'kis-0', snapshotJson }],
-      createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
-    }
-    const lead = { kisSnapshotId: 'kis-0', admitClass: 'premise_gap' }
-    const { wire } = reviewedWitness(storage, 'run-1', lead)
+    const { wire } = reviewedAmong(rows, sealed)
     return wire.kind === 'refused' ? wire.reason : 'ok'
   }
   assert.equal(judge([PROBE, PEER]), 'ok', 'an untainted run keeps the lead')

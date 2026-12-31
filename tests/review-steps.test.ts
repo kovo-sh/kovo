@@ -2,14 +2,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
 import { buildPostLoopPhase } from '../src/server/observability/post-loop-timeline.ts'
 import { buildReviewPage } from '../src/server/observability/post-loop-review-page.ts'
-import type { RunTimelineEvent } from '../src/server/observability/step-record.ts'
 import {
   durationOf,
   expandedOf,
@@ -21,6 +20,7 @@ import {
   timeText,
   type TimelineRow,
 } from '../tools/run-viewer/ui/run-timeline/model.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { LINES, openReviewRun, reviewed } from './helpers/review-steps-run.ts'
 
 // Node strips types but does not compile JSX.
@@ -44,15 +44,11 @@ const FLAW = { kind: 'settled', result: { kind: 'flaw_seen_live' } } as const
 const CLEARED = { kind: 'settled', result: { kind: 'no_violation' } } as const
 const GROUPS = ['post_loop_review', 'review_leads', 'review_leads~2']
 
-/** One run, recorded in memory. Times are milliseconds after its start. */
+/** One run, recorded in the run store. Times are milliseconds after its start. */
 function run() {
-  const events: RunTimelineEvent[] = []
-  const recording = openReviewRun(
-    { event: (_run, kind, _message, detail) => void events.push({ kind, detail }) },
-    'run-a',
-    T0,
-  )
-  const phasesOf = (executing = false) => [buildPostLoopPhase(events, String, executing).phase]
+  const { store, events } = realRunStore(after, { runs: ['run-a'] })
+  const recording = openReviewRun(store, 'run-a', T0)
+  const phasesOf = (executing = false) => [buildPostLoopPhase(events(), String, executing).phase]
   /** Every row with every review open. */
   const rows = (executing = false): TimelineRow[] => {
     const phases = phasesOf(executing)
@@ -180,7 +176,7 @@ test('a closed review names its waiting from one second on', () => {
     verdict(a)
     all.at(4_000 + waitedMs)
     review.settled(a, CLEARED)
-    const phase = buildPostLoopPhase(all.events, String, false, () => kind).phase
+    const phase = buildPostLoopPhase(all.events(), String, false, () => kind).phase
     return timeText(leadOf(timelineRows([phase], new Set(GROUPS))), T0)
   }
   assert.equal(closedAfter(348, 'not_recorded'), '4.3 s')
@@ -258,7 +254,7 @@ test('2b. a case asked again under the same packet keeps its two reviews apart, 
     ['Waiting for the second review', '', 1_000, 2_000],
     ['Second review', 'ok', 2_000, 3_000],
   ])
-  const page = buildReviewPage(all.events, leadOf(all.rows()).id, String, null)
+  const page = buildReviewPage(all.events(), leadOf(all.rows()).id, String, null)
   assert.deepEqual([page?.turns.length, page?.second?.firstTurnCount], [2, 1])
   checkTotals(all)
 })

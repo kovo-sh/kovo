@@ -11,6 +11,7 @@ import test, { after, describe } from 'node:test'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildSessionStaticSurface } from '../src/server/orchestration/session-static-surface.ts'
 import type { Run } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const roots: string[] = []
 after(() => {
@@ -55,34 +56,18 @@ const MONOREPO: Record<string, string> = {
   }),
 }
 
-interface RecordedEvent {
-  readonly kind: string
-  readonly detail: Record<string, unknown>
-}
+const RUN = { id: 'run_session_surface' } as Run
 
-function fakeGraph(
-  signal = new AbortController().signal,
-  directory?: string,
-): {
-  graph: LiveRunGraph
-  events: RecordedEvent[]
-} {
-  const events: RecordedEvent[] = []
-  const storage = {
-    event: (_runId: string, kind: string, _message: string, detail: Record<string, unknown>) => {
-      events.push({ kind, detail })
-    },
-  }
-  const store = directory === undefined ? storage : { ...storage, directory }
+/** What the surface reads of a run's graph, over the run store. */
+function graphOf(signal = new AbortController().signal) {
+  const { store, events } = realRunStore(after, { runs: [RUN.id] })
   return { graph: { signal, storage: store } as unknown as LiveRunGraph, events }
 }
-
-const RUN = { id: 'run_session_surface' } as Run
 
 describe('session static surface', () => {
   test('one pass over every workspace unit: route IR spans sibling apps; counts-only telemetry', () => {
     const root = fixture(MONOREPO)
-    const { graph, events } = fakeGraph()
+    const { graph, events } = graphOf()
     const surface = buildSessionStaticSurface({
       graph,
       run: RUN,
@@ -96,14 +81,14 @@ describe('session static surface', () => {
       ['docs', 'web'],
       'the host never guesses a deployed sub-app: both sibling apps contribute route IR',
     )
-    const kinds = events.map(e => e.kind)
+    const kinds = events().map(e => e.kind)
     assert.equal(kinds.filter(k => k === 'session.static_surface.built').length, 1)
     assert.equal(
       kinds.some(k => k.startsWith('session.sink_compiler.hypotheses')),
       false,
       'the session surface runs no sink-hypothesis compiler walk',
     )
-    const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
+    const built = events('session.static_surface.built')[0]!.detail
     assert.equal(built.routeIrRecords, 2)
     // Retired static extractors: no obligation / policy / sink-index telemetry.
     for (const retired of [
@@ -133,7 +118,7 @@ describe('session static surface', () => {
       'no sink index staged and no grammar worker phase',
     )
     // Secret-free, counts-only telemetry: no repo paths or source text in any event detail.
-    assert.ok(!JSON.stringify(events).includes('apps/'), 'no repo paths in telemetry')
+    assert.ok(!JSON.stringify(events()).includes('apps/'), 'no repo paths in telemetry')
     assert.equal(kinds.includes('session.advisory_stage.degraded'), false)
   })
 
@@ -143,7 +128,7 @@ describe('session static surface', () => {
         'type Query {\n  project(id: ID!): Project\n}\n\ntype Mutation {\n  archiveProject(id: ID!): Project\n}\n',
       'api/resolvers.ts': 'export const typeDefs = gql`\n  type Query {\n    hidden: Int\n  }\n`\n',
     })
-    const { graph, events } = fakeGraph()
+    const { graph, events } = graphOf()
     const surface = buildSessionStaticSurface({
       graph,
       run: RUN,
@@ -156,15 +141,15 @@ describe('session static surface', () => {
       surface.diskSdlOperations.map(o => `${o.type}.${o.field}@${o.file}:${o.line}`),
       ['Query.project@schema/app.graphql:2', 'Mutation.archiveProject@schema/app.graphql:6'],
     )
-    const built = events.find(e => e.kind === 'session.static_surface.built')!.detail
+    const built = events('session.static_surface.built')[0]!.detail
     assert.equal(built.sdlOperations, 2)
     assert.equal(built.sdlTruncated, false)
     assert.equal(built.reposIndexed, 1, 'the SDL walk counts toward repo coverage')
-    assert.ok(!JSON.stringify(events).includes('app.graphql'), 'telemetry stays counts-only')
+    assert.ok(!JSON.stringify(events()).includes('app.graphql'), 'telemetry stays counts-only')
   })
 
   test('a passed deadline degrades every stage (aborted) and never walks the repo', () => {
-    const { graph, events } = fakeGraph()
+    const { graph, events } = graphOf()
     const surface = buildSessionStaticSurface({
       graph,
       run: RUN,
@@ -174,12 +159,12 @@ describe('session static surface', () => {
       deadlineMs: Date.now() - 1,
     })
     assert.equal(surface.routeIr.length + surface.diskSdlOperations.length, 0)
-    const degraded = events.filter(e => e.kind === 'session.advisory_stage.degraded')
+    const degraded = events('session.advisory_stage.degraded')
     assert.ok(degraded.length > 0, 'degraded stages are reported, never silent')
   })
 
   test('black-box and aborted runs produce an empty surface with zero events', () => {
-    const blackBox = fakeGraph()
+    const blackBox = graphOf()
     const empty = buildSessionStaticSurface({
       graph: blackBox.graph,
       run: RUN,
@@ -189,10 +174,10 @@ describe('session static surface', () => {
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(empty.routeIr.length + empty.diskSdlOperations.length, 0)
-    assert.equal(blackBox.events.length, 0)
+    assert.equal(blackBox.events().length, 0)
     const controller = new AbortController()
     controller.abort()
-    const aborted = fakeGraph(controller.signal)
+    const aborted = graphOf(controller.signal)
     const none = buildSessionStaticSurface({
       graph: aborted.graph,
       run: RUN,
@@ -202,6 +187,6 @@ describe('session static surface', () => {
       deadlineMs: Number.POSITIVE_INFINITY,
     })
     assert.equal(none.routeIr.length, 0)
-    assert.equal(aborted.events.length, 0)
+    assert.equal(aborted.events().length, 0)
   })
 })
