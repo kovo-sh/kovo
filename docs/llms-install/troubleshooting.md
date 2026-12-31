@@ -357,7 +357,8 @@ instead. A host that stays blocked even then has a private address, or is a vend
   started: on macOS and Linux Kovo does not see it until the agent is restarted from a new shell.
 - A key that another tool saved is used only after `kovo setup --json --found-key yes`. `kovo setup --json --found-key no`
   signs in for another key instead, also after Kovo has saved the one it found. When OpenRouter refuses a found key,
-  `data.message` says which one it was, and setup goes on to the next key or the sign-in.
+  `data.message` says which one it was, and setup goes on to the next key or the sign-in. A yes is only about the key of the last
+  question: ask the user again when setup asks about another one.
 - A user who already has a key can pipe it in themselves: `kovo setup --json --key-stdin` reads it from stdin (never
   put it on argv or in the chat).
 - The user wants to add the key later: run `kovo setup --json --skip-model-key`. `kovo status --json` then shows
