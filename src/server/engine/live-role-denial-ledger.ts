@@ -153,8 +153,8 @@ export class LiveRoleDenialLedger {
   private readonly count: (counter: LiveRoleDenialCounter) => void
   private readonly maxPairs: number
   private readonly index = new Map<string, Classified[]>()
-  /** Pair identity -> its LATEST `records` index (re-witnesses append; earlier windows stay recorded verbatim). */
-  private readonly pairAt = new Map<string, number>()
+  /** Pair identity -> its LATEST record (re-witnesses append; earlier windows stay recorded until `makeRoom`). */
+  private readonly latest = new Map<string, LedgerRecord>()
   private readonly records: LedgerRecord[] = []
   /** DJ-SDR S2: every fed exchange per origin (anonymous / tenantless included). */
   private readonly transcript: SameOriginTranscriptLog
@@ -221,7 +221,7 @@ export class LiveRoleDenialLedger {
   }
 
   /**
-   * Plain-data denial witnesses (`owner`, `member` exchanges): the full re-witness history in record order.
+   * Plain-data denial witnesses (`owner`, `member` exchanges): the re-witness history in record order (`makeRoom`).
    */
   witnesses(filter?: {
     readonly origin?: string
@@ -288,7 +288,7 @@ export class LiveRoleDenialLedger {
   dispose(): void {
     this.forks.dispose()
     this.index.clear()
-    this.pairAt.clear()
+    this.latest.clear()
     this.records.length = 0
     this.transcript.dispose()
   }
@@ -345,21 +345,31 @@ export class LiveRoleDenialLedger {
     const kind = denialKindOf(o, memberClass)
     if (!kind) return false
     const pairKey = `${o.key}|${o.credKey}|${m.credKey}|${kind}|${o.carriage}>${m.carriage}`
-    const at = this.pairAt.get(pairKey)
     // Fresh re-witness: a same-shape pair (same member class) whose window opens later is APPENDED, never written over
     // the earlier one: a post-probe re-hit must not erase the pre-probe window the kernel orders against (the prove host
     // keeps witnesses before its probe and leads with the freshest). Admission stays lazy (`antiForgeryAdmitted` over
     // every indexed observation), so nothing refuting is dropped.
-    const prev = at === undefined ? null : this.records[at]!
+    const prev = this.latest.get(pairKey)
     if (prev && (prev.memberClass !== memberClass || prev.windowStart >= Math.min(o.seq, m.seq)))
       return false
-    if (this.records.length >= this.maxPairs) {
-      this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
-      return false
-    }
-    this.pairAt.set(pairKey, this.records.length)
-    this.records.push(this.buildRecord(pairKey, o, m, memberClass, kind))
+    if (!this.makeRoom()) return false
+    const record = this.buildRecord(pairKey, o, m, memberClass, kind)
+    this.latest.set(pairKey, record)
+    this.records.push(record)
     if (!prev) this.count(LIVE_DENIAL_LEDGER_PAIRS_RECORDED)
+    return true
+  }
+
+  /**
+   * Room for one more record. At `maxPairs` the oldest superseded re-witness window goes first, so polling one request
+   * never keeps a new pair out; `false` once every record is its pair's only or latest one. Either loss is counted.
+   */
+  private makeRoom(): boolean {
+    if (this.records.length < this.maxPairs) return true
+    this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
+    const superseded = this.records.findIndex(r => this.latest.get(r.pairKey) !== r)
+    if (superseded < 0) return false
+    this.records.splice(superseded, 1)
     return true
   }
 
@@ -414,7 +424,7 @@ export class LiveRoleDenialLedger {
 
   /** Each admitted pair identity's latest re-witness (admission inputs are identical across one identity's history). */
   private latestAdmitted(): readonly LedgerRecord[] {
-    return this.admittedRecords().filter(r => this.records[this.pairAt.get(r.pairKey)!] === r)
+    return this.admittedRecords().filter(r => this.latest.get(r.pairKey) === r)
   }
 
   private latestRolePairs(): readonly LiveRoleDenialPair[] {

@@ -9,7 +9,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
+import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
+import {
+  LIVE_DENIAL_LEDGER_TRUNCATED,
+  LiveRoleDenialLedger,
+} from '../src/server/engine/live-role-denial-ledger.ts'
 import {
   type SequentialDenialExchange,
   recordSequential,
@@ -97,4 +101,49 @@ test('refutation: an owner denied under the member carriage refutes the carriage
   recordSequential(ledger, csrf('owner', 403, 34, false))
   assert.equal(ledger.pairsRecorded, 0)
   assert.deepEqual(ledger.witnesses(), [])
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The pair ceiling: re-witness history gives way to a new pair, never the reverse.
+// ---------------------------------------------------------------------------------------------------------------------
+/** Poll one request until its re-witness windows alone reach the ceiling; the last member exchange it recorded. */
+function pollToCeiling(ledger: LiveRoleDenialLedger): SequentialDenialExchange {
+  let last = hop('member', 403, 2)
+  for (let i = 0; i < LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxPairs; i += 1) {
+    recordSequential(ledger, hop('owner', 200, 10 * i + 1))
+    last = hop('member', 403, 10 * i + 2)
+    recordSequential(ledger, last)
+  }
+  return last
+}
+
+test('ceiling: polling one denied request never keeps a new pair out (QA 365d135ed)', () => {
+  const counts = new Map<string, number>()
+  const ledger = ledgerOf(counts)
+  const { maxPairs } = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
+  const last = pollToCeiling(ledger)
+  assert.equal(ledger.witnesses().length, maxPairs)
+  assert.ok((counts.get(LIVE_DENIAL_LEDGER_TRUNCATED) ?? 0) > 0, 'dropped windows are counted')
+  assert.equal(ledger.pairs()[0]?.memberExchangeId, last.exchangeId, 'the polled pair stays fresh')
+
+  const other = { pathAndQuery: '/api/orgs/org-a/billing' }
+  const denied = hop('member', 403, 90_002, other)
+  recordSequential(ledger, hop('owner', 200, 90_001, other))
+  recordSequential(ledger, denied)
+  assert.deepEqual(
+    ledger.pairs().map(p => p.memberExchangeId),
+    [last.exchangeId, denied.exchangeId],
+  )
+  assert.equal(ledger.witnesses().length, maxPairs, 'the ceiling still holds')
+})
+
+test('ceiling: a pair admitted by dropping history is still refuted by the member own 2xx', () => {
+  const ledger = ledgerOf()
+  pollToCeiling(ledger)
+  recordSequential(ledger, post('owner', 200, 90_001))
+  recordSequential(ledger, post('member', 403, 90_002))
+  assert.equal(ledger.pairsRecorded, 2)
+  recordSequential(ledger, post('member', 200, 90_003))
+  assert.equal(ledger.pairsRecorded, 1)
+  assert.ok(ledger.witnesses().every(w => w.method === 'GET'))
 })
