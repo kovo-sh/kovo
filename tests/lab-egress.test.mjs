@@ -338,9 +338,7 @@ test('boot: internal lab networks on fixed subnets, the gate as name server and 
   assert.deepEqual(gateSvc.cap_drop, ['ALL'])
   const config = JSON.parse(gateSvc.environment.KOVO_EGRESS_GATE)
   assert.equal(config.phase, 'runtime')
-  assert.deepEqual(config.relays, [
-    { listen: 20000, address: null, host: 'web', port: 3000 },
-  ])
+  assert.deepEqual(config.relays, [{ listen: 20000, address: null, host: 'web', port: 3000 }])
   for (const allowed of ['maps.example.com', 'cache', 'db', 'mock-idp', 'mock-smtp', 'kovo-ext'])
     assert.ok(config.allow.includes(allowed), `runtime allows ${allowed}`)
   for (const refused of ['registry.npmjs.org', 'api.stripe.com', 'localhost'])

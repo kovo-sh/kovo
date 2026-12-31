@@ -46,7 +46,10 @@ const clients = {
       'drizzle/0000_first.sql': 'create table by_kit (id int)',
     })
     // It ends with 1 and tells nobody why.
-    const failed = ({ code, stdout }) => ({ stdout, isSilent: code === 1 && !/error/i.test(stdout) })
+    const failed = ({ code, stdout }) => ({
+      stdout,
+      isSilent: code === 1 && !/error/i.test(stdout),
+    })
     const kit = run('node_modules/.bin/drizzle-kit', ['migrate'], app).catch(failed)
     const { stdout, isSilent } = await kit
     if (!stdout.includes("Using 'pg' driver")) throw new Error('drizzle-kit took another driver')

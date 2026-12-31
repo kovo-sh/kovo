@@ -35,7 +35,9 @@ import {
   withServiceRoutes,
 } from '../packages/cli/src/lab-sign-in-services.mjs'
 import { GATE_IMAGE } from '../packages/cli/src/node-image.mjs'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import { engineRun, hardened, PG, probeEngines, scratchDir } from './helpers/container-engines.ts'
+import { fromTest } from './helpers/disposable.ts'
 import { docker, needsDocker } from './helpers/real-emulate.mjs'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -166,37 +168,36 @@ test('a full database is one line in the log each time it begins, whichever way 
 })
 
 /** Postgres' two requests before a first message, and a first message that names whatever a client likes. */
-const request = code => Buffer.from([0, 0, 0, 8, ...[24, 16, 8, 0].map(bits => (code >> bits) & 255)])
+const request = code =>
+  Buffer.from([0, 0, 0, 8, ...[24, 16, 8, 0].map(bits => (code >> bits) & 255)])
 const [ASKS_TLS, ASKS_GSS] = [request(80877103), request(80877104)]
 const words = Buffer.from('user\0reader\0database\0other\0host\0decoy.test\0port\x005999\0\0')
 const FIRST = Buffer.concat([Buffer.from([0, 0, 0, words.length + 8, 0, 3, 0, 0]), words])
 
-const read = (socket, count) => take(socket, count, AbortSignal.timeout(10_000))
+const read = (socket, count) => take(socket, count, new AbortController().signal)
 
 /** The lab's gate, `kovo-neon`'s port behind it, and behind that a database that says back what it hears. */
 async function portOfNeon(t) {
-  const listening = async server => {
-    await once(server.listen(0, '127.0.0.1'), 'listening')
-    return server.address().port
-  }
   const held = new Set()
-  const database = net.createServer(socket => {
+  const echo = socket => {
     held.add(socket.on('error', () => {}))
     socket.once('close', () => held.delete(socket))
     socket.pipe(socket)
-  })
+  }
+  const database = await listenDisposableStream(fromTest(t), echo, {})
   const ca = createLabCa('app-a', Date.now())
   const lines = []
-  const address = { host: '127.0.0.1', port: await listening(database) }
+  const address = { host: '127.0.0.1', port: database.port }
   const front = postgresPort(address, issueLeaf(ca, [DATABASE_HOST], Date.now()), line =>
     lines.push(line),
   )
+  await once(front.server.listen(0, '127.0.0.1'), 'listening')
   const relay = { listen: 0, address: '127.0.0.1', host: '127.0.0.1' }
   const closed = { port: 0, allow: [], resolve: [], dns: [], tls: null, http: null, fakes: [] }
   const gate = await startGate(
     {
       ...{ phase: 'runtime', ...closed, beyond: { kind: 'refuse' } },
-      relays: [{ ...relay, port: await listening(front.server) }],
+      relays: [{ ...relay, port: front.server.address().port }],
     },
     () => {},
   )
@@ -218,8 +219,7 @@ async function portOfNeon(t) {
   }
   t.after(async () => {
     front.stop()
-    database.close()
-    for (const socket of [...held, ...clients]) socket.destroy()
+    for (const socket of clients) socket.destroy()
     await gate.close()
   })
   return { at, ca: [ca.cert], connect, secured, held, lines, front, database }
@@ -297,7 +297,7 @@ test('port 5432: words in clear behind a request for TLS, and a database that is
   assert.match(lines[0], /^a database connection failed: ERR_SSL_\w+$/)
   assert.equal(held.size, 0)
 
-  database.close()
+  await database.close()
   const late = await secured(ca, await connect())
   late.write(FIRST)
   await closing(late)
@@ -348,7 +348,10 @@ test('the block without `auth` gives the driver its two hosts, and nothing of Ne
   assert.deepEqual(entry.container(on, model).service.environment, {})
   assert.deepEqual(checkServicesLab(services, model), { kind: 'fine' })
   const [{ note, untested }] = serviceReports(services, [], 'plain')
-  assert.match(note, /^Neon's database: .*every other client.*postgresql:\/\/<user>:<password>@ep-kovo-lab\./)
+  assert.match(
+    note,
+    /^Neon's database: .*every other client.*postgresql:\/\/<user>:<password>@ep-kovo-lab\./,
+  )
   assert.ok(!/Better Auth|lab-db-pw/.test(note))
   assert.ok(!untested.some(what => /sign-in|driver'?s? own/.test(what)))
 
