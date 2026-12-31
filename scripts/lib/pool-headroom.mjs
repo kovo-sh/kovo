@@ -6,16 +6,19 @@
  *
  * Headroom (`computeHeadroom`):
  *  - reserve: interactive nodes (`local`) keep 40% of cores + 16 GiB for the desktop; headless keep 15% + 6 GiB.
- *  - CPU uses max(busy, untracked heavy reserve) + in-flight predicted cores, where busy = the measured instant busy
- *    cores (`pressure.cpuBusyRatio * nproc`, a 200ms `/proc/stat` delta; POOL-INSTANT-CPU a) and falls back to
+ *    compute-pool.json `reserveCoresRatio` sets the cores per machine. On a headless node it is the ONE dial for how full
+ *    standard jobs may make the CPU (`cpuMargin: 'reserve'`): 0.15 lets the node get about 85% busy; 0.34 gives back the
+ *    limit from before 2026-12-31 (about 66% busy: 0.15 plus a 22% free share of the rest).
+ *  - CPU uses max(busy, untracked heavy reserve) + in-flight predicted cores, where busy = the measured busy cores
+ *    (`pressure.cpuBusyRatio * nproc`, a `/proc/stat` delta over several seconds; pool-psi-probe) and falls back to
  *    `load1` only when the probe could not sample it (the 1-minute EMA lags a finished gate by minutes). The untracked reserve is the per-kind
  *    ramped active-CPU weight of probed heavy groups (pool-heavy-procs.mjs `kindCores`) minus the `jobs` the caller
  *    already tracks in flight (the lightest groups are treated as tracked, so the estimate stays conservative).
  *    A legacy total-only census (old remote probes) falls back to HEAVY_PROC_BURST_CORES per group.
  *  - Fast pressure (`node.pressure`, pool-psi-probe.mts `computeFastPressureCeiling`): `/proc/pressure/{cpu,memory,io}`
  *    `some` (CPU: avg10 alone, so a finished burst stops capping in ~10s; memory / IO: max(avg10, avg60)) plus
- *    `/proc/stat` procs_running / procs_blocked (local + remote) cap the ratios:
- *    cpu <= min(1 - cpu%, 1 - (R - 1) / cores), ram <= 1 - MEM_PSI_WEIGHT * mem%, and the IO ceiling
+ *    `/proc/stat` procs_blocked (local + remote) cap the ratios:
+ *    cpu <= 1 - cpu%, ram <= 1 - MEM_PSI_WEIGHT * mem%, and the IO ceiling
  *    min(1 - io%, 1 - D / cores) caps the effective ratio. A host without /proc/pressure fails open (never caps).
  *
  * SCHEDULER-TURBO (real-utilization headroom, all placement paths share it through `billedProfile`/`selectNode`):
@@ -151,7 +154,6 @@ export function nodePressureCeiling(node) {
     cpuPeak: p?.cpu?.avg10 ?? p?.cpu?.peak,
     memPeak: p?.memory?.peak,
     ioPeak: p?.io?.peak,
-    procsRunning: p?.procsRunning,
     procsBlocked: p?.procsBlocked,
     cores: node.nproc,
   })
@@ -203,11 +205,11 @@ function measuredBusyCores(node) {
   return ratio * node.nproc
 }
 
-/** Weight of the 1-minute load average (capped at nproc) as a floor under the 200 ms busy-core sample. */
+/** Weight of the 1-minute load average (capped at nproc) as a floor under the busy-core sample. */
 export const LOAD1_FLOOR_WEIGHT = 0.65
 
 /**
- * Dual-horizon CPU load of one node: `max(busyCores, min(load1, nproc) * LOAD1_FLOOR_WEIGHT)` so a 200 ms I/O lull
+ * Dual-horizon CPU load of one node: `max(busyCores, min(load1, nproc) * LOAD1_FLOOR_WEIGHT)` so a short I/O lull
  * on a loaded node cannot masquerade as free cores; whichever horizon is present stands alone, else 0.
  */
 export function dualHorizonCpuLoad(node, busyCores = measuredBusyCores(node)) {
@@ -545,6 +547,9 @@ function remoteWorkerRamFits(node, inflight, headroom, needRamGb, minRatio) {
 
 /**
  * Pick the node for one resolved job profile. `inflightByNode` maps node name -> { cores, ramGb, jobs }.
+ * `minHeadroom` is the free share RAM, memory pressure, IO and CPU must keep. `cpuMargin: 'reserve'` (pool-node-select:
+ * standard jobs) replaces it for CPU on a headless node: the billed cores must fit into the cores free after the reserve,
+ * and into the share of them that CPU pressure leaves.
  * `lastPlacedAt` maps node name -> epoch ms of its last placement (LRP tie-break).
  * `gateDemand`: the ledger's fresh merge-gate demand. pool-admission-order `priorityHold` turns it into a
  * `gate_priority` wait for `worker`-class jobs (never `lightweight` ones) whose candidate nodes overlap the gate's
@@ -557,7 +562,13 @@ export function selectNodeForProfile(
   nodes,
   prof,
   inflightByNode = {},
-  { minHeadroom = MIN_HEADROOM, lastPlacedAt = {}, gateDemand = null, lightweight = false } = {},
+  {
+    minHeadroom = MIN_HEADROOM,
+    cpuMargin = 'ratio',
+    lastPlacedAt = {},
+    gateDemand = null,
+    lightweight = false,
+  } = {},
 ) {
   const workloadClass = prof.workloadClass ?? 'worker'
   const gateHold = priorityHold({ workloadClass, gateDemand, lightweight })
@@ -596,18 +607,21 @@ export function selectNodeForProfile(
       rejected.push({ node: node.name, reason: 'insufficient_ram' })
       return
     }
+    const reserveOnly = cpuMargin === 'reserve' && !node.interactive
     const fit = hv => {
-      const coresFit = hv.freeCores >= Math.min(needCores, hv.usableCores)
+      const cpuNeed = Math.min(needCores, hv.usableCores)
+      const coresFit = hv.freeCores >= cpuNeed
+      const cpuOk = reserveOnly
+        ? hv.usableCores > 0 && hv.psiCpuCeiling * hv.usableCores >= cpuNeed
+        : hv.freeCpuRatio >= minRatio
       const ramFit = remoteRamFit === true || hv.freeRamGb >= Math.min(needRamGb, hv.usableRamGb)
-      const minResourceRatio =
-        remoteRamFit === true ? Math.min(hv.freeCpuRatio, hv.ioCeiling) : hv.effectiveFreeRatio
       // The remote worker RAM budget already judged free RAM and memory pressure against the floor.
       const ramRatio = remoteRamFit === true ? 1 : hv.freeRamRatio
-      const cpuShortOnly = ramFit && Math.min(ramRatio, hv.ioCeiling) >= minRatio
+      const restOk = ramFit && Math.min(ramRatio, hv.ioCeiling) >= minRatio
       return {
         coresFit,
-        cpuShortOnly,
-        eligible: coresFit && ramFit && minResourceRatio >= minRatio,
+        cpuShortOnly: restOk,
+        eligible: coresFit && cpuOk && restOk,
       }
     }
     // Live merge-gate cores stay off-limits to lower classes (pool-gate-core-reserve.mts).
