@@ -40,13 +40,14 @@ const TOKEN = {
 const PEER_EMAIL = 'peer.person@app-a.test'
 const FACT = 'live vault credential matched in response (host-attested)'
 
-const persona = (handle: string, over: Partial<ResolvedPersona>): ResolvedPersona => ({
-  ...{ id: handle, handle, roleLabel: 'member', tenantRef: 'team-a', parentTenantRef: null },
-  ...{ platformScope: 'tenant', privilege: null, originAllowlist: [ORIGIN], headerName: null },
-  ...{ authKind: 'bearer', loginConfig: null, credentialId: handle, canaryMarkers: [] },
-  ...{ secret: '', secretPath: '', secretMtimeMs: 0, secretIno: 0, secretHistory: [] },
-  ...({ ...over } as object),
-}) as ResolvedPersona
+const persona = (handle: string, over: Partial<ResolvedPersona>): ResolvedPersona =>
+  ({
+    ...{ id: handle, handle, roleLabel: 'member', tenantRef: 'team-a', parentTenantRef: null },
+    ...{ privilege: null, originAllowlist: [ORIGIN], headerName: null },
+    ...{ authKind: 'bearer', loginConfig: null, credentialId: handle, canaryMarkers: [] },
+    ...{ secret: '', secretPath: '', secretMtimeMs: 0, secretIno: 0, secretHistory: [] },
+    ...over,
+  }) as ResolvedPersona
 
 const vaultOf = (...personas: readonly ResolvedPersona[]): readonly NamedSecret[] => {
   return personaSecrets(new Map(personas.map(p => [p.handle, p])))
@@ -69,7 +70,12 @@ function snapshotOf({ body, secrets = BEARERS, probed = {}, plane }: Round): Ker
   const raw = { headers: json, body: JSON.stringify(body) }
   const served = plane === 'raw' ? raw : exactScrubbedWireView(raw, secrets)
   // Each persona signs in with its own token: its owner sending a credential never hides the match.
-  const fact = (exchangeId: string, who: keyof typeof TOKEN, status: number, over: Partial<KisFact>) =>
+  const fact = (
+    exchangeId: string,
+    who: keyof typeof TOKEN,
+    status: number,
+    over: Partial<KisFact>,
+  ) =>
     ({
       ...{ exchangeId, seq: null, origin: ORIGIN, method: 'GET', path: '/api/docs/7', status },
       ...{ actorPersona: who, actorTenant: 'team-a', actorRole: 'member' },
@@ -185,12 +191,9 @@ for (const plane of ['raw', 'persisted'] as const)
     test("CLEAN: another persona's email address is no credential", () =>
       assertNoFact({ body: { id: 7, email: PEER_EMAIL }, secrets: LOGIN_PEER, plane }))
 
-    test('CLEAN: a value both personas hold is the actor\'s own too', () => {
+    test("CLEAN: a value both personas hold is the actor's own too", () => {
       const shared = 'dummy-shared-client-key-31337'
-      const secrets = vaultOf(
-        persona(ACTOR, { secret: shared }),
-        persona(PEER, { secret: shared }),
-      )
+      const secrets = vaultOf(persona(ACTOR, { secret: shared }), persona(PEER, { secret: shared }))
       assertNoFact({ body: { id: 7, token: shared }, secrets, plane })
       assertNoFact({ body: { id: 7, token: shared }, secrets: secrets.toReversed(), plane })
     })
