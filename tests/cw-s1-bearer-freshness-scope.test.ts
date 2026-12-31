@@ -1,7 +1,7 @@
 /**
  * Which earlier exchange makes a `kovo.jar({ bearer })` token stale (`prove-auth-jar-bearer.ts`):
  *  - on one custody, over the real run broker, fact log and dispatch ledger: later readbacks, a sibling fork's own mint
- *    of the same token and cut responses elsewhere keep a mint; anything that could show a standing key refuses it;
+ *    of the same token and responses cut after either mint keep it; anything that could show a standing key refuses it;
  *  - end to end, over live loopback forks: forks that mint the same token confirm an elevation, and a login serving the
  *    key the live target publishes never does.
  */
@@ -165,12 +165,20 @@ describe('a fresh token stays fresh', () => {
     assert.equal(mintAfter(t, landed(FORK_A, MINT, USE, LISTING, MINT)), 'minted')
   })
 
+  it('a response of a sibling fork was cut after that fork minted the same token', t => {
+    assert.equal(mintAfter(t, landed(FORK_A, MINT, CUT)), 'minted')
+  })
+
   for (const [name, universe] of [
+    ['the same fork', FORK_B],
     ['a sibling fork', FORK_A],
     ['the live target', LIVE],
   ] as const)
-    it(`a response of ${name} was cut`, t => {
-      assert.equal(mintAfter(t, landed(universe, CUT)), 'minted')
+    it(`a later response of ${name} was cut`, t => {
+      assert.equal(
+        mintAfter(t, () => {}, { after: landed(universe, CUT) }),
+        'minted',
+      )
     })
 })
 
@@ -227,6 +235,39 @@ describe('clean twins: a token that may be a standing key is refused', () => {
       'minted_bearer_prefix_unread',
     )
   })
+
+  // pmr-af07befc3fbc: the key each login serves may stand past the cut, where a whole body refuses it as not fresh.
+  const cutCases: readonly (readonly [string, (run: Run) => void])[] = [
+    ['the live target', landed(LIVE, CUT)],
+    ['a sibling fork that minted nothing', landed(FORK_A, CUT)],
+    ['a sibling fork before its own mint', landed(FORK_A, CUT, MINT)],
+    [
+      'the live target, before a sibling fork minted the same token and used it',
+      run => {
+        landed(LIVE, CUT)(run)
+        landed(FORK_A, MINT, USE)(run)
+      },
+    ],
+    [
+      'a sibling fork, sent before its own mint and landed after it',
+      run => {
+        const read = run.send(FORK_A, CUT)
+        run.send(FORK_A, MINT)()
+        read()
+      },
+    ],
+    [
+      'one sibling fork, after another one minted the same token',
+      run => {
+        landed(FORK_A, MINT)(run)
+        landed(forkOf('kovo_fork_000000000000000c'), CUT)(run)
+      },
+    ],
+  ]
+  for (const [name, before] of cutCases)
+    it(`an earlier response was cut on ${name}`, t => {
+      assert.equal(mintAfter(t, before), 'minted_bearer_prefix_unread')
+    })
 
   it('no dispatch attests where it was minted, or the mint is not recorded', t => {
     const run = openRun(t)

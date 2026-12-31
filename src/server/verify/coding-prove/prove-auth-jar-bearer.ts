@@ -8,8 +8,8 @@
  *  - the request that minted it did not already carry it (an echoed value is no credential);
  *  - no exchange sent before the mint landed carried it, on any request or response: a static key served by `/config.js`,
  *    a token a sibling jar was handed, or one that rode another request is not fresh. Only a sibling fork may have carried
- *    it, from its own mint on ({@link carriedBeforeMint}). A later exchange (a readback listing the token) says nothing;
- *  - no response of the mint's own copy sent before it landed was cut: a cut one cannot show that the token was absent;
+ *    it, from its own mint on ({@link prefixBeforeMint}). A later exchange (a readback listing the token) says nothing;
+ *  - none of the exchanges that would refuse it by carrying it had its response cut: the token may stand past the cut;
  *  - the run broker registers it for exactly this `(run, round, fork, origin)`, which refuses every vault value.
  *
  * A held bearer rides later hops of its own jar, on its own origin and its own copy of the target only, as
@@ -166,22 +166,20 @@ const LIVE_TARGET: DispatchUniverses = Object.freeze({
 })
 
 /**
- * Whether the token was already out before its mint on `mintedOn` landed, given every exchange `prior` sent until then.
- * One that may have reached the mint's own copy or the live target shows that at once. Forks start from one state, so a
- * sibling fork may mint the same token: there a state-changing request that did not carry it must have been answered with
- * it before anything else carried it, else the fork serves a standing key.
+ * What the exchanges `prior`, all sent before the mint on `mintedOn` landed, say of its token: one `carried` it, one was
+ * cut so it may have (`unread`), or it was `absent`. One that may have reached the mint's own copy or the live target
+ * counts at once. Forks start from one state, so a sibling fork may mint the same token: there a state-changing request
+ * that did not carry it must have been answered with it before any other carrier or cut exchange was sent, else the
+ * fork may serve a standing key.
  */
-function carriedBeforeMint(
+function prefixBeforeMint(
   dispatches: OriginDispatchLedger,
   prior: readonly HostExchangeFact[],
   mintedOn: DispatchUniverses,
   needles: readonly string[],
   hmac: WireBindingHmac,
-): boolean {
+): 'carried' | 'unread' | 'absent' {
   const carriers = prior.filter(f => factCarries(f, needles, hmac))
-  if (carriers.some(f => dispatches.mayReach(f, mintedOn) || dispatches.mayReach(f, LIVE_TARGET)))
-    return true
-  // Every carrier left is attested to one sibling fork: an uncovered one may reach any universe, so it refused above.
   const mints = carriers.filter(
     f =>
       !isSafeMethod(f.method) &&
@@ -190,12 +188,17 @@ function carriedBeforeMint(
       responseCarries(f, needles) &&
       !requestCarries(f, needles, hmac),
   )
-  return carriers.some(f => {
+  const mayShowStandingKey = (f: HostExchangeFact): boolean => {
+    if (dispatches.mayReach(f, mintedOn) || dispatches.mayReach(f, LIVE_TARGET)) return true
+    // `f` is attested to one sibling fork: an uncovered one may reach any universe, so it counted above.
     if (mints.includes(f)) return false
     const fork = dispatches.universesOf([f])
     const sentAfter = dispatches.dispatchedAfterSeq(f)
     return !mints.some(m => dispatches.mayReach(m, fork) && m.seq <= sentAfter)
-  })
+  }
+  if (carriers.some(mayShowStandingKey)) return 'carried'
+  const cut = prior.filter(f => carriesBrokerCutMark(f.responseHeaders))
+  return cut.some(mayShowStandingKey) ? 'unread' : 'absent'
 }
 
 /**
@@ -417,11 +420,9 @@ export class JarBearerCustody {
     const prior = facts.filter(
       f => f.exchangeId !== exchangeId && dispatches.dispatchedAfterSeq(f) < mint.seq,
     )
-    if (carriedBeforeMint(dispatches, prior, mintedOn, needles, valueHmac))
-      return refused('minted_bearer_not_fresh')
-    const mintPrefix = prior.filter(f => dispatches.mayReach(f, mintedOn))
-    if (mintPrefix.some(f => carriesBrokerCutMark(f.responseHeaders)))
-      return refused('minted_bearer_prefix_unread')
+    const prefix = prefixBeforeMint(dispatches, prior, mintedOn, needles, valueHmac)
+    if (prefix === 'carried') return refused('minted_bearer_not_fresh')
+    if (prefix === 'unread') return refused('minted_bearer_prefix_unread')
     this.#held = { token, valueHmac, origin, forkScope }
     return { kind: 'minted', valueHmac }
   }
