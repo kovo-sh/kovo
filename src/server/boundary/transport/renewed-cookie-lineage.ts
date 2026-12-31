@@ -8,11 +8,12 @@
  * at the same origin. A cookie at another scope is a second cookie beside the vault's, so it never joins the lineage.
  *
  * A session that ends ends the lineage of its vault values for the rest of the run: a cleared cookie the persona ever
- * held, a `401` / `407`, an unreadable `Set-Cookie` line, or a session cookie re-issued on a redirect or an error (either
- * may hand a signed-out caller a fresh visitor cookie). Clearing a name the persona never held (a spare chunk of a
- * chunked session) changes nothing. A write that succeeded may itself have been the sign-out, so it ends the lineage too,
- * re-issued cookie or not, unless the host can tell it was not one: its body carried a value the host minted for this
- * round to store ({@link PersonaRequest}), or it answered `201`. {@link sessionEffectOf} is the one place that decides.
+ * held, a `401` / `407` (unless the account's check page served that session after it), an unreadable `Set-Cookie`
+ * line, or a session cookie re-issued on a redirect or an error (either may hand a signed-out caller a fresh visitor
+ * cookie). Clearing a name the persona never held (a spare chunk of a chunked session) changes nothing. A write that
+ * succeeded may itself have been the sign-out, so it ends the lineage too, re-issued cookie or not, unless the host can
+ * tell it was not one: its body carried a value the host minted for this round to store ({@link PersonaRequest}), or it
+ * answered `201`. {@link sessionEffectOf} is the one place that decides.
  * Only a new vault credential starts another lineage.
  *
  * A safe read refused with a `403` / `404` may renew the session or hand out a visitor cookie, and the wire looks the
@@ -95,6 +96,8 @@ export function personaRequestOf(
 export interface PersonaStoreResponse {
   readonly request: PersonaRequest
   readonly status: number
+  /** The account's check page served the session after this hop was sent: a refusal is the address's own. */
+  readonly sessionVerifiedAlive: boolean
   /** The hop answered, or was reached by, a followed redirect. */
   readonly inRedirectChain: boolean
   /** At least one raw `Set-Cookie` line names no cookie, so a clear may be hidden. */
@@ -255,7 +258,8 @@ function sessionEffectOf(response: PersonaStoreResponse, held: HeldCookieEffect)
   if (response.setCookieUnparseable || held.clearsHeld || mayHaveSignedOut(response))
     return 'signed_out'
   if (isUnkept(response) && !endsOnRefusal(response)) return 'unchanged'
-  if (status === 401 || status === 407) return 'refused'
+  if (status === 401 || status === 407)
+    return response.sessionVerifiedAlive && !held.reissued ? 'unchanged' : 'refused'
   if (isHttp2xxStatus(status) && !response.inRedirectChain) return 'renews'
   if (isOpenRefusal(response) && held.inSlot) return 'unproven'
   return held.reissued ? 'refused' : 'unchanged'

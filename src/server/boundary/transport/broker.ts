@@ -667,6 +667,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       companionProof?: CompanionProofHop
       /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
       identityBaseline?: boolean
+      /** The request goes out as an account nobody has (`broker-refused-session.ts`): no ledger compares it with a real one. */
+      madeUpTwin?: boolean
     },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.

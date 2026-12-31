@@ -1029,6 +1029,8 @@ interface HopSpec {
   /** The body sent; the round minted {@link MINT}. */
   readonly body?: string | Buffer
   readonly status?: number
+  /** The check page named the account right after this answer. */
+  readonly verifiedAlive?: boolean
   readonly guestSession?: string
   readonly withheld?: boolean
   /** Names the vault or the jar holds beyond the ones on this hop. */
@@ -1064,6 +1066,7 @@ function broker() {
               credentialsWithheld: spec.withheld === true,
               request: personaRequestOf(spec.method ?? 'GET', spec.body ?? null, ['', MINT]),
               status: spec.status ?? 200,
+              sessionVerifiedAlive: spec.verifiedAlive === true,
               heldCookieNames: new Set([...vault.keys(), ...jarCookieNames, ...(spec.held ?? [])]),
               standing: 'open',
             }
@@ -1225,6 +1228,22 @@ describe('renewed cookie lineage in broker custody', () => {
       hop({ vault, cookies: vault, setCookie: ['sid=r4'] })
       assert.equal(kind({ vault, cookies: { sid: 'r4' } }), 'renewed_persona', label)
     }
+  })
+  it('a 401 the check page contradicts keeps the chain, unless it touched the session cookie', () => {
+    const after401 = (spec: Partial<HopSpec>) => {
+      const { hop, kind } = broker()
+      hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+      hop({ cookies: { sid: 'r1' }, status: 401, path: '/vault', ...spec })
+      return ['r1', 'r2'].map(sid => kind({ cookies: { sid } }))
+    }
+    assert.deepEqual(after401({ verifiedAlive: true }), ['renewed_persona', 'unbound'])
+    // Clean twins: nobody vouched for the session, or the refusal replaced or cleared its cookie.
+    for (const ended of [
+      { verifiedAlive: false },
+      { verifiedAlive: true, setCookie: ['sid=r2'] },
+      { verifiedAlive: true, setCookie: ['sid=; Max-Age=0'] },
+    ])
+      assert.deepEqual(after401(ended), ['unbound', 'unbound'], JSON.stringify(ended))
   })
   it('refusal 5a: a replayed copy of the signed-out cookie, beside a token that outlives the sign-out', () => {
     const { hop, kind } = broker()
