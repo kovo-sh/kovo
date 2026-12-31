@@ -26,7 +26,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { splitPathTail } from '../../core/url/host-marker-path.ts'
 import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
-import { isRecord } from '../../protocol/codecs/rest.ts'
+import { isRecord } from '../../protocol/wire-error.ts'
 import type { DecodedRequest } from '../../protocol/operation-types.ts'
 import {
   foldStatus,
