@@ -29,6 +29,9 @@ type SignInView =
   | { readonly kind: 'starting' }
   | { readonly kind: 'open'; readonly signInId: string; readonly url: string }
   | { readonly kind: 'stopped'; readonly why: string }
+  /** The key is saved, and `onSignedIn` takes it over. */
+  | { readonly kind: 'taking' }
+  | { readonly kind: 'not_taken'; readonly saved: SignedInKey; readonly why: string }
 
 /** Why a sign-in ended without a key; `null` while it can still end well. */
 function whyStopped(progress: Exclude<OpenRouterSignInProgress, { kind: 'saved' }>): string | null {
@@ -73,6 +76,18 @@ export function CreateOpenRouterKey({
   signedIn.current = onSignedIn
   const signInId = view.kind === 'open' ? view.signInId : null
 
+  /** From here on the key is saved, so an error is never one of the sign-in. */
+  async function take(saved: SignedInKey) {
+    setView({ kind: 'taking' })
+    try {
+      await signedIn.current(saved)
+      setView({ kind: 'idle' })
+    } catch (error) {
+      const why = error instanceof Error ? error.message : 'Kovo did not answer.'
+      setView({ kind: 'not_taken', saved, why })
+    }
+  }
+
   useEffect(() => {
     if (signInId === null) return
     let over = false
@@ -85,8 +100,7 @@ export function CreateOpenRouterKey({
         if (over) return
         if (progress.kind === 'saved') {
           over = true
-          setView({ kind: 'idle' })
-          await signedIn.current(progress.saved)
+          await take(progress.saved)
           return
         }
         const why = whyStopped(progress)
@@ -134,7 +148,7 @@ export function CreateOpenRouterKey({
       <Button
         type="button"
         variant="outline"
-        disabled={disabled || view.kind === 'starting'}
+        disabled={disabled || ['starting', 'taking', 'not_taken'].includes(view.kind)}
         onClick={() => void start()}
       >
         Create a key with OpenRouter
@@ -150,7 +164,21 @@ export function CreateOpenRouterKey({
             </a>
           </>
         )}
+        {view.kind === 'taking' && 'The key is saved. Reading the list of providers…'}
       </div>
+      {view.kind === 'not_taken' && (
+        <>
+          <p
+            role="alert"
+            className="m-0 text-[11.5px] leading-4 text-danger [overflow-wrap:anywhere]"
+          >
+            The key is saved, but Kovo could not read the list of providers: {view.why}
+          </p>
+          <Button type="button" variant="outline" onClick={() => void take(view.saved)}>
+            Read the list again
+          </Button>
+        </>
+      )}
       {view.kind === 'stopped' && (
         <p
           role="alert"

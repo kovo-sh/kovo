@@ -115,6 +115,37 @@ test(
   },
 )
 
+test(
+  'Kovo is back in a VM that was off when it left, and Docker does not let it hold a lab: the next command holds it',
+  linux,
+  async t => {
+    const pc = await twoDockers(t)
+    await pc.change('vm')
+    pc.labs.up(pc.shopProject)
+    await pc.offByRestart()
+    pc.labs.asOlderKovoLeftIt(pc.shopProject)
+    await pc.change('native')
+    await pc.change('vm')
+    Object.assign(pc.labs.world, { update: 'refuses', only: pc.shopProject })
+    const mayStart = ({ code, message }) => code === 'lab_may_start' && message.includes(pc.shop)
+    const failed = await up(pc)
+    assert.ok(failed.envelope.warnings.some(mayStart), failed.said)
+    assert.notDeepEqual(pc.labs.policies(pc.shopProject), NONE)
+    pc.labs.world.update = null
+    const held = await up(pc)
+    assert.ok(!held.envelope.warnings?.some(mayStart), held.said)
+    assert.deepEqual(
+      [pc.labs.runs(pc.shopProject), pc.labs.policies(pc.shopProject)],
+      [false, NONE],
+    )
+    // It is held once: what the user starts from here on is theirs.
+    await beginStart(pc.labs.engine, pc.home, pc.shopProject, pc.shop, LAB_COMPOSE_FILE)
+    pc.labs.up(pc.shopProject)
+    await up(pc)
+    assert.equal(pc.labs.runs(pc.shopProject), true)
+  },
+)
+
 test('a Docker that does not confirm it is not left', linux, async t => {
   const pc = await twoDockers(t)
   pc.world.system.containers.set('kovo-kovo-1', { [PROJECT]: 'kovo' })

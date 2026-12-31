@@ -360,6 +360,23 @@ test('an inconclusive test names the request of the page that Kovo saw name the 
   assert.deepEqual(byPost.commands, [...otherRequest(['ada']), null])
 })
 
+test('a test to repeat names its address whenever the repeat would ask another one without it', async t => {
+  const [web, api] = ['http://app-a-web:3000', 'http://app-a-api:8000']
+  const origins = { originAllowlist: [web, api] }
+  const atApi = row('ada', { ...origins, verifyRequest: { method: 'GET', path: '/me', origin: api } })
+  const limited = { outcome: 'rate_limited', retryAfterSec: 60, status: null }
+  const again = async (person: object, args: string[]) =>
+    (await kovo(t, [person], ['test', 'ada', ...args], limited)).commands
+  const test = testing(['ada'])
+  assert.deepEqual(await again(atApi, ['--origin', web]), [`${test} --origin ${web} --json`])
+  assert.deepEqual(await again(atApi, ['--origin', api]), [`${test} --origin ${api} --json`])
+  assert.deepEqual(await again(atApi, []), [`${test} --json`])
+  // A named request goes to the first address by itself, and so does a check without a saved one.
+  const page = ['--verify-path', '/me']
+  assert.deepEqual(await again(atApi, ['--origin', web, ...page]), [`${test} ${page.join(' ')} --json`])
+  assert.deepEqual(await again(row('ada', origins), ['--origin', web]), [`${test} --json`])
+})
+
 test('the coverage hint says what is missing instead of repeating a check that cannot help', async t => {
   const failing = (outcome: string, status: number | null, path = '/') => ({
     signInCheck: { outcome, status, path, checkedAt: 1, accountKeys: [] },

@@ -134,6 +134,22 @@ test('a record without an identity counts by its pid, unless that process starte
   assert.equal(jobs.peekJob(home, JOB, now)?.kind, 'crashed')
 })
 
+test('a crash that was read stays one, also when its pid now names a program that began before it was read', t => {
+  const home = tempDir(t)
+  const now = Date.now()
+  const file = join(home, 'run', `${JOB}.json`)
+  jobs.publishJob(home, JOB, running(process.pid, null, 0))
+  utimesSync(file, new Date(0), new Date(0))
+  const crash = jobs.peekJob(home, JOB, now)
+  assert.equal(crash?.kind, 'crashed')
+  jobs.markRead({ now: () => now, namedEnds: [] }, home, JOB, () => true)
+  assert.equal(jobs.readJob(home, JOB)?.read, true)
+  assert.deepEqual(jobs.peekJob(home, JOB, now), crash)
+  const signalled = []
+  const port = { kill: pid => signalled.push(pid), isAlive: () => true }
+  assert.deepEqual([jobs.stopAllJobs(home, port), signalled], [[], []])
+})
+
 test('a started job is recorded with the identity of its process', async t => {
   const home = tempDir(t)
   const { pid } = liveProcess(t)

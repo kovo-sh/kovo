@@ -31,6 +31,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import { serverFnId } from '../../packages/cli/src/wire.mjs'
 import { DEFAULT_PROVIDER } from '../../src/domain.ts'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
@@ -593,7 +594,8 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
   })
 
   it('model sheet: a new key from OpenRouter, and who may run the model', async t => {
-    if (skipReason || !page || !booted) return t.skip(skipReason ?? 'browser setup unavailable')
+    if (skipReason || !page || !booted || !openRouter)
+      return t.skip(skipReason ?? 'browser setup unavailable')
     const [provider] = providerRows(booted.dataDir).filter(row => row.name === 'OpenRouter')
     assert.ok(provider)
     writeFileSync(join(booted.dataDir, 'credentials', provider.credentialId), KEY_SPARE)
@@ -603,11 +605,29 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await sheet.waitFor({ state: 'visible', timeout: 10_000 })
     await sheet.getByRole('button', { name: 'Use a different API key' }).click()
     await capture(page, 'sheet-new-key')
+    const listAddress = `**/${serverFnId('listProviders', 'src/actions.ts')}*`
+    await page.route(listAddress, route => route.abort())
     const tab = await openSignIn(page, sheet)
     await tab.getByRole('link', { name: 'Authorize' }).click()
     await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
-    await tab.close()
+    // The key is saved by now, and the page cannot read the list of providers.
+    await sheet.getByRole('alert').filter({ hasText: 'The key is saved, but Kovo could not' }).waitFor()
+    const create = sheet.getByRole('button', { name: /^Create a key with OpenRouter/ })
+    assert.equal(await create.isDisabled(), true, 'nobody makes a second key')
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      const overflow = await sheet.evaluate(el => el.scrollWidth - el.clientWidth)
+      assert.ok(overflow <= 1, `the sheet fits ${width}px (${overflow}px over)`)
+      await capture(page, `sheet-list-not-read-${width}`)
+    }
+    const exchanged = openRouter.exchanges.length
+    await page.unroute(listAddress)
+    await sheet.getByRole('button', { name: 'Read the list again' }).click()
     await sheet.getByText('OpenRouter made a key and Kovo saved it.', { exact: false }).waitFor()
+    assert.equal(openRouter.exchanges.length, exchanged, 'only the reading was tried again')
     await sheet.getByTestId('model-provider-summary').waitFor()
     assert.equal(keyOnDisk(provider.id), KEY_MADE, 'it replaced the key of the saved provider')
 

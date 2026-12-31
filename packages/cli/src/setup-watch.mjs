@@ -4,9 +4,8 @@
 // jobs write, and asks neither Docker nor the server.
 import { keyReceived, modelKeyState, withReceivedKey } from './model-key-state.mjs'
 import { rpcCall } from './rpc.mjs'
-import { runTurn } from './run-hold.mjs'
 import { connect, RUN_LOOK_MS } from './runs.mjs'
-import { scanDisplay, scansAtWork } from './scan-overview.mjs'
+import { scanDisplay, scanOverview, scansAtWork } from './scan-overview.mjs'
 import { workNow } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { overviewLines, standingOf } from './setup-overview.mjs'
@@ -78,11 +77,12 @@ async function watchScans(ctx, flags, home, screen) {
     for (;;) {
       display.draw(runs)
       for (const data of runs) {
-        const { id } = data.run
-        const turn = runTurn(data).kind
+        const { id, standing } = scanOverview(home, data)
         const inspect = `\`${kovoCommand(['runs', 'inspect', id])}\``
-        if (turn === 'over') return `The scan ${id} is over. ${inspect} shows what it found.`
-        if (turn === 'needs_user') return `The scan ${id} waits for you. ${inspect} says what to do.`
+        if (standing.kind === 'over') return `The scan ${id} is over. ${inspect} shows what it found.`
+        // What an open scope needs, only the answer of a wait says.
+        const says = standing.kind === 'person' && standing.asks === 'scope' ? `\`${kovoCommand(['wait', id])}\`` : inspect
+        if (standing.kind === 'person') return `The scan ${id} waits for you. ${says} says what to do.`
       }
       await ctx.sleep(ctx.pollMs ?? RUN_LOOK_MS)
       runs = await Promise.all(runs.map(data => rpcCall(ctx, conn, 'runData', { runId: data.run.id })))

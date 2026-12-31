@@ -93,11 +93,15 @@ export function verifyArgs(target) {
 }
 
 /**
- * The arguments that name the address of a request, when it is not where a check goes by itself.
- * @param {string | null | undefined} origin @param {import('./persona-scan.mjs').PersonaView} persona @returns {string[]}
+ * The arguments that name the address of a request, when a check may go to another one by itself: the first address is where a named
+ * request goes, and the `saved` one goes to its own.
+ * @param {string | null | undefined} origin @param {import('./persona-scan.mjs').PersonaView} persona
+ * @param {VerifyTarget['kind']} kind of the request in the same command @returns {string[]}
  */
-export const originArgs = (origin, { originAllowlist }) =>
-  (originAllowlist.indexOf(origin ?? '') > 0 ? ['--origin', String(origin)] : [])
+export function originArgs(origin, { originAllowlist, verifyOrigin }, kind) {
+  const at = originAllowlist.indexOf(origin ?? '')
+  return at > 0 || (at === 0 && kind === 'saved' && verifyOrigin !== null) ? ['--origin', String(origin)] : []
+}
 
 /** The fields of the server's check input. @param {VerifyTarget} target */
 export function verifyInput(target) {

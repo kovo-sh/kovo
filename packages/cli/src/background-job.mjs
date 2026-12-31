@@ -130,6 +130,8 @@ function viewJob(home, name, processes = HOST_PROCESSES) {
     const record = readJob(home, name)
     if (record === null) return { kind: 'absent' }
     if (record.kind === 'finished') return { kind: 'finished', record }
+    // Read as an end already ({@link markRead}), which wrote the file anew: its time no longer says when the job wrote it.
+    if (record.read === true) return { kind: 'crashed', record }
     if (isSameProcess(record, () => recordedAt(home, name), processes)) return { kind: 'running', record }
     // A job's last act is to publish its result: gone, with the record still `running`, is a crash.
     if (isSameRecord(readJob(home, name), record)) return { kind: 'crashed', record }

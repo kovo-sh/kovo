@@ -216,11 +216,11 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const named = flags.origin === undefined ? null : normalizeOrigin(flags.origin)
   // The same check once more; a request this test named is saved only when it passes.
   const retry = (/** @type {string[]} */ handles) =>
-    kovoCommand([...testArgs(handles), ...originArgs(named, persona), ...verifyArgs(target), ...(flags.fresh ? ['--fresh'] : [])], ctx)
+    kovoCommand([...testArgs(handles), ...originArgs(named, persona, target.kind), ...verifyArgs(target), ...(flags.fresh ? ['--fresh'] : [])], ctx)
   /** Another request, at the address this check asked unless the sign-in showed a better one (`at`). */
   const nameOther = (/** @type {string[]} */ handles, /** @type {string} */ pageText, /** @type {string | undefined} */ postPath,
     /** @type {string | null} */ at = null) =>
-    verifyFixes(ctx, [...testArgs(handles), ...originArgs(at ?? result?.origin ?? named, persona)], pageText, postPath)
+    verifyFixes(ctx, [...testArgs(handles), ...originArgs(at ?? result?.origin ?? named, persona, 'page')], pageText, postPath)
   const signedInPage = 'Retry with a page only signed-in users can open'
   const since = new Date(ctx.now())
   try {
