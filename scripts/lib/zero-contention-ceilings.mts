@@ -31,9 +31,6 @@ type RouteBranchDebt = readonly [file: string, kind: RouteBranchKind, ceiling: n
  */
 export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   ['src/server/engine/coding-swarm/seam-host-receipt.ts', 'canonical_literal_branch', 2],
-  ['src/server/kernel/causal/adapters/causal-request-sealer.ts', 'switch_case_arms', 5],
-  ['src/server/kernel/oracles/protocol-state.ts', 'switch_case_arms', 2],
-  ['src/server/kernel/support/oracle-availability.ts', 'switch_case_arms', 16],
   ['src/server/terminal-oracle-registry.ts', 'switch_case_arms', 2],
   ['src/server/verify/adjudicator/v11-claim-adjudicator.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/kovo-sdk-dts.ts', 'canonical_literal_branch', 1],
@@ -54,7 +51,6 @@ export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   ['src/server/verify/coding-prove/prove-rate-limit-probe.ts', 'canonical_literal_branch', 3],
   ['src/server/verify/coding-prove/prove-rejection-detail.ts', 'switch_case_arms', 2],
   ['src/server/verify/coding-prove/prove-script-preflight.ts', 'canonical_literal_branch', 2],
-  ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 17],
 ]
 
 /** A literal ceiling table: where it lives and its declared name. */
