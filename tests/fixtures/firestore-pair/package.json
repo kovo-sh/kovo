@@ -1,0 +1,17 @@
+{
+  "name": "teamlist",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/page.js --bundle --format=esm --outfile=public/page.js",
+    "seed": "node seed.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "firebase-admin": "14.7.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.2",
+    "firebase": "13.5.1"
+  }
+}

@@ -57,6 +57,7 @@ import {
   isDocumentNavigation,
 } from './broker-document-navigation.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
+import { tokenAloneHeaders } from './broker-token-alone.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
 import { redeemedHeaderNamesOf } from './broker-redeemed-admission.ts'
@@ -122,7 +123,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const req = withoutOmittedQuery(asked)
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
-      discardResponseCookies: req.discardResponseCookies === true,
+      discardResponseCookies: req.discardResponseCookies === true || req.hostTokenAlone === true,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
@@ -322,10 +323,15 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           s.extraSecrets,
           options.raceBurst,
         )
-        const held = s.effectivePersona.personaHeaders
+        const login = s.effectivePersona.personaHeaders
+        const held = req.hostTokenAlone
+          ? tokenAloneHeaders(login, grant.personas?.get(s.personaHandle ?? ''))
+          : login
         s.personaHeaders = hopPersonaHeaders(req, held)
         s.url = new URL(prepared.url.href)
-        s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
+        if (!req.hostTokenAlone)
+          s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
+        else if (req.pinnedJarSnapshot) deny('A hop that carries no cookie pins no jar snapshot.')
         if (!options.renewalProof && !options.raceBurst) await this.proveHopRenewal(s, req, grant)
 
         // Its own answer is the evidence: the page a redirect leads to is another request.
@@ -337,6 +343,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         s.activeBody = prepared.preparedBody
         s.activeHeaders = { ...s.cleanHeaders }
         s.includePersona = hopSpeaksForPersona(held, s.personaHeaders, s.jar?.cookies.size ?? 0)
+        if (req.hostTokenAlone && !s.includePersona) s.personaHandle = undefined
       },
       'hop-preflight': ctx => {
         s.redirect = ctx.hop.index

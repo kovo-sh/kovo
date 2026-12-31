@@ -1,0 +1,29 @@
+{
+  "firebase": {
+    "projectId": "app-a-lab",
+    "webKey": "AIzaMadeUpMadeUpMadeUpMadeUpMadeUpMadeU",
+    "authDomain": "app-a-lab.firebaseapp.com",
+    "signInMethods": ["password"],
+    "accounts": [
+      {
+        "email": "ada@app-a.test",
+        "password": "lab-ada-pass-1",
+        "id": "ada",
+        "persona": { "tenant": "north", "privilege": "admin" }
+      },
+      {
+        "email": "bob@app-a.test",
+        "password": "lab-bob-pass-1",
+        "id": "bob",
+        "persona": { "tenant": "south", "privilege": "member" }
+      },
+      {
+        "email": "cleo@app-a.test",
+        "password": "lab-cleo-pass-1",
+        "id": "cleo",
+        "persona": { "tenant": "south", "privilege": "admin" }
+      }
+    ],
+    "firestore": { "rules": "firestore.rules" }
+  }
+}

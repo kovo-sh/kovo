@@ -50,7 +50,7 @@ import {
   admitCutResponse, admitVisitSecrets, pageResponseOf, safeFulfillHeaders, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
 import { hopFailureOf } from './wire-tap-hop-failure.ts'
-import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, ridesCookies } from './cors-fulfill-parity.ts'
+import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, tokenPersonaOf } from './cors-fulfill-parity.ts'
 import { sendPageHop } from './wire-tap-hop-recovery.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
@@ -555,7 +555,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const forwardedHeaders = browserForwardedHeaders(asRawCallerHeaders(req.headers), { assetHydration, principal })
   const facts = { method, resourceType, headers: forwardedHeaders, body: req.wireBody }
   let admission: BrowserHopQuiesce | null = null
-  let speaker = persona // whom the hop speaks for once its preflight is answered
+  let speaker = persona // whom the hop speaks for, once its preflight is answered
   const scope = hopScopeOf(site, url, assetHydration)
   const base = { method, url: '', origin: url.origin, resourceType }
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
@@ -584,21 +584,27 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     const includes = site.validatedFetch?.origin === url.origin && site.validatedFetch.credentials === 'include'
     const send = async (): Promise<BrokerExchangeResult> => {
       const cors = await admitCrossOriginSend(route.request(), url, includes, sendPreflight)
-      const cookies = ridesCookies(route.request(), site.grant.personas?.get(persona ?? ''))
-      speaker = cors === 'no_ambient_credentials' && cookies ? undefined : persona
+      const tokenAlone = cors === 'no_ambient_credentials'
+      const asked = tokenAlone ? tokenPersonaOf(route.request(), persona, hopGrant.personas) : persona
+      speaker = tokenAlone ? undefined : persona // the broker says whether a token is sent
       return site.broker.executeHttp({
         origin: url.origin,
         method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
         pathAndQuery: url.pathname + url.search,
         headers: forwardedHeaders,
         ...brokerBodyFieldsOf(req.wireBody),
-        ...(speaker ? { persona: speaker } : {}),
+        ...(asked ? { persona: asked } : {}),
         // Host-attested app-JS origin: only page fetch/XHR teaches the jar the app's echoed CSRF cookie (C99 M5).
         ...(!assetHydration && (resourceType === 'fetch' || resourceType === 'xhr')
           ? { browserInitiator: { kind: 'app_js', resourceType } }
           : {}),
-        ...(speaker === persona ? scope : jarlessScope(scope)),
-        ...lease, hopCustody: admitted.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
+        ...scope,
+        ...(tokenAlone ? { hostTokenAlone: true as const } : {}),
+        ...lease, hopCustody: admitted.hopCustody,
+        onQuiesceAdmitted: sender => {
+          if (tokenAlone) speaker = sender ?? undefined
+          hop.onQuiesceAdmitted()
+        },
         // Chromium follows each 3xx by its own CORS rules, and the next hop is tapped again (`wire-tap-native-hops.ts`).
         followRedirects: false,
         egress,
@@ -674,7 +680,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }).catch(onFulfillFailed)
   } catch (err) {
     const failure = hopFailureOf(err)
-    tap?.(failure.outcome, persona)
+    tap?.(failure.outcome, speaker)
     site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.code, detail: failure.detail }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
       url, exchange: null, assetHydration, redirect: null, error: err, hop: { ...facts, admission },

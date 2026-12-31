@@ -205,7 +205,7 @@ test('registry: a key makes no edge; a deleted one still selects this suite, a r
   assert.equal(gone.forward.get(suite)?.get(REGISTRY), 'import')
 })
 
-test('gate rules: only the repo-invariants check loads rules by folder, and every gate declares it whole', () => {
+test('gate rules: only the repo-invariants check loads rules by folder, and every gate declares all its parts', () => {
   const graph = buildImportGraph(ROOT, ['scripts/run-static-checks.ts'], false, new Set(), true)
   const rules = new Set([...graph.ruleDirRefs.values()].flatMap(refs => [...refs]))
   assert.ok(rules.size > 0)
@@ -219,7 +219,13 @@ test('gate rules: only the repo-invariants check loads rules by folder, and ever
   })
   assert.equal(r.status, 0, r.stderr)
   const declared = r.stdout.split('\n').map(line => line.split('\t').slice(1).join(' ').trim())
-  assert.ok(declared.includes('node scripts/check-repo-invariants.mts'), r.stdout)
+  const parts = declared.filter(line => line.startsWith('node scripts/check-repo-invariants.mts'))
+  assert.ok(parts.length > 0, r.stdout)
+  assert.deepEqual(
+    parts,
+    parts.map((_, i) => `node scripts/check-repo-invariants.mts --shard ${i + 1}/${parts.length}`),
+    'parts 1/n .. n/n, which together hold every rule once',
+  )
 })
 
 test('registry: the bounded model checker loads its family modules only, never all of scripts/lib', () => {

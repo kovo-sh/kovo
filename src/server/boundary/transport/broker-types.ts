@@ -218,6 +218,12 @@ export interface BrokerHttpRequest {
   rawRateLimitProbe?: true
   /** Host-only: the hop's session jar absorbs no `Set-Cookie` and no anti-forgery token of its response. */
   readonly discardResponseCookies?: true
+  /**
+   * Host-only (the browser wire tap; never on the caller plane): the exchange carries the persona's token and no cookie, on
+   * every hop and retry (`broker-token-alone.ts`). It rides the login its scope names, and neither reads nor writes a jar.
+   * With no token to send it speaks for nobody.
+   */
+  readonly hostTokenAlone?: true
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string
@@ -226,8 +232,11 @@ export interface BrokerHttpRequest {
    * (never self-deadlock); omitted = a short per-hop `PASSIVE_READ` / `EXPLORE_MUTATION` lease.
    */
   leaseToken?: string
-  /** Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire). */
-  onQuiesceAdmitted?: () => void
+  /**
+   * Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire), with the
+   * persona that hop speaks for (`null`: nobody).
+   */
+  onQuiesceAdmitted?: (speaker: string | null) => void
   /**
    * Host-only place in a queue of concurrent requests: the first hop asks for its rate slot once `before` settles and
    * calls `taken` when it holds one, so a paced queue reaches the wire in order. The queue's owner also calls `taken` when

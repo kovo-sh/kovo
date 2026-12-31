@@ -35,10 +35,11 @@
  *
  * `merge-queue-daemon.mjs --status` renders collectFlakyStatus() / flakyStatusLines().
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { type FlakeCause, readFlakeCause } from './flake-ledger-sink.mts'
+import { appendJsonlRows, readJsonlRows } from './jsonl-torn-tail.mts'
 import { compactStreamSlug } from './merge-train-stream-key.mts'
 
 export const FLAKY_LEDGER_FILE = 'flaky-tests.jsonl'
@@ -173,65 +174,32 @@ const KINDS = new Set([
   'flaky_hatcheted',
 ])
 
-/**
- * Ends the line of a row whose write was cut short (ENOSPC, process death). It goes on the fragment's own line, before
- * the newline, so a cut inside the marker leaves an unterminated line again. JSON rows end with `}`, never with this.
- */
-const TORN_ROW_MARK = '#torn-row'
-
-const parses = (line: string): boolean => {
-  try {
-    JSON.parse(line)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** What must precede the next append so that it starts on its own line ('' for a cleanly terminated ledger). */
-function tailTerminator(file: string): string {
-  if (!existsSync(file)) return ''
-  const text = readFileSync(file, 'utf8')
-  const tail = text.slice(text.lastIndexOf('\n') + 1)
-  if (tail === '') return ''
-  if (parses(tail)) return '\n' // only the newline was lost: the row is whole
-  process.stderr.write(`FLAKY_LEDGER_TORN_ROW file=${file} fragment=${JSON.stringify(tail)}\n`)
-  return `${TORN_ROW_MARK}\n`
-}
-
 export function appendFlakyRows(stateDir: string, rows: readonly FlakyRow[]): void {
   if (!rows.length) return
   const file = flakyLedgerPath(stateDir)
   mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, tailTerminator(file) + rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  appendJsonlRows(file, rows)
 }
 
 /**
- * Rows in append order. A row cut short mid-write is skipped: the unterminated last line, or one a later append marked
- * `TORN_ROW_MARK` (and reported). Any other malformed line throws (fail closed: dedupe never runs on a corrupt ledger).
+ * Rows in append order. A row cut short mid-write is skipped and reported (jsonl-torn-tail.mts); any other malformed
+ * line throws (fail closed: dedupe never runs on a corrupt ledger).
  */
 export function readFlakyRows(stateDir: string): FlakyRow[] {
-  const file = flakyLedgerPath(stateDir)
-  if (!existsSync(file)) return []
-  const lines = readFileSync(file, 'utf8').split('\n')
-  const tail = lines.at(-1) ?? ''
-  if (tail.trim() && !parses(tail)) lines.pop()
-  return lines
-    .filter(l => l.trim() && !l.endsWith(TORN_ROW_MARK))
-    .map((l, i) => {
-      const row = JSON.parse(l) as FlakyRow
-      if (!row || !KINDS.has(row.kind) || typeof row.test !== 'string')
-        throw new Error(`${file}:${i + 1}: not a flaky ledger row`)
-      // Owner identity at the parse boundary: rows written before it (or malformed) carry null (PID probe only).
-      if (row.kind === 'flaky_spawned' || row.kind === 'flaky_dispatched')
-        return { ...row, owner: parseBootIdentity(row.owner) }
-      if (row.kind !== 'flaky_test') return row
-      // Rows written before `origin` existed all came from the gate re-run classifier (its only producer then).
-      const origin = (row as { origin?: unknown }).origin ?? 'gate_rerun'
-      if (origin !== 'gate_rerun' && origin !== 'flake_ledger')
-        throw new Error(`${file}:${i + 1}: unknown flaky_test origin ${JSON.stringify(origin)}`)
-      return { ...row, origin, cause: row.cause === undefined ? null : readFlakeCause(row.cause) }
-    })
+  return readJsonlRows(flakyLedgerPath(stateDir), (raw, at) => {
+    const row = raw as FlakyRow
+    if (!row || !KINDS.has(row.kind) || typeof row.test !== 'string')
+      throw new Error(`${at}: not a flaky ledger row`)
+    // Owner identity at the parse boundary: rows written before it (or malformed) carry null (PID probe only).
+    if (row.kind === 'flaky_spawned' || row.kind === 'flaky_dispatched')
+      return { ...row, owner: parseBootIdentity(row.owner) }
+    if (row.kind !== 'flaky_test') return row
+    // Rows written before `origin` existed all came from the gate re-run classifier (its only producer then).
+    const origin = (row as { origin?: unknown }).origin ?? 'gate_rerun'
+    if (origin !== 'gate_rerun' && origin !== 'flake_ledger')
+      throw new Error(`${at}: unknown flaky_test origin ${JSON.stringify(origin)}`)
+    return { ...row, origin, cause: row.cause === undefined ? null : readFlakeCause(row.cause) }
+  })
 }
 
 type FlakyOwner = {

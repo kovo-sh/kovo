@@ -69,7 +69,7 @@
 ## Firebase sign-in (reference)
 
 - The vendor page leads to the Firebase page, and leaves the `auth` emulator out. «Turn it on as `kovo guide firebase` says»
-- The vendor page leads there for pages and the calls of the app's server, and to Google's emulator for the rest. «"Firestore" in `kovo guide firebase`»
+- The vendor page leads there for pages and the calls of the app's server, and to Google's emulator for the rest. «"Firestore" in `kovo guide firebase`» «a finding about a rule is seen live and judged against the source, not proven»
 
 ## Neon (reference)
 
