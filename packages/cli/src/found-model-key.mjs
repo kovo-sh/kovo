@@ -97,10 +97,12 @@ export async function findModelKey(ctx, { passed, kept, asks, place, chosen, win
   if (!asks || !isOpenRouter(place)) return { kind: 'none' }
   for (const { tool, source, ...entry } of TOOLS) {
     const key = savedKey(ctx, entry)
-    if (counts(key)) return { kind: 'tool', yes: `use the key that ${tool} saved`, key, source, from: `that ${tool} saved`, place: OPENROUTER_PLACE }
+    const from = `that ${tool} saved`
+    if (counts(key)) return { kind: 'tool', yes: `use the key ${from}`, key, source, from, place: OPENROUTER_PLACE }
   }
   if (chosen) return { kind: 'none' }
-  const others = MODEL_PROVIDERS.filter(({ id }) => id !== place.provider).map(({ id }) => ({ provider: id, region: /** @type {const} */ ('any') }))
+  const region = /** @type {const} */ ('any')
+  const others = MODEL_PROVIDERS.filter(({ id }) => id !== place.provider).map(({ id }) => ({ provider: id, region }))
   const keys = await Promise.all(others.map(async at => [...ownKeys(ctx, at), ...(await userKeys(ctx, at, userKey))]))
   const [only = [], ...more] = keys.filter(there => there.length > 0)
   const other = more.length === 0 ? first(only) : undefined

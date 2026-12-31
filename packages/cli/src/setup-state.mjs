@@ -67,7 +67,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
- *   passedKeys?:string[], namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace, steps:Record<SetupStep, StepRecord>}} SetupState
+ *   passedKeys?:string[], namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
+ *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
@@ -515,7 +516,10 @@ export function selectRuntime(state, setting, kvm) {
   return { ...(reopen ? reopenFromRuntime(state) : state), runtime }
 }
 
-/** The runtime step and every later one are open again; the app, the "later" for the key and its provider stay. @param {SetupState} state */
+/**
+ * The runtime step and every later one are open again; the app, the "later" for the key and its provider stay.
+ * @param {SetupState} state
+ */
 function reopenFromRuntime(state) {
   const steps = { ...state.steps }
   for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }

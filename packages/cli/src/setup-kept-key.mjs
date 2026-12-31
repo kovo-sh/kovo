@@ -30,7 +30,7 @@ import { CliError } from './util.mjs'
  * @param {object} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state
  * @param {Record<string, unknown>} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
  * @returns {Promise<{ kind: 'kept' } | { kind: 'not_kept', outcome: ReturnType<typeof modelOutcome>,
- *   failure: { stage: import('./openrouter-auth.mjs').SignInStage, reason: string, provider?: import('./model-providers.mjs').ProviderId } }>}
+ *   failure: Omit<import('./setup-state.mjs').SignInFailure, 'at'> }>}
  */
 export async function keepGivenKey(ctx, home, state, flags, deps) {
   const place = wantedPlace(state)
@@ -242,7 +242,10 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   return { kind: 'staged' }
 }
 
-/** The one question about a key that is not Kovo's to take. Nothing is copied before the answer. @param {string} question @param {string} yes */
+/**
+ * The one question about a key that is not Kovo's to take. Nothing is copied before the answer.
+ * @param {string} question @param {string} yes
+ */
 const mayUse = (question, yes) => ({
   ...needsHuman(question, 'Say whether Kovo may use that key.'),
   fixes: [

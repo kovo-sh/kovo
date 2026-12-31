@@ -51,7 +51,9 @@ export async function forgetGoneDocker(ctx, home) {
 /** One sentence: the sandbox is gone, and what was lost with it when Kovo had already run there. */
 function goneNote(what, state) {
   if (!isPassed(state.steps.start)) return `${what}, so setup installs a new one.`
-  const lost = state.steps.model_key.status === 'done' ? `earlier runs, saved test accounts and ${keyName(wantedPlace(state))}` : 'earlier runs and saved test accounts'
+  const lost = state.steps.model_key.status === 'done'
+    ? `earlier runs, saved test accounts and ${keyName(wantedPlace(state))}`
+    : 'earlier runs and saved test accounts'
   return `${what}, and Kovo's ${lost} were in it, so setup installs a new, empty sandbox.`
 }
 

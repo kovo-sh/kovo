@@ -26,7 +26,8 @@ export const PERSON_WORDS = Object.freeze([
   ['Tell the agent when it is done. Fallback: ', 'Then run `kovo setup` again. Fallback: '],
   [', restart the agent from a new shell, and run setup again.', ', open a new terminal, and run setup again.'],
 
-  ['Fireworks or Together: tell your agent if you prefer one.', 'Fireworks or Together, for example: `kovo setup --model-provider deepinfra`.'],
+  ['Fireworks or Together: tell your agent if you prefer one.',
+    'Fireworks or Together, for example: `kovo setup --model-provider deepinfra`.'],
 
   // What `kovo wait` waits for
   [' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.', ''],

@@ -3,9 +3,12 @@
 // the next one that is switched on, at a provider the user no longer wants. The others stay there with their keys, switched off, so
 // going back needs no key.
 import { redactText } from './fix-prompt.mjs'
-import { isOpenRouter, modelProfile, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace } from './model-providers.mjs'
+import {
+  isOpenRouter, modelProfile, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace,
+} from './model-providers.mjs'
 import { rpcCall } from './rpc.mjs'
 import { completed, failed, localConnection, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
@@ -56,7 +59,7 @@ export async function switchToSaved(ctx, home, place, deps) {
     if (!(error instanceof CliError)) throw error
     const { name } = providerAt(place)
     return failed(`Kovo could not go over to ${name}: ${redactText(error.message)} Nothing was changed.`, [
-      remediation('Try again', ['kovo setup --json --model-provider', place.provider].join(' ')),
+      remediation('Try again', kovoCommand(['setup', '--json', '--model-provider', place.provider])),
       remediation('Go on with the AI model of before', STEP_COMMAND_RESUME),
     ])
   }
@@ -93,7 +96,8 @@ export async function useOnly(ctx, home, before, details, deps, say) {
   }
   if (off.length === 0) return
   const [stay, are] = off.length === 1 ? ['stays', 'it'] : ['stay', 'them']
-  say(`${off.join(', ')} ${stay} in Kovo with the key, switched off. You can switch ${are} on again in the dashboard, under Settings, Models.`)
+  say(`${off.join(', ')} ${stay} in Kovo with the key, switched off. ` +
+    `You can switch ${are} on again in the dashboard, under Settings, Models.`)
 }
 
 /**

@@ -533,7 +533,9 @@ async function scan(ctx, flags, emit) {
   const budget = resolveScanBudget(flags, live ? LIVE_DEFAULT_BUDGET_PRESET : DEFAULT_BUDGET_PRESET)
   const budgetUsd = budget.usd
   const maxRps = maxRpsFlag ?? (live ? LIVE_DEFAULT_MAX_RPS : undefined)
-  if (target.kind === 'needs_confirmation') return needsConfirmation(ctx, emit, target, { maxRps, budgetUsd }, paidProvider(ctx, home, conn))
+  if (target.kind === 'needs_confirmation') {
+    return needsConfirmation(ctx, emit, target, { maxRps, budgetUsd }, paidProvider(ctx, home, conn))
+  }
   const production = target.kind === 'live' && target.confirmation.kind === 'production'
   if (production && tierRaw === 3) {
     throw usage('Production scans run read-only, so --tier 3 (which changes data) is refused. Drop --tier 3, or test staging.', example)

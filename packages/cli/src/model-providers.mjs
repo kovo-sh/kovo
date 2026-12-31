@@ -116,12 +116,18 @@ export function placeOfModel(model) {
   return known === undefined ? null : { provider: known.id, region: known.hasUs && model.region === 'us' ? 'us' : 'any' }
 }
 
-/** @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, steps: Record<'model_key', any> }} KeyState of the setup state */
+/**
+ * What of the setup state says whose key it is.
+ * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, steps: Record<'model_key', any> }} KeyState
+ */
 
 /** Whose key Kovo uses now; null: setup has saved none. @param {KeyState} state @returns {ModelPlace | null} */
 export const placeInUse = ({ steps: { model_key: step } }) => (step.status === 'done' ? recordedPlace(step.details) : null)
 
-/** Whose key this is about: the provider the user asked for, else the one in use, else the one before a reinstall. @param {KeyState} state */
+/**
+ * Whose key this is about: the provider the user asked for, else the one in use, else the one before a reinstall.
+ * @param {KeyState} state
+ */
 export const wantedPlace = state => state.modelProvider ?? placeInUse(state) ?? recordedPlace(state.keptKey)
 
 /** The user wants another provider, or another region, than the one in use. @param {KeyState} state */
@@ -150,7 +156,10 @@ export function askedPlace(flags, state) {
   return { provider: known.id, region }
 }
 
-/** `state` with what this call asks for. What is in use already is no wish. @template {KeyState} S @param {S} state @param {ModelPlace} place @returns {S} */
+/**
+ * `state` with what this call asks for. What is in use already is no wish.
+ * @template {KeyState} S @param {S} state @param {ModelPlace} place @returns {S}
+ */
 export function withAskedPlace(state, place) {
   const now = placeInUse(state)
   if (now === null || !samePlace(now, place)) return { ...state, modelProvider: place }

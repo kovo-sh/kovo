@@ -32,9 +32,10 @@ const asksForLab = (args: string[]) =>
     args.join(' '),
   )
 
+const OPENROUTER = { provider: 'openrouter', region: 'any' }
 /** DPAPI stand-in: unreadable at a glance, so a test can look for the key in everything Kovo wrote. */
 const dpapiFake = {
-  stageModel: async (_ctx: unknown, home: string, { key, source, credit, place }: any) => {
+  stageModel: async (_ctx: unknown, home: string, { key, source, credit, place = OPENROUTER }: any) => {
     mkdirSync(home, { recursive: true })
     const text = JSON.stringify({ key, source, credit })
     const kept = `${pendingKeyHead(place)}${Buffer.from(text).toString('hex')}`

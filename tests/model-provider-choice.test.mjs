@@ -193,7 +193,10 @@ for (const { id, name, variables } of OTHERS)
 test('a found key that its provider refuses is named once, also when only the test call of the server shows it', async t => {
   for (const [key, said] of [
     [REFUSED, 'DeepInfra refused the key from DEEPINFRA_API_KEY (ends in …nope)'],
-    [NO_SCOPE, `Kovo could not save the DeepInfra profile: ${SCOPE_SAYS} So Kovo does not use the key`],
+    [
+      NO_SCOPE,
+      `Kovo could not save the DeepInfra profile: ${SCOPE_SAYS} So Kovo does not use the key`,
+    ],
   ]) {
     const h = withProviders(t, harness(t), { env: { DEEPINFRA_API_KEY: key } })
     const out = await h.agent('--model-provider', 'deepinfra')
@@ -260,7 +263,13 @@ test('OpenRouter stays the first offer, with one sentence about the others, also
 test('a key typed before a Windows restart is saved after it, for the same provider and region', async t => {
   const parked = parkedWindows(t)
   const h = withProviders(t, parked)
-  const asked = await h.agent('--app-current', '--model-provider', 'together', '--model-region', 'us')
+  const asked = await h.agent(
+    '--app-current',
+    '--model-provider',
+    'together',
+    '--model-region',
+    'us',
+  )
   assert.match(asked.data.message, /--model-provider together --model-region us --key-prompt/)
   assert.match(asked.data.message, /Windows needs to restart/)
   const typed = await h.run(
@@ -314,7 +323,10 @@ test('a change to OpenRouter goes through its sign-in, and is taken up by the ne
   )
   h.setup.browserSignIn = undefined
   const done = await h.agent()
-  assert.match(done.data.message, /Kovo uses OpenRouter now\. "DeepInfra DeepSeek V4\.1 Flash" stays/)
+  assert.match(
+    done.data.message,
+    /Kovo uses OpenRouter now\. "DeepInfra DeepSeek V4\.1 Flash" stays/,
+  )
   assert.deepEqual(inUse(h), [endpoint])
 })
 
@@ -348,7 +360,10 @@ test('after setup another provider takes over, the old one stays switched off, a
 
   const back = await h.agent('--model-provider', 'openrouter')
   assert.equal(back.data.complete, true, back.stdout)
-  assert.match(back.data.message, /Kovo uses OpenRouter now\. "Fireworks DeepSeek V4\.1 Flash" stays/)
+  assert.match(
+    back.data.message,
+    /Kovo uses OpenRouter now\. "Fireworks DeepSeek V4\.1 Flash" stays/,
+  )
   assert.deepEqual(inUse(h), ['https://openrouter.ai/api/v1'])
   assert.equal(h.models.length, 2)
   assert.equal(h.asked.filter(url => url.includes('fireworks')).length, 1)
