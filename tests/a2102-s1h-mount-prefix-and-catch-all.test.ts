@@ -87,7 +87,11 @@ describe('a numeric mount beside a literal page', () => {
         [...relative, ...nested.map(p => p.replace('17', '{id}'))],
       ],
       ['one shared suffix names none', nested, ['/notes']],
-      ['the app serves the short spellings too', [...nested, '/notes', '/tags'], ['/notes', '/tags']],
+      [
+        'the app serves the short spellings too',
+        [...nested, '/notes', '/tags'],
+        ['/notes', '/tags'],
+      ],
       ['the ids vary', [...nested, '/items/18/edit'], relative],
       ['a leaf record', [...nested, '/items/17'], relative],
       ['a collection', [...nested, '/items'], relative],

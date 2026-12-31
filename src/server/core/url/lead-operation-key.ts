@@ -265,7 +265,9 @@ export function leadOperationKeyCovers(templateOp: string | null, concreteOp: st
   if (tq !== cq) return false
   const ts = tr.split('/'),
     cs = cr.split('/')
-  return ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === '*' || seg === cs[i])
+  return (
+    ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === '*' || seg === cs[i])
+  )
 }
 
 const SOCKETIO_PREFIX = 'socketio:'

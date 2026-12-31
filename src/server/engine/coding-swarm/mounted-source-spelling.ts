@@ -222,7 +222,9 @@ function handlerMountsOf(
     const { origin, operation } = o.identity
     if (!hasLiteral(operation.template) || !isBare(operation) || !isUnservedSourceSpelling(o))
       continue
-    for (const { prefix, sentPrefix, answers, files } of served.get(placeOf(origin, operation.key)) ?? []) {
+    for (const { prefix, sentPrefix, answers, files } of served.get(
+      placeOf(origin, operation.key),
+    ) ?? []) {
       if (!isObservedPair(o.answers, answers)) continue
       for (const file of filesOf(o)) {
         if (files.length > 0 && !files.includes(file)) continue

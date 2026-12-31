@@ -57,15 +57,13 @@ function sharedNumericMountOf(group: readonly LivePath[], source: SourceSpelling
   for (;;) {
     const depth = run.length
     const slot = members.map(m => m.segs[depth])
-    const concrete = new Set(slot.filter(s => s === undefined || !isPlaceholderSegment(s)))
-    if (concrete.has(undefined)) return []
-    const values = [...concrete].filter(s => s !== undefined)
+    if (slot.some(s => s === undefined)) return []
+    const values = [...new Set(slot.flatMap(s => (s && !isPlaceholderSegment(s) ? [s] : [])))]
     const ids = values.filter(s => normalizeRouteShape(`/${s}`) === '/{id}')
     const [value, ...others] = ids.length === 0 ? values : ids
     if (value === undefined || others.length > 0) return []
     run.push(value)
-    if (values.length > 1)
-      members = members.filter(({ segs }) => isMountSlot(segs[depth]!, run))
+    if (values.length > 1) members = members.filter(({ segs }) => isMountSlot(segs[depth]!, run))
     if (isNumericSegment(value)) break
     if (slot.some(s => s !== value) || normalizeRouteShape(`/${value}`) === '/{id}') return []
   }
@@ -95,7 +93,11 @@ const MIN_SPELLED_PAST = 2
  * Whether source spells the live paths from `depth` on (`/users` for `/en/123/users`), and never the whole path, which would
  * make the number its own parameter (`/items/:id/notes`). A spelling the app serves as it stands is a route of its own.
  */
-function spelledPast(members: readonly LivePath[], depth: number, source: SourceSpellings): boolean {
+function spelledPast(
+  members: readonly LivePath[],
+  depth: number,
+  source: SourceSpellings,
+): boolean {
   const tails = members
     .filter(m => !source.declared.has(m.shape))
     .map(m => normalizeRouteShape(`/${m.segs.slice(depth).join('/')}`))
@@ -126,7 +128,7 @@ export function observedNumericMountOf(
     group.push({ segs, directory: pathname.endsWith('/'), shape })
   }
   const declared = new Set(Array.from(sourceTemplates, t => normalizeRouteShape(t)))
-  const source = { declared, unserved: declared.difference(shapes) }
+  const source = { declared, unserved: new Set([...declared].filter(s => !shapes.has(s))) }
   for (const members of byRoot.values()) {
     const mount = sharedNumericMountOf(members, source)
     if (mount.length === 0) continue
