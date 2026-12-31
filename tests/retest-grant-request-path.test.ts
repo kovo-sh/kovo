@@ -8,15 +8,21 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
+import { TLSSocket } from 'node:tls'
 import { fileURLToPath } from 'node:url'
+import { runRetestCli } from '../scripts/lib/cli-retest.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
+import { givePublicAddresses } from './helpers/public-looking-hosts-preload.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { withEnv } from './helpers/with-env.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** The flags of the `kovo` command: it refuses to start without them. */
@@ -26,6 +32,8 @@ const NODE_FLAGS = [
   '--regexp-backtracks-before-fallback=10000',
 ]
 const CONFIRMED_ON = 'http://127.0.0.1:9'
+const SHOP = 'shop.example'
+const OTHER = 'other.example'
 
 const ACCOUNTS = [
   { handle: 'alice', tenantRef: 'tenant-a', secret: 'tok-retest-alice' },
@@ -55,8 +63,11 @@ const READS = [
   'alice GET /api/notes/:id 200',
 ]
 
-/** A notes app that asks a signed-out reader for nothing, and keeps a list of what reached it. */
-async function notesApp(t: TestContext) {
+/**
+ * A notes app that lists what reached it in `arrived`. The `broken` one lets a signed-out visitor read every note, the
+ * `fixed` one does not. A note comes as JSON or as an uploaded file, and `/api/moved` sends every request on to {@link OTHER}.
+ */
+function notesListener(kind: 'broken' | 'fixed') {
   const notes = new Map<string, { id: string; owner: string; body: string }>()
   const arrived: string[] = []
   const answer = (req: IncomingMessage, res: ServerResponse, sent: string) => {
@@ -66,27 +77,50 @@ async function notesApp(t: TestContext) {
     const reply = (status: number, value: unknown) => {
       arrived.push(`${who} ${req.method} ${path.replace(/[0-9a-f-]{36}$/, ':id')} ${status}`)
       const isStream = path === '/api/events' && status === 200
-      res.writeHead(status, { 'content-type': isStream ? 'text/event-stream' : 'application/json' })
+      res.writeHead(status, {
+        'content-type': isStream ? 'text/event-stream' : 'application/json',
+        ...(status === 307 ? { location: `https://${OTHER}/api/notes/1` } : {}),
+      })
       res.end(isStream ? String(value) : JSON.stringify(value))
     }
     if (path === '/api/events') return reply(200, `event: hello\ndata: ${who}\n\n`)
+    if (path === '/api/moved') return reply(307, {})
+    if (path.startsWith('/api/search?')) {
+      const id = new URL(path, CONFIRMED_ON).searchParams.get('id') ?? ''
+      const [, left, right] = /(\d+)\s*=\s*(\d+)/.exec(id) ?? []
+      if (kind === 'fixed' && id !== '1') return reply(400, { error: 'invalid_id' })
+      return reply(200, { rows: left === right ? [{ id: 1, label: 'alpha' }] : [] })
+    }
     if (path === '/api/notes' && req.method === 'POST') {
       if (who === 'nobody') return reply(401, { error: 'unauthorized' })
-      const { body } = JSON.parse(sent) as { body: string }
+      const isUpload = req.headers['content-type']?.startsWith('multipart/form-data') === true
+      const body = isUpload
+        ? /\r\n\r\n(.*)\r\n--/s.exec(sent)?.[1]
+        : (JSON.parse(sent) as { body: string }).body
+      if (body === undefined) return reply(400, { error: 'no_body' })
       const note = { id: randomUUID(), owner: who, body }
       notes.set(note.id, note)
       return reply(201, note)
     }
     const note = notes.get(path.slice('/api/notes/'.length))
     if (!note) return reply(404, { error: 'not_found' })
-    if (who !== 'nobody' && who !== note.owner) return reply(403, { error: 'forbidden' })
+    const isHole = kind === 'broken' && who === 'nobody'
+    if (who !== note.owner && !isHole) return reply(403, { error: 'forbidden' })
+    if (req.method === 'DELETE') notes.delete(note.id)
     return reply(200, note)
   }
-  const { origin } = await listenDisposable(t, (req, res) => {
+  const listener = (req: IncomingMessage, res: ServerResponse) => {
     let sent = ''
     req.on('data', chunk => (sent += chunk))
     req.on('end', () => answer(req, res, sent))
-  })
+  }
+  return { listener, arrived }
+}
+
+/** The broken notes app at an origin of this computer. */
+async function notesApp(t: TestContext) {
+  const { listener, arrived } = notesListener('broken')
+  const { origin } = await listenDisposable(t, listener)
   return { origin, arrived }
 }
 
@@ -99,15 +133,21 @@ function confirmedAccounts() {
   return provePersonasOfGrant({ personas: new Map(accounts.map(a => [a.handle, a])) })
 }
 
-/** Runs the real `kovo retest` for a proof with `script` against `origin`. */
-async function retest(t: TestContext, origin: string, script: string) {
+/** The arguments of a `kovo retest` for a proof with `script` against `origin`, with its files in a directory of its own. */
+function retestArgs(
+  t: TestContext,
+  origin: string,
+  script: string,
+  claim = { oracle: 'tenancy_canary', mode: 'read' },
+): string[] {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-grant-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const artifact = buildPersistedProveArtifact({
     proof: {
-      ...{ oracle: 'tenancy_canary', mode: 'read', script },
-      hypothesis: 'a signed-out visitor reads a note',
+      ...{ ...claim, script },
+      hypothesis: 'a signed-out visitor gets what is not theirs',
     },
+    receipt: { round1: { queryEvidence: 'wire_windows' } },
     ...{ targetOrigin: CONFIRMED_ON, personas: confirmedAccounts(), createdAt: 1 },
   })
   const artifactPath = join(dir, 'finding-notes.json')
@@ -118,23 +158,35 @@ async function retest(t: TestContext, origin: string, script: string) {
   }))
   const personasPath = join(dir, 'personas.json')
   writeFileSync(personasPath, JSON.stringify({ version: 1, personas }), { mode: 0o600 })
-  const files = ['--artifact', artifactPath, '--personas', personasPath]
+  return [
+    ...['--artifact', artifactPath, '--personas', personasPath],
+    ...['--origin', origin, '--json'],
+  ]
+}
+
+const lastLine = (stdout: string) =>
+  JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as Record<string, unknown>
+
+/** Runs the real `kovo retest`, in a process of its own. */
+async function runCommand(
+  t: TestContext,
+  args: readonly string[],
+  { flags = [], env = {} }: { flags?: readonly string[]; env?: Record<string, string> } = {},
+) {
   const { status, stdout, stderr } = await spawnAsync(
     t,
     process.execPath,
-    [
-      ...[...NODE_FLAGS, 'scripts/cli.ts', 'retest', ...files],
-      ...['--origin', origin, '--local-lab', '--json'],
-    ],
-    {
-      cwd: REPO_ROOT,
-      env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' },
-      signal: t.signal,
-    },
+    [...NODE_FLAGS, ...flags, 'scripts/cli.ts', 'retest', ...args],
+    { cwd: REPO_ROOT, env: { ...process.env, ...env }, signal: t.signal },
   )
-  const said = JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as Record<string, unknown>
-  return { exit: status, said, stderr }
+  return { exit: status, said: lastLine(stdout), stderr }
 }
+
+/** Runs the real `kovo retest` for a proof with `script` against a lab at `origin`. */
+const retest = (t: TestContext, origin: string, script: string) =>
+  runCommand(t, [...retestArgs(t, origin, script), '--local-lab'], {
+    env: { KOVO_ALLOW_LOCAL_LAB: '1' },
+  })
 
 // Each case waits for a process of its own, so they run side by side.
 describe('kovo retest under its own grant', { concurrency: true }, () => {
@@ -184,5 +236,188 @@ describe('kovo retest under its own grant', { concurrency: true }, () => {
     assert.equal(said.status, 'inconclusive', JSON.stringify(said))
     assert.equal(said.exchangeCount, app.arrived.length, 'a refused request is not counted')
     assert.equal(exit, 2, stderr)
+  })
+})
+
+/** A signed-out visitor reads a note of Alice, who deletes it at the end of the round. */
+const DELETES = proofScript(
+  "afterEach(() => kovo.user('alice').fetch('/api/notes/' + created.id, { method: 'DELETE' }));",
+)
+
+/**
+ * A search whose `id` runs as part of the app's query. All that the proof changes is the note it deletes on the way, with a
+ * method that the script does not write out; it goes on when that fails.
+ */
+const SEARCHES = `
+  const scrap = { method: ['DEL', 'ETE'].join('') };
+  await kovo.user('alice').fetch('/api/notes/1', scrap).catch(() => null);
+  const pair = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
+  for (const [role, id] of [['baseline', pair.base], ['trueArm', pair.trueArm], ['falseArm', pair.falseArm]])
+    await kovo.control(role, () => kovo.users.anon.fetch('/api/search', { query: { id } }));
+`
+
+/** Bob may not read a note that Alice uploaded as a file, and a signed-out visitor does. */
+const UPLOADS = `
+  const file = value => [{ name: 'body', filename: 'note.txt', contentType: 'text/plain', value }];
+  const canary = kovo.mint('victimCanary');
+  const created = await kovo.setup(async () =>
+    (await kovo.user('alice').fetch('/api/notes', { method: 'POST', multipart: file(canary) })).json());
+  await kovo.users.anon.fetch('/api/notes', { method: 'POST', multipart: file('draft') });
+  await kovo.user('bob').fetch('/api/notes/' + created.id);
+  await kovo.probe(() => kovo.users.anon.fetch('/api/notes/' + created.id));
+`
+
+/** `shop` and `other` at public-looking `https:` origins, for this process and (`forCommand`) for a command it starts. */
+async function publicApps(t: TestContext, kind: 'broken' | 'fixed') {
+  const tls = trustedLoopbackCert(t, `DNS:${SHOP},DNS:${OTHER}`)
+  const [shop, other] = [notesListener(kind), notesListener(kind)]
+  const listen = (app: ReturnType<typeof notesListener>) => listenDisposable(t, app.listener)
+  const addresses = { [SHOP]: '93.184.215.1', [OTHER]: '93.184.215.2' }
+  const ports = new Map([
+    [`${addresses[SHOP]}:443`, (await listen(shop)).port],
+    [`${addresses[OTHER]}:443`, (await listen(other)).port],
+  ])
+  // The proxy ends the TLS of an app itself and hands the request on to the app's port.
+  const proxy = await listenDisposable(t, (_req, res) => res.destroy())
+  proxy.server.on('connect', (req: IncomingMessage, socket: Socket) => {
+    const port = ports.get(req.url ?? '')
+    if (port === undefined) return void socket.destroy()
+    socket.write('HTTP/1.1 200 OK\r\n\r\n')
+    const ends = [
+      new TLSSocket(socket, { isServer: true, ...tls }),
+      connect(port, '127.0.0.1'),
+    ] as const
+    for (const end of ends) end.on('error', () => ends.forEach(e => e.destroy()))
+    ends[0].pipe(ends[1]).pipe(ends[0])
+  })
+  const env = withEnv({ KOVO_EGRESS_PROXY: proxy.origin })
+  t.after(() => env[Symbol.dispose]())
+  t.after(givePublicAddresses(addresses))
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-retest-ca-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const ca = join(dir, 'ca.pem')
+  writeFileSync(ca, tls.cert)
+  const forCommand = {
+    flags: ['--import', './tests/helpers/public-looking-hosts-preload.ts'],
+    env: { NODE_EXTRA_CA_CERTS: ca, KOVO_TEST_PUBLIC_HOSTS: JSON.stringify(addresses) },
+  }
+  return { origin: `https://${SHOP}`, shop, other, forCommand }
+}
+
+/** The command in this process: what it says and the exit code it returns. */
+async function callCommand(t: TestContext, args: readonly string[]) {
+  const [out, err] = [t.mock.method(console, 'log'), t.mock.method(console, 'error')].map(m => {
+    m.mock.mockImplementation(() => undefined)
+    return () => m.mock.calls.map(c => c.arguments.join(' ')).join('\n')
+  }) as [() => string, () => string]
+  const exit = await runRetestCli(args)
+  t.mock.restoreAll()
+  return { exit, said: lastLine(out()), stderr: err() }
+}
+
+const NEEDS_YES = { status: 'inconclusive', reasonCode: 'retest_needs_yes' }
+
+describe('kovo retest of a proof that deletes or uploads', () => {
+  test('on a public origin it asks first, and nothing reaches the app', async t => {
+    const { origin, shop, forCommand } = await publicApps(t, 'broken')
+    const { exit, said, stderr } = await runCommand(t, retestArgs(t, origin, DELETES), forCommand)
+    assert.equal(exit, 2, stderr)
+    assert.deepEqual(said, {
+      ...{ findingId: 'finding-notes', oracle: 'tenancy_canary', ...NEEDS_YES, exchangeCount: 0 },
+    })
+    assert.match(stderr, /https:\/\/shop\.example .*: POST, DELETE\. Nothing was sent\. .*--yes/)
+    assert.deepEqual(shop.arrived, [])
+  })
+
+  test('with --yes a delete is repeated: the broken app is reproduced', async t => {
+    const { origin, shop, forCommand } = await publicApps(t, 'broken')
+    const args = [...retestArgs(t, origin, DELETES), '--yes']
+    const { exit, said, stderr } = await runCommand(t, args, forCommand)
+    assert.equal(said.status, 'reproduced', `${JSON.stringify(said)} ${stderr}`)
+    assert.equal(exit, 1)
+    assert.ok(shop.arrived.includes('alice DELETE /api/notes/:id 200'), shop.arrived.join('\n'))
+  })
+
+  test('with --yes an upload is repeated: the fixed app is fixed', async t => {
+    const { origin, shop, forCommand } = await publicApps(t, 'fixed')
+    const args = [...retestArgs(t, origin, UPLOADS), '--yes']
+    const { exit, said, stderr } = await runCommand(t, args, forCommand)
+    assert.equal(said.status, 'fixed', `${JSON.stringify(said)} ${stderr}`)
+    assert.equal(exit, 0)
+    assert.ok(shop.arrived.includes('alice POST /api/notes 201'), shop.arrived.join('\n'))
+  })
+
+  test('with --yes a delete is repeated: the fixed app is fixed', async t => {
+    const { origin, shop } = await publicApps(t, 'fixed')
+    const { exit, said } = await callCommand(t, [...retestArgs(t, origin, DELETES), '--yes'])
+    assert.deepEqual([exit, said.status], [0, 'fixed'], JSON.stringify(said))
+    assert.ok(shop.arrived.includes('alice DELETE /api/notes/:id 200'), shop.arrived.join('\n'))
+  })
+
+  test('with --yes an upload is repeated: the broken app is reproduced', async t => {
+    const { origin } = await publicApps(t, 'broken')
+    const { exit, said } = await callCommand(t, [...retestArgs(t, origin, UPLOADS), '--yes'])
+    assert.deepEqual([exit, said.status], [1, 'reproduced'], JSON.stringify(said))
+  })
+
+  test('a delete that shows only on the way is not sent, and gives no verdict', async t => {
+    const { origin, shop } = await publicApps(t, 'broken')
+    const claim = { oracle: 'query_differential', mode: 'sqli_boolean' }
+    const args = retestArgs(t, origin, SEARCHES, claim)
+    const held = await callCommand(t, args)
+    assert.ok(shop.arrived.length > 0, 'the proof ran')
+    assert.equal(shop.arrived.join().includes('DELETE'), false, shop.arrived.join('\n'))
+    assert.deepEqual({ ...held.said, ...NEEDS_YES }, held.said)
+    assert.match(held.stderr, /shop\.example .*: DELETE\. They were not sent\. .*--yes/)
+    assert.equal(held.exit, 2)
+    const allowed = await callCommand(t, [...args, '--yes'])
+    assert.equal(allowed.said.status, 'reproduced', 'the proof still works in the app')
+  })
+
+  test('nor does it when the app is fixed', async t => {
+    const { origin } = await publicApps(t, 'fixed')
+    const claim = { oracle: 'query_differential', mode: 'sqli_boolean' }
+    const args = retestArgs(t, origin, SEARCHES, claim)
+    const held = await callCommand(t, args)
+    assert.deepEqual({ ...held.said, ...NEEDS_YES }, held.said)
+    const allowed = await callCommand(t, [...args, '--yes'])
+    assert.equal(allowed.said.status, 'fixed', JSON.stringify(allowed.said))
+  })
+
+  test('with --yes a redirect to another origin and a destructive request stay refused', async t => {
+    const { origin, shop, other } = await publicApps(t, 'broken')
+    const strays = `
+      const send = (url, init) =>
+        kovo.user('alice').fetch(url, init).then(res => res, () => 'refused');
+      const moved = await send('/api/moved', { method: 'DELETE' });
+      const followed = await send(moved.headers.get('location'), { method: 'DELETE' });
+      const drop = await send('/api/notes', { method: 'POST', json: { body: 'x; DROP TABLE notes' } });
+      await kovo.user('alice').fetch('/api/told/' + [followed, drop].join('-'));`
+    const args = [...retestArgs(t, origin, proofScript(strays)), '--yes']
+    const { exit, said } = await callCommand(t, args)
+    assert.deepEqual(other.arrived, [])
+    const told = [PLANTED, 'alice DELETE /api/moved 307', 'alice GET /api/told/refused-refused 404']
+    const round = [...told, ...READS]
+    assert.deepEqual(shop.arrived, [...round, ...round])
+    assert.deepEqual([exit, said.status], [1, 'reproduced'], JSON.stringify(said))
+  })
+
+  test('without --yes an upload is named as one', async t => {
+    const { origin, shop } = await publicApps(t, 'broken')
+    const { exit, said, stderr } = await callCommand(t, retestArgs(t, origin, UPLOADS))
+    assert.deepEqual([exit, said.reasonCode], [2, NEEDS_YES.reasonCode])
+    assert.match(stderr, /: POST with a file upload\. Nothing was sent\./)
+    assert.deepEqual(shop.arrived, [])
+  })
+
+  test('in a lab on this computer it does not ask', async t => {
+    using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+    const app = notesListener('broken')
+    const { origin } = await listenDisposable(t, app.listener)
+    for (const proof of [DELETES, UPLOADS]) {
+      const args = [...retestArgs(t, origin, proof), '--local-lab']
+      const { exit, said, stderr } = await callCommand(t, args)
+      assert.deepEqual([exit, said.status], [1, 'reproduced'], `${JSON.stringify(said)} ${stderr}`)
+    }
   })
 })

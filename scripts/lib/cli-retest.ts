@@ -1,5 +1,5 @@
 /**
- * `kovo retest --artifact <path> --origin <url> [--personas <bundle>] [--finding-id <id>] [--local-lab] [--json]`:
+ * `kovo retest --artifact <path> --origin <url> [--personas <bundle>] [--finding-id <id>] [--local-lab] [--yes] [--json]`:
  * a `$0` (zero LLM calls) CI gate re-executing one persisted Tier-1 proof artifact (`PersistedProveArtifact`) against a
  * (patched) target through the ONE Verify-Fix retest path (`retestReplaySpec` -> `retestPersistedProveArtifact` ->
  * `retestProveScript`): fresh host mints every round, a real `RequestBroker`, and the untouched confirmation kernel.
@@ -8,6 +8,9 @@
  * one artifact source), and `--personas` (a 0600 persona bundle) is registered through the vault so the grant's
  * personas resolve exactly as a scan run's do. Exit codes are deterministic and fail closed: `0` = fixed (the kernel
  * refuted the proof over a target that answered), `1` = reproduced, `2` = inconclusive or any setup / transport error.
+ *
+ * A proof may change what the app stores (a `DELETE`, an upload). In a lab on the user's own computer the retest repeats that
+ * by itself, as a scan does; anywhere else only with `--yes`, and without it the retest ends as `2`, never with a verdict.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -26,7 +29,12 @@ import {
   personaSecrets,
   resolveRunPersonas,
 } from '../../src/server/boundary/custody/vault.ts'
+import { isLocalLabAutoApprovalOrigin } from '../../src/server/boundary/transport/approval-judge.ts'
 import { RequestBroker, type Grant } from '../../src/server/boundary/transport/broker.ts'
+import {
+  STATE_CHANGE_APPROVED,
+  tier3ApprovalRequired,
+} from '../../src/server/boundary/transport/request-admission.ts'
 import { sealRunEgress } from '../../src/server/orchestration/run-egress-seal.ts'
 import {
   labForkDbSnapshots,
@@ -46,6 +54,7 @@ import {
 } from '../../src/server/verify/replay/replay-verifier.ts'
 import { validateOriginForCli } from './cli-args.ts'
 import { cliPersonaCreateInput, loadPersonaSpecs } from './cli-persona-file.ts'
+import { stateChangeKindOf, stateChangesWrittenIn } from './cli-retest-state-changes.ts'
 
 /** CI exit code per retest verdict: only a kernel refutation over an answering target is `0`. */
 const RETEST_EXIT_CODES = { fixed: 0, reproduced: 1, inconclusive: 2 } as const satisfies Record<
@@ -68,10 +77,18 @@ interface RetestCliOptions {
   readonly personasPath: string | null
   readonly findingId: string
   readonly localLab: boolean
+  /** Whether this retest may send state-changing requests to `origin`: in a lab on this computer, or with `--yes`. */
+  readonly mayChangeState: boolean
 }
 
 const USAGE =
-  'Usage: kovo retest --artifact <path> --origin <url> [--personas <bundle.json>] [--finding-id <id>] [--local-lab] [--json]'
+  'Usage: kovo retest --artifact <path> --origin <url> [--personas <bundle.json>] [--finding-id <id>] [--local-lab] [--yes] [--json]\n' +
+  '  --yes  Let the proof repeat requests that change data in the app at --origin, such as deletes and uploads. It counts for\n' +
+  '         this run only. Without it, a proof that needs them ends as inconclusive (exit code 2). A lab on this computer\n' +
+  '         (--local-lab) does not need it.'
+
+/** The proof needs a state-changing request, and nobody has allowed it. */
+const NEEDS_YES = 'retest_needs_yes'
 
 /** The retest process boots, attaches and forks no lab: its run is statically bound to none. */
 const CLI_RETEST_FORK_SCOPE: LabRunAttachScope = { kind: 'no_lab' }
@@ -96,6 +113,7 @@ function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly
       personas: { type: 'string' },
       'finding-id': { type: 'string' },
       'local-lab': { type: 'boolean', default: false },
+      yes: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
     },
   })
@@ -104,12 +122,14 @@ function parseRetestArgs(argv: readonly string[]): RetestCliOptions & { readonly
   if (!values.artifact || !values.origin) throw new RetestSetupError('cli_usage', USAGE)
   const artifactPath = resolve(values.artifact)
   const localLab = values['local-lab'] === true
+  const origin = validateOriginForCli(values.origin, localLab)
   return {
     artifactPath,
-    origin: validateOriginForCli(values.origin, localLab),
+    origin,
     personasPath: values.personas ? resolve(values.personas) : null,
     findingId: values['finding-id'] ?? basename(artifactPath, extname(artifactPath)),
     localLab,
+    mayChangeState: values.yes === true || (localLab && isLocalLabAutoApprovalOrigin(origin)),
     json: values.json === true,
   }
 }
@@ -147,6 +167,14 @@ function loadRebasedArtifact(
   }
 }
 
+/** Says on stderr which requests need the user's word. */
+function askForYes(kinds: Iterable<string>, origin: string, sent: string): void {
+  console.error(
+    `[kovo] retest: this proof sends requests to ${origin} that can change or delete data there: ` +
+      `${[...kinds].join(', ')}. ${sent} To allow them for this run, add --yes.`,
+  )
+}
+
 /** Stage the artifact + personas in a throwaway store and settle one retest through the shared replay path. */
 async function retestInScratchStore(
   opts: RetestCliOptions,
@@ -163,6 +191,18 @@ async function retestInScratchStore(
     }
   }
   const { artifact } = loaded
+  // A redacted artifact is never replayed: allowing its requests would change nothing.
+  const written =
+    opts.mayChangeState || artifact.replay !== 'sealed'
+      ? []
+      : stateChangesWrittenIn(artifact.scriptSource)
+  if (written.length > 0) {
+    askForYes(written, opts.origin, 'Nothing was sent.')
+    return {
+      ...{ findingId: opts.findingId, oracle: artifact.oracle, status: 'inconclusive' },
+      ...{ reasonCode: NEEDS_YES, exchangeCount: 0 },
+    }
+  }
   const parsedPersonas = opts.personasPath
     ? loadPersonaSpecs(`@${opts.personasPath}`, [opts.origin], opts.localLab)
     : []
@@ -205,9 +245,18 @@ async function retestInScratchStore(
       proveArtifactStorageRow(artifact),
     )
     const personas = resolveRunPersonas(storage, projectId, personaIds)
+    const heldBack = new Set<string>()
     const grant: Grant = {
       origin: opts.origin,
-      tier: 2,
+      // The tier in which the broker asks `isStateChangeApproved`; the rate stays the usual one, not the tier's own.
+      tier: 3,
+      maxRpsPerOrigin: defaultMaxRpsPerOrigin,
+      isStateChangeApproved: (origin, method, pathAndQuery, context) => {
+        if (opts.mayChangeState) return STATE_CHANGE_APPROVED
+        const isUpload = context?.hasMultipart === true
+        heldBack.add(stateChangeKindOf(context?.effectiveMethod ?? method, isUpload))
+        return tier3ApprovalRequired(origin, method, pathAndQuery, context)
+      },
       allowLocalLab: opts.localLab,
       personas,
       secrets: personaSecrets(personas),
@@ -235,12 +284,19 @@ async function retestInScratchStore(
       runId,
       findingId: opts.findingId,
     })
+    const summary = {
+      ...{ findingId: opts.findingId, oracle: artifact.oracle },
+      exchangeCount: retest.replay.exchanges.length,
+    }
+    // The script may go on after a refused request, so whatever it settled says nothing about the app.
+    if (heldBack.size > 0) {
+      askForYes(heldBack, opts.origin, 'They were not sent.')
+      return { ...summary, status: 'inconclusive', reasonCode: NEEDS_YES }
+    }
     return {
-      findingId: opts.findingId,
-      oracle: artifact.oracle,
+      ...summary,
       status: retest.verdict,
       reasonCode: retest.replay.outcome.reason ?? retest.replay.outcome.observed,
-      exchangeCount: retest.replay.exchanges.length,
     }
   } finally {
     storage.close()
