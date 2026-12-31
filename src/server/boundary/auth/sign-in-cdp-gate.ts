@@ -41,6 +41,7 @@ import {
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
+import { ownAnswerReason } from '../egress/gateway-headers.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
 import { hiddenValues, shownAddress } from './login-observation.ts'
 import { cookieCredentialShape } from './persona-token-discovery.ts'
@@ -381,10 +382,11 @@ export async function attachSignInCdpGate(
     // From here on this answer is what became of the request: that the page gives it up meanwhile is no second end.
     sent.delete(requestId)
     if (request !== undefined) {
+      const told = (hop.responseHeaders ?? []).map(({ name, value }) => [name, value] as const)
+      const headers = toLosslessHeaderList(told)
+      if (ownAnswerReason(request.url.href, Object.fromEntries(told)) !== null)
+        writes.onNoAppAnswer(request)
       writes.onAnswerHead(request)
-      const headers = toLosslessHeaderList(
-        (hop.responseHeaders ?? []).map(({ name, value }) => [name, value] as const),
-      )
       const to = redirectTargetOf(status, headers, request.url)
       const redirect = to === null ? null : { url: to, destination: config.destinationOf(to) }
       const answer = (delivery: SignInDelivery): SignInAnswer => ({

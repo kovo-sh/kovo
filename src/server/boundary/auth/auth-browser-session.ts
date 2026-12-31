@@ -6,7 +6,7 @@
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { FirestoreListening } from '../egress/lab-firestore-listening.ts'
 import { LISTENS_NOWHERE } from '../egress/lab-firestore-service.ts'
-import type { EndSignInWrites, SignInEnd } from './sign-in-marks.ts'
+import type { EndSignInWrites } from './sign-in-marks.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -127,8 +127,8 @@ export interface AuthBrowserSession {
   readonly activity: SignInPageActivity
   /** Its pages may write to the account's origins again. They may from the start; `close` ends that too. Idempotent. */
   readonly beginWrites: () => void
-  /** The app has answered every write of its pages, and they write nothing more while they stay open. Idempotent. */
-  readonly endWrites: () => void
+  /** Its pages write nothing any more while they stay open; `end`: how their writes ended. Idempotent. */
+  readonly endWrites: EndSignInWrites
   /** Idempotent. */
   readonly close: () => Promise<void>
 }
@@ -150,7 +150,7 @@ export async function openAuthBrowserSession(
   signal?.addEventListener('abort', onAbort, { once: true })
   let marked: EndSignInWrites | null = null
   const beginWrites = (): void => void (marked ??= request.beginWrites(policy.personaOrigins))
-  const endMark = (end: SignInEnd): void => {
+  const endWrites: EndSignInWrites = end => {
     marked?.(end)
     marked = null
   }
@@ -160,10 +160,9 @@ export async function openAuthBrowserSession(
       await teardown.close({ includeProxy: true })
     } finally {
       // Nobody waited for an answer: a write that the close cut off may still take effect.
-      endMark('unknown')
+      endWrites('unknown')
     }
   }
-  const endWrites = (): void => endMark('answered')
   try {
     const pins = await resolvePinnedHosts(request.resolveHost, policy, request.extraHosts)
     throwIfRefreshAborted(signal, 'while resolving hosts')
