@@ -10,13 +10,14 @@
  *    a masked email form one Gemini quota group (agy-account-groups). Dispatch auto-refreshes a stale registry
  *    (agy-node-registry-auto-refresh) before planning, else reads the last refresh.
  *  - Session pins (`$KOVO_STATE_DIR/agy-session-pins/<key>.json`, one file per key so concurrent streams never
- *    race one JSON): `{ key, node, account, pinnedAt }`, keyed by stream. Recorded at job start (`local` too);
+ *    race one JSON): `{ key, node, account, pinnedAt }`, keyed by stream. Recorded when a node takes the job (`local`:
+ *    at job start), so a job that only waited leaves none;
  *    every later dispatch of the stream (follow-up, resume, repair, escalation) routes to that node, never
  *    silently elsewhere: an unavailable pinned node fails closed with AGY_PINNED_NODE_UNAVAILABLE unless the
  *    dispatch passes `--agy-move-session`.
  *  - Unpinned placement: remote pool nodes with agy installed + signed in, ranked by GEMINI-SPEND (agy-gemini-spend:
- *    projected spare quota before its reset, keeping a buffer; dry accounts last), ties broken by live headroom at job
- *    start (agy-session-start: live probe before the pin is written; an offline node refreshes the registry at once).
+ *    projected spare quota before its reset, keeping a buffer). The job waits for all of them and the first with room
+ *    takes it, in machine order, then spend order (agy-session-start; an offline node refreshes the registry at once).
  *    No qualified node -> local (AGY_REMOTE_FALLBACK_LOCAL when the registry knows remote agy nodes, AGY_LOCAL_ONLY
  *    when it knows none or the job must stay local). A lost node is re-placed once (agy-node-lost-retry).
  *
@@ -98,7 +99,8 @@ export type AgySessionPin = Readonly<{
   account: string
   pinnedAt: string
 }>
-export type AgyCandidate = Readonly<{ node: string; account: string }>
+/** A node that may take the job. `spendRank`: its place in the spend order, 0 first; tied nodes share one. */
+export type AgyCandidate = Readonly<{ node: string; account: string; spendRank: number }>
 type LocalCode = typeof AGY_LOCAL_ONLY | typeof AGY_REMOTE_FALLBACK_LOCAL | typeof AGY_PINNED_LOCAL
 export type AgyPlacement =
   | Readonly<{
@@ -398,7 +400,7 @@ function pinnedPlacement<E extends Error>(
     )
   }
   const quotaPct = record ? (accountQuota(store.nodes()).get(record.account) ?? null) : null
-  const candidates = [{ node: pin.node, account: pin.account }]
+  const candidates = [{ node: pin.node, account: pin.account, spendRank: 0 }]
   return {
     ...base,
     kind: 'remote',
@@ -457,7 +459,11 @@ export function placeAgyJob<E extends Error>(o: PlaceOpts<E>): AgyPlacement {
     key: o.key,
     pinned: false,
     movedFrom,
-    candidates: top.map(({ record: n }) => ({ node: n.node, account: n.account })),
+    candidates: top.map(({ record: n, rank }) => ({
+      node: n.node,
+      account: n.account,
+      spendRank: rank,
+    })),
     quotaPct: best,
     reason,
   }
