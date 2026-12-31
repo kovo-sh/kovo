@@ -54,7 +54,7 @@ import { saveLabSecret } from './lab-vendors.mjs'
  *   headers: Record<string, string>, body: string | null }} IdpCheck one request the fake must refuse
  */
 
-/** Vendor id of the routed hosts (`LAB_IDP_VENDOR` in `src/server/core/auth/lab-idp-challenge.ts`). */
+/** Vendor id of the routed hosts (one of `LAB_IDP_VENDORS` in `src/server/core/auth/lab-idp-challenge.ts`). */
 const IDP_VENDOR = 'mock-idp'
 /** The tenant a Microsoft-shaped fake signs for, in URLs that take the tenant id. */
 const TENANT = '{tenant}'
