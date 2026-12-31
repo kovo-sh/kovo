@@ -35,7 +35,7 @@ import { unreadPlanesNote } from './context-storage-state.ts'
 import { broughtSession, SignInHoldings, type Held } from './sign-in-holdings.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
 import { isLabCredentialOrigin } from './auth-origin-policy.ts'
-import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
+import { assertNoDroppedSecureCookie } from './dropped-secure-cookie.ts'
 import type { SignInPass } from './issued-session-custody.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import {
@@ -76,7 +76,7 @@ import {
   refusedMailMessage,
   type MailedSecret,
 } from './sign-in-mail.ts'
-import { parseTotpSeed } from './totp.ts'
+import { defaultTotpStepAt, parseTotpSeed } from './totp.ts'
 import {
   answerLabIdp,
   assertTakesPassword,
@@ -176,16 +176,7 @@ export async function browserLoginStrategy(
   const otpVisible = async (p: AuthBrowserPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
   // A sign-in that kept no session because the browser dropped a plain-HTTP `Secure` cookie fails with that reason.
-  const assertNoDroppedSecureCookie = async (): Promise<void> => {
-    const { observer, policy } = opened()
-    const { exchanges } = await observer.settleCustody()
-    const reason = droppedSecureCookieReason(
-      `Browser login on ${validatedLoginUrl}`,
-      exchanges,
-      whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin)),
-    )
-    if (reason) throw new PersonaAuthError('AUTH_FAILED', reason)
-  }
+  const assertKeptCookies = () => assertNoDroppedSecureCookie(opened(), validatedLoginUrl)
   const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
   const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
   // A page without passwords is its sign-in page again when it is the same address and still asks for the email.
@@ -617,7 +608,7 @@ export async function browserLoginStrategy(
             ? labSignIn.emailCode.code
             : null)
       // After the draw, which may wait out a step the run already spent: the pair's second sign-in skips this one.
-      if (totpSeed && mailedCode === null) usedTotpStep = totpStepAt(Date.now())
+      if (totpSeed && mailedCode === null) usedTotpStep = defaultTotpStepAt(Date.now())
       if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
@@ -675,7 +666,7 @@ export async function browserLoginStrategy(
       (proof.kind === 'mailed' && (await asksToSignInAgain(page))) ||
       (new URL(page.url()).origin === loginTarget.url.origin && (await forms.rendered()))
     ) {
-      await assertNoDroppedSecureCookie()
+      await assertKeptCookies()
       const otherwise =
         'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead'
       throw askedAgain(proof, { ...signedInAt, otherwise })
@@ -714,7 +705,7 @@ export async function browserLoginStrategy(
     if (!stands) {
       if (settled.needsSecondSignIn || cookies === 'undecided')
         return { kind: 'needs_second_sign_in', first, standing: null }
-      await assertNoDroppedSecureCookie()
+      await assertKeptCookies()
       if (candidates.size > 0)
         throw new UnprovenSessionHeadersError(
           unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
@@ -807,9 +798,3 @@ export async function browserLoginStrategy(
     }
   }
 }
-
-/** The RFC 6238 default time step. */
-export const TOTP_STEP_MS = 30_000
-
-/** The RFC 6238 time step `atMs` falls in; a code of one step signs in once. */
-export const totpStepAt = (atMs: number): number => Math.floor(atMs / TOTP_STEP_MS)
