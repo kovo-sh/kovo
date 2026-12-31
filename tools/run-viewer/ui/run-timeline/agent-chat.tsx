@@ -1,6 +1,5 @@
 /** One agent's turns as a chat beside the timeline table: Kovo's messages, the agent's replies, and its tool calls as cards. */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { MouseEvent } from 'react'
 import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
@@ -14,6 +13,7 @@ import {
   WF_SPIN,
 } from '../../../../src/components/run/views/workflow-inspector-parts.tsx'
 import { CopyPromptButton } from '../copy-prompt-button.tsx'
+import { errorText, FailedStepCard, followInPage } from './failed-step-card.tsx'
 import type { ChatTurn } from './shown-answers.ts'
 import { AgentLifeLine, PageLink, RestartLine, type AgentLinks } from './agent-life-line.tsx'
 import { chatRows, turnsToPrefetch, unloadedTurns } from './chat-feed.ts'
@@ -35,7 +35,7 @@ import {
   type ToolCallCard,
 } from './model.ts'
 import { reviewStepsOf } from './post-loop-rows.ts'
-import { failedCommandSubject, modelCallFailedSubject, type StepPlace } from './prompt-subjects.ts'
+import { modelCallFailedSubject, type StepPlace } from './prompt-subjects.ts'
 import {
   ReviewClosing,
   ReviewOpening,
@@ -215,7 +215,8 @@ export function AgentChat({
     returnTo.current = null
     if (isKeyboardInTable()) return
     if (!(card instanceof HTMLElement)) return el.focus({ preventScroll: true })
-    card.focus({ preventScroll: true })
+    const link = card.matches('a') ? card : card.querySelector('a') // a failed card holds its link
+    link?.focus({ preventScroll: true })
     const [box, view] = [card.getBoundingClientRect(), el.getBoundingClientRect()]
     if (box.bottom <= view.top || box.top >= view.bottom) card.scrollIntoView({ block: 'center' })
   }, [coveredBy, chat])
@@ -390,10 +391,6 @@ const isRunning = ({ state }: ChatTurn): boolean =>
 const hasFailed = ({ state }: ChatTurn): boolean =>
   state.kind === 'recorded' && state.outcome === 'failed'
 
-/** Around a failed command of the turn that is marked. */
-const IN_MARKED_TURN =
-  'group-aria-[current=true]/turn:shadow-[0_0_0_2px_var(--danger)]'
-
 function dividerText(turn: ChatTurn, now: number): string {
   const usage = turnUsage(turn.steps)
   return [
@@ -500,7 +497,7 @@ function Block({
           role="group"
           aria-label={`Ran together (${cards.length} calls)`}
           data-testid="ran-together"
-          className="flex w-[88%] flex-col gap-1.5 self-end border-r-2 border-line-2 pr-2"
+          className="flex w-[88%] flex-col gap-2 self-end border-r-2 border-line-2 pr-2"
         >
           <span className="text-[11px] font-medium text-fg-subtle">
             Ran together ({cards.length} calls)
@@ -582,24 +579,6 @@ function Reply({
   }
 }
 
-const errorText = ({
-  code,
-  name,
-  message,
-}: {
-  code: string | null
-  name: string
-  message: string
-}) => `${code ?? name}: ${message}`
-
-/** For a call Kovo could not run to an answer. */
-const CopyFailedCommand = ({ name, ...place }: { name: string } & StepPlace) => (
-  <CopyPromptButton
-    about={`${name}, turn ${place.turn}`}
-    subject={(page, signal) => failedCommandSubject(page, place, signal)}
-  />
-)
-
 function ToolCard({
   card: {
     call: { row, detail },
@@ -618,37 +597,14 @@ function ToolCard({
   now: number
 } & CardLinks) {
   const status = atomStatus(row)
-  const failed = status.tone === 'failed'
   const startedAgent = detail.kind === 'tool_called' ? detail.startedAgent : null
   const preview = previewOf(row.name, detail)
   const reason = reasonOf(row.result)
-  const onClick = (event: MouseEvent) => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey) return // the browser opens the link in a new tab
-    event.preventDefault()
-    onOpenStep(row.stepId, turn)
-  }
-  const card = (
-    <a
-      href={stepHref(row.stepId, turn)}
-      data-step={row.stepId}
-      data-failed={failed || undefined}
-      onClick={onClick}
-      className={cn(
-        'flex min-w-0 flex-col gap-1 rounded-[7px] border px-2.5 py-2 text-[12px] leading-[17px] no-underline outline-none',
-        'hover:bg-hover focus:shadow-[0_0_0_1px_var(--sel-line)]',
-        failed ? 'border-danger bg-danger-soft text-danger' : 'border-line-2 bg-panel text-fg',
-        failed && IN_MARKED_TURN,
-      )}
-    >
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate font-medium" title={row.name}>
-          {row.name}
-        </span>
-        <span className="flex-none">
-          <StatusLabel status={status} />
-        </span>
-        <ResultChip result={row.result} status={status} />
-      </span>
+  const href = stepHref(row.stepId, turn)
+  const onOpen = () => onOpenStep(row.stepId, turn)
+  const chip = <ResultChip result={row.result} status={status} />
+  const facts = (
+    <>
       <span
         data-raw-text=""
         className={cn('line-clamp-2 text-fg-muted', TEXT, preview.isCode && 'font-mono')}
@@ -660,28 +616,43 @@ function ToolCard({
           {reason}
         </span>
       )}
-      {row.state.kind === 'failed' && (
-        <span data-raw-text="" className={TEXT}>
-          {errorText(row.state.error)}
-        </span>
-      )}
-      <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
-    </a>
+    </>
   )
-  const hasError = row.state.kind === 'failed'
-  if (!startedAgent && !relayed.length && !hasError) return card
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      {card}
-      {hasError && (
-        <span className="flex justify-end empty:hidden">
-          <CopyFailedCommand name={row.name} {...{ agentId, turn }} stepId={row.stepId} />
+  const card =
+    status.tone === 'failed' ? (
+      <FailedStepCard {...{ row, now, agentId, turn, href, onOpen, chip }}>{facts}</FailedStepCard>
+    ) : (
+      <a
+        href={href}
+        data-step={row.stepId}
+        onClick={followInPage(onOpen)}
+        className={cn(
+          'flex min-w-0 flex-col gap-[6px] rounded-[7px] border border-line-2 bg-panel px-2.5 py-2 text-fg',
+          'text-[12px] leading-[17px] no-underline outline-none',
+          'hover:bg-hover focus:shadow-[0_0_0_1px_var(--sel-line)]',
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate font-medium" title={row.name}>
+            {row.name}
+          </span>
+          <span className="flex-none">
+            <StatusLabel status={status} />
+          </span>
+          {chip}
         </span>
-      )}
+        {facts}
+        <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
+      </a>
+    )
+  if (!startedAgent && !relayed.length) return card
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {card}
       {relayed.length > 0 && (
         <ul
           aria-label="Kovo tools this command called"
-          className="m-0 ml-2.5 flex list-none flex-col gap-1 border-l border-line-2 p-0 pl-2"
+          className="m-0 ml-2.5 flex list-none flex-col gap-2 border-l border-line-2 p-0 pl-2"
         >
           {relayed.map(call => (
             <li key={call.row.stepId}>
@@ -729,7 +700,7 @@ function ResultChip({ result, status }: { result: StepResult | null; status: Row
   )
 }
 
-/** A Kovo tool a shell command called, under that command's card. */
+/** A Kovo tool a shell command called, under that command's card: one line, or a card of its own if it failed. */
 function RelayedLine({
   call: { row },
   now,
@@ -744,24 +715,20 @@ function RelayedLine({
   onOpen: () => void
 } & Pick<StepPlace, 'agentId' | 'turn'>) {
   const status = atomStatus(row)
+  const chip = <ResultChip result={row.result} status={status} />
+  if (status.tone === 'failed')
+    return <FailedStepCard isRelayed {...{ row, now, agentId, turn, href, onOpen, chip }} />
   return (
     <span
       data-relayed=""
-      data-failed={status.tone === 'failed' || undefined}
-      className={cn(
-        'flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-[17px] text-fg-muted',
-        status.tone === 'failed' && cn('rounded-[3px]', IN_MARKED_TURN),
-      )}
+      className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-[17px] text-fg-muted"
     >
       <PageLink href={href} onOpen={onOpen} stepId={row.stepId}>
         {row.name}
       </PageLink>
       <StatusLabel status={status} />
       <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
-      <ResultChip result={row.result} status={status} />
-      {row.state.kind === 'failed' && (
-        <CopyFailedCommand name={row.name} {...{ agentId, turn }} stepId={row.stepId} />
-      )}
+      {chip}
     </span>
   )
 }

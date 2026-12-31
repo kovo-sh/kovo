@@ -361,7 +361,7 @@ test('run timeline page: results and review', async t => {
     const rejected = card('rejected: missing_host_victim_canary')
     assert.equal(await rejected.getAttribute('data-failed'), null)
     await rejected.getByText('ok', { exact: true }).waitFor()
-    const crashed = turns.locator('a[data-step][data-failed]')
+    const crashed = turns.locator('[data-step][data-failed]')
     assert.equal(await crashed.count(), 1)
     await crashed.getByText('script_error: TypeError: no such field').waitFor()
     await card('held back').getByText('active_children=2').waitFor()
