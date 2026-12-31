@@ -72,6 +72,9 @@ export const prepare: ArmPrepare<QueryDiffEvidence> = async ctx => {
   }
 }
 
+/** One window's verdict: its screen's, or that of the round's one proof window, after which no window is sent. */
+type SettledWindow = Readonly<{ kind: 'screened' | 'proof_sent'; judged: JudgedQueryDiffRound }>
+
 async function replayWindows(
   { core, state, input, usedPlaintexts }: RouteSettlementContext,
   vulnClass: NonNullable<ReturnType<typeof queryDiffClassOf>>,
@@ -124,24 +127,25 @@ async function replayWindows(
   const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
   const first = await sixArmWindow(replayCtx, baselineEx, abba)
   if (first.kind === 'refused') return { ...first, path }
-  let proofWindowSent = false
   /** The window's screen verdict, or its randomized schedule's when entropy is the screen's one missing premise. */
-  const judgeWindow = async (window: HostSixArmWindow): Promise<JudgedQueryDiffRound> => {
-    const screen = buffer.judge(port =>
+  const judgeWindow = async (window: HostSixArmWindow): Promise<SettledWindow> => {
+    const judged = buffer.judge(port =>
       judgeQueryDiffRound(port, state, sealSixArmRound(core, state, vulnClass, window)),
     )
-    if (screen.verdict.reasonCode !== 'schedule_entropy_too_low') return screen
+    const screened = { kind: 'screened', judged } as const
+    if (judged.verdict.reasonCode !== 'schedule_entropy_too_low') return screened
     const schedule = await randomizedWindow(replayCtx, baselineEx, window)
-    if (schedule === null) return screen
-    proofWindowSent = true
-    return buffer.judge(port =>
+    if (schedule === null) return screened
+    const proof = buffer.judge(port =>
       judgeQueryDiffRound(port, state, sealRandomizedRound(core, state, vulnClass, schedule)),
     )
+    return { kind: 'proof_sent', judged: proof }
   }
   const fallbacks: QueryDiffFallback[] = []
-  const firstJudged = await judgeWindow(first.window)
-  let confirmed: boolean = firstJudged.verdict.confirmed
-  const framesBroken = !proofWindowSent && firstJudged.verdict.reasonCode === 'true_arm_error'
+  let last = await judgeWindow(first.window)
+  const firstJudged = last.judged
+  const framesBroken =
+    last.kind === 'screened' && firstJudged.verdict.reasonCode === 'true_arm_error'
   if (framesBroken && isHttp2xx(baselineEx.status)) {
     for await (const { style: label, arms } of untriedBooleanStyleReplays(replayCtx)) {
       const styled = await sixArmWindow(replayCtx, baselineEx, arms)
@@ -149,13 +153,13 @@ async function replayWindows(
         fallbacks.push({ label, ...styled })
         continue
       }
-      const judged = await judgeWindow(styled.window)
-      fallbacks.push({ label, kind: 'judged', judged })
-      confirmed = judged.verdict.confirmed
-      if (proofWindowSent) break
+      last = await judgeWindow(styled.window)
+      fallbacks.push({ label, kind: 'judged', judged: last.judged })
+      if (last.kind === 'proof_sent') break
     }
   }
-  const trigger = confirmed || proofWindowSent ? null : recordedTrigger(state, trueEx, falseEx)
+  const isOver = last.kind === 'proof_sent' || last.judged.verdict.confirmed
+  const trigger = isOver ? null : recordedTrigger(state, trueEx, falseEx)
   if (trigger !== null) {
     const label = STORE_THEN_TRIGGER
     const stored = await storedRandomizedWindow(replayCtx, baselineEx, trigger)
