@@ -309,7 +309,8 @@ Kovo checks the file before it starts anything. It stops a lab that still runs w
 - a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`: Kovo's Firebase sign-in service (see
   `kovo guide firebase`), and with it a service that sets `FIREBASE_AUTH_EMULATOR_HOST`;
 - a service or alias named `kovo-firestore` or `kovo-firestore-emulator`, and a volume named `kovo-firestore-emulator` or
-  `kovo-firestore-data`: Kovo's Firestore (same page), and with it a service that sets `FIRESTORE_EMULATOR_HOST`;
+  `kovo-firestore-data`: Kovo's Firestore (same page), and with it a service that sets `FIRESTORE_EMULATOR_HOST`
+  or is named `firestore`;
 - a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`: Kovo's Neon (see `kovo guide neon`), and with it
   a `NEON_AUTH_BASE_URL` that is not the lab's;
 - a service or alias named `kovo-workos` and a volume named `kovo-workos-data`: Kovo's WorkOS sign-in service (see

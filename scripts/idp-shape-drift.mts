@@ -124,7 +124,13 @@ function fakeDocuments(): (url: string) => unknown {
       claimNames: { roles: 'roles', groups: 'groups' },
     },
     null,
-    { primary, grantBudgetBytes: 1, nowMs: Date.now, log: () => undefined },
+    {
+      primary,
+      grantBudgetBytes: 1,
+      nowMs: Date.now,
+      log: () => undefined,
+      sendMail: () => undefined,
+    },
   )
   return url => {
     const { hostname, pathname } = new URL(url)

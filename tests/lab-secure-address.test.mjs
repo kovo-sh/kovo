@@ -13,10 +13,12 @@ import {
   addressFormOf,
   isOtherForm,
   labAlias,
+  labHost,
   labHosts,
   labProjectName,
 } from '../packages/cli/src/lab-engine.mjs'
 import { aliasesOverride, withLabNames } from '../packages/cli/src/lab-entry.mjs'
+import { firestoreGateway } from '../packages/cli/src/lab-firestore.mjs'
 import { diagnoseReach, probeOrigin } from '../packages/cli/src/lab-network.mjs'
 import { changedProjectWarnings, registerLabProject } from '../packages/cli/src/lab-register.mjs'
 import { isPlainName } from '../packages/cli/src/lab-shared-names.mjs'
@@ -150,14 +152,16 @@ function server(...given) {
 
 test('a lab that switches gets a new project, and its old one when it switches back', async () => {
   const plain = ['old', PLAIN, 'http://shop-0123abcd-api:4000']
-  const made = { kind: 'changed', projectId: 'made', before: 'old', isNew: true }
+  const oldGateway = { kind: 'none' }
+  const of = { oldGateway, taken: 'whole' }
+  const made = { kind: 'changed', projectId: 'made', before: 'old', isNew: true, ...of }
   assert.deepEqual(await server(plain).register('old', SECURE), made)
   // After `kovo lab down` nothing on this computer names the project.
   assert.deepEqual(await server(plain).register(null, SECURE), made)
-  const back = { kind: 'changed', projectId: 'old', before: 'new', isNew: false }
+  const back = { kind: 'changed', projectId: 'old', before: 'new', isNew: false, ...of }
   assert.deepEqual(await server(plain, ['new', SECURE]).register('new', PLAIN), back)
 
-  const same = projectId => ({ kind: 'registered', projectId })
+  const same = projectId => ({ kind: 'registered', projectId, ...of })
   assert.deepEqual(await server(plain, ['new', SECURE]).register('new', SECURE), same('new'))
   // Another port or service is no other form: the project stays, and gets the address.
   const moved = server(plain)
@@ -169,6 +173,16 @@ test('a lab that switches gets a new project, and its old one when it switches b
     same('made'),
   )
   assert.deepEqual(await server(['x', 'https://app-a.example']).register('x', SECURE), same('x'))
+})
+
+test("a secure lab's Firestore has an address of the same form, so another port of the app keeps the project", async () => {
+  const gateway = firestoreGateway('app-a', name => labHost({ project, form: 'secure' }, name))
+  assert.equal(gateway.origin, 'http://firestore.shop-0123abcd.localhost:8080')
+  const moved = await server(['p', SECURE, gateway.origin]).register(
+    'p',
+    SECURE.replace('3000', '4000'),
+  )
+  assert.deepEqual([moved.kind, moved.projectId], ['registered', 'p'])
 })
 
 test('the boot says so, and names the command that adds the accounts again', t => {

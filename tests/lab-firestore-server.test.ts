@@ -56,11 +56,11 @@ async function startLab(t: TestContext, rules = RULES) {
 const errorIn = ({ body }: any) => (Array.isArray(body) ? body[0] : body)?.error
 
 test('every token, name and broken request of the record gets its recorded answer, and no token goes on', async t => {
-  const { emulator, place, rig, log } = await startLab(t)
+  const { emulator, place, plain, rig, log } = await startLab(t)
   const asked = PLAIN_QUESTIONS.filter(id => 'PQSU'.includes(id.charAt(0)))
   assert.equal(asked.length, 23 + 6 + 13 + 4)
-  const rows = await askFirestore(place, asked)
-  assert.deepEqual(differences(rows), [])
+  // At Google's address, and at the port for plain calls.
+  for (const at of [place, plain]) assert.deepEqual(differences(await askFirestore(at, asked)), [])
 
   // Who asks is written anew for the emulator: nobody, `owner`, or a token without a signature.
   const seen = emulator.received()
@@ -74,6 +74,41 @@ test('every token, name and broken request of the record gets its recorded answe
   const told = log.join('\n')
   assert.ok(!/eyJ|@app-a\.test|kc_|Bearer/.test(told), 'the log has no token, address or document')
   assert.ok(rig.log.length > 0)
+})
+
+test('the port for plain calls answers under any name, and has no channels and no gRPC', async t => {
+  const { emulator, started, user, log, place } = await startLab(t)
+  const origin = `http://127.0.0.1:${started.plainPort}`
+  const path = `${DOCUMENTS}/kc_open/a`
+  const read = await fetch(origin + path, { headers: user })
+  assert.equal(read.status, 404, await read.text())
+  assert.equal(emulator.received().length, 1, 'the judge let it through')
+  const preflight = await fetch(origin + path, {
+    ...{ method: 'OPTIONS', headers: { origin: 'http://app-a-web:3000' } },
+  })
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://app-a-web:3000')
+
+  for (const [method, there, type] of [
+    ['POST', '/google.firestore.v1.Firestore/Listen/channel?VER=8&RID=1', 'text/plain'],
+    ['GET', '/google.firestore.v1.Firestore/Write/channel?VER=8&TYPE=xmlhttp', 'text/plain'],
+    ['POST', '/google.firestore.v1.Firestore/GetDocument', 'application/grpc'],
+    ['GET', '/', 'text/plain'],
+  ] as const) {
+    const headers = { ...user, 'content-type': type }
+    const answer = await fetch(origin + there, { method, headers })
+    assert.equal(answer.status, 404, there)
+    assert.match(answer.headers.get('content-type') ?? '', /^text\/html/)
+  }
+  for (const wrong of [await place.administrator().then(t => `${t}x`), 'owner', 'a.b.c'])
+    assert.equal(
+      (await fetch(origin + path, { headers: { authorization: `Bearer ${wrong}` } })).status,
+      401,
+    )
+  assert.equal(emulator.received().length, 1, 'and nothing after it')
+  assert.ok(!/eyJ|Bearer/.test(log.join('\n')))
+
+  await started.close()
+  await assert.rejects(fetch(origin + path), 'both ports are closed with the server')
 })
 
 test('two tokens in one request are refused, wherever they stand', async t => {
@@ -780,7 +815,14 @@ test(
     const [rulesFile, settings] = [join(dir, 'app.rules'), join(dir, 'settings.json')]
     writeFileSync(rulesFile, RULES)
     const listen = { host: '127.0.0.1', port: 0, ...writeTlsFiles(dir) }
-    const more = { rulesFile, rulesName: 'firestore.rules', emulator: emulator.address, listen }
+    const plain = { host: '127.0.0.1', port: 0 }
+    const more = {
+      rulesFile,
+      rulesName: 'firestore.rules',
+      emulator: emulator.address,
+      listen,
+      plain,
+    }
     writeFileSync(settings, JSON.stringify({ project: PROJECT, keysDir: rig.dir, ...more }))
     const program = fileURLToPath(
       new URL('../packages/cli/assets/lab-firestore/server.mjs', import.meta.url),

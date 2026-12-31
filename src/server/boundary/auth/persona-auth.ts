@@ -466,7 +466,7 @@ export class PersonaAuthManager {
     const registered = entry?.personas?.get(personaHandle)
     const login = resolveIsolatedLogin(personaHandle, runKey, registered, options)
     if (login.kind !== 'login') return login
-    const { target, originAllowlist, headerName } = login
+    const { target, originAllowlist, headerName, gateway } = login
     const runSignal = entry?.controller.signal
     const effectiveSignal =
       options.signal && runSignal
@@ -490,7 +490,8 @@ export class PersonaAuthManager {
         ? options.origin
         : originAllowlist[0]
     const session =
-      origin && mintedSessionToIsolatedResult(authRes.session, originAllowlist, origin, headerName)
+      origin &&
+      mintedSessionToIsolatedResult(authRes.session, originAllowlist, origin, gateway, headerName)
     if (!session)
       return {
         ...{ kind: 'fault', why: 'no_credential_for_origin' },

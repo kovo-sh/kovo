@@ -11,6 +11,8 @@ export interface SeenSignIn {
   readonly changed: boolean
   readonly asked: readonly string[]
   readonly writes: readonly string[]
+  /** How many of them carried the password. */
+  readonly passwords: number
   readonly ended:
     | { readonly kind: 'signed_in' }
     | {

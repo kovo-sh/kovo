@@ -120,6 +120,9 @@ function namedAddresses(lab) {
   return [...found.values()]
 }
 
+/** Their origins, as {@link addNamedAddresses} adds them. @param {Lab} lab @returns {string[]} */
+export const namedOrigins = lab => namedAddresses(lab).map(({ origin }) => origin)
+
 /**
  * Whether Kovo reaches that container under that name, and gets an HTTP answer. A name that leads anywhere else is never asked.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} ctx @param {string} home

@@ -79,6 +79,7 @@ const request = (body: string, type: string): RecordedRequest => ({
   ...{ pathname: '/', headers: { 'content-type': type }, body, sent: [], status: 200 },
   ...{ location: null, mediaType: '', answer: null, answerSha: '', startedAt: 0, endedAt: 0 },
   ...{ forkId: null, isControl: false },
+  productionOrigin: null,
 })
 
 const FORM = 'application/x-www-form-urlencoded'

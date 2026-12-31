@@ -9,6 +9,9 @@ export const SERVICE_ACCOUNT_PATH = '/etc/kovo-firebase/service-account.json'
 /** Kovo's Firestore server (`lab-firestore.mjs`), and Google's emulator behind it (`lab-firestore-emulator.mjs`). */
 export const FIRESTORE_SERVICE = 'kovo-firestore'
 export const FIRESTORE_EMULATOR_SERVICE = 'kovo-firestore-emulator'
+/** What `labHost` makes the name of a lab's Firestore from, which no other lab has, and the port that takes plain calls there. */
+export const FIRESTORE_NAME = 'firestore'
+export const FIRESTORE_PLAIN_PORT = 8080
 /** The volume with the emulator's file, one for all labs. */
 export const FIRESTORE_EMULATOR_VOLUME = 'kovo-firestore-emulator'
 /** What the lab's Firestore saved (`lab-firestore-save.mjs`), a volume of each lab. */

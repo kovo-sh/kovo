@@ -27,6 +27,7 @@ function request(body: string, sent: readonly SentValue[], query = ''): Recorded
     ...{ pathAndQuery: `/orders${query}`, pathname: '/orders', headers: {}, body, sent },
     ...{ status: 200, location: null, mediaType: 'application/json', answer: '{}' },
     ...{ answerSha: 'sha', startedAt: 0, endedAt: 1, forkId: null, isControl: false },
+    productionOrigin: null,
   }
 }
 
@@ -149,6 +150,21 @@ test('a value on every level: twice the levels is twice the steps up from place 
   }
   const [short, long] = [readsFor(500), readsFor(1_000)]
   assert.ok(long <= short * 1.1, `${short} and then ${long} for each level`)
+})
+
+test('a request to the gateway of a lab names the address of production beside the command that asks the lab', () => {
+  const path = '/v1/projects/app-a/databases/(default)/documents/users/ada'
+  const read: RecordedRequest = {
+    ...{ ...request('', []), method: 'GET', pathAndQuery: path, pathname: path, body: null },
+    ...{ origin: 'http://app-a-firestore:8080', productionOrigin: 'https://data.example.test' },
+  }
+  const [step] = stepsOf([read])
+  assert.ok(
+    step?.text.includes(`to \`https://data.example.test${path}\`; the command asks the lab.`),
+  )
+  assert.match(step?.command ?? '', /http:\/\/app-a-firestore:8080\/v1/)
+  assert.ok(!step?.command?.includes('data.example.test'))
+  assert.doesNotMatch(stepsOf([{ ...read, productionOrigin: null }])[0]!.text, /production/)
 })
 
 test('a command for an address of a lab says once which port to publish, and leads there', () => {

@@ -27,6 +27,7 @@ function sent(
     ...{ pathAndQuery: pathname, pathname, headers: {}, body: null, sent: [] },
     ...{ status: given.status ?? 200, location: null, mediaType: 'application/json' },
     ...{ answer: '{}', answerSha: 'sha', startedAt, endedAt: clock, forkId, isControl: false },
+    productionOrigin: null,
   }
 }
 

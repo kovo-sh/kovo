@@ -312,15 +312,14 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           this.host.active.resume(job)
           this.host.scheduleWake()
         } catch {
-          if (this.host.authorize(job)) {
-            try {
+          try {
+            if (this.host.authorize(job))
               this.host.storage.updateWorker(job.assignment.id, {
                 status: 'running',
                 approvalParkedAt: null,
               })
-            } catch {
-              /* ignore */
-            }
+          } catch {
+            /* ignore */
           }
         }
         return { approved: true, approvalId: postedApprovalId }

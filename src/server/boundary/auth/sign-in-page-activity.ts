@@ -119,6 +119,17 @@ type TypedInStep =
   | { readonly kind: 'account'; readonly value: string }
   | { readonly kind: 'exact'; readonly value: string }
 
+/** A request as the page's own session tells it. */
+const asRouted = (told: {
+  readonly url: string
+  readonly method: string
+  readonly headers: Record<string, string>
+  readonly postData?: string
+}): RoutedSignInRequest => ({
+  ...{ url: () => told.url, method: () => told.method, headers: () => told.headers },
+  postDataBuffer: () => (told.postData === undefined ? null : Buffer.from(told.postData)),
+})
+
 /** Whether `request` hands over the password of `account`, or a body that the browser does not show and that may hold it. */
 async function mayCarryPassword(
   request: RoutedSignInRequest,
@@ -141,6 +152,24 @@ async function mayCarryPassword(
     declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
   })
   return carriesTypedSecret(asked, account)
+}
+
+/** The same, where a request that cannot be read counts as one with it. */
+const mayHoldPassword = (request: RoutedSignInRequest, account: TypedAccount): Promise<boolean> =>
+  mayCarryPassword(request, account).catch((error: unknown) => {
+    reportCustodyFailure('request_body')(error)
+    return true
+  })
+
+/** `carried`: of each request that Playwright told, whether it may have carried the password. */
+interface SincePassword {
+  readonly of: TypedAccount
+  readonly carried: Promise<boolean>[]
+  /**
+   * What only one of the two told so far. The page's own session may be long ahead on a busy machine, but does not show the body of
+   * a form that opens a page: its word counts until Playwright's is there.
+   */
+  readonly toldBy: { readonly page: RoutedSignInRequest[]; readonly playwright: string[] }
 }
 
 /** `startsWhen`: whether a silence counts yet. `endsWhen`: whether nobody needs one any longer. */
@@ -189,8 +218,8 @@ export class SignInPageActivity {
   #submitted = false
   #sent = false
   #wrote = false
-  /** The password typed last, and of each request since then whether it may have carried it; null before that. */
-  #password: { readonly of: TypedAccount; readonly carried: Promise<boolean>[] } | null = null
+  /** The password typed last, and what was sent since; null before that. */
+  #password: SincePassword | null = null
   /** Resolves once the page waits for news. */
   readonly #listens = Promise.withResolvers<void>()
   /** Everyone who waits for the page to fall silent: a wait that is given up must not end another one. */
@@ -259,6 +288,7 @@ export class SignInPageActivity {
   /** Follows what the page's own session tells. Call it before the page goes anywhere. */
   async followSession(session: Pick<PlaywrightCdpSession, 'send' | 'on'>): Promise<void> {
     session.on('Network.requestWillBeSent', ({ requestId, request, type }) => {
+      this.#toldByPage(asRouted(request))
       if (!isReplaySafeReadMethod(request.method)) this.#noteWrite()
       if (type === 'EventSource') return
       if (this.#isWait(request.method, request.url)) {
@@ -318,21 +348,43 @@ export class SignInPageActivity {
 
   /** Kovo is about to type a password: from now on every request, in whichever step, may carry it. */
   typesPassword(of: TypedAccount): void {
-    this.#password = { of, carried: [] }
+    this.#password = { of, carried: [], toldBy: { page: [], playwright: [] } }
+  }
+
+  #toldByPage(request: RoutedSignInRequest): void {
+    if (this.#password === null) return
+    const { page, playwright } = this.#password.toldBy
+    const at = playwright.indexOf(keyOf(request))
+    if (at === -1) page.push(request)
+    else playwright.splice(at, 1)
+  }
+
+  #toldByPlaywright(request: RoutedSignInRequest): void {
+    if (this.#password === null) return
+    const { of, carried, toldBy } = this.#password
+    carried.push(mayHoldPassword(request, of))
+    const key = keyOf(request)
+    const at = toldBy.page.findIndex(told => keyOf(told) === key)
+    if (at === -1) toldBy.playwright.push(key)
+    else toldBy.page.splice(at, 1)
   }
 
   /**
    * Kovo typed the password, and the page, silent by now, made no request with it since: whatever the page did, the app has not
-   * judged that password. Without the page's own session nothing shows that, as in {@link sentStep}.
+   * judged that password. Without the page's own session nothing shows that, as in {@link sentStep}, and neither does a page
+   * that had no turn in all that time: it may have sent the password without Kovo having heard of it.
    */
   async keptPassword(over: AbortSignal, timeoutMs: number): Promise<boolean> {
     const typed = this.#password
     if (this.#session === null || typed === null) return false
-    const left = async (): Promise<boolean> => (await Promise.all(typed.carried)).includes(true)
-    if (await left()) return false
+    const { of, carried, toldBy } = typed
+    if ((await Promise.all(carried)).includes(true)) return false
+    let hadTurn = false
+    void pageTurn(this.#session).then(() => (hadTurn = true))
     // A busy machine tells late what the page sent.
     await this.quiet(over, timeoutMs)
-    return !(await left())
+    const early = toldBy.page.map(request => mayHoldPassword(request, of))
+    return hadTurn && !(await Promise.all([...carried, ...early])).includes(true)
   }
 
   /** The sign-in is over and its page stays open: what it sends from now on carries no typed password, and is not kept. */
@@ -360,6 +412,7 @@ export class SignInPageActivity {
   }
 
   #started(request: RoutedSignInRequest): void {
+    this.#toldByPlaywright(request)
     const [method, url] = [request.method?.() ?? '', request.url()]
     if (this.#isWait(method, url)) {
       this.#waits.set(request, { method, url })
@@ -367,14 +420,6 @@ export class SignInPageActivity {
       return this.#changed('waits')
     }
     this.#sent = true
-    if (this.#password !== null)
-      this.#password.carried.push(
-        mayCarryPassword(request, this.#password.of).catch((error: unknown) => {
-          reportCustodyFailure('request_body')(error)
-          // What could not be read may be it.
-          return true
-        }),
-      )
     const key = keyOf(request)
     const announced = [...this.#announced].find(([, told]) => told.key === key)
     if (announced !== undefined) this.#announced.delete(announced[0])

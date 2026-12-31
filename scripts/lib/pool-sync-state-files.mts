@@ -19,6 +19,14 @@ export interface LocalStateFile {
   readonly b64: string
   readonly digest: string
 }
+/**
+ * A file whose every write carries a new time stamp, so it is written on every sync. It is compared without the line that
+ * `stampLine` (a `sed -E` pattern without `/`) matches: a new stamp alone is never drift.
+ */
+export interface StampedStateFile extends LocalStateFile {
+  readonly stampLine: string
+  readonly unstampedDigest: string
+}
 /** `[result key, file name in ~/.config/kovo, probe marker]`. */
 export type StateFileSpec = readonly [key: string, name: string, marker: string]
 export type StateFileMode = 'check' | 'apply'
@@ -77,6 +85,7 @@ export function buildStateFileScript(
   marker: string,
   mode: StateFileMode,
   digest?: string,
+  stampLine?: string,
 ): string {
   if (mode !== 'check' && mode !== 'apply') throw new PoolSyncError('invalid_state_file_mode')
   const write = [
@@ -89,12 +98,15 @@ export function buildStateFileScript(
     'chmod 600 "$t"',
     'mv -fT -- "$t" "$f"',
   ]
+  const read = stampLine
+    ? `sed -E ${shellQuote(`/${stampLine}/d`)} "$f" | sha256sum`
+    : 'sha256sum <"$f"'
   return [
     'set -e; umask 077',
     `d=${REMOTE_STATE_DIR}; f="$d/${name}"`,
     ...(mode === 'apply' ? write : []),
     `if [ -f "$f" ] && [ ! -L "$f" ]; then`,
-    '  digest=$(sha256sum <"$f"); mode=$(stat -c %a "$f")',
+    `  digest=$(${read}); mode=$(stat -c %a "$f")`,
     `  printf '${marker}=%s %s\\n' "\${digest%% *}" "$mode"; else echo ${marker}=missing; fi`,
   ].join('\n')
 }
@@ -111,23 +123,28 @@ export async function syncNodeStateFile<N>(
   node: N,
   ctx: StateFileSyncCtx<N>,
   [key, name, marker]: StateFileSpec,
-  local: LocalStateFile | null | undefined = ctx.local.stateFiles[key],
+  local: LocalStateFile | StampedStateFile | null | undefined = ctx.local.stateFiles[key],
 ): Promise<StateFileCell> {
   if (!local) return { state: 'skip', detail: 'not_provisioned' }
+  const stamped = 'stampLine' in local ? local : null
+  const expected = stamped ? stamped.unstampedDigest : local.digest
   const probe = async (mode: StateFileMode, input?: string): Promise<Probe> => {
-    const r = await ctx.ssh(node, buildStateFileScript(name, marker, mode, local.digest), { input })
+    const script = buildStateFileScript(name, marker, mode, local.digest, stamped?.stampLine)
+    const r = await ctx.ssh(node, script, { input })
     return r.code === 0 && !r.stdinError
       ? parseStateFileProbe(r.stdout, marker)
       : { error: `${mode}_${r.stdinError ?? `exit_${r.code}`}` }
   }
   const first = await probe('check')
   if (first.error !== null) return { state: 'error', detail: first.error }
-  const synced = (st: Probe) => st.error === null && st.digest === local.digest && st.mode === '600'
-  if (synced(first)) return { state: 'ok', detail: null }
-  const why = !first.digest ? 'missing' : first.digest === local.digest ? 'mode' : 'digest'
+  const synced = (st: Probe) => st.error === null && st.digest === expected && st.mode === '600'
+  const current = synced(first)
+  if (current && (ctx.check || !stamped)) return { state: 'ok', detail: null }
+  const why = !first.digest ? 'missing' : first.digest === expected ? 'mode' : 'digest'
   if (ctx.check) return { state: why === 'missing' ? 'missing' : 'drift', detail: why }
-  // The file bytes travel only on drift, over SSH stdin.
+  // The file bytes travel only on drift (a stamped file's on every sync), over SSH stdin.
   const after = await probe('apply', local.b64)
-  if (synced(after)) return { state: 'synced', detail: why }
+  if (synced(after))
+    return current ? { state: 'ok', detail: null } : { state: 'synced', detail: why }
   return { state: 'error', detail: after.error ?? 'apply_unverified' }
 }

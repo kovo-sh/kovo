@@ -158,7 +158,7 @@ test('the closing message of setup says what the lab does not cover in the words
     ...{ kind: 'on', projectId: 'demo-app', authDomain: 'demo-app.firebaseapp.com' },
     firestore: { kind: 'off' },
   }
-  const firebase = serviceReports([{ entry: FIREBASE, on }], [])
+  const firebase = serviceReports([{ entry: FIREBASE, on }], [], 'plain', 'none')
   const clerkReport = {
     vendor: 'clerk',
     use: 'test',

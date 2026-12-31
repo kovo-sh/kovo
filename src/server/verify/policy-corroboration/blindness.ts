@@ -35,6 +35,7 @@ import {
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
+import { probeMintOf } from './minted-credential.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
 import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
@@ -153,6 +154,16 @@ export interface CredentialSignInRefs {
   readonly withheldValues: readonly string[]
 }
 
+/** The recorded mint of the token the probe rode (`probeMintOf`): raw facts, and never the token or its HMAC. */
+export interface MintedCredentialRefs {
+  readonly probe: string
+  readonly mint: string
+  /** `null`: the token exchange was anonymous. */
+  readonly mintActor: ReviewerPersona | null
+  /** The token's own payload as JSON, without the claims that name its subject; `null`: an opaque token. */
+  readonly tokenClaims: string | null
+}
+
 /** Everything of a sealed capsule the case-file renderer may read. */
 export type ReviewerFacts = {
   /** The claim's exchanges, without the run-wide siblings nothing ties to the probe. */
@@ -174,6 +185,8 @@ export type ReviewerFacts = {
   readonly anonymousWrite: AnonymousWriteRefs | null
   /** `null`: no sign-in with a value the probe wrote is under review. */
   readonly credentialSignIn: CredentialSignInRefs | null
+  /** `null`: the host attests no mint of a token the probe carried. */
+  readonly mintedCredential: MintedCredentialRefs | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -342,9 +355,23 @@ function credentialSignInOf(
   }
 }
 
+function mintedCredentialOf(snapshot: KernelInputSnapshotV1): MintedCredentialRefs | null {
+  const minted = probeMintOf(snapshot)
+  if (minted === null) return null
+  const { mintExchangeId, mintActorPersona: handle, sanitizedJwtClaims } = minted
+  const tenantRef = snapshot.personas.find(p => p.handle === handle)?.tenantRef ?? null
+  return {
+    probe: snapshot.claims.probe,
+    mint: mintExchangeId,
+    mintActor: handle === null ? null : { handle, tenantRef },
+    tokenClaims: sanitizedJwtClaims === null ? null : JSON.stringify(sanitizedJwtClaims),
+  }
+}
+
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
- * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution or sign-in.
+ * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution or sign-in, and
+ * the mint of the token the probe rode.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
@@ -356,10 +383,12 @@ export function reviewerFactsOf(
   const storedExecution = crossPrincipalStoredExecutionOf(snapshot)
   const shielded = capsuleShieldedCanariesOf(snapshot)
   const signedIn = takeover === 'none' ? null : credentialSignInOf(snapshot, takeover, shielded)
+  const mintedCredential = mintedCredentialOf(snapshot)
   const withheld = new Set(signedIn?.withheldValues)
   const shown = new Set([
     ...suspectedGrants,
     ...Object.values(storedExecution ?? {}),
+    ...(mintedCredential === null ? [] : [mintedCredential.mint]),
     ...(signedIn === null
       ? []
       : [
@@ -387,5 +416,6 @@ export function reviewerFactsOf(
     storedExecution,
     anonymousWrite: anonymousWriteRefsOf(snapshot),
     credentialSignIn: signedIn,
+    mintedCredential,
   }
 }

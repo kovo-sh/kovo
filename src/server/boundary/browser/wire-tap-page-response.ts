@@ -4,6 +4,7 @@
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
+import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
@@ -128,4 +129,28 @@ export function admitCutResponse(
       `Kovo recorded the first ${exchange.bodyBytes} as a truncated capture (never usable as proof)`,
     { code: 'KOVO_BROWSER_CAPTURE_TRUNCATED' },
   )
+}
+
+/**
+ * Fulfill headers: hop-by-hop / jar headers dropped. For a document 3xx passthrough (`redirect` given) `location` is
+ * replaced by the scope-validated absolute target, or dropped (`null`); other responses keep theirs (e.g. 201).
+ */
+export function safeFulfillHeaders(
+  respHeaders: NonNullable<HeaderBag>,
+  redirect?: URL | null,
+): NonNullable<HeaderBag> {
+  const out = new Map<string, string>()
+  for (const [k, v] of Object.entries(respHeaders)) {
+    const lower = k.toLowerCase()
+    if (
+      CONNECTION_SPECIFIC.has(lower) ||
+      lower === 'content-length' ||
+      lower === 'content-encoding'
+    )
+      continue
+    if (lower === 'set-cookie' || (redirect !== undefined && lower === 'location')) continue
+    out.set(k, v)
+  }
+  if (redirect) out.set('location', redirect.href)
+  return Object.fromEntries(out)
 }

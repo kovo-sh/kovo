@@ -369,6 +369,7 @@ export const labIdpClients = (provider: LabIdpProviderConfig): readonly OidcClie
     ? provider.clients.map(
         ({
           logoutUris: _ofTheTenant,
+          loginUri: _ofItsInvitations,
           organizationUsage: _ofTheRules,
           management: _ofTheRulesToo,
           ...client
@@ -388,6 +389,7 @@ export function labIdpRules(
   provider: LabIdpProviderConfig,
   ownUserinfo: string,
   directory: Auth0Directory | null,
+  nowMs: () => number,
 ): OidcRules {
   switch (provider.kind) {
     case 'google':
@@ -419,7 +421,7 @@ export function labIdpRules(
       )
     }
     case 'auth0':
-      return auth0Rules(provider, directory)
+      return auth0Rules(provider, directory, nowMs)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }

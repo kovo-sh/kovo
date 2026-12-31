@@ -31,6 +31,7 @@ import { errorAtApp } from './ext-oidc-response.ts'
 import { auth0Refusal, auth0Rules, auth0SignOut, auth0TokenRequest } from './lab-idp-auth0.ts'
 import { Auth0Directory, auth0DirectorySchema } from './lab-idp-auth0-directory.ts'
 import { auth0Management } from './lab-idp-auth0-management.ts'
+import type { Auth0MailSender } from './lab-idp-auth0-management-answers.ts'
 import { labIdpConfigSchema } from './lab-idp-config.ts'
 import type {
   LabIdpAccount,
@@ -77,7 +78,7 @@ const labIdpStateSchema = z.strictObject({
   vendors: z.array(
     z.strictObject({ kind: z.enum(['google', 'microsoft', 'auth0']), state: z.unknown() }),
   ),
-  /** The users of the Auth0 tenant; absent unless an app may change them. */
+  /** The users and organizations of the Auth0 tenant; absent unless an app may change them. */
   directory: auth0DirectorySchema.optional(),
 })
 export type LabIdpState = z.infer<typeof labIdpStateSchema>
@@ -89,6 +90,8 @@ export interface LabIdpOptions {
   readonly nowMs: () => number
   /** One line of the service's own log; never a query, a header or a body. */
   readonly log: (line: string) => void
+  /** Hands a mail of the Auth0 tenant to the lab's own mail catcher. */
+  readonly sendMail: Auth0MailSender
 }
 
 const basePath = (issuer: string): string => {
@@ -145,6 +148,7 @@ interface LabIdpParts {
   readonly directory: Auth0Directory | null
   readonly nowMs: () => number
   readonly log: (line: string) => void
+  readonly sendMail: Auth0MailSender
 }
 
 export class LabIdp {
@@ -171,7 +175,7 @@ export class LabIdp {
   }
 
   static #from(state: LabIdpState, options: LabIdpOptions): LabIdp {
-    const { primary, nowMs, grantBudgetBytes, log } = options
+    const { primary, nowMs, grantBudgetBytes, log, sendMail } = options
     let directory: Auth0Directory | null = null
     const vendors = state.config.providers.flatMap((config): ServedVendor[] => {
       if (config.kind === 'oidc') return []
@@ -181,7 +185,7 @@ export class LabIdp {
       if (config.kind === 'auth0' && config.clients.some(c => c.management !== undefined))
         directory =
           state.directory !== undefined && kept?.issuer === issuer
-            ? new Auth0Directory(state.directory)
+            ? Auth0Directory.restore(config, state.directory)
             : Auth0Directory.first(config, state.config.accounts, nowMs())
       // Another tenant is another issuer: its tokens and keys start over.
       const provider =
@@ -196,28 +200,28 @@ export class LabIdp {
     })
     for (const own of state.config.providers) {
       const provider = vendors.find(v => v.kind === own.kind)?.provider ?? primary
-      provider.serveRules(labIdpRules(own, provider.userinfoEndpoint, directory))
+      provider.serveRules(labIdpRules(own, provider.userinfoEndpoint, directory, nowMs))
     }
     const sealKey = Buffer.from(state.sealKey, 'base64url')
     const own: Served = { kind: 'oidc', provider: primary, base: basePath(primary.issuer) }
     return new LabIdp({
-      ...{ config: state.config, sealKey, primary: own, vendors, directory, nowMs, log },
+      ...{ config: state.config, sealKey, primary: own, vendors, directory, nowMs, log, sendMail },
     })
   }
 
   /**
-   * What a lab clone's app asks: this same provider with a copy of the users and roles, so that its changes end with the clone. Without
-   * such users there is nothing to change, and the clone asks this one.
+   * What a lab clone's app asks: this same provider with a copy of the users, roles and organizations, so that its changes end with the
+   * clone. Without such users there is nothing to change, and the clone asks this one. `sendMail`: to the clone's own mail catcher.
    */
-  forClone(): LabIdp {
+  forClone(sendMail: Auth0MailSender): LabIdp {
     if (this.#directory === null) return this
     const directory = this.#directory.copy()
-    const vendors = this.#vendors.map(vendor =>
-      vendor.config.kind === 'auth0'
-        ? { ...vendor, provider: vendor.provider.withRules(auth0Rules(vendor.config, directory)) }
-        : vendor,
-    )
-    return new LabIdp({ ...this.#parts, vendors, directory })
+    const vendors = this.#vendors.map(vendor => {
+      if (vendor.config.kind !== 'auth0') return vendor
+      const rules = auth0Rules(vendor.config, directory, this.#nowMs)
+      return { ...vendor, provider: vendor.provider.withRules(rules) }
+    })
+    return new LabIdp({ ...this.#parts, vendors, directory, sendMail })
   }
 
   static restore(raw: unknown, options: LabIdpOptions): LabIdp {
@@ -329,8 +333,8 @@ export class LabIdp {
         const token = bearerOf(req)
         const read = token === null ? null : provider.readToken(token)
         const { tenant } = endpoint
-        const [directory, nowMs] = [this.#directory, this.#nowMs()]
-        return auth0Management({ provider: tenant, directory, nowMs }, req, url, read)
+        const [directory, nowMs, { sendMail }] = [this.#directory, this.#nowMs(), this.#parts]
+        return auth0Management({ provider: tenant, directory, nowMs, sendMail }, req, url, read)
       }
       case 'sign_out':
         return this.#signOut(provider, endpoint, req, url)
