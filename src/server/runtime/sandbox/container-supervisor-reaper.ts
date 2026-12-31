@@ -44,6 +44,7 @@ import type { VmCustody, VmReap } from './container-supervisor-vm-reap.ts'
 import {
   dockerArgvBatches,
   exitReapDeadline,
+  isRemovalInProgress,
   labContainerRmArgs,
   registerExitReaper,
   removeContainersSync,
@@ -62,10 +63,6 @@ export {
   vmNameIn,
 } from './container-supervisor-vm-reap.ts'
 export { labContainerRmArgs } from './sandbox-exit-hooks.ts'
-
-/** Docker refused a `container rm` because it is already removing that container (a `--rm` one that just exited). */
-const isRemovalInProgress = (failure: string): boolean =>
-  failure.toLowerCase().includes('is already in progress')
 
 /** Docker tried a `container rm` and failed only because the container's mounts are still releasing. */
 const isMountBusy = (failure: string): boolean =>
