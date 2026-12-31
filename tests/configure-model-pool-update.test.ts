@@ -283,8 +283,14 @@ test('a new region replaces list prices only, and each provider offers its own r
   })
 
   const at = (id: string) => knownProviders.find(known => known.id === id)!
-  assert.throws(() => assertRegionOffered(at('deepinfra'), 'us'), /^Error: DeepInfra at .* any, not us/)
-  assert.throws(() => assertRegionOffered(at('together'), 'eu'), /^Error: Together at .* any, us, not eu/)
+  assert.throws(
+    () => assertRegionOffered(at('deepinfra'), 'us'),
+    /^Error: DeepInfra at .* any, not us/,
+  )
+  assert.throws(
+    () => assertRegionOffered(at('together'), 'eu'),
+    /^Error: Together at .* any, us, not eu/,
+  )
   assertRegionOffered(at('openrouter'), 'eu')
   assert.equal(regionChoices(), 'OpenRouter: any, us, eu; Fireworks: any, us; Together: any, us')
 })

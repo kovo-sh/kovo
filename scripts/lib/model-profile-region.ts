@@ -33,7 +33,9 @@ export function pricesSetByHand(
   const listed = listedPrice(profile)
   return {
     ...(inputCostPerMtok === listed?.inputCostPerMtok ? {} : { inputCostPerMtok }),
-    ...(cachedInputCostPerMtok === listed?.cachedInputCostPerMtok ? {} : { cachedInputCostPerMtok }),
+    ...(cachedInputCostPerMtok === listed?.cachedInputCostPerMtok
+      ? {}
+      : { cachedInputCostPerMtok }),
     ...(outputCostPerMtok === listed?.outputCostPerMtok ? {} : { outputCostPerMtok }),
   }
 }
