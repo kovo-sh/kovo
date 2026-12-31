@@ -27,7 +27,7 @@ function recommendedIds(data, /** @type {Candidate[]} */ candidates) {
 
 /**
  * The assets to approve for a run that waits for its scope. A lab: what a scan without `--origin` covers, and what `--origin` names.
- * A live app: only what the user named and confirmed.
+ * `live`: the user named a live app and confirmed it, so only what is named.
  * @param {string} home @param {{ kind: 'local_lab' | 'live', projectId: string, named: string[] }} scan @param {any} data its `runData`
  * @returns {string[]}
  */
@@ -35,7 +35,7 @@ export function scopeAssetIds(home, { kind, projectId, named }, data) {
   /** @type {Candidate[]} */
   const candidates = Array.isArray(data.run.candidates) ? data.run.candidates : []
   const asked = candidates.filter(c => !c.thirdParty && named.includes(c.origin)).map(c => c.id)
-  if (kind === 'live') return named.length > 0 ? asked : recommendedIds(data, candidates)
+  if (kind === 'live') return asked
   const wanted = new Set([...recommendedIds(data, candidates), ...asked])
   const isForeign = ofAnotherLab(home, projectId)
   return candidates.filter(c => wanted.has(c.id) && !isForeign(c.origin)).map(c => c.id)

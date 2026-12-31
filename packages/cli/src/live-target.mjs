@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
+import { isPublicDnsShape } from './lab-compose-policy.mjs'
 import { isOwnLabHost } from './lab-engine.mjs'
 import { labRecords } from './lab-record.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
@@ -51,11 +52,11 @@ const APPROVALS_QUESTION =
  *   LiveConfirmation the user's own answer, recorded by `kovo target confirm`
  * @typedef {{kind:'none'} | {kind:'approvals_missing', origin:string} | {kind:'confirmed', confirmation:LiveConfirmation}}
  *   StoredTarget the recorded answer; a record an older CLI wrote without `approvals` is never consent to scan
- * @typedef {{kind:'local_lab', projectId:string|null, app:string|null, origins:string[]}
+ * @typedef {{kind:'local_lab', projectId:string|null, origins:string[]}
  *   | {kind:'live', confirmation:LiveConfirmation}} ScanTarget
  *   `local_lab.origins` are the `--origin` values with a lab's forwarded host port (`127.0.0.1:<port>`) rewritten to
  *   the lab origin Kovo reaches; `projectId` is `--project`, else the project of the lab the origins belong to. In a lab they say
- *   which lab, never which part of it (`scan-scope.mjs`). `app`: where that lab has the app itself, null without a record of it.
+ *   which lab, never which part of it (`scan-scope.mjs`).
  * @typedef {ScanTarget
  *   | {kind:'needs_confirmation', origin:string, previousOrigin:string|null}
  *   | {kind:'unscannable_live', origin:string}
@@ -143,7 +144,8 @@ export function liveApprovalPolicy(confirmation) {
 export function ownerLab(labs, origin) {
   if (!URL.canParse(origin)) return null
   const { hostname } = new URL(origin)
-  return labs.find(({ record }) => record.origin === origin) ?? labs.find(({ project }) => isOwnLabHost(project, hostname)) ?? null
+  return labs.find(({ record }) => record.origin === origin) ??
+    labs.find(({ project }) => canBeLabAsset(origin) && isOwnLabHost(project, hostname)) ?? null
 }
 
 /**
@@ -161,8 +163,18 @@ function labFor(labs, origin) {
 }
 
 /**
+ * Whether an asset of a lab's project can be another container of that lab (its gateway, an API) or this computer. The lab
+ * record names the app's origin only, and the lab policy gives no container a public DNS name. @param {string} origin
+ */
+function canBeLabAsset(origin) {
+  const { hostname } = new URL(origin)
+  return isLoopbackHostname(hostname) || !isPublicDnsShape(hostname)
+}
+
+/**
  * Decide whether a scan may start. `origins` are the normalized `--origin` values and `projectAssets` the reused
- * project's first-party asset origins (the scan approves both); `projectId` is `--project` (or null).
+ * project's first-party asset origins (the scan approves both); `projectId` is `--project` (or null). A lab's project never
+ * makes a live origin a lab one: it only vouches for its registered assets that {@link canBeLabAsset}.
  * @param {string} home @param {{origins:string[], projectAssets:string[], projectId:string|null}} scan
  * @returns {ScanTargetGate}
  */
@@ -171,18 +183,15 @@ export function gateScanTarget(home, scan) {
   const matched = [...scan.origins, ...scan.projectAssets].map(origin => labFor(labs, origin))
   const named = matched.slice(0, scan.origins.length)
   const labOrigins = [...new Set(named.map(m => m.origin))]
+  const firstLab = matched.find(m => m.lab !== null)?.lab?.record ?? null
   const ownLab = labs.find(({ record }) => record.projectId === scan.projectId) ?? null
-  const lab = (ownLab ?? matched.find(m => m.lab !== null)?.lab)?.record ?? null
-  const app = lab?.origin ?? null
-  const asked = [ownLab, ...named.map(m => m.lab)].filter(lab => lab !== null)
   // One lab, one project: the address of a second lab would become the first one's.
+  const asked = [ownLab, ...named.map(m => m.lab)].filter(lab => lab !== null)
   const each = new Map(asked.map(({ record }) => [record.projectId, record.origin]))
   if (each.size > 1) return { kind: 'too_many_labs', origins: [...each.values()] }
-  if (scan.projectId !== null && ownLab !== null) {
-    return { kind: 'local_lab', projectId: scan.projectId, app, origins: labOrigins }
-  }
-  const live = [...new Set(matched.filter(m => m.lab === null).map(m => m.origin))]
-  if (live.length === 0) return { kind: 'local_lab', projectId: scan.projectId ?? lab?.projectId ?? null, app, origins: labOrigins }
+  const labAssets = new Set(scan.projectId !== null && ownLab !== null ? scan.projectAssets.filter(canBeLabAsset) : [])
+  const live = [...new Set(matched.filter(m => m.lab === null && !labAssets.has(m.origin)).map(m => m.origin))]
+  if (live.length === 0) return { kind: 'local_lab', projectId: scan.projectId ?? firstLab?.projectId ?? null, origins: labOrigins }
   if (live.length > 1) return { kind: 'too_many_live', origins: live }
   if (!serverAcceptsLiveOrigin(live[0])) return { kind: 'unscannable_live', origin: live[0] }
   const stored = readStoredTarget(home)

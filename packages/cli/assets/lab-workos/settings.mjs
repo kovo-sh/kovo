@@ -5,6 +5,7 @@
 //     "smtp": { "host": "mock-smtp", "port": 2525 },
 //     "redirectUris": ["http://localhost:3000/callback"], "signOutUris": ["http://localhost:3000"],
 //     "passwordResetUrl": "http://localhost:3000/reset-password",
+//     "events": { "url": "http://web:3000/api/webhooks/workos", "types": ["user.created"], "secret": "..." },
 //     "roles": [{ "slug": "admin", "permissions": ["posts:write"] }], "organizations": [{ "name": "Alpha" }],
 //     "accounts": [{ "email": "ada@app-a.test", "password": "...", "firstName": "Ada",
 //       "memberships": [{ "organization": "Alpha", "role": "admin" }] }] }
@@ -13,19 +14,31 @@
 // address. A membership names an organization of the list by name or id; without a role it gets `member`, which every lab has, as
 // in WorkOS. With `"status": "inactive"` it is a deactivated one. An account with `"emailVerified": false` has an address that nobody
 // confirmed. `smtp`: where the mail goes. `passwordResetUrl`: the app's page that a mail to reset a password leads to; without it that is
-// one of the service. `roles`, `organizations` and `accounts` may be left out too.
+// one of the service. `events`: where the app takes WorkOS's events, which of them, and the secret that signs them; without it none is
+// sent. `roles`, `organizations` and `accounts` may be left out too.
 import { readJsonFile } from '../lab-sign-in/files.mjs'
 import { isObject } from '../lab-sign-in/jwt.mjs'
 import { numberFrom } from './store.mjs'
 
+/** The events the service has. */
+export const EVENT_TYPES = Object.freeze([
+  ...['user.created', 'user.updated', 'user.deleted'],
+  ...['organization.created', 'organization.updated', 'organization.deleted'],
+  'organization_membership.created',
+  'organization_membership.updated',
+  'organization_membership.deleted',
+  ...['session.created', 'session.revoked'],
+])
+
 /**
  * @typedef {{ slug: string, permissions: string[] }} Role
+ * @typedef {{ url: string, types: string[], secret: string }} Receiver
  * @typedef {{ organizationId: string, role: string, status: import('./store.mjs').MembershipStatus }} FirstMembership
  * @typedef {{ id: string, email: string, emailVerified: boolean, password: string, firstName: string | null,
  *   lastName: string | null, memberships: FirstMembership[] }} FirstAccount
  * @typedef {{ clientId: string, apiKey: string, host: string, dataDir: string,
  *   listen: { host: string, port: number, certFile: string, keyFile: string }, smtp: { host: string, port: number },
- *   redirectUris: string[], signOutUris: string[], passwordResetUrl: string | null,
+ *   redirectUris: string[], signOutUris: string[], passwordResetUrl: string | null, events: Receiver | null,
  *   roles: Role[], organizations: import('./store.mjs').Organization[], accounts: FirstAccount[] }} Settings
  * @typedef {(value: any, at: string) => void} Check throws when `value` is wrong; `at`: where it stands
  */
@@ -86,6 +99,11 @@ const checkSettings = shape({
   redirectUris: listOf(address),
   signOutUris: listOf(address),
   'passwordResetUrl?': address,
+  'events?': shape({
+    url: be(value => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol), 'must be an http(s) address'),
+    types: listOf(be(value => EVENT_TYPES.includes(value), `must be one of ${EVENT_TYPES.join(', ')}`)),
+    secret: text,
+  }),
   'roles?': listOf(shape({ slug: text, 'permissions?': listOf(text) })),
   'organizations?': listOf(shape({ 'id?': like(/^org_\w+$/, 'must begin with org_'), name: text })),
   'accounts?': listOf(
@@ -117,7 +135,7 @@ function assertNoneTwice(names, what) {
 export function parseSettings(given) {
   checkSettings(given, '')
   const { roles: ownRoles = [], organizations: named = [], accounts: people = [], ...others } = /** @type {any} */ (given)
-  const rest = { passwordResetUrl: null, ...others }
+  const rest = { passwordResetUrl: null, events: null, ...others }
   /** @type {Role[]} */
   const roles = ownRoles.map(({ slug, permissions = [] }) => ({ slug, permissions }))
   if (!roles.some(({ slug }) => slug === 'member')) roles.push({ slug: 'member', permissions: [] })

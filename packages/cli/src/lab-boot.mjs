@@ -119,6 +119,7 @@ import { halfFilledNote } from './lab-shared-volumes.mjs'
 import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { probeSignInService } from './lab-sign-in-checks.mjs'
+import { eventsNotTaken } from './lab-sign-in-events.mjs'
 import {
   checkServicesLab, serviceDownloads, serviceReports, serviceWarnings, withServiceFiles, withServiceRoutes, withSignInServices,
 } from './lab-sign-in-services.mjs'
@@ -390,7 +391,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const names = labImageNames(model, project)
   const toDownload = await missingServiceImages(engine, model, names)
   const downloads = toDownload.length > 0 ? 1 : 0
-  const checks = [emulate.probes.length > 0, signInFile.kind === 'on'].filter(Boolean).length + signInServices.length
+  const tellers = signInServices.filter(({ entry, on }) => entry.events(on) !== null)
+  const checks = [emulate.probes.length > 0, signInFile.kind === 'on'].filter(Boolean).length + signInServices.length + tellers.length
   const firestore = labFirestore(signInServices)
   const shared = serviceDownloads(signInServices)
   const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0) + shared.length
@@ -440,7 +442,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const appHosts = Object.keys(model.services).map(hostOf)
   const leading = planTransparentMode(input.home, project, routes, ctx.now())
-  const transparent = withServiceFiles(leading, signInServices, { appHosts, appOrigins: targets.map(t => t.origin), signIn: signInFile })
+  const around = { appHosts, appOrigins: targets.map(t => t.origin), signIn: signInFile, names: file.names }
+  const transparent = withServiceFiles(leading, signInServices, around)
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labHosts(naming, s))
   const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)
@@ -677,6 +680,12 @@ async function bootLab(ctx, input, secrets, egress) {
       return failed('health', 'kovo', [], redactText(hidden.reason) + (await stop() || ' Kovo stopped the lab.'))
   }
 
+  const notTaken = []
+  for (const teller of tellers) {
+    stage(`telling the app about the accounts of the lab's ${teller.entry.label} service`)
+    notTaken.push(...(await eventsNotTaken(ctx, engine, teller, { project, repo: repoDir, deadline })))
+  }
+
   stage('registering the lab with Kovo')
   // A project has one gateway, and Supabase's comes first.
   const gateway = supabase.kind === 'off' && firestore.kind === 'on'
@@ -734,7 +743,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile),
     ...serviceWarnings(signInServices, naming.form), ...addressed, ...ofGateway, ...lost, ...emptied,
-    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered), ...clerkWarnings, ...forgotten.warnings,
+    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered), ...clerkWarnings, ...forgotten.warnings, ...notTaken,
     ...(await oldBetterAuthWarnings(repoDir, git)), ...unusedOwnNames(repoDir, file.names),
   ]
   return {

@@ -14,7 +14,7 @@ import { parseDotenv } from './dotenv-read.mjs'
 import { labDnsNames, locateLine } from './lab-compose-policy.mjs'
 import { readOverride } from './lab-egress.mjs'
 import {
-  addressFormOf, isOwnLabHost, LAB_PROJECT_PREFIX, labHost, labHosts, labProjectName, secureLabOf,
+  addressFormOf, hostVariable, isOwnLabHost, LAB_PROJECT_PREFIX, labHost, labHosts, labProjectName, secureLabOf,
 } from './lab-engine.mjs'
 import { entryOrigin } from './lab-entry.mjs'
 import { readLabFile } from './lab-file-reads.mjs'
@@ -44,13 +44,11 @@ import { KONG, ref, SUPABASE_NAME } from './lab-supabase-names.mjs'
 
 const APP_URL = 'KOVO_APP_URL'
 const SUPABASE_URL = 'KOVO_SUPABASE_URL'
-const HOST = 'KOVO_HOST_'
+/** What every {@link hostVariable} begins with. */
+const HOST = hostVariable('')
 const MENTIONED = /\bKOVO_(?:APP_URL|HOST_\w+)/g
 /** Stands in for the app's address while the lab file is read to learn its services and ports. Nothing starts with it. */
 const NOT_KNOWN_YET = 'http://kovo-app-url.invalid'
-
-/** The variable with the name of a service's container. @param {string} service */
-export const hostVariable = service => `${HOST}${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 
 /** Where Kovo opens a service of a lab. @param {LabNaming} naming @param {{ service: string, port: number }} entry */
 export const labOrigin = (naming, { service, port }) => entryOrigin(labHost(naming, service), port)

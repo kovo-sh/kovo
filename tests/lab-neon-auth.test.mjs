@@ -53,6 +53,7 @@ const given = changes => ({
   smtp: { host: 'mock-smtp', port: 2525 },
   appOrigins: ['https://app-a.test'],
   trustedOrigins: ['https://*.preview.app-a.test'],
+  confirmAddress: false,
   accounts: [ada, ben, cleo],
   organizations: [north, south],
   ...changes,
@@ -77,6 +78,15 @@ test('numbers follow from address and name, are the same in every lab, and may b
 test('what the settings leave out is as at Neon: an ordinary user with an unconfirmed address', () => {
   const [, plain] = parseSettings(given()).accounts
   assert.deepEqual([plain.role, plain.emailVerified], ['user', false])
+  // Where a password needs a confirmed address, only an account that says so is without one.
+  const without = { ...ben, emailVerified: false }
+  const { accounts } = parseSettings(
+    given({ confirmAddress: true, accounts: [ada, without, cleo] }),
+  )
+  assert.deepEqual(
+    accounts.map(({ emailVerified }) => emailVerified),
+    [true, false, true],
+  )
 })
 
 test('an unknown name or a wrong value stops the start, and the message never has the value', () => {
@@ -228,11 +238,64 @@ const EXPECTED = {
   },
   27: {
     mailedTo: cleo.email,
+    digits: 6,
     once: 'ok',
     twice: '400 INVALID_OTP',
     misses: ['400 INVALID_OTP', '400 INVALID_OTP', '400 INVALID_OTP'],
     rightAfterThem: '403 TOO_MANY_ATTEMPTS',
+    seconds: 300,
+    late: '400 OTP_EXPIRED',
   },
+  newPasswordByCode: {
+    mailedToIt: true,
+    wrong: '400 INVALID_OTP',
+    right: 'ok',
+    again: '400 INVALID_OTP',
+    old: '401 INVALID_EMAIL_OR_PASSWORD',
+    new: 'ok',
+  },
+  newPasswordByLink: {
+    mailedToIt: true,
+    leadsTo:
+      'https://app-a.test/api/auth/reset-password/its token?callbackURL=%2Fauth%2Freset-password',
+    opened: '302 /auth/reset-password?token=its token',
+    seconds: 3600,
+    right: 'ok',
+    again: '400 INVALID_TOKEN',
+    openedAgain: '302 /auth/reset-password?error=INVALID_TOKEN',
+    unknown: 'ok',
+    old: '401 INVALID_EMAIL_OR_PASSWORD',
+    new: 'ok',
+    foreign: '403 INVALID_ORIGIN',
+    foreignPage: '403 INVALID_REDIRECT_URL',
+    foreignOriginInLink: false,
+  },
+}
+
+/** The app's route follows a redirect itself with a library before `@neondatabase/auth` 0.8.1-beta, and finds no page of the app at Neon. */
+const OLDER = {
+  newPasswordByLink: {
+    ...EXPECTED.newPasswordByLink,
+    ...{ opened: '404 nowhere', openedAgain: '404 nowhere' },
+  },
+}
+
+/** The same, with `confirmAddress`. */
+const CONFIRMING = {
+  confirmed: 'ok',
+  notConfirmed: '403 EMAIL_NOT_VERIFIED',
+  mailedToIt: true,
+  signUp: { emailVerified: false, noSession: true },
+  signIn: { said: '403 EMAIL_NOT_VERIFIED', noSession: true },
+  wrongPassword: '401 INVALID_EMAIL_OR_PASSWORD',
+  again: 'ok',
+  mailedTo: true,
+  older: '400 INVALID_OTP',
+  wrong: '400 INVALID_OTP',
+  right: 'ok',
+  signedIn: true,
+  twice: '400 INVALID_OTP',
+  then: 'ok',
 }
 
 /** The server's packages where Node finds them from `/srv/packages/cli/assets/lab-neon/`, and Neon's libraries apart from them. */
@@ -291,7 +354,7 @@ test(
       ...['--env', `KOVO_NEON_AUTH_SECRET=${secret}`, '--env', 'NODE_EXTRA_CA_CERTS=/lab/cert.pem'],
       ...['--', image, 'node', ...program],
     ]
-    /** @param {'ask' | 'start'} what */
+    /** @param {'ask' | 'confirm' | 'start'} what */
     const questions = async what => {
       const script = '/srv/tests/helpers/lab-neon-questions.mjs'
       const out = await run.must(beside(SECRET, script, '/lab/settings.json', what))
@@ -313,7 +376,10 @@ test(
     const first = await questions('ask')
     const ORIGIN = settings.origin
     for (const [library, answers] of Object.entries(first.answers))
-      for (const [number, answer] of Object.entries(EXPECTED))
+      for (const [number, answer] of Object.entries({
+        ...EXPECTED,
+        ...(library === '@neondatabase/auth' && OLDER),
+      }))
         await t.test(`${library}, question ${number}`, () => {
           const expected =
             number === '10'
@@ -322,6 +388,12 @@ test(
           assert.deepEqual(answers[number], expected)
         })
 
+    const confirming = await questions('confirm')
+    for (const [library, answers] of Object.entries(confirming.answers))
+      await t.test(`${library}, a password needs a confirmed address`, () => {
+        assert.deepEqual(answers, CONFIRMING)
+      })
+
     await t.test('calls that are no part of it get 404', () => {
       assert.deepEqual(Object.keys(first.notServed), ['404'], JSON.stringify(first.notServed))
     })
@@ -329,8 +401,19 @@ test(
     await t.test('every answer has a number, the log has one line for each, and no secret', () => {
       const lines = first.log.filter(line => line.startsWith('lab-neon request='))
       assert.equal(new Set(first.requestIds).size, first.requestIds.length)
+      const idOf = (/** @type {string} */ line) => /request=(\S+)/.exec(line)?.[1]
+      // The older library shows only the last answer of the two when it follows a redirect.
+      const followed = lines.filter(line => !first.requestIds.includes(idOf(line)))
+      const toTheLink = 'method=GET path="/neondb/auth/reset-password/..." status=302'
       assert.deepEqual(
-        lines.map(line => /request=(\S+)/.exec(line)?.[1]).sort(),
+        followed.map(line => line.replace(/^.*(?=method=)/, '')),
+        [toTheLink, toTheLink],
+      )
+      assert.deepEqual(
+        lines
+          .filter(line => !followed.includes(line))
+          .map(idOf)
+          .sort(),
         [...first.requestIds].sort(),
       )
       for (const line of lines)
@@ -343,10 +426,16 @@ test(
       )
       assert.deepEqual(
         first.log.filter(line => !lines.includes(line)),
-        [`lab-neon ready at ${ORIGIN}/neondb/auth`],
+        [
+          `lab-neon ready at ${ORIGIN}/neondb/auth`,
+          // Better Auth's own word on a call that Neon's document names.
+          '[Deprecation] The "/forget-password/email-otp" endpoint is deprecated. Please use "/email-otp/request-password-reset" ' +
+            'instead. This endpoint will be removed in the next major version.',
+        ],
       )
       assert.ok(first.secrets > 50)
-      assert.equal(first.leaked, 0)
+      assert.deepEqual([first.leaked, confirming.leaked], [0, 0])
+      assert.deepEqual([first.mailsLeft, confirming.mailsLeft], [0, 0])
     })
 
     await t.test(

@@ -18,7 +18,7 @@ import { endSessions, newNumber, newOrganization } from './store.mjs'
 const KEPT = ['name', 'external_id', 'metadata', 'allow_profiles_outside_organization']
 
 /** @param {import('./store.mjs').Organization} organization */
-const shown = ({ id, name, externalId, metadata, stripeCustomerId, ...own }) => ({
+export const organizationOf = ({ id, name, externalId, metadata, stripeCustomerId, ...own }) => ({
   object: 'organization',
   id,
   name,
@@ -113,17 +113,17 @@ export function createOrganizations({ store, now }) {
         .organizations.filter(
           ({ name }) => !query.has('domains') && name.toLowerCase().includes(search),
         )
-      return pageOf(rows, query, shown, { filters: ['domains', 'search'], order: 'normal' })
+      return pageOf(rows, query, organizationOf, { filters: ['domains', 'search'], order: 'normal' })
     },
 
     /** @param {string} id */
-    get: id => shown(organizationWith(id)),
+    get: id => organizationOf(organizationWith(id)),
 
     /** @param {string} externalId */
     getByExternalId(externalId) {
       const organization = store.data().organizations.find(own => own.externalId === externalId)
       if (organization === undefined) throw notFound('Organization', externalId)
-      return shown(organization)
+      return organizationOf(organization)
     },
 
     /** @param {Fields} asked */
@@ -141,7 +141,7 @@ export function createOrganizations({ store, now }) {
       )
       assertFree(organization.externalId)
       store.change(draft => void draft.organizations.push(organization))
-      return shown(organization)
+      return organizationOf(organization)
     },
 
     /** What is not named stays. @param {string} id @param {Fields} asked */
@@ -165,7 +165,7 @@ export function createOrganizations({ store, now }) {
       store.change(draft => {
         draft.organizations = draft.organizations.map(own => (own.id === id ? changed : own))
       })
-      return shown(changed)
+      return organizationOf(changed)
     },
 
     /** The places in it go with it, and the sessions in it. @param {string} id */

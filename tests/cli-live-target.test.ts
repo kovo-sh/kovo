@@ -259,6 +259,17 @@ test('a live scan covers only the address the user confirmed, whatever the serve
   assert.doesNotMatch(message, /Not covered/)
 })
 
+test('a public address whose name starts like a lab is a live app', async t => {
+  const dir = home(t)
+  mkdirSync(join(dir, 'labs'), { recursive: true })
+  const record = { projectId: PROJECT_ID, origin: LAB_ORIGIN, hostPorts: [] }
+  writeFileSync(join(dir, 'labs', 'kovo-lab-shop-0123abcd.json'), JSON.stringify(record))
+  const fake = await fakeKovo(t)
+  const r = await scan(dir, fake.url, 'https://shop-0123abcd-web.example.com')
+  assert.equal(JSON.parse(r.stdout).status, 'needs_human', r.stdout)
+  assert.deepEqual(fake.calls, [])
+})
+
 test('changing the URL clears the confirmation', async t => {
   const dir = home(t)
   const fake = await fakeKovo(t)

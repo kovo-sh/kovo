@@ -87,6 +87,9 @@ function gapEventBucketOf(kind: string): GapEventBucket | null {
   }
 }
 
+/** Origin label of a gap that belongs to the whole run (sign-in, session, relay), not to one target origin. */
+const RUN_WIDE_ORIGIN = 'run'
+
 type RunEvent = RunCoverageTelemetry['events'][number]
 
 /**
@@ -131,14 +134,14 @@ export function buildCoverageGapReport(
   const runEndpoints = telemetry.endpoints.filter(ep => inScope(ep.origin))
   const runCoverage = telemetry.coverage.filter(c => inScope(c.origin))
   const runFindings = telemetry.findings
-  const defaultOrigin = run.approved[0] ?? 'run'
 
   const gaps: CoverageGapEntry[] = []
-  /** The event's in-scope origin (`detail.origin`, else the run default), or `null` when out of scope. */
-  const eventOrigin = (ev: RunEvent): string | null => {
-    const origin = detailText(ev.detail, 'origin') ?? defaultOrigin
-    return inScope(origin === 'run' ? null : origin) ? origin : null
+  /** The recorded origin when in scope, `null` when out of scope; a gap recorded without one is run-wide and always kept. */
+  const gapOrigin = (recorded: string | undefined): string | null => {
+    if (!recorded) return RUN_WIDE_ORIGIN
+    return inScope(recorded) ? recorded : null
   }
+  const eventOrigin = (ev: RunEvent): string | null => gapOrigin(detailText(ev.detail, 'origin'))
 
   // 1-4. Per-origin operational gaps, classified from host-emitted structured event kinds only.
   const auth = createGapBuckets(policy)
@@ -158,8 +161,8 @@ export function buildCoverageGapReport(
   }
   for (const row of runFindings) {
     if (row.verificationClass !== 'pending_oob') continue
-    const origin = row.finding.origin || defaultOrigin
-    if (!inScope(origin === 'run' ? null : origin)) continue
+    const origin = gapOrigin(row.finding.origin)
+    if (!origin) continue
     oob.note(origin, { origin }, { count: 1, reason: row.finding.runtimeProofGap ?? undefined })
   }
   gaps.push(...auth.emit('auth_failed', (b, extra) =>

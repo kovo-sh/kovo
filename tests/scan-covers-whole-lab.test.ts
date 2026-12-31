@@ -216,6 +216,31 @@ test('the answer and the report name what a scan leaves out, each with its reaso
   })
 })
 
+test('a live address in the project of a lab needs permission, whichever address --origin names', async t => {
+  const w = await world(t)
+  const lab = await w.boot('app-a')
+  const live = 'https://staging.example.com'
+  await lab.add(live)
+  const ways = [[], [lab.app], [lab.gateway]]
+  for (const named of ways) {
+    const asked = await w.scan(lab.repo, ...w.originFlags(...named))
+    assert.equal(asked.status, 'needs_human', asked.data.message)
+    assert.equal(asked.data.target.origin, live)
+  }
+  const { runs } = (await w.rpc('projectData', { projectId: lab.projectId })) as any
+  assert.deepEqual(runs, [], 'nothing starts before the answer')
+
+  const confirm = ['--environment', 'staging', '--owner-confirmed', '--approvals', 'review']
+  assert.equal((await w.cli(lab.repo, 'target', 'confirm', live, ...confirm)).status, 'ok')
+  for (const named of ways) {
+    const { approved, runId } = await w.scan(lab.repo, ...w.originFlags(...named))
+    assert.deepEqual(approved, [lab.app, lab.gateway, live].sort(), `--origin ${named.join(' ')}`)
+    assert.equal(w.db.run(runId).approvalPolicy, 'strict', 'the policy the user picked for it')
+  }
+  const own = await w.scan(lab.repo, '--project', lab.projectId, '--origin', live)
+  assert.deepEqual(own.approved, [live], 'the live app itself: only that')
+})
+
 test('a second lab, or a name that the project does not have, starts nothing and adds nothing', async t => {
   const w = await world(t)
   const lab = await w.boot('app-a')
