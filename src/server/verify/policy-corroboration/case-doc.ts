@@ -132,6 +132,8 @@ export interface DefenseCaseDoc {
   readonly vaultMatch: CaseVaultMatch | 'none'
   /** `none`: the effect under review is no sign-in with a value the probe wrote. */
   readonly credentialSignIn: CaseCredentialSignIn | 'none'
+  /** `none`: the host attests no recorded mint of a token the probe carried. */
+  readonly mintedCredential: CaseMintedCredential
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
   readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
@@ -193,6 +195,19 @@ export interface CaseCredentialSignIn {
   readonly refusedAnonymousWrite: CaseReadAnswer
   readonly priorAccess: PriorAccountAccess
 }
+
+/** Where the bearer token the probe rode was minted, as the host attests it, in the case file's own tokens. */
+export type CaseMintedCredential =
+  | 'none'
+  | {
+      /** The case file's own token of the probe (`x<n>`). */
+      readonly probe: string
+      /** The same of the exchange that minted the token; `not_shown`: the capsule holds no row of it. */
+      readonly mintExchangeId: string
+      readonly mintActor: CaseParty
+      /** The JSON payload the token itself states (its scope and audience, when it has them), unverified; or an opaque token. */
+      readonly tokenClaims: string | 'opaque'
+    }
 
 export interface CasePreWriteOwner {
   /** The case file's own token of the exchange that stated it (`x<n>`). */
@@ -360,7 +375,7 @@ function caseDocOf(
   { denials, identityReads, ownerIdentity, preWrite, rank, credentialOwners }: BlindedSiblings,
   delivery: SealedDeliveryFact | 'none',
 ): DefenseCaseDoc {
-  const { personas, canaries, slots, credentialSignIn: signedIn } = reviewed
+  const { personas, canaries, slots, credentialSignIn: signedIn, mintedCredential: minted } = reviewed
   const secrets: readonly NamedSecret[] = [
     ...runSecrets,
     ...(signedIn?.withheldValues ?? []).map(value => ({ value, placeholder: SIGN_IN_VALUE_MARK })),
@@ -384,6 +399,7 @@ function caseDocOf(
     ...rank.below,
     ...credentialOwners,
     ...(signedIn === null ? [] : [signedIn.target]),
+    ...(minted === null || minted.mintActor === null ? [] : [minted.mintActor]),
   ]
   const personaTokens = tokensFor(
     [
@@ -521,6 +537,16 @@ function caseDocOf(
       priorAccess: signedIn.priorAccess,
     }
   }
+  const mintedCredentialOf = (): CaseMintedCredential => {
+    if (minted === null) return 'none'
+    const at = facts.findIndex(f => f.exchangeId === minted.mint)
+    return {
+      probe: readAnswerOf(minted.probe).exchangeId,
+      mintExchangeId: at < 0 ? 'not_shown' : `x${at + 1}`,
+      mintActor: minted.mintActor === null ? partyFor(null, null) : partyOfPersona(minted.mintActor),
+      tokenClaims: minted.tokenClaims === null ? 'opaque' : redact(minted.tokenClaims, secrets),
+    }
+  }
   const { storedExecution: ran } = reviewed
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
   const suspected = new Set(reviewed.suspectedGrants)
@@ -593,6 +619,7 @@ function caseDocOf(
             owners: shuffled(credentialOwners.map(partyOfPersona), draw),
           },
     credentialSignIn: credentialSignInOf(),
+    mintedCredential: mintedCredentialOf(),
     hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,
   }
