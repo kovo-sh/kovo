@@ -38,7 +38,8 @@ import {
 } from './choreography/spine.ts'
 import { liveSettlementBrokerPorts, settlementBrokersOf } from './choreography/dischargers.ts'
 import {
-  roundJudgeOf,
+  labelHeldOraclesOf,
+  mayJudgeRound,
   type ProofRounds,
   RECORDED_ROLES,
   type RoleOverlay,
@@ -165,10 +166,10 @@ function admittedClaimsOf(
   called: ProofScriptInput,
 ): readonly AdmittedClaim[] {
   const { onlyClaims } = called
-  const mayJudge = roundJudgeOf(facts)
+  const held = labelHeldOraclesOf(facts)
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([oracle]) => onlyClaims === undefined || onlyClaims.some(c => c.oracle === oracle))
-    .filter(([oracle, canSettle]) => mayJudge(oracle) && canSettle(facts))
+    .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle, held) && canSettle(facts))
     .flatMap(([oracle]) => {
       // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or that
       // has no row): `write` never turns a decoded read's `cross_tenant_read` candidate into a write claim. Otherwise the
