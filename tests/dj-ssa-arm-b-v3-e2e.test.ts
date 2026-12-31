@@ -2,9 +2,9 @@
  * Arm B v3, one whole scan through the real `codingSwarmEngine` (Rung 1, `$0`): the production seam, board, relay, prove
  * host and kernel over a 127.0.0.1 app and its lab forks. Only the LLM, the worker container (a real host `bash`) and the
  * host's free memory are scripted.
- *   1. sixteen auditors take no prover slot, and a seventeenth is refused;
+ *   1. fifteen auditors leave one slot of the shared pool of sixteen for a prover, and a sixteenth is refused;
  *   2. an auditor sends nothing, called directly or from inside its shell, and is shown no wire answer;
- *   3. each lead wakes the Root while a prover slot is free, so two provers run at once;
+ *   3. each lead wakes the Root while a prover slot is free, and an auditor that exits frees its slot for a second prover;
  *   4. a prover confirms, seals, rules out and releases in one session, which only `end_task` ends;
  *   5. free memory is read at every spawn, and each lab checkout is credited to the agent it holds up.
  * The clean twin of the app runs the same scan and confirms nothing.
@@ -44,7 +44,8 @@ import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 useAuthzLoopbackHost()
 
 const ROOT = 'coordinator'
-const AUDITORS = 16
+/** The default pool of sixteen, less the slot auditors leave for a prover. */
+const AUDITORS = 15
 const ORACLE = 'cross_tenant_read'
 const REFUSED = 'Source Auditors are read-only; emit leads via kovo-board lead and keep reading.'
 
@@ -122,7 +123,8 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
 
   const seq = {} as Record<Lead, string>
   const gate = {
-    firstProver: Promise.withResolvers<void>(),
+    rootParked: Promise.withResolvers<void>(),
+    slotFreed: Promise.withResolvers<void>(),
     secondProver: Promise.withResolvers<void>(),
     leads: Promise.withResolvers<void>(),
     proved: Promise.withResolvers<void>(),
@@ -173,13 +175,20 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
   const otherAuditor: Turns = [
     () => act(bash('cat /repos/src/reports.ts')),
     async () => {
-      await gate.firstProver.promise
+      await gate.slotFreed.promise
       return post('role')
     },
     async req => {
       posted(req, 'role')
       await gate.proved.promise
       return end('read the roles')
+    },
+  ]
+  /** Exits while the first prover runs: the slot it held is the second prover's. */
+  const shortAuditor: Turns = [
+    async () => {
+      await gate.rootParked.promise
+      return end('a small area')
     },
   ]
   const idleAuditor: Turns = [
@@ -193,7 +202,6 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
   const claim = (lead: Lead) => act(bash(`kovo-board claim ${seq[lead]}`))
   const firstProver: Turns = [
     async () => {
-      gate.firstProver.resolve()
       await gate.leads.promise
       return claim('report')
     },
@@ -237,7 +245,15 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
       seq.report = newestLeadIn(req)
       return spawnProver('report', 'prover-one')
     },
-    () => reply('Waiting for more.'),
+    () => {
+      gate.rootParked.resolve()
+      return reply('Waiting for more.')
+    },
+    // Woken by the auditor that exited.
+    () => {
+      gate.slotFreed.resolve()
+      return reply('One more prover can run.')
+    },
     // Woken by another auditor's lead while the first prover runs; the host has no memory left for it, then has again.
     req => {
       seq.role = newestLeadIn(req)
@@ -254,6 +270,7 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
     ['prover-two', secondProver],
     ['auditor-0\n', auditor],
     ['auditor-1\n', otherAuditor],
+    ['auditor-2\n', shortAuditor],
   ]
   const monitor = new PrefixMonitor()
   let drift = 0
@@ -322,12 +339,12 @@ describe('one scan through the production engine', () => {
     const { seen, seq, c } = r
     const final = seen.root.at(-1)!
 
-    // 1. Sixteen auditors, no seventeenth; both prover slots stay free beside them.
+    // 1. Fifteen auditors, no sixteenth; one slot of the pool stays free for a prover.
     assert.equal(final.match(/^spawned w\d+ area='area-/gm)?.length, AUDITORS)
-    assert.match(final, /refused: active_auditors=16 max_auditors=16$/m)
+    assert.match(final, /refused: active_auditors=15 max_auditors=15$/m)
     assert.match(
       final,
-      /^spawned w16 .* active_auditors=16 max_auditors=16 active_provers=0 max_provers=2$/m,
+      /^spawned w15 .* active_auditors=15 max_auditors=15 active_provers=0 max_provers=1$/m,
     )
     assert.equal(c('coding_swarm.root.spawn.refused_auditors_full'), 1)
 
@@ -337,24 +354,26 @@ describe('one scan through the production engine', () => {
     assert.equal(c('workspace.relay.dispatch.relay_builtin'), 1)
     assert.equal(c('coding_swarm_minimal.tool.refused_outside_duty'), 3)
     assert.match(final, /"workerId":"w1",[^}]*"status":"finished",[^}]*"wireHops":0,"proves":0/)
-    const answer = 'GET /api/reports/rep_none: mia lab_fork 403 (w17:r1)'
+    const answer = 'GET /api/reports/rep_none: mia lab_fork 403 (w16:r1)'
     assert.ok(final.includes(answer), 'the Root is shown what the prover drew')
     assert.ok(!seen.auditorEnd.includes(answer), 'the auditor that posted the lead is not')
 
     // 3. Another auditor's lead woke the Root while the first prover ran, and 5. free memory was read again for each spawn.
     const [first, refused, second] = [
-      final.indexOf('spawned w17 '),
+      final.indexOf('spawned w16 '),
       final.search(
-        /refused: active_children=17 max_children=17 active_auditors=16 .* active_provers=1 max_provers=1/,
+        /refused: active_children=15 max_children=15 active_auditors=14 .* active_provers=1 max_provers=1/,
       ),
-      final.search(/spawned w18 .* active_provers=2 max_provers=4$/m),
+      final.search(
+        /spawned w17 .* active_auditors=14 max_auditors=14 active_provers=2 max_provers=2$/m,
+      ),
     ]
     assert.ok(first > 0 && refused > first && second > refused, `${first} ${refused} ${second}`)
 
     // 4. The first prover's leads, after it and every other worker ended.
     assert.match(stateOf(final, seq.report), /^confirmed /)
-    assert.match(stateOf(final, seq.bulletin), /^sealed for policy review by proof w17:p2 /)
-    assert.equal(stateOf(final, seq.comments), 'acquitted by w17 (wire)')
+    assert.match(stateOf(final, seq.bulletin), /^sealed for policy review by proof w16:p2 /)
+    assert.equal(stateOf(final, seq.comments), 'acquitted by w16 (wire)')
     assert.equal(stateOf(final, seq.settings), 'open')
     assert.equal(stateOf(final, seq.role), 'open')
     assert.match(
@@ -365,7 +384,7 @@ describe('one scan through the production engine', () => {
       seen.firstProver.split('The session stays open until end_task.\nopen_leads=1').length,
       3,
     )
-    assert.match(final, /"workerId":"w17",[^}]*"confirmed":1,[^}]*"summary":"reports settled"/)
+    assert.match(final, /"workerId":"w16",[^}]*"confirmed":1,[^}]*"summary":"reports settled"/)
     assert.equal(c('coding_swarm_minimal.confirmed'), 1)
     assert.equal(c('coding_swarm_minimal.end_task'), AUDITORS + 2)
 
@@ -388,7 +407,7 @@ describe('one scan through the production engine', () => {
     const final = seen.root.at(-1)!
     assert.match(seen.firstProver, /^why: stage \S+ reason probe_not_ok_or_empty_data /m)
     assert.equal(c('coding_swarm_minimal.confirmed'), 0)
-    assert.equal(stateOf(final, seq.report), 'acquitted by w17 (wire)')
+    assert.equal(stateOf(final, seq.report), 'acquitted by w16 (wire)')
     assert.match(stateOf(final, seq.bulletin), /^sealed for policy review /)
   })
 })
@@ -421,9 +440,9 @@ describe('shouldWakeRoot', () => {
 describe('resolveMaxConcurrentAuditors', () => {
   const KEY = 'KOVO_MAX_CONCURRENT_AUDITORS'
   it('an explicit count, then the operator env, then sixteen', () => {
-    assert.equal(resolveMaxConcurrentAuditors({ env: {} }), AUDITORS)
+    assert.equal(resolveMaxConcurrentAuditors({ env: {} }), 16)
     assert.equal(resolveMaxConcurrentAuditors({ env: { [KEY]: '24' } }), 24)
     assert.equal(resolveMaxConcurrentAuditors({ explicit: 3, env: { [KEY]: '24' } }), 3)
-    assert.equal(resolveMaxConcurrentAuditors({ env: { [KEY]: 'many' } }), AUDITORS)
+    assert.equal(resolveMaxConcurrentAuditors({ env: { [KEY]: 'many' } }), 16)
   })
 })

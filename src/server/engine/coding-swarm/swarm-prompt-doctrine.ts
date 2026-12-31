@@ -25,6 +25,7 @@ import { NON_AUTHZ_PROVING_PATHS } from '../../verify/coding-prove/prove-oracle-
 import type { ExploreRoundCustody } from '../../verify/coding-prove/prove-fork-universe.ts'
 import { exploreSendsAs } from '../../verify/coding-prove/prove-host-core.ts'
 import type { SwarmSessionRole } from './root-session.ts'
+import { FORK_REUSE_LINE } from './coordinator-tool-surface.ts'
 import { renderRootProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
@@ -291,7 +292,9 @@ const ROOT_OPEN_LEADS_LINE =
   'drains the related ones itself, on a copy of the context of the auditor that posted that lead. ' +
   `${LEAD_PRIORITY_LINE} ` +
   'You are not woken on a new lead of an auditor whose fork still runs (activeForks): that prover takes it, and you may ' +
-  'still fork that auditor again. When ' +
+  'still fork that auditor again. ' +
+  `${FORK_REUSE_LINE} ` +
+  'When ' +
   'provers exit while open_leads > 0 and runway remains, start fresh ones. Investigate beside your workers. ' +
   'open_leads are leads no session holds; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove ' +
   'or acquit it.'

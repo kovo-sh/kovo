@@ -1,7 +1,7 @@
 /**
- * The Root's sub-worker slots by duty. Auditors are bounded by their own limit and the money left, never by host memory;
- * provers by money, realized burn and live memory. An operator-pinned total (`concurrencyTopology`) holds for both
- * together, and auditors leave a slot of it for a prover. Pure.
+ * The Root's sub-worker slots: one live pool both duties share. It is as wide as the wider duty alone (provers: money,
+ * realized burn and live memory; auditors: their own limit and money, never host memory), within the operator's width
+ * (`concurrencyTopology`). Auditors leave one slot of it for a prover, and each that exits frees its slot. Pure.
  */
 import type {
   LiveMaxSubWorkers,
@@ -13,6 +13,8 @@ import type { RootWakeSlots } from './root-wake-state.ts'
 export interface LiveWorkerSlots extends RootWakeSlots {
   readonly activeAuditors: number
   readonly maxAuditors: number
+  /** The width of the shared pool: running auditors and provers together. */
+  readonly totalMaxChildren: number
   /** What sized `liveMaxProvers`. */
   readonly provers: LiveMaxSubWorkers
 }
@@ -31,7 +33,10 @@ export interface WorkerSlotFacts {
 export function liveWorkerSlotsOf(f: WorkerSlotFacts): LiveWorkerSlots {
   const { activeAuditors, provers, anyHost } = f
   const activeProvers = f.activeChildren - activeAuditors
-  const total = anyHost.ceilingChildren
+  const total = Math.min(
+    anyHost.ceilingChildren,
+    Math.max(provers.maxChildren, Math.min(f.auditorLimit, anyHost.maxChildren)),
+  )
   return {
     activeProvers,
     liveMaxProvers: Math.min(provers.maxChildren, Math.max(0, total - activeAuditors)),
@@ -39,10 +44,10 @@ export function liveWorkerSlotsOf(f: WorkerSlotFacts): LiveWorkerSlots {
     activeAuditors,
     maxAuditors: Math.min(
       f.auditorLimit,
-      anyHost.maxChildren,
       Math.max(1, total - 1),
       Math.max(0, total - activeProvers),
     ),
+    totalMaxChildren: total,
     provers,
   }
 }
@@ -54,5 +59,9 @@ export const auditorSlotFacts = (s: LiveWorkerSlots): string =>
     : ` active_auditors=${s.activeAuditors} max_auditors=${s.maxAuditors}` +
       ` active_provers=${s.activeProvers} max_provers=${s.liveMaxProvers}`
 
-/** `max_children` as the Root reads it: running auditors take no prover slot, so its free slots are the free provers. */
-export const maxChildrenOf = (s: LiveWorkerSlots): number => s.liveMaxProvers + s.activeAuditors
+/**
+ * `max_children` as the Root reads it: what may run right now, never past the shared pool. While memory or burn holds
+ * provers below the pool, it is narrower than `totalMaxChildren`: `idle_worker_slots` counts only slots a prover can take.
+ */
+export const maxChildrenOf = (s: LiveWorkerSlots): number =>
+  Math.min(s.totalMaxChildren, s.liveMaxProvers + s.activeAuditors)

@@ -28,6 +28,12 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
   'deadline',
 ]
 
+/** How far one fork goes before the Root starts another: read in `fork_from` and in the Root's static head. */
+export const FORK_REUSE_LINE =
+  "One forked prover drains its auditor's sibling leads sequentially via `kovo-board leads --open` before calling " +
+  '`end_task`; check `activeForks`, `claimedBy`, and `priorAttempts` in `[worker events]` before spawning another ' +
+  'prover for the same auditor or lead.'
+
 /**
  * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free;
  * areas may overlap). The schema offers no lens (DJBLH S2a: the model decides the split), only the worker's duty
@@ -43,7 +49,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
     'The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself. Areas of ' +
     'running workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
     'siblings and you. ' +
-    'Auditors and provers have separate slots. ' +
+    'Auditors and provers share the run worker pool (auditors leave at least one slot for a prover, and their slots free ' +
+    'for provers as they finish). ' +
     'Refused with raw host facts (never an error) when every slot of its duty is taken or the run grants none. ' +
     renderWorkerEventsLegend(),
   parameters: {
@@ -75,7 +82,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       fork_from: {
         type: 'string',
         description:
-          'Optional, provers only: the auditor (e.g. w3) whose context to open on. Omit it to use the auditor that posted lead.',
+          'Optional, provers only: the auditor (e.g. w3) whose context to open on. Omit it to use the auditor that posted lead. ' +
+          FORK_REUSE_LINE,
       },
       attempt: {
         type: 'object',
