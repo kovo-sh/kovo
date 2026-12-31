@@ -96,6 +96,10 @@ const isThisOne = (config, form) => JSON.stringify(formerServers(config.home).by
 const needsFolders = async (ctx, config, form) =>
   !isThisOne(config, form) && olderNeedsFolders(ctx, (await stackRuntime(ctx, config)).engine)
 
+/** The labs that the Kovo to go back to cannot start; none when that is this one. @returns {ReturnType<typeof labsInTheWay>} */
+const labsOfThisOne = async (ctx, config, form) =>
+  (isThisOne(config, form) ? { kind: 'read', due: false, stay: [] } : labsInTheWay(ctx, config))
+
 /** Is there an update to take back that left the database in this form: known, not healthy yet, or taken back but for the sandbox? */
 function isUpdated({ home }, form) {
   const { from, byForm } = formerServers(home)
@@ -147,15 +151,20 @@ export async function unhealthyError(ctx, config, flags, failure, hint) {
       `To go back, run \`${back}\`.`
     return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
   }
-  if (!isThisOne(config, look.form) && (await labsInTheWay(ctx, config)).due) {
-    const text = "The update did not change Kovo's database, but the version before cannot start the labs that this one stopped. " +
-      `To go back, run \`${back}\`.`
+  const labs = await labsOfThisOne(ctx, config, look.form)
+  if (labs.kind === 'failed' || labs.due) {
+    const but = labs.kind === 'failed'
+      ? `Kovo could not check whether the version before can start the labs: ${labs.reason}`
+      : 'the version before cannot start the labs that this one stopped'
+    const text = `The update did not change Kovo's database, but ${but}. To go back, run \`${back}\`.`
     return new CliError(`${failure}. ${text}`, { hint, remediation: [next('Take the update back', back)] })
   }
   const { text, fixes } = installEarlier(ctx, config, flags, look.form)
   const remediation = fixes.map(fix => next(fix.text, fix.command))
-  const unchanged = "The update did not change Kovo's database, so going back needs no more than the version before."
-  return new CliError(`${failure}. ${unchanged} ${text}`, { hint, remediation })
+  const so = labs.stay.length === 0 ? 'going back needs no more than the version before' : 'the version before can open it as it is'
+  const unchanged = `The update did not change Kovo's database, so ${so}.`
+  const held = labs.stay.map(lab => heldText(ctx, lab, back))
+  return new CliError([`${failure}.`, unchanged, text, ...held].join(' '), { hint, remediation })
 }
 
 /** @param {object} ctx @param {{ dir?: string }} flags */
@@ -181,7 +190,13 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
   const opens = look.kind === 'database' && (await needsFolders(ctx, config, (copy ?? look).form))
   const again = backCommand(ctx, flags)
   const mayBeLeft = copy === null && look.kind === 'database' && isUpdated(config, look.form)
-  const labs = mayBeLeft && !opens && !isThisOne(config, look.form) ? await labsInTheWay(ctx, config) : { due: false, stay: [] }
+  const labs = mayBeLeft && !opens ? await labsOfThisOne(ctx, config, look.form) : { kind: 'read', due: false, stay: [] }
+  if (labs.kind === 'failed') {
+    throw new CliError(`Kovo changed nothing: it could not check whether the version before can start the labs: ${labs.reason}.`, {
+      hint: `Go back once more before you install the version before: ${again}`,
+      remediation: [{ code: 'next_step', message: 'Go back once more', command: flags.json ? withJsonFlag(again) : again }],
+    })
+  }
   if (copy === null && !(mayBeLeft && (opens || labs.due))) {
     const { text, fixes } = look.kind === 'none' ? { text: '', fixes: [] } : installEarlier(ctx, config, flags, look.form)
     const earlier = fixes.length === 0 ? '' : ` The version before can open the database as it is. ${text}`
@@ -252,13 +267,13 @@ async function filesText(ctx, home) {
     'yours starts there with the folder on Windows instead. They are back at their place after the next update.'
 }
 
-/** @param {object} ctx @param {import('./lab-stop.mjs').LabNotLetGo} lab @param {string} again the way back once more */
+/** @param {object} ctx @param {import('./lab-stop.mjs').LabNotLetGo} lab @param {string} again the command of the way back */
 function heldText(ctx, { project, repo, why }, again) {
   const lab = `The lab of ${repo ?? project}`
   const rests = 'Its data stays, and the version before cannot start it.'
   if (why.kind === 'failed') {
     const reason = redactText(why.reason).replace(/\.$/, '')
-    return `${lab} is not ready for the version before: ${reason}. ${rests} Go back once more: \`${again}\`.`
+    return `${lab} is not ready for the version before: ${reason}. ${rests} To make it ready, run \`${again}\`.`
   }
   const boot = kovoCommand(['lab', 'boot', ...(repo === null ? [] : ['--repo', repo]), '--json'], ctx)
   return `${lab} stays off, because Kovo cannot tell that the folder at its path is still the lab's. ${rests} This version starts it ` +
