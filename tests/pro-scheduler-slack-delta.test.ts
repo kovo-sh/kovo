@@ -3,6 +3,7 @@
  * edges are test doubles: a loopback HTTP server stands in for Slack, and most tests start a run row instead of a scan.
  */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -11,12 +12,14 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { promisify } from 'node:util'
 import { newRun, type Finding } from '../src/domain.ts'
 import { createActionContext } from '../src/server/app/action-context.ts'
 import { projectSchedulerOf, schedulesRpc } from '../src/server/app/rpc/schedules.ts'
 import { AppRuntime } from '../src/server/app-runtime.ts'
 import { computeFindingFingerprint } from '../src/server/core/dedup/finding-fingerprint.ts'
 import { Execution } from '../src/server/execution.ts'
+import { activateLicense } from '../src/server/license.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   computeNextRunAt,
@@ -36,7 +39,9 @@ import {
   saveProjectSchedule,
   type ConfirmedFindingRow,
 } from '../src/server/storage/repos/schedules.ts'
+import { writeStoreSetting } from '../src/server/storage/repos/telemetry-settings.ts'
 import { Store } from '../src/server/store.ts'
+import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
 import { LocalJqBackend } from './helpers/local-jq-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 
@@ -475,14 +480,19 @@ describe('ProjectScheduler', () => {
 })
 
 describe('schedule RPC on the real runtime', () => {
-  function rpcHarness(t: TestContext) {
+  const nowSec = () => Math.floor(Date.now() / 1000)
+
+  function rpcHarness(t: TestContext, license: 'pro' | 'none' = 'pro') {
     const env = withEnv({
       KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: '1',
       KOVO_OFFLINE: '1',
       KOVO_ALLOW_LOCAL_MODEL: '1',
     })
     const dataDir = mkdtempSync(join(tmpdir(), 'kovo-schedule-rpc-'))
-    const runtime = new AppRuntime({ dataDir, maintenance: false })
+    const runtime = new AppRuntime({ dataDir, maintenance: false, licensePublicKeys })
+    if (license === 'pro') {
+      activateLicense(runtime.store, mintLicense(nowSec()), { publicKeys: licensePublicKeys })
+    }
     const execution = new Execution(runtime.store, { runtime, backend: new LocalJqBackend() })
     const ctx = createActionContext({ store: () => runtime.store, execution: () => execution })
     t.after(async () => {
@@ -527,6 +537,34 @@ describe('schedule RPC on the real runtime', () => {
     })
     assert.deepEqual(removed.webhook, { kind: 'none' })
     assert.throws(() => schedulesRpc.getSchedule(ctx, { projectId: randomUUID() }), /not found/i)
+  })
+
+  it('runs only while a stored license unlocks the scheduler, without a restart', async t => {
+    const { runtime, ctx, projectId } = rpcHarness(t, 'none')
+    const slack = await mockSlack(t, 200)
+    schedulesRpc.saveSchedule(ctx, {
+      ...settings,
+      projectId,
+      webhook: { kind: 'replace', url: slack.url },
+    })
+    const testAlert = () => schedulesRpc.sendTestAlert(ctx, { projectId })
+    const store = (claims: Record<string, unknown>) =>
+      writeStoreSetting(runtime.store, 'pro_license_key', mintLicense(nowSec(), claims))
+
+    await assert.rejects(testAlert(), /paused: check the license/)
+    await assert.rejects(schedulesRpc.runScheduleNow(ctx, { projectId }), /paused/)
+    store({ features: ['team_auth', 'audit_log'] })
+    await assert.rejects(testAlert(), /paused/)
+    store({})
+    assert.deepEqual(await testAlert(), { kind: 'ok' })
+    store({ exp: nowSec() - 1 })
+    await assert.rejects(testAlert(), /paused/)
+    store({ kid: 'k9' })
+    await assert.rejects(testAlert(), /paused/)
+    store({})
+    runtime.killSwitch.trigger('test')
+    await assert.rejects(testAlert(), /paused/)
+    assert.equal(slack.received.length, 1)
   })
 
   it('Run now says why a scan cannot start', async t => {
@@ -579,6 +617,31 @@ describe('schedule RPC on the real runtime', () => {
       [ORIGIN],
     )
     assert.equal(schedulesRpc.getSchedule(ctx, { projectId }).lastRunId, runId)
+  })
+
+  it('the server starts on a workspace that requires team sign-in', async t => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'kovo-schedule-boot-'))
+    t.after(() => rmSync(dataDir, { recursive: true, force: true }))
+    const entry = new URL('../src/server.ts', import.meta.url).href
+    const boot = `const { initialize } = await import(${JSON.stringify(entry)})
+      const runtime = initialize({ maintenance: false })
+      await runtime.dispose()
+      console.log('started')
+      process.exit(0)`
+    // The pinned keys refuse this license, and a refused license keeps team sign-in required.
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ['--input-type=module', '-e', boot],
+      {
+        env: {
+          ...process.env,
+          KOVO_DATA_DIR: dataDir,
+          KOVO_LICENSE_KEY: mintLicense(nowSec()),
+          KOVO_OFFLINE: '1',
+        },
+      },
+    )
+    assert.match(stdout, /started/)
   })
 
   it('dispose() stops the scheduler, and deleting a project deletes its schedule', async t => {

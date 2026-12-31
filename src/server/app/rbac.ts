@@ -113,6 +113,9 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
   'src/actions-telemetry.ts': {
     administer: ['setTelemetryConsentAction', 'resetTelemetryIdAction'],
   },
+  'src/actions-schedules.ts': {
+    administer: ['saveProjectScheduleAction', 'runScheduleNowAction', 'sendTestAlertAction'],
+  },
   'src/actions-pro.ts': {
     sign_out: ['signOutAction'],
     own: ['activateLicenseAction', 'readAuditLogAction'],

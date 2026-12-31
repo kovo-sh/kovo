@@ -3,7 +3,7 @@
  * (`createKovoLocalServer`) and the real RPC handlers. Only GitHub is faked, by a loopback HTTP server.
  */
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -35,32 +35,14 @@ import { runsRpc } from '../src/server/app/rpc/runs.ts'
 import { installTeamAuthTables } from '../src/server/storage/store-facade-migrations-team.ts'
 import { Store, store as defaultStore } from '../src/server/store.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
+import { licensePublicKeys, mintLicense } from './helpers/license-keys.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 const DAY = 86_400
 const NOW = 1_800_000_000
-const signing = generateKeyPairSync('ed25519')
 const stranger = generateKeyPairSync('ed25519')
-const spki = (key: KeyObject) => key.export({ type: 'spki', format: 'der' }).toString('base64')
-const publicKeys = { k1: spki(signing.publicKey) }
-
-function mint(claims: Record<string, unknown> = {}, key = signing.privateKey): string {
-  const body = Buffer.from(
-    JSON.stringify({
-      v: 1,
-      kid: 'k1',
-      id: 'lic_test',
-      org: 'Acme Corp',
-      email: 'cto@acme.com',
-      plan: 'pro',
-      features: ['team_auth', 'audit_log', 'scheduler', 'slack_alerts'],
-      iat: NOW - DAY,
-      exp: NOW + 30 * DAY,
-      ...claims,
-    }),
-  ).toString('base64url')
-  return `kovo_lic_v1.${body}.${sign(null, Buffer.from(`kovo_lic_v1.${body}`), key).toString('base64url')}`
-}
+const publicKeys = licensePublicKeys
+const mint = (claims: Record<string, unknown> = {}, key?: KeyObject) => mintLicense(NOW, claims, key)
 
 function tempStore(t: TestContext): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-pro-'))
