@@ -1,11 +1,12 @@
 // The downloads of `kovo up` and `kovo upgrade`: the server and scan worker images, and the image of the Docker proxy, which
 // `docker compose up` would download without a word and without a second try.
 import { redactText } from './fix-prompt.mjs'
+import { imageDiskFull } from './full-disk.mjs'
 import { pullWithRetry } from './image-pull-retry.mjs'
 import { downloadFault } from './lab-boot-diagnostics.mjs'
 import { DOCKER_HUB, parseImageRef } from './lab-image-ref.mjs'
 import { output } from './lab-network.mjs'
-import { compose, dockerFailure, runStackDocker } from './stack-engine.mjs'
+import { compose, dockerFailure, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { CliError } from './util.mjs'
 
 /** Pull the pinned server and worker images on the selected engine. */
@@ -53,11 +54,13 @@ async function pullStackImage(ctx, config, image, json) {
   const onRetry = () =>
     log(`[kovo] The connection failed while downloading ${image}. Trying again ...`)
   const res = await pullWithRetry(pull, { namedBy: 'kovo', sleep: ctx.sleep, onRetry })
-  if (res.code !== 0) throw pullFailure(image, res)
+  if (res.code !== 0) throw pullFailure(image, res, { home: config.home, engine: (await stackRuntime(ctx, config)).engine })
 }
 
-/** @param {string} image @param {import('./lab-network.mjs').RunResult} res */
-function pullFailure(image, res) {
+/** @param {string} image @param {import('./lab-network.mjs').RunResult} res @param {{ home: string, engine: string }} at */
+function pullFailure(image, res, at) {
+  const full = imageDiskFull(output(res), at)
+  if (full !== null) return new CliError(redactText(full, { max: Number.POSITIVE_INFINITY }))
   const fault = downloadFault(output(res))
   if (fault.kind !== 'rate_limit') return dockerFailure(`docker pull ${image}`, res)
   const registry = parseImageRef(image)?.registry ?? DOCKER_HUB

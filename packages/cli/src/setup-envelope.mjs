@@ -2,6 +2,7 @@
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { IN_BACKGROUND, WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { saidOf } from './full-disk.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { nameKeyTurn, withModelKey } from './model-key-state.mjs'
 import { overviewData } from './overview-block.mjs'
@@ -118,13 +119,13 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const above = overviewLines(overview, { now: ctx.now(), ...view })
     return emitOnboarding(ctx, flags, command, started, status, text, all, fixes, warnings, above)
   }
-  const code = await answered(emit, run, error => answersWith(ctx, error))
+  const code = await answered(emit, run, error => answersWith(ctx, error), error => saidOf(error, resolveHome(ctx, flags.dir)))
   await keepTold(ctx)
   return code
 }
 
-/** The answer of `run`, else that its error is. @param {(error: any) => void} onError */
-async function answered(emit, run, onError) {
+/** The answer of `run`, else that its error is. @param {(error: any) => void} onError @param {(error: any) => string} said */
+async function answered(emit, run, onError, said) {
   try {
     return await run(emit)
   } catch (error) {
@@ -137,7 +138,7 @@ async function answered(emit, run, onError) {
     const hint = error?.hint
     return emit(
       status,
-      redactText(error?.message ?? error),
+      redactText(said(error)),
       {},
       hint
         ? [remediation(redactText(hint), isCommand(hint) ? hint : null)]

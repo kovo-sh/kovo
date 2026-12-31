@@ -16,6 +16,7 @@
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { startDetachedNode } from './detached-process.mjs'
+import { fullDiskNow } from './full-disk.mjs'
 import { runDir } from './openrouter-signin.mjs'
 import { MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { HOST_PROCESSES, identityOf, isSameProcess } from './process-identity.mjs'
@@ -138,8 +139,12 @@ function viewJob(home, name, processes = HOST_PROCESSES) {
   }
 }
 
-/** Why a `running` record is dead. @param {RunningRecord} record */
-const crashReason = record => `The background job stopped before it finished (it was ${record.progress.label}).`
+/**
+ * Why a `running` record is dead. On a full disk the job could not write that down, so the disk is asked now.
+ * @param {string} home @param {RunningRecord} record
+ */
+const crashReason = (home, record) =>
+  [`The background job stopped before it finished (it was ${record.progress.label}).`, fullDiskNow(home)].filter(Boolean).join(' ')
 
 /**
  * Read-only view of job `name` for status surfaces: never consumes a result and never starts a job. A `running`
@@ -154,15 +159,15 @@ export function peekJob(home, name, now) {
     case 'running':
       return { kind: 'running', progress: view.record.progress, startedAt: view.record.startedAt }
     default:
-      return jobEnd(view)
+      return jobEnd(home, view)
   }
 }
 
-/** @param {Extract<JobView, { kind: 'finished' | 'crashed' }>} view @returns {Exclude<JobPoll, { kind: 'running' }>} */
-const jobEnd = view =>
+/** @param {string} home @param {Extract<JobView, { kind: 'finished' | 'crashed' }>} view @returns {Exclude<JobPoll, { kind: 'running' }>} */
+const jobEnd = (home, view) =>
   view.kind === 'finished'
     ? { kind: 'finished', result: view.record.result }
-    : { kind: 'crashed', reason: crashReason(view.record) }
+    : { kind: 'crashed', reason: crashReason(home, view.record) }
 
 /**
  * Exclusive claim to start job `name`: its release handle, or null while another live process (or this one: claims
@@ -223,7 +228,7 @@ export function markRead(ctx, home, name, which) {
   if (release === null) return
   try {
     const view = viewJob(home, name)
-    if ((view.kind === 'finished' || view.kind === 'crashed') && which(jobEnd(view))) {
+    if ((view.kind === 'finished' || view.kind === 'crashed') && which(jobEnd(home, view))) {
       publishJob(home, name, { ...view.record, read: true })
       nameEnd(ctx, home, endOf(name, view.record))
     }
@@ -242,7 +247,7 @@ export const isStop = end => end.kind === 'finished' && end.result?.kind === 'ca
  */
 export function dropRead(home, name, now, which) {
   const view = viewJob(home, name)
-  if ((view.kind === 'finished' || view.kind === 'crashed') && view.record.read === true && which(jobEnd(view)))
+  if ((view.kind === 'finished' || view.kind === 'crashed') && view.record.read === true && which(jobEnd(home, view)))
     removeEnded(home, name, view.record, now)
 }
 
@@ -297,7 +302,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
   for (;;) {
     const view = viewJob(home, name)
     if (view.kind === 'finished' || view.kind === 'crashed') {
-      const end = /** @type {Exclude<JobPoll<import('./setup-jobs.mjs').JobResultOf<T>>, { kind: 'running' }>} */ (jobEnd(view))
+      const end = /** @type {Exclude<JobPoll<import('./setup-jobs.mjs').JobResultOf<T>>, { kind: 'running' }>} */ (jobEnd(home, view))
       const { record } = view
       const handOut = () => {
         if (record.kind === 'finished' && record.finishedAt !== undefined)
@@ -370,7 +375,7 @@ export const endedJobs = home =>
   jobNames(home).flatMap(name => {
     const view = viewJob(home, name)
     if (view.kind !== 'finished' && view.kind !== 'crashed') return []
-    return [{ name, end: endOf(name, view.record), poll: jobEnd(view), isRead: view.record.read === true }]
+    return [{ name, end: endOf(name, view.record), poll: jobEnd(home, view), isRead: view.record.read === true }]
   })
 
 /** How often {@link endJob} re-checks that the job process is gone. */
