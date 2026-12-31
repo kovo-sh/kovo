@@ -22,6 +22,7 @@ import { readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { hostSystem, macWords, readMacCommands } from './host-counters.mts'
 import { type RedLock, ciHealMayWaiveRedLock, readRedLock } from './main-red-lock-ownership.mts'
 import { redLockProofDue } from './main-red-lock-proof.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './merge-batch-publish.mts'
@@ -140,12 +141,18 @@ export async function runWaivingMergeBatch(
 
 /**
  * A gate of `branch` pinned to `sha` (`runWaivingMergeBatch`) is running on this host. It leads its own process group, so
- * it can outlive a consumer that was killed, and land the branch later.
+ * it can outlive a consumer that was killed, and land the branch later. On macOS the pin is looked for among the words of
+ * the joined arguments. A pin holds no space, so a running gate is always found; the same word inside a longer argument
+ * counts as a gate too, which only makes the caller wait. A process table that cannot be read throws.
  */
-export const pinnedGateRuns = (branch: string, sha: string): boolean =>
-  readdirSync('/proc').some(
-    pid => /^\d+$/.test(pid) && readProcCmdline(Number(pid))?.includes(`${branch}=${sha}`),
+export function pinnedGateRuns(branch: string, sha: string): boolean {
+  const pin = `${branch}=${sha}`
+  if (hostSystem() === 'darwin')
+    return [...readMacCommands().values()].some(p => p.own && macWords(p.args).includes(pin))
+  return readdirSync('/proc').some(
+    pid => /^\d+$/.test(pid) && readProcCmdline(Number(pid))?.includes(pin),
   )
+}
 
 /**
  * The infra fault behind merge-batch's row for the revert, or null when the row judges the revert itself. An
@@ -193,8 +200,15 @@ export function dropRevertBranch(repo: string, branch: string, sha: string): boo
  */
 export function durableGitEnv(): Record<string, string | undefined> {
   const n = Number(process.env.GIT_CONFIG_COUNT || 0)
-  const flush = { [`GIT_CONFIG_KEY_${n}`]: 'core.fsync', [`GIT_CONFIG_VALUE_${n}`]: 'committed' }
-  return { ...process.env, ...flush, GIT_CONFIG_COUNT: String(n + 1) }
+  return {
+    ...process.env,
+    [`GIT_CONFIG_KEY_${n}`]: 'core.fsync',
+    [`GIT_CONFIG_VALUE_${n}`]: 'committed',
+    // git's default everywhere but on macOS, where it only hands the data to the disk, which may still lose it.
+    [`GIT_CONFIG_KEY_${n + 1}`]: 'core.fsyncMethod',
+    [`GIT_CONFIG_VALUE_${n + 1}`]: 'fsync',
+    GIT_CONFIG_COUNT: String(n + 2),
+  }
 }
 
 /** The oldest first-parent commit of `ref` containing `sha`: `sha` itself when it is on that chain (fast-forward). */
