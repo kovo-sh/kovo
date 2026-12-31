@@ -19,27 +19,23 @@ import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { decodeJwtPayload } from './auth-credential-codec.ts'
 import {
-  browserLoginSession,
   passwordLoginCadence,
   type SecondSignInNeeded,
   type SignedIn,
 } from './browser-login-session.ts'
 import { hasLabFirebase, isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
 import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
-import type { MintedPersonaSession } from '../custody/vault.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { hiddenValues, hideValues, logDerivedSignIn } from './login-observation.ts'
-import { isOriginInScope, storageByOriginInScope } from './persona-auth-cookies.ts'
-import { selectLoginWireTruthBearers } from './session-liveness.ts'
+import { isOriginInScope } from './persona-auth-cookies.ts'
 import { unreadPlanesNote } from './context-storage-state.ts'
 import { broughtSession, SignInHoldings, type Held } from './sign-in-holdings.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
 import { isLabCredentialOrigin } from './auth-origin-policy.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import type { SignInPass } from './issued-session-custody.ts'
-import { attestIssuedSameSite } from './issued-same-site.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import {
   assertPersonalCredentials,
@@ -63,7 +59,6 @@ import {
 } from './sign-in-fields.ts'
 import { signedInPageGets } from './signed-in-page-gets.ts'
 import { accountAnswers } from './account-answers.ts'
-import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
 import { createSignInBlockRecorder } from './sign-in-blocked-requests.ts'
@@ -104,6 +99,8 @@ import {
   type SoFar,
 } from './sign-in-proof.ts'
 import { openSignedInAtProvider } from './provider-session.ts'
+import { keepSignedInPage } from './signed-in-page.ts'
+import { heldAfter, readSignedIn, sessionHeld, SignedInSession } from './signed-in-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
@@ -304,9 +301,10 @@ export async function browserLoginStrategy(
   /** What no address of this sign-in may show, in a message or a log. */
   const hiddenNow = (exchanges: readonly CapturedExchange[]) =>
     hiddenValues(secretsIn(exchanges), typed).everywhere
+  const everythingHidden = () => hiddenValues(secretsIn([]), typed)
   /** A text of the page as Kovo may show it. */
   const shown = (text: string): string => {
-    const { everywhere, asWords } = hiddenValues(secretsIn([]), typed)
+    const { everywhere, asWords } = everythingHidden()
     return hideValues(text, everywhere, asWords)
   }
   const isApp = (origin: string): boolean => responderOf(origin) === 'app'
@@ -325,6 +323,7 @@ export async function browserLoginStrategy(
   let mailed: MailedSecret | null = null
   // A trip closes the browser at once and stays decisive for this sign-in, even when the switch is reset meanwhile.
   const containment = deps.killSwitch.bindSignal(new AbortController().signal, tenantId)
+  let staysOpen = false
   const assertNotContained = (): void => {
     containment.signal.throwIfAborted()
     deps.killSwitch.assertAllowed(tenantId)
@@ -691,28 +690,20 @@ export async function browserLoginStrategy(
       declared: ext.headers ?? {},
     })
     const { provenOrigins } = settled
-    // Every in-scope origin's own storage: its tokens are candidates for that origin only, below what the wire showed.
-    const { state: storageState, unread, tokens: storage } = await holdings.storage()
-    const storageTokens = storage.map(candidate => candidate.value)
-    const storageByOrigin = storageByOriginInScope(storageState, persona.originAllowlist)
-    // Value-flow sign-in custody: the capture exchange that carried the vault password into a consumed credential.
-    const capture = await observer.settleCustody()
-    // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
-    const { wireBearers } = observer.snapshot()
-    const loginBearers = selectLoginWireTruthBearers(
-      targetOrigin,
-      wireBearers,
-      storage.filter(candidate => !provenOrigins.has(candidate.origin)),
-    )
-    const { primary: bearerToken } = loginBearers
+    const signedIn = {
+      ...{ holdings, observer, writes, targetOrigin, allowlist: persona.originAllowlist },
+      fallbackOrigin: loginTarget.url.origin,
+    }
+    const found = await readSignedIn(signedIn, provenOrigins)
+    const { capture, sentBearer } = found
+    const { unread } = found.stored
+    const { primary: bearerToken } = found.bearers
     // Beside candidate headers, cookies are a session only when the app's answers say so, and a bearer only when the
     // page sent it (a token merely found in storage may be one of those headers).
     const stands =
       candidates.size === 0
         ? bearerToken !== null || cookieRecords.length > 0
-        : provenOrigins.size > 0 ||
-          settled.cookies === 'stand' ||
-          selectLoginWireTruthBearers(targetOrigin, wireBearers, []).primary !== null
+        : provenOrigins.size > 0 || settled.cookies === 'stand' || sentBearer
     const { cookies } = settled
     const first = { byOrigin: candidateHeaders(candidates), usedTotpStep, cookies }
     if (!stands) {
@@ -734,16 +725,8 @@ export async function browserLoginStrategy(
       ...{ persona: persona.handle, provedBy: proof.kind },
       everywhere: hiddenNow(capture.exchanges),
     })
-    const session = browserLoginSession({
-      ...{ settled, bearers: loginBearers, storageTokens, storageByOrigin },
-      cookies: attestIssuedSameSite(cookieRecords, capture.exchanges, []),
-      interceptedBearers: observer.snapshot().interceptedBearers,
-      serviceTokens: writes.serviceTokens(),
-      exchanges: capture.exchanges,
-      allowlist: persona.originAllowlist,
-      fallbackOrigin: loginTarget.url.origin,
-      custodyManifest: captureCustodyManifest(capture),
-    })
+    const held = heldAfter(settled, found, cookieRecords)
+    const session = sessionHeld(signedIn, held)
     const claims = session.headerType === 'bearer' ? decodeJwtPayload(session.value) : null
     const result: AuthenticateResult = {
       personaId: persona.id,
@@ -777,6 +760,20 @@ export async function browserLoginStrategy(
       writes.beginOperatorStep()
       await afterSignIn.run(page)
     }
+    // An interval that the operator set means a new sign-in at each one.
+    if (afterSignIn.kind === 'keep_open' && config.refreshIntervalSec === undefined) {
+      const refresh = keepSignedInPage(
+        {
+          ...{ deps, request, afterSignIn, containment, isForOnce, hidden: everythingHidden },
+          ...{ browser: signInBrowser, loginUrl: validatedLoginUrl },
+          session: new SignedInSession(signedIn, held),
+          isProvider: origin => responderOf(origin) === 'identity_provider',
+        },
+        session.headerCustody === undefined ? 'none' : 'proven',
+      )
+      staysOpen = refresh !== null
+      if (refresh !== null) return { kind: 'signed_in', result: { ...result, refresh } }
+    }
     return { kind: 'signed_in', result }
   } catch (error) {
     // What a closed browser or a severed proxy reports after a trip is no sign-in failure.
@@ -798,8 +795,10 @@ export async function browserLoginStrategy(
       ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
     })
   } finally {
-    containment.release()
-    await browser?.close()
+    if (!staysOpen) {
+      containment.release()
+      await browser?.close()
+    }
   }
 }
 

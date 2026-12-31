@@ -87,8 +87,14 @@ export class PersonaRateLimitedError extends PersonaAuthError {
  * renewer already repeats the adapter's own login/re-mint, so the rejection is surfaced without a duplicate attempt.
  * `'unchanged'` = a local credential re-read found the bytes already served: nothing was renewed upstream.
  */
-export type PersonaSessionRenewer = ((signal?: AbortSignal) => Promise<void | 'unchanged'>) & {
+export type PersonaSessionRenewer = ((
+  signal?: AbortSignal,
+  /** Why the session is renewed; without a word the credential in use counts as refused. */
+  trigger?: RefreshTrigger,
+) => Promise<void | 'unchanged'>) & {
   readonly recovery: 'credential_login' | 'none'
+  /** When the session has to be renewed next, asked anew after each renewal; absent: at `refreshIntervalSec`. */
+  readonly nextRenewalAtMs?: () => number
 }
 
 export interface AuthenticateResult {
@@ -117,9 +123,16 @@ export interface AuthenticateResult {
 /**
  * What a completed browser sign-in does with its signed-in page before the browser closes: nothing, or one step on that
  * page (`persona-checkout.ts`). The step reports its own outcome and never throws: the session is already captured.
+ * `keep_open`: a session that ends by itself is renewed by its own page (`signed-in-page.ts`), so the browser stays until
+ * `until` aborts or the kill switch trips; any other closes. `changedByRun`: the page is not opened again at that address.
  */
 export type AfterSignIn =
   | { readonly kind: 'close' }
+  | {
+      readonly kind: 'keep_open'
+      readonly until: AbortSignal
+      readonly changedByRun: (url: URL) => boolean
+    }
   | { readonly kind: 'use_page'; readonly run: (page: AuthBrowserPage) => Promise<void> }
 
 export const CLOSE_AFTER_SIGN_IN: AfterSignIn = Object.freeze({ kind: 'close' })
@@ -218,7 +231,7 @@ export interface PersonaSessionRegistration {
   session: MintedPersonaSession
   allowlist: readonly string[]
   /** Upstream renewer (adapter refresh closure or full re-authentication), bound to its run's own cancellation. */
-  refresh?: () => Promise<MintedPersonaSession | 'unchanged' | null>
+  refresh?: (trigger: RefreshTrigger) => Promise<MintedPersonaSession | 'unchanged' | null>
   /** Optional run namespace so concurrent runs sharing a handle never overwrite each other. */
   runId?: string
   /** Optional tenant scope for kill-switch enforcement on background/on-demand refreshes. */

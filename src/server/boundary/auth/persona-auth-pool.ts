@@ -90,6 +90,8 @@ interface PersonaSessionPoolEntry {
   onRefreshError?: (error: unknown) => void
   /** The renewal in progress (`null` = none). */
   renewing: Promise<PersonaSessionRefreshOutcome> | null
+  /** What the last renewal was started for. */
+  renewingFor: RefreshTrigger['kind'] | null
   /** Announces a committed renewal to the run's observers. */
   announce: (rotation: PersonaPoolRotation) => void
   refreshCount: number
@@ -351,6 +353,7 @@ export class PersonaSessionPool {
       session: registration.session,
       allowlist: [...registration.allowlist],
       renewing: null,
+      renewingFor: null,
       announce: rotation => {
         for (const observer of this.observers.get(effectiveRunId ?? '') ?? []) observer(rotation)
       },
@@ -496,6 +499,8 @@ export class PersonaSessionPool {
     const refresh = entry.refresh
     if (!refresh) return 'unknown'
     const joined = entry.renewing !== null
+    const joinedFor = joined ? entry.renewingFor : trigger.kind
+    entry.renewingFor = joinedFor
     entry.renewing ??= PersonaSessionPool.runRefresh(entry, refresh, trigger).finally(() => {
       entry.renewing = null
     })
@@ -509,6 +514,9 @@ export class PersonaSessionPool {
             ? detached.reason
             : new BrowserRefreshAbortedError('Persona refresh caller detached.'),
       )
+      // The renewal joined was asked for by the clock and found the credential still good; this caller saw it refused.
+      if (outcome === 'unchanged' && trigger.kind === 'expiry' && joinedFor !== 'expiry')
+        return await PersonaSessionPool.refreshEntry(entry, trigger, options)
       return joined && outcome === 'refreshed' ? 'already-fresh' : outcome
     } catch (err) {
       if (isPersonaRefreshCancellation(err, signal)) return 'aborted'
@@ -559,7 +567,7 @@ export class PersonaSessionPool {
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
     try {
-      const next = await refresh()
+      const next = await refresh(trigger)
       const stale = superseded()
       if (stale) return stale
       if (next === 'unchanged') return 'unchanged'

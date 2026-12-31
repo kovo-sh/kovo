@@ -135,11 +135,13 @@ An app that reads the key from a variable of its own gets it from that file when
 
 ## What Kovo's browser sends there
 
-Its pages may sign the account in once, read the account and read the project's settings. While Kovo signs in, they may also ask for a
-fresh token (`getIdToken(true)`). Kovo refuses everything else at the service: a new account, a changed password or address, and mail.
-Kovo signs in again itself before a session ends, after an hour. So a scan does not test the app's pages for signing up or changing an
-account. In a scan no page gets a fresh token either: a page that asks for one on every visit stays signed in, but the call to its server
-that waits for that token is never made. Tell the user.
+Its pages may sign the account in once, read the account and read the project's settings. The page Kovo signs in with may also ask for a
+fresh token (`getIdToken(true)`). Kovo refuses everything else at the service: a new account, a changed password or address, and mail. So
+a scan does not test the app's pages for signing up or changing an account.
+
+A session ends after an hour. During a scan Kovo keeps the page of each sign-in open, where the app's own Firebase library renews the
+session; when the page cannot, Kovo signs in again. The pages that the scan itself opens get no fresh token: a page that asks for one on
+every visit stays signed in, but the call to its server that waits for that token is never made. Tell the user.
 
 After the sign-in the page may hand its token over to the app: apps swap it for a cookie that way, or make the person in their own
 database. That request has to carry the token of this sign-in, as `Authorization` (`Bearer ...`) or as a value in the body or the query

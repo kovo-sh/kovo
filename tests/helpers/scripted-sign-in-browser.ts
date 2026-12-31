@@ -30,19 +30,41 @@ const FORMLESS_BUTTON = LOGIN_AFFORDANCES.formlessSubmitControls.at(-1)
 /** What an app's own script does once its sign-in answered, and the cookies the browser then holds. */
 export interface PageScript {
   readonly signedIn: (send: Send, answer: { res: Response; body: string }) => Promise<unknown>
-  readonly cookies: ReadonlyArray<{ name: string; value: string }>
+  readonly cookies: Cookies | (() => Cookies)
   readonly oneTimeCode?: true | 'segmented'
   readonly formless?: true
   /** What each origin's web storage holds once signed in (none when absent). */
-  readonly storage?: PlaywrightStorageState['origins']
+  readonly storage?: PlaywrightStorageState['origins'] | (() => PlaywrightStorageState['origins'])
+  /** For a page that stays open after the sign-in. */
+  readonly staysOpen?: {
+    /** Kovo opened the page's own address again; the status it was answered with. */
+    readonly openedAgain: () => {
+      readonly status: number
+      readonly headers?: Record<string, string>
+    }
+    readonly closed: () => void
+    /** Called once, with what tells the browser of an answer to a request of the page. */
+    readonly answers?: (tell: (url: string, answer: Answer) => void) => void
+  }
 }
+
+type Cookies = ReadonlyArray<{ name: string; value: string }>
+interface Answer {
+  readonly status: number
+  readonly headers?: Record<string, string>
+}
+const now = <T extends object>(held: T | (() => T)): T =>
+  typeof held === 'function' ? held() : held
 
 /** A sign-in page over real HTTP: submitting the password form runs the app's script (sign in, then its API calls). */
 export function scriptedSignInBrowser(
   origin: string,
-  script: PageScript,
+  /** A function gives each browser a script of its own. */
+  scripts: PageScript | (() => PageScript),
 ): () => Promise<AuthBrowserDriver> {
   return async () => {
+    const script = now(scripts)
+    const contextListeners: Array<(value: unknown) => void> = []
     const listeners: Array<(value: unknown) => void> = []
     const requestListeners: Array<(value: unknown) => void> = []
     const filled = new Map<string, string>()
@@ -124,9 +146,22 @@ export function scriptedSignInBrowser(
       }
       return self
     }
-    const stored = () => (signedIn ? (script.storage ?? []) : [])
+    const stored = () => (signedIn ? now(script.storage ?? []) : [])
+    const tell = (url: string, { status, headers = {} }: Answer, navigation = false) => {
+      const frame = { parentFrame: () => null, page: () => page }
+      const request = { url: () => url, method: () => 'POST', frame: () => frame }
+      const response = {
+        request: () => ({ ...request, isNavigationRequest: () => navigation }),
+        ...{ status: () => status, headers: () => headers },
+      }
+      for (const listener of contextListeners) listener(response)
+    }
+    script.staysOpen?.answers?.(tell)
     const page = {
-      goto: async () => null,
+      goto: async (url: string) => {
+        if (signedIn && script.staysOpen) tell(url, script.staysOpen.openedAgain(), true)
+        return null
+      },
       waitForTimeout: async () => {},
       waitForLoadState: async () => {},
       url: () => `${origin}/${signedIn ? 'app' : ''}`,
@@ -144,22 +179,28 @@ export function scriptedSignInBrowser(
         ),
       close: async () => {},
     }
-    const cookies = script.cookies.map(cookie => ({
-      ...cookie,
-      ...{ domain: new URL(origin).hostname, path: '/', expires: -1 },
-      ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
-    }))
+    // A script may give each browser other cookies: a list is read when the browser opens.
+    const jar = script.cookies
+    const cookies = () =>
+      now(jar).map(cookie => ({
+        ...cookie,
+        ...{ domain: new URL(origin).hostname, path: '/', expires: -1 },
+        ...{ httpOnly: true, secure: false, sameSite: 'Lax' },
+      }))
     const context = {
       ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
       storageState: async () => ({
         cookies: [],
         origins: stored().map(({ sessionStorage: _tabOnly, ...entry }) => entry),
       }),
-      ...{ newPage: async () => page, cookies: async () => cookies, close: async () => {} },
+      on: (event: string, listener: (value: unknown) => void) => {
+        if (event === 'response' && script.staysOpen) contextListeners.push(listener)
+      },
+      ...{ newPage: async () => page, cookies: async () => cookies(), close: async () => {} },
     }
     return {
       newContext: async () => context,
-      close: async () => {},
+      close: async () => script.staysOpen?.closed(),
     } as unknown as AuthBrowserDriver
   }
 }
@@ -174,7 +215,7 @@ export class ScriptedSignInManager extends PersonaAuthManager {
 
   constructor(
     origin: string,
-    script: PageScript,
+    scripts: PageScript | (() => PageScript),
     options: Omit<PersonaAuthManagerOptions, 'launchBrowser'>,
   ) {
     const clock = virtualHostRuntime()
@@ -187,7 +228,7 @@ export class ScriptedSignInManager extends PersonaAuthManager {
         await clock.advance(SIGN_IN_STEP_BUDGET.quietSettleMs)
       advancing = false
     }
-    const watched: PageScript = {
+    const watched = (script: PageScript): PageScript => ({
       ...script,
       signedIn: (send, answer) =>
         script.signedIn(async (...request) => {
@@ -199,8 +240,11 @@ export class ScriptedSignInManager extends PersonaAuthManager {
             void advance()
           }
         }, answer),
-    }
-    super({ ...options, launchBrowser: scriptedSignInBrowser(origin, watched) })
+    })
+    super({
+      ...options,
+      launchBrowser: scriptedSignInBrowser(origin, () => watched(now(scripts))),
+    })
     this.#timers = {
       schedule: (ms, fire, liveness) => {
         const timer = clock.schedule(ms, fire, liveness)

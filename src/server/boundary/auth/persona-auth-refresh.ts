@@ -6,8 +6,10 @@
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
+  AfterSignIn,
   PersonaAuthStore,
   PersonaSessionRegistration,
+  RefreshTrigger,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
 } from './persona-auth-types.ts'
@@ -28,6 +30,8 @@ import {
 import { sanitizeErrorText } from './auth-credential-codec.ts'
 import type { PersonaSessionPool } from './persona-auth-pool.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
+import { isVerifyPathModifiedByRun } from './browser-session-auth-refresh.ts'
+import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
 
 /** Manager state + primitives the run refreshers drive (late-bound to `PersonaAuthManager`). */
 export interface PersonaRunRefresherHost {
@@ -41,11 +45,14 @@ export interface PersonaRunRefresherHost {
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
-    options?: { readonly requestLog: LoginRequestLog },
+    options?: { readonly requestLog?: LoginRequestLog; readonly afterSignIn?: AfterSignIn },
   ): Promise<AuthenticateResult>
   registerSession(handle: string, registration: PersonaSessionRegistration, runId?: string): void
   stopRunRefreshers(runId: string, scope: RunRefresherStopScope): void
 }
+
+/** The longest a Node timer waits; one set for longer fires at once. */
+const NODE_TIMER_MAX_DELAY_MS = 2 ** 31 - 1
 
 const abortError = (signal: AbortSignal): Error =>
   signal.reason instanceof Error
@@ -65,6 +72,11 @@ const loginDetail = (
   refreshIntervalSec: result?.refreshIntervalSec ?? null,
   requests: { kind: 'recorded' as const, requests },
 })
+
+const renewsHow = ({ refresh, refreshIntervalSec }: AuthenticateResult): string => {
+  if (refresh?.nextRenewalAtMs) return ' (its open page renews the session)'
+  return refreshIntervalSec ? ` (auto-refresh ${refreshIntervalSec}s)` : ''
+}
 
 /** The run's approved personas, recorded as the timeline's "load configured test personas" step. */
 export function loadRunPersonas(
@@ -163,24 +175,43 @@ export async function startPersonaRunRefreshers(
             const scrub = (text: string) => redact(text, personaSecrets(resolved))
             const sentRequests = () =>
               requestLog.close().map(sent => ({ ...sent, path: scrub(sent.path) }))
+            const { signal: runSignal } = runController
+            // Read before each opening: the run goes on writing.
+            const changedByRun = ({ pathname, search, origin }: URL): boolean => {
+              const inputs = [storage, projectId, persona, undefined, runId] as const
+              const { modifiedPaths } = resolveBrowserRefresherHostInputs(...inputs)
+              return isVerifyPathModifiedByRun(pathname + search, origin, modifiedPaths)
+            }
+            /** The sign-in whose session the run uses: how it is renewed, and what closes its page. */
+            let renewer: AuthenticateResult['refresh']
+            let inUse = new AbortController()
+            /** One sign-in by the form. Once it worked, its page replaces the one before. */
+            const signIn = async (
+              watched: { readonly requestLog?: LoginRequestLog } = {},
+            ): Promise<AuthenticateResult> => {
+              const next = new AbortController()
+              const until = next.signal
+              runSignal.addEventListener('abort', () => next.abort(runSignal.reason), {
+                ...{ once: true, signal: until },
+              })
+              const signedIn = await host.authenticatePersona(
+                ...([storage, projectId, persona.id, runSignal, runId] as const),
+                { ...watched, afterSignIn: { kind: 'keep_open', until, changedByRun } },
+              )
+              inUse.abort()
+              inUse = next
+              renewer = signedIn.refresh
+              return signedIn
+            }
             const result = await timeline.trace({
               atom: { kind: 'persona_login', handle: persona.handle },
-              run: () =>
-                host.authenticatePersona(
-                  storage,
-                  projectId,
-                  persona.id,
-                  runController.signal,
-                  runId,
-                  { requestLog },
-                ),
+              run: () => signIn({ requestLog }),
               succeeded: signedIn => loginDetail(persona, signedIn, sentRequests()),
               failed: () => loginDetail(persona, null, sentRequests()),
               scrub,
             })
             // A login that ignored abort and resolved after supersession must not register over the successor.
             if (runController.signal.aborted) throw abortError(runController.signal)
-            const reauthRefresh = result.refresh
             // Post-refresh reloads surface unexpected errors so PersonaSessionPool reports them through
             // `onRefreshError` (persona.refresh_failed) instead of a silent `null` failure.
             const reloadSession = (surfaceErrors = false): MintedPersonaSession | null => {
@@ -217,16 +248,16 @@ export async function startPersonaRunRefreshers(
               }
             }
             // Bound to the run alone: a refresh caller that gives up waiting never cancels a renewal on the wire.
-            const runRefresh = async (): Promise<MintedPersonaSession | 'unchanged' | null> => {
+            const runRefresh = async (
+              trigger: RefreshTrigger,
+            ): Promise<MintedPersonaSession | 'unchanged' | null> => {
               host.killSwitch.assertAllowed(tenantId)
-              const { signal: runSignal } = runController
               throwIfRefreshAborted(runSignal, 'before it ran')
-              const relogin = () =>
-                host.authenticatePersona(storage, projectId, persona.id, runSignal, runId)
-              if (!reauthRefresh) await relogin()
+              const renew = renewer
+              if (!renew) await signIn()
               else {
                 try {
-                  if ((await reauthRefresh(runSignal)) === 'unchanged') return 'unchanged'
+                  if ((await renew(runSignal, trigger)) === 'unchanged') return 'unchanged'
                 } catch (err) {
                   // Kill-switch trips, cancellations and renewers that already ARE the login (`recovery: 'none'`)
                   // propagate: the pool emits their single persona.refresh_failed without a duplicate attempt. So does a
@@ -235,13 +266,13 @@ export async function startPersonaRunRefreshers(
                     err instanceof KillSwitchTrippedError ||
                     err instanceof PersonaRateLimitedError ||
                     isPersonaRefreshCancellation(err, runSignal) ||
-                    reauthRefresh.recovery === 'none'
+                    renew.recovery === 'none'
                   )
                     throw err
                   // A rejected distinct grant (e.g. a revoked refresh token) is recorded with its cause BEFORE the
                   // credential login fallback; a failed relogin then surfaces its own refresh_failed via the pool.
                   onRefreshError(err)
-                  await relogin()
+                  await signIn()
                 }
               }
               return reloadSession(true)
@@ -280,7 +311,7 @@ export async function startPersonaRunRefreshers(
             storage.event(
               runId,
               'persona.authenticated',
-              `Authenticated persona ${persona.handle} via ${result.adapterUsed}${result.refreshIntervalSec ? ` (auto-refresh ${result.refreshIntervalSec}s)` : ''}.`,
+              `Authenticated persona ${persona.handle} via ${result.adapterUsed}${renewsHow(result)}.`,
               {
                 personaId: persona.id,
                 handle: persona.handle,
@@ -293,14 +324,14 @@ export async function startPersonaRunRefreshers(
             // A login without a distinct renewer (`refresh` absent) re-runs its login on the interval (`runRefresh`).
             if (result.refreshIntervalSec && result.refreshIntervalSec > 0) {
               const intervalMs = result.refreshIntervalSec * 1000
-              const timer = setInterval(() => {
+              const renewByTime = async (): Promise<void> => {
                 if (runController.signal.aborted || host.killSwitch.isActive(tenantId)) {
                   stopOwn()
                   return
                 }
                 // Route periodic refresh through PersonaSessionPool single-flight so a concurrent
                 // 401 reauth and timer tick NEVER replay the same rotating refresh token.
-                void host.sessionPool
+                await host.sessionPool
                   .refresh(
                     persona.handle,
                     { kind: 'forced_remint', reason: 'periodic_cadence' },
@@ -313,9 +344,33 @@ export async function startPersonaRunRefreshers(
                     }
                     onRefreshError(err)
                   })
-              }, intervalMs)
-              timer.unref?.()
-              timers.push(timer)
+              }
+              const dueAtMs = () => renewer?.nextRenewalAtMs?.()
+              if (dueAtMs() === undefined) {
+                const timer = setInterval(() => void renewByTime(), intervalMs)
+                timer.unref?.()
+                timers.push(timer)
+              } else {
+                // The token in use says when. After a renewal that failed, the next try waits as long as it does without a page.
+                let timer: NodeJS.Timeout | undefined
+                const arm = (delayMs: number): void => {
+                  if (runSignal.aborted) return
+                  timer = setTimeout(
+                    () => void fire(),
+                    Math.min(Math.max(0, delayMs), NODE_TIMER_MAX_DELAY_MS),
+                  )
+                  timer.unref?.()
+                }
+                const fire = async (): Promise<void> => {
+                  const due = dueAtMs()
+                  if (due !== undefined && due > Date.now()) return arm(due - Date.now())
+                  await renewByTime()
+                  const next = dueAtMs()
+                  arm(next === undefined || next === due ? intervalMs : next - Date.now())
+                }
+                runSignal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+                arm((dueAtMs() ?? 0) - Date.now())
+              }
             }
             return result
           },

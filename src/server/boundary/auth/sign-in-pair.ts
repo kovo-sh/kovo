@@ -66,8 +66,9 @@ export async function runSignInPair(
         reason,
       }),
     )
-    // The cookies or bearer of the first sign-in are a session without the headers. Its page is gone, though.
-    if (standing !== null && request.afterSignIn.kind === 'close') {
+    // The cookies or bearer of the first sign-in are a session without the headers. Its page is gone, though: none is left
+    // to use, or to keep open.
+    if (standing !== null && request.afterSignIn.kind !== 'use_page') {
       deps.finishSession(persona.sessionPath, standing.session, request.persist)
       return standing.result
     }

@@ -2,7 +2,10 @@
 import type { LabPublicHeader, LabVendorRoutes, PersonaLoginConfig } from '../../src/domain.ts'
 import type { SignInMail } from '../../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
-import { CLOSE_AFTER_SIGN_IN } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import {
+  CLOSE_AFTER_SIGN_IN,
+  type AfterSignIn,
+} from '../../src/server/boundary/auth/persona-auth-types.ts'
 import type { VirtualUpstreamMap } from '../../src/server/boundary/egress/gateway-virtual-upstream.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
@@ -61,6 +64,8 @@ export interface DriveOptions {
   readonly idpOrigins?: readonly string[]
   /** Where the browser's proxy dials an outside host of a test. */
   readonly upstreams?: VirtualUpstreamMap
+  /** The page stays open, and each session it gives is stored at `sessionPath`. */
+  readonly keeps?: { readonly afterSignIn: AfterSignIn; readonly sessionPath: string }
   /** The lab's gateway, one more origin of the account, and its public client headers. */
   readonly gateway?: { readonly origin: string; readonly publicHeaders: readonly LabPublicHeader[] }
 }
@@ -79,11 +84,19 @@ export const signInAt = (
 export async function signInResultAt(origin: string, options: DriveOptions = {}) {
   const { vendorRoutes = { kind: 'none' }, timeoutMs = 5_000, verifyPath, launchBrowser } = options
   const { plaintext = 'local_lab', email = ACCOUNT.email } = options
-  const { gateway, mail, provider, timers, resolveHost = async () => ['127.0.0.1'] } = options
+  const {
+    keeps,
+    gateway,
+    mail,
+    provider,
+    timers,
+    resolveHost = async () => ['127.0.0.1'],
+  } = options
   const originAllowlist = gateway === undefined ? [origin] : [origin, gateway.origin]
   const persona = {
     ...{ id: 'persona-code', handle: 'ada', roleLabel: 'User A', authKind: 'login' },
     ...{ originAllowlist, headerName: null, canaryMarkers: [], secret: ACCOUNT.password },
+    ...(keeps ? { sessionPath: keeps.sessionPath } : {}),
   } as unknown as ResolvedPersona
   const manager = new LabManager({
     ...{ resolveHost, timeoutMs },
@@ -101,7 +114,8 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
         ...(mail ? { signInVia: `mail-${mail.secret}` as const } : {}),
         ...(provider ? { signInVia: provider } : {}),
       },
-      ...{ targetOrigin: origin, plaintext, afterSignIn: CLOSE_AFTER_SIGN_IN },
+      ...{ targetOrigin: origin, plaintext },
+      afterSignIn: keeps?.afterSignIn ?? CLOSE_AFTER_SIGN_IN,
       signIn: {
         ...{ idpOrigins: options.idpOrigins ?? [], assetOrigins: [], vendorRoutes },
         listedOrigins: options.listedOrigins ?? [],
@@ -112,7 +126,7 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
             ? { kind: 'none' }
             : { kind: 'vendor_test_code', code: '424242' }),
       },
-      ...{ tenantId: null, persist: false, peerCredentials: () => new Set<string>() },
+      ...{ tenantId: null, persist: keeps !== undefined, peerCredentials: () => new Set<string>() },
     },
     { kind: 'no_run' },
   )

@@ -78,6 +78,8 @@ export interface AuthWireObserver {
   /** The browser dropped a request because the network changed (`SettledExchanges.sinceNetworkChange`). */
   observeNetworkChange(): void
   settleCustody(): Promise<SettledExchanges>
+  /** The capture is over: its record is let go, and nothing more is kept. Origins and bearers are still noted. */
+  endCustody(): void
 }
 
 /**
@@ -126,7 +128,7 @@ export function createAuthWireObserver(p: {
   const headersByOrigin = new Map<CanonicalOrigin, OriginHeaders>()
   const wireBearers = new Map<string, HeaderMap>()
   const interceptedBearers = new Set<string>()
-  const custody = p.recordCustody ? createCustodyExchangeRecorder() : null
+  let custody = p.recordCustody ? createCustodyExchangeRecorder() : null
   let latestDocument: BrowserDocumentResponse | undefined
   let navigationEpoch = 0
 
@@ -196,6 +198,7 @@ export function createAuthWireObserver(p: {
         )
       return await custody.settle()
     },
+    endCustody: () => void (custody = null),
   }
 }
 

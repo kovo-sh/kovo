@@ -22,6 +22,7 @@ import { promisify } from 'node:util'
 import { chromium } from 'playwright-core'
 import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
 import { renewalMisusesOf } from '../helpers/firebase-sign-in-misuse.ts'
+import { PERIODIC } from '../helpers/refresh-trigger.ts'
 import {
   ADA,
   BOB,
@@ -126,6 +127,14 @@ const LATE = `<p id="who"></p><script>const now = Date.now; Date.now = () => now
     await tell(said + ', and the user is ' + auth.currentUser?.uid)
   })`
 
+/** A page that asks for a fresh token when the app says so, for as long as it is open. */
+const STAYS = `<p>open</p><<LIBRARY>>${TELL}
+  onUser(user => setInterval(async () => {
+    if ((await (await fetch('/told')).text()) !== 'yes') return
+    await user.getIdToken(true)
+    await tell('renewed')
+  }, 200))`
+
 /** A fresh token, as an app asks for one; `/tick` moves the clock of the service on, so that it differs from the first. */
 const RENEW = `await fetch('/tick')
       const fresh = await user.getIdToken(true)`
@@ -204,8 +213,17 @@ test(
         const calls =
           version === NEW ? ['signInWithPassword', 'lookup'] : ['verifyPassword', 'getAccountInfo']
         const lab = await startFirebaseLab(t)
-        const pages = { '/login': login(''), '/home': HOME, '/late': LATE }
-        const app = await startApp(t, appWith(library, version, pages))
+        const stays = { '/enter': login(`return void (location.href = '/stays')`), '/stays': STAYS }
+        const pages = { '/login': login(''), '/home': HOME, '/late': LATE, ...stays }
+        let told = 'no'
+        const app = await startApp(t, {
+          ...appWith(library, version, pages),
+          'GET /told': () => {
+            const body = told
+            told = 'no'
+            return { body }
+          },
+        })
         const kovo = kovoProject(t, lab, app)
         const arrived = () =>
           lab.arrived
@@ -253,6 +271,26 @@ test(
         assert.ok(answer?.responder === 'identity_provider')
         assert.deepEqual([answer.status, answer.message], [400, 'INVALID_LOGIN_CREDENTIALS'])
         assert.deepEqual(arrived(), [`${signs} 400`])
+
+        // The browser of the sign-in stays open, and the library renews the session in its page.
+        const stop = new AbortController()
+        const { refresh } = await kovo.signIn('cy', ADA, '/enter', {
+          ...{ kind: 'keep_open', until: stop.signal, changedByRun: () => false },
+        })
+        assert.ok(refresh?.nextRenewalAtMs)
+        const held = () => kovo.personasOf('cy').get('cy')?.session?.value
+        const first = held()
+        assert.equal(await refresh(undefined, PERIODIC), 'unchanged')
+        lab.rig.pass(60)
+        lab.arrived.length = 0
+        app.seen.length = 0
+        told = 'yes'
+        while (app.seen.length === 0) await new Promise(done => setTimeout(done, 50))
+        assert.equal(await refresh(undefined, PERIODIC), undefined)
+        const [renewal] = lab.arrived.filter(({ host }) => host === 'securetoken.googleapis.com')
+        assert.equal(held(), JSON.parse(renewal?.answer ?? '{}').id_token)
+        assert.notEqual(held(), first)
+        stop.abort()
         assert.deepEqual(app.writes, [])
       })
     await t.test('an app that swaps the token for a cookie', async t => {
