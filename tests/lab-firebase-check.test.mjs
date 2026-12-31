@@ -69,6 +69,26 @@ test('an account that a stopped check left is removed before the next one', asyn
   assert.deepEqual(emails(lab), [])
 })
 
+test('the check passes after the app removed its first account, then every one, and a restart brings none back', async t => {
+  const BEN = { email: 'ben@app-a.test', password: 'lab-ben' }
+  const lab = await startRig(t, { accounts: [ADA, BEN] })
+  for (const [gone, left] of [
+    [ADA, [BEN.email]],
+    [BEN, []],
+  ]) {
+    const { users } = (await lab.admin('accounts:lookup', { email: [gone.email] })).body
+    const { status } = await lab.admin('accounts:delete', { localId: users[0].localId })
+    assert.equal(status, 200)
+    for (const start of [() => {}, () => lab.restart()]) {
+      await start()
+      const report = await check(lab)
+      assert.equal(report.kind, 'asked', JSON.stringify(report))
+      assert.ok(report.checks.every(({ result }) => result === 'refused'))
+      assert.deepEqual(emails(lab), left)
+    }
+  }
+})
+
 test('each bad credential that is taken, and each unclear refusal, is reported as such', async t => {
   const lab = await startRig(t)
   const { checks } = await check(lab)

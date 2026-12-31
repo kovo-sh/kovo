@@ -1,5 +1,5 @@
-// The account Kovo signs in with to prove the lab's Supabase works (`lab-supabase-checks.mjs`) when `.kovo/lab.json` lists none,
-// because the app's own seed makes them all. It is there only during the check, and nothing in the app may show it afterwards:
+// The account Kovo signs in with to prove the lab's Supabase works (`lab-supabase-checks.mjs`), whatever the app did to those of
+// `.kovo/lab.json`. It is there only during the check, and nothing in the app may show it afterwards:
 //
 //   made      in SQL, with `session_replication_role = replica`: no trigger of the app on `auth.users` runs (the usual one makes
 //             a profile row), so no table of the app hears of it
@@ -8,7 +8,7 @@
 //   removed   the same way as made, with its sessions and its lines in Auth's log
 //
 // What else of the app could see the sign-in cannot be kept out: a trigger on another table of Auth, one for whole statements, or an
-// Auth hook that may write. Kovo looks for those first, and then asks for a listed account instead of making one.
+// Auth hook that may write. Kovo looks for those first, and then signs in with a listed account instead, or asks for one.
 //
 // A check that is cut short leaves the account behind, so each one first removes what is there.
 import { randomBytes, randomUUID } from 'node:crypto'

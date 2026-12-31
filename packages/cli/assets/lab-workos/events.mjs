@@ -10,7 +10,7 @@
 //             webhooks); the lab has those of Kovo's Stripe stand-in (`lab-sign-in/events.mjs`). As at WorkOS, one that fails may arrive
 //             after a later one
 //   lab file  its organizations, users and memberships are told once, in that order. One the app did not take is told again at the next
-//             start, and when a boot asks. Kovo's own account for the check at a boot is never told
+//             start, and when a boot asks. Kovo's own account and organization for the check at a boot are never told
 //
 // An event is on disk with the change it tells of, so a stop loses none.
 // Start: `node events.mjs <settings.json>` in the service's own container, with `lab-sign-in/boot-check.mjs`'s way to the lab's gate,
@@ -24,7 +24,7 @@ import { throughGate } from '../lab-sign-in/boot-check.mjs'
 import { createSender } from '../lab-sign-in/events.mjs'
 import { readJsonFile } from '../lab-sign-in/files.mjs'
 import { membershipOf } from './memberships.mjs'
-import { organizationOf } from './organizations.mjs'
+import { CHECK_ORGANIZATION_ID, organizationOf } from './organizations.mjs'
 import { timeText, userOf } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
 import { firstMembershipId, newNumber, stateFile } from './store.mjs'
@@ -44,6 +44,9 @@ export const EVENTS_PATH = '/kovo/events'
 /** @param {string} secret @param {string} body @param {number} at milliseconds */
 export const signatureOf = (secret, body, at) =>
   `t=${at}, v1=${createHmac('sha256', secret).update(`${at}.${body}`).digest('hex')}`
+
+/** What Kovo makes for its own check. */
+const OF_CHECK = [CHECK_ID, CHECK_ORGANIZATION_ID]
 
 /** An address of a person, also as a part of a URL. It begins where a word does, so a long text without one takes no time. */
 const ADDRESSES =
@@ -80,7 +83,7 @@ function eventsBetween(before, after, at) {
   /** @template {{ id: string, userId?: string }} T @param {string} type @param {T[]} list @param {(own: T) => object} show */
   const all = (type, list, show) =>
     list
-      .filter(({ id, userId }) => ![id, userId].includes(CHECK_ID))
+      .filter(({ id, userId }) => !OF_CHECK.some(own => own === id || own === userId))
       .map(own => ({ type, id: own.id, data: show(own) }))
   const ended = { status: 'revoked', ended_at: timeText(at), updated_at: timeText(at) }
   return [
