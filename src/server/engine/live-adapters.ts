@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
+import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import { type NamedSecret, redact } from '../redact.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
@@ -516,7 +517,8 @@ export function buildV9LiveSeam(
       ],
       phase0SpecDocuments: phase0Specs.primaryDocuments,
       labDataStores: projectLabDataStores(host.storage, run.projectId), // `kovo lab boot`: one line of the run facts
-      labNotes: projectLabNotes(host.storage, run.projectId), // the same: one line each
+      labNotes: projectLabNotes(host.storage, run), // the same: one line each
+      uncoveredOrigins: uncoveredOriginsOf(run), // what a refusal calls "not covered"
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),

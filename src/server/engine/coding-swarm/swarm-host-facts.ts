@@ -41,6 +41,8 @@ export interface SwarmHostFacts {
   readonly labDataStores: readonly string[]
   /** Sentences about the services Kovo runs in the lab, as its last boot before the run said; `[]`: none. */
   readonly labNotes: readonly string[]
+  /** The project's own addresses that nobody approved for this run (`uncoveredOriginsOf`): a refusal there says so; none: not known. */
+  readonly uncoveredOrigins?: readonly string[]
   /** The custody of the run's explore rounds, read once at run start (the KV-shared prompt never follows a mid-run change). */
   readonly exploreCustody: ExploreRoundCustody['custody']
   /** Every page a marker of an accepted write showed up on so far (`markupTraceOf` the run's fact log; append-only). */
@@ -56,7 +58,12 @@ type HostFactsSeam = Pick<
 > & {
   readonly swarmRuntime?: Pick<
     NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
-    'personas' | 'phase0SpecDocuments' | 'labDataStores' | 'labNotes' | 'factLog'
+    | 'personas'
+    | 'phase0SpecDocuments'
+    | 'labDataStores'
+    | 'labNotes'
+    | 'uncoveredOrigins'
+    | 'factLog'
   >
 }
 
@@ -102,6 +109,7 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
     phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],
     labNotes: seam.swarmRuntime?.labNotes ?? [],
+    uncoveredOrigins: seam.swarmRuntime?.uncoveredOrigins ?? [],
     exploreCustody: seamExploreCustodyOf(seam.v9ForkUniverse, target),
     sinkLandings: () => (factLog === null ? [] : markupTraceOf(factLog).landings(vaultSecrets())),
     hostPassiveIntrospect: seam.hostPassiveIntrospect,

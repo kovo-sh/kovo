@@ -376,7 +376,8 @@ While waiting, the scan also stops with needs_human (exit 3) when the run waits 
 (\`kovo runs resume\`). The envelope names the exact command for each answer; the run keeps waiting meanwhile.
 
 Options:
-  --origin <url>        Origin to scan (repeatable; at most one live app)
+  --origin <url>        Origin to scan (repeatable; at most one live app). In a lab it says which lab: a scan covers
+                        every address of its project
   --project <id>        Reuse an existing project (new --origin values are added to it)
   --name <text>         Project name for a new project
   --repo <url>          Source repository URL recorded as run context

@@ -23,6 +23,7 @@ import { documentHopOf } from '../../boundary/browser/browser-session-hydration.
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { htmlTokens } from '../../core/http/html-wire-codec.ts'
+import { uncoveredNote } from '../../core/scope/uncovered-origins.ts'
 
 export type ProveBrowserPort = ScopedBrowserRuntime
 
@@ -203,6 +204,8 @@ export function armedVisitFactsOf(
 export interface BrowserUrlScope {
   readonly base: string
   readonly allowed: ReadonlySet<string>
+  /** `ProveHostCore.uncoveredOrigins`: only the text of a refusal reads them. */
+  readonly uncovered: ReadonlySet<string>
   readonly emitCounter: (name: string, delta?: number) => void
 }
 
@@ -222,7 +225,8 @@ export function scopedBrowserHref(url: unknown, scope: BrowserUrlScope, usage: s
   }
   if (abs.username || abs.password || !scope.allowed.has(abs.origin)) {
     scope.emitCounter('coding_prove.browser.origin_denied')
-    misuse('url origin is outside the approved scope', usage, 'browser_origin_denied')
+    const note = uncoveredNote(abs.origin, scope.uncovered)
+    misuse(`url origin is outside the approved scope${note}`, usage, 'browser_origin_denied')
   }
   return abs.href
 }

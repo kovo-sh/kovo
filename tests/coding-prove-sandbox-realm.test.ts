@@ -267,6 +267,34 @@ describe('S0 sandbox realm purity', () => {
   })
 })
 
+describe('a refused address', () => {
+  it('of the project reads as not covered; any other one does not', async () => {
+    const GATEWAY = 'http://203.0.113.9:8000'
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      ...{ runId: 'realm-uncovered', targetOrigin: 'http://127.0.0.1:9' },
+      uncoveredOrigins: [GATEWAY],
+      personas: attestedPersonas([...PERSONAS]),
+      send: async () => assert.fail('a refused address is never asked'),
+    })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `
+        const alice = kovo.user('alice')
+        const said = async (name, ask) => { try { await ask(); console.log(name, 'sent') } catch (e) { console.log(name, e.message) } }
+        await said('request', () => alice.fetch('${GATEWAY}/rest/v1/items'))
+        await said('other', () => alice.fetch('http://203.0.113.10/rest/v1/items'))
+      `,
+    })
+    const { request, other } = notesOf(out)
+    assert.match(
+      request ?? '',
+      /outside allowedOrigins\. http:\/\/203\.0\.113\.9:8000 is an address of this project, but this run does not cover it/,
+    )
+    assert.equal(other, 'origin "http://203.0.113.10" is outside allowedOrigins')
+  })
+})
+
 describe('fetch-shaped user.fetch', () => {
   it('scrubs host-minted plaintexts from response headers exactly like the body', async () => {
     let reflected = ''

@@ -7,7 +7,8 @@
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_SCHEMA_VERSION, agentExitCode, emitAgentEnvelope } from './agent-envelope.mjs'
-import { bootedLabs } from './lab-record.mjs'
+import { isOwnLabHost } from './lab-engine.mjs'
+import { labRecords } from './lab-record.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { resolveHome } from './rpc.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -50,14 +51,16 @@ const APPROVALS_QUESTION =
  *   LiveConfirmation the user's own answer, recorded by `kovo target confirm`
  * @typedef {{kind:'none'} | {kind:'approvals_missing', origin:string} | {kind:'confirmed', confirmation:LiveConfirmation}}
  *   StoredTarget the recorded answer; a record an older CLI wrote without `approvals` is never consent to scan
- * @typedef {{kind:'local_lab', projectId:string|null, origins:string[]}
+ * @typedef {{kind:'local_lab', projectId:string|null, app:string|null, origins:string[]}
  *   | {kind:'live', confirmation:LiveConfirmation}} ScanTarget
  *   `local_lab.origins` are the `--origin` values with a lab's forwarded host port (`127.0.0.1:<port>`) rewritten to
- *   the lab origin Kovo reaches; `projectId` is `--project`, else the project of the lab the origins belong to.
+ *   the lab origin Kovo reaches; `projectId` is `--project`, else the project of the lab the origins belong to. In a lab they say
+ *   which lab, never which part of it (`scan-scope.mjs`). `app`: where that lab has the app itself, null without a record of it.
  * @typedef {ScanTarget
  *   | {kind:'needs_confirmation', origin:string, previousOrigin:string|null}
  *   | {kind:'unscannable_live', origin:string}
- *   | {kind:'too_many_live', origins:string[]}} ScanTargetGate
+ *   | {kind:'too_many_live', origins:string[]}
+ *   | {kind:'too_many_labs', origins:string[]}} ScanTargetGate `too_many_labs.origins`: the app's address of each
  */
 
 /** Normalize a user-given URL to its origin; `label` names the flag or argument in the (usage) error. */
@@ -131,15 +134,30 @@ export function liveApprovalPolicy(confirmation) {
   return LIVE_APPROVAL_POLICIES[confirmation.approvals]
 }
 
+/** @typedef {ReturnType<typeof labRecords>[number]} BootedLab */
+
 /**
- * The lab an origin belongs to: its lab origin, or a loopback port the lab forwards from the host (`hostPorts`).
- * @param {import('./lab-boot.mjs').LabRecord[]} labs @param {string} origin
+ * The lab that has this address: the app's own, or any other one under a name that only this lab has (its Supabase gateway).
+ * @param {BootedLab[]} labs @param {string} origin @returns {BootedLab | null}
+ */
+export function ownerLab(labs, origin) {
+  if (!URL.canParse(origin)) return null
+  const { hostname } = new URL(origin)
+  return labs.find(({ record }) => record.origin === origin) ?? labs.find(({ project }) => isOwnLabHost(project, hostname)) ?? null
+}
+
+/**
+ * The lab an origin belongs to, and the origin as Kovo reaches it: a loopback port that the lab forwards from the host (`hostPorts`)
+ * is the app's lab origin. @param {BootedLab[]} labs @param {string} origin @returns {{ origin: string, lab: BootedLab | null }}
  */
 function labFor(labs, origin) {
+  const owner = ownerLab(labs, origin)
+  if (owner !== null) return { origin, lab: owner }
   const url = new URL(origin)
   const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80))
   const forwarded = url.protocol === 'http:' && isLoopbackHostname(url.hostname)
-  return labs.find(lab => lab.origin === origin || (forwarded && lab.origin !== '' && lab.hostPorts.includes(port))) ?? null
+  const lab = labs.find(({ record }) => forwarded && record.origin !== '' && record.hostPorts.includes(port)) ?? null
+  return { origin: lab?.record.origin ?? origin, lab }
 }
 
 /**
@@ -149,15 +167,22 @@ function labFor(labs, origin) {
  * @returns {ScanTargetGate}
  */
 export function gateScanTarget(home, scan) {
-  const labs = bootedLabs(home)
-  const matched = [...scan.origins, ...scan.projectAssets].map(origin => ({ origin, lab: labFor(labs, origin) }))
-  const labOrigins = [...new Set(matched.slice(0, scan.origins.length).map(m => m.lab?.origin ?? m.origin))]
-  const firstLab = matched.find(m => m.lab !== null)?.lab ?? null
-  if (scan.projectId !== null && labs.some(lab => lab.projectId === scan.projectId)) {
-    return { kind: 'local_lab', projectId: scan.projectId, origins: labOrigins }
+  const labs = labRecords(home)
+  const matched = [...scan.origins, ...scan.projectAssets].map(origin => labFor(labs, origin))
+  const named = matched.slice(0, scan.origins.length)
+  const labOrigins = [...new Set(named.map(m => m.origin))]
+  const ownLab = labs.find(({ record }) => record.projectId === scan.projectId) ?? null
+  const lab = (ownLab ?? matched.find(m => m.lab !== null)?.lab)?.record ?? null
+  const app = lab?.origin ?? null
+  const asked = [ownLab, ...named.map(m => m.lab)].filter(lab => lab !== null)
+  // One lab, one project: the address of a second lab would become the first one's.
+  const each = new Map(asked.map(({ record }) => [record.projectId, record.origin]))
+  if (each.size > 1) return { kind: 'too_many_labs', origins: [...each.values()] }
+  if (scan.projectId !== null && ownLab !== null) {
+    return { kind: 'local_lab', projectId: scan.projectId, app, origins: labOrigins }
   }
   const live = [...new Set(matched.filter(m => m.lab === null).map(m => m.origin))]
-  if (live.length === 0) return { kind: 'local_lab', projectId: scan.projectId ?? firstLab?.projectId ?? null, origins: labOrigins }
+  if (live.length === 0) return { kind: 'local_lab', projectId: scan.projectId ?? lab?.projectId ?? null, app, origins: labOrigins }
   if (live.length > 1) return { kind: 'too_many_live', origins: live }
   if (!serverAcceptsLiveOrigin(live[0])) return { kind: 'unscannable_live', origin: live[0] }
   const stored = readStoredTarget(home)

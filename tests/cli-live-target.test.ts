@@ -230,6 +230,35 @@ test('a staging confirmation lets the scan start with the live defaults; explici
   assert.equal(run2.budgetUsd, 25)
 })
 
+test('a live scan covers only the address the user confirmed, whatever the server recommends', async t => {
+  const dir = home(t)
+  const fake = await fakeKovo(t)
+  await confirmWith(dir, STAGING, '--environment', 'staging', '--owner-confirmed')
+  const [own, beside] = ['asset-1', 'asset-2']
+  const api = 'https://api.app-a.test'
+  fake.handlers.runData = () => ({
+    run: {
+      ...{ id: RUN_ID, projectId: PROJECT_ID, status: 'waiting', phase: 'review' },
+      ...{ scopeRevision: 0, approved: [] },
+      candidates: [
+        { id: own, origin: STAGING, thirdParty: false },
+        { id: beside, origin: api, thirdParty: false },
+      ],
+    },
+    project: { defaultScope: [STAGING, api] },
+    recommendedScopeAssetIds: [own, beside],
+  })
+  const r = await scan(dir, fake.url, STAGING)
+  assert.equal(r.code, 0, r.stdout)
+  assert.deepEqual(fake.calls.find(c => c.name === 'commandRun')?.data.assetIds, [own])
+  const { target, message } = JSON.parse(r.stdout).data
+  assert.deepEqual(target.covers, [STAGING])
+  assert.deepEqual(target.notCovered, [
+    { origin: api, reason: 'it was not approved for this scan' },
+  ])
+  assert.doesNotMatch(message, /Not covered/)
+})
+
 test('changing the URL clears the confirmation', async t => {
   const dir = home(t)
   const fake = await fakeKovo(t)

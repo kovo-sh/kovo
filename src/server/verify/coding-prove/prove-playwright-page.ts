@@ -550,6 +550,7 @@ const replayContextOf = (
 ): PageRequestReplayContext => ({
   roundId,
   allowedOrigins: [deps.origin, ...deps.origins],
+  uncoveredOrigins: deps.uncoveredOrigins,
   release: planes => deps.custody.releaseReplay(planes, deps.recipientOf(persona)),
 })
 
