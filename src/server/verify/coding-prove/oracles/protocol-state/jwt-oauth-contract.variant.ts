@@ -92,8 +92,8 @@ function issuedInRun(
 
 /**
  * c55 M2 wire-token custody of a `jwt_oauth_bypass` round: the broker wire-custody primitive (`attestWireCustody`)
- * over each recorded exchange. The probe's JWS is the single distinct one its credential headers (broker-attested names
- * plus every header the canonical predicate classified as script-presented), query and body carried (C-44); the served digests union every
+ * over each recorded exchange. The probe's JWS is the single distinct one its headers (S3-D: of any non-shaping name),
+ * query and body carried (C-44), with the header that carried it (`null`: query or body); the served digests union every
  * response of the round (the seam's exact-scrubbed view keeps target-returned tokens readable), plus the probe's own
  * digest when the target issued that token anywhere else in the run ({@link issuedInRun}).
  */
@@ -115,11 +115,16 @@ function jwtTokenCustodyOf(
       rawBody: ex.responseBody,
     })
   }
-  const probeJwsSha256 = probeJwsSha256Of(probe, attest(probe).wireJwt?.jwsSha256 ?? null)
+  const wireJwt = attest(probe).wireJwt
+  const probeJwsSha256 = probeJwsSha256Of(probe, wireJwt?.jwsSha256 ?? null)
   const served = new Set(round.flatMap(ex => attest(ex).servedJwsDigests))
   if (probeJwsSha256 !== null && !served.has(probeJwsSha256))
     if (issuedInRun(core, probe, probeJwsSha256)) served.add(probeJwsSha256)
-  return { probeJwsSha256, servedJwsDigests: [...served].sort() }
+  return {
+    probeJwsSha256,
+    probeJwsHeader: wireJwt?.headerName ?? null,
+    servedJwsDigests: [...served].sort(),
+  }
 }
 
 const ROLES = ['baseline', 'control', 'unauthControl', 'probe'] as const

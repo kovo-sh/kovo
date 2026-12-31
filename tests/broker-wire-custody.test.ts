@@ -74,8 +74,18 @@ describe('RFC 7515 compact JWS wire attestation', () => {
     assert.equal(JSON.stringify(rs).includes(RS256.split('.')[1]!), false, 'no claim bytes leak')
   })
 
-  test('vault-attested custom credential headers are scanned; non-credential headers are not', () => {
-    assert.equal(project({ 'private-token': HS256 }).wireJwt, undefined)
+  test('S3-D: a whole-value JWS attests under any non-shaping header name; request-shaping headers never do', () => {
+    for (const name of ['private-token', 'X-App-Token'])
+      assert.equal(project({ [name]: ` ${HS256} ` }).wireJwt?.headerName, name.toLowerCase())
+    // Outside a credential header only the whole value counts, never a JWS somewhere inside it.
+    assert.equal(project({ 'x-app-token': `v1 ${HS256}` }).wireJwt, undefined)
+    for (const name of ['x-csrf-token', 'x-forwarded-user', 'traceparent'])
+      assert.equal(project({ [name]: HS256 }).wireJwt, undefined, name)
+    assert.equal(
+      project({ 'x-app-token': HS256, 'x-other-token': RS256 }).wireJwt,
+      undefined,
+      'two distinct JWS headers are ambiguous custody',
+    )
     assert.equal(
       project({ 'private-token': HS256 }, { attested: ['Private-Token'] }).wireJwt?.alg,
       'HS256',
