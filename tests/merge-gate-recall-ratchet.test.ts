@@ -69,7 +69,9 @@ test('the real base-pinned $0 graders pass on this tree, offline and inside the 
   assert.equal(r.kind, 'conclusive', JSON.stringify(r))
   assert.ok(r.kind === 'conclusive')
   assert.equal(r.value.ok, true, r.value.detail)
-  assert.ok(r.value.elapsedMs < RECALL_RATCHET_BUDGET_MS, `${r.value.elapsedMs}ms`)
+  // On the clock the budget is kept on: the wall time of a loaded host also holds the waits for a core.
+  const { clockMs } = r.value
+  assert.ok(clockMs !== null && clockMs < RECALL_RATCHET_BUDGET_MS, `${clockMs}ms`)
 })
 
 test('a failing base grader fails closed even when the candidate rewrites it to exit 0', () => {

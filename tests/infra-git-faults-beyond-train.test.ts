@@ -313,8 +313,8 @@ function placedCheck(
     }
     if (cmd === 'git' || cmd.endsWith('/git'))
       return spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
-    // The base-pinned trailer guards (bash -c <program>) ran main() and passed: each prints its PASS report.
-    const program = cmd === 'bash' ? (args[1] ?? '') : ''
+    // The base-pinned trailer guards (`... bash -c <program>`) ran main() and passed: each prints its PASS report.
+    const program = args[args.indexOf('bash') + 2] ?? ''
     if (program.includes('scripts/check-contract-change.ts'))
       return reply(
         'contract-change [main..HEAD]: PASS (no confirmation-kernel files changed; 1ms)\n',
