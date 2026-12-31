@@ -76,7 +76,6 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
       'bulkUpdateProjectAssetScopeAction',
       'bulkRemoveProjectAssetsAction',
       'importProjectDns',
-      'importProjectAccessPolicy',
       'importSpec',
       'removeProjectSpec',
       'saveGithubToken',
