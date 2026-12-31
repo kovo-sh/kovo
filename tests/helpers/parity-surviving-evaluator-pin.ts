@@ -59,11 +59,7 @@ import {
   type PinCaseVerdict,
   type SelfDescribingPinCase,
 } from './parity-universal-impact-pin.ts'
-import {
-  wireRbacInputOf,
-  wireRbacOutcomeOf,
-  type WireRbacPin,
-} from './parity-wire-rbac-round.ts'
+import { wireRbacInputOf, wireRbacOutcomeOf, type WireRbacPin } from './parity-wire-rbac-round.ts'
 import { settleQueryDiffFixture, withHostCanaries } from './query-diff-canaries.ts'
 import { settleLegacyTemporalPin } from './temporal-legacy-causal.ts'
 
