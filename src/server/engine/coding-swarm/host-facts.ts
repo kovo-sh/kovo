@@ -109,8 +109,7 @@ const ROOT_OPEN_WORK_LEGEND: Readonly<Record<RootOpenWorkKey, string>> = {
   unsent_mutating_ops: 'the footer count, named',
   unvisited_source_dirs: 'topmost live-code directories with no anchor below them',
   unsent_source_reads: 'other unsent operations, counted (+new -closed)',
-  unplaced_graphql_ops:
-    'schema fields with no known path, counted likewise',
+  unplaced_graphql_ops: 'schema fields with no known path, counted likewise',
 }
 
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */

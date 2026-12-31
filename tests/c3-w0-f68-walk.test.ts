@@ -74,7 +74,9 @@ describe('code graph walk and overview', () => {
     for (const n of [8, 11])
       assert.deepEqual(
         dirsLine((await graph(modules(n))).overview).match(/d\d+ \(1f\/1d\)/g),
-        Object.keys(modules(n)).map(path => `${dirname(path)} (1f/1d)`).sort(),
+        Object.keys(modules(n))
+          .map(path => `${dirname(path)} (1f/1d)`)
+          .sort(),
       )
   })
 })

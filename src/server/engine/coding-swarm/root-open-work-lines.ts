@@ -99,9 +99,7 @@ function readOf({ read }: RouteFileRow): string {
 function unsentWritesOf(rows: RouteLedgerTally['siblings']['unsentMutating']): NamedRows {
   const factsOf = (personas: readonly string[]): string =>
     personas.length === 0 ? '' : `(sibling_2xx=${personas.join(',')})`
-  return new Map(
-    unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!.sibling2xxPersonas)]),
-  )
+  return new Map(unsentNamesOf(rows).map((name, i) => [name, factsOf(rows[i]!.sibling2xxPersonas)]))
 }
 
 /** `unvisitedDirs`: `unvisitedSourceDirsOf` (`null`, no file in the checkout, names no directory). */
@@ -112,10 +110,7 @@ export const rootOpenWorkOf = (
     siblings,
     tracedSinks,
     unplacedGraphql,
-  }: Pick<
-    RouteLedgerTally,
-    'open' | 'routeFiles' | 'siblings' | 'tracedSinks' | 'unplacedGraphql'
-  >,
+  }: Pick<RouteLedgerTally, 'open' | 'routeFiles' | 'siblings' | 'tracedSinks' | 'unplacedGraphql'>,
   unvisitedDirs: readonly string[] | null,
 ): RootOpenWork => ({
   unproved_served_claims: unprovedServedClaimsOf({ open, tracedSinks }),

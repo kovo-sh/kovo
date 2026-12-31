@@ -184,11 +184,7 @@ function unprovedNonAuthzOf({
 }
 
 /** The named lists of one surface tally, unclipped. */
-export function rootFrontierOf({
-  open,
-  siblings,
-  tracedSinks,
-}: RouteLedgerTally): RootFrontier {
+export function rootFrontierOf({ open, siblings, tracedSinks }: RouteLedgerTally): RootFrontier {
   const untried = namedOpenRowsOf(untriedWritesOf(open))
   const isAccessUntried = (r: OpenOperationRow): boolean => r.untriedProofFamilies.includes('authz')
   const otherwiseUntried = untried.filter(r => !isAccessUntried(r))

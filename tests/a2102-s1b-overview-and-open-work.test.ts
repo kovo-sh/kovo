@@ -40,7 +40,10 @@ function checkout(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), 'a2102-s1b-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const busy = 'export function a() {}\nexport function b() {}\n'
-  const files = [...SERVICES.map(s => [`${s}/api.ts`, busy]), ['proxy/x.ts', 'export const x = 1\n']]
+  const files = [
+    ...SERVICES.map(s => [`${s}/api.ts`, busy]),
+    ['proxy/x.ts', 'export const x = 1\n'],
+  ]
   for (const [path, text] of files) {
     mkdirSync(dirname(join(root, path!)), { recursive: true })
     writeFileSync(join(root, path!), text!)
@@ -137,7 +140,10 @@ test('the overview names every directory, the tenth and smallest too', async t =
   const line = renderOverview(db)
     .split('\n')
     .find(l => l.startsWith('dirs '))
-  assert.deepEqual(line?.match(/\w+ \(\d+f/g), [...SERVICES, 'proxy'].map(d => `${d} (1f`))
+  assert.deepEqual(
+    line?.match(/\w+ \(\d+f/g),
+    [...SERVICES, 'proxy'].map(d => `${d} (1f`),
+  )
 })
 
 describe('what nothing reached yet, on a solo Root turn', () => {
@@ -151,7 +157,14 @@ describe('what nothing reached yet, on a solo Root turn', () => {
     assert.ok(declaring.kind === 'ok')
     const declaringFile = declaring.path
     s.adapter.seedDeclaredGraphql([
-      { opType: 'query', field: 'me', args: [], line: 4, declaringFile, schemaGroup: 'sdl' as never },
+      {
+        opType: 'query',
+        field: 'me',
+        args: [],
+        line: 4,
+        declaringFile,
+        schemaGroup: 'sdl' as never,
+      },
     ])
   }
 
