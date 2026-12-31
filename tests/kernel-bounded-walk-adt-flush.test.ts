@@ -518,6 +518,7 @@ function selfGrant(superiorView: unknown, grantedView: unknown): SelfRoleGrantIn
       requestFieldPath: ['profile', 'role'],
       schemaField: 'read_only',
       skeletonControlId: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: 'pat',
         hostMintedFresh: hostVerifiedPremiseForTest(),
@@ -642,6 +643,7 @@ describe('n6 self role grant: a deep granted object never equals the superior ob
           requestFieldPath: ['role'],
           schemaField: 'read_only',
           skeletonControlId: 't_ctl',
+          skeletonCommit: { kind: 'acknowledged' },
           twin: {
             principal: 'pat',
             hostMintedFresh: hostVerifiedPremiseForTest(),
