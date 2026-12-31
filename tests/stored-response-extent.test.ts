@@ -238,10 +238,7 @@ test('a database from before v17 opens, and its rows load as unrecorded', async 
   const row = store.getExchange(app.run.id, id)
   assert.equal(row.extent, 'unrecorded')
   assert.equal(reasonOf(row.sealedBody), 'wire_unrecorded')
-  assert.equal(
-    row.sealedBody.kind === 'truncated' && row.sealedBody.preview.clippedText,
-    SHORT,
-  )
+  assert.equal(row.sealedBody.kind === 'truncated' && row.sealedBody.preview.clippedText, SHORT)
   // The lead pipeline still lists the row as an answer whose content is unknown.
   const [summary] = [...streamRunWireSummaries(store, app.run.id, () => undefined)]
   assert.equal(summary?.id, id)

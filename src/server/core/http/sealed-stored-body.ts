@@ -73,10 +73,7 @@ const EMPTY_BODY_SHA256 = sha256Hex('')
 /** The one place a {@link WholeText} is made. */
 const complete = (text: string): SealedStoredBody => ({ kind: 'complete', text: text as WholeText })
 
-const truncated = (
-  reason: SealedBodyTruncationReason,
-  clippedText: string,
-): SealedStoredBody => ({
+const truncated = (reason: SealedBodyTruncationReason, clippedText: string): SealedStoredBody => ({
   kind: 'truncated',
   reason,
   preview: { clippedText } as ClippedBodyPreview,
