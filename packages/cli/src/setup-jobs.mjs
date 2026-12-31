@@ -57,6 +57,7 @@ import {
 } from './stack.mjs'
 import { percentOf, withAmount } from './terminal-progress.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
+import { saidOf } from './full-disk.mjs'
 import { errorFixes, serverOutdated } from './server-pin.mjs'
 import { repairState } from './state-repair.mjs'
 import { assertNever, createContext, isQuestion } from './util.mjs'
@@ -268,7 +269,7 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
     if (lab === null) await checkScans(ctx, home, task, result, deps, onProgress)
   } catch (error) {
     // Never cut: the cause of a Docker failure is at the end of its message.
-    const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
+    const reason = redactText(saidOf(error, () => home), { max: Number.POSITIVE_INFINITY })
     const asks = isQuestion(error) ? { status: /** @type {const} */ ('needs_human') } : {}
     result = { kind: 'error', reason, fixes: errorFixes(error), ...asks }
   }

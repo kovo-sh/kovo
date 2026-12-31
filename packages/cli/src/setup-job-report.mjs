@@ -245,7 +245,7 @@ export function dropShownFailures(home, state, now) {
  * (e.g. after a reboot) is `crashed`, never `running`, so an agent polling status is sent back to `kovo setup`.
  * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
  * @returns {{ kind: 'running', message: string, job: ReturnType<typeof runningJobData> }
- *   | { kind: 'crashed', message: string, job: { kind: 'crashed', reason: string } } | null}
+ *   | { kind: 'crashed', message: string, job: { kind: 'crashed' } } | null}
  */
 export function stepJobStatus(home, state, step, now) {
   const name = stepJobName(state, step)
@@ -254,7 +254,8 @@ export function stepJobStatus(home, state, step, now) {
   const turn = jobTurn(/** @type {JobStep} */ (step), poll)
   if (poll.kind === 'crashed') {
     const message = `${poll.reason} Run \`${SETUP_AGAIN}\` to continue setup.`
-    return { kind: 'crashed', message, job: { kind: 'crashed', reason: poll.reason } }
+    // Why is in the message; an answer says each fact once.
+    return { kind: 'crashed', message, job: { kind: 'crashed' } }
   }
   const job = runningJobData(poll)
   if (turn.kind === 'working' && turn.onUser) return { kind: 'running', message: `${turn.what}. ${UAC_THEN}`, job }

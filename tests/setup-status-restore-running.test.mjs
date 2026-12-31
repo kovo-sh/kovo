@@ -3,11 +3,14 @@
 // that went down since. Hermetic: the real CLI and job records run over the shared setup harness with stubbed ports.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import fs, { readFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { identityOf } from '../packages/cli/src/process-identity.mjs'
+import { imageDiskFull } from '../packages/cli/src/full-disk.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
+import { writeState } from '../packages/cli/src/stack-files.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 import { keepStartedFiles } from './helpers/started-files.mjs'
 
@@ -185,4 +188,60 @@ test('a first lab boot still reports an unread failure before it boots again', a
   assert.equal(out.envelope.status, 'lab_boot_failed', out.stdout)
   assert.match(out.data.message, /the web container exited/)
   assert.deepEqual(h.world.did, [])
+})
+
+/** The disk has this many free blocks from now on. */
+function freeBlocks(t, bavail) {
+  const mock = t.mock.method(fs, 'statfsSync', () => ({ bavail, bsize: 4096 }))
+  syncBuiltinESMExports()
+  t.after(() => {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+}
+
+test('a full disk is told in one sentence, whoever met it: Docker, Node.js, or a job that could not write down why it stopped', async t => {
+  const h = await finishedSetup(t)
+  const sentence = `The disk with Kovo's folder (${h.home}) is too full for Kovo to go on. Make room on it, then go on.`
+  const own = { home: h.home, engine: 'kovo-rootless-docker' }
+  const docker = 'docker: write /home/ines/.kovo/x: no space left on device'
+  assert.equal(imageDiskFull(`Pulling\n${docker}\n`, own), `${sentence} Docker said: "${docker}"`)
+  assert.equal(imageDiskFull('manifest unknown', own), null)
+
+  h.world.kovo = false
+  h.setup.startStack = async () => {
+    const said = 'ENOSPC: no space left on device, write'
+    throw Object.assign(new Error(said), { code: 'ENOSPC' })
+  }
+  const node = await h.runSetup()
+  assert.equal(node.envelope.status, 'error', node.stdout)
+  assert.ok(node.data.message.includes(sentence), node.stdout)
+  assert.doesNotMatch(node.stdout, /ENOSPC/)
+
+  const label = "downloading Kovo's images (1 of 2, 505 MB)"
+  const crash = { kind: 'running', pid: deadPid(), progress: { label, step: 0, total: null } }
+  h.publish('start', crash)
+  const roomy = await h.status()
+  assert.match(roomy.data.message, /stopped before it finished \(it was downloading/)
+  assert.doesNotMatch(roomy.data.message, /too full/)
+  freeBlocks(t, 1)
+  const full = await h.status()
+  assert.ok(full.data.message.includes(`505 MB)). ${sentence}`), full.stdout)
+  // Setup does not start a job again that could only end the same way.
+  h.publish('start', { ...crash, startedAt: Date.now() + 1 })
+  h.setup.startStack = async () => assert.fail('started again on a full disk')
+  const setup = await h.runSetup()
+  assert.equal(setup.envelope.status, 'error', setup.stdout)
+  assert.ok(setup.data.message.includes(sentence), setup.stdout)
+})
+
+test('status does not call setup complete while the server is still the one from before an update', async t => {
+  const h = await finishedSetup(t)
+  const running = { kind: 'labeled', revision: null, version: 'v0.0.1' }
+  const pinned = { kind: 'release', tag: 'v0.0.1' }
+  writeState(h.home, { tag: 'v0.0.1', server: { pinned, running } })
+  const out = await h.status()
+  assert.equal(out.data.complete, false, out.stdout)
+  assert.deepEqual(out.data.next, { kind: 'run', step: 'start', command: SETUP })
+  assert.match(out.data.message, /An update of Kovo is not finished: its server is still v0\.0\.1/)
 })
