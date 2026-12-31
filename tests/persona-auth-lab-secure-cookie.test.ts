@@ -28,7 +28,10 @@ import type { TestContext } from 'node:test'
 import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import { cookieCodec } from '../src/server/boundary/auth/auth-credential-codec.ts'
-import { attestIssuedSameSite } from '../src/server/boundary/auth/issued-same-site.ts'
+import {
+  attestIssuedSameSite,
+  cookiesIssuedBy,
+} from '../src/server/boundary/auth/issued-same-site.ts'
 import {
   keepLabSecureCookies,
   keepLabSecureCookiesOf,
@@ -175,7 +178,7 @@ test('the record keeps the attribute the app sent, whichever sign-in read the li
       ...{ method: 'POST', url: url.href, requestHeaders: {}, responseHeaders },
       requestBody: { kind: 'empty' } as const,
     }
-    const [attested] = attestIssuedSameSite(jar ? [jar] : [], [exchange], [])
+    const [attested] = attestIssuedSameSite(jar ? [jar] : [], cookiesIssuedBy([exchange]), [])
     return [record?.sameSite, record?.issuedSameSite, attested?.issuedSameSite]
   }
   assert.deepEqual(recordOf('sid=v1; Secure; SameSite=None'), ['Lax', 'None', 'None'])
