@@ -578,6 +578,111 @@ describe("W1-K2: a broker-attested credential-free visitor executes a low person
       'stored_render_carries_payload',
     ],
   ]
+  const [UNCONTROLLED, UNPROVEN] = [
+    'causal_boundary_uncontrolled',
+    'clean_twin_not_viewer',
+  ] as const
+  /** `row` with extra recorded request headers its broker custody never projected. */
+  const sent = (row: Raw, headers: Record<string, string>): Raw => ({
+    ...row,
+    requestHeaders: { ...row.requestHeaders, ...headers },
+  })
+  const atom = (carrier: WireCredentialAtom['carrier'], name: string, value: string) => ({
+    carrier,
+    name,
+    valueHmac: hmac(value),
+  })
+  const SID = atom('cookie', 'sid', 'writer')
+  const bound = (...values: string[]): Partial<HostWireAuthCustody> => ({
+    hostPersonaBinding: {
+      kind: 'persona',
+      personaHandle: 'writer',
+      atomHmacs: values.map(hmac),
+    },
+  })
+  const write = comment(writer)
+  const mixed = (...atoms: WireCredentialAtom[]) =>
+    withCustody(write, { wireCredentialAtoms: [SID, ...atoms], ...bound('writer') })
+
+  /** The write rode a credential beside its persona's own: who authored it is unproven. */
+  const IMPURE_WRITES: readonly (readonly [string, Raw])[] = [
+    ['a non-vault Authorization atom', mixed(atom('header', 'authorization', 'admin'))],
+    ['a jar-only cookie atom', mixed(atom('cookie', 'remember', 'admin'))],
+    ['a non-vault query atom', mixed(atom('query', 'token', 'admin'))],
+    [
+      'a repeated cookie slot, both vault values',
+      withCustody(write, {
+        wireCredentialAtoms: [SID, atom('cookie', 'sid', 'other')],
+        ...bound('writer', 'other'),
+      }),
+    ],
+    ['a recorded Authorization no atom names', sent(write, { authorization: 'Bearer admin' })],
+    ['a recorded private-token no atom names', sent(write, { 'private-token': 'admin' })],
+    ['a recorded cookie no atom names', sent(write, { cookie: 'sid=writer; remember=admin' })],
+    ['a recorded nameless cookie pair', sent(write, { cookie: 'sid=writer; admin-session' })],
+    ['a recorded repeated cookie', sent(write, { cookie: 'sid=writer; sid=other' })],
+    ['an attested header no atom names', { ...write, attestedAuthHeaders: ['x-session'] }],
+  ]
+  for (const [name, row] of IMPURE_WRITES)
+    test(`FP a persona write carrying ${name}`, () => {
+      rejected(
+        settleCausalProofRequest(storedLowPriv({ ...VISITOR, write: row })),
+        UNCONTROLLED,
+        UNPROVEN,
+      )
+      // The same write opposite an attested persona viewer is no proven writer either.
+      assert.equal(kernel.evaluateCausalProof(storedLowPriv({ write: row })).ok, false)
+    })
+
+  test('TP a write whose recorded credentials are all its vault atoms, or a redaction stand-in', () => {
+    const both = withCustody(write, {
+      wireCredentialAtoms: [SID, atom('header', 'authorization', 'writer-jwt')],
+      ...bound('writer', 'writer-jwt'),
+    })
+    for (const row of [
+      { ...sent(both, { authorization: 'Bearer w' }), attestedAuthHeaders: ['authorization'] },
+      sent(write, { cookie: '[redacted]' }),
+      { ...write, attestedAuthHeaders: ['cookie'] },
+    ]) {
+      const r = settleCausalProofRequest(storedLowPriv({ ...VISITOR, write: row }))
+      assert.ok(r.ok, JSON.stringify(r))
+    }
+  })
+
+  /** Empty atoms, yet another plane of the hop names a credential or a principal. */
+  const SIGNED_IN: readonly (readonly [string, (row: Raw) => Raw])[] = [
+    ['a nameless cookie', r => sent(r, { cookie: 'opaque-session' })],
+    ['a named cookie', r => sent(r, { cookie: 'sid=writer' })],
+    ['a private-token header', r => sent(r, { 'private-token': 'secret' })],
+    ['an x-api-key header', r => sent(r, { 'x-api-key': 'secret' })],
+    ['an Authorization header', r => sent(r, { authorization: 'Bearer secret' })],
+    ['a scrubbed attested header', r => ({ ...r, attestedAuthHeaders: ['x-session'] })],
+    ['a persona actor label', r => ({ ...r, actorPersona: 'writer' })],
+  ]
+  for (const [name, change] of SIGNED_IN)
+    test(`FP a view, a clean twin or both carrying ${name}`, () => {
+      const row = change(view(null))
+      for (const loads of [
+        { probeLoad: row },
+        { twinLoad: row },
+        { probeLoad: row, twinLoad: row },
+      ])
+        assert.equal(
+          kernel.evaluateCausalProof(storedLowPriv({ ...VISITOR, ...loads })).ok,
+          false,
+          JSON.stringify(Object.keys(loads)),
+        )
+      // An anonymous write showing the same is no credential-free write (the viewer may be its author).
+      const anon = storedLowPriv({ writer: 'anon', write: change(comment(null)) })
+      assert.equal(kernel.evaluateCausalProof(anon).ok, false)
+    })
+
+  test('TP hops the host labels anonymous', () => {
+    const row: Raw = { ...view(null), actorPersona: 'anonymous' }
+    const r = settleCausalProofRequest(storedLowPriv({ ...VISITOR, probeLoad: row, twinLoad: row }))
+    assert.ok(r.ok, JSON.stringify(r))
+  })
+
   for (const [name, opts, code, reason] of PINS)
     test(`FP ${name}`, () => {
       const req = storedLowPriv({ ...VISITOR, ...opts })
