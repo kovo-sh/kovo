@@ -185,12 +185,12 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
     const said = `${[...others.map(one => one.said), ...open].map(text => ` ${text}`).join('')}${rest}`
     const say = (status, message, data, fixes = [], more = []) => {
       nameAll()
-      return emit(status, `${message}${said}`, { ...data, stillGoingOn: goingData(going) }, [
+      return emit(status, message, { ...data, stillGoingOn: goingData(going) }, [
         ...fixes, ...others.map(waitForScan), ...(going.length > 0 ? [WAIT_ON] : []),
       ], more)
     }
     const endedAt = waited ? new Date(ctx.now()).toISOString() : null
-    const code = await answerRun(ctx, flags, flags.json ? say : null, 'wait', conn, first.runData, endedAt)
+    const code = await answerRun(ctx, flags, flags.json ? say : null, 'wait', conn, first.runData, endedAt, said)
     if (flags.json) return code
     if (said !== '') ctx.out(personText(said.trim()))
     nameAll()

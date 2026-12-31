@@ -554,6 +554,28 @@ test('the role stays beside an item or row with only the account, however that o
     assert.ok(readOf(page).facts.includes('Owner'), page)
 })
 
+test('the role stays in an account table with links or buttons to change each value', () => {
+  const press = ['<a href="/edit">Edit</a>', '<button>Change</button>']
+  const row = (...cells: string[]) => `<tr>${cells.map(cell => `<td>${cell}</td>`).join('')}</tr>`
+  for (const end of [...press, press.join(' '), press.join('</td><td>')]) {
+    for (const rows of [
+      row('Name', 'olga', end) + row('Role', 'Owner', end),
+      row(end, 'olga') + row(end, 'Owner'),
+      // The name is a link too, and HTML lets a link end where the row does.
+      row('Name', '<a href="/me">olga</a>', end) + row('Role', 'Owner', '<a href="/edit">Edit'),
+    ]) {
+      const { facts } = readOf(`<table>${rows}</table>`)
+      assert.ok(facts.includes('Owner'), rows)
+    }
+    // Several people: a row that says the role of the account itself, also where the whole of it is one link.
+    const own = readOf(`<table>${row('max', 'Manager', end)}${row('olga', 'Owner', end)}</table>`)
+    assert.ok(own.facts.includes('Owner') && !own.facts.includes('Manager'), end)
+    const link = (name: string, role: string) => `<a href="/u"><b>${name}</b> <i>${role}</i></a>`
+    const linked = readOf(items(link('max', 'Manager') + end, link('olga', 'Owner') + end))
+    assert.ok(linked.facts.includes('Owner') && !linked.facts.includes('Manager'), end)
+  }
+})
+
 test('beside an item with only the account, somebody with an address is still left out', () => {
   const single = items('max@app-a.test (Manager)', 'olga@app-a.test', 'Owner')
   assert.deepEqual(readOf(single).facts, ['olga', 'Owner'])

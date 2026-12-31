@@ -342,17 +342,15 @@ export type DecodedHop = ReturnType<typeof decodeProtocolRequest>
 /**
  * The demand key of a probe hop's same-operation controls (anonymous and third-tenant peer). Inside a DB write bracket
  * that superseded an earlier one, the key carries the bracket's generation: the superseded bracket's controls sit
- * outside the new pre-window, so the sandwich must send this bracket's own instead of adopting those. Without a bound
- * lab DB port no bracket exists, and the round's DB ledger is never read.
+ * outside the new pre-window, so the sandwich must send this bracket's own instead of adopting those. The round's ledger
+ * says which bracket is open, whichever universe's port opened it (the live lab's, or the round's own fork's).
  */
 export function controlDemandKeyOf(
-  core: ProveHostCore,
-  state: RoundState,
+  state: Pick<RoundState, 'dbRowSnapshots'>,
   operationKey: string,
   href: string,
 ): string {
-  const bound = core.dbSnapshots.kind === 'bound'
-  const generation = bound ? (state.dbRowSnapshots.scope?.generation ?? 0) : 0
+  const generation = state.dbRowSnapshots.scope?.generation ?? 0
   const base = `${operationKey}\0${href}`
   return generation === 0 ? base : `${base}\0bracket:${generation}`
 }
@@ -413,7 +411,7 @@ export function preProbeAnonArm(
     persona: ANONYMOUS_PERSONA,
     role: 'anon',
     request: { method: hop.method, url: hop.resolvedHref, headers, ...body, role: 'anon' },
-    demandKey: controlDemandKeyOf(core, state, operationKey, hop.resolvedHref),
+    demandKey: controlDemandKeyOf(state, operationKey, hop.resolvedHref),
   }
 }
 

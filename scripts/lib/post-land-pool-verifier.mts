@@ -24,6 +24,13 @@ import {
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import {
+  endJobWait,
+  type JobWait,
+  newJobWait,
+  noteWaitAnswer,
+  waitArgs,
+} from './pool-critical-waiter.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 
 const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
@@ -230,14 +237,16 @@ type Pick =
  * Pick until a remote node is placed: each `wait` re-picks (the scheduler's normal admission path) after a doubling
  * pause, logging `POOL_PICK_WAITING` once per minute waited, until `deadlineMs`; only then `defer`.
  */
-async function pickRemote(pool: VerifierPool, deadlineMs: number): Promise<Pick> {
+async function pickRemote(pool: VerifierPool, deadlineMs: number, wait: JobWait): Promise<Pick> {
   const pickArgs = ['pick', '--job', VERIFY_JOB_KIND, '--exclude-node', 'local']
   const start = pool.now()
   let backoffMs = PICK_WAIT_FIRST_BACKOFF_MS
   let logged = 0
+  pickArgs.push('--lease-pid', String(process.pid), '--json')
   for (;;) {
-    const pick = await pool.scheduler([...pickArgs, '--lease-pid', String(process.pid), '--json'])
+    const pick = await pool.scheduler([...pickArgs, ...waitArgs(wait)])
     const d = lastJsonObject(pick.stdout)
+    noteWaitAnswer(wait, d)
     if (d?.action === 'place' && typeof d.node === 'string' && d.node !== 'local')
       return { kind: 'placed', d, node: d.node }
     if (d?.action !== 'wait')
@@ -269,7 +278,10 @@ export async function poolRemoteRun(
   job: PoolRemoteJob,
 ): Promise<PoolRemoteRun> {
   const { scheduler } = pool
-  const picked = await pickRemote(pool, job.deadlineMs)
+  const wait = newJobWait(VERIFY_JOB_KIND, true)
+  const picked = await pickRemote(pool, job.deadlineMs, wait).finally(() =>
+    endJobWait(wait, { env: pool.env }),
+  )
   if (picked.kind !== 'placed') return picked
   const { d, node } = picked
   const host = typeof d.host === 'string' ? d.host : node

@@ -13,7 +13,7 @@ import { configureGlobalKillSwitch } from '../src/server/kill-switch.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isQaAnomaliesEnabled, recordQaAnomaly } from '../src/server/qa-anomalies.ts'
 import { runInRequestScope } from '../src/server/app/action-context.ts'
-import type { TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
+import { openTeamRequest, type TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
 import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
 import {
@@ -23,14 +23,14 @@ import {
 } from './lib/serve-local-session.ts'
 import {
   allowedOrigins, BodyTooLargeError, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin, isTopLevelDocumentNavigation,
-  mime, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession, resolveListenHost, sendJson,
-  shouldReturnJsonAuthError, type ServeRouteContext,
+  mime, openRouterReturnPathRegex, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession,
+  resolveListenHost, runOfPath, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { admitTeamRequest } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
-import { sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
+import { openWithoutToken, refuseSpentLink, sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
 import { parseDockerEngineEndpoint, sendServeHealth } from './lib/serve-docker-health.ts'
 import {
   consumeServeBootstrap, formatServePaths, prepareServeState, resolveServeStatePaths, writeServeBootstrapUrl,
@@ -101,7 +101,8 @@ export interface KovoLocalServer {
 /**
  * Build the production local server. Session issuance requires either an existing owner session
  * cookie or a single-use bootstrap secret that is only available to the owner (terminal URL or a
- * mode-0600 file). The application handler is never invoked for an unauthenticated document.
+ * mode-0600 file). The application handler is never invoked for an unauthenticated document, except the page an
+ * OpenRouter sign-in returns to.
  */
 export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalServer {
   const { app, directory, port } = options
@@ -237,7 +238,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         && (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true) || isTopLevelDocumentNavigation(req))
       ) {
         maybeRemindBootstrap(httpsCandidate.origin)
-        return rejectSession(res, { bootstrapActive: true, startedBy, hostHint: httpsCandidate.origin })
+        return rejectSession(res, { bootstrapActive: true, startedBy, runId: null, hostHint: httpsCandidate.origin })
       }
       return reject(res, 421, 'Unexpected host.')
     }
@@ -297,7 +298,8 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     const bootstrapCandidate = path.searchParams.get(bootstrapParam)
     if (method === 'GET' && bootstrapCandidate !== null) {
       const currentMs = now()
-      if (isBootstrapRateLimited(currentMs)) {
+      const signedIn = isSessionAuthorized(req.headers.cookie, token) && isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)
+      if (!signedIn && isBootstrapRateLimited(currentMs)) {
         return reject(res, 429, 'Too many bootstrap attempts. Try again in a minute.')
       }
       let authorized = false
@@ -309,15 +311,20 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         authorized = true
       }
       if (!authorized) {
+        // A link that is used or too old: a browser that is signed in needs no token.
+        if (signedIn) return openWithoutToken(res, path)
         recordFailedBootstrapAttempt(currentMs)
-        return reject(res, 401, 'Invalid or already consumed bootstrap secret.')
+        return refuseSpentLink(req, res, path, origin, { bootstrapActive: !bootstrapConsumed, startedBy })
       }
       // A token link opened from another site gets a same-origin hop page instead of a 303 (serve-bootstrap-hop.ts).
       return sendBootstrapHandoff(req, res, path, origin, sessionCookie(token, origin))
     }
 
-    const session = isSessionAuthorized(req.headers.cookie, token)
-    if (!isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) {
+    // OpenRouter sends the browser back from its own site, so no SameSite=Strict cookie comes along. The one-time id in
+    // the path and its `state` admit the request, and the answer shows nothing of the dashboard.
+    const signInReturn = method === 'GET' && openRouterReturnPathRegex.test(path.pathname)
+    const session = signInReturn || isSessionAuthorized(req.headers.cookie, token)
+    if (!signInReturn && !isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) {
       return reject(res, 403, 'Open Kovo directly.')
     }
     if (!session) {
@@ -339,14 +346,17 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         return
       }
       if (method === 'GET' && path.pathname === '/') maybeRemindBootstrap(origin)
-      return rejectSession(res, { bootstrapActive: !bootstrapConsumed, startedBy })
+      return rejectSession(res, { bootstrapActive: !bootstrapConsumed, startedBy, runId: runOfPath(path.pathname) })
     }
     if (Number(req.headers['content-length'] ?? 0) > bodyLimit) return reject(res, 413, 'Request body is too large.')
 
     // Kovo Pro: identify the team member and check their role before any route runs. Open-source mode allows everything.
-    const team = storeHandle
-      ? await admitTeamRequest({ req, res, path, method, origin, store: storeHandle, options: options.teamAuth ?? {} })
-      : null
+    // OpenRouter's return carries no team cookie either: the admin who started that sign-in was checked then. It still
+    // needs the request's scope, without which no handler runs in a team workspace.
+    const teamInput = storeHandle ? { method, origin, store: storeHandle, options: options.teamAuth ?? {} } : null
+    const team = !teamInput ? null : signInReturn
+      ? { kind: 'admitted' as const, request: openTeamRequest({ ...teamInput, pathname: path.pathname, cookieHeader: req.headers.cookie }) }
+      : await admitTeamRequest({ ...teamInput, req, res, path })
     if (team?.kind === 'handled') return
 
     const routeCtx: ServeRouteContext = { req, res, path, method, origin, now, killSwitch, storeHandle, captureManager }

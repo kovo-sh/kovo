@@ -401,6 +401,9 @@ const RUN = '22222222-2222-4222-8222-222222222222'
 const OTHER_RUN = '33333333-3333-4333-8333-333333333333'
 const TOKEN = 'a'.repeat(64)
 const URL_ = 'http://127.0.0.1:8000'
+/** What an answer about RUN ends with. */
+const LINK = `${URL_}/runs/${RUN}?bootstrap=${TOKEN}`
+const ENDS_WITH_LINK = ` ${LINK} (this link works once).`
 const PROGRESS = { label: 'loading images', step: 2, total: 3 }
 
 /** Setup has passed every step before `open` (null: all); `more` changes the record of the open step or the state. */
@@ -463,6 +466,10 @@ function server(runs) {
   world.request = async (url, { method, body }) => {
     if (world.gone) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
     const { pathname, searchParams } = new URL(url)
+    if (pathname === '/_kovo/auth/pairing-link') {
+      const link = { url: `${URL_}/?bootstrap=${TOKEN}`, expiresAt: null }
+      return { status: 200, headers: {}, text: JSON.stringify(link) }
+    }
     const name = names.get(pathname.split('/').at(-1))
     world.asked.push(name)
     const { data } = decodePayload(
@@ -731,6 +738,9 @@ test('a scan whose command was cut off: `kovo wait <run-id>` gives the answer th
     const own = { export: null, overviewChanged: null }
     assert.deepEqual({ ...told, ...own }, { ...scan.data, ...own })
     assert.deepEqual(again.envelope.remediation, scan.envelope.remediation)
+    assert.deepEqual(told.dashboardLink, { url: LINK, expiresAt: null })
+    assert.ok(told.message.endsWith(ENDS_WITH_LINK), told.message)
+    assert.equal(told.url, undefined)
   }
 })
 
@@ -789,6 +799,7 @@ test('two at once: it ends at the first that needs the agent, and says what goes
       `and the scan ${OTHER_RUN}. \`${WAIT}\` waits for that.${WAIT_AGAIN}`,
     ),
   )
+  assert.ok(scan.data.message.endsWith(ENDS_WITH_LINK), 'the link is last, also after the rest')
   assert.doesNotMatch(personText(scan.data.message), /your tool|your turn/)
   assert.deepEqual(scan.data.stillGoingOn, [
     { kind: 'setup', onUser: false, step: 'start' },

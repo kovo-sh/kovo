@@ -12,8 +12,10 @@
  *
  * Event schema v1 (allowlisted keys only; anything else is dropped before write):
  *   { v: 1, ts, type: 'place'|'wait'|'release'|'probe', node?, jobKind?, leaseId?, leased?, cores?, queueWaitMs?,
- *     psi?: { cpu?, mem?, io? }  (PSI `some` peak, percent), queues?: { running?, blocked? }  (/proc/stat R / D
+ *     waitId?, psi?: { cpu?, mem?, io? }  (PSI `some` peak, percent), queues?: { running?, blocked? }  (/proc/stat R / D
  *     thread counts), containers?: { standing?, active? } }
+ * `waitId` = the job's wait (pool-critical-waiter.mts `JobWait`): the same in each of its `wait` events and in the
+ * `place` that ends it. `queueWaitMs` = first refusal to placement of that wait, whatever process picked; 0 = never refused.
  * `cores` = a probed node's nproc (probe events only): the online capacity scripts/lib/cluster-capacity.mts sums.
  * `containers` = standing warm-farm vs active ephemeral counts from the probe's cgroup classification
  * (scripts/lib/pool-disk-quota.mjs); probes carry no app names, so the journal stays per node.
@@ -90,6 +92,7 @@ export function sanitizePoolEvent(raw, now = Date.now()) {
   Object.assign(ev, {
     cores: Number.isInteger(raw.cores) && raw.cores > 0 ? raw.cores : undefined,
     queueWaitMs: nonNeg(raw.queueWaitMs),
+    waitId: name(raw.waitId),
     psi: sanitizePsi(raw.psi),
     queues: sanitizeCounts(raw.queues, QUEUE_KEYS),
     containers: sanitizeCounts(raw.containers, CONTAINER_KEYS),

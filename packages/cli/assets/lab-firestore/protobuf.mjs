@@ -8,8 +8,8 @@ import { badRequest, notInLab } from './refusals.mjs'
 const wrapped = number => ({ wrapped: number })
 
 /**
- * The numbers of the fields, as published in `google/firestore/v1/*.proto` and, for the last three, `google/type/latlng.proto` and
- * `google/protobuf/{timestamp,wrappers}.proto` (https://github.com/googleapis/googleapis).
+ * The numbers of the fields, as published in `google/firestore/v1/*.proto` and, for `Status` and the last three, `google/rpc/status.proto`,
+ * `google/type/latlng.proto` and `google/protobuf/{timestamp,wrappers}.proto` (https://github.com/googleapis/googleapis).
  * @type {Record<string, Record<string, number | { wrapped: number }>>}
  */
 export const NUMBERS = {
@@ -64,6 +64,19 @@ export const NUMBERS = {
   RollbackRequest: { database: 1, transaction: 2 },
   ListCollectionIdsRequest: { parent: 1, pageSize: 2, pageToken: 3, readTime: 4 },
 
+  ListenRequest: { database: 1, addTarget: 2, removeTarget: 3, labels: 4 },
+  Target: { query: 2, documents: 3, resumeToken: 4, readTime: 11, targetId: 5, once: 6, expectedCount: wrapped(12) },
+  QueryTarget: { parent: 1, structuredQuery: 2 },
+  DocumentsTarget: { documents: 2 },
+  WriteRequest: { database: 1, streamId: 2, writes: 3, streamToken: 4, labels: 5 },
+  ListenResponse: { targetChange: 2, documentChange: 3, documentDelete: 4, documentRemove: 6 },
+  TargetChange: { targetChangeType: 1, targetIds: 2, cause: 3, resumeToken: 4, readTime: 6 },
+  Status: { code: 1, message: 2 },
+  DocumentChange: { document: 1, targetIds: 5, removedTargetIds: 6 },
+  DocumentDelete: { document: 1, removedTargetIds: 6, readTime: 4 },
+  DocumentRemove: { document: 1, removedTargetIds: 2, readTime: 4 },
+  WriteResponse: { streamId: 1, streamToken: 2, writeResults: 3, commitTime: 4 },
+
   Empty: {},
   ListDocumentsResponse: { documents: 1, nextPageToken: 2 },
   BatchGetResponse: { found: 1, missing: 2, transaction: 3, readTime: 4 },
@@ -109,7 +122,10 @@ const FORMS = new Map(
     const kinds = { ...MESSAGES[message]?.fields, ...MORE_KINDS[message] }
     const fields = Object.entries(numbers).map(([field, given]) => {
       const isWrapped = typeof given === 'object'
-      return { field, number: isWrapped ? given.wrapped : given, kind: kinds[field], isWrapped }
+      const kind = kinds[field]
+      // What decides nothing is read like the rest, and the judge of the plain calls drops it.
+      const own = typeof kind === 'object' && 'ignored' in kind ? kind.ignored : kind
+      return { field, number: isWrapped ? given.wrapped : given, kind: own, isWrapped }
     })
     return [message, { byName: new Map(fields.map(one => [one.field, one])), byNumber: new Map(fields.map(one => [one.number, one])) }]
   }),
@@ -141,18 +157,34 @@ function textIn(bytes) {
   }
 }
 
+/** The whole number that begins there, and where it ends. @param {Buffer} bytes @param {number} from @returns {[bigint, number]} */
+function varintAt(bytes, from) {
+  let at = from
+  let value = 0n
+  for (let shift = 0n; shift < 70n; shift += 7n) {
+    if (at >= bytes.length) throw badRequest()
+    const byte = bytes[at++]
+    value |= BigInt(byte & 127) << shift
+    if (byte < 128) return [BigInt.asUintN(64, value), at]
+  }
+  throw badRequest()
+}
+/** A list of whole numbers, which stands in one field ("packed"). @param {Buffer} bytes @returns {Generator<bigint>} */
+function* packed(bytes) {
+  for (let at = 0; at < bytes.length; ) {
+    const [value, end] = varintAt(bytes, at)
+    at = end
+    yield value
+  }
+}
+
 /** The fields on the wire, in order: number, form and value. @param {Buffer} bytes @returns {Generator<[number, number, any]>} */
 function* wireFields(bytes) {
   let at = 0
   const varint = () => {
-    let value = 0n
-    for (let shift = 0n; shift < 70n; shift += 7n) {
-      if (at >= bytes.length) throw badRequest()
-      const byte = bytes[at++]
-      value |= BigInt(byte & 127) << shift
-      if (byte < 128) return BigInt.asUintN(64, value)
-    }
-    throw badRequest()
+    const [value, end] = varintAt(bytes, at)
+    at = end
+    return value
   }
   const take = (/** @type {number} */ count) => {
     if (count > bytes.length - at) throw badRequest()
@@ -211,6 +243,8 @@ function readValue(kind, raw) {
     case 'text':
     case 'document':
     case 'collection':
+    case 'targetDocument':
+    case 'targetParent':
       return textIn(raw)
     default:
       return readMessage(kind, raw)
@@ -233,7 +267,13 @@ export function readMessage(message, bytes) {
       out[field] = true
       continue
     }
-    const one = typeof kind === 'object' && 'list' in kind ? kind.list : kind
+    const isList = typeof kind === 'object' && 'list' in kind
+    const one = isList ? kind.list : kind
+    // Whoever writes such a list may also write each number as a field of its own, and a reader takes both.
+    if (isList && wireFormOf(one) === VARINT && form === BYTES) {
+      for (const number of packed(raw)) (out[field] ??= []).push(readValue(one, number))
+      continue
+    }
     if (form !== (isWrapped ? BYTES : wireFormOf(one))) throw badRequest()
     if (typeof kind === 'object' && 'map' in kind) {
       const entry = new Map([...wireFields(raw)].map(([at, its, inner]) => {
@@ -242,7 +282,7 @@ export function readMessage(message, bytes) {
       }))
       const table = (out[field] ??= Object.create(null))
       table[textIn(entry.get(1) ?? Buffer.alloc(0))] = readValue(kind.map, entry.get(2) ?? Buffer.alloc(0))
-    } else if (typeof kind === 'object' && 'list' in kind) (out[field] ??= []).push(readValue(one, raw))
+    } else if (isList) (out[field] ??= []).push(readValue(one, raw))
     else {
       if (Object.hasOwn(out, field)) throw badRequest()
       out[field] = isWrapped ? unwrapped(kind, raw) : readValue(kind, raw)
@@ -299,6 +339,8 @@ function valueBytes(kind, value) {
     case 'text':
     case 'document':
     case 'collection':
+    case 'targetDocument':
+    case 'targetParent':
       return Buffer.from(value, 'utf8')
     default:
       return messageBytes(kind, value)
@@ -323,9 +365,11 @@ export function messageBytes(message, value) {
         parts.push(...bytesField(number, Buffer.concat(entry)))
       }
     else {
-      const [one, all] = typeof kind === 'object' && 'list' in kind ? [kind.list, inner] : [kind, [inner]]
+      const isList = typeof kind === 'object' && 'list' in kind
+      const [one, all] = isList ? [kind.list, inner] : [kind, [inner]]
       const form = wireFormOf(one)
-      for (const item of all) {
+      if (isList && form === VARINT) parts.push(...bytesField(number, Buffer.concat(all.map(item => valueBytes(one, item)))))
+      else for (const item of all) {
         const bytes = valueBytes(one, item)
         parts.push(...(form === BYTES ? bytesField(number, bytes) : [varintOf(number * 8 + form), bytes]))
       }

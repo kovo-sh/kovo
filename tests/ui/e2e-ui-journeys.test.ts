@@ -1330,10 +1330,11 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await page.getByRole('button', { name: /Add model profile/ }).click()
     const sheet = page.getByRole('dialog')
     await sheet.getByRole('radio', { name: /Custom provider/ }).click()
-    const retention = sheet.getByLabel('Prompt storage')
-    const region = sheet.getByLabel('Region')
+    const retention = sheet.getByRole('checkbox', { name: 'Hosts that store prompts' })
+    const region = sheet.getByLabel('Where the model runs')
+    const chosen = async () => [await retention.getAttribute('aria-checked'), await region.inputValue()]
     await retention.waitFor({ state: 'visible', timeout: 5_000 })
-    assert.deepEqual([await retention.inputValue(), await region.inputValue()], ['none', 'any'])
+    assert.deepEqual(await chosen(), ['false', 'any'])
     await sheet.locator('input[name="endpoint"]').fill('https://api.provider-a.example/v1')
     await retention.waitFor({ state: 'detached', timeout: 5_000 })
     await sheet.getByRole('button', { name: 'Cancel' }).click()
@@ -1341,12 +1342,13 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
 
     await page.getByRole('row', { name: /Router Model/ }).getByRole('button', { name: /Edit/ }).click()
     await retention.waitFor({ state: 'visible', timeout: 5_000 })
-    assert.deepEqual([await retention.inputValue(), await region.inputValue()], ['allowed', 'eu'])
-    for (const viewport of [{ width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
+    assert.deepEqual(await chosen(), ['true', 'eu'])
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
       await page.setViewportSize(viewport)
       const geometry = await sheet.evaluate(dialog => {
         const save = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Update profile')
-        const fits = Array.from(dialog.querySelectorAll('[data-testid="openrouter-host-limits"], [data-testid="openrouter-host-limits"] *'))
+        // A checkbox reaches past its own box on purpose: `::after` in app.css enlarges the area to click.
+        const fits = Array.from(dialog.querySelectorAll('[data-testid="openrouter-hosts"], [data-testid="openrouter-hosts"] *:not([data-slot="checkbox"])'))
           .every(el => el.scrollWidth <= el.clientWidth || el.clientWidth === 0)
         return { fits, overflow: dialog.scrollWidth - dialog.clientWidth, saveBottom: save?.getBoundingClientRect().bottom ?? Infinity }
       })

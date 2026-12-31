@@ -149,6 +149,14 @@ export function syncResumeWorktree(
   return r
 }
 
+/** The pre-merge seam of one job: docs and kernel-manifest guards, then the kernel review and preflight lanes. */
+export const preMergeReview = (
+  job: GateJob,
+  gateDeps: GateDeps,
+): KernelGuardResult | { ok: false; detail: string } =>
+  checkAgentDocsDispatch(job, { ...gateDeps, isDocsAuthor: isGeminiAgentDocsAuthor }) ??
+  runKernelGuardedPreMerge(job, gateDeps, (j, d) => preMergeSeamResult(runPreMergeChain(j, d)))
+
 /** `job-done` hook: re-attach the resume worktree onto the pulled-back tip first, then the shared hook. */
 export async function runJobDoneWithResume(
   argv: readonly string[],
@@ -173,16 +181,10 @@ export async function runJobDoneWithResume(
         say: l => stderr.write(`${l}\n`),
       })
   }
-  const runKernelReview = (
-    job: GateJob,
-    gateDeps: GateDeps,
-  ): KernelGuardResult | { ok: false; detail: string } =>
-    checkAgentDocsDispatch(job, { ...gateDeps, isDocsAuthor: isGeminiAgentDocsAuthor }) ??
-    runKernelGuardedPreMerge(job, gateDeps, (j, d) => preMergeSeamResult(runPreMergeChain(j, d)))
   const salvage = external ? { salvageHandoff: externalSalvageSkip } : {} // guardian tsc + sim-gate never verify it
   return runJobDone(argv, {
     preGateOxfmt: preGateOxfmtWithScratch,
-    runKernelReview,
+    runKernelReview: preMergeReview,
     ...salvage,
     ...deps,
   })

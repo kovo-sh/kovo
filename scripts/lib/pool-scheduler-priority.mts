@@ -64,6 +64,7 @@ export interface BoardWaiter {
   readonly job: string
   readonly priority: string
   readonly since: number
+  /** The nodes it holds others back from; []: it waits, and nobody yields to it (pool-critical-waiter.mts `JobWait`). */
   readonly nodes: readonly string[]
 }
 /** The board operations a pick needs (`fileBoard`, or an in-memory board in tests). */

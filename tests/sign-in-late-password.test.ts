@@ -496,6 +496,36 @@ describe('a sign-in form beside one that makes an account', { concurrency: 4 }, 
       }
   })
 
+  /** The form with these fields marked as required, so that it says of the others that they are not. */
+  const requiring = (form: string, ...names: string[]) =>
+    names.reduce((html, name) => html.replace(`name="${name}"`, `name="${name}" required`), form)
+  const ORG = '<input name="org">'
+  const OPTIONAL = {
+    'a text it can do without': requiring(asking(ORG, OWN), 'login', 'secret'),
+    'a choice it can do without': requiring(asking(CHOICE, OWN), 'login', 'secret'),
+    'a code the account does not have': OWN.replace('<button>', `${CODE}<button>`),
+  }
+  for (const [what, own] of Object.entries(OPTIONAL))
+    test(`shows ${what}: nothing is sent to a form for an address alone`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const news = `<form method="post" action="/news"><input name="reader" type="email"><button>Subscribe</button></form>`
+      for (const body of Object.values(orders(news, own))) {
+        const went = await signIn(t, body, APP, { code: 'none', timeoutMs: 3_000 })
+        assertSignedIn(went)
+        assert.deepEqual(went.writes, ['POST /enter'])
+      }
+    })
+
+  test('asks for the address alone: a form that requires a name still comes after it', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const join = requiring(asking(NAME), 'email', 'password', 'full')
+    for (const body of Object.values(orders(join, ADDRESS))) {
+      const went = await signIn(t, body, APP)
+      assertSignedIn(went)
+      assert.deepEqual(went.writes, ['POST /start', 'POST /enter'])
+    }
+  })
+
   test('is one of two that ask for more, or for a code the account does not have: the first is used', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     const company = '<input name="company">'

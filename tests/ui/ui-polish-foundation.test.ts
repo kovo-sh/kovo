@@ -1150,7 +1150,7 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
     await page.keyboard.press('Escape')
     await sheet.waitFor({ state: 'detached', timeout: 5_000 })
 
-    await page.locator('body').click({ position: { x: 300, y: 800 } }).catch(() => {})
+    // Focus is back on the row's Edit button, where the shortcut works.
     await page.keyboard.press('?')
     const help = page.locator('[data-slot=dialog-content][aria-label="Keyboard shortcuts"]')
     await help.waitFor({ state: 'visible' })

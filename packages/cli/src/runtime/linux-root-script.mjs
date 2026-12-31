@@ -23,13 +23,28 @@ const SCRIPT_RESTART = 'Kovo: one step is left. Restart the computer, then run s
 /** The last line of the script that undoes it. */
 const UNDO_DONE = 'Kovo: done. The system changes of Kovo setup are removed, and so is this script.'
 
+/** What the script that undoes it says when it did not get to its end; it is still there then. */
+const UNDO_FAILED = 'Kovo: not all system changes are removed yet. Run this script again.'
+
 /**
- * Lines that make the script leave its exit code in `file` when it ends, for `kovo wait`: also when a step of it failed.
- * @param {string} file the user's own; root never makes it
+ * The one EXIT trap of a root script, armed here and nowhere else: a second one, or `trap - EXIT`, takes it away. A step that has
+ * something to say when the script fails sets `kovo_hint`, and one that has something to write down defines `kovo_record`. The
+ * signals end the script through it too: dash runs no EXIT trap when one of them kills it.
+ * @param {string} hint what to say when the script fails outside such a step
+ * @param {string | null} endedFile where `kovo wait` reads the exit code; the user's own, so root never makes it. Null: nobody waits
  */
-const leavesItsEnd = file => [
-  `kovo_ended() { kovo_code=$?; if [ -f ${shQuote(file)} ]; then echo "$kovo_code" >> ${shQuote(file)}; fi; }`,
+const oneEnd = (hint, endedFile) => [
+  `kovo_hint=${shQuote(hint)}`,
+  'kovo_record() { :; }',
+  'kovo_ended() {',
+  '  kovo_code=$?',
+  "  trap '' HUP INT PIPE TERM",
+  '  if [ "$kovo_code" -ne 0 ] && [ -n "$kovo_hint" ]; then echo "$kovo_hint" >&2 || :; fi',
+  '  kovo_record || :',
+  ...(endedFile === null ? [] : [`  if [ -f ${shQuote(endedFile)} ]; then echo "$kovo_code" >> ${shQuote(endedFile)}; fi`]),
+  '}',
   'trap kovo_ended EXIT',
+  "trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 141' PIPE; trap 'exit 143' TERM",
 ]
 
 /** "(1) a; (2) b" @param {string[]} items */
@@ -53,7 +68,8 @@ async function writeScript(ctx, path, text) {
  */
 export async function writeRootScript(ctx, reasons, steps) {
   const p = linuxPaths(ctx.homedir)
-  const text = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu', ...leavesItsEnd(p.enableEnded),
+  const text = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
+    ...oneEnd('', p.enableEnded),
     ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]),
     `if [ -n "\${kovo_restart:-}" ]; then echo ${shQuote(SCRIPT_RESTART)}`, `else echo ${shQuote(SCRIPT_DONE)}; fi`, ''].join('\n')
   const again = (await readOrNull(ctx, p.enableScript)) === text ? ' If the script printed an error, show it to your agent.' : ''
@@ -139,7 +155,8 @@ export async function writeRootUninstall(ctx) {
     await ctx.fs.rm(p.uninstallRootScript, { recursive: true, force: true })
     return { kind: 'none', packages }
   }
-  const script = ['#!/bin/sh', '# Remove the system changes Kovo\'s one-time root setup made.', 'set -eu', ...lines,
+  const script = ['#!/bin/sh', '# Remove the system changes Kovo\'s one-time root setup made.', 'set -eu',
+    ...oneEnd(UNDO_FAILED, null), ...lines,
     `rm -f ${shQuote(p.uninstallRootScript)}`, `echo ${shQuote(UNDO_DONE)}`, ''].join('\n')
   await writeScript(ctx, p.uninstallRootScript, script)
   const line = await rootLine(ctx, `sh ${shQuote(p.uninstallRootScript)}`)

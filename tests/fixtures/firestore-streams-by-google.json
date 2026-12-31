@@ -1,0 +1,156 @@
+{
+  "about": "Messages of the two streams as Google's own encoder writes them (protobufjs, with the descriptors of @google-cloud/firestore 9.4.1).",
+  "messages": [
+    {
+      "name": "ListenRequest",
+      "bytes": "CiZwcm9qZWN0cy9hcHAtYS1sYWIvZGF0YWJhc2VzLyhkZWZhdWx0KRJNEj8KMHByb2plY3RzL2FwcC1hLWxhYi9kYXRhYmFzZXMvKGRlZmF1bHQpL2RvY3VtZW50cxILEgkSB2tjX29wZW4iAgECKPmgAWICCAMiFQoQZ29vZy1saXN0ZW4tdGFncxIBeA==",
+      "message": {
+        "database": "projects/app-a-lab/databases/(default)",
+        "addTarget": {
+          "query": {
+            "parent": "projects/app-a-lab/databases/(default)/documents",
+            "structuredQuery": {
+              "from": [
+                {
+                  "collectionId": "kc_open"
+                }
+              ]
+            }
+          },
+          "resumeToken": "AQI=",
+          "targetId": 20601,
+          "expectedCount": 3
+        },
+        "labels": {
+          "goog-listen-tags": "x"
+        }
+      }
+    },
+    {
+      "name": "ListenRequest",
+      "bytes": "CiZwcm9qZWN0cy9hcHAtYS1sYWIvZGF0YWJhc2VzLyhkZWZhdWx0KRJLGjwSOnByb2plY3RzL2FwcC1hLWxhYi9kYXRhYmFzZXMvKGRlZmF1bHQpL2RvY3VtZW50cy9rY19vcGVuL2EoAloJCIDy1soGEOgH",
+      "message": {
+        "database": "projects/app-a-lab/databases/(default)",
+        "addTarget": {
+          "documents": {
+            "documents": [
+              "projects/app-a-lab/databases/(default)/documents/kc_open/a"
+            ]
+          },
+          "targetId": 2,
+          "readTime": "2026-01-01T00:00:00.000001000Z"
+        }
+      }
+    },
+    {
+      "name": "ListenRequest",
+      "bytes": "CiZwcm9qZWN0cy9hcHAtYS1sYWIvZGF0YWJhc2VzLyhkZWZhdWx0KRgC",
+      "message": {
+        "database": "projects/app-a-lab/databases/(default)",
+        "removeTarget": 2
+      }
+    },
+    {
+      "name": "ListenResponse",
+      "bytes": "Eh4IAhIDAqwCGgYIBxICbm8iAgECMgkIgPLWygYQ6Ac=",
+      "message": {
+        "targetChange": {
+          "targetChangeType": "REMOVE",
+          "targetIds": [
+            2,
+            300
+          ],
+          "cause": {
+            "code": 7,
+            "message": "no"
+          },
+          "resumeToken": "AQI=",
+          "readTime": "2026-01-01T00:00:00.000001000Z"
+        }
+      }
+    },
+    {
+      "name": "ListenResponse",
+      "bytes": "GmUKWwo6cHJvamVjdHMvYXBwLWEtbGFiL2RhdGFiYXNlcy8oZGVmYXVsdCkvZG9jdW1lbnRzL2tjX29wZW4vYRIHCgFhEgIQARoJCIDy1soGEOgHIgkIgPLWygYQ6AcqAwKsAjIBBA==",
+      "message": {
+        "documentChange": {
+          "document": {
+            "name": "projects/app-a-lab/databases/(default)/documents/kc_open/a",
+            "fields": {
+              "a": {
+                "integerValue": "1"
+              }
+            },
+            "createTime": "2026-01-01T00:00:00.000001000Z",
+            "updateTime": "2026-01-01T00:00:00.000001000Z"
+          },
+          "targetIds": [
+            2,
+            300
+          ],
+          "removedTargetIds": [
+            4
+          ]
+        }
+      }
+    },
+    {
+      "name": "ListenResponse",
+      "bytes": "IkwKOnByb2plY3RzL2FwcC1hLWxhYi9kYXRhYmFzZXMvKGRlZmF1bHQpL2RvY3VtZW50cy9rY19vcGVuL2EiCQiA8tbKBhDoBzIDAqwC",
+      "message": {
+        "documentDelete": {
+          "document": "projects/app-a-lab/databases/(default)/documents/kc_open/a",
+          "removedTargetIds": [
+            2,
+            300
+          ],
+          "readTime": "2026-01-01T00:00:00.000001000Z"
+        }
+      }
+    },
+    {
+      "name": "ListenResponse",
+      "bytes": "MkwKOnByb2plY3RzL2FwcC1hLWxhYi9kYXRhYmFzZXMvKGRlZmF1bHQpL2RvY3VtZW50cy9rY19vcGVuL2ESAwKsAiIJCIDy1soGEOgH",
+      "message": {
+        "documentRemove": {
+          "document": "projects/app-a-lab/databases/(default)/documents/kc_open/a",
+          "removedTargetIds": [
+            2,
+            300
+          ],
+          "readTime": "2026-01-01T00:00:00.000001000Z"
+        }
+      }
+    },
+    {
+      "name": "WriteRequest",
+      "bytes": "CiZwcm9qZWN0cy9hcHAtYS1sYWIvZGF0YWJhc2VzLyhkZWZhdWx0KRo8Ejpwcm9qZWN0cy9hcHAtYS1sYWIvZGF0YWJhc2VzLyhkZWZhdWx0KS9kb2N1bWVudHMva2Nfb3Blbi9hIgIBAioGCgFhEgFi",
+      "message": {
+        "database": "projects/app-a-lab/databases/(default)",
+        "writes": [
+          {
+            "delete": "projects/app-a-lab/databases/(default)/documents/kc_open/a"
+          }
+        ],
+        "streamToken": "AQI=",
+        "labels": {
+          "a": "b"
+        }
+      }
+    },
+    {
+      "name": "WriteResponse",
+      "bytes": "CgEwEgIBAhoLCgkIgPLWygYQ6AciCQiA8tbKBhDoBw==",
+      "message": {
+        "streamId": "0",
+        "streamToken": "AQI=",
+        "writeResults": [
+          {
+            "updateTime": "2026-01-01T00:00:00.000001000Z"
+          }
+        ],
+        "commitTime": "2026-01-01T00:00:00.000001000Z"
+      }
+    }
+  ]
+}

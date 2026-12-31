@@ -7,6 +7,8 @@ import type { Store } from '../../src/server/store.ts'
 import { bootstrapParam, type ServerStarter } from './serve-local-session.ts'
 
 const maxOpsBody = 64 * 1024
+/** Exactly the page OpenRouter sends the browser back to: nothing else of the dashboard is served without a session. */
+export const openRouterReturnPathRegex = /^\/openrouter\/return\/[0-9a-f-]{36}$/
 export const receiptExportPathRegex = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})\/receipts\/export$/
 const validHostHeaderRegex = /^[a-z0-9.-]+(?::[0-9]{1,5})?$/i
 
@@ -98,10 +100,18 @@ export function escapeHtml(value: string): string {
   )
 }
 
-interface SignedOutPage {
+export interface SignedOutPage {
   bootstrapActive: boolean
   startedBy: ServerStarter
+  /** The run whose page was asked for (`runOfPath`): the link of the page's command opens it. */
+  runId: string | null
   hostHint?: string
+}
+
+/** The run that a page of the dashboard is about. */
+export function runOfPath(pathname: string): string | null {
+  const run = /^\/runs\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:\/|$)/i.exec(pathname)
+  return run?.[1] ?? null
 }
 
 /** How the owner gets into a signed-out dashboard: the sentence above the token field, and the command below it. */
@@ -113,7 +123,7 @@ function signInHelp(options: SignedOutPage): { subtitle: string; before: string;
       subtitle:
         'To sign in, ask your coding agent for a Kovo sign-in link, or run the command below in a terminal and open the link it prints.',
       before: 'In a terminal, run:',
-      command: 'kovo login',
+      command: options.runId === null ? 'kovo login' : `kovo login --run ${options.runId}`,
     }
   const before = 'Missed the terminal banner? Run:'
   return options.bootstrapActive

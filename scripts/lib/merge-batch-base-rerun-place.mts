@@ -12,8 +12,9 @@
  *     unplaced at once (the caller's fail-closed inconclusive verdict).
  *   - online nodes, none placeable now: re-probe every merge-gate placement poll (`attachPollMs`) within the run's own
  *     wall budget (`budgetMs`, the command's registered gate budget); past it, `capacity` unplaced. One
- *     `BASE_RERUN_GATE_PLACEMENT` line per wait.
+ *     `BASE_RERUN_GATE_PLACEMENT` line per wait, and its file on the admission board until the wait ends.
  */
+import { endJobWait, newJobWait, noteWaitAnswer, standJobWait } from './pool-critical-waiter.mts'
 import type { PoolPlacement } from './post-job-remote-offload.mts'
 import type { ShardedGateDeps } from './remote-sharded-gate.mts'
 
@@ -32,26 +33,33 @@ export function gatePlacement(
   return async () => {
     const start = gate.now()
     const awaited = new AbortController().signal // the caller awaits every wait: never ended early
-    for (;;) {
-      // A non-`full` lane: no solo rule, one node leased.
-      const round = await gate.placeNodes('graph', 1, [])
-      const [node] = round.nodes
-      if (node) return { node: node.name, host: node.host, leaseId: node.leaseId }
-      if (round.unplaced.length === 0)
-        return { unplaced: 'gate placement: no online headless pool node', cause: 'routing' }
-      const busy = round.unplaced.join(',')
-      const elapsedMs = gate.now() - start
-      const pollMs = await gate.attachPollMs()
-      if (elapsedMs + pollMs > o.budgetMs)
-        return {
-          unplaced: `gate placement: no gate slot within ${o.budgetMs}ms (busy: ${busy})`,
-          cause: 'capacity',
-        }
-      const secs = (ms: number) => Math.round(ms / 1000)
-      o.say(
-        `BASE_RERUN_GATE_PLACEMENT label=${o.label} wait busy=${busy} (${secs(elapsedMs)}s/${secs(o.budgetMs)}s)`,
-      )
-      await gate.sleep(pollMs, awaited)
+    const wait = newJobWait('merge-gate', true)
+    try {
+      for (;;) {
+        // A non-`full` lane: no solo rule, one node leased.
+        const round = await gate.placeNodes('graph', 1, [])
+        const [node] = round.nodes
+        if (node) return { node: node.name, host: node.host, leaseId: node.leaseId }
+        if (round.unplaced.length === 0)
+          return { unplaced: 'gate placement: no online headless pool node', cause: 'routing' }
+        const busy = round.unplaced.join(',')
+        const elapsedMs = gate.now() - start
+        const pollMs = await gate.attachPollMs()
+        if (elapsedMs + pollMs > o.budgetMs)
+          return {
+            unplaced: `gate placement: no gate slot within ${o.budgetMs}ms (busy: ${busy})`,
+            cause: 'capacity',
+          }
+        const secs = (ms: number) => Math.round(ms / 1000)
+        o.say(
+          `BASE_RERUN_GATE_PLACEMENT label=${o.label} wait busy=${busy} (${secs(elapsedMs)}s/${secs(o.budgetMs)}s)`,
+        )
+        noteWaitAnswer(wait, null)
+        standJobWait(wait)
+        await gate.sleep(pollMs, awaited)
+      }
+    } finally {
+      endJobWait(wait)
     }
   }
 }

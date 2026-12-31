@@ -28,6 +28,7 @@ import {
   WORKER_GATE_EXITS,
   spawnSyncExit,
 } from './merge-infra-verdict.mts'
+import { endJobWait, type JobWait, newJobWait } from './pool-critical-waiter.mts'
 import { promoteCheckoutSeeds } from './tsc-seed.mts'
 import { buildReusable, type BuildCache } from './merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -129,7 +130,13 @@ const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url
   probePool(o: { nodes: readonly PoolNode[] }): Promise<{ nodes: PoolNode[] }>
   pickWithLeases(
     state: { nodes: readonly PoolNode[] },
-    o: { job: string; leasePid: number; nodeName?: string; excludeNode?: string },
+    o: {
+      job: string
+      leasePid: number
+      wait: JobWait | null
+      nodeName?: string
+      excludeNode?: string
+    },
     leaseOpts: { store?: object },
   ): { decision: NodeDecision; lease: { id: string } | null }
   selectNode(
@@ -141,6 +148,7 @@ const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url
 }
 type Transact = (o: {
   jobKind: string
+  wait: JobWait | null
   now: number
   select: (view: PlacementLedgerView) => NodeDecision
   lease: () => object
@@ -169,19 +177,20 @@ const errorText = (err: unknown): string => {
  * node was placed; `leaseId` is the placement lease pool-scheduler recorded (the caller MUST releasePoolLease it).
  * In-process: the `pick --json` CLI's own probePool + pickWithLeases, owned by this process (no node child per
  * pick); a ledger-off run gets a fresh process-local store per pick, as each CLI child had. A config / probe throw is
- * reported and is a `pool_scheduler_failed` wait.
+ * reported and is a `pool_scheduler_failed` wait. `wait`: the gate's wait across its picks.
  */
 export async function pickPoolHost({
   node = '',
   excludeNode = '',
-}: { node?: string; excludeNode?: string } = {}): Promise<PickDecision> {
+  wait = null,
+}: { node?: string; excludeNode?: string; wait?: JobWait | null } = {}): Promise<PickDecision> {
   try {
     const state = await scheduler.probePool({ nodes: scheduler.loadPoolConfig() })
     const pin = { ...(node ? { nodeName: node } : {}), ...(excludeNode ? { excludeNode } : {}) }
     const leaseOpts = leasesLib.leasesDisabled()
       ? { store: leasesLib.createMemoryLeaseStore() }
       : {}
-    const pick = { job: 'merge-gate', leasePid: process.pid, ...pin }
+    const pick = { job: 'merge-gate', leasePid: process.pid, wait, ...pin }
     const { decision, lease } = scheduler.pickWithLeases(state, pick, leaseOpts)
     const leaseId = lease ? { leaseId: lease.id } : {}
     // The CLI's JSON line: its scores -> the gate log GATE_PLACEMENT header.
@@ -229,10 +238,12 @@ export async function placeHeadlessRescue({
   probe = scheduler.probePool,
   loadNodes = scheduler.loadPoolConfig,
   transact = leasesLib.transactPlacement,
+  wait = null,
 }: {
   probe?: typeof scheduler.probePool
   loadNodes?: () => PoolNode[]
   transact?: Transact
+  wait?: JobWait | null
 } = {}): Promise<PickDecision> {
   try {
     const nodes = drainUnhealthyGateNodes((await probe({ nodes: loadNodes() })).nodes) // TRAIN-RELIABILITY f
@@ -241,6 +252,7 @@ export async function placeHeadlessRescue({
     const { decision, lease } = transact({
       jobKind: 'merge-gate',
       now,
+      wait,
       select: ({ lastPlacedAt, leases, inflightByNode }) =>
         selectHeadlessRescue(
           leasesLib.withContainerReservations(nodes, leases, now),
@@ -368,7 +380,7 @@ export interface DefaultGateIo {
   readonly sleep?: (ms: number) => Promise<void>
   readonly now?: () => number
   readonly renewLease?: RenewLease
-  readonly headlessRescue?: () => Promise<PickDecision>
+  readonly headlessRescue?: (o: { wait: JobWait }) => Promise<PickDecision>
   /** The sharded gate + the (base, tip) plans its selection reads (merge-tip-plan.mts `plannedShardedGate`): one value, so
    * the gate's held plan and the sharded selection can never live in different registries. Absent = no sharded gate. */
   readonly planned?: PlannedShardedGate | null
@@ -612,8 +624,10 @@ export function makeDefaultGate(
     const leases = new Set<string>()
     // One leased merge-gate pick (`pin`: { node, excludeNode }); `once` skips the bounded transient re-pick.
     const isDropped = () => dropped?.aborted === true
+    // The gate's wait for its node: its picks, the headless rescue and the local fallback after them.
+    const wait = newJobWait('merge-gate', true)
     const place = async (pin: { node?: string; excludeNode?: string }, once = false) => {
-      const pickOnce = () => pickPoolHost(pin)
+      const pickOnce = () => pickPoolHost({ ...pin, wait })
       const pick = once
         ? await pickOnce()
         : await pickWithBoundedWait(pickOnce, {
@@ -642,7 +656,7 @@ export function makeDefaultGate(
     // Headless-first: the scheduler chose `local` / could not place -> any online headless node >= 5% headroom.
     const rescued = async (pick: PickDecision) => {
       if (pick.host || isDropped()) return { pick, placedVia: '' }
-      const rescue = await (io.headlessRescue || placeHeadlessRescue)()
+      const rescue = await (io.headlessRescue || placeHeadlessRescue)({ wait })
       if (rescue.leaseId) leases.add(rescue.leaseId)
       if (!rescue.host) return { pick, placedVia: '' }
       if (pick.leaseId) drop(pick.leaseId)
@@ -660,6 +674,7 @@ export function makeDefaultGate(
         : await leaseLocalGate({
             reason: mode === 'off' ? 'remote_gate_off' : 'no_remote_eligible',
             label,
+            wait,
           })
       return {
         unlease,
@@ -679,9 +694,13 @@ export function makeDefaultGate(
       : pinned || (hint === 'local' ? 'local' : '')
     // The ONE placement of a gate's first node: shard 1 of a zero-node sharded start, or the single-node gate.
     const placeTarget = async (): Promise<{ pick: PickDecision; placedVia: string }> => {
-      const pinnedPick = target ? await place({ node: target }, target !== 'local') : null
-      if (pinnedPick && target === 'local') return { pick: pinnedPick, placedVia: '' }
-      return rescued(pinnedPick?.action === 'place' ? pinnedPick : await place({}))
+      try {
+        const pinnedPick = target ? await place({ node: target }, target !== 'local') : null
+        if (pinnedPick && target === 'local') return { pick: pinnedPick, placedVia: '' }
+        return await rescued(pinnedPick?.action === 'place' ? pinnedPick : await place({}))
+      } finally {
+        endJobWait(wait)
+      }
     }
     // Sharded gate with no shard node at start: shard 1 goes exactly where this single-node gate would run it.
     const placeFirst = async (): Promise<FirstShard> => {
@@ -785,7 +804,11 @@ export function makeDefaultGate(
         // dead node's lease goes now.
         if (pick?.leaseId) drop(pick.leaseId)
         const failed = host
-        pick = attempt === 0 ? await place({ excludeNode: failed }, true) : null
+        try {
+          pick = attempt === 0 ? await place({ excludeNode: failed }, true) : null
+        } finally {
+          endJobWait(wait)
+        }
         host = pick?.action === 'place' && pick.host !== failed ? pick.host : ''
         placedVia = `sibling_retry:${failed}_unreachable`
         if (host) say(`merge-batch: ${fault}; retrying ${label} on sibling ${host}`)

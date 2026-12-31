@@ -349,6 +349,7 @@ async function runOnPoolNode(
     const via = {
       jobKind: 'merge-gate',
       requiredCap: null,
+      wait: null,
       timeoutMs,
       env: ensureKovoTmpEnv(),
       scheduler,

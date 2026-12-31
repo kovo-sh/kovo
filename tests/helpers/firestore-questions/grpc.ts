@@ -2,7 +2,7 @@
  * A few calls in the form of Google's server libraries: gRPC over HTTP/2. The numbers of the fields are those of the published
  * `google/firestore/v1/{firestore,document,write,query}.proto`. An answer is noted as its gRPC status, its words, and how many messages came.
  */
-import type { IncomingHttpHeaders } from 'node:http2'
+import type { ClientHttp2Session, IncomingHttpHeaders } from 'node:http2'
 import type { Calls, Who } from './lab.ts'
 
 const varint = (value: number): Buffer => {
@@ -25,7 +25,33 @@ export interface GrpcCall {
   readonly message: Buffer
 }
 
-export function createGrpc({ place, DB, DOCS, clean, nameOf, tokenOf }: Calls) {
+/** A call of the libraries, open and without a message yet. */
+export async function openCall(
+  { place, DB, tokenOf }: Calls,
+  session: ClientHttp2Session,
+  method: string,
+  who: Who,
+) {
+  const token = await tokenOf(who)
+  return session.request({
+    ':method': 'POST',
+    ':path': `/google.firestore.v1.Firestore/${method}`,
+    'content-type': 'application/grpc',
+    te: 'trailers',
+    'google-cloud-resource-prefix': DB,
+    'x-goog-request-params': `project_id=${place.project}`,
+    ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+  })
+}
+/** A message with what stands before it: that it is not compressed, and its length. */
+export function framed(message: Buffer): Buffer {
+  const head = Buffer.alloc(5)
+  head.writeUInt32BE(message.length, 1)
+  return Buffer.concat([head, message])
+}
+
+export function createGrpc(calls: Calls) {
+  const { place, DB, DOCS, clean, nameOf } = calls
   const messages = {
     get: (path: string): GrpcCall => ({ method: 'GetDocument', message: part(1, nameOf(path)) }),
     batchGet: (paths: string[]): GrpcCall => ({
@@ -45,20 +71,11 @@ export function createGrpc({ place, DB, DOCS, clean, nameOf, tokenOf }: Calls) {
   }
 
   async function grpc({ method, message }: GrpcCall, who: Who) {
-    const token = await tokenOf(who)
     const session = place.connect()
     try {
+      const call = await openCall(calls, session, method, who)
       return await new Promise<{ status: number; facts: Record<string, unknown> }>((done, fail) => {
         session.on('error', fail)
-        const call = session.request({
-          ':method': 'POST',
-          ':path': `/google.firestore.v1.Firestore/${method}`,
-          'content-type': 'application/grpc',
-          te: 'trailers',
-          'google-cloud-resource-prefix': DB,
-          'x-goog-request-params': `project_id=${place.project}`,
-          ...(token === null ? {} : { authorization: `Bearer ${token}` }),
-        })
         const parts: Buffer[] = []
         let status = 0
         let end: IncomingHttpHeaders = {}
@@ -77,9 +94,7 @@ export function createGrpc({ place, DB, DOCS, clean, nameOf, tokenOf }: Calls) {
           const grpcStatus = Number(end['grpc-status'])
           done({ status, facts: { grpcStatus, grpcMessage: clean(words), answers } })
         })
-        const head = Buffer.alloc(5)
-        head.writeUInt32BE(message.length, 1)
-        call.end(Buffer.concat([head, message]))
+        call.end(framed(message))
       })
     } finally {
       session.close()

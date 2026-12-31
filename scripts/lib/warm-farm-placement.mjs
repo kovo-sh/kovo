@@ -64,6 +64,7 @@ import {
   transactPlacement,
   withContainerReservations,
 } from './pool-leases.mjs'
+import { endJobWait, newJobWait, standJobWait } from './pool-critical-waiter.mts'
 import { LIBPOD_SCOPE_GLOB } from './pool-podman-probe.mts'
 import { sandboxAdmits } from './pool-registry.mts'
 import { execFilePromise } from './pool-remote-run.mts'
@@ -256,6 +257,7 @@ export function reserveSlot({
   state = null,
   topology = null,
   registry = null,
+  wait = null,
   leaseOpts = {},
 }) {
   const env = leaseOpts.env ?? process.env
@@ -294,7 +296,7 @@ export function reserveSlot({
     return refused.length > 0 ? { ...d, rejected: [...refused, ...(d.rejected ?? [])] } : d
   }
   const lease = () => leaseSpec(jobKind, ttlMs, needGb, app)
-  const res = transactPlacement({ ...leaseOpts, now, jobKind, select, lease })
+  const res = transactPlacement({ ...leaseOpts, now, jobKind, select, lease, wait })
   return { decision: res.decision, lease: res.lease }
 }
 
@@ -313,16 +315,23 @@ export async function acquireSlot({ probe, waitMs = 0, pollMs = PLACEMENT_POLL_M
   const env = spec.leaseOpts?.env ?? process.env
   const ramGb = spec.ramGb ?? peakRssReservation({ app, jobKind, env }).ramGb
   const deadline = Date.now() + waitMs
-  for (;;) {
-    const state = probe ? await probe() : null
-    const { decision: d, lease } = reserveSlot({ ...spec, jobKind, ttlMs, ramGb, state })
-    if (d?.action === 'place') {
-      const node = d.node
-      return { node, host: d.host ?? node, leaseId: lease?.id ?? null, jobKind, ttlMs, ramGb, app }
+  const wait = newJobWait(jobKind, true)
+  try {
+    for (;;) {
+      const state = probe ? await probe() : null
+      const { decision: d, lease } = reserveSlot({ ...spec, jobKind, ttlMs, ramGb, state, wait })
+      if (d?.action === 'place') {
+        const node = d.node
+        const host = d.host ?? node
+        return { node, host, leaseId: lease?.id ?? null, jobKind, ttlMs, ramGb, app }
+      }
+      if (d?.action === 'refuse' || Date.now() >= deadline)
+        return { node: null, reason: d?.reason ?? 'pool_saturated', rejected: d?.rejected ?? [] }
+      standJobWait(wait, { env })
+      await sleep(pollMs)
     }
-    if (d?.action === 'refuse' || Date.now() >= deadline)
-      return { node: null, reason: d?.reason ?? 'pool_saturated', rejected: d?.rejected ?? [] }
-    await sleep(pollMs)
+  } finally {
+    endJobWait(wait, { env })
   }
 }
 

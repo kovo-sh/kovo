@@ -31,6 +31,8 @@ export type PrecomputedOutcome =
   | { readonly kind: 'fail'; readonly detail: string }
   /** The check could not reach a verdict (crash, timeout, unreadable registry): the merge gate stays authoritative. */
   | { readonly kind: 'fault'; readonly detail: string }
+  /** It runs beside the session, on the same head. */
+  | { readonly kind: 'running'; readonly detail: string }
   /** Nothing to run in this tree (e.g. a branch cut before the check existed). */
   | { readonly kind: 'not-applicable'; readonly detail: string }
 
@@ -55,6 +57,8 @@ function outcomeTag(o: PrecomputedOutcome): string {
       return 'FAIL'
     case 'fault':
       return 'NO VERDICT'
+    case 'running':
+      return 'RUNNING'
     case 'not-applicable':
       return 'NOT RUN'
     default:
@@ -71,7 +75,7 @@ export function reviewerTurnHygieneLines(): string[] {
     '- NEVER run `sleep` longer than 15s, `sleep N && check` loops, or any multi-minute polling / waiting inside a',
     '  review turn: an idle turn expires the prompt cache and re-bills the whole brief. Run each command in the',
     '  foreground and read its result directly.',
-    '- Do NOT re-run a full suite listed as PASS in the receipt above for the same head: the host already ran it and',
+    '- Do NOT re-run a full suite listed as PASS or RUNNING in the receipt above for the same head: the host runs it and',
     '  re-runs the post-review gates on your commits after you exit.',
     '- Testing stays unrestricted: run targeted short pins for every bypass probe you build, e.g.',
     "  `node --test --test-name-pattern '<pattern>' <test file>` or your own throwaway test file. Re-run a full suite",
@@ -79,6 +83,9 @@ export function reviewerTurnHygieneLines(): string[] {
     '',
   ]
 }
+
+const receiptLine = (c: PrecomputedCheck): string =>
+  `- ${outcomeTag(c.outcome)} \`${c.command}\` (${c.label}; ${c.where}): ${oneLine(c.outcome.detail)}`
 
 /** The receipt section for the reviewer's initial prompt (`head` = the commit the checks judged). */
 export function formatPrecomputedReceipt(
@@ -89,10 +96,25 @@ export function formatPrecomputedReceipt(
   return [
     `## Host-precomputed deterministic checks (receipt at \`${head.slice(0, 12)}\`)`,
     'The host ran these BEFORE starting this session; their verdicts are recorded facts, not claims to re-derive:',
-    ...checks.map(
-      c =>
-        `- ${outcomeTag(c.outcome)} \`${c.command}\` (${c.label}; ${c.where}): ${oneLine(c.outcome.detail)}`,
-    ),
+    ...checks.map(receiptLine),
+    '',
+    ...reviewerTurnHygieneLines(),
+  ]
+}
+
+/** The receipt of a session whose checks run beside it (kovo-dispatch-kernel-steps.mts): no verdict is claimed. */
+export function besideReviewReceiptLines(worktree: string, head: string): string[] {
+  const detail = 'no verdict yet; the host ends this session if it fails'
+  const running = (c: PrecomputedCheck): PrecomputedCheck => ({
+    ...c,
+    where: 'host, beside this session',
+    outcome: c.outcome.kind === 'not-applicable' ? c.outcome : { kind: 'running', detail },
+  })
+  const guard = kernelFastGuardCheck({ kind: 'pass', checks: 0, suites: 0 })
+  return [
+    `## Deterministic checks the host runs beside this session (on \`${head.slice(0, 12)}\`)`,
+    'They started with this session, and your verdict counts only if they pass. Do NOT run them yourself:',
+    ...[...fuzzPrecheckReceipts(worktree), guard].map(running).map(receiptLine),
     '',
     ...reviewerTurnHygieneLines(),
   ]

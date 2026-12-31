@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
 import { WAIT_AGAIN } from './agent-wait.mjs'
+import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
@@ -17,7 +18,7 @@ import { personaViews, planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
-import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
+import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { goneScan, isScanAtWork, readScan, recordScan, scanEnd, stoppedScan } from './scan-record.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -288,12 +289,7 @@ async function listRuns(ctx, flags, emit) {
   if (flags.project && !UUID_RE.test(flags.project)) throw usage('--project must be a project id (UUID).', RUNS_LIST)
   const conn = connect(ctx, flags)
   const workspace = await rpcCall(ctx, conn, 'workspaceData', undefined)
-  let runs = (workspace?.recentRuns ?? []).map(r => ({ ...r, createdAt: r.startedAt }))
-  if (runs.length) {
-    // The run-shell index lists every run in the workspace (newest first), not just the recent 15.
-    const shell = await rpcCall(ctx, conn, 'runShellData', { runId: runs[0].id })
-    if (Array.isArray(shell?.runs) && shell.runs.length) runs = shell.runs
-  }
+  let runs = await everyRun(ctx, conn, (workspace?.recentRuns ?? []).map(r => ({ ...r, createdAt: r.startedAt })))
   if (flags.project) runs = runs.filter(r => r.projectId === flags.project)
   runs = runs.slice(0, limit)
   if (emit) {
@@ -336,10 +332,15 @@ export function cmdRunsInspect(ctx, flags, positionals) {
     const seenLive = liveVerifiedSentence(live, 'data.run.liveVerified.findings')
     const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}${auto}`
       + (seenLive ? ` ${seenLive}` : '')
+    // A run that is still at work has no results to open.
+    const link = runTurn(data).kind === 'over' ? await dashboardLink(ctx, conn, runId) : null
     if (emit) {
       const shown = shownScans(resolveHome(ctx, flags.dir), [data])
-      const payload = { runId, run: summary, hold, pendingApprovals: pendingApprovals(data), autoApproved, nextCommands: next, ...shown }
-      return emit('ok', message, payload, next)
+      const payload = {
+        runId, run: summary, hold, pendingApprovals: pendingApprovals(data), autoApproved, nextCommands: next, ...shown,
+        ...(link === null ? {} : { dashboardLink: link.dashboardLink }),
+      }
+      return emit('ok', link === null ? message : message + openResults(link), payload, next)
     }
     ctx.out(`${scanBlock(resolveHome(ctx, flags.dir), [data], screenOf(process.stdout, ctx)).join('\n')}\n`)
     printSummary(ctx, summary)
@@ -349,6 +350,7 @@ export function cmdRunsInspect(ctx, flags, positionals) {
     }
     if (question) ctx.out(`\n${question}`)
     for (const fix of next) ctx.out(`Next      : ${fix.command}  (${fix.text})`)
+    if (link !== null) ctx.out(viewLine(link))
     return 0
   })
 }
@@ -390,6 +392,7 @@ async function exportToRepo(ctx, flags, conn, data, live, sarifContent, endedAt)
       reportable: sarifReportableFindings(sarifContent),
       repo: flags.repo === undefined ? { kind: 'auto' } : { kind: 'flag', repo: flags.repo },
       endedAt,
+      // A file keeps the bare address: a link that signs in is for the answer alone.
       dashboardUrl: `${conn.origin}/runs/${data?.run?.id}`,
       reproductions,
       live,
@@ -651,14 +654,17 @@ async function scan(ctx, flags, emit) {
   }
 
   if (flags.wait === false) {
-    const url = `${conn.origin}/runs/${runId}`
+    const shown = emit ? await shownNow(ctx, conn, home, runId) : {}
+    const link = await dashboardLink(ctx, conn, runId)
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
-        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${WAIT_AGAIN}${personaHint(personas)}`
-      const shown = await shownNow(ctx, conn, home, runId)
-      return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url, ...shown })
+        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${WAIT_AGAIN}${personaHint(personas)}${openScan(link)}`
+      const { dashboardLink } = link
+      return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, dashboardLink, ...shown })
     }
+    // Scripts read the run id from stdout.
     ctx.out(runId)
+    ctx.err(viewLine(link))
     return 0
   }
 
@@ -753,8 +759,9 @@ export const serverGoneText = (runId, error) =>
  * The answer about a run that waits for the user or is over, for `kovo scan` and `kovo wait`: what the scan was asked comes from its
  * record, or is what a scan does without options.
  * @param {string} command who answers @param {any} data its `runData` @param {string | null} endedAt null: it may have ended before
+ * @param {string} [more] what the message says besides, before the link that it ends with
  */
-export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) {
+export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, more = '') {
   const { id: runId } = data.run
   const home = resolveHome(ctx, flags.dir)
   const { failOn, sarif: sarifFile, markdown, ...asked } = readScan(home, runId)?.asked ?? {
@@ -762,13 +769,16 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) 
     ...{ target: null, personas: null, sarif: null, markdown: null },
   }
   const { budget, personas } = asked
-  const url = `${conn.origin}/runs/${runId}`
   const shown = emit ? shownScans(home, [data]) : {}
   const turn = runTurn(data)
   const end = scanEnd(runId, data)
-  if (turn.kind !== 'over') nameEnd(ctx, home, end)
-  if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, { ...asked, url, ...shown })
-  if (turn.kind === 'scope_open') return scopeOpen(ctx, emit, home, runId, { ...asked, url, ...shown })
+  if (turn.kind !== 'over') {
+    const link = await dashboardLink(ctx, conn, runId)
+    const extra = { ...asked, dashboardLink: link.dashboardLink, ...shown }
+    nameEnd(ctx, home, end)
+    if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, extra, more, link)
+    return scopeOpen(ctx, emit, home, runId, extra, more, link)
+  }
   const written = {}
   const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
   if (sarifFile !== null) written.sarif = writeOutput(ctx, sarifFile, sarif.content)
@@ -785,11 +795,15 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) 
   const exitCode = determineExitCode(reportable, failOn, data.run.status)
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
+  const link = await dashboardLink(ctx, conn, runId)
   nameEnd(ctx, home, end)
   if (emit) {
-    const found = { ...summary, runId, budget, target: asked.target, personas, failOn, url, reports: written, export: exported, ...shown }
+    const found = {
+      ...summary, runId, budget, target: asked.target, personas, failOn, dashboardLink: link.dashboardLink, reports: written,
+      export: exported, ...shown,
+    }
     const message = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)
-    return emit(SCAN_STATUS[exitCode], `${message}${personas === null ? '' : personaHint(personas)}`, found)
+    return emit(SCAN_STATUS[exitCode], `${message}${personas === null ? '' : personaHint(personas)}${more}${openResults(link)}`, found)
   }
   printSummary(ctx, summary)
   if (routes) ctx.out(`Routes    : ${routes}`)
@@ -797,23 +811,30 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) 
   ctx.out('')
   for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)
   ctx.out(exportLine(exported))
-  ctx.out(`View      : ${url}`)
+  ctx.out(viewLine(link))
   const failedAt = exitCode === 2 ? `FAIL (verified findings >= ${failOn})` : `INCOMPLETE (run ${summary.status})`
   ctx.out(`Result    : ${exitCode === 0 ? 'PASS' : failedAt}`)
   return exitCode
 }
 
-/** The run has not begun: nobody approved what it may scan, which `kovo scan` does itself unless it is cut off before. */
-function scopeOpen(ctx, emit, home, runId, extra) {
+/**
+ * The run has not begun: nobody approved what it may scan, which `kovo scan` does itself unless it is cut off before.
+ * @param {string} more @param {import('./dashboard-link.mjs').ShownLink} link
+ */
+function scopeOpen(ctx, emit, home, runId, extra, more, link) {
   const cutOff = readScan(home, runId) !== null
   const message = cutOff
     ? `Run ${runId} has not begun: the \`kovo scan\` that made it was cut off before that. Stop it, then run the same scan again.`
-    : `Run ${runId} has not begun: somebody has to approve in the dashboard what it may scan, at ${extra.url}.`
+    : `Run ${runId} has not begun: somebody has to approve in the dashboard what it may scan.`
   const text = cutOff ? 'Stop the run, then run the same scan again' : 'Stop the run instead'
   const fixes = [{ text, command: kovoCommand(['runs', 'stop', runId]) }]
-  if (emit) return emit(cutOff ? 'error' : 'needs_human', message, { runId, ...extra, status: 'waiting' }, fixes)
+  if (emit) {
+    const said = `${message}${more}${openScan(link)}`
+    return emit(cutOff ? 'error' : 'needs_human', said, { runId, ...extra, status: 'waiting' }, fixes)
+  }
   ctx.err(message)
   for (const fix of fixes) ctx.err(`  ${fix.text}: ${fix.command}`)
+  ctx.err(viewLine(link))
   return 1
 }
 
@@ -839,17 +860,19 @@ function personaHint(p) {
  * The run is held, so the wait for it is over: `needs_human` (exit 3 of `kovo scan`) whose message carries the approval text or the
  * spent budget for the agent to relay, and whose remediation names the exact `kovo runs …` command for each answer.
  * @param {import('./run-hold.mjs').RunHold} hold a hold other than `none`
+ * @param {string} more @param {import('./dashboard-link.mjs').ShownLink} link
  */
-function runHeld(ctx, emit, command, runId, data, hold, extra) {
+function runHeld(ctx, emit, command, runId, data, hold, extra, more, link) {
   const question = holdQuestion(runId, hold)
   const next = nextCommands(runId, data?.run?.status, hold)
   if (emit) {
     const pending = pendingApprovals(data)
     const payload = { runId, ...extra, status: data?.run?.status, hold, pendingApprovals: pending, nextCommands: next, question }
-    return emit('needs_human', question, payload, next)
+    return emit('needs_human', `${question}${more}${openScan(link)}`, payload, next)
   }
   ctx.err(question)
   for (const fix of next) ctx.err(`  ${fix.text}: ${fix.command}`)
+  ctx.err(viewLine(link))
   return agentExitCode(command, 'needs_human')
 }
 
