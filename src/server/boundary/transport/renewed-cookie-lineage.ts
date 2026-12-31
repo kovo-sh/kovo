@@ -9,11 +9,14 @@
  *
  * A session that ends ends the lineage of its vault values for the rest of the run: any cleared cookie, a `401` / `407`,
  * an unreadable `Set-Cookie` plane, or a session cookie re-issued on anything but such a `2xx` (a redirect or an error may
- * hand a signed-out caller a fresh visitor cookie). Only a new vault credential starts another. A value ever seen on a
- * request of another persona, of no persona, or from outside host custody is never attested, whichever came first.
+ * hand a signed-out caller a fresh visitor cookie). A state-changing request that succeeded may itself have been the
+ * sign-out ({@link mayHaveSignedOut}), so it ends the lineage too, re-issued cookie or not. Only a new vault credential
+ * starts another. A value ever seen on a request of another persona, of no persona, or from outside host custody is never
+ * attested, whichever came first.
  * Values are run-scoped broker HMACs; nothing here reads a cookie value or a cookie name's meaning.
  */
 import { cookieSlotDomain } from '../../core/http/cookie-scope.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import type { WireBindingHmac, WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
 import type { CookieSlotScope } from './broker-hop-cookies.ts'
@@ -43,6 +46,8 @@ export interface ScopedCookieMint {
 
 /** What one hop's response did to the session. */
 export interface PersonaStoreResponse {
+  /** The method of the request this hop sent. */
+  readonly method: string
   readonly status: number
   /** The hop answered, or was reached by, a followed redirect. */
   readonly inRedirectChain: boolean
@@ -78,6 +83,17 @@ const FLAT_SCOPE: CookieSlotScope = { path: '/', domain: null }
 const sharesSlot = (held: CookieSlotScope, minted: RenewalLink['scope']): boolean =>
   held.path === minted.path &&
   (held.domain === null || cookieSlotDomain(held.domain) === cookieSlotDomain(minted.domain))
+
+/** RFC 9110 §15.3.2: the request created a resource. */
+const HTTP_CREATED = 201
+/**
+ * Whether the request may have signed the persona out with nothing on the wire to say so: a state-changing method that
+ * succeeded or redirected. The cookie it re-issues, or the one the next read is handed, may then be a visitor's. A
+ * `201` reports a creation instead, and a refusal changed nothing. Not seen here: an app that answers a sign-out with
+ * `201`, or one whose session lapsed on its own before a safe read; a readable `2xx` renewal looks the same on the wire.
+ */
+const mayHaveSignedOut = ({ method, status }: PersonaStoreResponse): boolean =>
+  isStateChangingMethod(method) && status >= 200 && status < 400 && status !== HTTP_CREATED
 
 export class RenewedCookieLedger {
   readonly #renewals = new Map<WireBindingHmac, Renewal>()
@@ -126,12 +142,12 @@ export class RenewedCookieLedger {
     const { mints, status } = response
     for (const { valueHmac } of mints)
       this.#see(valueHmac, hop.altered ? CALLER_PARTY : party, hop.altered)
-    const cleared = response.setCookieTruncated || response.cleared
+    const signedOut = response.setCookieTruncated || response.cleared || mayHaveSignedOut(response)
     const continues = isHttp2xxStatus(status) && !response.inRedirectChain
     const reissued = mints.some(m => hop.vaultCookies.has(m.name))
-    const ended = cleared || status === 401 || status === 407 || (reissued && !continues)
-    // An altered hop's refusal says nothing about the session; a clear still ends the one it carried.
-    if (hop.altered ? cleared && carried.size > 0 : ended) {
+    const ended = signedOut || status === 401 || status === 407 || (reissued && !continues)
+    // An altered hop's refusal says nothing about the session; a clear or a sign-out still ends the one it carried.
+    if (hop.altered ? signedOut && carried.size > 0 : ended) {
       const roots = [...carried.values()].map(({ root }) => root)
       for (const root of [...roots, ...hop.vaultCookies.values()])
         this.#ended.add(this.#endedKey(hop, root))

@@ -83,6 +83,13 @@ function slidingApp(variant: Variant, renews: boolean) {
       res.writeHead(302, { location: '/', 'set-cookie': `sid=${next}; Path=/; HttpOnly` })
       return void res.end()
     }
+    // `/leave` signs out: a `200` with a fresh visitor cookie, or a bare `204` that leaves the dead cookie in place.
+    if (variant === 'expires' && url.pathname.startsWith('/leave')) {
+      if (sid !== null) sessions.set(sid, null)
+      sessions.set(next, null)
+      if (url.pathname === '/leave/silent') return void res.writeHead(204).end()
+      return reply(200, { ok: true })
+    }
     // `/admin/step-up` hands out an elevated cookie that only `/admin` requests carry.
     if (variant === 'step_up' && url.pathname === '/admin/step-up') {
       elevated.add(next)
@@ -226,6 +233,21 @@ await kovo.user(a.id).fetch(doc + '/activity')`
       'the visitor sid rode',
     )
   })
+  for (const path of ['/leave', '/leave/silent'])
+    it(`public data read after a sign-out that clears no cookie stays public: POST ${path}`, async t => {
+      const { rt, wire } = await rig(t, 'expires', ['t1', 't1'])
+      const script = `${fieldScope(false)}
+await kovo.user(a.id).fetch('${path}', { method: 'POST' })
+await kovo.user(a.id).fetch(doc + '/activity')
+await kovo.user(a.id).fetch(doc + '/activity')`
+      const out = await rt.kernel.runProofScript({ ...FIELD, script })
+      assert.equal(out.confirmed, false, why(out))
+      assert.equal(out.reasonCode, 'anon_public_veto', why(out))
+      assert.ok(
+        wire.some(w => w.user === null && w.sid?.startsWith('renewed-')),
+        'the visitor sid rode',
+      )
+    })
   it('a step-up cookie at another path never borrows the masks of the un-elevated session', async t => {
     const { rt, wire } = await rig(t, 'step_up', ['t1', 't1'])
     const script = `${plant}
@@ -269,6 +291,8 @@ interface HopSpec {
   /** Names the jar supplied (default: every pair whose value is not the vault's). */
   readonly jarNames?: readonly string[]
   readonly setCookie?: readonly string[]
+  /** Default `GET`. */
+  readonly method?: string
   readonly status?: number
   readonly guestSession?: string
   readonly withheld?: boolean
@@ -302,6 +326,7 @@ function broker() {
               inRedirectChain: spec.inRedirectChain === true,
               jarCookieNames,
               credentialsWithheld: spec.withheld === true,
+              method: spec.method ?? 'GET',
               status: spec.status ?? 200,
               setCookieTruncated: spec.truncated === true,
             }
@@ -496,6 +521,39 @@ describe('renewed cookie lineage in broker custody', () => {
     assert.equal(kind({ vault, cookies: { sid: 'unknown-9', xsrf: 'c2' } }), 'unbound')
     hop({ vault, cookies: { sid: 'r1', xsrf: 'c2' }, status: 302, setCookie: ['sid=anon'] })
     assert.equal(kind({ vault, cookies: { sid: 'anon', xsrf: 'c2' } }), 'unbound')
+  })
+  it('refusal 5d: a state-changing request that succeeded may be a sign-out, re-issued cookie or not', () => {
+    const rows: readonly [string, number, boolean][] = [
+      ['POST', 200, false],
+      ['post', 200, false],
+      ['DELETE', 204, false],
+      ['PUT', 202, false],
+      ['POST', 302, false],
+      // The owner's own creations, refused writes and plain reads go on renewing the session.
+      ['POST', 201, true],
+      ['POST', 403, true],
+      ['POST', 422, true],
+      ['GET', 200, true],
+      ['HEAD', 204, true],
+    ]
+    for (const [method, status, keeps] of rows)
+      for (const reissues of status < 300 ? [true, false] : [false])
+        for (const from of [ROOT, 'r1']) {
+          const label = JSON.stringify([method, status, reissues, from])
+          const { hop, kind } = broker()
+          hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+          const setCookie = reissues ? ['sid=r2'] : []
+          hop({ cookies: { sid: from }, method, status, setCookie })
+          const held = reissues ? 'r2' : 'r1'
+          const want = keeps ? 'renewed_persona' : 'unbound'
+          assert.equal(kind({ cookies: { sid: held }, setCookie: ['sid=r3'] }), want, label)
+          assert.equal(kind({ cookies: { sid: 'r3' } }), want, label)
+        }
+    // A sign-out sent beside a caller credential still ends the session whose cookie it carried.
+    const { hop, kind } = broker()
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+    hop({ cookies: { sid: 'r1' }, method: 'POST', input: { callerAuthHeaderNames: ['x-api-key'] } })
+    assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound')
   })
   it('refusal 6: a cookie from another store or another persona, after a jar mix-up included', () => {
     const { hop, kind } = broker()

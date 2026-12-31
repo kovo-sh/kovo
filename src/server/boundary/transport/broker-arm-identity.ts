@@ -99,6 +99,8 @@ export interface HopWireAuthInput {
     BrokerHttpRequest,
     'session' | 'hostCookieSlotSwap' | 'hostOnlyVaultAtom' | 'hostOmitCredentialAtoms'
   >
+  /** The method the hop sent. */
+  readonly method: string
   readonly secrets: readonly NamedSecret[]
   readonly rawResponseHeaders: IncomingHttpHeaders
   readonly nowMs: number
@@ -176,7 +178,10 @@ function wireAuthInputOf(hop: HopWireAuthInput, inRedirectChain: boolean): WireA
 }
 
 /** The jar the hop rode. DJ-7 S2: a round control / closure jar stamps guest cookies by provenance (never by name). */
-function wireAuthJarOf({ s, req }: HopWireAuthInput, inRedirectChain: boolean): WireAuthJar {
+function wireAuthJarOf(
+  { s, req, method }: HopWireAuthInput,
+  inRedirectChain: boolean,
+): WireAuthJar {
   if (req.session !== undefined && isRoundEphemeralJarSessionKey(req.session))
     return { kind: 'round_ephemeral', session: req.session }
   if (!s.includePersona) return { kind: 'visitor' }
@@ -190,6 +195,7 @@ function wireAuthJarOf({ s, req }: HopWireAuthInput, inRedirectChain: boolean): 
     jarCookieNames: s.wireCredentialProvenance.jarCookieNames,
     credentialsWithheld:
       req.hostOnlyVaultAtom !== undefined || req.hostOmitCredentialAtoms !== undefined,
+    method,
     status: s.response.status,
     inRedirectChain,
     setCookieTruncated: s.response.setCookieLineTruncated === true,
