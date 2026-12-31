@@ -7,11 +7,10 @@ import {
   invalid,
   metadataAfter,
   notFound,
-  required,
 } from './fields.mjs'
 import { isObject } from '../lab-sign-in/jwt.mjs'
 import { pageOf } from './lists.mjs'
-import { failed, optional, timeText, wrongField } from './sessions.mjs'
+import { failed, optional, required, timeText, wrongField } from './sessions.mjs'
 import { endSessions, newNumber, newOrganization } from './store.mjs'
 
 /** @typedef {import('./fields.mjs').Fields} Fields */

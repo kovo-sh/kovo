@@ -29,13 +29,6 @@ export function assertKept(asked, kept, what) {
 /** A text that may be empty, such as a name. @param {Fields} asked @param {string} name */
 export const textOrNull = (asked, name) => (asked[name] === '' ? '' : optional(asked, name))
 
-/** A field that must be there. @param {Fields} asked @param {string} name @returns {string} */
-export function required(asked, name) {
-  const value = optional(asked, name)
-  if (value === null) throw wrongField(`${name}_string_required`, `${name} must be a string.`)
-  return value
-}
-
 /** @param {Fields} asked @param {string} name @returns {boolean | null} */
 export function flag(asked, name) {
   const value = asked[name] ?? null

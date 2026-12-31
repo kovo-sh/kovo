@@ -121,8 +121,12 @@ test('what the lab does not offer is refused on a page, by name in the log', asy
   }
   const field = 'invalid_request_parameters'
   const code = { grant_type: 'authorization_code' }
-  assert.deepEqual(await grant({ grant_type: 'password' }), [400, 'invalid_request', undefined])
-  assert.match(lab.log.at(-1), /call="authenticate" status=400 code="invalid_request password"/)
+  const totp = 'urn:workos:oauth:grant-type:mfa-totp'
+  assert.deepEqual(await grant({ grant_type: totp }), [400, 'invalid_request', undefined])
+  assert.match(
+    lab.log.at(-1),
+    /call="authenticate" status=400 code="invalid_request urn:.*:mfa-totp"/,
+  )
   assert.deepEqual(await grant({}), [422, field, 'grant_type_string_required'])
   assert.deepEqual(await grant({ grant_type: 'other' }), [422, field, 'grant_type_required'])
   assert.deepEqual(await grant(code), [422, field, 'code_string_required'])

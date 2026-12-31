@@ -1,7 +1,8 @@
 /**
  * Rung-1 (<5s, $0, no mocks): the kernel `*RejectCode` unions are type-only (erasing them leaves the emitted JavaScript
  * token-identical), omitting or misspelling a code in a registry table is a compile error, and the repo invariant
- * catches a registry whose totality clause is dropped or weakened.
+ * catches a registry whose totality clause is dropped or weakened, and an oracle union that is open or that no registry
+ * classifies.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -107,6 +108,54 @@ test('the invariant holds on this checkout and fails when a registry drops or we
     const found = invariant.check(withText(ctx, rel, weakened))
     assert.ok(found.length > 0 && found.every(v => v.startsWith(rel)), found.join('\n'))
   }
+})
+
+test('the invariant fails on an oracle union no registry classifies, one left open, and a code excluded by all', () => {
+  const ctx = createRepoContext(ROOT)
+  const oracle = 'src/server/kernel/oracles/self-grant/types.ts'
+  const text = ctx.read(oracle)
+  const withUnion = (decl: string) =>
+    invariant.check(
+      withText(
+        ctx,
+        oracle,
+        `${text}\ntype Spelled = \`twin_\${string}\`\nexport type StrayRejectCode = ${decl}\n`,
+      ),
+    )
+  // A new union nothing imports compiles; only the known code beside the new one is registered.
+  const [stray, ...rest] = withUnion("'chain_order' | 'stray_code'")
+  assert.deepEqual(rest, [])
+  assert.ok(stray?.startsWith(`${oracle}: StrayRejectCode has codes no registry`), stray)
+  assert.match(stray, /totally: stray_code;/)
+  for (const open of [
+    'string',
+    "'chain_order' | `twin_${string}`",
+    "Exclude<string, 'ok'>",
+    'BridgeRejectCode | Spelled',
+  ]) {
+    const found = withUnion(open)
+    assert.equal(found.length, 1, open)
+    assert.match(found[0]!, /StrayRejectCode is not a closed union/)
+  }
+  // Closed over registered codes, however it is composed.
+  for (const closed of [
+    "'chain_order'",
+    'TwinRejectCode | BridgeRejectCode',
+    "Exclude<'chain_order' | 'confirmed', 'confirmed'>",
+  ])
+    assert.deepEqual(withUnion(closed), [], closed)
+
+  // `tsc` accepts a registry that excludes a code as another registry's although no table lists it.
+  const registry = `${REGISTRIES}/self-role-grant.ts`
+  const source = ctx.read(registry)
+  const dropped = source
+    .replace(/^ {2}unknown_custody: .*\n/m, '')
+    .replace('SharedRejectCode | RbacRegisteredRejectCode', "$& | 'unknown_custody'")
+  assert.equal(dropped.includes("unknown_custody: '"), false)
+  assert.ok(dropped.includes("| 'unknown_custody'"))
+  const found = invariant.check(withText(ctx, registry, dropped))
+  assert.ok(found.length > 0)
+  for (const v of found) assert.match(v, /RejectCode has codes .* totally: unknown_custody;/)
 })
 
 test('codes registered when their emitters were typed keep the class they already resolved to', () => {

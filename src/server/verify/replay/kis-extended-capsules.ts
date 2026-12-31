@@ -2,7 +2,8 @@
  * C103-W0-D: Kernel-Input Snapshot capsules for the scenario oracle families whose kernel input is neither exchange
  * facts nor a `CausalProofRequest`: `same_tenant_refused_then_done` (tracked Residual Heuristic Debt until it migrates
  * to `CausalProofRequest`), `economic_conservation` (`kis-conservation-capsule.ts`), `query_differential`
- * (`kis-query-differential-capsule.ts`) and `field_scope_rls` (`kis-field-scope-capsule.ts`).
+ * (`kis-query-differential-capsule.ts`), `field_scope_rls` (`kis-field-scope-capsule.ts`) and `self_role_grant`
+ * (`kis-self-grant-capsule.ts`).
  * One `scenario` capsule (a tagged union per family) carries the
  * exact evaluated kernel input, so `evaluateSnapshot(sanitizeKernelInputSnapshot(kis))` re-derives the live verdict
  * offline instead of returning `null`.
@@ -21,6 +22,7 @@ import {
   type HeaderContractVerdict,
   type RefusedThenDoneInput,
 } from '../../kernel/index.ts'
+import type { SelfRoleGrantInput } from '../../kernel/oracles/self-grant/types.ts'
 import type { EnrollmentArm } from '../../kernel/oracles/cross-account-enrollment.ts'
 import { sessionEvidenceTagsOf } from '../../kernel/fact-graph/types.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
@@ -45,6 +47,7 @@ import {
   replayFieldScopeRound,
   type KisFieldScopeInput,
 } from './kis-field-scope-capsule.ts'
+import { replaySelfGrantRound, selfGrantInputParses } from './kis-self-grant-capsule.ts'
 import { kisWireExchange, kisWireWitness } from './kis-wire-witness.ts'
 import type { QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -100,6 +103,7 @@ export type KisScenarioCapsule =
       readonly senders?: ArmSenders
     }
   | { readonly family: 'field_scope_rls'; readonly input: KisFieldScopeInput }
+  | { readonly family: 'self_role_grant'; readonly input: SelfRoleGrantInput }
 export type KisScenarioFamily = KisScenarioCapsule['family']
 
 /** A `schemaVersion: 1` scenario capsule (`oracle` = its family, discriminated by `scenario`). */
@@ -119,7 +123,7 @@ interface ScenarioVerdict {
 }
 /**
  * One live scenario kernel evaluation the scenario tap captures: the exact native input + the kernel's verdict
- * (`query_differential` and `field_scope_rls` are captured by their projectors).
+ * (`query_differential`, `field_scope_rls` and `self_role_grant` are captured by their own settlements).
  */
 export type KisScenarioEvaluation =
   | {
@@ -139,11 +143,8 @@ export type KisScenarioEvaluation =
     }
 /** The hydrated native kernel request of a scenario capsule. */
 export type KisScenarioRequest =
-  | { readonly family: 'cross_account_enrollment'; readonly input: CrossAccountEnrollmentInput }
-  | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
+  | Exclude<KisScenarioCapsule, { readonly family: 'economic_conservation' }>
   | { readonly family: 'economic_conservation'; readonly input: EconomicConservationInput }
-  | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
-  | { readonly family: 'field_scope_rls'; readonly input: KisFieldScopeInput }
 
 // ------------------------------------------------------------------------------------------------
 // Capture
@@ -467,6 +468,7 @@ const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
   economic_conservation: true,
   query_differential: true,
   field_scope_rls: true,
+  self_role_grant: true,
 }
 export const isKisScenarioFamily = (oracle: string): oracle is KisScenarioFamily =>
   Object.hasOwn(SCENARIO_FAMILIES, oracle)
@@ -486,6 +488,7 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
     return queryDiffRoundParses(i) && armSendersParse(c.senders)
   if (c.family === 'economic_conservation') return conservationInputParses(i)
   if (c.family === 'field_scope_rls') return fieldScopeInputParses(i)
+  if (c.family === 'self_role_grant') return selfGrantInputParses(i)
   if (c.family === 'cross_account_enrollment')
     return (
       Array.isArray(i.transcript) &&
@@ -528,13 +531,17 @@ export function hydrateScenarioRequest(s: KisScenarioSnapshotV1): KisScenarioReq
   if (c.family === 'same_tenant_refused_then_done') return { family: c.family, input: c.input }
   if (c.family === 'query_differential') return { family: c.family, input: c.input }
   if (c.family === 'field_scope_rls') return { family: c.family, input: c.input }
+  if (c.family === 'self_role_grant') return { family: c.family, input: c.input }
   return { family: c.family, input: hydrateConservationInput(c.input) }
 }
 
 /** The kernel facade members a scenario capsule replays through (the live settlement's own calls). */
 export type ScenarioReplayKernel = Pick<
   BoundKernel,
-  'evaluateSameTenantRefusedThenDone' | 'evaluateUniversalImpact' | 'evaluateFieldScopeRls'
+  | 'evaluateSameTenantRefusedThenDone'
+  | 'evaluateUniversalImpact'
+  | 'evaluateFieldScopeRls'
+  | 'evaluateSelfRoleGrant'
 >
 
 /** Re-evaluate a scenario capsule against the unchanged kernel. */
@@ -550,6 +557,7 @@ export function evaluateScenarioSnapshot(
   }
   if (r.family === 'query_differential') return replayQueryDifferentialRound(r.input)
   if (r.family === 'field_scope_rls') return replayFieldScopeRound(kernel, r.input)
+  if (r.family === 'self_role_grant') return replaySelfGrantRound(kernel, r.input)
   const v =
     r.family === 'same_tenant_refused_then_done'
       ? kernel.evaluateSameTenantRefusedThenDone(r.input)

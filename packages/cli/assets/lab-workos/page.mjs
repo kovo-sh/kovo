@@ -19,7 +19,7 @@ export const proofOf = (
 ) => createHmac('sha256', password).update(`${origin}\n${request}\n${email}`).digest('base64url')
 
 /** @param {number} status @param {string} code @param {string} title @param {string} content HTML of the service's own @returns {Answer} */
-const page = (status, code, title, content) => ({
+export const page = (status, code, title, content) => ({
   status,
   code,
   headers: {

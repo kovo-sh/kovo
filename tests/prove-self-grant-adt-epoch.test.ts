@@ -44,6 +44,7 @@ import {
   type TwinFreshnessFacts,
   type TwinRunLogExchange,
 } from '../src/server/verify/coding-prove/prove-twin-freshness.ts'
+import { replayingKis } from './helpers/self-grant-kis-replay.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const CORPUS = join(import.meta.dirname, 'parity', 'corpus')
@@ -388,6 +389,7 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
         text: JSON.stringify(document),
       },
       skeletonControl: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: twin.principal,
         freshness,
@@ -408,6 +410,7 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
           return kernel.evaluateSelfRoleGrant(i)
         },
       },
+      kis: replayingKis(),
       source: { kind: 'unavailable', reason: 'the premise reads the published schema alone' },
       denialLedger: { invalidatePrincipalEpoch: (a, o, g) => void opened.push([a, o, g]) },
       onCounter: () => undefined,

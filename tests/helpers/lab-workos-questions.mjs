@@ -33,6 +33,8 @@ export const APP = {
   clientId: CLIENT,
   apiKey: KEY,
   host: HOST,
+  // Nobody listens there: the questions ask for no mail.
+  smtp: { host: '127.0.0.1', port: 9 },
   redirectUris: [CALLBACK, 'http://localhost:3000/other?kept=1'],
   signOutUris: [SIGNED_OUT, 'http://localhost:3000/bye'],
   roles: [

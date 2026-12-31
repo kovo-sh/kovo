@@ -25,6 +25,7 @@ import {
   evaluateProtocolStateOracle,
   type ProtocolStateOracleRequest,
 } from '../../src/server/kernel/oracles/protocol-state.ts'
+import type { SelfRoleGrantInput } from '../../src/server/kernel/oracles/self-role-grant.ts'
 import type { RefusedThenDoneInput } from '../../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
 import { assessSignedUrlMintDifferential } from '../../src/server/kernel/support/signed-url-mint.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
@@ -50,6 +51,8 @@ import {
   CRYPTO_SCOPE_ORACLE,
   type CryptoScopeRound,
 } from './clean-twin-mutators-r305-cq-same-resource-forwarded-link-a531203f3fa8.mts'
+import { judgeSelfGrantRound } from './clean-twin-corpus-self-grant-seeds.mts'
+import { SELF_ROLE_GRANT_ORACLE } from './clean-twin-mutators-r305-k2-self-grant.mts'
 import { SQL_CANARY_ORACLE } from './clean-twin-mutators-sql-canary.mts'
 import { ALGEBRAIC_EVAL_ORACLE } from './clean-twin-mutators-r305-bu-malformed-twin-location.mts'
 import { capsuleVerdict } from './clean-twin-obligation.mts'
@@ -163,6 +166,8 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       return judgeEvalRound(subject.input as AlgebraicEvalRound)
     case WIRE_RBAC_CORE_ORACLE:
       return judgeWireRbacRound(subject.input as WireRbacRound)
+    case SELF_ROLE_GRANT_ORACLE:
+      return judgeSelfGrantRound(subject.input as SelfRoleGrantInput)
     case CRYPTO_SCOPE_ORACLE:
       return judgeCryptoScopeRound(subject.input as CryptoScopeRound)
     default:
@@ -312,6 +317,8 @@ interface ScopedLane {
  *   an idempotency store answered);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
  *   mutators (a refusal on a non-canonical spelling);
+ * - `self-grant`: the value-reversal `self_role_grant` TP rounds, rewritten only by the Family K2 mutators (a redirected
+ *   form write that granted nothing, or a round that no longer shows it did);
  * - `crypto-scope`: the `cryptographic_scope_replay` TP cases, rewritten only by the Family CQ mutators (the source only
  *   opens the replayed object by the link it already holds);
  * - `eval-round`: the `algebraic_eval` TP rounds that credit a `Location`, rewritten only by the Family BU mutators (a
@@ -370,6 +377,7 @@ export function fuzzScopedSeeds(
     | 'sqlCanary'
     | 'multipartCsrf'
     | 'wireRbac'
+    | 'selfGrant'
     | 'cryptoScope'
     | 'evalRound'
     | 'clickjacking'
@@ -450,6 +458,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.wireRbac,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bi_wire_rbac_binding',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'self-grant',
+      fixtures: corpus.selfGrant,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_k2_self_grant_prg',
       ),
       evaluate: evaluateFuzzSubject,
     },

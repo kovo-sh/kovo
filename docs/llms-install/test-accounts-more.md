@@ -62,7 +62,7 @@ link or code" below.
 
 An app that signs in with WorkOS gets its accounts from `workos.accounts` in `.kovo/lab.json` (see `kovo guide workos`). Add them all at
 once with `--all-lab-accounts`, or one by one with no other flag than their email and password: they sign in on the lab's own sign-in
-page. Here `persona.tenant` and `persona.privilege` also decide the account's organization and role in the lab.
+page, or on the app's form when the block says `"signInPage": "app"`. Here `persona.tenant` and `persona.privilege` also decide the account's organization and role in the lab.
 
 An app that runs Better Auth itself keeps its accounts in its own database: create them in the seed. In production it takes three
 sign-ins or sign-ups in 10 seconds, so a seed that signs people up through the app has to wait (`kovo guide better-auth`).

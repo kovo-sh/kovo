@@ -315,7 +315,7 @@ export const NEON = Object.freeze({
   appFolders: [],
   beside: () => [],
   more: { containers: [], volumes: [{ name: PACKAGES_VOLUME, what: PACKAGES }] },
-  signInVia: 'form',
+  signInVia: () => 'form',
   accountsAt: 'neon.auth.accounts',
   accounts: accountsOf,
   refuses,

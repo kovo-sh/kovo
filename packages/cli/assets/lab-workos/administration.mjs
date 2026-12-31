@@ -5,8 +5,7 @@
 import { createMemberships } from './memberships.mjs'
 import { createOrganizations } from './organizations.mjs'
 import { json } from './page.mjs'
-import { failed, fieldsOf } from './sessions.mjs'
-import { isSameText } from './store.mjs'
+import { assertKey, fieldsOf } from './sessions.mjs'
 import { createUsers } from './users.mjs'
 
 /**
@@ -125,8 +124,7 @@ export function administration({ settings, store, now }) {
     {
       call,
       answer({ authorization, last, query, body, contentType }) {
-        if (!isSameText(/^Bearer (.+)$/i.exec(authorization)?.[1], settings.apiKey))
-          throw failed(401, 'unauthorized', 'Unauthorized')
+        assertKey(settings.apiKey, authorization)
         return answer({ id: decoded(last), query, fields: () => fieldsOf(body, contentType) })
       },
     },

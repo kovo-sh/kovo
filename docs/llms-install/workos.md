@@ -48,7 +48,44 @@ because it signs its users in from the browser alone. The scan covers only what 
 
 New `accounts` are made at the next boot; those there stay as they are. To change one, run `kovo lab down --json` (it deletes the lab's
 data) and boot again. After the boot add them all with `kovo persona add --all-lab-accounts --json`. Kovo's own browser signs them in on the
-lab's sign-in page.
+lab's sign-in page, or on the app's own form (next section).
+
+## An app with a sign-in form of its own
+
+Look in the app's code for `authenticateWithPassword` or `authenticateWithMagicAuth`. An app that calls one of them shows its own form and
+never leads to WorkOS's page. The lab answers these calls too. Say so in the block:
+
+```json
+{
+  "workos": {
+    "signInPage": "app",
+    "redirectUris": ["/callback"],
+    "passwordResetUrl": "/reset-password",
+    "accounts": [
+      {
+        "email": "ada@app-a.test",
+        "password": "lab-ada",
+        "persona": { "tenant": "org-a", "privilege": "admin" }
+      },
+      { "email": "bob@app-b.test", "password": "lab-bob", "persona": { "tenant": "org-b" } }
+    ]
+  },
+  "signIn": { "mail": [{ "email": "bob@app-b.test", "via": "mail-code" }] }
+}
+```
+
+- `"signInPage": "app"` makes Kovo's browser use the app's form. Name its page when you add the accounts:
+  `kovo persona add --all-lab-accounts --login-url '<data.origin>/login' --json`. Leave `signInPage` out when the app leads to WorkOS's
+  page.
+- `redirectUris` stays necessary. If the app has no callback address, write `/callback`: nothing leads there.
+- `passwordResetUrl` is the app's page for a new password, which the mail of `createPasswordReset` leads to with `?token=...`. Without it
+  the link leads to a small page of the lab. A new password ends all sessions of the account.
+- **Sign-in with a mailed code** (`createMagicAuth`): list the account under `signIn.mail` too, as Bob above. Kovo then asks the app for a
+  code and types the one from the mail. Leave `signIn.mail` out for accounts that use their password.
+- All mail goes to the lab's mail catcher: `kovo lab mail --json` lists it. A code has six digits. It is good for 10 minutes and once, only
+  the newest one counts, and after three wrong ones it is closed. Ask the app for a new one then.
+- `"emailVerified": false` on an account makes the app ask for a mailed code after its password (`email_verification_required`). Use it only
+  to try that step by hand: Kovo cannot sign such an account in with a password, and `--all-lab-accounts` leaves it out.
 
 ## The app's settings in the lab file
 
@@ -73,9 +110,12 @@ services:
 ## What the lab does not have
 
 - Apps that sign in from the browser alone (above), and signing up on WorkOS's page.
-- A second factor, passkeys, Radar, limits on tries, sign-in on a device, single sign-on connections and Directory Sync.
-- **Calls of the app's server other than those below.** An unknown one, such as `sendInvitation`, answers `404`. If the app needs one
-  to show a page, tell the user.
+- A second factor, passkeys, Radar, limits on tries (other than three for a mailed code), sign-in on a device, single sign-on
+  connections and Directory Sync.
+- WorkOS's rules for a password that comes from a reset link, such as its length: the lab takes any. A weak password that the app accepts
+  there is no finding.
+- **Calls of the app's server other than those below and those of its own sign-in forms.** Another one, such as `sendInvitation`,
+  `sendVerificationEmail` or `verifyEmail`, answers `404`. If the app needs one to show a page, tell the user.
 - Widgets, the Admin Portal, AuthKit for MCP clients (`*.authkit.app`), fine-grained authorization, Vault, Pipes, feature flags and JWT
   templates.
 
@@ -96,8 +136,9 @@ With the lab's key, and answered as WorkOS does:
 What to know when the app or its seed uses them:
 
 - A role must be one of `roles`, so list every role the app gives, `admin` too. A membership has one role.
-- A user needs a password and `emailVerified: true` to sign in. The password has 10 characters or more, 72 bytes or fewer, and does not
-  contain the address. WorkOS also refuses one that is easy to guess; the lab does not, so a password it takes may fail at WorkOS.
+- On the lab's own page a user signs in with a password and `emailVerified: true` alone. A password of `createUser` or `updateUser` has 10
+  characters or more, 72 bytes or fewer, and does not contain the address. WorkOS also refuses one that is easy to guess; the lab does not,
+  so a password it takes may fail at WorkOS.
 - Imported password hashes and domains of an organization are refused with `422`, and the log names the field.
 - After a user is deleted, a membership deactivated or a session revoked, nobody can renew that session. A new role is in the next token.
 - An account or organization of `.kovo/lab.json` that the app deleted is made again at the next boot.

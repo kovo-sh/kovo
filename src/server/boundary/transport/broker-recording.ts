@@ -485,6 +485,7 @@ export abstract class BrokerRecordingBase {
     let state = this.origins.get(origin)
     if (!state) {
       state = {
+        answered: false,
         errors5xx: [],
         errors429: [],
         tokens: capacity,

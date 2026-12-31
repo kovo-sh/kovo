@@ -19,6 +19,9 @@ const ABOUT_THE_REQUEST = ['ip_address', 'user_agent', 'signals_id']
 /** What E says that a session of WorkOS lasts. The lab ends none by its age. */
 const SESSION_MS = 30 * 86_400_000
 
+/** How a session began, in the words of the list. @type {Record<import('./store.mjs').Method, string>} */
+const METHODS = { Password: 'password', MagicAuth: 'magic_code' }
+
 /** @param {string} a @param {string} b */
 const isSameEmail = (a, b) => a.toLowerCase() === b.toLowerCase()
 
@@ -170,17 +173,23 @@ export function createUsers({ settings, store, now }) {
         )
       store.change(draft => {
         draft.accounts = draft.accounts.map(own => (own.id === id ? changed : own))
+        // As at WorkOS, an earlier link for a new password is dead after either change.
+        if (isMoved || changed.password !== there.password)
+          draft.passwordResets = draft.passwordResets.filter(({ userId }) => userId !== id)
       })
       return userOf(changed)
     },
 
-    /** Its places in organizations, its sessions and its open codes go with it. @param {string} id */
+    /** Its places in organizations, its sessions, and every open code, step and reset go with it. @param {string} id */
     remove(id) {
       userWith(id)
       store.change(draft => {
         draft.accounts = draft.accounts.filter(own => own.id !== id)
         draft.memberships = draft.memberships.filter(({ userId }) => userId !== id)
         endSessions(draft, id)
+        draft.steps = draft.steps.filter(({ userId }) => userId !== id)
+        draft.mailedCodes = draft.mailedCodes.filter(({ userId }) => userId !== id)
+        draft.passwordResets = draft.passwordResets.filter(({ userId }) => userId !== id)
       })
     },
 
@@ -198,7 +207,7 @@ export function createUsers({ settings, store, now }) {
         // The lab does not keep where somebody came from.
         ip_address: null,
         user_agent: null,
-        auth_method: 'password',
+        auth_method: METHODS[session.method],
         status: 'active',
         expires_at: timeText(session.signedInAt + SESSION_MS),
         ended_at: null,

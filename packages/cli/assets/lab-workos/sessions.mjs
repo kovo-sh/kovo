@@ -1,5 +1,6 @@
 // The app's side of a sign-in: `/user_management/authenticate` takes a code or a renewal token and gives an access token, and
-// `/user_management/sessions/logout` ends the session. What is allowed and refused, and in which order, is in the table of
+// `/user_management/sessions/logout` ends the session. The grants of the app's own forms are in `password.mjs`, `codes.mjs` and
+// `steps.mjs`: each says who signed in, and the session is made here. What is allowed and refused, and in which order, is in the table of
 // `tests/helpers/lab-workos-questions.mjs`. No refusal repeats what was sent.
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto'
 import { certificateOf, keyId } from '../lab-sign-in/certificate.mjs'
@@ -14,7 +15,7 @@ const ACCESS_TOKEN_SECONDS = 300
 /** How long a replaced renewal token stays good after the one in its place was first used. */
 const REPLACED_MS = 30_000
 
-/** Every grant WorkOS lists for this call, in its order. The first and the third are this service's. */
+/** Every grant WorkOS lists for this call, in its order. The first and the third are this module's. */
 const GRANTS = [
   'authorization_code',
   'password',
@@ -40,7 +41,7 @@ export class Refusal extends Error {
   }
 }
 /** In the form of RFC 6749 5.2. @param {string} error @param {string} description */
-const refused = (error, description) => new Refusal(400, error, { error, error_description: description })
+export const refused = (error, description) => new Refusal(400, error, { error, error_description: description })
 const wrongGrant = (/** @type {string} */ description) => refused('invalid_grant', description)
 /** @param {number} status @param {string} code @param {string} message @param {object} [more] */
 export const failed = (status, code, message, more = {}) => new Refusal(status, code, { message, code, ...more })
@@ -48,18 +49,33 @@ export const failed = (status, code, message, more = {}) => new Refusal(status, 
 export const wrongField = (code, message) =>
   failed(422, 'invalid_request_parameters', 'Validation failed', { errors: [{ code, message }] })
 
+/** The key of the lab, which every call of the app's server brings. @param {string} apiKey @param {string} authorization */
+export function assertKey(apiKey, authorization) {
+  if (!isSameText(/^Bearer (.+)$/i.exec(authorization)?.[1], apiKey)) throw failed(401, 'unauthorized', 'Unauthorized')
+}
+
+const titleOf = (/** @type {string} */ name) =>
+  name
+    .split('_')
+    .map(word => word[0].toUpperCase() + word.slice(1))
+    .join(' ')
+
 /**
  * A field that may be left out, but is a text that says something when it is there.
  * @param {Record<string, unknown>} asked @param {string} name
  */
 export function optional(asked, name) {
   const value = asked[name] ?? null
-  const title = name
-    .split('_')
-    .map(word => word[0].toUpperCase() + word.slice(1))
-    .join(' ')
+  const title = titleOf(name)
   if (value !== null && typeof value !== 'string') throw wrongField(`${name}_string_required`, `${title} must be a string.`)
   if (value === '') throw wrongField(`${name}_string_required`, `${title} must be a non-empty string.`)
+  return value
+}
+
+/** A field that has to be there. @param {Record<string, unknown>} asked @param {string} name */
+export function required(asked, name) {
+  const value = optional(asked, name)
+  if (value === null) throw wrongField(`${name}_string_required`, `${titleOf(name)} must be a non-empty string.`)
   return value
 }
 
@@ -95,8 +111,18 @@ export const userOf = ({ id, email, name, firstName, lastName, metadata, locale,
   updated_at: timeText(own.updatedAt),
 })
 
-/** @param {{ settings: import('./settings.mjs').Settings, store: import('./store.mjs').Store, now: () => number }} lab */
-export function createSessions({ settings, store, now }) {
+/**
+ * @typedef {{ userId: string, organizationId: string | null, method: import('./store.mjs').Method,
+ *   spend: (draft: import('./store.mjs').Data) => void }} Proven who may have a session, and what of the proof is used up with it
+ * @typedef {Record<string, (asked: Record<string, unknown>) => Proven>} Grants by the name of the grant; one that proves nothing throws a
+ *   {@link Refusal}
+ */
+
+/**
+ * @param {{ settings: import('./settings.mjs').Settings, store: import('./store.mjs').Store, now: () => number, grants: Grants }} lab
+ *   `grants`: those of the app's own forms
+ */
+export function createSessions({ settings, store, now, grants }) {
   const { clientId } = settings
   const origin = `https://${settings.host}`
   const issuer = `${origin}/user_management/${clientId}`
@@ -154,8 +180,7 @@ export function createSessions({ settings, store, now }) {
       organization_id: session.organizationId,
       access_token: signJwt({ typ: 'JWT', kid }, claims, privateKey),
       refresh_token: session.renewalTokens.at(-1)?.token,
-      // Kovo's proof is made with the account's password.
-      authentication_method: 'Password',
+      authentication_method: session.method,
     }
   }
 
@@ -174,12 +199,8 @@ export function createSessions({ settings, store, now }) {
     return true
   }
 
-  /** @param {string} code */
-  function redeem(code) {
-    const open = openCode(code)
-    if (open === undefined || now() - open.signedInAt >= CODE_MS || holderOf(open) === null)
-      throw wrongGrant('The code has expired or is invalid.')
-    const { userId, organizationId, signedInAt } = open
+  /** A new session, and the use of its proof with it. @param {Proven & { signedInAt: number }} proven */
+  function begin({ userId, organizationId, method, spend, signedInAt }) {
     /** @type {import('./store.mjs').Session} */
     const session = {
       id: `session_${newNumber()}`,
@@ -187,14 +208,28 @@ export function createSessions({ settings, store, now }) {
       userId,
       organizationId,
       signedInAt,
+      method,
       renewalTokens: [{ token: newSecret(), usedAt: null }],
     }
     store.change(draft => {
-      draft.codes = draft.codes.filter(other => other.code !== code)
+      spend(draft)
       draft.sessions.push(session)
       for (const account of draft.accounts) if (account.id === userId) account.lastSignInAt = signedInAt
     })
     return answerFor(session)
+  }
+
+  /** @param {string} code */
+  function redeem(code) {
+    const open = openCode(code)
+    if (open === undefined || now() - open.signedInAt >= CODE_MS || holderOf(open) === null)
+      throw wrongGrant('The code has expired or is invalid.')
+    const { userId, organizationId, signedInAt } = open
+    const spend = (/** @type {import('./store.mjs').Data} */ draft) => {
+      draft.codes = draft.codes.filter(other => other.code !== code)
+    }
+    // Kovo's proof on the sign-in page is made with the account's password.
+    return begin({ userId, organizationId, method: 'Password', spend, signedInAt })
   }
 
   /** @param {string} token @param {string | null} organizationId the one to change to @param {boolean} withKey */
@@ -247,8 +282,7 @@ export function createSessions({ settings, store, now }) {
       if (typeof grant !== 'string' || !GRANTS.includes(grant))
         throw wrongField('grant_type_required', `grant_type must be one of the following values: ${GRANTS.join(', ')}`)
       if (grant === 'authorization_code') {
-        const code = optional(asked, 'code')
-        if (code === null) throw wrongField('code_string_required', 'Code must be a non-empty string.')
+        const code = required(asked, 'code')
         // An app that hands one on would believe that its user has joined.
         if (optional(asked, 'invitation_token') !== null) throw refused('invitation_invalid', 'This lab has no invitations.')
         return redeem(code)
@@ -258,6 +292,7 @@ export function createSessions({ settings, store, now }) {
         if (token === null) throw refused('invalid_request', 'Missing refresh token.')
         return renew(token, optional(asked, 'organization_id'), withKey)
       }
+      if (Object.hasOwn(grants, grant)) return begin({ ...grants[grant](asked), signedInAt: now() })
       // One of the list above, so its name is safe to log.
       throw new Refusal(400, `invalid_request ${grant}`, {
         error: 'invalid_request',

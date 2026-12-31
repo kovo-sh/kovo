@@ -29,7 +29,7 @@ const mimicEntry = signInVia => ({
   appFolders: [],
   beside: () => [],
   more: { containers: [], volumes: [] },
-  signInVia,
+  signInVia: () => signInVia,
   accountsAt: 'mimic.accounts',
   accounts: repo => {
     const accounts = blockOf(repo)?.accounts ?? []

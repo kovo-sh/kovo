@@ -98,13 +98,13 @@ export function createSignIn({ settings, store, now }) {
 
       // An address names its account in any capitals; the proof is made with the ones that were typed.
       const typed = form.get('account') ?? ''
-      const account = store.data().accounts.find(({ email }) => email.toLowerCase() === typed.toLowerCase())
-      const password = account?.password ?? null
-      if (account === undefined || password === null || !isSameText(form.get('proof'), proofOf(password, { origin, request }, typed)))
+      const account = store.accountWith(typed)
+      const proof = account === null || account.password === null ? null : proofOf(account.password, { origin, request }, typed)
+      if (account === null || proof === null || !isSameText(form.get('proof'), proof))
         return refusalPage(403, 'proof_wrong', 'No lab test account with this email and password.')
-      // WorkOS mails a code first, and gives a session only for that.
+      // WorkOS's page asks for the mailed code here; nobody could type it on this one.
       if (!account.emailVerified)
-        return refusalPage(403, 'email_not_verified', "The account's email address is not verified. Set email_verified on it.")
+        return refusalPage(403, 'email_not_verified', 'The address of this account is not confirmed, and this page cannot confirm it.')
 
       const active = store.data().memberships.filter(({ userId, status }) => userId === account.id && status === 'active')
       const organizationId = asked.organizationId ?? active[0]?.organizationId ?? null

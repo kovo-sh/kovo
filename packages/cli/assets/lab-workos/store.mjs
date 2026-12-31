@@ -1,4 +1,5 @@
-// Everything the service keeps, in memory and in one file: accounts, organizations, memberships, sessions, open codes and keys.
+// Everything the service keeps, in memory and in one file: accounts, organizations, memberships, sessions, open codes, the steps
+// and mails of the app's own forms, and keys.
 // Every change is on disk before it counts, and a change is whole or not at all. The accounts' made-up passwords stand there
 // readable, because the proof of a sign-in (`page.mjs`) is made with the password itself; only the user the server runs as can
 // read the folder.
@@ -9,10 +10,11 @@ import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
 
 /**
  * @typedef {'active' | 'inactive'} MembershipStatus
- * @typedef {{ id: string, email: string, password: string | null, emailVerified: boolean, name: string | null,
+ * @typedef {'Password' | 'MagicAuth'} Method how somebody signed in, in WorkOS's words
+ * @typedef {{ id: string, email: string, emailVerified: boolean, password: string | null, name: string | null,
  *   firstName: string | null, lastName: string | null, externalId: string | null, metadata: Record<string, string>,
- *   locale: string | null, createdAt: number, updatedAt: number, lastSignInAt: number | null }} Account times in milliseconds, here
- *   and below. `password`: null for one that cannot sign in with one yet
+ *   locale: string | null, createdAt: number, updatedAt: number, lastSignInAt: number | null }} Account `password`: null for one that
+ *   has none yet; times in milliseconds, here and below
  * @typedef {{ id: string, name: string, externalId: string | null, metadata: Record<string, string>,
  *   allowsOutsideProfiles: boolean, stripeCustomerId: string | null, createdAt: number, updatedAt: number }} Organization
  * @typedef {{ id: string, userId: string, organizationId: string, role: string, status: MembershipStatus, createdAt: number,
@@ -20,10 +22,18 @@ import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
  * @typedef {{ clientId: string, userId: string, organizationId: string | null, signedInAt: number }} SignedIn who signed in, where
  * @typedef {SignedIn & { code: string, codeChallenge: string | null }} Code
  * @typedef {{ token: string, usedAt: number | null }} RenewalToken `usedAt`: when it was first exchanged
- * @typedef {SignedIn & { id: string, renewalTokens: RenewalToken[] }} Session `renewalTokens`: the last one is the newest
+ * @typedef {SignedIn & { id: string, method: Method, renewalTokens: RenewalToken[] }} Session `renewalTokens`: the last one is the newest
+ * @typedef {'EmailVerification' | 'OrganizationSelection'} StepName
+ * @typedef {{ token: string, clientId: string, userId: string, name: StepName, method: Method }} Step what is left to do before a
+ *   session, and how it began
+ * @typedef {'magic_auth' | 'email_verification'} MailedKind
+ * @typedef {{ id: string, kind: MailedKind, userId: string, email: string, code: string, createdAt: number, misses: number,
+ *   isUsed: boolean }} MailedCode an account has one of each kind, the newest
+ * @typedef {{ id: string, userId: string, email: string, token: string, createdAt: number }} PasswordReset an account has one
  * @typedef {{ createdAt: number, signingKey: string, sealKey: string, accounts: Account[], organizations: Organization[],
- *   memberships: Membership[], sessions: Session[], codes: Code[], answeredRequests: string[] }} Data `answeredRequests`: the sign-ins
- *   that got their code. Accounts, organizations, memberships and sessions stand in the order they were made in
+ *   memberships: Membership[], sessions: Session[], codes: Code[], answeredRequests: string[], steps: Step[],
+ *   mailedCodes: MailedCode[], passwordResets: PasswordReset[] }} Data `answeredRequests`: the sign-ins that got their code. Accounts,
+ *   organizations, memberships and sessions stand in the order they were made in
  */
 
 const DIGITS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -86,18 +96,25 @@ const newData = at => ({
   sessions: [],
   codes: [],
   answeredRequests: [],
+  steps: [],
+  mailedCodes: [],
+  passwordResets: [],
 })
 
 /**
- * What a lab of an older Kovo kept, with the fields it did not have. Its accounts all had a confirmed address.
- * @param {Data} data @param {number} at @returns {Data}
+ * What an older Kovo kept, with what it did not have: every address was confirmed, and everybody signed in with a password.
+ * @param {any} kept @param {number} at @returns {Data}
  */
-const complete = (data, at) => ({
-  ...data,
-  createdAt: data.createdAt ?? at,
-  accounts: data.accounts.map(own => newAccount({ ...own, emailVerified: own.emailVerified ?? true }, own.createdAt)),
-  organizations: data.organizations.map(own => newOrganization(own, at)),
-  memberships: data.memberships.map(own => newMembership(own, at)),
+const upToDate = (kept, at) => ({
+  createdAt: at,
+  steps: [],
+  mailedCodes: [],
+  passwordResets: [],
+  ...kept,
+  accounts: kept.accounts.map(own => newAccount({ ...own, emailVerified: own.emailVerified ?? true }, own.createdAt)),
+  organizations: kept.organizations.map(own => newOrganization(own, at)),
+  memberships: kept.memberships.map(own => newMembership(own, at)),
+  sessions: kept.sessions.map(session => ({ method: 'Password', ...session })),
 })
 
 /**
@@ -107,10 +124,11 @@ const complete = (data, at) => ({
 function addFrom(data, settings, at) {
   for (const { id, name } of settings.organizations)
     if (!data.organizations.some(there => there.id === id)) data.organizations.push(newOrganization({ id, name }, at))
-  for (const { id, email, password, firstName, lastName, memberships } of settings.accounts) {
+  for (const { memberships, ...account } of settings.accounts) {
+    const { id, email } = account
     const isThere = there => there.id === id || there.email.toLowerCase() === email.toLowerCase()
     if (data.accounts.some(isThere)) continue
-    data.accounts.push(newAccount({ id, email, password, emailVerified: true, firstName, lastName }, at))
+    data.accounts.push(newAccount(account, at))
     for (const { organizationId, role, status } of memberships)
       data.memberships.push(
         newMembership({ id: numberFrom('om', `${id}\n${organizationId}`), userId: id, organizationId, role, status }, at),
@@ -123,7 +141,7 @@ export function openStore(settings, at) {
   mkdirSync(settings.dataDir, { recursive: true, mode: 0o700 })
   const path = join(settings.dataDir, 'state.json')
   /** @type {Data} */
-  let data = complete(readJsonFile(path) ?? newData(at), at)
+  let data = upToDate(readJsonFile(path) ?? newData(at), at)
   addFrom(data, settings, at)
   writeJsonFile(path, data)
   return {
@@ -137,6 +155,8 @@ export function openStore(settings, at) {
       data = draft
       return result
     },
+    /** The account with this address, whatever its capitals. @param {string} email */
+    accountWith: email => data.accounts.find(own => own.email.toLowerCase() === email.toLowerCase()) ?? null,
     /** The place of an account in an organization. @param {string} userId @param {string} organizationId */
     activeMembership: (userId, organizationId) =>
       data.memberships.find(own => own.userId === userId && own.organizationId === organizationId && own.status === 'active') ?? null,

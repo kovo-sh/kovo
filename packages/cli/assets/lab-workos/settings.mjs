@@ -2,14 +2,18 @@
 // message says where, and never shows the value.
 //   { "clientId": "client_01...", "apiKey": "sk_test_...", "host": "api.workos.com", "dataDir": "/data",
 //     "listen": { "host": "0.0.0.0", "port": 443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" },
+//     "smtp": { "host": "mock-smtp", "port": 2525 },
 //     "redirectUris": ["http://localhost:3000/callback"], "signOutUris": ["http://localhost:3000"],
+//     "passwordResetUrl": "http://localhost:3000/reset-password",
 //     "roles": [{ "slug": "admin", "permissions": ["posts:write"] }], "organizations": [{ "name": "Alpha" }],
 //     "accounts": [{ "email": "ada@app-a.test", "password": "...", "firstName": "Ada",
 //       "memberships": [{ "organization": "Alpha", "role": "admin" }] }] }
 // `host`: the name the app calls the service by, which stands in every token. The first of `signOutUris` is where a sign-out
 // leads that names no address. An organization or an account may bring its own `id`; without one it follows from the name or the
 // address. A membership names an organization of the list by name or id; without a role it gets `member`, which every lab has, as
-// in WorkOS. With `"status": "inactive"` it is a deactivated one. `roles`, `organizations` and `accounts` may be left out.
+// in WorkOS. With `"status": "inactive"` it is a deactivated one. An account with `"emailVerified": false` has an address that nobody
+// confirmed. `smtp`: where the mail goes. `passwordResetUrl`: the app's page that a mail to reset a password leads to; without it that is
+// one of the service. `roles`, `organizations` and `accounts` may be left out too.
 import { readJsonFile } from '../lab-sign-in/files.mjs'
 import { isObject } from '../lab-sign-in/jwt.mjs'
 import { numberFrom } from './store.mjs'
@@ -17,10 +21,11 @@ import { numberFrom } from './store.mjs'
 /**
  * @typedef {{ slug: string, permissions: string[] }} Role
  * @typedef {{ organizationId: string, role: string, status: import('./store.mjs').MembershipStatus }} FirstMembership
- * @typedef {{ id: string, email: string, password: string, firstName: string | null, lastName: string | null,
- *   memberships: FirstMembership[] }} FirstAccount
+ * @typedef {{ id: string, email: string, emailVerified: boolean, password: string, firstName: string | null,
+ *   lastName: string | null, memberships: FirstMembership[] }} FirstAccount
  * @typedef {{ clientId: string, apiKey: string, host: string, dataDir: string,
- *   listen: { host: string, port: number, certFile: string, keyFile: string }, redirectUris: string[], signOutUris: string[],
+ *   listen: { host: string, port: number, certFile: string, keyFile: string }, smtp: { host: string, port: number },
+ *   redirectUris: string[], signOutUris: string[], passwordResetUrl: string | null,
  *   roles: Role[], organizations: import('./store.mjs').Organization[], accounts: FirstAccount[] }} Settings
  * @typedef {(value: any, at: string) => void} Check throws when `value` is wrong; `at`: where it stands
  */
@@ -34,6 +39,7 @@ const be = (isRight, should) => (value, at) => {
 /** @param {RegExp} form @param {string} should */
 const like = (form, should) => be(value => typeof value === 'string' && form.test(value), should)
 const text = like(/./, 'must be a text')
+const port = be(value => Number.isInteger(value) && value >= 0 && value < 65536, 'must be a port')
 /** @param {Check} check @returns {Check} */
 const listOf = check => (value, at) => {
   if (!Array.isArray(value)) throw wrong(at, 'must be a list')
@@ -72,18 +78,21 @@ const checkSettings = shape({
   dataDir: text,
   listen: shape({
     host: text,
-    port: be(value => Number.isInteger(value) && value >= 0 && value < 65536, 'must be a port'),
+    port,
     certFile: text,
     keyFile: text,
   }),
+  smtp: shape({ host: text, port }),
   redirectUris: listOf(address),
   signOutUris: listOf(address),
+  'passwordResetUrl?': address,
   'roles?': listOf(shape({ slug: text, 'permissions?': listOf(text) })),
   'organizations?': listOf(shape({ 'id?': like(/^org_\w+$/, 'must begin with org_'), name: text })),
   'accounts?': listOf(
     shape({
       'id?': like(/^user_\w+$/, 'must begin with user_'),
       email: like(/^[^\s@]+@[^\s@]+$/, 'must be an email address'),
+      'emailVerified?': be(value => typeof value === 'boolean', 'must be true or false'),
       password: text,
       'firstName?': text,
       'lastName?': text,
@@ -107,7 +116,8 @@ function assertNoneTwice(names, what) {
 /** @param {unknown} given @returns {Settings} */
 export function parseSettings(given) {
   checkSettings(given, '')
-  const { roles: ownRoles = [], organizations: named = [], accounts: people = [], ...rest } = /** @type {any} */ (given)
+  const { roles: ownRoles = [], organizations: named = [], accounts: people = [], ...others } = /** @type {any} */ (given)
+  const rest = { passwordResetUrl: null, ...others }
   /** @type {Role[]} */
   const roles = ownRoles.map(({ slug, permissions = [] }) => ({ slug, permissions }))
   if (!roles.some(({ slug }) => slug === 'member')) roles.push({ slug: 'member', permissions: [] })
@@ -129,14 +139,16 @@ export function parseSettings(given) {
     return { organizationId: found[0].id, role, status }
   }
   /** @type {FirstAccount[]} */
-  const accounts = people.map(({ email, password, firstName = null, lastName = null, memberships = [], ...own }, index) => {
+  const accounts = people.map((person, index) => {
+    const { email, emailVerified = true, password, firstName = null, lastName = null, memberships = [], ...own } = person
     const at = `accounts[${index}].memberships`
     const places = memberships.map((membership, place) => membershipOf(membership, `${at}[${place}]`))
     assertNoneTwice(
       places.map(({ organizationId }) => organizationId),
       at,
     )
-    return { id: own.id ?? numberFrom('user', email.toLowerCase()), email, password, firstName, lastName, memberships: places }
+    const id = own.id ?? numberFrom('user', email.toLowerCase())
+    return { id, email, emailVerified, password, firstName, lastName, memberships: places }
   })
   assertNoneTwice(
     accounts.map(({ id }) => id),

@@ -29,6 +29,7 @@ export const SMALL_CORPUS = [
   'r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp.json',
   'r305-fsi-keyed-failure-both-reads-94f11c24bb37-fp.json',
   'r305-gap2a-render-supersession-7323f09b0b6b-fp.json',
+  'r305-k2-trial-upgrade-multipart-fp.json',
   'r305-p2-2b4-temporal-write-effect-arm-876fafa78bb0-fp.json',
   'r305-pm-exec-message-delivery-fp.json',
   'r305-ppir-w0-race-quiet-kernel-b5eba5bc1c38-fp.json',

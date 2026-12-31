@@ -441,3 +441,49 @@ test('a restart keeps what the app made, and completes what an older Kovo kept',
   assertDescribed((await lab.manage(`GET ${MEMBERSHIPS}/${membership.id}`)).body)
   assert.equal((await lab.session(undefined, account)).user.id, user.id)
 })
+
+test("the app's own forms and these calls work on one account: its session, its choice, its reset link", async t => {
+  const lab = await startWorkos(t)
+  const { account, user } = await lab.member('cy')
+  const grant = (type, fields) =>
+    lab.authenticate({ client_secret: KEY, grant_type: type, ...fields })
+  const { body: mailed } = await lab.manage('POST /user_management/magic_auth', {
+    email: account.email,
+  })
+  const byCode = 'urn:workos:oauth:grant-type:magic-auth:code'
+  const signedIn = await grant(byCode, { email: account.email, code: mailed.code })
+  assert.equal(signedIn.status, 200)
+  const [session] = (await lab.manage(`GET ${USERS}/${user.id}/sessions`)).body.data
+  assertDescribed(session)
+  assert.equal(session.auth_method, 'magic_code')
+
+  // The question which organization names them, and shows nothing else of what the lab keeps.
+  const { body: gamma } = await lab.manage('POST /organizations', { name: 'Gamma' })
+  await lab.manage(`POST ${MEMBERSHIPS}`, { user_id: user.id, organization_id: gamma.id })
+  const { body: asked } = await grant('password', account)
+  assert.deepEqual(asked.organizations, [
+    { id: 'org_alpha', name: 'Alpha' },
+    { id: gamma.id, name: 'Gamma' },
+  ])
+
+  // A link for a new password is dead once the address or the password is another one, and only then.
+  for (const [fields, answer] of [
+    [{ first_name: 'Cy' }, 200],
+    [{ password: 'another made-up one' }, 404],
+    [{ email: 'moved@app-a.test' }, 404],
+  ]) {
+    const { email } = (await lab.manage(`GET ${USERS}/${user.id}`)).body
+    const reset = (await lab.manage('POST /user_management/password_reset', { email })).body
+    assert.equal((await lab.manage(`PUT ${USERS}/${user.id}`, fields)).status, 200)
+    const { status } = await lab.manage('POST /user_management/password_reset/confirm', {
+      token: reset.password_reset_token,
+      new_password: 'chosen by the link',
+    })
+    assert.equal(status, answer, Object.keys(fields)[0])
+  }
+
+  const { body: made } = await lab.manage('POST /user_management/magic_auth', {
+    email: 'new@app-a.test',
+  })
+  assertDescribed((await lab.manage(`GET ${USERS}/${made.user_id}`)).body)
+})

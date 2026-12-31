@@ -2,7 +2,11 @@
  * Opening the link an app mailed (`signInVia: 'mail-link'`), once, and the page behind it. Many apps sign in only when somebody
  * presses the button there, because mail scanners open every link. Kovo presses it, once, when it is all that the page asks:
  * one form without a field, with one button, on the app's own address. What the button says decides nothing.
+ *
+ * An app may sign in the session that the browser already had, so a page with nothing new in the browser may be signed in too.
+ * Then what the page still asks decides: a page that waits for nothing of the link is left alone, its "Log out" included.
  */
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import type { SignInStepHandle, SignInStepIntent } from './form-login-write-guard.ts'
@@ -30,6 +34,8 @@ export interface MailedLink {
   readonly settled: () => Promise<void>
   /** What the browser holds now that the app may know it by. */
   readonly held: () => Promise<Held>
+  /** Whether the page shows the field for the account's address. */
+  readonly asksAddress: () => Promise<boolean>
   readonly onAnswered: (status: number | null) => void
   /** A text of the page as Kovo may show it. */
   readonly shown: (text: string) => string
@@ -110,6 +116,35 @@ function onlyButton(
   return button.leadsTo === null || isApp(button.leadsTo) ? button : null
 }
 
+/** Whether a form of the page still holds the token of the link. */
+const holdsToken = (controls: readonly PageControl[], tokens: readonly string[]): boolean =>
+  controls.some(({ sends }) => sends.some(value => tokens.some(token => value.includes(token))))
+
+/** A button of which only a script knows what it sends: that may be the token, which stands in the page's address. */
+const isScripted = ({ kind, leadsTo }: PageControl): boolean =>
+  kind === 'button' && leadsTo === null
+
+/** Whether a form with a field is sent to where the browser asked for the mail: the page asks for another one. */
+function asksForMail(
+  controls: readonly PageControl[],
+  beforeLink: readonly CapturedExchange[],
+): boolean {
+  const asked = new Set(
+    beforeLink
+      .filter(({ method }) => isStateChangingMethod(method))
+      .map(({ url }) => withoutHash(url)),
+  )
+  return controls.some(
+    ({ kind, form, leadsTo, sends: [to] }) =>
+      kind === 'button' &&
+      form !== null &&
+      leadsTo !== null &&
+      to !== undefined &&
+      asked.has(withoutHash(to)) &&
+      controls.some(other => other.kind === 'field' && other.form === form),
+  )
+}
+
 /** What the page shows, form by form. */
 function inWords(controls: readonly PageControl[], shown: (text: string) => string): string {
   const named = (what: PageControl['kind'], among: readonly PageControl[]): string[] => {
@@ -141,8 +176,8 @@ function documentUrl(response: unknown): string | null {
 }
 
 /**
- * Open the link, and press the one button of its page when that did not sign in by itself. Throws when the page asks for
- * something else, or still asks after the press with nothing new in the browser. That it returns is no session yet: the end of
+ * Open the link, and press the one button of its page when that still waits for it. Throws when the page asks for something
+ * else, or still asks after the press with nothing new in the browser. That it returns is no session yet: the end of
  * the sign-in decides that.
  */
 export async function openMailedLink(
@@ -169,12 +204,19 @@ export async function openMailedLink(
   if (linkPage === null) return
   await link.settled()
 
-  const signedIn = async (): Promise<boolean> => {
+  /** Whether a page that shows `asks` did not sign in, as far as the page and the browser tell. */
+  const stillAsks = async (asks: readonly PageControl[]): Promise<boolean> => {
     const { exchanges } = await observer.settleCustody()
-    const opened = exchanges.findIndex(
-      (one: CapturedExchange) => withoutHash(one.url) === withoutHash(url),
+    const opened = Math.max(
+      0,
+      exchanges.findIndex(one => withoutHash(one.url) === withoutHash(url)),
     )
-    return broughtSession(before, await link.held(), exchanges.slice(Math.max(0, opened)))
+    // A dead link: the app may sign its cookie anew with that answer too.
+    if (asksForMail(asks, exchanges.slice(0, opened))) return true
+    if (broughtSession(before, await link.held(), exchanges.slice(opened))) return false
+    // The app may have signed in the session the browser had. A page that waits for nothing of the link is left to the end.
+    if (holdsToken(asks, tokens) || asks.some(isScripted)) return true
+    return asks.some(({ kind }) => kind === 'field') && (await link.asksAddress())
   }
   /** What the page of the link shows; nothing once the browser is on another page. */
   const onItsPage = async (): Promise<PageControl[]> => {
@@ -184,10 +226,7 @@ export async function openMailedLink(
   const asks = await onItsPage()
   if (asks.length === 0) return
   // A form that still holds the token is waiting for it, whatever cookies came with its page.
-  const holdsToken = asks.some(({ sends }) =>
-    sends.some(value => tokens.some(token => value.includes(token))),
-  )
-  if (!holdsToken && (await signedIn())) return
+  if (!holdsToken(asks, tokens) && !(await stillAsks(asks))) return
 
   const opened = `Kovo opened the link of the newest message the app sent to ${account}`
   const button = onlyButton(asks, isApp)
@@ -205,7 +244,8 @@ export async function openMailedLink(
     pressControl(page, control, { could: 'submit', shown }, submitting),
   )
   await link.settled()
-  if ((await onItsPage()).length > 0 && !(await signedIn()))
+  const left = await onItsPage()
+  if (left.length > 0 && (await stillAsks(left)))
     throw new PersonaAuthError(
       'AUTH_FAILED',
       `${opened} and pressed the one button of its page, ${JSON.stringify(shown(button.words))}, but the app did not sign the ` +
