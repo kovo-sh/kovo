@@ -81,15 +81,15 @@ test(
       recursive: true,
     })
     cpSync(join(ROOT, 'package.json'), join(context, 'app', 'package.json'))
-    // The probe of the CLI for Chromium's sandbox is no part of this.
-    const playwright = join(dir, 'playwright-core')
-    mkdirSync(playwright)
+    // The probe of the CLI for Chromium's sandbox is no part of this: it gets a stand-in, and no browser starts.
+    const noBrowser = join(dir, 'no-browser')
+    mkdirSync(noBrowser)
     writeFileSync(
-      join(playwright, 'index.js'),
+      join(noBrowser, 'index.js'),
       'exports.chromium = { launch: async () => ({ close: async () => {} }) }\n',
     )
-    chmodSync(playwright, 0o755)
-    chmodSync(join(playwright, 'index.js'), 0o644)
+    chmodSync(noBrowser, 0o755)
+    chmodSync(join(noBrowser, 'index.js'), 0o644)
     for (const [name, version] of [
       ['older', 'v0.0.6'],
       ['newer', 'v0.0.7'],
@@ -118,7 +118,7 @@ test(
             labels: strangerOwner,
             volumes: [
               `${modules}:/app/node_modules:ro`,
-              `${playwright}:/app/node_modules/playwright-core:ro`,
+              `${noBrowser}:/app/node_modules/playwright-core:ro`,
             ],
           },
         },
