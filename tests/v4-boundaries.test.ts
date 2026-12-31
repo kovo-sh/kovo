@@ -6,7 +6,7 @@
  *   V4-B2: authMutation (all 7 kinds) wire verification & dynamic redact() zero-leak
  *   V4-B3: mandatory ?_gcb= cache-buster enforcement & cache_differential isolation
  *   V4-B4: Tier-2 sandboxWriteAllowlist (safe POST vs DELETE/multipart/non-allowlist/destructive)
- *   V4-B5: LabRunner multi-service --internal isolation, compose sanitization, egress/gateway/orphan checks
+ *   V4-B5: LabRunner refusals: compose sanitization, public projects, missing opt-in (live labs: `lab-boundary-docker.test.ts`)
  *   V4-B6: local-lab IAST secret masking, 64 KiB cap, public rejection, ReplayVerifier isolation
  *   V4-B8: rce_proof schema rejects specs without verifier-minted nonces
  *
@@ -17,7 +17,6 @@
  */
 import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
-import { execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -25,7 +24,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { promisify } from 'node:util'
 import { newProject } from '../src/domain.ts'
 import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
@@ -33,14 +31,12 @@ import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transpo
 import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
-import type { LabConfig } from '../src/server/lab-runner.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { Store } from '../src/server/store.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const exec = promisify(execFile)
 
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
@@ -86,31 +82,6 @@ interface V4Grant extends Grant {
 
 interface V4BrokerContract {
   revokeScope?: (runId: string, scopeRevision: number) => void
-}
-
-interface V4LabServiceSpec {
-  name: string
-  image?: string
-  command?: string
-  internalPort?: number
-  healthPath?: string
-  env?: Record<string, string>
-}
-
-interface V4LabConfig extends LabConfig {
-  services?: V4LabServiceSpec[]
-  iastEnabled?: boolean
-  iastRuntime?: 'node' | 'python' | 'generic'
-}
-
-interface V4LabTargetHandle {
-  runId: string
-  networkName: string
-  containerName: string
-  origin: string
-  baseUrls?: Record<string, string>
-  seededPersonas?: Array<{ handle: string; roleLabel?: string; authKind?: string }>
-  sanitizedRepoDir: string
 }
 
 interface V4StoreContract {
@@ -1199,234 +1170,64 @@ test('V4-B4 Tier-2 sandboxWriteAllowlist: public defaults to [], allowlist permi
 })
 
 // ============================================================================
-// V4-B5: LabRunner multi-service --internal isolation
+// V4-B5: LabRunner refusals, all before Docker is asked for anything
 // ============================================================================
 
-test('V4-B5 LabRunner multi-service --internal isolation: rejects unsafe compose directives, enforces local-lab+env, verifies inhibit_ipv4/CapDrop/inter-service/seed/zero orphans', async t => {
+/** A `LabRunner` whose engine records every command it is asked for and answers none. */
+function refusingLab(stateDir: string) {
+  const engineCalls: string[][] = []
+  const docker = async (args: string[]): Promise<string> => {
+    engineCalls.push(args)
+    throw new Error('A refused lab must not reach the container engine.')
+  }
+  return { engineCalls, runner: new LabRunner({ docker, stateDir, listSqliteFiles: noSqliteSearch }) }
+}
+
+test('V4-B5 LabRunner refuses unsafe compose directives, public projects and a missing opt-in before it asks Docker for anything', async t => {
   const root = mkdtempSync(join(tmpdir(), 'kovo-v4-b5-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-
   const repoDir = join(root, 'multi-lab')
   mkdirSync(repoDir, { recursive: true })
-  writeFileSync(join(repoDir, 'sidecar.js'), [
-    "const http = require('http')",
-    "http.createServer((req, res) => {",
-    "  if (req.url === '/health') return res.end('ok')",
-    "  res.end('SIDECAR_OK')",
-    "}).listen(9090, '0.0.0.0')",
-    '',
-  ].join('\n'))
-  writeFileSync(join(repoDir, 'app.js'), [
-    "const http = require('http')",
-    "http.createServer(async (req, res) => {",
-    "  if (req.url === '/health') return res.end('ok')",
-    "  if (req.url === '/sidecar') {",
-    "    try {",
-    "      const r = await fetch('http://sidecar:9090/')",
-    "      return res.end(await r.text())",
-    "    } catch (e) { return res.end('ERR:' + e.message) }",
-    "  }",
-    "  res.end('APP_OK')",
-    "}).listen(8080, '0.0.0.0')",
-    '',
-  ].join('\n'))
-  writeFileSync(join(repoDir, 'docker-compose.yml'), [
-    'services:',
-    '  app:',
-    '    image: node:24-bookworm-slim',
-    '    command: node /app/app.js',
-    '    expose: ["8080"]',
-    '  sidecar:',
-    '    image: node:24-bookworm-slim',
-    '    command: node /app/sidecar.js',
-    '',
-  ].join('\n'))
+  const { engineCalls, runner } = refusingLab(join(root, 'state'))
 
-  const runner = new LabRunner()
-  t.after(() => runner.stopAll())
-
-  // 1. Unsafe compose directives must be rejected before launching any container
-  const unsafeComposeScenarios: Array<{ label: string; yaml: string }> = [
-    { label: 'privileged', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    privileged: true\n' },
-    { label: 'network_mode_host', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    network_mode: host\n' },
-    { label: 'cap_add', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    cap_add:\n      - SYS_ADMIN\n' },
-    { label: 'host_ports', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    ports:\n      - "8080:8080"\n' },
-    { label: 'host_bind_mount', yaml: 'services:\n  app:\n    image: node:24-bookworm-slim\n    volumes:\n      - /etc:/host-etc\n' },
+  const service = 'services:\n  app:\n    image: node:24-bookworm-slim\n'
+  const unsafeComposeScenarios = [
+    { label: 'privileged', yaml: `${service}    privileged: true\n`, refusal: /"privileged"/ },
+    { label: 'network_mode_host', yaml: `${service}    network_mode: host\n`, refusal: /"network_mode"/ },
+    { label: 'cap_add', yaml: `${service}    cap_add:\n      - SYS_ADMIN\n`, refusal: /"cap_add"/ },
+    { label: 'host_ports', yaml: `${service}    ports:\n      - "8080:8080"\n`, refusal: /"ports"/ },
+    { label: 'host_bind_mount', yaml: `${service}    volumes:\n      - /etc:/host-etc\n`, refusal: /volume|bind/i },
   ]
-
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    for (const bad of unsafeComposeScenarios) {
-      const badRunId = randomUUID()
-      const badCompose = `docker-compose.${bad.label}.yml`
-      writeFileSync(join(repoDir, badCompose), bad.yaml)
+    for (const { label, yaml, refusal } of unsafeComposeScenarios) {
+      const dockerComposeFile = `docker-compose.${label}.yml`
+      writeFileSync(join(repoDir, dockerComposeFile), yaml)
       await assert.rejects(
         runner.startLabTarget({
-          runId: badRunId,
+          runId: randomUUID(),
           environment: 'local-lab',
           repoDir,
-          labConfig: {
-            enabled: true,
-            dockerComposeFile: badCompose,
-            internalPort: 8080,
-            healthPath: '/health',
-          } as V4LabConfig,
-          signal: AbortSignal.timeout(30_000),
+          labConfig: { enabled: true, dockerComposeFile, internalPort: 8080, healthPath: '/health' },
         }),
-        /privileged|network_mode|cap_add|ports|volume|bind|forbidden|unsafe/i,
-        `Unsafe compose directive "${bad.label}" must be rejected`,
+        refusal,
+        `Unsafe compose directive "${label}" must be rejected`,
       )
-      const created = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${badRunId}`])).stdout.trim()
-      assert.equal(created, '', `Rejected compose (${bad.label}) must spawn 0 containers`)
     }
-  })
-
-  // 2. Enforce environment === 'local-lab' AND KOVO_ALLOW_LOCAL_LAB=1 (including direct startLabTarget({ environment: 'public' }))
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
-    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
-  })
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     assert.throws(() => assertLocalLabAllowed('public'), /forbidden/)
     await assert.rejects(
-      runner.startLabTarget({
-        runId: randomUUID(),
-        environment: 'public',
-        repoDir,
-        labConfig: { enabled: true },
-        signal: AbortSignal.timeout(30_000),
-      }),
-      /forbidden|public|local-lab/i,
+      runner.startLabTarget({ runId: randomUUID(), environment: 'public', repoDir, labConfig: { enabled: true } }),
+      /forbidden/,
       'startLabTarget must reject environment: public directly even with KOVO_ALLOW_LOCAL_LAB=1',
     )
   })
-
-  // 3. Valid multi-service launch (boot never seeds: personas come from `kovo seed apply`) + host 0.0.0.0 gateway check
-  const runId = randomUUID()
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const handle = (await runner.startLabTarget({
-      runId,
-      environment: 'local-lab',
-      repoDir,
-      labConfig: {
-        enabled: true,
-        internalPort: 8080,
-        healthPath: '/health',
-        image: 'node:24-bookworm-slim',
-        startCommand: 'node /app/app.js',
-        services: [
-          { name: 'app', image: 'node:24-bookworm-slim', command: 'node /app/app.js', internalPort: 8080, healthPath: '/health' },
-          { name: 'sidecar', image: 'node:24-bookworm-slim', command: 'node /app/sidecar.js', internalPort: 9090, healthPath: '/health' },
-        ],
-      } as V4LabConfig,
-      signal: AbortSignal.timeout(120_000),
-    })) as unknown as V4LabTargetHandle
-
-    // Verify network is --internal + inhibit_ipv4=true
-    const netInspect = JSON.parse((await exec('docker', ['network', 'inspect', handle.networkName])).stdout)[0]
-    assert.equal(netInspect.Internal, true, 'Multi-service lab network must be --internal')
-    assert.equal(
-      netInspect.Options?.['com.docker.network.bridge.inhibit_ipv4'],
-      'true',
-      'Lab network must set com.docker.network.bridge.inhibit_ipv4=true',
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, async () => {
+    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
+    await assert.rejects(
+      runner.startLabTarget({ runId: randomUUID(), environment: 'local-lab', repoDir, labConfig: { enabled: true } }),
+      /KOVO_ALLOW_LOCAL_LAB/,
     )
-
-    // Verify all containers on this run have CapDrop: ALL, no-new-privileges, zero PortBindings
-    const containerIds = (await exec('docker', ['ps', '-q', '--filter', `label=dev.kovo.run=${runId}`]))
-      .stdout.trim().split(/\s+/).filter(Boolean)
-    assert.ok(containerIds.length >= 2, `Expected >=2 containers (app + sidecar) for multi-service stack, got ${containerIds.length}`)
-
-    for (const cid of containerIds) {
-      const c = JSON.parse((await exec('docker', ['inspect', cid])).stdout)[0]
-      assert.deepEqual(c.HostConfig.CapDrop, ['ALL'])
-      assert.equal(c.HostConfig.Privileged, false)
-      assert.ok((c.HostConfig.SecurityOpt ?? []).some((o: string) => /no-new-privileges/.test(o)))
-      assert.equal(Object.keys(c.HostConfig.PortBindings ?? {}).length, 0, 'Lab containers must publish 0 host ports')
-    }
-
-    // Verify zero internet egress AND zero host bridge gateway reachability from inside container
-    let hostListenerHits = 0
-    const hostListener = createServer((_req, res) => {
-      hostListenerHits += 1
-      res.writeHead(200).end('HOST_REACHED')
-    }).listen(0, '0.0.0.0')
-    t.after(() => new Promise<void>(resolveClose => {
-      hostListener.closeAllConnections()
-      hostListener.close(() => resolveClose())
-    }))
-    await once(hostListener, 'listening')
-    const hostAddr = hostListener.address()
-    assert.ok(hostAddr && typeof hostAddr !== 'string', 'Host 0.0.0.0 listener must bind')
-
-    let bridgeGateway = '172.17.0.1'
-    try {
-      const bridgeInspect = JSON.parse((await exec('docker', ['network', 'inspect', 'bridge'])).stdout)[0] as {
-        IPAM?: { Config?: Array<{ Gateway?: string }> }
-      }
-      if (bridgeInspect?.IPAM?.Config?.[0]?.Gateway) {
-        bridgeGateway = bridgeInspect.IPAM.Config[0].Gateway
-      }
-    } catch {
-      /* fallback to default 172.17.0.1 */
-    }
-
-    const egress = await exec('docker', [
-      'exec',
-      handle.containerName,
-      'node',
-      '-e',
-      [
-        `Promise.all([`,
-        `  fetch('http://1.1.1.1',{signal:AbortSignal.timeout(1500)}).then(()=>'NET_OK',()=>'NET_BLOCKED'),`,
-        `  fetch('http://${bridgeGateway}:${hostAddr.port}',{signal:AbortSignal.timeout(1500)}).then(()=>'GATEWAY_OK',()=>'GATEWAY_BLOCKED'),`,
-        `  fetch('http://host.docker.internal:${hostAddr.port}',{signal:AbortSignal.timeout(1500)}).then(()=>'HOST_DNS_OK',()=>'HOST_DNS_BLOCKED')`,
-        `]).then(r=>console.log(r.join(',')))`,
-      ].join(''),
-    ])
-    assert.match(egress.stdout, /NET_BLOCKED/)
-    assert.match(egress.stdout, /GATEWAY_BLOCKED/)
-    assert.match(egress.stdout, /HOST_DNS_BLOCKED/)
-    assert.ok(!egress.stdout.includes('NET_OK') && !egress.stdout.includes('GATEWAY_OK') && !egress.stdout.includes('HOST_DNS_OK'))
-    assert.equal(hostListenerHits, 0, 'Host 0.0.0.0 listener must receive 0 requests from --internal container')
-
-    const sidecarBody = await (await fetch(`${handle.origin}/sidecar`)).text()
-    assert.equal(sidecarBody, 'SIDECAR_OK', 'App container must reach sidecar over --internal network')
-
-    assert.deepEqual(handle.seededPersonas, [], 'lab boot never seeds personas (no in-container seed command)')
-
-    // Verify 0 orphan containers & networks after stopAll()
-    await runner.stopAll()
-    const leftContainers = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${runId}`])).stdout.trim()
-    const leftNetworks = (await exec('docker', ['network', 'ls', '-q', '--filter', `name=${handle.networkName}`])).stdout.trim()
-    assert.equal(leftContainers, '', 'stopAll() must leave 0 orphan lab containers')
-    assert.equal(leftNetworks, '', 'stopAll() must leave 0 orphan lab networks')
-
-    // 4. Valid dockerComposeFile multi-service launch + stopLabTarget cleanup
-    const composeRunId = randomUUID()
-    const composeHandle = (await runner.startLabTarget({
-      runId: composeRunId,
-      environment: 'local-lab',
-      repoDir,
-      labConfig: {
-        enabled: true,
-        dockerComposeFile: 'docker-compose.yml',
-        internalPort: 8080,
-        healthPath: '/health',
-      } as V4LabConfig,
-      signal: AbortSignal.timeout(120_000),
-    })) as unknown as V4LabTargetHandle
-
-    const composeNetInspect = JSON.parse((await exec('docker', ['network', 'inspect', composeHandle.networkName])).stdout)[0]
-    assert.equal(composeNetInspect.Internal, true, 'dockerComposeFile lab network must be --internal')
-    const composeCids = (await exec('docker', ['ps', '-q', '--filter', `label=dev.kovo.run=${composeRunId}`]))
-      .stdout.trim().split(/\s+/).filter(Boolean)
-    assert.ok(composeCids.length >= 2, `Expected >=2 containers for dockerComposeFile stack, got ${composeCids.length}`)
-    const composeSidecarBody = await (await fetch(`${composeHandle.origin}/sidecar`)).text()
-    assert.equal(composeSidecarBody, 'SIDECAR_OK', 'dockerComposeFile app must reach sidecar over --internal network')
-    await runner.stopLabTarget(composeRunId)
-    const composeLeft = (await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${composeRunId}`])).stdout.trim()
-    const composeNetLeft = (await exec('docker', ['network', 'ls', '-q', '--filter', `name=${composeHandle.networkName}`])).stdout.trim()
-    assert.equal(composeLeft, '', 'stopLabTarget(composeRunId) must leave 0 orphan containers')
-    assert.equal(composeNetLeft, '', 'stopLabTarget(composeRunId) must leave 0 orphan networks')
   })
+  assert.deepEqual(engineCalls, [], 'a refused start asks the engine for nothing')
 })
 
 // ============================================================================
@@ -1528,44 +1329,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
       canRead: o => o === 'https://public-trace.example.invalid',
     }), AbortSignal.timeout(15_000))
     assert.equal(publicSawTraceHeader, undefined, 'RequestBroker must omit/strip X-Kovo-Trace-Id on public (allowLocalLab: false) requests')
-
-    const iastRepoDir = join(dir, 'iast-lab-repo')
-    mkdirSync(iastRepoDir, { recursive: true })
-    writeFileSync(join(iastRepoDir, 'app.js'), [
-      "const http = require('http')",
-      "http.createServer((req, res) => {",
-      "  if (req.url === '/health') return res.end('ok')",
-      "  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ trace: req.headers['x-kovo-trace-id'] ?? null }))",
-      "}).listen(8080, '0.0.0.0')",
-      '',
-    ].join('\n'))
-    const iastRunner = new LabRunner()
-    t.after(() => iastRunner.stopAll())
-    const iastRunId = randomUUID()
-    const iastHandle = (await iastRunner.startLabTarget({
-      runId: iastRunId,
-      environment: 'local-lab',
-      repoDir: iastRepoDir,
-      labConfig: {
-        enabled: true,
-        internalPort: 8080,
-        healthPath: '/health',
-        image: 'node:24-bookworm-slim',
-        startCommand: 'node /app/app.js',
-      } as V4LabConfig,
-      signal: AbortSignal.timeout(120_000),
-    })) as unknown as V4LabTargetHandle
-    const iastEx = await traceBroker.executeHttp(asBrokerRequest({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: iastHandle.origin,
-      method: 'GET',
-      pathAndQuery: '/api/items',
-      traceId: `iast-live-${randomUUID()}`,
-    }), makeLabGrant(iastHandle.origin, { tier: 2, allowLocalLab: true }), AbortSignal.timeout(15_000))
-    assert.equal(iastEx.status, 200)
-    assert.match(iastEx.body, /iast-live-/, 'Live local-lab target must receive X-Kovo-Trace-Id from RequestBroker')
-    await iastRunner.stopAll()
 
     // 3. A forged /evidence/lab-telemetry/ file must NEVER cause ReplayVerifier to confirm
     const forgedExchangeId = randomUUID()
