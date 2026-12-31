@@ -134,7 +134,10 @@ function forkDbBound(port: LabForkPort, bind: ForkDbSnapshotBinder): DbBoundFork
       if (out.kind !== 'forked') return out
       const { fork } = out
       const dbSnapshots = bind(fork)
-      return { kind: 'forked', fork: { ...fork, dbSnapshots } }
+      return {
+        kind: 'forked',
+        fork: { ...fork, dbSnapshots, coldRestart: signal => fork.coldRestart(signal) },
+      }
     },
   }
 }
