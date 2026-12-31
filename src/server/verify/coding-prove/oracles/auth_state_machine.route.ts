@@ -13,10 +13,8 @@ export const spec: RouteRow = {
   note:
     'One attacker persona: denied `baseline` < paired denied `control` (transition without the flawed ' +
     "parameter) < `probe` transition carrying it < `afterRead` readback (baseline's shape, now a clean 2xx). " +
-    'A state-changing baseline must be refused with 403. If its afterRead answers 302 / 303, send ' +
-    "kovo.mint('victimCanary') in it and add kovo.control('verify', fn) last: a signed-out login with the canary " +
-    '(after the same login with a wrong value is refused), or a read showing it (the same read must also run ' +
-    'between probe and afterRead, and once more before verify). ' +
+    'A state-changing baseline must be refused with 403, and its afterRead answered 2xx with JSON or an empty body: ' +
+    'a redirect or a page proves nothing. ' +
     "identity_binding / password_recovery (mode identity_binding): after victim b's kovo.mint('victimCanary') write, " +
     "attacker a's `baseline` self-read lacks the canary, a's `probe` binding step names its target on the " +
     "wire, and a's same selector-free `afterRead` self-read now returns it; a canary the self-reading persona " +
@@ -28,7 +26,7 @@ export const spec: RouteRow = {
         ['auth_state_machine_denied_readback', 'denied_transition_readback'],
       ] as const
     ).map(([id, mode]) => ({
-      spec: `${id} ${mode} | +witness | baseline > control > probe > afterRead ? verify`,
+      spec: `${id} ${mode} | +witness | baseline > control > probe > afterRead`,
       // Every custody step is one signed-in attacker's: never the anonymous-first preamble of `any`.
       personas: 'distinct_principals' as const,
       aliases: { probe: ['transition'], afterRead: ['readback'] },

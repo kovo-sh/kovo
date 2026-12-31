@@ -115,6 +115,8 @@
  * re-pinned auth_state_machine.
  * Its optional `verify` role and the note on a state-changing baseline (a redirected write needs a persistence witness)
  * re-pinned auth_state_machine.
+ * The removal of that role (the kernel never confirms a redirected write) and the note asking for a 2xx answer instead
+ * re-pinned auth_state_machine.
  * The summary and note sentences on an unlisted proxy-identity header (its bare denied control, its source review)
  * re-pinned auth_bypass, the rest of its spec byte-identical.
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
@@ -151,7 +153,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:compute_expr', '3b2fd98d98bbe145'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', 'ed8fec5cd44841d1'],
-  ['route:auth_state_machine', '1b35c4d47c395395'],
+  ['route:auth_state_machine', '4bd2789a60b18323'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'fc46043630d482e1'],
   ['route:exported_artifact_download', '080e787b132f0e58'],
@@ -178,7 +180,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '04dee2027ea96cc66db5a089fabb5d8023d5e3c5ffa679f50c0ebbaac775f97a'
+const PRE_SPLIT_REGISTRY_SHA256 = '4fb3bd006ee329d502fdd0589523e3b48df1237f798a8513312f03f72bb3347d'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
