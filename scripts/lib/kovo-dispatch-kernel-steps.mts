@@ -10,8 +10,12 @@
  *     blocks until it has it: no review passes, and no memo or reviewer ledger is written, before the fuzzers did;
  *   - a fuzzer counterexample while the session still runs ends the child's group, and a new child starts with that
  *     verdict in hand: the chain then does with it what it always did (one author revision, else a failed review);
- *   - a fuzzer without a verdict (a crash, no room in the pool) cancels nothing, and the review fails closed on it.
- * The pre-review guard is the caller's (kovo-dispatch-kernel-overlap.mts): it `cancel`s the run on a confirmed failure.
+ *   - a fuzzer without a verdict (a crash, no room in the pool) cancels nothing, and the review fails closed on it;
+ *   - before an author session repairs a rejection, the child asks what else is red on that head (`repair`), and its brief
+ *     names that too. From then on no check of the replaced head decides anything (`StepDeps.onRepair`).
+ * The guard and the pre-enqueue check are the caller's (kovo-dispatch-kernel-overlap.mts): it `cancel`s the run when one of
+ * them failed for good. That ends a session that still runs. One that asked for the fuzzers' verdict has given its own, and
+ * is never thrown away: the chain first records it, repairs it, or starts another session (which is then ended).
  * A review that is not run beside a pre-enqueue check (`--hold`) keeps the serial order: `serialReviewChecks`.
  *
  * Wire: the child reads `ReviewChildInput` from a file and writes `ReviewChildOutput` to another; events go up fd 3 and
@@ -48,6 +52,7 @@ import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { readLeaseSnapshot } from './pool-leases.mjs'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
+import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { ProcessGroupSet, reapGroup } from './process-group-reaper.mts'
 import { besideReviewReceiptLines, preReviewReceiptLines } from './r305-review-receipt.mts'
 import {
@@ -93,6 +98,8 @@ export interface ReviewChecks {
   receipt(head: string | null): string[]
   /** After the session, before anything is made of it: the verdict on `begin`'s head (null: passed). */
   settle(): CleanTwinPrecheckFailure | null
+  /** Right before an author session repairs a rejected head: the other failure known of it, for the same brief. */
+  repairing(): PreEnqueueFailure | null
 }
 interface ReviewChecksDeps {
   readonly say: Say
@@ -133,6 +140,7 @@ export const serialReviewChecks: ReviewChecksOf = (job, deps) => ({
     return preReviewReceiptLines({ ...at, head: head ?? job.branch })
   },
   settle: () => null,
+  repairing: () => null,
 })
 
 type FuzzVerdict =
@@ -162,6 +170,7 @@ function assertNever(x: never): never {
 type ReviewEvent =
   | { readonly kind: 'session'; readonly head: string; readonly revisionsUsed: number }
   | { readonly kind: 'settle'; readonly head: string }
+  | { readonly kind: 'repair' }
 const EVENT_FD = 3
 const emit = (event: ReviewEvent) => void writeSync(EVENT_FD, `${JSON.stringify(event)}\n`)
 
@@ -201,6 +210,12 @@ const besideReviewChecks =
           return { detail: 'the dispatcher ended before the fuzzers did', rejection: null }
         return verdictFailure(JSON.parse(answer) as FuzzVerdict)
       },
+      repairing: () => {
+        emit({ kind: 'repair' })
+        const answer = readAnswer()
+        if (answer === null) throw new Error('the dispatcher ended before the repair')
+        return JSON.parse(answer) as PreEnqueueFailure | null
+      },
     }
   }
 
@@ -227,7 +242,14 @@ export interface StepRun<T> {
   readonly done: Promise<T>
   cancel(why: string): Promise<void>
 }
-export type ReviewRun = StepRun<ReviewResult>
+export interface ReviewRun {
+  readonly done: Promise<ReviewResult>
+  /**
+   * End the running session (true: nothing of the review runs any more). False: a session had given its verdict, and `done`
+   * carries what the chain made of it, or an author session repairs it now.
+   */
+  cancel(why: string): Promise<boolean>
+}
 export interface StepDeps {
   readonly repoRoot: string
   readonly env: Env
@@ -235,6 +257,8 @@ export interface StepDeps {
   readonly git: Git
   /** The row detail of a failed review. */
   readonly reviewFailureDetail: string
+  /** An author session replaces the reviewed head now; returns what else is known to fail on it. */
+  readonly onRepair: () => PreEnqueueFailure | null
 }
 
 const SELF = fileURLToPath(import.meta.url)
@@ -337,15 +361,48 @@ function endWithThisProcess(groups: ProcessGroupSet): () => void {
   return () => void process.off('exit', onExit).off('SIGTERM', onTerm).off('SIGINT', onInt)
 }
 
+/**
+ * A child step that can be cancelled: `start` hands its child to `onChild`. A cancelled one rejects and leaves no process,
+ * checkout or lease; cancelling an ended one does nothing. `name` = the step in its `<name>_CANCELLED` line.
+ */
+export function startStep<T>(
+  name: string,
+  job: string,
+  start: (onChild: (c: ChildProcess) => void) => Promise<T>,
+  at: Pick<StepDeps, 'repoRoot' | 'env' | 'say' | 'git'>,
+): StepRun<T> {
+  const children = new StepChildren()
+  const release = children.endWithThisProcess()
+  let live = true
+  const done = start(c => children.track(c)).finally(() => {
+    live = false
+    release()
+  })
+  return {
+    done,
+    cancel: async why => {
+      if (!live) return
+      at.say(`[kovo-dispatch] ${name}_CANCELLED job=${job} why=${why}`)
+      await children.reapAll()
+      await done.catch(() => undefined) // killed: its exit is no verdict
+      children.clearAfterKill(at)
+    },
+  }
+}
+
 /** Start the job-done review of `job` (module doc). The chain's bookkeeping lands on `job`, as if it ran in here. */
 export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
-  const { repoRoot, env, say, git, reviewFailureDetail } = deps
+  const { repoRoot, env, say, git, reviewFailureDetail, onRepair } = deps
   const what = `kernel review of ${job.stream}`
   const groups = new StepChildren()
   const fuzzers = new Map<string, Promise<FuzzVerdict>>()
   const known: Record<string, FuzzVerdict> = {}
   let session: { head: string; startedAt: number; clean: boolean } | null = null
   let cancelled = false
+  let ended = false
+  /** The last session gave its verdict (or a fuzzer refuted its head), and no new one has started. */
+  let judged = false
+  let onNext: (next: 'session' | 'repair') => void = () => {}
 
   const worktreeStatus = () => git(job.localWorktree, ['status', '--porcelain'])
   const fuzzerOf = (head: string): Promise<FuzzVerdict> => {
@@ -397,20 +454,20 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
         detached: true,
       })
       groups.track(child)
-      let ended = false
+      let gone = false
       let refuted = false
       let asked: string | null = null
-      child.stdin!.on('error', () => (ended = true)) // it is gone: its exit is the answer
+      child.stdin!.on('error', () => (gone = true)) // it is gone: its exit is the answer
       const answer = (v: FuzzVerdict) => {
         asked = null
         session = null
         child.stdin!.write(`${JSON.stringify(v)}\n`)
       }
       const onVerdict = (head: string, v: FuzzVerdict) => {
-        if (ended || cancelled || refuted) return
+        if (gone || cancelled || refuted) return
         if (asked === head) return answer(v)
         if (v.kind !== 'failed' || v.rejection === null || session?.head !== head) return
-        refuted = true
+        refuted = judged = true
         known[head] = v
         void reapGroup(child.pid, REMOTE_RESCUE_GRACE_MS)
       }
@@ -422,12 +479,19 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
             const status = worktreeStatus()
             const clean = status.code === 0 && !status.stdout
             session = { head: e.head, startedAt: Date.now(), clean }
+            judged = false
+            onNext('session')
             void fuzzerOf(e.head).then(v => onVerdict(e.head, v))
             return
           }
           case 'settle':
             asked = e.head
+            judged = true
             void fuzzerOf(e.head).then(v => onVerdict(e.head, v))
+            return
+          case 'repair':
+            child.stdin!.write(`${JSON.stringify(onRepair())}\n`)
+            onNext('repair')
             return
           default:
             return assertNever(e)
@@ -440,7 +504,7 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
       } catch (err) {
         if (!refuted && !cancelled) throw err
       } finally {
-        ended = true
+        gone = true
         events.close()
         // A daemon the chain left behind (an ssh master) may hold the other ends: never wait for theirs.
         for (const end of [child.stdin, child.stdio[EVENT_FD] as Readable]) end?.destroy()
@@ -471,17 +535,25 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
     } finally {
       await groups.reapAll()
       release()
+      ended = true
     }
   }
   const done = run()
+  const end = () => 'end' as const
   return {
     done,
     cancel: async why => {
+      if (ended) return false
+      if (judged) {
+        const next = new Promise<'session' | 'repair'>(resolve => (onNext = resolve))
+        if ((await Promise.race([next, done.then(end, end)])) !== 'session') return false
+      }
       cancelled = true
       say(`[kovo-dispatch] KERNEL_REVIEW_CANCELLED job=${job.stream} why=${why}`)
       await groups.reapAll()
       await done.catch((e: Error) => say(`[kovo-dispatch] ${what} ended with ${e.message}`))
       groups.clearAfterKill(deps)
+      return true
     },
   }
 }

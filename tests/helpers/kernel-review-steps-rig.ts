@@ -7,9 +7,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -22,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runJobDoneWithResume } from '../../scripts/lib/kovo-dispatch-job-done.mts'
 import type { FlakeRecheckVerdict } from '../../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { GuardRecheck } from '../../scripts/lib/kovo-dispatch-flake-rechecks.mts'
+import type { PreEnqueueFailReason } from '../../scripts/lib/pre-enqueue-check.mts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -46,15 +49,35 @@ export interface Act {
   /** It takes a pool lease for the process that waits for its caller (the pre-enqueue check's own). */
   readonly leases?: boolean
 }
-/** `suite`: a suite of the fast guard, on main (absent: none). `check`: the first commit guard of a real check. */
+/**
+ * `suite`: a suite of the fast guard, on main (absent: none). `check`: the first commit guard of a real check. `flip`: the
+ * second one, which the fast guard runs too. `gate`: the range gate, the first thing after a session's approval.
+ */
 export type Plan = Readonly<
-  Partial<Record<'guard' | 'fuzz' | 'session' | 'suite' | 'check', readonly Act[]>>
+  Partial<Record<'guard' | 'fuzz' | 'session' | 'suite' | 'check' | 'flip' | 'gate', readonly Act[]>>
 >
 export const SUITE = 'tests/kernel-parity-pin.test.ts'
 
 export const verdict = (v: 'pass' | 'reject') =>
   `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: v, bypassCaseId: CASE_ID, summary: 'audited', findings: [] })}`
 export const REVIEWER_COMMIT = `review: note\n\nReviewed-by: ${MODEL} ${CASE_ID}\nAuthor-model: ${MODEL}`
+/** A rejection the host reproduces: the change made `a` 1. */
+export const REPRODUCED_REJECT = `KERNEL_REVIEW_VERDICT ${JSON.stringify({
+  verdict: 'reject',
+  bypassCaseId: CASE_ID,
+  summary: 'a is one',
+  findings: [
+    {
+      classification: 'blocking_fp_regression',
+      file: KERNEL_FILE,
+      summary: 'a safe app is reported',
+      reproScript:
+        `import { readFileSync } from 'node:fs'\n` +
+        `const text = readFileSync(process.argv[2] + '/${KERNEL_FILE}', 'utf8')\n` +
+        `console.log(JSON.stringify({ confirmed: text.includes('a = 1') }))\n`,
+    },
+  ],
+})}`
 export const COUNTEREXAMPLE = 'CLEAN_TWIN_FP {"case":"mutant-1"}'
 
 /** Shared body of the scripted children: `CHILD` names the plan entry. */
@@ -86,7 +109,7 @@ export async function act(child) {
     spawnSync('git', ['commit', '-q', '--allow-empty', '-m', a.commits])
   }
   say('end')
-  return a
+  return { ...a, n }
 }
 `
 
@@ -94,7 +117,7 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-review-steps-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const [repo, ctl] = [join(root, 'repo'), join(root, 'ctl')]
-  mkdirSync(repo)
+  mkdirSync(join(repo, 'node_modules'), { recursive: true }) // ignored; without it the host runs no repro
   mkdirSync(join(ctl, 'results'), { recursive: true })
   const jobLog = join(ctl, 'job.log')
   const env = hermeticHostEnv(join(root, 'host'), {
@@ -124,16 +147,24 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
   write('scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [KERNEL_FILE] }))
   write(KERNEL_FILE, 'export const a = 0\n')
   const check = 'scripts/check-provider-secrets.mts'
-  const spec = ['provider secrets', 'node', check, '--base', 'main'].join('\\t')
-  write('scripts/worker-gate.sh', `#!/usr/bin/env bash\nprintf '${spec}\\n'\n`)
+  const flip = 'scripts/check-verdict-flip.ts'
+  const specs = [
+    ['provider secrets', 'node', check, '--base', 'main'],
+    ...(plan.flip ? [['verdict-flip guard', 'node', flip, '--base', 'main']] : []),
+  ].map(s => s.join('\\t'))
+  write('scripts/worker-gate.sh', `#!/usr/bin/env bash\nprintf '${specs.join('\\n')}\\n'\n`)
+  if (plan.flip) write(flip, scripted('flip'))
   write(check, scripted('guard'))
   write('scripts/kernel-clean-twin-fuzzer.mts', scripted('fuzz'))
   const ok = `console.log(${JSON.stringify(JSON.stringify({ ok: true, violations: [] }))})\n`
-  write('scripts/check-kernel-review.ts', ok)
+  write('scripts/check-kernel-review.ts', plan.gate ? `${act}await act('gate')\n${ok}` : ok)
   write(
     'scripts/dispatch-worker.mjs',
     `${act}import { formatDispatchSummary } from ${JSON.stringify(SUMMARY)}\n` +
-      `const a = await act('session')\nconst res = { action: 'claude', exitCode: 0 }\n` +
+      `import { readFileSync, writeFileSync } from 'node:fs'\n` +
+      `const brief = readFileSync(process.argv.find(x => x.endsWith('prompt.md')), 'utf8')\n` +
+      `const a = await act('session')\n` +
+      `writeFileSync(${JSON.stringify(join(ctl, 'brief-'))} + a.n + '.md', brief)\nconst res = { action: 'claude', exitCode: 0 }\n` +
       `console.log(formatDispatchSummary({ res, mode: 'review', resultText: a.says ?? '' }))\nprocess.exitCode = a.exit ?? 0\n`,
   )
   if (plan.check) write('scripts/check-contract-change.ts', scripted('check'))
@@ -161,6 +192,14 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
       ? readFileSync(join(ctl, 'events.log'), 'utf8').trim().split('\n')
       : []
 
+  /** A line of the rig's own, for children that wait for it. */
+  const note = (line: string) => appendFileSync(join(ctl, 'events.log'), `${line}\n`)
+  const until = async (...lines: string[]) => {
+    while (!lines.every(l => events().includes(l))) await new Promise(r => setTimeout(r, 20))
+  }
+  /** What the n-th session was asked. */
+  const brief = (n: number) => readFileSync(join(ctl, `brief-${n}.md`), 'utf8')
+
   /** The scripted children that still run. */
   const alive = () =>
     readFileSync(join(ctl, 'pids'), 'utf8')
@@ -169,19 +208,32 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
       .filter(
         pid => existsSync(`/proc/${pid}/cmdline`) && readFileSync(`/proc/${pid}/cmdline`).length,
       )
+  /** No process, checkout, lock or lease of a cancelled step is left. */
+  const assertNothingLeft = () => {
+    assert.deepEqual(alive(), [], 'no scripted child runs any more')
+    assert.equal(git('worktree', 'list').split('\n').length, 1, git('worktree', 'list'))
+    const left = (f: string) => f.endsWith('.lock') || f.startsWith('kovo-pinned-grader')
+    assert.deepEqual(readdirSync(env.KOVO_TMPDIR!).filter(left), [])
+    const ledger = env.KOVO_POOL_LEASES_PATH! // absent: nothing ever took a lease
+    if (existsSync(ledger)) assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')).leases, [])
+  }
   /**
-   * job-done of the finished job. The concurrent merged-tree check is scripted (`pre` runs in it, `preFails`: it fails on
-   * `failedFile`), or the real child with `real: 'all'`. The flake rechecks are scripted too, unless `real` is set.
+   * job-done of the finished job. The concurrent merged-tree check is scripted (`pre` runs in it, `preFails`: its first run, or each run
+   * it names, fails on `failedFile` for `reason`; a cancelled one rejects), or the real child with `real: 'all'`. The flake rechecks are scripted too, unless `real` is set.
    */
   const jobDone = async (
     o: {
       job?: object
-      preFails?: boolean
+      preFails?: boolean | readonly number[]
+      reason?: PreEnqueueFailReason
+      /** Runs in the recheck of a failed check, before it answers `recheck`. */
+      rechecking?: () => Promise<void>
       failedFile?: string
       recheck?: FlakeRecheckVerdict['kind']
       guardRecheck?: GuardRecheck
       real?: 'rechecks' | 'all'
-      pre?: () => Promise<void>
+      /** `said` waits for a line of the job-done log. */
+      pre?: (n: number, said: (line: RegExp) => Promise<void>) => Promise<void>
     } = {},
   ) => {
     const job = {
@@ -209,11 +261,16 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
     }
     const recheck = () => ({ kind: o.recheck ?? 'still-failing', files: [] })
     const lines: string[] = []
+    const said = async (line: RegExp) => {
+      while (!lines.some(l => line.test(l))) await new Promise(r => setTimeout(r, 20))
+    }
+    let checks = 0
     const check = async () => {
-      const [startedAt, headStart] = [Date.now(), tip()]
-      await o.pre?.()
-      const pre = o.preFails
-        ? { ...stats, ok: false, reason: 'fast-test', ...failure }
+      const [n, startedAt, headStart] = [++checks, Date.now(), tip()]
+      await o.pre?.(n, said)
+      const fails = Array.isArray(o.preFails) ? o.preFails.includes(n) : o.preFails
+      const pre = fails
+        ? { ...stats, ok: false, reason: o.reason ?? 'fast-test', ...failure }
         : { ...stats, ok: true, tsc: 'ok' }
       return { pre, headStart, headEnd: tip(), startedAt, finishedAt: Date.now() }
     }
@@ -223,23 +280,33 @@ export function kernelStepsRig(t: TestContext, plan: Plan) {
       preGateOxfmt: () => ({ fixed: false, reason: null }),
       enqueueAutofix: () => undefined,
       proofGtEnqueueGates: () => ({ kind: 'pass' }),
-      preR305StaticGate: async () => null,
       ...(o.real
         ? {}
         : {
             flakeRechecks: () => ({
               now: recheck,
-              beside: async () => recheck(),
+              beside: async () => {
+                await o.rechecking?.()
+                return recheck()
+              },
+              cancel: async () => {},
               guard: async () => o.guardRecheck ?? { kind: 'open', why: 'scripted' },
             }),
           }),
       ...(o.real === 'all'
         ? {}
-        : { startPreEnqueue: () => ({ done: check(), cancel: async () => {} }) }),
+        : {
+            startPreEnqueue: () => {
+              const { promise, reject } = Promise.withResolvers<never>()
+              const done = Promise.race([check(), promise])
+              return { done, cancel: async (why: string) => reject(new Error(why)) }
+            },
+          }),
     }
     assert.equal(await runJobDoneWithResume(['--ctx', ctxFile], deps), 0)
     const result = JSON.parse(readFileSync(join(ctl, 'results', 'feat.json'), 'utf8'))
-    return { result, log: lines.join(''), events: events() }
+    return { result, log: lines.join(''), events: events(), checks }
   }
-  return { repo, env, git, tip, jobDone, write, baseSha, events, alive }
+  const seen = { events, note, until, brief, alive, assertNothingLeft }
+  return { repo, env, git, tip, jobDone, write, baseSha, ...seen }
 }

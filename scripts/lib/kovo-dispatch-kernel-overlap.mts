@@ -28,18 +28,22 @@
  *     the same binding: the serial check must run on exactly the head the serial review passed on (unchanged,
  *     or the reviewer's own descendant commit); a head that moves again fails the job closed.
  * The review starts at once (kovo-dispatch-kernel-steps.mts `startKernelReview`, with the fuzzers beside it), and so does
- * the kernel fast guard (`runKernelFastGuard`: the reviewer-checklist ratchets + guard suites), on a scratch checkout of
- * the observed head: a session may be editing the job's worktree. A red guard ends in the job's merge-failed row (an
- * auto-repairable bounce) in one of two ways:
- *   - failed suites run once more at once on the merged tree (`FlakeRechecks.guard`). A case that fails again there is the
- *     verdict: the review AND the concurrent check are cancelled, and the head's ledger row is the guard's failure (the
- *     cancelled check writes none);
- *   - anything else (a static check, a retry that passed, never ran or was not eligible) waits for the concurrent check.
- *     A check that passed contradicts the guard: only logged, the review goes on. A check that failed too (or crashed)
- *     gets the job-done flake recheck, which takes over the first retry's answer for the same files on the same heads; a
- *     recovered recheck cancels nothing (`PreReviewOutcome`), any other cancels the review.
- * Both rechecks run in a child, so this process keeps relaying logs and can cancel at any time. A review that ends first
- * waits for the guard: no result leaves here before every check has one.
+ * the kernel fast guard (`runKernelFastGuard`: the reviewer-checklist ratchets, the commit-trailer guards and the guard
+ * suites), on a scratch checkout of the observed head: a session may be editing the job's worktree. Either ends the
+ * review as soon as it has failed for good, and the job gets its merge-failed row (an auto-repairable bounce):
+ *   - the check: a failure while the review runs gets the job-done flake recheck at once (`FlakeRechecks.beside`). Only a
+ *     failure that recovers there, or is a load flake, leaves the review alone;
+ *   - the guard: failed suites run once more at once on the merged tree (`FlakeRechecks.guard`). A case that fails again
+ *     there is the verdict, and the head's ledger row is the guard's failure (the cancelled check writes none). Anything
+ *     else (a static check, a retry that passed, never ran or was not eligible) waits for the check. A check that passed
+ *     contradicts the guard: only logged. A check that failed too decides as above; for one that crashed the guard's
+ *     failure is rechecked in its place.
+ * Ending it (`ReviewRun.cancel`) also ends whatever else still runs on that head. A session that has given its verdict is
+ * not thrown away: a pass is recorded and its memo serves the repaired branch, a failed review stays the job's detail.
+ * When the review repairs a rejection itself, its brief also names the failure known by then, and the checks of the
+ * replaced head are ended: the check runs again on the head the fresh review attests.
+ * The rechecks run in a child, so this process keeps relaying logs and can cancel at any time. A review that ends first
+ * waits for the others: no result leaves here before every check has one.
  * Logs `KERNEL_REVIEW_OVERLAP job=<s> review_ms=<n> pre_enqueue_ms=<n> saved_ms=<n>`.
  */
 
@@ -53,7 +57,7 @@ import {
   preEnqueueWarmBuildInfo,
 } from './pre-enqueue-check.mts'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
-import { preEnqueueDeferral, recordPreEnqueueVerdict } from './pre-enqueue-deferral.mts'
+import { preEnqueueDeferral, recordPreEnqueueVerdict, skippedResult } from './pre-enqueue-deferral.mts'
 import {
   BRANCH_TIP_SETTLE_MAX_MS,
   BRANCH_TIP_SETTLE_POLL_MS,
@@ -61,18 +65,22 @@ import {
   sleepMs,
   supersededBy,
 } from './branch-tip-settle.mts'
+import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import type { FlakeRechecks, GuardRecheck } from './kovo-dispatch-flake-rechecks.mts'
 import { kernelLaneOf } from './kernel-lane.mts'
-import { type KernelFastGuardVerdict, runKernelFastGuard } from './pre-enqueue-static-ratchets.mts'
+import {
+  KERNEL_GUARD_REASONS,
+  type KernelFastGuardVerdict,
+  runKernelFastGuard,
+} from './pre-enqueue-static-ratchets.mts'
 import { runKernelCheck } from './kernel-check-offload.mts'
 import {
   type ReviewRun,
   runJsonChild,
   sayKernelStep,
-  StepChildren,
+  startStep,
   type StepRun,
 } from './kovo-dispatch-kernel-steps.mts'
-import { preR305StaticGate } from './kovo-dispatch-pre-r305-static-gate.mts'
 import { wallClock } from './post-job-placement.mts'
 import {
   childVerdict,
@@ -116,8 +124,8 @@ type PreVerdict =
   | { readonly kind: 'none'; readonly why: string }
 type OverlapJob = PreEnqueueJob & { branch: string; kernelReviewCounterexampleRepairHead?: string }
 /**
- * The pre-review guard outcome. Only `failed` (guard red, and its own retry or the merged-tree check agrees) aborts
- * before R3-05; its `failure` is the pre-enqueue merge-failed row auto-repair routes by `failure.reason`.
+ * What the guard and the concurrent check say of the pre-review head. Only `failed` (for good: module doc) ends the review;
+ * its `failure` is the pre-enqueue merge-failed row auto-repair routes by `failure.reason`.
  */
 export type PreReviewOutcome =
   | { readonly kind: 'passed' }
@@ -125,24 +133,29 @@ export type PreReviewOutcome =
   /** A pure wall-cap timeout under a saturated pool (flake recheck `load-flake`): deferred to the merge gate. */
   | { readonly kind: 'load-flake-deferred'; readonly files: readonly string[] }
   | { readonly kind: 'failed'; readonly failure: PreEnqueueFailed }
+/** One of them, settled. `retried`: the guard's own retry, which stands for the check that never ended. */
+type HeadOutcome =
+  | Exclude<PreReviewOutcome, { kind: 'failed' }>
+  | {
+      readonly kind: 'failed'
+      readonly failure: PreEnqueueFailed
+      readonly by: 'guard' | 'check'
+      readonly retried?: Extract<GuardRecheck, { kind: 'confirmed' }>
+    }
 export type KernelReviewOverlapResult = {
   review: OverlapReview
   pre: PreEnqueueResult | null
   preReview: PreReviewOutcome
 }
 type OverlapDeps = {
-  /** Starts one review of the branch head; `cancel` resolves once nothing of it runs any more. */
-  startReview: () => ReviewRun
+  /** Starts one review of the branch head; `onRepair` as in kovo-dispatch-kernel-steps.mts `StepDeps`. */
+  startReview: (onRepair: () => PreEnqueueFailed | null) => ReviewRun
   /** Starts one check logging through `say` (the concurrent run's lines are held until the review passes). */
   startPreEnqueue: (say: Say) => StepRun<PreEnqueueRun>
   /** The pin-only fast check on the reviewed head (default: host-local `preEnqueueWithHeads`, pinned tests). */
   startPinOnlyCheck?: (say: Say, tests: readonly string[]) => Promise<PreEnqueueRun>
-  /** PRE_R305_STATIC_FAIL_FAST's failure, else null (default: `preR305StaticGate` on the job's worktree). */
-  preR305StaticGate?: (head: string | null) => Promise<PreEnqueueFailed | null>
   /** The kernel fast guard's failure on `head`, else null (default: `preReviewKernelGuard` in a child process). */
-  preReviewGuard?: (
-    head: string | null,
-  ) => PreEnqueueFailed | null | Promise<PreEnqueueFailed | null>
+  startPreReviewGuard?: (head: string | null) => StepRun<PreEnqueueFailed | null>
   /** The job-done flake rechecks of this job's failed results. */
   rechecks: FlakeRechecks
   reviewFailureDetail: string
@@ -164,10 +177,10 @@ const OVERLAP_REL = 'scripts/lib/kovo-dispatch-kernel-overlap.mts'
 /** `--pre-review-guard-child <job JSON>`: `preReviewKernelGuard` of one head, its failure (or null) as JSON. */
 const PRE_REVIEW_GUARD_CHILD_FLAG = '--pre-review-guard-child'
 /**
- * The review result of a job whose fast guard failed for good (`PreReviewOutcome` `failed`): the review was cancelled
+ * The review result of a job whose guard or check failed for good (`PreReviewOutcome` `failed`): the review was cancelled
  * and the job is the pre-enqueue `merge-failed` row (kovo-dispatch-results.mjs MERGE_FAILED, auto-repairable).
  */
-const PRE_REVIEW_GUARD_FAILED = 'merge-failed'
+const REVIEW_CANCELLED = 'merge-failed'
 const KERNEL_GUARD_BASE = 'main'
 
 /**
@@ -268,24 +281,29 @@ export function preReviewKernelGuard(
 }
 
 /** `preReviewKernelGuard` as a child, so it overlaps everything else. A crashed child names no verdict: logged, null. */
-async function startPreReviewGuard(
+function startPreReviewGuard(
   job: OverlapJob,
-  { repoRoot, env, say }: Pick<OverlapDeps, 'repoRoot' | 'env' | 'say'>,
+  deps: PreEnqueueDeps,
   head: string | null,
-): Promise<PreEnqueueFailed | null> {
+): StepRun<PreEnqueueFailed | null> {
+  const { repoRoot, say } = deps
+  const env = deps.env as NodeJS.ProcessEnv
   const argv = [
     OVERLAP_SCRIPT,
     PRE_REVIEW_GUARD_CHILD_FLAG,
     JSON.stringify({ job, repoRoot, head }),
   ]
-  try {
-    const at = { cwd: repoRoot, env: env as NodeJS.ProcessEnv, say }
-    return await runJsonChild<PreEnqueueFailed | null>(`kernel guard of ${job.stream}`, argv, at)
-  } catch (err) {
-    const why = (err as Error).message
-    say(`[kovo-dispatch] KERNEL_REVIEW_PRE_GUARD job=${job.stream} inconclusive ${why}`)
-    return null
+  const start = async (onChild: (c: ChildProcess) => void) => {
+    try {
+      const at = { cwd: repoRoot, env, say, onChild }
+      return await runJsonChild<PreEnqueueFailed | null>(`kernel guard of ${job.stream}`, argv, at)
+    } catch (err) {
+      const why = (err as Error).message
+      say(`[kovo-dispatch] KERNEL_REVIEW_PRE_GUARD job=${job.stream} inconclusive ${why}`)
+      return null
+    }
   }
+  return startStep('KERNEL_REVIEW_PRE_GUARD', job.stream, start, { ...deps, env })
 }
 
 /**
@@ -347,7 +365,7 @@ function fastGuardVerdict(stdout: string): KernelFastGuardVerdict {
   const o = (v ?? {}) as Record<string, unknown>
   const f = (o.failure ?? {}) as Record<string, unknown>
   const files = Array.isArray(f.failedFiles) ? f.failedFiles : null
-  const reason = (['provider-secret', 'static', 'fast-test'] as const).find(r => r === f.reason)
+  const reason = KERNEL_GUARD_REASONS.find(r => r === f.reason)
   switch (o.kind) {
     case 'not-applicable':
       return { kind: 'not-applicable' }
@@ -406,19 +424,10 @@ export function startPreEnqueueCheck(
   job: OverlapJob,
   deps: PreEnqueueDeps,
 ): StepRun<PreEnqueueRun> {
-  const children = new StepChildren()
-  const release = children.endWithThisProcess()
-  const onChild = (c: ChildProcess) => children.track(c)
-  const done = startPreEnqueueChild(job, { ...deps, onChild }).finally(release)
-  return {
-    done,
-    cancel: async why => {
-      deps.say(`[kovo-dispatch] PRE_ENQUEUE_CANCELLED job=${job.stream} why=${why}`)
-      await children.reapAll()
-      await done.catch(() => undefined) // killed: its exit is no verdict
-      children.clearAfterKill({ ...deps, env: deps.env as NodeJS.ProcessEnv })
-    },
-  }
+  const start = (onChild: (c: ChildProcess) => void) =>
+    startPreEnqueueChild(job, { ...deps, onChild })
+  const at = { ...deps, env: deps.env as NodeJS.ProcessEnv }
+  return startStep('PRE_ENQUEUE', job.stream, start, at)
 }
 
 function runPreEnqueueChildMain(input: string): void {
@@ -443,60 +452,105 @@ export async function runKernelReviewOverlap(
   job: OverlapJob,
   deps: OverlapDeps,
 ): Promise<KernelReviewOverlapResult> {
-  const { git, repoRoot, say } = deps
+  const { git, repoRoot, say, rechecks } = deps
   const tag = `[kovo-dispatch] KERNEL_REVIEW_OVERLAP`
   const started = Date.now()
   const head0 = branchHead(git, repoRoot, job.branch)
-  // PRE_R305_STATIC_FAIL_FAST: the ~2s static/custody/contract-change/prose gate runs before anything is spawned;
-  // a failure its flake recheck keeps is the job's merge-failed row (auto-repair) and no R3-05 review starts.
-  const staticGate =
-    deps.preR305StaticGate ??
-    (h => preR305StaticGate(job, { git, repoRoot, say, env: process.env }, h))
-  const fast = await staticGate(head0)
-  if (fast && deps.rechecks.now(fast).kind !== 'recovered') {
-    say(
-      `${tag}_PRE_R305_STATIC_ABORT job=${job.stream} reason=${fast.reason} (R3-05 review not started)`,
-    )
-    const preReview = { kind: 'failed', failure: fast } as const
-    return { review: { ok: false, detail: PRE_REVIEW_GUARD_FAILED }, pre: fast, preReview }
-  }
   // Parity with the serial path (no check after a failed review): the concurrent check's log is replayed
   // only once the review passed; a failed review drops it (a failing check still surfaces as the merge row).
   const held: string[] = []
   const check = deps.startPreEnqueue(line => held.push(line))
+  const guard = (deps.startPreReviewGuard ?? (h => startPreReviewGuard(job, deps, h)))(head0)
+  const s: {
+    /** What is known to fail on `head0` and no recheck has cleared. */
+    red: PreEnqueueFailed | null
+    /** Nothing that runs on `head0` decides anything any more. */
+    over: boolean
+    /** Set once the review replaces `head0` itself: the end of what ran on it. */
+    replaced: Promise<void> | null
+    reviewEnded: boolean
+  } = { red: null, over: false, replaced: null, reviewEnded: false }
+  const endChecks = async (why: string) => {
+    s.over = true
+    await Promise.all([check.cancel(why), guard.cancel(why), rechecks.cancel(why)])
+  }
   const settled: Promise<Settled<PreEnqueueRun>> = check.done.then(
     value => ({ value }),
-    (error: unknown) => ({ error }),
+    (error: unknown) => {
+      if (!s.over) return { error }
+      // Cancelled: no verdict on `head0`, so whatever head the review attests is checked again.
+      const pre = skippedResult('cancelled')
+      const [headStart, headEnd] = [head0, head0]
+      return { value: { pre, headStart, headEnd, startedAt: started, finishedAt: Date.now() } }
+    },
   )
-  const run = deps.startReview()
-  run.done.catch(() => undefined) // read below, once the guard has settled
-  const guardAt = Date.now()
-  const guard = async () => {
-    const start = deps.preReviewGuard ?? (h => startPreReviewGuard(job, deps, h))
-    const failure = await start(head0)
-    const at = `head=${short(head0)} outcome=${failure ? 'failed' : 'no-failure'}`
-    sayKernelStep(say, job.stream, 'guard', guardAt, at)
-    return failure
+  const run = deps.startReview(() => {
+    s.replaced ??= endChecks('repair')
+    return s.red
+  })
+  const reviewed = run.done
+    .then(review => ({ review, endedAt: Date.now(), head: branchHead(git, repoRoot, job.branch) }))
+    .finally(() => (s.reviewEnded = true))
+  reviewed.catch(() => undefined) // read below, once the checks have settled
+
+  /** The flake recheck of a failure of `head0`: only what it does not clear is `failed`. */
+  const recheck = async (failure: PreEnqueueFailed, by: 'guard' | 'check') => {
+    s.red = failure
+    const outcome = recheckedOutcome(await rechecks.beside(failure), failure, by)
+    if (outcome.kind !== 'failed') s.red = null
+    return outcome
   }
-  const contradicted = `${tag}_PRE_REVIEW_GUARD_CONTRADICTED job=${job.stream} (merged-tree check passed; review goes on)`
-  const red = await guard()
-  const retried = red?.reason === 'fast-test' ? await recheckGuard(job, deps, red) : null
-  if (red && retried?.kind === 'confirmed') {
-    await Promise.all([run.cancel('guard'), check.cancel('guard')])
-    // The row the cancelled check would have left: what failed is known, and so are the heads it failed on.
-    const { sha, main: testedMain, firstError } = retried
-    const result = { ...red, firstError, testedMain }
-    const queueDir = resolveMergeTrainQueueDir(deps.env)
-    recordPreEnqueueVerdict(queueDir, { branch: job.branch, sha, result })
-    for (const line of held) say(line)
+  const checkOutcome = async (): Promise<HeadOutcome> => {
+    const { value } = await settled
+    // After the review has ended, job-done judges the check's failure, on the head it is bound to.
+    if (!value || value.pre.ok || s.over || (s.reviewEnded && !s.red)) return PASSED
+    return recheck(value.pre, s.red ? 'guard' : 'check') // a red guard it agrees with came first
+  }
+  const checked = checkOutcome()
+  const guardOutcome = async (): Promise<HeadOutcome> => {
+    const failure = await guard.done
+    const at = `head=${short(head0)} outcome=${s.over ? 'cancelled' : failure ? 'failed' : 'no-failure'}`
+    sayKernelStep(say, job.stream, 'guard', started, at)
+    if (!failure || s.over) return PASSED
+    s.red ??= failure
+    const retried = failure.reason === 'fast-test' ? await recheckGuard(job, deps, failure) : null
+    if (s.over) return PASSED
+    if (retried?.kind === 'confirmed') return { kind: 'failed', failure, by: 'guard', retried }
+    const { value } = await settled
+    if (s.over) return PASSED
+    if (!value) return recheck(failure, 'guard')
+    if (!value.pre.ok) return checked
+    s.red = null
     say(
-      `${tag}_PRE_REVIEW_ABORT job=${job.stream} reason=${red.reason} ` +
-        "(the guard's retry failed too: R3-05 review and check cancelled)",
+      `${tag}_PRE_REVIEW_GUARD_CONTRADICTED job=${job.stream} (merged-tree check passed; review goes on)`,
     )
-    const failed = { kind: 'failed', failure: red } as const
-    return { review: { ok: false, detail: PRE_REVIEW_GUARD_FAILED }, pre: red, preReview: failed }
+    return PASSED
   }
-  const preReview = await preReviewOutcome(red, settled, deps.rechecks, () => say(contradicted))
+
+  const outcome = await firstFailed([guardOutcome(), checked])
+  if (outcome.kind === 'failed' && !s.replaced) {
+    const { failure, by, retried } = outcome
+    const [cancelled] = await Promise.all([run.cancel(by), endChecks(by)])
+    // A review that had its verdict may have turned to the repair of `head0` meanwhile, this failure in its brief.
+    if (!s.replaced) {
+      if (retried) {
+        // The row the cancelled check would have left: what failed is known, and so are the heads it failed on.
+        const { sha, main: testedMain, firstError } = retried
+        const result = { ...failure, firstError, testedMain }
+        const queueDir = resolveMergeTrainQueueDir(deps.env)
+        recordPreEnqueueVerdict(queueDir, { branch: job.branch, sha, result })
+      }
+      for (const line of held) say(line)
+      const end = cancelled ? 'cancelled' : 'had ended'
+      say(
+        `${tag}_PRE_REVIEW_ABORT job=${job.stream} reason=${failure.reason} by=${by} (R3-05 review ${end})`,
+      )
+      const review = cancelled ? { ok: false, detail: REVIEW_CANCELLED } : await run.done
+      return { review, pre: failure, preReview: { kind: 'failed', failure } }
+    }
+  }
+  await s.replaced
+  const preReview = outcome.kind === 'failed' ? PASSED : outcome
   switch (preReview.kind) {
     case 'passed':
       break
@@ -510,20 +564,24 @@ export async function runKernelReviewOverlap(
         `${tag}_PRE_REVIEW_LOAD_FLAKE job=${job.stream} files=${preReview.files.join(',')} (reviewing; merge gate re-gates)`,
       )
       break
-    case 'failed': {
-      const { failure } = preReview
-      await run.cancel('guard')
-      for (const line of held) say(line)
-      say(
-        `${tag}_PRE_REVIEW_ABORT job=${job.stream} reason=${failure.reason} (R3-05 review cancelled)`,
-      )
-      return { review: { ok: false, detail: PRE_REVIEW_GUARD_FAILED }, pre: failure, preReview }
-    }
     default:
       return assertNever(preReview)
   }
-  const reviewed = await reviewBoundToHead(job, deps, { started, head0, held, settled, run })
-  return { ...reviewed, preReview }
+  return {
+    ...(await reviewBoundToHead(job, deps, { started, head0, held, settled, reviewed })),
+    preReview,
+  }
+}
+
+const PASSED = { kind: 'passed' } as const
+
+/** The first outcome that failed for good, at once; else, when all have settled, the one that says more than `passed`. */
+function firstFailed(outcomes: readonly Promise<HeadOutcome>[]): Promise<HeadOutcome> {
+  const failures = outcomes.map(o =>
+    o.then(v => (v.kind === 'failed' ? v : new Promise<never>(() => undefined))),
+  )
+  const all = Promise.all(outcomes).then(vs => vs.find(v => v.kind !== 'passed') ?? PASSED)
+  return Promise.race([...failures, all])
 }
 
 /** The immediate retry of a red guard's suites, as one log line and its verdict. */
@@ -542,26 +600,14 @@ async function recheckGuard(
 }
 
 /**
- * A red pre-review guard that its own retry did not settle waits for the concurrent check: a passing check contradicts
- * it (`passed`); the agreed failure (the check's own, or the guard's when the check crashed) is `failed` unless its flake
- * recheck recovers.
  * Only `recovered` ledgers a pass the train admits: any other verdict re-enqueuing the same head is refused on the
  * ledgered FAIL (preEnqueueStanding) and dropped, so it stays a repairable `failed` row.
  */
-async function preReviewOutcome(
-  guardFailure: PreEnqueueFailed | null,
-  settled: Promise<Settled<PreEnqueueRun>>,
-  rechecks: FlakeRechecks,
-  onContradicted: () => void,
-): Promise<PreReviewOutcome> {
-  if (!guardFailure) return { kind: 'passed' }
-  const run = await settled
-  const agreed = run.value ? (run.value.pre.ok ? null : run.value.pre) : guardFailure
-  if (!agreed) {
-    onContradicted()
-    return { kind: 'passed' }
-  }
-  const verdict = await rechecks.beside(agreed)
+function recheckedOutcome(
+  verdict: FlakeRecheckVerdict,
+  failure: PreEnqueueFailed,
+  by: 'guard' | 'check',
+): HeadOutcome {
   switch (verdict.kind) {
     case 'recovered':
       return { kind: 'recovered-after-flake', files: verdict.files }
@@ -569,8 +615,8 @@ async function preReviewOutcome(
       return { kind: 'load-flake-deferred', files: verdict.files }
     case 'ineligible':
     case 'still-failing':
-    case 'capacity-timeout': // the retry never ran: the agreed failure stands (fail closed)
-      return { kind: 'failed', failure: agreed }
+    case 'capacity-timeout': // the retry never ran: the failure stands (fail closed)
+      return { kind: 'failed', failure, by }
     default:
       return assertNever(verdict)
   }
@@ -580,7 +626,7 @@ function assertNever(x: never): never {
   throw new Error(`kernel overlap: unhandled variant ${JSON.stringify(x)}`)
 }
 
-/** The concurrent review + pre-enqueue check after the pre-review guard, bound to one reviewed head. */
+/** The concurrent review + pre-enqueue check once nothing ended the review early, bound to one reviewed head. */
 async function reviewBoundToHead(
   job: OverlapJob,
   deps: OverlapDeps,
@@ -589,11 +635,12 @@ async function reviewBoundToHead(
     head0: string | null
     held: string[]
     settled: Promise<Settled<PreEnqueueRun>>
-    run: ReviewRun
+    /** The review's result, when it ended, and the branch head right then. */
+    reviewed: Promise<{ review: OverlapReview; endedAt: number; head: string | null }>
   },
 ): Promise<{ review: OverlapReview; pre: PreEnqueueResult | null }> {
   const { startReview, startPreEnqueue, reviewFailureDetail, git, repoRoot, say } = deps
-  const { started, head0, held, settled, run } = s
+  const { started, head0, held, settled } = s
   const startPinOnly =
     deps.startPinOnlyCheck ??
     (async (lineSay: Say, pinnedTests: readonly string[]) =>
@@ -603,17 +650,14 @@ async function reviewBoundToHead(
       ))
   const head = () => branchHead(git, repoRoot, job.branch)
   const tag = `[kovo-dispatch] KERNEL_REVIEW_OVERLAP`
-  let review: OverlapReview
-  try {
-    review = await run.done
-  } catch (err) {
+  const { review, endedAt, head: headReview } = await s.reviewed.catch(async err => {
     await settled
     throw err
-  }
-  const reviewMs = Date.now() - started
-  const headReview = head()
+  })
+  const reviewMs = endedAt - started
   const preRun = await settled
-  const wallMs = Date.now() - started // the overlap window, before the tip settle below
+  // The overlap window, before the tip settle below.
+  const wallMs = Math.max(reviewMs, (preRun.value?.finishedAt ?? Date.now()) - started)
   // R3-05 writes the branch on a pass: settle the tip first, so the check runs ONCE on the final sha and a check
   // superseded mid-flight never reports (no double PRE_ENQUEUE_FAIL); branch-tip-settle.mts.
   const tip = review.ok
@@ -685,7 +729,7 @@ async function reviewBoundToHead(
   say(`${tag}_RERUN job=${job.stream} mode=serial ${heads} final=${short(head())}`)
   // Serial fallback, held to the same binding: the check must run on exactly the head the review passed on.
   const serialFrom = head()
-  const serial = await startReview().done
+  const serial = await startReview(() => null).done
   if (!serial.ok) return { review: serial, pre: null }
   const reviewed = head()
   if (!vouches(serial, serialFrom, reviewed))
@@ -743,6 +787,24 @@ async function reviewBoundToHead(
     say(`${tag}_HEAD_MOVED job=${job.stream} ${why} (failing closed)`)
     return { review: { ok: false, detail: reviewFailureDetail }, pre: null }
   }
+}
+
+/**
+ * The job-done line for a branch whose R3-05 review PASSED but whose pre-enqueue check failed on a non-kernel check
+ * (or deferred to the train): the review memo stays recorded against the kernel-diff fingerprint, so the repair's
+ * re-dispatch reuses it (KERNEL_REVIEW_MEMO_HIT) and does not run a second review while the kernel bytes are
+ * unchanged. Null when the review did not pass or the check passed.
+ */
+export function reviewMemoPreservedLine(
+  stream: string,
+  review: { ok: boolean },
+  pre: PreEnqueueResult | null,
+): string | null {
+  if (!review.ok || !pre || pre.ok) return null
+  return (
+    `[kovo-dispatch] KERNEL_REVIEW_MEMO_PRESERVED job=${stream} pre_enqueue_reason=${pre.reason} ` +
+    '(R3-05 passed; a repair that leaves the kernel lane unchanged reuses the review memo)'
+  )
 }
 
 function isAncestor(git: Git, repoRoot: string, from: string, to: string): boolean {

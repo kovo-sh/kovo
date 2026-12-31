@@ -22,11 +22,11 @@ import { KERNEL_REVIEW_FAILED, runKernelReviewChain } from './kovo-dispatch-kern
 import { SNIPER_POLL_INTERVAL_MS, runSniperVerifyGate } from './kovo-dispatch-sniper-verify.mts'
 import {
   defaultGit,
+  reviewMemoPreservedLine,
   runKernelReviewOverlap,
   startPreEnqueueCheck,
 } from './kovo-dispatch-kernel-overlap.mts'
 import { startKernelReview } from './kovo-dispatch-kernel-steps.mts'
-import { reviewMemoPreservedLine } from './kovo-dispatch-pre-r305-static-gate.mts'
 import { jobDoneHeavyRunner, withPreGateOxfmtLock } from './job-done-offload.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withoutMergeLockLease } from './kovo-dispatch-merge-lock.mjs'
@@ -600,10 +600,9 @@ export async function runJobDone(argv, deps = {}) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueCheck
       const reviewDeps = { ...gateDeps, git, reviewFailureDetail: KERNEL_REVIEW_FAILED }
       const both = await runKernelReviewOverlap(job, {
-        startReview: () => (deps.startKernelReview ?? startKernelReview)(job, reviewDeps),
+        startReview: onRepair =>
+          (deps.startKernelReview ?? startKernelReview)(job, { ...reviewDeps, onRepair }),
         startPreEnqueue: lineSay => startPre(job, { ...preDeps, say: lineSay }),
-        preReviewGuard: deps.preReviewGuard,
-        preR305StaticGate: deps.preR305StaticGate,
         rechecks,
         reviewFailureDetail: KERNEL_REVIEW_FAILED,
         git,
@@ -612,25 +611,25 @@ export async function runJobDone(argv, deps = {}) {
         say,
       })
       switch (both.preReview.kind) {
-        case 'failed': // confirmed (already rechecked): the typed pre-enqueue row auto-repair routes; no review ran
+        case 'failed': // for good (already rechecked): the typed pre-enqueue row auto-repair routes
           mergeFailedRow(both.preReview.failure)
           break
         case 'passed':
         case 'recovered-after-flake': // a recovered recheck was reviewed like a first-try pass
         case 'load-flake-deferred': // a wall-cap load flake was reviewed; the merge gate re-gates its tests
           failPre(both.pre)
-          const memoKept = reviewMemoPreservedLine(
-            job.stream,
-            both.review,
-            result.exit ? both.pre : null,
-          )
-          if (memoKept) say(memoKept)
-          if (!both.review.ok) failReview(both.review) // the review detail wins when both fail
-          else attest(both.review)
           break
         default:
           throw new Error(`job-done: unknown pre-review outcome ${JSON.stringify(both.preReview)}`)
       }
+      const memoKept = reviewMemoPreservedLine(
+        job.stream,
+        both.review,
+        result.exit ? both.pre : null,
+      )
+      if (memoKept) say(memoKept)
+      if (!both.review.ok) failReview(both.review) // the review detail wins when both fail
+      else attest(both.review)
     } else {
       const review = job.kernelReview ? await runReview() : null
       if (review && !review.ok) failReview(review)
