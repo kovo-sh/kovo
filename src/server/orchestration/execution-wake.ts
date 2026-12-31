@@ -3,6 +3,7 @@
  * reconciles tracked runs, dispatches pending retests and drives every runnable run into its current phase.
  */
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import { WAKE_STEP_FAILED_EVENT_KIND } from '../../shared/run-events.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts'
 import type { RunAbortError } from '../run-context.ts'
@@ -472,6 +473,7 @@ function wakePassStep<T>(step: WakePassStep, fn: () => T): T | undefined {
   }
 }
 
+/** Record one failed step. The event does not wake the scheduler: the next real event or safety tick retries it. */
 function reportWakeStepFailure(
   ctx: ExecutionContext,
   runId: string,
@@ -481,7 +483,7 @@ function reportWakeStepFailure(
   const { errorClass, message } = describeWakeError(error)
   ctx.safeEvent(
     runId,
-    'run.wake_step_failed',
+    WAKE_STEP_FAILED_EVENT_KIND,
     `Wake step ${step} failed (${errorClass}); run left untouched.`,
     {
       runId,
