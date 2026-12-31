@@ -110,6 +110,7 @@ export async function startFirestoreLab(
       keyId: rig.account.private_key_id,
     },
     now: () => rig.seconds(),
+    quietMs: 1000,
     passUntil: async second => void (rig.clock.at = Math.max(rig.clock.at, second * 1000)),
   }
   return { place, ask, rig, log, lost: () => lost, started }

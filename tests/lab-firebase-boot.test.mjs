@@ -363,6 +363,15 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
       assert.match(told.message, why)
       assert.match(told.message, says)
     }
+    state.emulatorStarted = ok('empty-cut\n')
+    assert.match(empties(await start())[0].message, /started empty: saving its data took longer/)
+    state.emulatorStarted = ok('loaded-older 1767225600\n')
+    const older = await start()
+    assert.deepEqual(empties(older), [])
+    assert.match(
+      older.warnings.find(({ code }) => code === 'lab_firestore_older').message,
+      /changed .* since 2026-01-01T00:00:00\.000Z is lost: saving it took longer than the lab had/,
+    )
     state.emulatorStarted = ok('empty\n')
   }
   state.rows = []

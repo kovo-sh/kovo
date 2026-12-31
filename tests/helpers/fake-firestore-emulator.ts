@@ -38,7 +38,7 @@ export async function startFakeEmulator(t: TestContext) {
   const documents = new Map<string, Json>()
   const received: Received[] = []
   let rules: Said = { status: 200, body: {} }
-  let next: Said | null = null
+  let next: Said | 'nothing' | null = null
   let times = 0
   const time = () => new Date().toISOString().replace('Z', '000Z')
 
@@ -104,7 +104,7 @@ export async function startFakeEmulator(t: TestContext) {
     return [...rows, { readTime: time(), done: true }]
   }
 
-  const answer = ({ method, path, authorization, body }: Received): Said => {
+  const answer = ({ method, path, authorization, body }: Received): Said | 'nothing' => {
     if (path.endsWith(':securityRules')) return rules
     if (next !== null) {
       const said = next
@@ -129,6 +129,10 @@ export async function startFakeEmulator(t: TestContext) {
           return { ...(found ? { found } : { missing: one }), readTime: time() }
         }),
       }
+    if (method === 'DELETE') {
+      write(uid, { delete: name })
+      return { status: 200, body: {} }
+    }
     if (method === 'PATCH')
       write(uid, { update: { name, fields: body.fields }, updateMask: path.includes('updateMask') })
     mayUse(uid, name)
@@ -160,13 +164,14 @@ export async function startFakeEmulator(t: TestContext) {
       body: text === '' ? null : JSON.parse(text),
     }
     received.push(got)
-    let said: Said
+    let said: Said | 'nothing'
     try {
       said = answer(got)
     } catch (thrown) {
       if (!(thrown instanceof Refused)) throw thrown
       said = thrown.said
     }
+    if (said === 'nothing') return void res.destroy()
     res
       .writeHead(said.status, { 'content-type': 'application/json' })
       .end(JSON.stringify(said.body))
@@ -194,6 +199,11 @@ export async function startFakeEmulator(t: TestContext) {
     /** `count`: so many calls in a row. */
     refuseNext(status: number, code: string, message: string, count = 1): void {
       next = error(status, code, message)
+      times = count
+    },
+    /** The next `count` calls get no answer: their connections end. */
+    breakNext(count: number): void {
+      next = 'nothing'
       times = count
     },
     stop,

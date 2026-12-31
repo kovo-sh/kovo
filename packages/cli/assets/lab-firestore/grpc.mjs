@@ -8,6 +8,7 @@ import { CALLS, checkNames, readAddress, readAsked } from './calls.mjs'
 import { readMessageBody } from '../lab-firebase/read-message.mjs'
 import { messageBytes, readMessage } from './protobuf.mjs'
 import { badRequest, notInLab } from './refusals.mjs'
+import { writeInParts } from './write-in-parts.mjs'
 
 /** @typedef {import('./refusals.mjs').Refusal} Refusal */
 
@@ -105,7 +106,7 @@ export function grpcRequest(req, { project, reader }) {
   const method = /^\/google\.firestore\.v1\.Firestore\/(\w+)$/.exec(String(req.url))?.[1] ?? 'unknown'
   const name = CALL_OF.get(method)
   if (name === undefined)
-    return { call: method, streams: false, inAddress: false, asked: () => Promise.reject(notInLab(`The call ${method}`)), write: String }
+    return { call: method, streams: false, inAddress: false, asked: () => Promise.reject(notInLab(`The call ${method}`)), write: Buffer.from }
   const { answer, streams } = CALLS[name]
   return {
     call: name,
@@ -143,9 +144,9 @@ export function endGrpc(res, refusal) {
 }
 
 /** @param {import('./server.mjs').Res} res @param {import('./server.mjs').Outcome} outcome */
-export function sendGrpc(res, outcome) {
+export async function sendGrpc(res, outcome) {
   if (outcome.kind === 'nothing_here') throw new Error('a call of the libraries always has an answer')
   beginGrpc(res)
-  if (outcome.kind === 'said') res.write(outcome.body)
+  if (outcome.kind === 'said') await writeInParts(res, outcome.body)
   endGrpc(res, outcome.kind === 'said' ? null : outcome.refusal)
 }

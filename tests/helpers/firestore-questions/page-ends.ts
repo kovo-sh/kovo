@@ -7,20 +7,18 @@ import type { Lab, Reply } from './lab.ts'
 import type { Json } from './values.ts'
 import { sleep } from './values.ts'
 
-/** So long a page waits for more, once it has heard something. */
-const MORE_MS = 5000
-
 export async function pageEndQuestions(lab: Lab, asks: (group: string) => boolean): Promise<void> {
   if (!asks('X')) return
   const { q, seed, look, remove, listen, oneDocument, openForChanges, personOf, w } = lab
+  const { quietMs } = lab.place
   const owner = personOf('ada').uid
 
   /** What the page hears from now on: until something comes, and then for a while. */
   const hears = async (page: OpenChannel, change: () => Promise<unknown>) => {
     const before = page.events.length
     await change()
-    await page.until((_, at) => at >= before, 30_000)
-    await sleep(MORE_MS)
+    await page.until((_, at) => at >= before, 6 * quietMs)
+    await sleep(quietMs)
     return page.events.slice(before)
   }
   /** Listens to one document, which is deleted and then made again: a target that has ended does not hear of that. */
@@ -53,7 +51,7 @@ export async function pageEndQuestions(lab: Lab, asks: (group: string) => boolea
     for (const names of requests) answers.push(await page.send(...names.map(change)))
     const heardBefore = page.events.length - heard
     await page.close()
-    await sleep(MORE_MS)
+    await sleep(quietMs)
     const there = []
     for (const name of requests.flat()) if (await look(`kc_open/${id}-${name}`)) there.push(name)
     return { facts: { answers, there }, varies: { heardBefore } }

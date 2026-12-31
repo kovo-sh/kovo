@@ -28,6 +28,7 @@ import { createReader } from './messages.mjs'
 import { fault, notAllowed, Refusal } from './refusals.mjs'
 import { createStreams } from './streams.mjs'
 import { authorizationsOf, whoAsks } from './who.mjs'
+import { writeInParts } from './write-in-parts.mjs'
 
 /**
  * @typedef {{ project: string, keysDir: string, rulesFile: string, rulesName: string, emulator: { host: string, port: number },
@@ -35,10 +36,10 @@ import { authorizationsOf, whoAsks } from './who.mjs'
  * @typedef {import('node:http').IncomingMessage | import('node:http2').Http2ServerRequest} Req
  * @typedef {import('node:http').ServerResponse | import('node:http2').Http2ServerResponse} Res
  * @typedef {{ call: string, streams: boolean, inAddress: boolean, asked: () => Promise<import('./calls.mjs').Asked>,
- *   write: (said: any) => string | Buffer }} Request a call, as far as its headers say what it is. `streams`: a list of messages answers
+ *   write: (said: any) => Buffer }} Request a call, as far as its headers say what it is. `streams`: a list of messages answers
  *   it; `inAddress`: a token stands in the address; `asked`: reads the rest and judges its names and its message; `write`: the answer in
  *   the spelling of the call
- * @typedef {{ kind: 'nothing_here' } | { kind: 'said', call: string, who: string, body: string | Buffer }
+ * @typedef {{ kind: 'nothing_here' } | { kind: 'said', call: string, who: string, body: Buffer }
  *   | { kind: 'refused', call: string, who: string, streams: boolean, refusal: Refusal }} Outcome
  * @typedef {{ kind: 'listening', port: number, close: () => Promise<void> } | { kind: 'rules_refused' }} Started
  */
@@ -98,16 +99,18 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
         checkNames(address, project)
         return readAsked(address, call.body === null ? '' : (await readMessageBody(req)).toString('utf8'), reader)
       },
-      write: said => JSON.stringify(said),
+      write: said => Buffer.from(JSON.stringify(said)),
     }
   }
   /** @param {Res} res @param {Outcome} outcome @param {Record<string, string>} headers */
-  function sendPlain(res, outcome, headers) {
+  async function sendPlain(res, outcome, headers) {
     switch (outcome.kind) {
       case 'nothing_here':
         return void res.writeHead(404, { ...headers, 'content-type': 'text/html; charset=UTF-8' }).end(NOTHING)
       case 'said':
-        return void res.writeHead(200, { ...headers, 'content-type': JSON_TYPE }).end(outcome.body)
+        res.writeHead(200, { ...headers, 'content-type': JSON_TYPE })
+        await writeInParts(res, outcome.body)
+        return void res.end()
       case 'refused': {
         const { refusal, streams } = outcome
         const body = JSON.stringify(streams ? [refusal.body()] : refusal.body())
@@ -168,8 +171,8 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
       const open = () => (inGrpc ? grpcRequest(req, { project, reader }) : isOurs ? plainRequest(req) : null)
       const outcome = await outcomeOf(req, open, () => isHere)
       log(`lab-firestore ${noted(outcome)}`)
-      if (inGrpc) sendGrpc(res, outcome)
-      else sendPlain(res, outcome, headers)
+      if (inGrpc) await sendGrpc(res, outcome)
+      else await sendPlain(res, outcome, headers)
     } catch (error) {
       log(`lab-firestore request broke off: ${error instanceof Error ? error.name : 'unknown'}`)
       res.destroy()

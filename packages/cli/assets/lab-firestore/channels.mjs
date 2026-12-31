@@ -47,12 +47,11 @@ export function createChannels({ now, project, streams }) {
     const page = createPageChannel({
       now,
       onMessage: text => stream.receive(() => json(text)),
-      onOver: () => stream.over(),
+      // The page was answered 200 for the changes it handed over, so they are made without it too. To listen for nobody is no use.
+      onOver: () => void (kind === 'Write' ? page.whenTaken().then(stream.over) : stream.over()),
       onGone: () => channels.delete(page.id),
     })
-    // A page confirms what it was told, and what it does not confirm is kept for it, so nothing waits for it here.
-    const { tell, end, isOver } = page
-    const stream = streams.open(kind, given, { tell, end, isOver, whenFree: () => Promise.resolve() })
+    const stream = streams.open(kind, given, page)
     channels.set(page.id, { kind, page })
     stream.begin(() => checkDatabase(query.get('database'), project))
     return page
@@ -68,17 +67,24 @@ export function createChannels({ now, project, streams }) {
     if (kind === undefined || (req.method !== 'GET' && req.method !== 'POST')) return false
     const query = new URLSearchParams(rest.join('?'))
     const say = (status, text) => void res.writeHead(status, { ...headers, ...TYPE }).end(text)
-    const form = new URLSearchParams(req.method === 'GET' ? '' : (await readMessageBody(req)).toString('utf8'))
     const sid = query.get('SID')
-    const found = channels.get(sid ?? '')
-    const page = found?.kind === kind ? found.page : undefined
+    const pageNow = () => {
+      const found = channels.get(sid ?? '')
+      return found?.kind === kind ? found.page : undefined
+    }
     // The library says goodbye without waiting for an answer, by whatever request the browser lets it make.
     if (query.get('TYPE') === 'terminate') {
-      page?.drop()
+      pageNow()?.drop()
       say(200, '')
       return true
     }
-    if (sid === null && req.method === 'POST') {
+    const mayOpen = sid === null && req.method === 'POST'
+    // Whoever names a channel that is not there costs no memory: Node throws away what of a message nobody read.
+    const isRead = req.method === 'POST' && (mayOpen || pageNow() !== undefined)
+    const form = new URLSearchParams(isRead ? (await readMessageBody(req)).toString('utf8') : '')
+    // Not before the message is here: the channel may have ended meanwhile, and then nothing of it is taken.
+    const page = pageNow()
+    if (mayOpen) {
       const messages = messagesIn(form)
       if (messages === null) say(400, 'Bad request')
       else {

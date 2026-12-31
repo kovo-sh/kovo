@@ -7,14 +7,15 @@
  * - an unchanged Next.js app builds a page with Ada's note on the server, and is refused Bob's;
  * - the 239 plain questions, the 25 of an app's server (gRPC, self-made tokens, transactions that hold a document) and those of group V
  *   get the real service's answers, words included, over the lab's own names, gate and certificates;
- * - the 41 questions a page asks through its two channels do too, but for the messages that may differ, and so do 29 of them in gRPC
+ * - the 47 questions a page asks through its two channels do too, but for the messages that may differ, and so do 29 of them in gRPC
  *   streams, as the browser library sends them in Node;
  * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
  * - in Chromium a page of `firebase/firestore`, of today and of version 8, signs Ada in, shows her note, hears of a change by somebody
  *   else, changes it, which a server with `firebase-admin` hears, and is refused Bob's; 50 pages that listen at once cost both containers what the test then says;
  * - a server that does not read what it listens to is waited for, and hears the rest later;
  * - the lab stops and starts twice: documents of every kind are the same, and the rules are in force;
- * - the emulator alone is killed, then the server alone: a restart brings both back, with the last save, or with all of it;
+ * - the emulator alone is killed, then the server alone: a restart brings both back, with the last save, or with all of it; saves that
+ *   were cut off are told and removed;
  * - a damaged save starts the lab empty, is named and stays;
  * - a rules file with a mistake fails the boot with the line and the column;
  * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves only the download, which all labs share.
@@ -311,7 +312,7 @@ async function placeOf(lab: Lab): Promise<FirestorePlace> {
   const now = () => at ?? Math.floor(Date.now() / 1000)
   let access = { token: '', until: 0 }
   return {
-    ...{ project: PROJECT, webKey: WEB_KEY, now, fetch },
+    ...{ project: PROJECT, webKey: WEB_KEY, now, fetch, quietMs: 5000 },
     connect: () => connectHttp2(port, { ca }),
     serviceAccount: {
       ...{ email: account.client_email, key: account.private_key },
@@ -627,7 +628,7 @@ test(
     t.diagnostic(
       `${channels.length} questions through channels in ${((Date.now() - listened) / 1000).toFixed(1)} s`,
     )
-    assert.equal(channels.length, 22 + 8 + 7 + 2 + 2)
+    assert.equal(channels.length, 22 + 8 + 7 + 2 + 2 + 6)
     assert.deepEqual(differences(channels), [])
     const streamed = Date.now()
     const streams = await askFirestore(withLooks(place), STREAM_QUESTIONS, 'grpc')
@@ -642,15 +643,13 @@ test(
       `require('fs').rmSync('/home/node/projects/${PROJECT}/test-clock')`,
     )
 
-    const emptied = ({ warnings }: any) =>
-      warnings.filter(({ code }: any) => code === 'lab_firestore_empty')
-    /** Starts the lab again, whose rules are then in force, and what it says about an empty Firestore. */
+    /** Starts the lab again, whose rules are then in force, and what it says about data that is lost. */
     const startAgain = async () => {
       const again = await lab.restore()
       assert.equal(again.kind, 'ready', JSON.stringify(again))
       place = await placeOf(lab)
       assert.equal(await (await noteOf(place, 'ada')).asVisitor(), 403, 'the rules are in force')
-      return emptied(again)
+      return again.warnings.filter(({ code }: any) => code.startsWith('lab_firestore_'))
     }
     place = await placeOf(lab)
     await writeEveryKind(place)
@@ -673,21 +672,37 @@ test(
     }
 
     // Without a signal the emulator cannot save. When only the server ends, Kovo stops the emulator before it starts both.
+    const folder = `/home/ubuntu/${PROJECT}`
+    const emulator = lab.container('kovo-firestore-emulator')
     for (const [killed, late] of [
       ['kovo-firestore-emulator', 404],
       ['kovo-firestore', 200],
     ] as const) {
       await (await noteOf(place, 'late')).write(ADA.id)
+      const isEmulator = killed === 'kovo-firestore-emulator'
+      if (isEmulator)
+        await did(
+          'exec',
+          emulator,
+          'mkdir',
+          ...['cutOne', 'cutTwo'].map(id => `${folder}/save-${id}`),
+        )
       await did('kill', lab.container(killed))
-      if (killed === 'kovo-firestore-emulator')
+      if (isEmulator)
         assert.equal(await did('wait', lab.container('kovo-firestore')), '1', 'the server ends too')
-      assert.deepEqual(await startAgain(), [], killed)
+      const [older, ...more] = await startAgain()
+      assert.deepEqual(more, [], killed)
+      if (isEmulator)
+        assert.match(
+          older.message,
+          /since \d{4}-\d\d-\d\dT[\d:]+\.000Z is lost: saving it took longer/,
+        )
+      else assert.equal(older, undefined)
+      assert.match(await did('exec', emulator, 'ls', folder), /^current\nsave-(?!cut)\w+$/)
       assert.equal(await (await noteOf(place, 'late')).asAdministrator(), late, killed)
       assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 200, 'the save is back')
     }
 
-    const folder = `/home/ubuntu/${PROJECT}`
-    const emulator = lab.container('kovo-firestore-emulator')
     const cut = `truncate -s 100 ${folder}/save-*/data/all_namespaces/all_kinds/output-0`
     await did('exec', emulator, 'bash', '-c', cut)
     await did('kill', emulator)
