@@ -23,6 +23,21 @@ function jsonUnicodeEscape(value: string): string {
   )
 }
 
+/** The `application/x-www-form-urlencoded` serializer's spelling: `encodeURIComponent` leaves `!'()~` bare, it does not. */
+function formUrlEncode(encoded: string): string {
+  return encoded
+    .replace(/[!'()~]/g, ch => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)
+    .replaceAll('%20', '+')
+}
+
+/** ASCII-only JSON output (`\uXXXX` for every other UTF-16 unit), as many server JSON encoders write it. */
+function jsonAsciiEscape(jsonEscaped: string): string {
+  return jsonEscaped.replace(
+    /[\u007f-\uffff]/g,
+    ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+}
+
 function collectEncodingForms(
   value: string,
   minEncodedLength: number,
@@ -48,6 +63,12 @@ function collectEncodingForms(
     const lowerDoubleEncoded = doubleEncoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
     add(lowerDoubleEncoded, Math.max(8, minEncodedLength))
   }
+  const formEncoded = formUrlEncode(encoded)
+  add(formEncoded, Math.max(6, minEncodedLength))
+  add(
+    formEncoded.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase()),
+    Math.max(6, minEncodedLength),
+  )
   const buf = Buffer.from(value, 'utf8')
   const b64 = buf.toString('base64')
   add(b64)
@@ -64,6 +85,7 @@ function collectEncodingForms(
   }
   const jsonEscaped = JSON.stringify(value).slice(1, -1)
   add(jsonEscaped)
+  add(jsonAsciiEscape(jsonEscaped))
   if (/[<>&'"=\\/+]/.test(value)) {
     add(jsonUnicodeEscape(value), Math.max(6, minEncodedLength))
   }
@@ -121,8 +143,8 @@ export function getCachedEncodingVariants(value: string, minEncodedLength = 4): 
 
 /**
  * Generates exact encoded variants of a registered secret for zero-heuristic scrubbing (M-14):
- * raw, URL-encoded (uppercase/lowercase/form + double URL-encoded), base64 (padded/unpadded/URL-encoded),
- * base64url, hex (lower/upper), JSON-escaped, JSON `\uXXXX` unicode-escaped, PHP slash-escaped (`\/`),
+ * raw, URL-encoded (uppercase/lowercase/form serializer + double URL-encoded), base64 (padded/unpadded/URL-encoded),
+ * base64url, hex (lower/upper), JSON-escaped (raw or ASCII-only), JSON `\uXXXX` unicode-escaped, PHP slash-escaped (`\/`),
  * HTML-entity-encoded, and cookie value-only stripped forms.
  */
 export function buildSecretEncodingVariants(value: string, minEncodedLength = 4): string[] {
