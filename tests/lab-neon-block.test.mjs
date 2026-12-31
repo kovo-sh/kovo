@@ -175,11 +175,23 @@ test('a wrong block is refused with words that say what is possible, and without
 
 test('a trusted origin has the name of a service of the lab, and the block stays as it is written', t => {
   const trustedOrigins = ['https://*.app-a.test', 'http://${KOVO_HOST_APP}:4000']
-  const [{ entry, on }] = servicesOf(t, { neon: { ...NEON_BLOCK, auth: { ...AUTH, trustedOrigins } } })
-  assert.deepEqual([on.block, on.written.auth].map(own => own.trustedOrigins), [trustedOrigins, trustedOrigins])
+  const [{ entry, on }] = servicesOf(t, {
+    neon: { ...NEON_BLOCK, auth: { ...AUTH, trustedOrigins } },
+  })
+  assert.deepEqual(
+    [on.block, on.written.auth].map(own => own.trustedOrigins),
+    [trustedOrigins, trustedOrigins],
+  )
   const listen = { host: '0.0.0.0', port: 443, certFile: 'cert', keyFile: 'key' }
-  const settings = entry.settings(on, { appOrigins: [], listen, names: { KOVO_HOST_APP: 'app-b-app' } })
-  assert.deepEqual(parseSettings(settings).trustedOrigins, ['https://*.app-a.test', 'http://app-b-app:4000'])
+  const settings = entry.settings(on, {
+    appOrigins: [],
+    listen,
+    names: { KOVO_HOST_APP: 'app-b-app' },
+  })
+  assert.deepEqual(parseSettings(settings).trustedOrigins, [
+    'https://*.app-a.test',
+    'http://app-b-app:4000',
+  ])
   assert.throws(() => entry.settings(on, { appOrigins: [], listen, names: {} }), /no KOVO_HOST_APP/)
   assert.deepEqual(checkServicesLab([{ entry, on }], MODEL), { kind: 'fine' })
   assert.match(

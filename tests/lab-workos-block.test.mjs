@@ -172,9 +172,10 @@ test('a wrong block is refused with words that say what is possible, and without
       /setting redirectUris\[0\] must be a full address/,
     ],
     [{ signOutUris: ['bye'] }, /signOutUris\[0\] must have a path/],
-    ...[['/callback'], ['*'], ['https://*.app-a.test'], '/'].map(
-      webOrigins => [{ webOrigins }, /workos\.webOrigins must (be a )?list/],
-    ),
+    ...[['/callback'], ['*'], ['https://*.app-a.test'], '/'].map(webOrigins => [
+      { webOrigins },
+      /workos\.webOrigins must (be a )?list/,
+    ]),
     [
       { clientId: 'app-a' },
       /clientId must be the client id in the app's code, which begins with client_/,

@@ -118,7 +118,9 @@ function computer(t, files) {
         if (args.at(-1) === IDP_PROBE_SCRIPT) {
           const { checks } = JSON.parse(options.input.toString('utf8'))
           const to = { app_error: 'http://web:3000/?error=x', sign_in_page: '/kovo/sign-in' }
-          return ok(JSON.stringify(checks.map(c => c.expects ?? (c.leadsTo ? [302, to[c.leadsTo]] : 400))))
+          return ok(
+            JSON.stringify(checks.map(c => c.expects ?? (c.leadsTo ? [302, to[c.leadsTo]] : 400))),
+          )
         }
         // The check of Kovo's WorkOS service, which `lab-workos-check.test.mjs` has.
         if (cmd.startsWith('ps') && cmd.includes('service=kovo-workos')) return ok('workos\n')
