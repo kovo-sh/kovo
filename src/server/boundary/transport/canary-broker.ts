@@ -117,8 +117,6 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   protected readonly defaultStorage: Store | SecondOrderStore | undefined
   protected readonly now: () => number
   protected readonly oobRelayInstance: OobRelay
-  /** Configured public base still carrying the `{port}` template; resolved once the HTTP listener binds. */
-  private publicBaseUrlTemplate: string | null = null
   /** Host AF_UNIX relay callback listener and the relay's attestation of its bind (both or neither). */
   private relaySocket: {
     readonly server: HttpServer
@@ -152,13 +150,21 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
   /** Static bases apply as-is; a `{port}` template stays unresolved (no public base) until a port binds. */
   private adoptPublicBaseUrl(base: string | null): void {
     if (!base) return
-    if (oobRelayModulePort().hasPublicBaseUrlPortTemplate(base)) {
-      this.publicBaseUrlTemplate = base
-      this.publicBaseUrl = this.server ? oobRelayModulePort().resolvePublicBaseUrlPortTemplate(base, this.boundPort) : null
-    } else {
-      this.publicBaseUrlTemplate = null
-      this.publicBaseUrl = base
-    }
+    this.publicBase = { phase: 'waiting', configured: base }
+    if (this.server || !oobRelayModulePort().hasPublicBaseUrlPortTemplate(base)) this.resolvePublicBase()
+  }
+
+  /** Resolve the configured base against the live bind; a template without a bound port throws (fail closed). */
+  private resolvePublicBase(): void {
+    if (this.publicBase.phase === 'absent') return
+    const { configured } = this.publicBase
+    const port = this.http.phase === 'bound' ? this.http.port : null
+    const url = oobRelayModulePort().resolvePublicBaseUrlPortTemplate(configured, port)
+    this.publicBase = { phase: 'resolved', configured, url }
+  }
+
+  private configuredPublicBase(): string | null {
+    return this.publicBase.phase === 'absent' ? null : this.publicBase.configured
   }
 
   /**
@@ -305,7 +311,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
 
   async startDnsListener(options: CanaryDnsListenerOptions = {}): Promise<CanaryListenerInfo> {
     if (options.dnsDomain) {
-      this.dnsDomain = inferDnsDomain(options.dnsDomain, this.publicBaseUrlTemplate ?? this.publicBaseUrl)
+      this.dnsDomain = inferDnsDomain(options.dnsDomain, this.configuredPublicBase())
     }
     if (this.dnsSocket) {
       return this.listenerInfo()
@@ -332,9 +338,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     socket.unref()
 
     const addr = socket.address()
-    this.dnsSocket = socket
-    this.dnsBoundHost = addr.address
-    this.dnsBoundPort = addr.port
+    this.dns = { phase: 'bound', socket, address: addr.address, port: addr.port }
     return this.listenerInfo()
   }
 
@@ -345,7 +349,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     this.adoptPublicBaseUrl(resolvedPublic)
     const imdsBase = canaryImdsBaseUrl(options.imdsBaseUrl)
     if (imdsBase) this.configuredImdsBaseUrl = imdsBase
-    this.dnsDomain = inferDnsDomain(options.dnsDomain, this.publicBaseUrlTemplate ?? this.publicBaseUrl)
+    this.dnsDomain = inferDnsDomain(options.dnsDomain, this.configuredPublicBase())
 
     const shouldStartDns = Boolean(
       options.enableDns ||
@@ -359,17 +363,11 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       const { host, advertiseHost: advertise } = canaryListenerHosts(options)
       const port = parsePort(options.port, 'KOVO_CANARY_PORT')
       const handler = this.callbackHandler(host)
-      const bound = await this.bindCanaryHttpServer(handler, host, port, advertise, 'http')
-      this.server = bound.server as HttpServer
-      this.boundHost = bound.address
-      this.boundPort = bound.port
-      this.localBaseUrl = bound.baseUrl
+      this.http = await this.bindCanaryHttpServer(handler, host, port, advertise, 'http')
       // A public base fronts the broker over its own transport; the local TLS port would be unreachable behind it.
-      if (!this.publicBaseUrlTemplate && !this.publicBaseUrl) await this.startTlsCallbackListener(host, advertise)
+      if (this.publicBase.phase === 'absent') await this.startTlsCallbackListener(host, advertise)
     }
-    if (this.publicBaseUrlTemplate) {
-      this.publicBaseUrl = oobRelayModulePort().resolvePublicBaseUrlPortTemplate(this.publicBaseUrlTemplate, this.boundPort)
-    }
+    this.resolvePublicBase()
 
     if (shouldStartDns && !this.dnsSocket) {
       await this.startDnsListener({
@@ -382,7 +380,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     }
 
     const internal = this.resolveInternalSentinelBind(options)
-    if (internal && !this.imdsServer) await this.bindInternalListener(internal.listen, internal.source)
+    if (internal && this.internal.phase === 'unbound') await this.bindInternalListener(internal.listen, internal.source)
     if (options.relaySocketPath !== undefined) await this.startRelaySocketListener(options.relaySocketPath)
 
     return this.listenerInfo()
@@ -504,13 +502,8 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     options?: { storage?: Store | SecondOrderStore; assignmentId?: string },
   ): MintedCanary {
     const validRunId = assertValidRunId(runId, 'CanaryBroker.mintCanary')
-    if (this.publicBaseUrlTemplate) {
-      // Fail closed: re-resolve against the live bind so a stopped/unbound listener never mints `{port}`.
-      this.publicBaseUrl = oobRelayModulePort().resolvePublicBaseUrlPortTemplate(
-        this.publicBaseUrlTemplate,
-        this.server ? this.boundPort : null,
-      )
-    }
+    // Fail closed: re-resolve against the live bind so a stopped/unbound listener never mints `{port}`.
+    this.resolvePublicBase()
     const id = randomUUID()
     const token = mintCanaryTokenValue()
     if (this.minted.has(token))
