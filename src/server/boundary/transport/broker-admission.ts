@@ -679,7 +679,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         const reason =
           err.code === 'metadata_blocked'
             ? 'The target hostname resolved to a link-local/metadata address; cloud metadata and link-local endpoints are never permitted.'
-            : 'The target hostname did not resolve exclusively to public addresses.'
+            : err.code === 'lab_not_running'
+              ? err.message
+              : 'The target hostname did not resolve exclusively to public addresses.'
         this.auditDenied(
           grant,
           originForAudit,

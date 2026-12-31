@@ -8,6 +8,7 @@ import { resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import {
   isLoopbackLiteral,
+  secureLabAppOf,
   stripBracketsAndZone,
   type CanonicalOrigin,
   requireCanonicalOrigin,
@@ -78,11 +79,13 @@ export function classifyAddress(address: string): AddressClass {
 
 /**
  * Address class a URL host names WITHOUT a DNS lookup: `localhost` / `*.localhost` (RFC 6761, loopback by definition)
- * and IP literals in any bracket / zone / IPv4-mapped form go through {@link classifyDetailedAddress}; any other DNS
+ * and IP literals in any bracket / zone / IPv4-mapped form go through {@link classifyDetailedAddress}. A lab's secure name
+ * (`secureLabAppOf`) is `private`: it names a container of its own on the lab's network, never this computer. Any other DNS
  * name is `null` (its resolved addresses are classified by the pinned lookup at dial time).
  */
 export function classifyHostLiteral(host: string): DetailedAddressClass | null {
   const bare = stripBracketsAndZone(host).toLowerCase().replace(/\.$/, '')
+  if (secureLabAppOf(bare) !== null) return 'private'
   if (bare === 'localhost' || bare.endsWith('.localhost')) return 'loopback'
   return isIpLiteralHost(bare) ? classifyDetailedAddress(bare) : null
 }
@@ -99,17 +102,39 @@ export function isMetadataOrLinkLocalAddress(address: string): boolean {
 // DNS Resolution & Pinned Lookup
 // ---------------------------------------------------------------------------
 
+/**
+ * Kovo's own lookup, asked at every connection. A lab's secure name (`secureLabAppOf`) must lead to the lab's container: for
+ * a stopped service Docker passes the name on, and the answer is this computer, where another server would get what is
+ * meant for the lab. One loopback address among the answers refuses them all.
+ */
 export async function defaultResolveHost(hostname: string): Promise<string[]> {
   const bare = stripBracketsAndZone(hostname)
   if (!bare) return []
   if (isIpLiteralHost(bare)) return [bare]
   if (bare.toLowerCase() === 'localhost') return ['127.0.0.1', '::1']
+  let addresses: string[]
   try {
     const records = await dnsLookup(bare, { all: true, order: 'verbatim' })
-    return records.map(entry => entry.address)
+    addresses = records.map(entry => entry.address)
   } catch {
     return []
   }
+  const host = normalizeHostname(bare)
+  if (
+    secureLabAppOf(host) !== null &&
+    addresses.some(address => classifyDetailedAddress(address) === 'loopback')
+  )
+    throw new EgressDeniedError(
+      'lab_not_running',
+      `Refused ${host}: the lab is not running (its name leads to this computer).`,
+    )
+  return addresses
+}
+
+/** Before a request of Node's own `fetch`, which looks the name up by itself: refuses as {@link defaultResolveHost} does. */
+export async function refuseStoppedLab(url: URL): Promise<void> {
+  if (secureLabAppOf(normalizeHostname(url.hostname)) !== null)
+    await defaultResolveHost(url.hostname)
 }
 
 function toPinnedAddresses(addresses: readonly (string | PinnedAddress)[]): PinnedAddress[] {
@@ -451,7 +476,10 @@ export async function resolveAndValidateHost(
   const rawAddresses =
     policy.pinnedAddresses && policy.pinnedAddresses.length > 0
       ? [...policy.pinnedAddresses]
-      : await (policy.resolveHost ?? defaultResolveHost)(hostname)
+      : await (policy.resolveHost ?? defaultResolveHost)(hostname).catch((err: unknown) => {
+          if (err instanceof EgressDeniedError) denyWithAudit(policy, url, err.code, err.message)
+          throw err
+        })
   const pinned = toPinnedAddresses(rawAddresses)
   if (pinned.length === 0) {
     denyWithAudit(
