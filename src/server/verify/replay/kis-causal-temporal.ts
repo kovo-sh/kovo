@@ -1,15 +1,16 @@
 /**
  * 2B-Pre-4k2: the `temporal_revocation` capsule fields beyond the shared effect gate (`kis-causal-capsule.ts`, kept
  * under its file budget): the closed `revocationScope` (JUDGE-TEMPORAL-REVOCATION-KINDS) and the cited
- * `read_replay_post_revoke` effect and `credentialAblation`, every arm a string id. A capsule naming any other shape is refused whole.
+ * `read_replay_post_revoke` effect and `credentialAblation` and `restartBoundary`, every arm a string id. A capsule naming any other shape is refused whole.
  */
 import type {
   TemporalCredentialAblation,
+  TemporalRestartBoundary,
   TemporalRevocationCausalRequest,
 } from '../../kernel/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
-import { closedTagOf, CREDENTIAL_ABLATIONS, REVOCATIONS } from './kis-closed-tags.ts'
+import { closedTagOf, COLD_RESTARTS, CREDENTIAL_ABLATIONS, REVOCATIONS } from './kis-closed-tags.ts'
 
 type Scope = TemporalRevocationCausalRequest['revocationScope']
 
@@ -67,6 +68,36 @@ export function isCredentialAblation(v: unknown): boolean {
       return assertNever(tag, 'TemporalCredentialAblation')
   }
 }
+
+/** The cited cold-restart boundary (absent: the round had no restart, as on every capsule recorded before it). */
+export function isRestartBoundary(v: unknown): boolean {
+  if (v === undefined) return true
+  if (!isRec(v) || !isRec(v.restart)) return false
+  const { restart } = v
+  const tag = closedTagOf(COLD_RESTARTS, restart.kind)
+  switch (tag) {
+    case 'host_cold_restart':
+      return (
+        isStr(restart.preBootEpoch) &&
+        isStr(restart.postBootEpoch) &&
+        typeof restart.sentOrder === 'number' &&
+        typeof restart.doneOrder === 'number' &&
+        isStr(v.postRevokeRefusal) &&
+        isStr(v.unrevokedBefore) &&
+        isStr(v.unrevokedAfter)
+      )
+    case 'unrecognized':
+      return false
+    default:
+      return assertNever(tag, 'ColdRestartAttestation')
+  }
+}
+
+/** Every arm id a restart boundary cites (`undefined`: the round had no restart). */
+export const restartArmIds = (
+  b: TemporalRestartBoundary<string> | undefined,
+): readonly string[] =>
+  b === undefined ? [] : [b.postRevokeRefusal, b.unrevokedBefore, b.unrevokedAfter]
 
 /** Every arm id an ablation cites. */
 export function ablationArmIds(c: TemporalCredentialAblation<string>): readonly string[] {

@@ -52,6 +52,7 @@ import {
   mapCredentialAblation,
   type TemporalCredentialAblation,
 } from './temporal-revocation-adapter.ts'
+import { mapRestartBoundary, type TemporalRestartBoundary } from './temporal-revocation-restart.ts'
 import {
   mergeRunLedger,
   poisons,
@@ -285,6 +286,8 @@ export interface TemporalRevocationCausalRequest extends LedgerCited {
   readonly effect: CitedEffect | CitedReadReplay
   /** Which credentials of G0 the replay needed (absent: `single_atom`, as every request recorded before it). */
   readonly credentialAblation?: TemporalCredentialAblation<ArmId>
+  /** The host restarted the target between G0's refusal and its replay (absent: no restart). */
+  readonly restartBoundary?: TemporalRestartBoundary<ArmId>
 }
 /** 2B-Pre-4k: revoked grant G0's `replay` (the probe) of its own whole pre-revoke read `ownBefore`, cited. */
 interface CitedReadReplay {
@@ -610,6 +613,9 @@ function settleSealed(
           req.credentialAblation ?? { kind: 'single_atom' },
           c.arm,
         ),
+        ...(req.restartBoundary === undefined
+          ? {}
+          : { restartBoundary: mapRestartBoundary(req.restartBoundary, c.arm) }),
         premises: handoffs,
       }
       // CO-T3: floored only once every role arm is resolved, so no named arm poisons its own window.

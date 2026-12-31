@@ -48,6 +48,15 @@ const KERNEL = {
   fresh_login_still_granted: 'flash_suppliable',
   // Several credentials rode the replay and none was shown necessary: the next round isolates one (never a refutation).
   multi_atom_credential_unablated: 'flash_suppliable',
+  // A cited host restart whose own controls do not hold: the round proves nothing either way (never a refutation).
+  cold_restart_anon_not_refused: 'inconclusive',
+  cold_restart_control_shares_credential: 'inconclusive',
+  cold_restart_control_surface_unbound: 'inconclusive',
+  cold_restart_control_unserved: 'inconclusive',
+  cold_restart_not_credential_revoke: 'inconclusive',
+  cold_restart_order_unproven: 'inconclusive',
+  cold_restart_refusal_unwitnessed: 'inconclusive',
+  cold_restart_unattested: 'inconclusive',
   // LKD W0d: the `adaptTemporalRevocation` codes no table named. Each keeps the class an unregistered code already read
   // as, so naming them admits no new lead; `satisfies` now fails `tsc` on the next unnamed one.
   anon_control_straddles_revocation: 'inconclusive',
