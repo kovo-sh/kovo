@@ -50,7 +50,7 @@ interface SightedOperation extends FrontierOperation {
   readonly persona: string
 }
 
-/** A marker one persona's accepted write stored and a later read of another persona showed (`tracedSinksOf`). */
+/** A marker one persona's accepted write stored and a later read showed (`tracedSinksOf`). */
 export interface TracedSink {
   readonly write: SightedOperation
   readonly sink: SightedOperation
@@ -136,7 +136,7 @@ export function frontierItemsOf(f: {
   /** `unplacedGraphqlRowsOf`, in its order. */
   readonly unplacedGraphql: readonly UnplacedGraphqlRow[]
   readonly sibling2xxOf: Sibling2xxReader
-  /** The run's cross-actor marker landings (`tracedSinksOf`). */
+  /** The run's marker landings (`tracedSinksOf`). */
   readonly tracedSinks: readonly TracedSink[]
   /** What a form declares on an operation nothing else named. */
   readonly unsentParamsOf: (op: FrontierOperation) => UnsentParams

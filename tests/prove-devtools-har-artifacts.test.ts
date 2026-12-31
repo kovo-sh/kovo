@@ -149,6 +149,7 @@ function openRound(opts: { readonly hostRecorded?: boolean } = {}) {
       clock: new ProveRoundClock(liveHostRuntime),
       scope: openVmRejectionScope(vmContext),
       roundAbort: new AbortController(),
+      readOpenPages: async () => undefined,
       deferred: opts.hostRecorded ? [() => record('alice', '/host-control', '')] : [],
       cleanupWarnings: [],
       notes: new Map(),

@@ -1,6 +1,6 @@
 /**
  * What the open work prints beside each operation (Rung 1, `$0`, < 5s, no internal mocks), over the real surface ledger,
- * tally and Root frontier: a marker that crossed personas is named on both its operations while their input is open, and
+ * tally and Root frontier: a marker a later read showed is named on both its operations while their input is open, and
  * the Root's push names the open families beside access control. The landings reach the adapter from real explore rounds in
  * `mint-sink-tracer.test.ts`.
  */
@@ -65,15 +65,15 @@ function surface() {
         assert.equal(out.kind, 'recorded')
       }
     },
-    land: (...pairs: [write: string, sink: string][]) =>
+    land: (...pairs: [write: string, sink: string, context?: SinkLanding['context']][]) =>
       adapter.noteSinkLandings(
-        pairs.map(([writeExchangeId, sinkExchangeId]): SinkLanding => ({
+        pairs.map(([writeExchangeId, sinkExchangeId, context]): SinkLanding => ({
           ...{ writeOp: '', field: 'name', sinkMethod: 'GET', sinkPage: '', viewer: null },
-          ...{ context: { kind: 'text', element: null }, excerpt: '[mint]' },
+          ...{ context: context ?? { kind: 'text', element: null }, excerpt: '[mint]' },
           ...{ presentBeforeWrite: false, writeExchangeId, sinkExchangeId, universe: 'canonical' },
         })),
       ),
-    /** The open rows a marker crossed personas on. */
+    /** The open rows a traced marker names. */
     traced: () =>
       adapter
         .frontier()
@@ -103,12 +103,14 @@ describe('a marker that crossed personas', () => {
     assert.doesNotMatch(s.line('GET /routine'), /tracedSinks/)
   })
 
-  it('names nothing when the writer reads it back or an exchange is unknown', () => {
+  it('names nothing when an API hands the writer its value back or an exchange is unknown, and a page it opens', () => {
     const s = surface()
     const write = s.answer('PATCH /api/me', 'ada')
     const own = s.answer('GET /me', 'ada')
-    s.land([write, own], [write, 'x99'])
+    s.land([write, own, { kind: 'json_field', path: 'name' }], [write, 'x99'])
     assert.deepEqual(s.traced(), [])
+    s.land([write, own])
+    assert.deepEqual(s.traced(), ['PATCH /api/me', 'GET /me'])
     const page = s.answer('GET /team', 'bob')
     s.land([write, page])
     assert.deepEqual(s.traced(), ['PATCH /api/me', 'GET /team'])
