@@ -192,6 +192,22 @@ export type RenderSweepResult =
   | { readonly kind: 'write_not_observed' }
 
 /**
+ * Which of two pre-write renders of one URL speaks for it: one whose binding call was accepted, whichever came first; else
+ * the later one, unless it is silent and only the earlier was served its own page (the round has since deleted it). A
+ * refused call of the earlier one (an old round's payload the round has since replaced) says nothing of the later page.
+ */
+function telling(earlier: SweptRender, later: SweptRender): SweptRender {
+  const accepted = (r: SweptRender) => r.attestation.callbackCount > 0
+  const refused = (r: SweptRender) => r.attestation.rejectedAttempts > 0
+  const served = ({ url, documentLoad }: SweptRender) =>
+    isHttp2xx(documentLoad.status) &&
+    withoutFragment(documentLoad.finalUrl) === withoutFragment(url)
+  const fired = [later, earlier].find(accepted)
+  if (fired !== undefined) return fired
+  return !refused(later) && served(earlier) && !served(later) ? earlier : later
+}
+
+/**
  * Pre-write clean twins, keyed by `(viewer persona, render URL)`: each viewer's twin is its own render. Nominal (the `#` field): only `capturePrewriteTwins` can construct one, since
  * the class itself is not exported.
  */
@@ -220,6 +236,29 @@ class PrewriteTwins {
   /** `viewer`'s twins that may stand in for another record of their page template (`RunRenderPlan.standInUrls`). */
   standInsOf(viewer: string): readonly SweptRender[] {
     return this.#standIns.get(viewer) ?? []
+  }
+  /**
+   * This capture merged over an `earlier` one of the same writer and nonce, by viewer and URL ({@link telling}). A write
+   * must still follow this later capture; another writer's capture rendered for other viewers, so it is dropped.
+   */
+  over(earlier: PrewriteTwins): PrewriteTwins {
+    if (earlier.writer !== this.writer) return this
+    const byViewer = new Map<string, ReadonlyMap<string, SweptRender>>()
+    const standIns = new Map<string, readonly SweptRender[]>()
+    for (const viewer of new Set([...earlier.#byViewer.keys(), ...this.#byViewer.keys()])) {
+      const renders = new Map(earlier.of(viewer))
+      for (const [url, later] of this.of(viewer)) {
+        const first = renders.get(url)
+        renders.set(url, first === undefined ? later : telling(first, later))
+      }
+      const likely = [...earlier.standInsOf(viewer), ...this.standInsOf(viewer)].map(r => r.url)
+      byViewer.set(viewer, renders)
+      standIns.set(
+        viewer,
+        [...new Set(likely)].flatMap(url => renders.get(url) ?? []),
+      )
+    }
+    return new PrewriteTwins(this.writer, this.ledgerLength, byViewer, standIns)
   }
   /** Runtime check too: a structurally-shaped object (no `#` slot) never passes as captured twins. */
   static isCaptured(x: PrewriteTwins): boolean {

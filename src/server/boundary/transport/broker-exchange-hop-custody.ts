@@ -3,6 +3,8 @@
  * that bind persona/jar cookies. Split out of `broker-exchange-stages.ts` (behavior-preserving).
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
+import type { PersonaHopStanding } from './persona-session-window.ts'
 import type { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
 import {
   cookieHeaderPairs,
@@ -14,7 +16,11 @@ import {
   mergeHopCookies,
   type VaultCookieCredential,
 } from './broker-hop-cookie-merge.ts'
-import { keepOnlyProofCookies, type ProofCookie } from './broker-renewal-proof.ts'
+import {
+  keepOnlyProofCookies,
+  type CompanionProofHop,
+  type ProofCookie,
+} from './broker-renewal-proof.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
@@ -26,7 +32,7 @@ import type {
   EgressPlane,
 } from '../../core/ports/egress-judge.ts'
 import { egressRefusalReasonCode, type RunEgressSeal } from './live-egress-judge.ts'
-import type { CustodyPreWireHop } from './persona-auth-custody-types.ts'
+import type { CustodyExchange, CustodyPreWireHop } from './persona-auth-custody-types.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
@@ -125,6 +131,8 @@ export interface ExchangeHopState {
   identityBaseline: boolean
   /** The cookies a renewal proof hop asks about: the jar absorbs those alone of its answer (`null`: no proof hop). */
   renewalProofOnlyCookies: readonly ProofCookie[] | null
+  /** The host asks which of the persona's cookies sign it in (`settleCompanionRenewal`; `null`: no such hop). */
+  companionProof: CompanionProofHop | null
   includePersona: boolean
   addresses: PublicAddress[]
   outboundHeaders: StagedOutboundHeaders
@@ -157,6 +165,17 @@ export interface ExchangeHopState {
   evidenceInvalid: 'stale_generation' | null
   /** The hop's refusal may be the answer to nobody signed in (`ForkSentinelResult`, or `cookies_in_part`). */
   sessionDoubt: boolean
+  /** Broker counter before the exchange was sent (`PersonaSessionWindows`). */
+  readonly sessionSentAt: number
+  sessionStanding: PersonaHopStanding
+  /** The check page served the persona's session after this hop was sent (never a declared or fork hop). */
+  sessionVerifiedAlive: boolean
+  /** The current hop as the persona custody read it (`null`: it judged none). */
+  custodyExchange: CustodyExchange | null
+  /** The hop goes out as an account nobody has (`made-up-account.ts`): no ledger compares it with a real one. */
+  isMadeUpTwin: boolean
+  /** `null`: no judged hop of a shared or isolated persona session. */
+  personaSession: PersonaSessionStamp | null
   /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
   personaLease: PersonaRoundLease | null
   /** DJ-RCP S2: the exchange's jar lineage across its hops (`stampHopJarLineage`, minted at projection). */
@@ -623,7 +642,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     // the *same* login-minted session cookie are the same server session, so at most one of them
     // can be served its declared scope. Record it, withhold nothing (the credential is the
     // declared persona's own), and mark the exchange evidence-invalid.
-    if (personaHandle && s.vaultCookies.size > 0) {
+    if (personaHandle && s.vaultCookies.size > 0 && !s.isMadeUpTwin) {
       const sharing = this.notePersonaSessionSharing({
         origin: requireCanonicalOrigin(url.origin),
         persona: personaHandle,

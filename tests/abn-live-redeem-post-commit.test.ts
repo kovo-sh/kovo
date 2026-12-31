@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   BrokerDenied,
@@ -19,6 +19,7 @@ import {
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import {
@@ -217,6 +218,7 @@ test('seam port: a commit-registered credential is admitted on its own origin on
   })
   t.after(() => broker.closeTransport())
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: ['run-a'] }).store,
     v9ProveRoundBroker: { workerId: 'w-commit', broker },
   })
   const rounds = createSeamRoundCustody(

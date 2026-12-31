@@ -65,6 +65,7 @@ import { LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED } from './live-role-denia
 import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts'
+import { shareScanDispatches } from '../verify/scan-dispatch-feed.ts'
 import { listSignIns } from '../verify/scan-sign-in-marks.ts'
 import { deferRunCleanup } from '../run-disposers.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
@@ -310,6 +311,7 @@ export function buildV9LiveSeam(
   // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
   deferRunCleanup(run.id, `sign_in_marks:${randomUUID()}`, listSignIns(run.id, grant, factLog))
+  deferRunCleanup(run.id, `scan_dispatches:${randomUUID()}`, shareScanDispatches(run.id, factLog))
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(
     principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]),

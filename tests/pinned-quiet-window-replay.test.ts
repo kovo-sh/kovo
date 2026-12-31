@@ -1,7 +1,7 @@
 /**
  * FP-2 pinning across a Round 2 replay (Rung-1 < 5s, defensive QA).
  *
- * `runRoundInQuietWindow` replays an unconfirmed Round 2 (a quiet-window race, a transient timeout, ...) under the same
+ * `runRoundInQuietWindow` replays an unconfirmed Round 2 (a transient timeout, a burst another worker disturbed, ...) under the same
  * proof scope. A rate-limit proof must keep measuring Round 1's account and vault pool user in the replay: a fresh
  * account resets the per-account quota the proof observes. Both retire once, when the proof call ends.
  */
@@ -91,7 +91,7 @@ function hostOptions(counters: string[]): CodingProveHostOptions {
   }
 }
 
-describe('FP-2 pinned rate-limit proof: Round 2 quiet-window replay', () => {
+describe('FP-2 pinned rate-limit proof: Round 2 replay', () => {
   it('the replay re-holds Round 1 account and vault user, never a fresh one', () => {
     const counters: string[] = []
     const run = openDisposableRunPool(`fp2-replay-${randomUUID()}`, POOL)
@@ -101,7 +101,7 @@ describe('FP-2 pinned rate-limit proof: Round 2 quiet-window replay', () => {
     const r2 = openAttempt(run, proof, counters)
     assert.equal(r2.email, r1.email, 'Round 2 rides Round 1 account (existing FP-2 contract)')
     assert.equal(r2.vaultUser, r1.vaultUser, 'Round 2 re-holds Round 1 vault user')
-    r2.end() // unconfirmed, quietWindowRace = foreign_mutations -> replayed with the same scope and round 2
+    r2.end() // unconfirmed -> replayed with the same scope and round 2
     const replay = openAttempt(run, proof, counters)
     assert.equal(replay.email, r1.email, 'the Round 2 replay keeps measuring Round 1 account')
     assert.equal(replay.vaultUser, r1.vaultUser, 'the Round 2 replay re-holds Round 1 vault user')

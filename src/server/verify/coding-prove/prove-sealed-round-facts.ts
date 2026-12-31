@@ -86,6 +86,8 @@ export type ProveTwinUniverse =
 export interface ProveTwinRun {
   readonly role: ProveTwinRole
   readonly universe: ProveTwinUniverse
+  /** The first request of the setup thunk; `fresh` is its last. */
+  readonly setupFrom: string
   readonly fresh: string
   /** What the whole setup thunk changed in the twin's own fork's databases (`race` twins on forks only). */
   readonly setupChange: SetupStateChange

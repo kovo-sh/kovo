@@ -60,6 +60,7 @@ import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-ho
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -243,6 +244,7 @@ function liveProveCore(origin: string) {
   } as unknown as V9EgressCtx
   const v9Transport = createV9BrokerTransport(egress)
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: [runId] }).store,
     v9Transport,
     onEvent: () => {},
     v9ProveRoundBroker: { workerId: 'a1', broker },

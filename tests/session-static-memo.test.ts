@@ -15,6 +15,7 @@ import {
   type SessionStaticSurface,
 } from '../src/server/orchestration/session-static-surface.ts'
 import type { Run } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const roots: string[] = []
 after(() => {
@@ -62,14 +63,8 @@ interface Pass {
 }
 
 function pass(repoDir: string, opts: { deadlineMs?: number } = {}): Pass {
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const graph = {
-    signal: new AbortController().signal,
-    storage: {
-      event: (_r: string, kind: string, _m: string, detail: Record<string, unknown>) =>
-        events.push({ kind, detail }),
-    },
-  } as unknown as LiveRunGraph
+  const { store, events } = realRunStore(after, { runs: ['run_static_memo'] })
+  const graph = { signal: new AbortController().signal, storage: store } as unknown as LiveRunGraph
   const surface = buildSessionStaticSurface({
     graph,
     run: { id: 'run_static_memo' } as Run,
@@ -80,7 +75,7 @@ function pass(repoDir: string, opts: { deadlineMs?: number } = {}): Pass {
   })
   return {
     surface,
-    memo: events.find(e => e.kind === 'session.static_surface.memo')?.detail,
+    memo: events('session.static_surface.memo')[0]?.detail,
   }
 }
 

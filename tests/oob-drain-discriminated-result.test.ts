@@ -3,7 +3,7 @@
  * final report records as an explicit coverage gap.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 
 import {
   commitFinalReport,
@@ -13,7 +13,11 @@ import {
   scheduleFinalReport,
 } from '../src/server/orchestration/assignments/report-finalizer.ts'
 import { OobDrainCoordinator } from '../src/server/core/ports/oob-drain.ts'
-import type { Run } from '../src/server/store.ts'
+import { messages, reports } from '../src/server/storage/schema.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+
+/** The gap every report of a run without an approved host names. */
+const NO_HOSTS = 'No approved hosts in this report.'
 
 describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
   const relay = (pending: () => number) => ({
@@ -64,43 +68,19 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
   })
 
   function finalizeHost(drain?: OobDrainResult) {
-    const run = {
-      id: 'run-da2-final',
-      status: 'running',
-      phase: 'verification',
-      goalRevision: 1,
-      coordinatorId: 'coord-1',
-    } as unknown as Run
-    const written: { partial: boolean; gaps: string[]; message: string } = {
-      partial: false,
-      gaps: [],
-      message: '',
-    }
+    const runId = 'run-da2-final'
+    const { store } = realRunStore(after, {
+      runs: [{ id: runId, phase: 'verification', goalRevision: 1, coordinatorId: 'coord-1' }],
+    })
+    const run = store.run(runId)
+    /** The stored reports, and the thread and text of the stored messages. */
+    const written = () => ({
+      reports: store.db.select().from(reports).all(),
+      messages: store.db.select().from(messages).all(),
+      run: store.run(runId),
+    })
     const host: FinalizeHost = {
-      storage: {
-        run: () => run,
-        transaction: fn => fn(),
-        updateRun: () => ({ ...run, status: 'complete', phase: 'complete' }) as Run,
-        writeReport: (_run, partial) => {
-          written.partial = partial
-          return 'report-1'
-        },
-        message: (_runId, _author, _role, body) => {
-          written.message = body
-        },
-        workerList: () => [],
-        db: {
-          select: () => ({
-            from: () => ({ where: () => ({ get: () => ({ body: { gaps: [] } }) }) }),
-          }),
-          update: () => ({
-            set: (patch: { body: { gaps: string[] } }) => {
-              written.gaps = patch.body.gaps
-              return { where: () => ({ run: () => undefined }) }
-            },
-          }),
-        } as unknown as FinalizeHost['storage']['db'],
-      },
+      storage: store,
       relay: { promoteLate: () => [], pending: () => [] },
       coordinator: new OobDrainCoordinator(),
       drain: () => assert.fail('commitFinalReport never drains'),
@@ -113,7 +93,13 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
   function finalizeHarness(drain: OobDrainResult) {
     const { run, host, written } = finalizeHost(drain)
     commitFinalReport(host, run)
-    return written
+    const { reports: stored, messages: said, run: closed } = written()
+    assert.deepEqual([closed.status, closed.phase], ['complete', 'complete'])
+    const [report, ...moreReports] = stored
+    const [message, ...moreMessages] = said
+    assert.ok(report && message && moreReports.length + moreMessages.length === 0)
+    assert.equal(message.threadId, 'coord-1')
+    return { partial: report.partial, gaps: report.body.gaps, message: message.content }
   }
 
   test('a timed_out drain records an explicit coverage gap instead of a complete report', () => {
@@ -125,8 +111,9 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
       remaining: 3,
     })
     assert.equal(written.partial, true)
-    assert.equal(written.gaps.length, 1)
-    assert.match(written.gaps[0] ?? '', /3 subscriptions still pending/)
+    const [own, drained, ...more] = written.gaps
+    assert.deepEqual([own, more], [NO_HOSTS, []])
+    assert.match(drained ?? '', /3 subscriptions still pending/)
     assert.match(written.message, /coverage gap/)
   })
 
@@ -138,7 +125,7 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
       remaining: 0,
     })
     assert.equal(written.partial, false)
-    assert.deepEqual(written.gaps, [])
+    assert.deepEqual(written.gaps, [NO_HOSTS])
     assert.match(written.message, /complete report is ready/)
   })
 
@@ -174,7 +161,8 @@ describe('DA2-L08 P0-2 discriminated OobDrainResult', () => {
     await Promise.all(f.tasks)
     assert.equal(coordinator.isFinalizing(f.run.id), false)
     assert.equal(f.finalized(), 0)
-    assert.equal(f.written.message, '')
+    const { reports: stored, messages: said, run } = f.written()
+    assert.deepEqual([stored, said, run.status], [[], [], 'running'])
   })
 
   test('a refused spawn releases the run, so the next wake can finalize it', () => {

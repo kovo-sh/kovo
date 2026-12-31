@@ -56,7 +56,6 @@ import {
   priorRunGrantEpochFacts,
   roundEpochLedgerOf,
 } from '../../prove-origin-state-epoch.ts'
-import { noteQuietWindowRace } from '../../prove-quiet-window.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../../prove-request-targets.ts'
 import { readbackAdviceLines, readbackAdviceOf } from '../../prove-rbac-next-witness.ts'
@@ -128,7 +127,7 @@ const POLICY_OPEN_COUNTER = `coding_prove.self_grant.${EFFECT_POLICY_OPEN}`
 /** The JSON path params the settlement reads. */
 const PATH_PARAMS = ['restrictedWritePath', 'selfIdentityPath', 'restrictedReadPath'] as const
 
-/** The round's whole-transcript origin quiescence as the self-grant host attestation (a race marks the session). */
+/** The round's whole-transcript origin quiescence as the self-grant host attestation. */
 function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQuiesceObservation {
   const w = proveOriginQuiesceWindow(
     core.evidence,
@@ -138,7 +137,6 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
   )
   if (w.kind === 'single_worker_transcript') return { kind: 'unattested', reason: w.reason }
   const reject = quiesceWindowReject(w, 'write')
-  noteQuietWindowRace(core, state.session, reject, 'host_window')
   if (reject !== null) return { kind: 'unattested', reason: reject }
   const seqs = state.exchanges.map(e => e.seq)
   return { kind: 'transcript_complete', fromSeq: Math.min(...seqs), toSeq: Math.max(...seqs) }

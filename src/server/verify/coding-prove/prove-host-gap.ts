@@ -18,6 +18,7 @@ import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-
 import { spelledDeclarableQueryOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { assertNever } from '../../run-status.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
 import {
@@ -35,13 +36,17 @@ import {
   liveIntakeOf,
   namesReviewStanding,
   PLANT_CANARY_MOVE,
+  shownIntakeOf,
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { jarTakeoverPlaneOf } from './prove-auth-jar-takeover.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
+import { roundAuthJarIdOf, roundJarBearerMintOf } from './prove-auth-jar-transition.ts'
+import { jarAccountPersonaOf } from './persona-aliases.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { capsuleCustodyOf } from './prove-prior-run-custody.ts'
+import { zeroMutationPostPlaneOf } from './prove-post-read-bracket.ts'
+import { capsuleCustodyOf, type CapsuleCustody } from './prove-prior-run-custody.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
 import { NON_AUTHZ_PIVOT, resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -247,6 +252,42 @@ function sealedRejectOf(
     : { called: by.oracle, reasonCode: by.reasonCode, reason: `${kind}: ${by.reasonCode}` }
 }
 
+/**
+ * `custody` beside the token the probe's own `kovo.jar({ bearer })` was served, when the jar still holds it and no other
+ * exchange of the run shows it. The jar keeps every settled mint by its exchange; its adoption lock is never touched. Only
+ * the probe's own mint is named: no request can ride a token before its answer, so it never reads as the probe's credential.
+ */
+function withProbeMint(
+  core: ProveHostCore,
+  state: RoundState,
+  custody: CapsuleCustody,
+  probe: Pick<OracleExchange, 'exchangeId' | 'actorPersona'>,
+): CapsuleCustody {
+  const run = evidenceFactLog(core.evidence)?.orderedExchanges() ?? []
+  const mint = roundJarBearerMintOf(state, probe.exchangeId, run)
+  const jarId = roundAuthJarIdOf(state, probe.exchangeId)
+  if (mint === null || jarId === null || !mint.freshAcrossRun) return custody
+  core.onCounter?.('coding_prove.host_gap.probe_mint_sealed')
+  return {
+    ...custody,
+    mintedBearers: new Map([
+      ...custody.mintedBearers,
+      [
+        jarAccountPersonaOf(`${state.session}:auth-jar:${jarId}`),
+        {
+          kind: 'minted_bearer',
+          mintExchangeId: probe.exchangeId,
+          mintActorPersona: isUnauthenticatedPersonaId(probe.actorPersona)
+            ? null
+            : probe.actorPersona,
+          tokenHmac: mint.valueHmac,
+          sanitizedJwtClaims: null,
+        },
+      ],
+    ]),
+  }
+}
+
 function hostGapOf(
   core: ProveHostCore,
   state: RoundState,
@@ -269,7 +310,12 @@ function hostGapOf(
   const openClaims = [...new Set(policy.open.map(claimOf))]
   // The probe of a missing-authentication round is itself anonymous: it is the claim, never its own control.
   const others = hops.filter(h => h.exchangeId !== probe)
-  const { actorPersona } = wire.facts.find(f => f.exchangeId === probe) ?? {}
+  const probed = wire.facts.find(f => f.exchangeId === probe)
+  const custody = capsuleCustodyOf(
+    evidenceFactLog(core.evidence),
+    probed?.actorPersona ?? '',
+    core.onCounter,
+  )
   const slot = (roleTag: string): string | null =>
     hops.find(h => h.roleTag === roleTag)?.exchangeId ?? null
   return {
@@ -294,8 +340,9 @@ function hostGapOf(
     },
     canaries: kisCanariesOfLedger(hostMintLedgerOf(round.canaries, null, core.personaMap)),
     custody: {
-      ...capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona ?? '', core.onCounter),
+      ...(probed === undefined ? custody : withProbeMint(core, state, custody, probed)),
       ...jarTakeoverPlaneOf(state),
+      ...zeroMutationPostPlaneOf(state, probe),
     },
   }
 }
@@ -326,10 +373,25 @@ function createdProbedObject({ exchanges }: RoundState, probeId: string): boolea
   })
 }
 
+/** What the review still misses of the round (`null`: it admits the round, or read no capsule of it). */
+function missingWireOf(intake: LiveIntake): string | null {
+  switch (intake.kind) {
+    case 'refused':
+    case 'source_only':
+    case 'takeover_open':
+      return liveIntakeHintOf(intake)
+    case 'live_effect':
+    case 'unread':
+      return null
+    default:
+      return assertNever(intake, 'LiveIntake')
+  }
+}
+
 /**
- * The one place the next move of a refused capsule, or of an open takeover, is worded for a round no AuthZ core worded. A
- * round told to treat its object as read-only seeded, though it created that object (`isOwnCreate`), is told how to plant
- * the canary instead.
+ * The one place what the review misses, an open takeover included, is worded for a round no AuthZ core worded. A round
+ * told to treat its object as read-only seeded, though it created that object (`isOwnCreate`), is told how to plant the
+ * canary instead.
  */
 function withNextMove(
   result: RoundExecutionResult,
@@ -337,15 +399,28 @@ function withNextMove(
   isOwnCreate: boolean,
 ): RoundExecutionResult {
   const { hint = '' } = result
-  const isWorded = namesReviewStanding(hint)
-  const isUnsettled = intake.kind === 'refused' || intake.kind === 'takeover_open'
-  const refusal = isUnsettled && !isWorded ? liveIntakeHintOf(intake) : null
+  const missing = namesReviewStanding(hint) ? null : missingWireOf(intake)
   if (isOwnCreate) {
-    const move = refusal ?? `Next move: ${PLANT_CANARY_MOVE}.`
-    return { ...result, hint: hint.replace(READ_ONLY_SEEDED_PIVOT, () => move) }
+    const plant = `Next move: ${PLANT_CANARY_MOVE}.`
+    const move = intake.kind === 'source_only' && missing !== null ? `${plant} ${missing}` : missing
+    return { ...result, hint: hint.replace(READ_ONLY_SEEDED_PIVOT, () => move ?? plant) }
   }
-  if (refusal === null) return result
-  return { ...result, hint: hint === '' ? refusal : `${hint}\n${refusal}` }
+  if (missing === null) return result
+  return { ...result, hint: hint === '' ? missing : `${hint}\n${missing}` }
+}
+
+/** Names the refusal the run already recorded beside an open effect, where no AuthZ core worded the round's standing. */
+function withRecordedRefusal(
+  core: ProveHostCore,
+  result: RoundExecutionResult,
+  intake: LiveIntake,
+): RoundExecutionResult {
+  if (intake.kind !== 'live_effect' || intake.recordedRefusal === null) return result
+  core.onCounter?.('coding_prove.host_gap.recorded_refusal_named')
+  const { hint = '' } = result
+  if (namesReviewStanding(hint)) return result
+  const named = liveIntakeHintOf(intake)
+  return { ...result, hint: hint === '' ? named : `${hint}\n${named}` }
 }
 
 /**
@@ -373,8 +448,10 @@ function withReviewStanding(
   )
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
   const intake = intakes.find(i => i.kind === 'live_effect') ?? intakes[0]!
-  const result = withNextMove(settled, intake, isOwnCreate)
-  if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
+  const shown = shownIntakeOf(intake, state)
+  const moved = withNextMove(settled, shown, isOwnCreate)
+  if (moved.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return moved
+  const result = withRecordedRefusal(core, moved, shown)
   const { facts } = result
   switch (facts?.kind) {
     case 'role_premise_gap':

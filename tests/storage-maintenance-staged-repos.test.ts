@@ -25,6 +25,7 @@ import type { GcLivenessSnapshot } from '../src/server/storage/repos/evidence-pi
 import { StorageMaintenanceController } from '../src/server/storage/storage-maintenance.ts'
 import { sweepOrphansWithSnapshot } from '../src/server/storage/storage-maintenance-orphans.ts'
 import type { Store } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const GRACE_MS = 30 * 60_000
 const STALE_SECONDS = (Date.now() - 2 * 60 * 60_000) / 1000
@@ -55,18 +56,25 @@ function backdateTree(dir: string): void {
   utimesSync(dir, STALE_SECONDS, STALE_SECONDS)
 }
 
+let teardown = new DisposableStack()
+let store: Store
 let root = ''
 let dataDir = ''
 let repoDir = ''
 
-function sweep() {
+/** `activeRun`: the one run the sweep is told of. The store itself knows none. */
+function sweep(activeRun?: string) {
   const controller = new StorageMaintenanceController({
-    store: { directory: dataDir } as unknown as Store,
+    store,
     ttlRetention: { kind: 'disabled' },
     now: () => Date.now(),
     orphanGraceMs: GRACE_MS,
   })
-  const result = controller.sweepOrphansStage({ now: Date.now(), liveness: emptySnapshot() })
+  const liveness = {
+    ...emptySnapshot(),
+    ...(activeRun === undefined ? {} : { protectedRunIds: new Set([activeRun]) }),
+  }
+  const result = controller.sweepOrphansStage({ now: Date.now(), liveness })
   assert.equal(result.status, 'ok')
   return result.status === 'ok' ? result.value : assert.fail('sweep faulted')
 }
@@ -82,7 +90,9 @@ function stageSnapshot() {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'kovo-sm-staged-'))
-  dataDir = join(root, 'data')
+  teardown = new DisposableStack()
+  store = realRunStore(fn => teardown.defer(fn)).store
+  dataDir = store.directory
   repoDir = join(root, 'repo')
   mkdirSync(join(repoDir, 'src'), { recursive: true })
   writeFileSync(join(repoDir, 'package.json'), '{}')
@@ -90,6 +100,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  teardown.dispose()
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -101,8 +112,13 @@ describe('orphan sweep protects live staged /repos snapshots', () => {
     mkdirSync(join(crashed, 'src'), { recursive: true })
     writeFileSync(join(crashed, 'src', 'index.ts'), 'export {}\n')
     backdateTree(crashed)
+    const running = join(dataDir, 'scratch', 'run-told-of')
+    mkdirSync(running)
+    writeFileSync(join(running, 'notes.txt'), 'x')
+    backdateTree(running)
     try {
-      const report = sweep()
+      const report = sweep('run-told-of')
+      assert.equal(existsSync(join(running, 'notes.txt')), true, 'the given liveness decides')
       assert.equal(existsSync(join(mount.mountDir, 'src', 'index.ts')), true)
       assert.equal(existsSync(join(mount.mountDir, 'package.json')), true)
       assert.equal(existsSync(crashed), false)

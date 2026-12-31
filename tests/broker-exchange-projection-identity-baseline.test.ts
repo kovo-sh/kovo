@@ -135,7 +135,13 @@ describe('what a refused baseline read says about the session', () => {
     const ledger = new RenewedCookieLedger()
     const note = (value: string, answer: Answer) =>
       ledger.notePersonaHop(hop, [sid(value)], {
-        ...{ inRedirectChain: false, setCookieUnparseable: false, clearedNames: [], mints: [] },
+        ...{
+          inRedirectChain: false,
+          setCookieUnparseable: false,
+          sessionVerifiedAlive: false,
+          clearedNames: [],
+          mints: [],
+        },
         ...answer,
       })
     note('root', { request: { kind: 'read' }, status: 200, mints: [mint('sid', 'r1')] })
@@ -162,7 +168,7 @@ describe('what a refused baseline read says about the session', () => {
         const ledger = new RenewedCookieLedger()
         ledger.notePersonaHop(hop, [sid('root')], {
           ...{ request, status, mints: visitor, clearedNames: [] },
-          ...{ inRedirectChain: false, setCookieUnparseable: false },
+          ...{ inRedirectChain: false, setCookieUnparseable: false, sessionVerifiedAlive: false },
         })
         assert.equal(ledger.renewedOn(hop, [sid('v1')]).size, 0)
         assert.equal(ledger.unprovenOn(hop), null)

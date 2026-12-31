@@ -548,8 +548,7 @@ export interface DbBracketQuiesce {
 /**
  * The broker's origin quiescence from the bracket's cursor through now (every judged exchange, `peerOwn` included,
  * has landed): the inclusive seq span `[cursor, fact-log high-water]` (`proveOriginQuiesceBySeqSpan`) on the window
- * `[cursor.startOrder, now]` of the round's host counter. `raced`: the span saw a foreign mutation or a yielded hold,
- * the quiet-window replay's trigger (`noteQuietWindowRace`).
+ * `[cursor.startOrder, now]` of the round's host counter. `raced`: the span saw a foreign mutation or a yielded hold.
  */
 export function originQuiesceOf(
   core: ProveHostCore,

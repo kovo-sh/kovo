@@ -429,7 +429,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '7bb0c48d89b271d406f8ac9bd6d5d78b25aab285e6ef319a85399f44022744b9',
+    root: '2ea27cae1d3aa0569e0db9dd2dbaceb984b09cf60dacb13b30368d0763943ca7',
     child_verify: 'ec87fb97b6f290d123493690b65dbd83d18663c5b1458ca148ada02f1a096d06',
   }
   const split = (prompt: string) => {
@@ -2213,6 +2213,7 @@ const KOVO_SANDBOX_MEMBERS = [
   ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'hop'],
   ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
   ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
+  ...['coldRestart'], // the round's own fork, stopped and started (`prove-cold-restart.ts`)
   ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.probe(() => kovo.sync([..]))`
 ].sort()
 

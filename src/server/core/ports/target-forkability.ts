@@ -43,6 +43,8 @@ export type TransientForkFaultReason =
    * or this host cannot pause it). It is about Kovo's reach, not the target's, so the live target stays closed.
    */
   | 's0_freeze_refused'
+  /** A live container was restarted, stopped, unpaused or started while `S_0` was frozen: the next freeze may hold. */
+  | 's0_quiesce_broken'
   | 'db_discovery_incomplete'
   | 'db_sibling_discovery_gap'
   | 'not_started'

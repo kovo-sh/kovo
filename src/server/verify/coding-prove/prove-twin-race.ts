@@ -663,6 +663,7 @@ async function runOneTwin(
   return Object.freeze({
     role: step.role,
     universe,
+    setupFrom: setup.recorded[0]!.exchangeId,
     fresh: fresh.exchangeId,
     setupChange,
     readbacks: readbacks.kind,

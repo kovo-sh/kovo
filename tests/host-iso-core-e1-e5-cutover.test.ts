@@ -59,6 +59,7 @@ import {
   rosterPersonasOf,
 } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
 import { barrierQuiescePort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 type Edge = 'E1' | 'E2' | 'E3' | 'E4' | 'E5'
@@ -136,6 +137,7 @@ const GRANT = [
 
 function seamOf(grant: readonly ResolvedPersona[]): V9Option7ExecutionSeam {
   return createTestExecutionSeam({
+    storage: realRunStore(after).store,
     swarmRuntime: { personas: new Map(grant.map(p => [p.id, p])), persistSwarmLead: () => {} },
     principals: grant.map(p => ({
       id: p.id,
@@ -322,7 +324,10 @@ describe('M3: worker identity across Rounds 0-2 on the real seam send', () => {
     }
     const st = createTestSeamBridgeState(
       'host-iso-cutover',
-      createTestExecutionSeam({ v9Transport: transport }),
+      createTestExecutionSeam({
+        storage: realRunStore(after, { runs: ['host-iso-cutover'] }).store,
+        v9Transport: transport,
+      }),
       counters,
     )
     const { send } = createSeamSend(st, personaIds, () => {}, transport)

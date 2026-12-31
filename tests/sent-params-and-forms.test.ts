@@ -24,6 +24,7 @@ import { graphqlRootArgsOf } from '../src/server/protocol/graphql-root-args.ts'
 import { type SentParams, sentParamsOf } from '../src/server/protocol/sent-params.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -105,6 +106,7 @@ function run() {
   const factLog = new HostFactLog()
   const transport = createV9BrokerTransport(egressCtx(factLog))
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: ['run-dj2'] }).store,
     swarmRuntime: { factLog, persistSwarmLead: () => {} },
     v9Transport: transport,
   })

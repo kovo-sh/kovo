@@ -18,6 +18,7 @@
  *     caller's to {@link dropOpaqueS0}.
  *   - State a sibling holds only in memory, or on a tmpfs, is not in `S_0`: its clone starts without it.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_S0_UNPAUSE_TIMEOUT_MS } from '../../run-safety-budgets.ts'
 import { resumeContainer } from '../sandbox/container-supervisor-artifact-helpers.ts'
@@ -118,7 +119,7 @@ export interface OpaqueS0 {
  * ever lets a proof round run on the live target.
  */
 export type FreezeRefusalReason =
-  /** This host cannot stop the container's processes, or cannot see them: cgroup v1, a remote engine, no `/proc`. */
+  /** This host cannot stop the container's processes, or cannot see them: cgroup v1, a remote engine, no `/proc`, no pid. */
   | 's0_quiesce_unsupported'
   /** It was not running and unpaused when the freeze began, or something ran or wrote until the last copy ended. */
   | 's0_quiesce_broken'
@@ -245,7 +246,13 @@ async function inspectContainer(docker: DockerRunner, id: string, signal: AbortS
   return { doc, run, running, paused, name: name.startsWith('/') ? name.slice(1) : name }
 }
 
-function unmappedRefusal(reason: LabCgroupUnmappedReason): FreezeRefusalReason {
+/** Why a sibling read as `run` has no cgroup here. One the engine still calls that same run never moved: its pid is hidden. */
+async function unmappedRefusal(
+  docker: DockerRunner,
+  { id, run }: Pick<RunningContainer, 'id' | 'run'>,
+  reason: LabCgroupUnmappedReason,
+  signal: AbortSignal,
+): Promise<FreezeRefusalReason> {
   switch (reason) {
     case 'non_linux':
     case 'guest_engine':
@@ -253,8 +260,11 @@ function unmappedRefusal(reason: LabCgroupUnmappedReason): FreezeRefusalReason {
     case 'proc_unreadable':
       return 's0_quiesce_unsupported'
     case 'container_not_running':
-    case 'pid_changed':
-      return 's0_quiesce_broken'
+    case 'pid_changed': {
+      const now = await inspectContainer(docker, id, signal)
+      const stands = now.running && !now.paused && isDeepStrictEqual(now.run, run)
+      return stands ? 's0_quiesce_unsupported' : 's0_quiesce_broken'
+    }
     default:
       return assertNever(reason)
   }
@@ -288,7 +298,10 @@ async function readSibling(
   const { doc, run, name } = await readRunning(io.docker, id, signal)
   const cgroup = await host.resolveCgroup(io.docker, id, signal)
   if (cgroup.kind === 'unmapped')
-    throw new FreezeRefusal(unmappedRefusal(cgroup.reason), `${name}: ${cgroup.detail}`)
+    throw new FreezeRefusal(
+      await unmappedRefusal(io.docker, { id, run }, cgroup.reason, signal),
+      `${name}: ${cgroup.detail}`,
+    )
   // An engine in another pid namespace reports pids that name unrelated processes here.
   if (!cgroup.cgroupPath.includes(id))
     throw new FreezeRefusal(

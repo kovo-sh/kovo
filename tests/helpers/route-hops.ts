@@ -33,6 +33,10 @@ export interface HopSpec {
   readonly allow?: string
   /** The HTML page it answered with (default: no body). */
   readonly html?: string
+  /** The JSON document it answered with (default: no body). */
+  readonly json?: unknown
+  /** Further answer headers (default: none). */
+  readonly answerHeaders?: Readonly<Record<string, string>>
   /** The URL that answered after a followed redirect (default: `url`). */
   readonly landedUrl?: string
   readonly req?: Partial<RuntimeHttpRequest>
@@ -67,9 +71,11 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
         ...(h.setCookie === undefined ? {} : { 'set-cookie': h.setCookie }),
         ...(h.allow === undefined ? {} : { Allow: h.allow }),
         ...(h.html === undefined ? {} : { 'content-type': 'text/html; charset=utf-8' }),
+        ...(h.json === undefined ? {} : { 'content-type': 'application/json' }),
+        ...h.answerHeaders,
       },
       pageUrl: h.landedUrl ?? h.url,
-      responseBody: h.html ?? '',
+      responseBody: h.html ?? (h.json === undefined ? '' : JSON.stringify(h.json)),
       exchangeId,
       operationKeyOf: () => h.operationKey ?? null,
       servedIdParamsOf: h.servedIdParamsOf ?? (() => []),

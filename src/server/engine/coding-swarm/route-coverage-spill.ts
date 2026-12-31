@@ -10,6 +10,13 @@
  */
 import { writeRouteCoverageAsync, type RouteCoverageFacts } from './root-finish-telemetry.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { assertNever } from './seam-contracts.ts'
+
+/** `waiting`: `write` has not read the facts yet. `closed` is final; the last write may still wait or run. */
+type SpillPhase =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'waiting'; readonly write: Promise<void> }
+  | { readonly kind: 'closed' }
 
 export class RouteCoverageSpill {
   private readonly plane: RunSharedPlane
@@ -17,9 +24,7 @@ export class RouteCoverageSpill {
   private readonly counter: (name: string) => void
   /** The latest write, settled either way: the next one starts after it. */
   private last: Promise<void> = Promise.resolve()
-  /** The write that has not read the facts yet. */
-  private waiting: Promise<void> | null = null
-  private closed = false
+  private phase: SpillPhase = { kind: 'idle' }
   private writtenAt: string | null = null
 
   constructor(
@@ -44,24 +49,34 @@ export class RouteCoverageSpill {
 
   /** Settles once the facts as of this call are on disk; rejects with the disk's error when they could not be written. */
   async flush(): Promise<void> {
-    if (this.closed) return this.counter('root.route_coverage.request_after_close')
-    if (this.waiting === null) {
-      this.waiting = this.write(this.last)
-      this.last = this.waiting.catch(() => this.counter('root.route_coverage.write_failed'))
+    const { phase } = this
+    switch (phase.kind) {
+      case 'closed':
+        return this.counter('root.route_coverage.request_after_close')
+      case 'waiting':
+        return await phase.write
+      case 'idle': {
+        const write = this.write(this.last)
+        this.phase = { kind: 'waiting', write }
+        this.last = write.catch(() => this.counter('root.route_coverage.write_failed'))
+        return await write
+      }
+      default:
+        return assertNever(phase, 'SpillPhase')
     }
-    await this.waiting
   }
 
   /** The final flush; whatever asks afterwards is counted and writes nothing into a plane being released. */
   async close(): Promise<void> {
     const last = this.flush()
-    this.closed = true
+    this.phase = { kind: 'closed' }
     await last
   }
 
   private async write(prior: Promise<void>): Promise<void> {
     await prior
-    this.waiting = null // a caller from here on has newer facts than the ones read next
+    // A caller from here on has newer facts than the ones read next; a closed writer stays closed.
+    if (this.phase.kind === 'waiting') this.phase = { kind: 'idle' }
     this.writtenAt = await writeRouteCoverageAsync(this.plane, this.read())
   }
 }

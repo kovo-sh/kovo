@@ -2,7 +2,8 @@
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
  * no threshold, no share cap and no gate; the footer counts the long lists, and `kovo-board open` names their operations
- * (`board-frontier.ts`). A held `finish_scan` and the spill name each unproved served write.
+ * (`board-frontier.ts`). A held `finish_scan` names each open claim on a served write or a cross-persona read, and the
+ * spill each unproved served write.
  * `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
@@ -43,6 +44,7 @@ import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import {
   namedOpenRowsOf,
   openRedirectedOf,
+  opNamesOf,
   renderNamedRows,
   unprovedServedOf,
   type OpenOperationRow,
@@ -277,13 +279,30 @@ export const unprovedServedWritesOf = (
     ),
   ])
 
+/** Two personas were answered `2xx` there in one state universe, or one was served an object the host attests is another's. */
+const isServedAcrossPersonas = (r: OpenOperationRow): boolean =>
+  r.personaCoverage === 'cross_persona_2xx' || r.servedOwners.some(s => s.owner.kind === 'attested')
+
 /**
- * The host-fact line a held `finish_scan` answers with: `unproved_served_writes=N [PATCH /a/:id; ...]`, every one named,
- * on a line of its own; `''` when there is none. A fact beside the hold, never a reason for one.
+ * The host-fact line a held `finish_scan` answers with: every unproved served write, then every read served across
+ * personas whose access claim is open, each with all its claim classes still open. A prove of another class leaves
+ * `authz` listed: `unproved_served_claims=N [PATCH /a/:id (authz,header_contract); ...]`, on a line of its own; `''` when
+ * there is none. A fact beside the hold, never a reason for one.
  */
-export function renderUnprovedServedWrites(open: readonly OpenOperationRow[]): string {
-  const named = renderNamedRows(unprovedServedWritesOf(open))
-  return named === '' ? '' : `\n[host facts] unproved_served_writes=${named}`
+export function renderUnprovedServedClaims(open: readonly OpenOperationRow[]): string {
+  const rows = [
+    ...unprovedServedWritesOf(open),
+    ...namedOpenRowsOf(
+      unprovedServedOf(open).filter(
+        r => !isStateChangingMethod(r.method) && isServedAcrossPersonas(r),
+      ),
+    ),
+  ]
+  if (rows.length === 0) return ''
+  const claims = opNamesOf(rows).map(
+    (name, i) => `${name} (${rows[i]!.outstandingProofFamilies.join(',')})`,
+  )
+  return `\n[host facts] unproved_served_claims=${rows.length} [${claims.join('; ')}]`
 }
 
 /**

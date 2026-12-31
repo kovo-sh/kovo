@@ -32,7 +32,7 @@ import {
   type HopCookieBinding,
   type VaultHeaderNames,
 } from './broker-exchange-stages.ts'
-import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
+import { BrokerRefusedSessionBase } from './broker-refused-session.ts'
 import {
   type AskerGone,
   type CredentialAnswer,
@@ -108,7 +108,7 @@ interface H1HopState extends ExchangeHopState {
 }
 
 /** HTTP/1.1 layer of `RequestBroker`. */
-export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
+export abstract class BrokerH1ExchangeBase extends BrokerRefusedSessionBase {
   /**
    * H1 stage hooks (Section 3.2 `appliesTo` includes 'h1'): the brokered HTTP/1.1 exchange with
    * per-hop scope re-admission, CSRF binding, session re-auth retry and redirect following. A
@@ -126,7 +126,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       discardResponseCookies: req.discardResponseCookies === true || req.hostTokenAlone === true,
       crossSite: req.hostCrossSite ?? null,
       identityBaseline: options.identityBaseline === true,
+      isMadeUpTwin: options.madeUpTwin === true,
       renewalProofOnlyCookies: options.renewalProofOnlyCookies ?? null,
+      companionProof: options.companionProof ?? null,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
@@ -848,8 +850,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       'second-order-canary-scan': () => {
         this.scanExchangeSecondOrder(s, req, grant)
       },
-      'redaction-projection': ctx => {
-        ctx.result = this.projectExchangeResult(s, req, grant, {
+      'redaction-projection': async ctx => {
+        const result = this.projectExchangeResult(s, req, grant, {
           method: s.activeMethod,
           redirectOrigins: [...s.redirectOrigins],
           redirectPaths: s.redirectPaths,
@@ -859,6 +861,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           csrfWireBinding: s.csrfWireBinding,
           redirectHopArmIdentities: s.redirectHopArmIdentities,
         })
+        ctx.result = await this.verifyRefusedSessionStanding(result, s, req, grant)
       },
     }
   }

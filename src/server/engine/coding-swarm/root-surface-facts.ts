@@ -64,9 +64,9 @@ export interface RootFrontier {
   /** `<kind> <field> (<file>:<line>)` of every declared GraphQL root field no answered request has shown a path for. */
   readonly unplacedGraphqlOps: readonly string[]
   /**
-   * Every operation with an open family beside access control that acted on a request, or where a prove round ran and
-   * left it open, a marker crossed personas or a declared parameter is unsent, and those families. A row stays while its
-   * access claim is settled: `GET /a (input_execution,header_contract)`.
+   * Every operation with an open family beside access control that acted on a request or issued a credential, or where a
+   * prove round ran and left it open, a marker crossed personas or a declared parameter is unsent, and those families.
+   * A row stays while its access claim is settled: `GET /a (input_execution,header_contract)`.
    */
   readonly unprovedNonAuthzOps: readonly string[]
 }
@@ -175,11 +175,15 @@ function unprovedNonAuthzOf({
     const named = openOperationOf(r)
     return named !== null && tracedSinksOn(named.op, tracedSinks).length > 0
   }
+  // Only an answer that issued a credential asks either family.
+  const hasIssued = (r: OpenOperationRow): boolean =>
+    r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
   const isSent = (r: OpenOperationRow): boolean => Object.keys(r.answeringPersonas).length > 0
   const rows = open.filter(
     r =>
       nonAuthzFamiliesOf(r).length > 0 &&
       (acted.has(r) ||
+        hasIssued(r) ||
         r.proveAttempts > 0 ||
         isTraced(r) ||
         (isSent(r) && r.unsentParams.names.length > 0)),

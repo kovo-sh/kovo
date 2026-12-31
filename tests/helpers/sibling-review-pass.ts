@@ -15,7 +15,6 @@ import {
   CloseTrace,
   PostLoopReviewRecorder,
 } from '../../src/server/observability/post-loop-review.ts'
-import type { RunTimelineEvent } from '../../src/server/observability/step-record.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -38,6 +37,7 @@ import {
   stageAppRepo,
   type G4Case,
 } from '../fixtures/c111-open-by-design/g4-corpus.mts'
+import { realRunStore } from './real-run-store.ts'
 import { NO_SOURCE_FACTS } from './review-offer.ts'
 
 export const itemOf = (id: string): G4Case =>
@@ -101,13 +101,8 @@ export async function passOf(
   const [lead] = selectWireLeads({ rows: [{ id: item.id, snapshot }], confirmed: [] }).leads
   const briefs: Record<string, AttorneyBrief[]> = {}
   const judged: string[] = []
-  const events: RunTimelineEvent[] = []
-  const trace = new CloseTrace(
-    { event: (_run, kind, _message, detail) => void events.push({ kind, detail }) },
-    'run',
-    liveHostRuntime,
-    text => text,
-  )
+  const { store, events } = realRunStore(fn => t.after(fn), { runs: ['run'] })
+  const trace = new CloseTrace(store, 'run', liveHostRuntime, text => text)
   const timeline = new PostLoopReviewRecorder(trace, () => 'failed_timeout')
   timeline.leadOrigins(() => []) // as every live close does before its pass
   const pass: Tier2JudgedPass = {
@@ -144,7 +139,7 @@ export async function passOf(
   const reviews = Object.fromEntries(Object.entries(briefs).map(([id, b]) => [id, b.length]))
   const endOf = (id: string) => summary.abstentions.find(a => a.lead.id === id)
   const rows = () => {
-    const { attempts, unreadableRecords } = readReviewBodies(events as never)
+    const { attempts, unreadableRecords } = readReviewBodies(events())
     assert.equal(unreadableRecords, 0)
     return { bodies: [...attempts.values()][0]!, id: [...attempts.keys()][0]! }
   }

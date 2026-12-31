@@ -4,9 +4,7 @@
  *    explicit owner, and two workers' exclusive leases on one origin serialize instead of overlapping;
  *  - round open: a tenancy round takes its exclusive target-origin lease BEFORE its first setup exchange reaches the
  *    wire (even when that setup goes to another approved origin first); a non-window oracle still leases lazily;
- *  - quiet-window replay: a round whose window settles `foreign_mutations_in_window` because a sibling worker's
- *    mutation raced it is replayed ONCE in a fresh quiet window — the vulnerable twin then confirms, the clean twin
- *    stays unconfirmed (0 FP), and a persistent sibling race still surfaces the reject after the single replay;
+ *  - raced window: a round whose window a sibling worker's mutation raced runs once and never confirms;
  *  - contested round open: a tenancy round whose target origin is held by a sibling worker queues until the release
  *    (never runs unleased in parallel); a lease still contested past the wait ceiling rejects the round before any hop.
  *
@@ -341,8 +339,8 @@ async function settleWithSiblingRaces(mode: ExerciseMode, races: number) {
   return { out, counters }
 }
 
-/** An open policy proves nothing, so a race in its window is worth no replay (`universal-round-role-race-quiet-replay`). */
-describe('a sibling race inside a credentialed delete round: never confirmed, never replayed', () => {
+/** An open policy proves nothing, raced or not. */
+describe('a sibling race inside a credentialed delete round: never confirmed, run once', () => {
   for (const [mode, races] of [
     ['vuln', 1],
     ['clean', 1],
@@ -352,7 +350,6 @@ describe('a sibling race inside a credentialed delete round: never confirmed, ne
       const { out, counters } = await settleWithSiblingRaces(mode, races)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-      assert.equal(counters.get('coding_prove.quiesce.quiet_window_replay'), undefined)
       assert.equal(counters.get('coding_prove.quiesce.lease_at_round_open'), 1)
     })
 })

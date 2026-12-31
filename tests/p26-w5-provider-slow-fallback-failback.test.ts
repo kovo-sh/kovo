@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import {
   PROVIDER_FALLBACK_PIN_BOUNDS,
   RUN_SHARED_COOLDOWN_POLICY,
 } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
-import {
-  type FailbackTelemetrySink,
-  noteFailbackPinReleased,
-} from '../src/server/engine/live-turn-failback-telemetry.ts'
+import { noteFailbackPinReleased } from '../src/server/engine/live-turn-failback-telemetry.ts'
 import { ProviderCircuitBreakerRouter } from '../src/server/runtime/llm/provider-circuit.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const POOL = [{ id: 'lead' }, { id: 'fallback' }] as const
 const SESSION = { sessionId: 'run-1:asset-1:main' }
@@ -163,30 +161,23 @@ test('routers without the fallbackPin policy keep every routable pin (no failbac
 })
 
 test('the release emits v9.option7.provider_failback_released (and nothing when the pin is kept)', () => {
-  const events: { kind: string; data: Record<string, unknown> }[] = []
-  const sink = {
-    storage: {
-      event: (_runId: string, kind: string, _msg: string, data?: unknown) => {
-        events.push({ kind, data: (data ?? {}) as Record<string, unknown> })
-      },
-    } as unknown as FailbackTelemetrySink['storage'],
-    run: { id: 'run-1' },
-    bumpCounter: () => {},
-  }
+  const { store, events } = realRunStore(after, { runs: ['run-1'] })
+  const sink = { storage: store, run: { id: 'run-1' }, bumpCounter: () => {} }
   const ref = { asset: { assetId: 'asset-1' }, turn: 7 }
   const { clock, router } = pinOnFallback(5_000, 12_000)
   noteFailbackPinReleased(sink, ref, router.orderCandidates(POOL, SESSION).failbackReleased)
-  assert.equal(events.length, 0)
+  assert.equal(events().length, 0)
   pastDemotion(clock)
   noteFailbackPinReleased(sink, ref, router.orderCandidates(POOL, SESSION).failbackReleased)
-  assert.equal(events.length, 1)
-  assert.equal(events[0]!.kind, 'v9.option7.provider_failback_released')
+  const [released, ...more] = events()
+  assert.equal(more.length, 0)
+  assert.equal(released!.kind, 'v9.option7.provider_failback_released')
   assert.deepEqual(
     {
-      reason: events[0]!.data.reason,
-      from: events[0]!.data.fromProfileId,
-      to: events[0]!.data.toProfileId,
-      turn: events[0]!.data.turn,
+      reason: released!.detail.reason,
+      from: released!.detail.fromProfileId,
+      to: released!.detail.toProfileId,
+      turn: released!.detail.turn,
     },
     { reason: 'slow_fallback', from: 'fallback', to: 'lead', turn: 7 },
   )

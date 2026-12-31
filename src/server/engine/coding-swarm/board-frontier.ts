@@ -43,7 +43,8 @@ import {
   unplacedGraphqlNameOf,
   type UnplacedGraphqlRow,
 } from './unplaced-graphql-frontier.ts'
-import { is2xx, type OpenOperationRow, type ProberOwnerPair } from './unproved-operations.ts'
+import { is2xx } from './catch-all-projection.ts'
+import type { OpenOperationRow, ProberOwnerPair } from './unproved-operations.ts'
 
 /** One exchange as the ledger sighted it: the operation it reached and the persona that sent it. */
 interface SightedOperation extends FrontierOperation {

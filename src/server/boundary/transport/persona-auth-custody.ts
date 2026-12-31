@@ -69,6 +69,7 @@ import {
 import { PersonaIdentityReads } from './persona-identity-reads.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 import { PersonaSessionStanding } from './persona-session-standing.ts'
+import { noteUncheckedEnd, PersonaSessionWindows } from './persona-session-window.ts'
 import {
   credentialDependentResponse,
   PersonaDeathAttribution,
@@ -165,7 +166,9 @@ export class PersonaAuthCustody {
   readonly witnesses = new PersonaWitnessStore()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
-  private readonly standing = new PersonaSessionStanding(this.gate)
+  /** When each session was last named by its check page, and whether that page found it over. */
+  readonly sessionWindows = new PersonaSessionWindows()
+  private readonly standing = new PersonaSessionStanding(this.gate, this.sessionWindows)
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
   private witnessesOmitted = 0
@@ -380,10 +383,11 @@ export class PersonaAuthCustody {
     if (isGet && ownVerdict === 'dead' && this.witnesses.markRefused(livenessKey(pk, x)))
       promoteLiveness(this.liveness, x, host)
     const template = await this.gatedLiveness(x, host)
-    if (!template)
-      return ownVerdict === 'dead'
-        ? this.pacedRemint(x, personaHeaders, reauth, host)
-        : NOT_RECOVERED
+    if (!template) {
+      if (ownVerdict !== 'dead') return NOT_RECOVERED
+      noteUncheckedEnd(this.sessionWindows, x)
+      return this.pacedRemint(x, personaHeaders, reauth, host)
+    }
     let verdict: LivenessProbeOutcome
     if (isGet && sameLivenessRequest(template, x)) verdict = ownVerdict
     else {
@@ -414,6 +418,8 @@ export class PersonaAuthCustody {
     }
     const decision = await this.decideDeath(x, { liveness: template, verdict }, reauth, host)
     if (decision.kind === 'kept') return NOT_RECOVERED
+    // Before a new login: what the old one was served stays unverified.
+    if (ownVerdict === 'dead') noteUncheckedEnd(this.sessionWindows, x)
     // No page can tell: the exchange's own refusal decides, as for a persona without a liveness template.
     if (decision.kind === 'no_say') return this.pacedRemint(x, personaHeaders, reauth, host)
     const { liveness } = decision
@@ -716,6 +722,7 @@ export class PersonaAuthCustody {
   ): number {
     // Answers to the credential just replaced prove nothing about its successor.
     this.witnesses.clearWalk(x.personaKey)
+    if (via !== 'liveness_success') this.sessionWindows.renewed(x.personaKey)
     const t = { kind: 'credential_healed', at: host.now(), poolGeneration } as const
     return this.lifecycle.heal(x, via, t, host)
   }
@@ -760,6 +767,7 @@ export class PersonaAuthCustody {
     this.attribution.disposeRun(runKey)
     this.gate.disposeRun(runKey)
     this.standing.disposeRun(runKey)
+    this.sessionWindows.disposeRun(runKey)
     this.witnesses.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [

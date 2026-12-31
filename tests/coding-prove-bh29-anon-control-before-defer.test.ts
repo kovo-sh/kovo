@@ -24,7 +24,8 @@ async function startFixture(mode: Mode) {
     req.on('data', c => chunks.push(c as Buffer))
     req.on('end', () => {
       const auth = String(req.headers['x-session'] ?? '')
-      const actor = auth === 'tok-a' ? 'victim' : auth === 'tok-b' ? 'peer' : 'anon'
+      const actor =
+        auth === 'tok-a' ? 'victim' : auth === 'tok-b' ? 'peer' : auth === '' ? 'anon' : 'nobody'
       const url = new URL(req.url ?? '/', 'http://localhost')
       const json = (status: number, val: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' })
@@ -48,7 +49,8 @@ async function startFixture(mode: Mode) {
         records.delete(rec.id)
         return json(204, {})
       }
-      if (!auth && mode === 'auth_required') return json(401, { error: 'unauthorized' })
+      if ((actor === 'anon' || actor === 'nobody') && mode === 'auth_required')
+        return json(401, { error: 'unauthorized' })
       return json(200, rec)
     })
   })

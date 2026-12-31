@@ -865,6 +865,7 @@ describe('3b. a session the probe ended stays ended', () => {
           exchanges,
           forkedIds: new Set(onFork ? exchanges.map(e => e.exchangeId) : []),
           freshSessions: new Set(freshSessions),
+          coldRestarted: false,
         },
       ).kind
     assert.equal(kindOf('owner', true, [before]), 'broker', 'no probe yet')
@@ -893,7 +894,10 @@ describe('3b. a session the probe ended stays ended', () => {
       persona: string,
       exchanges: readonly RecordedProveExchange[],
     ) => {
-      const round = { exchanges, forkedIds: new Set<string>(), freshSessions: new Set(['fresh']) }
+      const round = {
+        ...{ exchanges, forkedIds: new Set<string>(), freshSessions: new Set(['fresh']) },
+        coldRestarted: false,
+      }
       const reauth = roundPlanHopAutoReauth(plan, { persona, onFork: false }, round)
       return reauth.kind === 'broker' ? 'broker' : reauth.counter
     }

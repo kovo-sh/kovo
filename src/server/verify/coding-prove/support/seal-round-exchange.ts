@@ -19,6 +19,7 @@ import { factLogWireAuthCustody } from '../prove-fact-exchange-views.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import { custodyInSession } from '../prove-session-gap.ts'
 import type { RoundState } from '../prove-round-state.ts'
 
 /**
@@ -46,7 +47,7 @@ export function sealRoundExchange(
     principal: ex.actorPersona,
     credentialFingerprint: ex.credentialFingerprint,
     // Broker HMAC credential atoms off the fact log (sealed with the hop): kernels compare bindings without plaintext.
-    wireAuthCustody: roundWireAuthCustodyOf(core, exchangeId),
+    wireAuthCustody: custodyInSession(ex, roundWireAuthCustodyOf(core, exchangeId)),
     requestBody: wire.requestBody ?? '',
     // Broker binary custody recorded off the send port (never script bytes): byte-exact kernels read it first.
     ...(responseBinary

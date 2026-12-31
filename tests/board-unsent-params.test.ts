@@ -36,6 +36,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { paramNamesOf } from '../src/server/protocol/param-name.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -160,6 +161,7 @@ function run(ledger = new RunSurfaceLedger()) {
   })
   const transport = createV9BrokerTransport(egressCtx(factLog))
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after, { runs: ['run-dj2-board'] }).store,
     swarmRuntime: { factLog, persistSwarmLead: () => {} },
     v9Transport: transport,
   })

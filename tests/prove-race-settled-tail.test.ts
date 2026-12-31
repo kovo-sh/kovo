@@ -82,6 +82,7 @@ function hostTwins(serial: Reads, parallel: Reads = BURST) {
         forkUnavailable: 'no_fork_universe',
         attestation: 'unproven',
       },
+      setupFrom: ids[0]!,
       fresh: ids[0]!,
       setupChange: { kind: 'unread', reason: 'no_fork_universe' },
       readbacks: 'script',

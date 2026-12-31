@@ -203,8 +203,8 @@ const unsealedTranscriptGap = (exchangeId: string): StepUpShape => ({
 /**
  * The kernel judges the round's own transcript, which never shows what another worker of the run sent. A foreign write
  * between sending the first cited arm and answering the last (one turning the factor policy off, say) could explain the accepted probe, so
- * it refuses the claim. Never mark it as a quiet-window race: the write outlives the round, so the host's replay would
- * run with the policy already off and confirm a correct target.
+ * it refuses the claim. Never replay such a round: the write outlives it, so the replay would run with the policy
+ * already off and confirm a correct target.
  */
 function runWindowGap(
   core: ProveHostCore,

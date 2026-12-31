@@ -655,28 +655,19 @@ describe('DBOP W1: the sealed DB read window (M2, seam edges E8 / E9 / E10)', ()
     )
   })
 
-  it('a concurrent worker’s write inside round 1’s seq span replays round 1 once in a quiet window (E10)', async t => {
+  it('a concurrent worker’s write inside round 1’s seq span refuses the round, which runs once (E10)', async t => {
     const r = await prove(t, {
       mode: 'read',
       twin: 'vulnerable',
       script: PLANTED_READ,
       foreignWriteAfterSnapshot: 1,
     })
-    // Round 1's bracket raced: the kernel refuses it unquiesced and the host marks the round for its replay.
-    assert.equal(
-      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_origin_not_quiesced'),
-      1,
-      dump(r),
-    )
-    assert.equal(r.counters.get('coding_prove.quiesce.dry_check.eligible'), 1, dump(r))
-    assert.equal(r.counters.get('coding_prove.quiesce.quiet_window_replay'), 1, dump(r))
-    assert.equal(r.counters.get('coding_prove.quiesce.quiet_window_replay.confirmed'), 1, dump(r))
-    // The replayed round 1 and round 2 both confirm on the DB read stage.
-    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
-    assert.equal(r.out.confirmed, true, dump(r))
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_origin_not_quiesced')
+    assert.equal(r.counters.get('coding_prove.db_row_read.quiesce_race_settled'), 1, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
   })
 
-  it('a foreign write on a clean twin never confirms and spends no replay the dry check proves futile (0 FP)', async t => {
+  it('a foreign write on a clean twin never confirms (0 FP)', async t => {
     const sql = 'UPDATE notes SET public = 1 WHERE id = 1;'
     const r = await prove(t, {
       mode: 'read',
@@ -686,9 +677,7 @@ describe('DBOP W1: the sealed DB read window (M2, seam edges E8 / E9 / E10)', ()
       foreignWriteAfterSnapshot: 1,
     })
     assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_origin_not_quiesced')
-    // Re-judged on a quiet window the clean twin still refuses (`read_universal`): no replay is sent.
-    assert.equal(r.counters.get('coding_prove.quiesce.dry_check.ineligible'), 1, dump(r))
-    assert.equal(r.counters.get('coding_prove.quiesce.quiet_window_replay'), undefined, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.quiesce_race_settled'), 1, dump(r))
   })
 })
 

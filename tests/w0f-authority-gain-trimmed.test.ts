@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
 import { authorityRecordOf } from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import { withAuthorityGain } from '../src/server/verify/policy-corroboration/effect-upgrade.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-text.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -10,6 +11,7 @@ import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/stat
 import {
   settleWitnessEffect,
   thinWireEffectOf,
+  type ObtainedSettlement,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {
@@ -242,6 +244,27 @@ test('partial and cross-fork gain cannot upgrade a delta, and lower admissions s
   const refusedOnWire = thinWireEffectOf(refused, WIRE_ONLY)
   assert.ok(refusedOnWire.kind === 'refused' && refusedOnWire.reason === 'probe_not_served')
   assert.deepEqual(settleWitnessEffect(refused, WIRE_ONLY, authorityOf(ROUND)).wire, refusedOnWire)
+})
+
+test('a minted reach kept beside a no-op is never refined, and a contested flip still pollutes it', () => {
+  const snapshot = capsuleOf(BARE)
+  const probe = snapshot.facts.find(f => f.exchangeId === PROBE.id)
+  const reach: ObtainedSettlement = {
+    ...{ kind: 'obtained', bearing: 'fact_not_decisive' },
+    effect: {
+      ...{ kind: 'minted_credential_reach', probeExchangeId: PROBE.id, carrier: 'bearer_token' },
+      ...{ readExchangeId: 'r', control: { kind: 'refused_before_issuance', exchangeId: 'd' } },
+      counterparty: { kind: 'planted_value_served', ownerPersona: 'admin' },
+    },
+  }
+  const uncontested = withAuthorityGain(snapshot, reach, probe, authorityOf(BARE))
+  assert.deepEqual(uncontested, { settled: reach, contested: null })
+
+  const competing = hit('another-write', 'admin', 'POST', '/api/job', 201, {})
+  const run = authorityOf([...BARE.slice(0, -1), competing, AFTER])
+  const { settled, contested } = withAuthorityGain(snapshot, reach, probe, run)
+  assert.equal(settled, reach)
+  assert.deepEqual(contested?.causes, { kind: 'exchanges', ids: [competing.id] })
 })
 
 test('the live reviewer is asked once for a ceiling citation and an unsupported acquittal abstains', async t => {

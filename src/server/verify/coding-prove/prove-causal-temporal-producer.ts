@@ -17,6 +17,7 @@ import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type {
   TemporalCredentialAblation,
+  TemporalRestartBoundary,
   TemporalRevocationCausalRequest,
 } from '../../kernel/index.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
@@ -76,6 +77,8 @@ export interface TemporalCausalArms {
   readonly credentialAblation: TemporalCredentialAblation<string>
   /** The replay the host sent again as `postRevokeReplay` (`null`: `postRevokeReplay` is the round's only one). */
   readonly superseded: SupersededReplay | null
+  /** The host's cold restart between the refused replay and the served one (`null`: the round restarted nothing). */
+  readonly restartBoundary: TemporalRestartBoundary<string> | null
 }
 
 /** The round facts a typed-delta producer reads: recorded exchanges, the complete fact ledger, the host delta mints. */
@@ -216,7 +219,8 @@ export function buildTemporalRevocationCausalRequest(
   arms: TemporalCausalArms,
 ): TemporalCausalArming {
   const probe = arms.postRevokeReplay
-  const { revocationScope, credentialAblation, superseded, ...core } = arms
+  const { revocationScope, credentialAblation, superseded, restartBoundary, ...core } = arms
+  // The boundary's own arms stay unnamed: one of them that writes is another write of the round.
   const named = new Set([
     ...Object.values(core).map(a => a.exchangeId),
     ...scopeArmIds(revocationScope),
@@ -257,6 +261,7 @@ export function buildTemporalRevocationCausalRequest(
     control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
     effect,
     credentialAblation,
+    ...(restartBoundary === null ? {} : { restartBoundary }),
     premises: [],
   }
   return { kind: 'armed', request }

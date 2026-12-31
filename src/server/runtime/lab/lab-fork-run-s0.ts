@@ -115,8 +115,13 @@ export async function freezeOpaqueS0(
   const outcome = await freezeStackS0(forkVolumeIo(io), {
     ...{ ...rest, app: { primaryUser, mounts }, host: LOCAL_CONTAINER_HOST },
   })
-  if (outcome.kind === 'refused')
-    return unsettled('s0_freeze_refused', `${outcome.reason}: ${outcome.detail}`)
+  if (outcome.kind === 'refused') {
+    const { reason, detail } = outcome
+    // The closed stack was running and unpaused: only a move since then breaks the quiesce.
+    return reason === 's0_quiesce_broken'
+      ? unsettled(reason, detail)
+      : unsettled('s0_freeze_refused', `${reason}: ${detail}`)
+  }
   if (outcome.kind === 'database_refused') return outcome.refusal
   const { siblings, app, observers, sources, digest, pausedMs, held } = outcome.s0
   const { netns } = primary

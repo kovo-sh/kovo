@@ -26,7 +26,11 @@ import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { HANDSHAKE_HOP_ROLE, sealedRoundFactOf } from './prove-handshake-ledger.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import {
+  originDispatchLedgerOf,
+  type ReadWindow,
+  type UnrecordedDispatch,
+} from './prove-origin-dispatch-ledger.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -187,10 +191,15 @@ function sealedSignInHop(
  * `witness_unbound` gap): the
  * veto reads the same window the quiesce credit reads (`unrecordedInWindow`), in-flight dispatches included. A write on
  * a universe no round exchange reached (a sibling fork) is in no window of the round.
+ * A sign-in of the host is the one exception to the round's window. Whoever asked for it, it does not count if the app had
+ * answered it before the setup of the first twin was sent, or if it began after the last twin's `after` readback: then every
+ * twin met the same app. One between the twins counts: it may give one twin what the other had used up. Twins on forks of
+ * their own share no app, so there every sign-in counts.
  */
 function raceTranscriptOf(
   core: ProveHostCore,
   exchanges: readonly RecordedRoundExchange[],
+  twins: ProveCallTwins | null,
 ):
   | RaceTranscript
   | { readonly kind: 'no_custody' }
@@ -211,11 +220,24 @@ function raceTranscriptOf(
     { anchorSeq: first?.seq ?? 0, endSeq: Number.POSITIVE_INFINITY },
     universes,
   )
-  if (
-    unrecorded.abandonedOverflowed ||
-    unrecorded.spans.some(d => !isReplaySafeReadMethod(d.method))
-  )
+  const runs = twins?.kind === 'twins' ? twins.runs : []
+  const windows = runs.map((run): ReadWindow | null => {
+    const [first, last] = [run.setupFrom, run.after].map(id => factLog.getExchange(id))
+    return first && last ? { first, last } : null
+  })
+  const isOneApp = runs.every(run => run.universe.kind === 'live_fresh_state')
+  const isOutsideTwins = (d: UnrecordedDispatch): boolean => {
+    const places = new Set(windows.map(w => (w === null ? 'during' : dispatches.placeOf(d, w))))
+    return isOneApp && places.size === 1 && !places.has('during')
+  }
+  const blocking = unrecorded.spans.filter(d => {
+    if (isReplaySafeReadMethod(d.method)) return false
+    return d.sentBy.kind === 'request' || !isOutsideTwins(d)
+  })
+  if (unrecorded.abandonedOverflowed || blocking.some(d => d.sentBy.kind === 'request'))
     return { kind: 'witness_unbound', gap: UNRECORDED_WRITE_GAP }
+  if (blocking.length > 0)
+    return { kind: 'witness_unbound', gap: isOneApp ? SIGN_IN_GAP : FORKED_SIGN_IN_GAP }
   const foreign = factLog
     .orderedExchanges()
     .filter(f => !roundIds.has(f.exchangeId) && dispatches.mayReach(f, universes))
@@ -236,6 +258,16 @@ const UNRECORDED_WRITE_GAP =
   'a state-changing request of this run was still in flight (or abandoned unanswered) inside the race readback ' +
   'window, so its write has no sealed fact the readback-window veto can read: settle the race after every sibling ' +
   'request has answered (await it before the twins run)'
+
+const SIGN_IN_GAP =
+  "a sign-in ran between the setup of the race's first twin and the last readback, or had no answer by then, and no record " +
+  'says what it wrote: call user.loginAs before kovo.setup, never inside it (each twin runs the setup again), and await it. ' +
+  'If this script signs nobody in, the host renewed a session meanwhile: run the proof again'
+
+const FORKED_SIGN_IN_GAP =
+  'a sign-in ran in a race whose twins each have a fork of their own, and no record says what it wrote there: race with ' +
+  'the sessions the users already have, without user.loginAs. If this script signs nobody in, the host renewed a session ' +
+  'meanwhile: run the proof again'
 
 /** Plaintext of every host-minted `mutationCanary` handle of the round. */
 export const mutationCanariesOf = (state: RoundState): ReadonlyMap<string, string> =>
@@ -470,7 +502,7 @@ export function shapeSerialTwinRace(
       'its race as ONE kovo.sync([...]) barrier)'
     return { kind: 'burst_missing', gap }
   }
-  const transcript = raceTranscriptOf(core, xs)
+  const transcript = raceTranscriptOf(core, xs, roundTwinsOf(state.proveCalls))
   if ('kind' in transcript) return transcript
   const unequal = secondOriginGapOf(core, state)
   if (unequal !== null) return unequal

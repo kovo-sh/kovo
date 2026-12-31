@@ -90,7 +90,8 @@ import {
   type NonceRecipient,
   type NonceRelease,
 } from './prove-handle-subst.ts'
-import { brokerHopPreWindow, sealDbBracketOnProbeArrival } from './prove-host-dispatch-db.ts'
+import { brokerHopPreWindow, sealDbBracketsOnArrival } from './prove-host-dispatch-db.ts'
+import { openPostReadBracket, type PostReadBracket } from './prove-post-read-bracket.ts'
 import type { PreparedExchange, SentExchange } from './prove-prepared-exchange.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
@@ -137,6 +138,7 @@ import {
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { assertPasswordCanaryOnFork } from './prove-host-mints-nonauthz.ts'
 import { activeDialOf, UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
+import { sessionFieldsOf, voidSessionGap } from './prove-session-gap.ts'
 import { atUnspentFactorStep } from './prove-step-up-factor-mint.ts'
 
 export async function dispatchExchange(
@@ -157,6 +159,7 @@ export async function dispatchPreparedExchange(
   prepared: PreparedExchange,
 ): Promise<RecordedRoundExchange> {
   let sent: SentExchange
+  let postRead: PostReadBracket
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
@@ -190,6 +193,7 @@ export async function dispatchPreparedExchange(
       },
       (name, delta) => core.onCounter?.(name, delta),
     )
+    postRead = await openPostReadBracket(core, state, prepared)
     sent = await sendPreparedExchange(core, state, prepared, admission)
   } catch (err) {
     throw proveSendFailureOf(err, 'http')
@@ -200,7 +204,7 @@ export async function dispatchPreparedExchange(
       ? ride.account.recordedAs({ method: prepared.method, url: prepared.resolvedHref }, sent.res)
       : prepared.persona
   const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
-  await sealDbBracketOnProbeArrival(core, state, prepared, recorded)
+  await sealDbBracketsOnArrival(core, state, prepared, recorded, postRead)
   const subset = temporalSubsetBaselineOf(state, prepared, recorded)
   if (subset !== null) await dispatchPreparedExchange(core, state, subset)
   return recorded
@@ -384,7 +388,7 @@ async function prepareHop(
   // lab DB's bracket pre-window (`prove-host-dispatch-db.ts`).
   const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
   const dbPreWindow = await brokerHopPreWindow(core, state, pre, signal, plant, dial)
-  // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
+  // C94 M1: the viewers' clean twins render before the round's first state change, and again before its nonce write.
   await captureRenderSweepTwinsBeforeWrite(state, pre, () => roundRenderSweepOf(core, state))
   // C104a E3: a carrier-isolated (frozen) host ride never re-authenticates. A session-ending round's post-end hops
   // disable auto re-auth in its round send view (`prove-session-lifecycle-custody.ts` `sessionEndingAutoReauth`).
@@ -624,6 +628,7 @@ export function recordPreparedExchange(
       ...(res.egressIp ? { egressIp: res.egressIp } : {}),
       ...(res.evidenceInvalid ? { evidenceInvalid: res.evidenceInvalid } : {}),
       ...(res.sessionDoubt ? { sessionDoubt: true } : {}),
+      ...sessionFieldsOf(res.personaSession, rawReq.role),
       // DJ-RCP S3: the jar lineage rides only beside the broker-attested fingerprint (never a persona-directory one).
       ...(attested && credFp === attested && jarLineage ? { jarLineage } : {}),
       actorPersona: persona,
@@ -635,6 +640,8 @@ export function recordPreparedExchange(
     }),
   })
   settleNonceReleases(sent.releases, committed.exchangeId)
+  const actor = { persona, origin: resolvedUrl.origin }
+  voidSessionGap(state.exchanges, actor, res.personaSession, core.onCounter)
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p, res.forkSession ?? UNREAD_FORK_SESSION)
   if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)

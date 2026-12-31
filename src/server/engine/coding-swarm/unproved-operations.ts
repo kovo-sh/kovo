@@ -34,6 +34,7 @@ import {
   type UnsentParams,
 } from './param-frontier.ts'
 import type { DeclaredParam, ParamName } from '../../protocol/param-name.ts'
+import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
 import { withServedIdParams } from './served-id-params.ts'
 import {
@@ -45,7 +46,9 @@ import {
 
 /** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
-export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
+/** The families only an answer that issued a credential asks ({@link issuanceFamiliesOf}). */
+type IssuanceFamily = 'cross_site' | 'protocol_state'
+export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | IssuanceFamily
 
 /**
  * What one settling verdict answers on its operation:
@@ -131,7 +134,7 @@ export interface OpenOperationRow {
   readonly proberOwnerPairs: readonly ProberOwnerPair[]
   /** What each persona answered `2xx` there, with no settled access-control probe of its own, was served. */
   readonly servedOwners: readonly ServedOwner[]
-  /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
+  /** Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
   readonly untriedProofFamilies: readonly AskedProofFamily[]
@@ -184,8 +187,6 @@ function isSettling(
       return assertNever(verdict, 'ProofSettlementState')
   }
 }
-
-export const is2xx = (status: number): boolean => status >= 200 && status < 300
 
 /** What this run drew and judged on one operation with one set of served-id parameters. */
 interface ServedIdVariant extends Pick<UnprovedOperationRow, 'wireObservedServedIdParams'> {
@@ -331,7 +332,7 @@ function settledCoverageOf(
         (isAttestedPrgWrite(a, operation) || isIssuingRedirect(a, operation.template)) &&
         !judged.has(canonicalPersonaId(a.persona)),
     )
-  const outstanding = OPEN_ON_EVERY_OPERATION.filter(
+  const outstanding = askedProofFamiliesOf({ answers: o.answers, operation }).filter(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
   const untried = outstanding.filter(family => !tried.has(family))
@@ -390,6 +391,64 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
 /** A telling redirect whose answer stored a cookie: a sign-in callback that issued its session. */
 const isIssuingRedirect = (a: SurfaceAnswer, template: string): boolean =>
   a.redirectTarget?.effect === 'session_cookie_issued' && isTellingRedirect(a, template)
+
+/** Whether the answer's redirect stored a cookie, whatever it says of a sign-in. */
+function redirectStoredCookie({ redirectTarget }: SurfaceAnswer): boolean {
+  const effect = redirectTarget?.effect
+  switch (effect) {
+    case 'session_cookie_issued':
+      return true
+    case 'sign_in_bounce':
+    case 'none':
+    case undefined:
+      return false
+    default:
+      return assertNever(effect, 'RedirectEffect')
+  }
+}
+
+/**
+ * What an answer that issued a credential asks of its operation. Any such answer asks whether the credential's own rules
+ * hold (`protocol_state`). A cookie stored by a redirect or a write also asks whether another site's page can bring that
+ * about (`cross_site`): a browser follows the one and submits the other with no script of the app. A refusal, and a
+ * signed-out bounce that stored a visitor cookie, issued nothing. The ledger holds no fact on how a request was signed in,
+ * so a write that issued no cookie is not asked.
+ */
+function issuanceFamiliesOf(
+  a: SurfaceAnswer,
+  { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
+): readonly IssuanceFamily[] {
+  if (!isServedAnswer(a) && !isTellingRedirect(a, template)) return []
+  const issued = a.credentialIssued ?? (redirectStoredCookie(a) ? 'cookie' : undefined)
+  switch (issued) {
+    case undefined:
+      return []
+    case 'non_cookie':
+      return ['protocol_state']
+    case 'cookie':
+    case 'both':
+      return isRedirect(a.status) || isStateChangingMethod(method)
+        ? ['cross_site', 'protocol_state']
+        : ['protocol_state']
+    default:
+      return assertNever(issued, 'RecordedCredentialIssuance')
+  }
+}
+
+/** The families `answers` ask of their operation (`null`: nothing named or sent it), in one fixed order. */
+export function askedProofFamiliesOf({
+  answers,
+  operation,
+}: {
+  readonly answers: readonly SurfaceAnswer[]
+  readonly operation: Pick<SurfaceOperation, 'method' | 'template'> | null
+}): readonly AskedProofFamily[] {
+  const asked = new Set(
+    operation === null ? [] : answers.flatMap(a => issuanceFamiliesOf(a, operation)),
+  )
+  const byIssuance = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
+  return [...OPEN_ON_EVERY_OPERATION, ...byIssuance]
+}
 
 /** Whether a `302` / `303` is Post/Redirect/Get: the answer of a write the app carried out, never a bounce to a sign-in. */
 const isCarriedOutWrite = (
@@ -488,27 +547,22 @@ const spelledRowOf = ({ op, wireObservedServedIdParams }: UnprovedOperationRow):
 /** The one key every list closes a row by: its origin, method, path template and served-id parameters. */
 const rowKeyOf = (row: UnprovedOperationRow): string => placeOf(row.origin, spelledRowOf(row))
 
-/** Whether this run saw the operation answered `2xx`, a GraphQL refusal included, or by a redirect. */
-const isAnswered = (o: SurfaceOperationRecord): boolean =>
-  o.answers.some(a => a.phase !== 'prior_run' && (is2xx(a.status) || isRedirect(a.status)))
-
-/** The refusals that show an operation is there: of the sender (`401` / `403`), its input (`400` / `422`) or the method. */
-const REFUSED_THERE: ReadonlySet<number> = new Set([400, 401, 403, 405, 422])
-
 /**
  * Whether this run's answers alone hold the operation open, whoever named it: served, refused, or a `404` some persona of
  * `roster` has not been tried against (an app may hide from one persona what it serves another).
  */
 function isAdmitted(o: SurfaceOperationRecord, roster: readonly string[]): boolean {
-  if (isAnswered(o)) return true
+  if (o.answers.some(showsRoute)) return true
   const answers = o.answers.filter(a => a.phase !== 'prior_run')
-  if (answers.some(a => REFUSED_THERE.has(a.status))) return true
   if (!answers.some(a => a.status === 404)) return false
   const answered = new Set(answers.map(a => canonicalPersonaId(a.persona)))
   return roster.some(persona => !answered.has(canonicalPersonaId(persona)))
 }
 
-/** Every operation with a proof family still open, first-seen order. `roster`: every persona id of the run. */
+/**
+ * Every operation with a proof family still open, first-seen order, without the unsent catch-all routes whose concrete paths
+ * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run.
+ */
 export function openOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
@@ -516,6 +570,7 @@ export function openOperationsOf(
   roster: readonly string[],
 ): readonly OpenOperationRow[] {
   const spellingsOf = mountedSpellingsOf(operations, mounts)
+  const catchAlls = catchAllProjectionOf(operations)
   const spelled = operations.map(o => ({ o, mounted: spellingsOf(o) }))
   /** Every record that spells an operation: its own, and each unmounted spelling that stands for it. */
   const declarers = new Map<string, SurfaceOperationRecord[]>()
@@ -532,6 +587,7 @@ export function openOperationsOf(
   const open = new Map<string, OpenOperationRow>()
   for (const { o, mounted } of spelled) {
     if (o.sources.length === 0 && !isAdmitted(o, roster)) continue
+    if (standsAsSpelled(mounted) && catchAlls.hides(o)) continue
     const { origin, operation } = o.identity
     // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
     const named = standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted

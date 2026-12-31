@@ -60,6 +60,8 @@ const legacyAnswerFields = {
   locationCarriesValue: z.literal(true).optional(),
   /** A row saved before it named what its redirect points at holds none. */
   redirectTarget: z.union([redirectReading, legacyRedirectReading]).optional(),
+  /** A row saved before it named an issued credential holds none. */
+  credentialIssued: z.enum(['cookie', 'non_cookie', 'both']).optional(),
   /** A row saved before it read a GraphQL answer's errors holds none. */
   graphqlErrors: z
     .strictObject({ kind: z.enum(['refused', 'partial']), erroredFields: z.array(text).readonly() })

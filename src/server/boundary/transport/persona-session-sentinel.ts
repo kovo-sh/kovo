@@ -93,7 +93,8 @@ export interface PersonaSessionSentinel {
  * without a run-bound `PersonaReauth` runs the broker-wide re-auth, single-flighted per SESSION;
  * otherwise (static / arena, run-bound ADT, failed refresh) the custody confirms death on the persona's
  * known-good liveness endpoint, then adopts an escrowed credential, re-mints,
- * or publishes ONE `[auth_degraded]`. `null` when no refresh applies.
+ * or publishes ONE `[auth_degraded]`. `null` when no refresh applies, `session_lives` when the check page
+ * still serves the account (nobody retries on it).
  */
 export async function runPersonaSessionSentinel(
   x: PersonaSessionSentinel,
@@ -170,7 +171,7 @@ export async function runPersonaSessionSentinel(
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
     if (isolated) custody.isolatedRelogin(exchange, result, host)
     if (ok || isolated) return result
-    if (result.kind === 'session_lives') return null
+    if (result.kind === 'session_lives') return result
     // The renewal outlived this exchange's wait, or the app let nobody sign in just now: nothing here confirms a death.
     if (result.kind === 'aborted' || result.kind === 'throttled') return result
     if (result.kind === 'unconfigured') runReauth = NO_REFRESH_HANDLER
@@ -185,9 +186,9 @@ export async function runPersonaSessionSentinel(
   // The failed refresh has asked already.
   const asked = runReauth === NO_REFRESH_HANDLER || refreshFailed
   const recovery = await sharedRecoveryFlight(x, asked ? recover : unlessItLives(recover))
-  return recovery.kind === 'settled' && recovery.result.kind === 'recovered'
-    ? recovery.result
-    : null
+  if (recovery.kind !== 'settled') return null
+  const { result } = recovery
+  return result.kind === 'recovered' || result.kind === 'session_lives' ? result : null
 }
 
 /** The one result shape of every task on the persona's keeper flight key (broker-wide refresh and custody recover). */

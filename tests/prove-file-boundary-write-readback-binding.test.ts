@@ -26,6 +26,10 @@ import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/la
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
+
+// A clean twin's silent drop dir is listed for the host's whole late-write window: keep it short here.
+PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 const WEB_ROOT = '/app/public'
 const disposers: Array<() => unknown> = []
