@@ -187,11 +187,9 @@ export interface PostJobDeps {
   readonly spawnSync?: SpawnFn
   /** The saturated-pool wait's clock (default: `wallClock`, waking on a pool lease release). */
   readonly clock?: WaitClock
-  /** Called before each wait for a remote node (default: nothing): work that may start without one. */
-  readonly onWait?: () => void
   /** Called when the wait for a node is over (default: nothing), right before the work starts there. */
   readonly onPlaced?: () => void
-  /** True once that work is done and needs no node: the wait ends as `unplaced` (default: never). */
+  /** True once the job is done and needs no node: the wait ends as `unplaced` (default: never). */
   readonly settled?: () => boolean
 }
 /** The job-done ctx fields placement reads (`postJobPool` is the dispatch `--post-job-pool`; absent = auto). */
@@ -218,7 +216,6 @@ interface Ctx {
   readonly say: (line: string) => void
   readonly spawn: SpawnFn
   readonly clock: WaitClock
-  readonly onWait: () => void
   readonly onPlaced: () => void
   readonly settled: () => boolean
   /** The caller supplied its own scheduler transport (scripted spawn or ssh shim + registry). */
@@ -237,7 +234,6 @@ const ctxOf = (deps: PostJobDeps): Ctx => {
     say: deps.say ?? (() => {}),
     spawn: deps.spawnSync ?? defaultSpawn,
     clock: deps.clock ?? wallClock,
-    onWait: deps.onWait ?? (() => {}),
     onPlaced: deps.onPlaced ?? (() => {}),
     settled: deps.settled ?? (() => false),
     injectedTransport: scripted || (!!env.KOVO_SSH_BIN && !!env.KOVO_COMPUTE_POOL),
@@ -463,7 +459,6 @@ function nextPick<P extends PickResult | null>(
   stopAt: number,
   again: () => P,
 ): PickResult | P {
-  c.onWait()
   if (line === null) {
     pause(c, job, since, Math.min(ms, stopAt - c.clock.now()))
     return again()
@@ -614,6 +609,10 @@ function poolBypass(job: PostJobRef, c: Ctx): Placed | null {
   if (!c.injectedTransport && inTestContext(c.env)) return pinnedLocal('test-context', 'isolated')
   return null
 }
+
+/** Whether the pool places `job` at all: work for it may start on pool machines before its placement. */
+export const poolTakes = (job: PostJobRef, deps: PostJobDeps): boolean =>
+  poolBypass(job, ctxOf(deps)) === null
 
 /** One lease-recording pick that never selects the dispatcher host; `pin` (a reason) skips the pool entirely. */
 function placePostJob(job: PostJobRef, kind: PostJobKind, c: Ctx, pin: string | null): Placed {

@@ -1,5 +1,5 @@
 /**
- * A pre-queue check that waits for its Linux worker starts on tests-only machines (scripts/lib/pre-enqueue-mac-first.mts).
+ * A pre-queue check starts on tests-only machines, also one whose Linux worker is taken (scripts/lib/pre-enqueue-mac-first.mts).
  * The real check in a process of its own over a scripted pool (helpers/placed-check-rig.ts).
  */
 import assert from 'node:assert/strict'
@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { SentGateFailures } from '../scripts/lib/gate-failure-history.mts'
 import { readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
 import { planRefusal } from '../scripts/lib/pre-enqueue-mac-first.mts'
+import { MAC_WAIT_MS } from '../scripts/lib/pre-enqueue-mac-wait.mts'
 import { formatPlanLine } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
 import {
   allRan,
@@ -98,7 +99,11 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
     )
     const hold = { holdFor: `${PRIMARY}:stream` }
     const script = { [MAC]: hold, [MAC2]: hold }
-    const started = (runs: readonly RigRun[]) => kinds(runs, 'stream').length > 0
+    const started = (runs: readonly RigRun[]) => {
+      if (kinds(runs, 'stream').length === 0) return false
+      rig.advance(MAC_WAIT_MS)
+      return true
+    }
     const { result, stderr, runs } = await rig.check(script, started)
     assert.ok(result.ok && !result.skipped, stderr)
     const worker = ranOn(runs, PRIMARY)
@@ -125,7 +130,7 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
     assert.equal(kinds(runs, 'plan').at(-1), MAC2)
   })
 
-  test('the worker comes before the plan: it plans itself, and the machines join as peers', async t => {
+  test('the worker comes before the plan of a machine: it runs the checks, and that plan is used', async t => {
     const slow = { holdPlanFor: `${PRIMARY}:checks` }
     const script = { [MAC]: slow, [MAC2]: slow }
     const planning = (runs: readonly RigRun[]) => kinds(runs, 'plan').length > 0
@@ -177,24 +182,16 @@ describe('a check whose worker is taken', { concurrency: 3 }, () => {
   })
 })
 
-test('a worker that is free at once, or no such machine at all: nothing starts early', async t => {
-  await Promise.all(
-    [{ taken: false } as const, { taken: true, macs: 0 } as const].map(async o => {
-      const rig = rigFor(t, o)
-      const at = Date.now() + 1500
-      const { result, stderr, runs } = await rig.check(
-        {},
-        o.taken ? () => Date.now() > at : undefined,
-      )
-      assert.ok(result.ok && !result.skipped, stderr)
-      assert.deepEqual(kinds(runs, 'plan'), [])
-      assert.deepEqual(kinds(runs, 'checks'), [PRIMARY])
-      assert.equal(result.testsBeforePrimaryMs, undefined)
-      assert.doesNotMatch(stderr, /MAC_FIRST|tests_before_primary_ms/)
-      const files = ranOn(runs, PRIMARY).length + ranOn(runs, LINUX).length + onMacs(runs).length
-      assert.equal(files, TESTS.length)
-    }),
-  )
+test('no such machine at all: nothing starts early', async t => {
+  const rig = rigFor(t, { taken: true, macs: 0 })
+  const at = Date.now() + 1500
+  const { result, stderr, runs } = await rig.check({}, () => Date.now() > at)
+  assert.ok(result.ok && !result.skipped, stderr)
+  assert.deepEqual(kinds(runs, 'plan'), [])
+  assert.deepEqual(kinds(runs, 'checks'), [PRIMARY])
+  assert.equal(result.testsBeforePrimaryMs, undefined)
+  assert.doesNotMatch(stderr, /MAC_FIRST|tests_before_primary_ms/)
+  assert.equal(ranOn(runs, PRIMARY).length + ranOn(runs, LINUX).length, TESTS.length)
 })
 
 test('planRefusal: what a selection can never be', t => {

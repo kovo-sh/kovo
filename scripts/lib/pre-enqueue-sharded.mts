@@ -26,7 +26,9 @@ import {
   type TreeRole,
 } from './pre-enqueue-plan-overlap.mts'
 import {
+  askForWorker,
   earlyTestClock,
+  type FirstPlan,
   type MacFirst,
   planFirst,
   type PlannedFirst,
@@ -38,6 +40,8 @@ import {
   watchForPrimary,
 } from './pre-enqueue-mac-first.mts'
 import { checksOnMacs, checksOnTheWorker, checksOnWorker } from './pre-enqueue-mac-checks.mts'
+import { macPlaces } from './pre-enqueue-mac-places.mts'
+import { leaseClock, macWait, takeMac } from './pre-enqueue-mac-wait.mts'
 import { joinShardLine, shardLineBoard } from './pre-enqueue-shard-line.mts'
 import {
   pickRetryNode,
@@ -88,7 +92,7 @@ type SpawnText = (
 type Node = { node: string; host: string }
 /** `gateFailures`: the coordinator's record for this branch; the plan on a node has no train state. */
 type Request = UnplacedRequest & { readonly primary: Node }
-/** Where the primary comes from: placed before the fanout, or handed over later through `dir`. */
+/** Where the primary comes from: placed before the fanout (no tests-only machine in the pool), or asked for through `dir`. */
 type Primary =
   | { readonly kind: 'placed'; readonly node: Node }
   | { readonly kind: 'awaited'; readonly dir: string }
@@ -126,8 +130,10 @@ const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(i
  *
  * An awaited primary (pre-enqueue-mac-first.mts): a tests-only machine plans, such machines start the stream, and one runs
  * the checks (pre-enqueue-mac-checks.mts). When they passed there and every file is proven, the check passes without a
- * primary. Else the primary joins when it comes: it runs the files no such machine may run and every open file, and,
- * only when no such machine passed the checks, the checks beside its own plan and every file the first plan lacks.
+ * primary. The primary is asked for (`wanted`) at once for work that needs Linux: the checks of some branches, the files
+ * no such machine may run and every open file. It gets nothing else until that work has waited for a machine in vain
+ * (pre-enqueue-mac-wait.mts); the queue then opens to it and to every other worker. A primary that runs the checks plans
+ * beside them, and runs every file the first plan lacks.
  */
 async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<FanoutResult> {
   const nodes = shardNodes(process.env)
@@ -142,6 +148,10 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   }
   const trustOf = (n: Node) => nodeTrust(configured.get(n.node))
   const testsOnly = (n: Node) => trustOf(n).kind === 'tests-only'
+  const linuxLeases = leaseClock()
+  /** `run` under `node`'s shard lease. */
+  const leased = <T,>(node: Node, id: string, run: () => Promise<T>) =>
+    testsOnly(node) ? onShardLease(id, run) : linuxLeases.during(() => onShardLease(id, run))
   const machine = (n: Node) => ({ node: n.node, os: configured.get(n.node)?.os ?? 'linux' })
   if (leasesDisabled() || !pool().length) return conclusive(null)
   const lib = await preEnqueuePoolLibs()
@@ -177,7 +187,9 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     if (outcome.kind !== 'conclusive' || !outcome.value) return outcome
     const { plan, result } = outcome.value
     const beforeMs = primary ? testsBeforePrimaryMs : earlyTests.elapsedMs()
-    const early = from.kind === 'awaited' ? { testsBeforePrimaryMs: beforeMs } : {}
+    const macWaitMs = turns.waitedMs()
+    const early = from.kind === 'awaited' ? { testsBeforePrimaryMs: beforeMs, macWaitMs } : {}
+    const linuxLeaseMs = linuxLeases.ms()
     const os = checksNode === null ? null : configured.get(checksNode)?.os
     const at =
       checksNode !== null && nodes.some(n => n.testsOnly === true)
@@ -185,7 +197,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         : {}
     return conclusive({
       plan,
-      result: { ...result, ...slowTestsField([...slow.values()]), ...early, ...at },
+      result: { ...result, ...slowTestsField([...slow.values()]), ...early, ...at, linuxLeaseMs },
     })
   }
   const cancel = () => {
@@ -194,11 +206,14 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     for (const handle of handles) handle.cancel()
   }
   const cancelled = () => inconclusive('crash', 'pre-enqueue shard dispatch cancelled')
-  /** The fanout's wall on its primary; 0 while none came (the check's own `place_wait` holds that time). */
-  const fanMsSince = (start: number) => (primary ? Math.round(performance.now() - start) : 0)
-  /** Checks that ran on a tests-only machine overlap the wait for the primary, not the fanout. */
+  /** The fanout's wall: on its primary once that came, else since its start. */
+  const fanMsSince = (start: number) => Math.round(performance.now() - start)
+  /** Checks that ran on a tests-only machine before the primary came do not overlap the fanout's wall there. */
   const phasesAt = (planMs: number, fanMs: number): PreEnqueuePhaseMs =>
-    primaryPhases && checksNode !== null && configured.get(checksNode)?.testsOnly === true
+    primary &&
+    primaryPhases &&
+    checksNode !== null &&
+    configured.get(checksNode)?.testsOnly === true
       ? { ...primaryPhases, ...overlapPhases({ tsc: 0, static: 0 }, planMs, fanMs) }
       : fanoutPhases(primaryPhases, planMs, fanMs)
   /**
@@ -229,6 +244,14 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
           testsBeforePrimaryMs = earlyTests.elapsedMs()
           return node
         })
+  /** The check needs a worker. */
+  const wanted =
+    from.kind === 'awaited' ? askForWorker(from.dir, stopped.signal, say) : () => undefined
+  const turns = macWait({ wanted, worker: arrived, stopped: stopped.signal })
+  let queued = 0
+  const queueTurn = turns.turn('files in the queue', () => queued > 0)
+  /** The queue waited long enough for tests-only machines: every worker may take from it. */
+  const openToAll = () => !first || queueTurn.linux.aborted
 
   /** `tree --test-only` over a test shard's files (streamed when `stream`), `tree --checks-only`, or the overlap. */
   const spawnTree = (node: Node, role: TreeRole, log: string) => {
@@ -331,12 +354,19 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       job,
       pool: candidates,
       cancelled: () => stopped.signal.aborted,
-      pick: (candidates, label) =>
-        pickRetryNode(lib, candidates, label, stopped.signal, id => pendingLeases.add(id)),
+      pick: async (candidates, label) => {
+        if (openToAll() || candidates.some(n => n.testsOnly !== true))
+          return pickRetryNode(lib, candidates, label, stopped.signal, id => pendingLeases.add(id))
+        const mac = await takeMac(turns.turn('files of a lost shard'), candidates, places)
+        line.leave()
+        return mac
+          ? { action: 'place', ...mac }
+          : { action: 'wait', reason: 'no tests-only machine took it in time' }
+      },
       run: async (placement, retried) => {
         pendingLeases.delete(placement.leaseId)
-        const settled = onShardLease(placement.leaseId, () => run(placement, retried)).then(tree =>
-          tree ? settle(tree) : cancelled(),
+        const settled = leased(placement, placement.leaseId, () => run(placement, retried)).then(
+          tree => (tree ? settle(tree) : cancelled()),
         )
         if (retried === 'checks') return settled
         placedRuns.add(settled)
@@ -345,24 +375,38 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       say,
     })
 
-  /** `files` on the primary, after its own shard; a file it leaves open as well is no verdict. */
-  const secondRunOnPrimary = (
+  /** `files` on the primary, after what it already runs. */
+  const runOnPrimary = (
     files: readonly string[],
     settle: (tree: TreeRun) => ShardResult,
   ): Promise<ShardResult> => {
     const settled = primaryTests.then(async () => {
       const tree = await run(worker(), files)
-      if (!tree) return cancelled()
-      const result = settle(tree)
-      if (result.kind === 'inconclusive' || !result.value.ok) return result
-      const still = openFiles(result.value, files).map(o => o.file)
-      return still.length
-        ? inconclusive('no_verdict', `${worker().node} left open too: ${still.join(', ')}`)
-        : result
+      return tree ? settle(tree) : cancelled()
     })
     primaryTests = settled
     placedRuns.add(settled)
     return settled.finally(() => placedRuns.delete(settled))
+  }
+  /** The second run of `files` on the primary; a file it leaves open as well is no verdict. */
+  const secondRunOnPrimary = async (
+    files: readonly string[],
+    settle: (tree: TreeRun) => ShardResult,
+  ): Promise<ShardResult> => {
+    const result = await runOnPrimary(files, settle)
+    if (result.kind === 'inconclusive' || !result.value.ok) return result
+    const still = openFiles(result.value, files).map(o => o.file)
+    return still.length
+      ? inconclusive('no_verdict', `${worker().node} left open too: ${still.join(', ')}`)
+      : result
+  }
+  /** The files no tests-only machine may run, on the primary as soon as it is there. */
+  const runKeptOff = async (files: readonly string[]) => {
+    wanted(`${files.length} file(s) kept off tests-only machines`)
+    const at = await arrived
+    const own = at ? await runOnPrimary(files, settleTree) : cancelled()
+    const result = at && !attestedRan(own) ? await retryTests(1, files, at, own) : own
+    return { files, result, ran: attestedRan(result) }
   }
 
   /** The second run of a tests-only machine's `open` files; it decides for all the files that machine was handed. */
@@ -373,6 +417,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   ): Promise<ShardResult> => {
     const files = open.map(o => o.file)
     const why = `${files.length} of ${tree.files.length} file(s) open after tests-only node ${tree.node.node}`
+    wanted(why)
     if (!(await arrived)) return cancelled()
     const started = performance.now()
     let ran = false
@@ -418,7 +463,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     result: ShardResult,
   ): Promise<ShardResult> => {
     let second = null as { readonly tree: TreeRun; readonly open: OpenFile[] } | null
-    const candidates = files.some(f => keptOff.has(f)) ? ordinary() : pool()
+    const open = openToAll() ? pool() : pool().filter(n => n.testsOnly === true)
+    const candidates = files.some(f => keptOff.has(f)) ? ordinary() : open
     const again = await retry(shard, files, first, result, candidates, tree => {
       if (!testsOnly(tree.node)) return settleTree(tree)
       const once = openAfter(tree)
@@ -428,23 +474,19 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     return second ? secondRun(shard, second.tree, second.open) : again
   }
 
+  const pollMs = lib.placementTunables().pollSec * 1000
+  /** The stream wants no more nodes: only the checks step may still wait in `line`. */
+  let queueOver = false
+  const places = macPlaces<(typeof nodes)[number]>({
+    ...{ lib, line, say, pollMs, pending: pendingLeases },
+    queueOver: () => queueOver,
+  })
+
   try {
     const macs = nodes.filter(n => n.testsOnly === true)
     const { repo, merged: commit } = req
     const keptOffOf = (tests: readonly string[]) =>
       macs.length ? filesKeptOff({ repo, commit, env: process.env, say }, tests) : new Set<string>()
-    const pollMs = lib.placementTunables().pollSec * 1000
-    const pickMac = async (open: Readonly<typeof nodes>) => {
-      const pick = (await placePreEnqueuePeers(lib, open, [], 1, line, say)).picks[0]
-      if (pick) pendingLeases.add(pick.leaseId)
-      return pick ?? null
-    }
-    const releaseMac = async (pick: PeerPick) => {
-      pendingLeases.delete(pick.leaseId)
-      await onShardLease(pick.leaseId, async () => undefined)
-    }
-    /** The stream wants no more nodes: only the checks step may still wait in `line`. */
-    let queueOver = false
     const leaveLine = () => {
       queueOver = true
       line.leave()
@@ -455,26 +497,23 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         : checksOnMacs({
             nodes: macs,
             req,
-            pick: async open => {
-              const pick = await pickMac(open)
-              if (pick && queueOver) line.leave()
-              return pick
-            },
-            release: releaseMac,
+            turn: turns.turn('the checks step'),
+            places,
             run: async pick => {
               pendingLeases.delete(pick.leaseId)
               const tree = await onShardLease(pick.leaseId, () => run(pick, 'checks'))
               if (!tree || stopped.signal.aborted) return cancelled()
               return shardVerdict(tree.status, readFileSync(tree.log, 'utf8'), pick.node, [], false)
             },
-            primary: arrived,
-            pollMs,
             say,
           })
     /** Settles when the checks need no worker; a red one ends everything else. */
     const earlyChecks = early.done.then(step => {
       if (queueOver) line.leave()
-      if (step.kind === 'worker') return step
+      if (step.kind === 'worker') {
+        wanted('the checks step')
+        return step
+      }
       checksNode = step.node
       if (step.kind === 'passed') {
         primaryTsc = step.tsc
@@ -488,34 +527,36 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       return step
     })
     work.push(earlyChecks)
-    if (from.kind === 'awaited')
-      first = await planFirst({
-        nodes: macs,
-        pick: pickMac,
-        release: releaseMac,
-        run: pick => {
-          const log = join(dir, `plan-${pick.node}.log`)
-          const handle = spawnTree(pick, { kind: 'plan' }, log)
-          return { ...handle, log: () => readFileSync(log, 'utf8') }
-        },
-        refusal: plan =>
-          planRefusal(req, plan, process.env) ??
-          (keptOffOf(plan.tests).size < plan.tests.length ? null : 'no file of it may run there'),
-        primary: arrived,
-        pollMs,
-        say,
-      })
     // Shard 1's checks start before the plan resolves: the plan's wall overlaps tsc + static (critical path = max).
     const clock = { planMs: 0, fanStart: performance.now() }
+    const planning: Promise<FirstPlan<PeerPick>> =
+      from.kind === 'placed'
+        ? Promise.resolve({ kind: 'worker' })
+        : planFirst({
+            nodes: macs,
+            turn: turns.turn('the plan'),
+            places,
+            run: pick => {
+              const log = join(dir, `plan-${pick.node}.log`)
+              const { done } = spawnTree(pick, { kind: 'plan' }, log)
+              return { done, log: () => readFileSync(log, 'utf8') }
+            },
+            refusal: plan =>
+              planRefusal(req, plan, process.env) ??
+              (keptOffOf(plan.tests).size < plan.tests.length
+                ? null
+                : 'no file of it may run there'),
+            say,
+          })
+    work.push(planning)
     /** No plan, and the checks already failed on tests-only machines, else `otherwise`. */
     const withoutPlan = (otherwise: FanoutResult): FanoutResult =>
       failedWith({ tests: [], selection: 'red before the plan' }, 1, clock) ?? otherwise
-    if (!first && !(await arrived)) return withoutPlan(cancelled())
     const worker1 = checksOnTheWorker({
       worker: arrived,
       early,
       step: earlyChecks,
-      planned: first !== null,
+      planned: planning.then(p => p.kind === 'planned'),
       clock,
       dir,
       signal: stopped.signal,
@@ -530,6 +571,11 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     })
     const { checks, plan: primaryPlan } = worker1
     work.push(checks, primaryPlan)
+    const planned = await planning
+    if (planned.kind === 'no_fanout') return withoutPlan(conclusive(null))
+    if (planned.kind === 'planned') first = planned
+    else wanted('the plan')
+    if (!first && !(await arrived)) return withoutPlan(cancelled())
     const selected = first?.plan ?? (await primaryPlan)
     if (!selected) return withoutPlan(conclusive(null))
     // An inconclusive checks run (lost node, infra fault) gets the test shards' cross-node retry, checks role.
@@ -549,9 +595,11 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const free = tests.filter(f => !keptOff.has(f))
     // Every shard starts on files a tests-only machine may run: with fewer of them than nodes, no such machine joins.
     const withMacs = first !== null || free.length > pool().length
-    const peers = () => (first && !primary ? macs : withMacs ? pool() : ordinary())
+    const peers = () => (!openToAll() ? macs : withMacs ? pool() : ordinary())
     const spread = withMacs ? free : tests
     const taken = first ? [first.planner.node] : []
+    const kept = first && keptOff.size ? runKeptOff([...keptOff]) : null
+    if (kept) work.push(kept)
     const placed = await placePreEnqueuePeers(lib, peers(), taken, spread.length - 1, line, say)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
     const earlyFailure = failedWith(selected, 1, clock)
@@ -610,12 +658,19 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         }
       : null
     if (!late) leaveLine()
+    queued = plan.batches.length
+    queueTurn.ready()
     const stream = runStreamedShards({
       gate,
       shards,
       batches: plan.batches,
       late,
-      primary: first ? { node: arrived, head: [...keptOff] } : null,
+      primary: first
+        ? {
+            node: queueTurn.given.then(() => primaryTests).then(() => arrived),
+            queued: batches => void (queued = batches),
+          }
+        : null,
       dir,
       signal: stopped.signal,
       deliver: (s, inbox, n, files) => {
@@ -630,11 +685,12 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         )
         earlyTests.ran(handle.done)
         if (!s.leaseId) {
-          primaryTests = handle.done
+          primaryTests = Promise.all([primaryTests, handle.done])
           return handle
         }
         pendingLeases.delete(s.leaseId)
-        return { done: onShardLease(s.leaseId, () => handle.done), cancel: () => handle.cancel() }
+        const done = leased(s.node, s.leaseId, () => handle.done)
+        return { done, cancel: () => handle.cancel() }
       },
       refused: () => failures.length > 0,
       secondRun: (s, status, files) => {
@@ -673,7 +729,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       return { files: handed, result: again, ran: attestedRan(again) }
     })
     work.push(...retries)
-    const results = await Promise.all(retries)
+    const results = await Promise.all([...retries, ...(kept ? [kept] : [])])
     const retryFailure = failedWith(selected, sharded, clock)
     if (retryFailure) return retryFailure
     if (stopped.signal.aborted) return cancelled()
@@ -695,6 +751,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const remaining = [...pending, ...missed, ...results.flatMap(r => (r.ran ? [] : r.files))]
     for (const r of results) if (r.ran) attested.push(r.ran)
     if (remaining.length) {
+      wanted(`${remaining.length} file(s) without a verdict`)
       if (!(await arrived)) return cancelled()
       const faults = results.flatMap(r =>
         r.result.kind === 'inconclusive' ? [r.result.detail] : [],
@@ -762,7 +819,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
  * fanout reports `sharded` = its settled shards: 1 when no busy peer freed in time to late-join the primary. The plan
  * runs inside the fanout, on the primary beside shard 1's checks (`pre-enqueue-plan-overlap.mts`).
  */
-/** Start the fanout for a check that waits for its primary (pre-enqueue-mac-first.mts); null: nothing can start. */
+/** Start the fanout before the check asks for a primary (pre-enqueue-mac-first.mts); null: no tests-only machine. */
 export const startUnplacedFanout = (
   request: UnplacedRequest,
   io: { env: Env; spawn: SpawnText; say: (line: string) => void },

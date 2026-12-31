@@ -63,6 +63,7 @@ import { countChecks, logCheckFloorLoads, shardPickCapacity } from './pool-shard
 import { holdLeaseForWork } from './pool-lease-hold.mts'
 import { releasePlacementLease } from './pool-leases.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
+import { refusalPasses } from './pre-enqueue-mac-wait.mts'
 import { drainsSiblings } from './pre-enqueue-shard-failures.mts'
 import type { ShardLine } from './pre-enqueue-shard-line.mts'
 import { faultLine, INCONCLUSIVE_TAG, runStreamShard } from './pre-enqueue-shard-stream.mts'
@@ -98,6 +99,8 @@ type PreEnqueuePoolLibs = GateLibs & {
     job: string,
     inflightByNode: object,
   ): N[]
+  /** pool-headroom: why a node takes no job of this profile whatever its load; null: nothing speaks against it. */
+  admissionRefusal(node: PoolRow, profile: object): string | null
   /** merge-gate-placement: the bounded placement wait (capacity waits re-poll every `pollSec`). */
   pickWithBoundedWait<T extends { action: string }>(
     pick: () => Promise<T>,
@@ -314,6 +317,7 @@ function floorPick(
  * Leased picks of distinct online `pool` nodes not `held`, up to `limit`: headroom picks best first, then floor picks.
  * `unplaced`: online eligible peers left without a pick (the late-join slots); the check stays posted on them in `line`
  * until its caller leaves it. A node an older check waits for is passed over. A throw drops every lease taken.
+ * `soon`: some node of `pool` takes the check, or may once a refusal that passes is over (`refusalPasses`).
  */
 export async function placePreEnqueuePeers(
   lib: PreEnqueuePoolLibs,
@@ -322,16 +326,18 @@ export async function placePreEnqueuePeers(
   limit: number,
   line: ShardLine,
   say: (line: string) => void,
-): Promise<{ readonly picks: PeerPick[]; readonly unplaced: number }> {
+): Promise<{ readonly picks: PeerPick[]; readonly unplaced: number; readonly soon: boolean }> {
   // Peers are the nodes whose role could ever admit the check: one held back only by a running gate (merge_checks_first)
   // stays a late-join slot, and each pick below applies the role rule to the live leases it sees.
+  const { nodes: probed } = await lib.probePool({ nodes: [...pool] })
   const online = lib.roleAdmittedNodes(
-    (await lib.probePool({ nodes: [...pool] })).nodes.filter(
-      n => n.online === true && !held.includes(n.name),
-    ),
+    probed.filter(n => n.online === true && !held.includes(n.name)),
     JOB,
     {},
   )
+  const soon = lib
+    .roleAdmittedNodes(probed, JOB, {})
+    .some(n => refusalPasses(n, lib.admissionRefusal(n, lib.JOB_PROFILES[JOB])))
   const picks: PeerPick[] = []
   const leased: string[] = []
   const left = () =>
@@ -361,7 +367,7 @@ export async function placePreEnqueuePeers(
     await Promise.all(leased.map(id => holdShardLease(id, async () => undefined, say)))
     throw err
   }
-  return { picks, unplaced: left().length }
+  return { picks, unplaced: left().length, soon }
 }
 
 /**
@@ -438,12 +444,12 @@ export interface LateJoin {
   /** No further probe will run: the check stops waiting for nodes. */
   done(): void
 }
-/** A worker that comes while the stream runs. The stream stays open for it while files wait that no shard will run. */
+/** A worker that may join while the stream runs. The stream stays open for it while files wait that no shard will run. */
 export interface LatePrimary {
   /** null: it will not come (the check is cancelled). */
   readonly node: Promise<ShardNodeRef | null>
-  /** Files only it may run. */
-  readonly head: readonly string[]
+  /** Told all along how many batches no shard has taken yet. */
+  queued(batches: number): void
 }
 interface StreamRun {
   /** Per-fanout id in every shard token (`streamToken`). */
@@ -551,8 +557,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     }
   }
   /** Files are left that wait for the late primary. */
-  const wanted = () =>
-    awaited && ((run.primary?.head.length ?? 0) > 0 || dispatch.pending().length > 0)
+  const wanted = () => awaited && dispatch.pending().length > 0
   const ended = new AbortController()
   const attach = async (late: LateJoin): Promise<number> => {
     let joined = 0
@@ -581,21 +586,20 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     }
     return joined
   }
-  /** The late primary takes its own files and the next batch; with neither it runs no shard. */
-  const joinPrimary = ({ node, head }: LatePrimary) =>
+  /** The late primary takes the next batch; without one it runs no shard. */
+  const joinPrimary = ({ node }: LatePrimary) =>
     node.then(at => {
       awaited = false
       if (!at || ended.signal.aborted) return
       const k = shards.length + 1
       const token = streamToken(run.gate, k)
       const member = { token, logPath: `${run.dir}/shard-${k}.log`, host: at.host }
-      const batch = dispatch.attach(member) ?? []
-      if (!batch.length && (!head.length || !dispatch.adopt(member))) return
-      const files = [...head, ...batch]
-      const shard = { node: at, leaseId: null, head: files, token, logPath: member.logPath }
+      const head = dispatch.attach(member)
+      if (!head) return
+      const shard = { node: at, leaseId: null, head, token, logPath: member.logPath }
       shards.push({ ...shard, checks: false })
       start(shards[k - 1])
-      run.say(`PRE_ENQUEUE_PRIMARY_JOIN shard=${k}@${at.node} head=${files.length}`)
+      run.say(`PRE_ENQUEUE_PRIMARY_JOIN shard=${k}@${at.node} head=${head.length}`)
     })
   const primaryJoin = run.primary ? joinPrimary(run.primary) : null
   const attaching = run.late
@@ -616,6 +620,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
       const exited = exits.flatMap((e, i) => (e !== null && settled[i] === null ? [i] : []))
       for (const i of await dispatch.poll()) launches[i].cancel()
       for (const i of exited) settle(i, null)
+      run.primary?.queued(dispatch.pending().length)
       if (wanted() || settled.some(s => s === null)) await delay(BATCH_POLL_MS)
     }
   } catch (err) {

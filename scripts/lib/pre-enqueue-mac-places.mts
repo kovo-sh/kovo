@@ -1,0 +1,37 @@
+/** The leased picks of one pre-queue check among tests-only machines, for the turns of pre-enqueue-mac-wait.mts. */
+import type { MacPlaces } from './pre-enqueue-mac-wait.mts'
+import type { ShardLine } from './pre-enqueue-shard-line.mts'
+import {
+  holdShardLease,
+  type PeerPick,
+  placePreEnqueuePeers,
+  type preEnqueuePoolLibs,
+} from './pre-enqueue-shard-run.mts'
+
+type Lib = Awaited<ReturnType<typeof preEnqueuePoolLibs>>
+type Rows = Parameters<typeof placePreEnqueuePeers>[1]
+
+export const macPlaces = <N extends Rows[number]>(o: {
+  readonly lib: Lib
+  readonly line: ShardLine
+  /** The leases of this check that no run holds yet. */
+  readonly pending: Set<string>
+  /** The stream wants no more nodes: a pick then ends the check's place in `line`. */
+  readonly queueOver: () => boolean
+  readonly pollMs: number
+  readonly say: (line: string) => void
+}): MacPlaces<PeerPick, N> => ({
+  pollMs: o.pollMs,
+  pick: async nodes => {
+    const { picks, soon } = await placePreEnqueuePeers(o.lib, nodes, [], 1, o.line, o.say)
+    const pick = picks[0]
+    if (!pick) return soon ? 'busy' : 'none'
+    o.pending.add(pick.leaseId)
+    if (o.queueOver()) o.line.leave()
+    return pick
+  },
+  release: async pick => {
+    o.pending.delete(pick.leaseId)
+    await holdShardLease(pick.leaseId, async () => undefined, o.say)
+  },
+})

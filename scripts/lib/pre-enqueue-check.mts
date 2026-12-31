@@ -30,6 +30,7 @@ import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
   logPostJobFallback,
   POST_JOB_KIND,
+  poolTakes,
   postJobGateSpec,
   remoteFallbackReason,
   withPostJobPlacement,
@@ -50,7 +51,11 @@ import {
 } from './pre-enqueue-tree-result.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
 import { startUnplacedFanout, tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
-import { settledWithoutWorker, unplacedVerdict } from './pre-enqueue-mac-checks.mts'
+import {
+  needsDockerWorker,
+  settledWithoutWorker,
+  unplacedVerdict,
+} from './pre-enqueue-mac-checks.mts'
 import {
   formatPhaseFields,
   planTimed,
@@ -159,6 +164,13 @@ export interface PreEnqueueStats {
   /** Where the type check and static checks ran (pre-enqueue-mac-checks.mts); absent: no tests-only machine is in the
    *  pool, or they gave no verdict. */
   checksNodeOs?: 'darwin' | 'linux'
+  /** How long it had work that waited for a tests-only machine (pre-enqueue-mac-wait.mts); absent: none in the pool, or
+   *  the check was no fan-out. */
+  macWaitMs?: number
+  /** Linux lease time it used on all its workers, landing Docker suites not counted; absent: the pool never placed it. */
+  linuxLeaseMs?: number
+  /** It got a Linux worker; absent as `linuxLeaseMs` is. */
+  neededWorker?: boolean
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -458,27 +470,22 @@ export function runPlacedPreEnqueueCheck(
       fanout && !pinned
         ? (sent ??= resolveSentGateFailures(input.repoRoot, env, input.branch, prep.changedFiles))
         : null
-    // Tests-only machines start while the placement waits (pre-enqueue-mac-first.mts); asked once.
-    let unplacedFanout: ReturnType<typeof startUnplacedFanout> | undefined
-    const onWait = () => {
-      if (unplacedFanout !== undefined) return
-      const gateFailures = gateFailuresOf()
+    // Every check starts on the tests-only machines (pre-enqueue-mac-first.mts); null: the pool has none.
+    const startOnMacs = () => {
+      const gateFailures = poolTakes(job, post) ? gateFailuresOf() : null
       const { main, tip, merged } = prep
       const request = gateFailures && { repo: input.repoRoot, main, tip, merged, gateFailures }
-      unplacedFanout = request && startUnplacedFanout(request, { env, spawn, say: place.say })
+      return request && startUnplacedFanout(request, { env, spawn, say: place.say })
     }
-    const settled = settledWithoutWorker({
-      fanout: () => unplacedFanout,
-      range: () => ({ repo: input.repoRoot, ...prep }),
-      env,
-    })
+    const unplacedFanout = startOnMacs()
+    /** The lease time of this check's own worker; null: it got none. */
+    let ownLeaseMs: number | null = null
     const settle = (verdict: InfraVerdict<PreEnqueueResult>) =>
       foldInfraVerdict(verdict, {
         conclusive: result => result,
         inconclusive: (fault, detail) => deferToMergeGate(fault, detail, stats),
       })
     const placedCheck = (p: PostJobPlacement, step: BlockingStep): PreEnqueueResult => {
-      setup.lap('place_wait') // the wall since the merged commit settled: waiting for a node
       const unplaced = (why: string) =>
         deferToMergeGate('setup', `pre-enqueue unplaced: ${why}`, stats)
       const local = (why: string) =>
@@ -490,7 +497,11 @@ export function runPlacedPreEnqueueCheck(
               tests: pinned,
             })
       const alone = p.where === 'remote' ? null : unplacedVerdict(unplacedFanout, stats, place.say)
-      if (alone) return settle(alone)
+      if (alone) {
+        setup.mark() // the machines worked meanwhile: their phases hold this wall
+        return settle(alone)
+      }
+      setup.lap('place_wait') // the wall since the check asked for a worker
       if (p.where !== 'remote') unplacedFanout?.abandon()
       if (p.where === 'unplaced') return deferToMergeGate('unplaced', p.reason, stats) // nothing ran
       if (p.where === 'local') return local(p.why)
@@ -502,7 +513,7 @@ export function runPlacedPreEnqueueCheck(
           spawn,
           env,
           step,
-          unplaced: unplacedFanout ?? null,
+          unplaced: unplacedFanout,
           say: place.say,
         })
       if (sharded) return settle(sharded)
@@ -536,16 +547,40 @@ export function runPlacedPreEnqueueCheck(
       const fb = logPostJobFallback(job, kind, p, fault, post)
       return fb.to === 'local' ? local(fault) : unplaced(fb.reason)
     }
+    const leasedCheck = (p: PostJobPlacement, step: BlockingStep): PreEnqueueResult => {
+      const since = performance.now()
+      try {
+        return placedCheck(p, step)
+      } finally {
+        if (p.where === 'remote') ownLeaseMs = Math.round(performance.now() - since)
+      }
+    }
     let checked: PreEnqueueResult
     try {
-      checked = withPostJobPlacement(job, kind, { ...post, onWait, settled }, placedCheck)
+      const docker = !!unplacedFanout && needsDockerWorker({ repo: input.repoRoot, ...prep }, env)
+      if (!docker) unplacedFanout?.untilWanted(PRE_ENQUEUE_REMOTE_TIMEOUT_MS)
+      const settled = settledWithoutWorker(unplacedFanout, docker)
+      const alone = settled() ? unplacedVerdict(unplacedFanout, stats, place.say) : null
+      setup.mark()
+      checked = alone
+        ? settle(alone)
+        : withPostJobPlacement(job, kind, { ...post, settled }, leasedCheck)
     } finally {
       unplacedFanout?.abandon()
     }
     const { main, merged } = prep
-    return pinned || !runsTests(env)
-      ? checked
-      : thenDockerSuites(checked, { repoRoot: input.repoRoot, main, merged, env }, place.say)
+    const whole =
+      pinned || !runsTests(env)
+        ? checked
+        : thenDockerSuites(checked, { repoRoot: input.repoRoot, main, merged, env }, place.say)
+    if (!unplacedFanout && ownLeaseMs === null) return whole
+    const { macWaitMs, linuxLeaseMs = 0 } = checked
+    return {
+      ...whole,
+      ...(macWaitMs === undefined ? {} : { macWaitMs }),
+      linuxLeaseMs: linuxLeaseMs + (ownLeaseMs ?? 0),
+      neededWorker: ownLeaseMs !== null,
+    }
   })
 }
 
@@ -630,7 +665,11 @@ export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   const early = r.testsBeforePrimaryMs
   const before = early === undefined ? '' : ` tests_before_primary_ms=${early}`
   const os = r.checksNodeOs === undefined ? '' : ` checks_node_os=${r.checksNodeOs}`
-  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${before}${os}`
+  const macWait = r.macWaitMs === undefined ? '' : ` mac_wait_ms=${r.macWaitMs}`
+  const lease = r.linuxLeaseMs === undefined ? '' : ` linux_lease_ms=${r.linuxLeaseMs}`
+  const worker = r.neededWorker === undefined ? '' : ` needed_worker=${r.neededWorker ? 1 : 0}`
+  const pool = `${before}${os}${macWait}${lease}${worker}`
+  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${pool}`
   if (!r.ok)
     return `${PRE_ENQUEUE_LINE_TAG.fail} ${who} reason=${r.reason} ${counts}${failureFields(r)}${runner}`
   const diagnostic = preEnqueueDeferral(r)

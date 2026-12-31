@@ -1,6 +1,6 @@
 /**
- * The checks step of a waiting pre-queue check (`tree --checks-only`: type check and static checks) on tests-only
- * machines. `pre-enqueue-sharded.mts` starts it beside the first plan, while no worker is placed.
+ * The checks step of a pre-queue check (`tree --checks-only`: type check and static checks) on tests-only machines.
+ * `pre-enqueue-sharded.mts` starts it beside the first plan, before the check asks for a worker.
  *
  *   - Place (`checksOnMacs`): the step takes a lease of its own, the same one a test shard takes. So it starts on a
  *     machine that already runs a shard only when the pool's memory numbers admit both. A machine is asked once.
@@ -9,8 +9,8 @@
  *     when a second machine reports the same kind of failure for the same file. When that second machine is the worker,
  *     its own verdict decides, as without these machines.
  *   - Anything else is no verdict, and the next machine runs the step. The worker takes it when no machine is left, when
- *     two machines disagree, or when it comes while the step runs nowhere. A step that runs when the worker comes is left
- *     to end; the worker runs tests meanwhile.
+ *     two machines disagree, or when no machine took it in time (pre-enqueue-mac-wait.mts). A step that runs when the
+ *     worker comes is left to end.
  *
  * Linux only (`linuxOnlyReason`), because the step would pass on macOS without having checked what a landing checks:
  *   - a branch of the kernel lane: the cassette replay passes with `skipped_no_cassettes` where the private cassettes are
@@ -20,13 +20,13 @@
  * A type check that skipped itself (`skipped:*`) is no pass either.
  */
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
 import { landingNeedsDocker } from './docker-landing-lane.mts'
 import { forkDiff } from './fork-diff.mts'
 import { BATCH_POLL_MS } from './gate-batch-dispatch.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { git, type MacFirst, type UnplacedRequest } from './pre-enqueue-mac-first.mts'
+import { type MacPlaces, type MacTurn, takeMac } from './pre-enqueue-mac-wait.mts'
 import { awaitPlanLine, type ShardPlan } from './pre-enqueue-plan-overlap.mts'
 import type { ShardFailure } from './pre-enqueue-shard-failures.mts'
 import type { ShardResult } from './pre-enqueue-shard-run.mts'
@@ -149,7 +149,7 @@ export interface MacChecks {
   readonly done: Promise<ChecksStep>
   /** It waits for this machine, among others: one that gave its answer is free for tests. */
   waitsFor(node: string): boolean
-  /** It passed or runs on a machine: a worker that comes now does not start it. */
+  /** It passed, runs on a machine or still waits for one: a worker that comes now does not start it. */
   held(): boolean
 }
 
@@ -171,21 +171,15 @@ interface Placed {
 export function checksOnMacs<P extends Placed, N extends Machine>(o: {
   readonly nodes: readonly N[]
   readonly req: Range
-  /** One leased pick among `nodes`, or null while none has room. */
-  readonly pick: (nodes: readonly N[]) => Promise<P | null>
-  readonly release: (pick: P) => Promise<void>
+  readonly turn: MacTurn
+  readonly places: MacPlaces<P, N>
   /** `tree --checks-only` on `pick`, under its lease. */
   readonly run: (pick: P) => Promise<ShardResult>
-  /** The worker, or null for a cancelled check. */
-  readonly primary: Promise<unknown>
-  readonly pollMs: number
   readonly say: Say
 }): MacChecks {
   let state: 'waiting' | 'running' | 'passed' | 'over' = 'waiting'
   /** The machines not asked yet. */
   let left = o.nodes
-  const arrived = new AbortController()
-  void o.primary.then(() => arrived.abort())
   const step = async (): Promise<ChecksStep> => {
     const files = trackedFiles(o.req.repo, o.req.merged)
     const why = linuxOnlyReason(o.req, files)
@@ -195,18 +189,9 @@ export function checksOnMacs<P extends Placed, N extends Machine>(o: {
     }
     const tracked = new Set(files)
     let red: Red | null = null
-    while (left.length && !arrived.signal.aborted) {
-      const pick = await o.pick(left)
-      if (!pick) {
-        await delay(o.pollMs, undefined, { signal: arrived.signal }).catch((err: unknown) => {
-          if (!arrived.signal.aborted) throw err
-        })
-        continue
-      }
-      if (arrived.signal.aborted) {
-        await o.release(pick)
-        break
-      }
+    while (left.length) {
+      const pick = await takeMac(o.turn, left, o.places)
+      if (!pick) break
       const { node } = pick
       state = 'running'
       const started = performance.now()
@@ -240,7 +225,8 @@ export function checksOnMacs<P extends Placed, N extends Machine>(o: {
   return {
     done,
     waitsFor: node => state === 'waiting' && left.some(n => n.name === node),
-    held: () => state === 'running' || state === 'passed',
+    held: () =>
+      state === 'running' || state === 'passed' || (state === 'waiting' && !o.turn.linux.aborted),
   }
 }
 
@@ -253,8 +239,8 @@ interface Worker {
 
 /**
  * What the worker does of the checks step and the plan, once it came:
- *   - no machine took the step: both, in one checkout;
- *   - a machine has the step and there is no plan yet: the plan alone, and the checks only if that machine gives no pass;
+ *   - the step is the worker's: both, in one checkout;
+ *   - the machines have the step but gave no plan: the plan alone, and the checks only if no machine passes them;
  *   - a machine passed the step and the plan is there: neither.
  */
 export function checksOnTheWorker(o: {
@@ -262,8 +248,8 @@ export function checksOnTheWorker(o: {
   readonly worker: Promise<Worker | null>
   readonly early: Pick<MacChecks, 'held'>
   readonly step: Promise<ChecksStep>
-  /** The fan-out already has a plan. */
-  readonly planned: boolean
+  /** Whether a machine gave the plan; settles when that is known. */
+  readonly planned: Promise<boolean>
   readonly clock: { planMs: number; fanStart: number }
   readonly dir: string
   readonly signal: AbortSignal
@@ -285,9 +271,14 @@ export function checksOnTheWorker(o: {
   const planLog = join(o.dir, 'shard-1-checks.log')
   let planExited = false
   let ended = false
-  const plansAlone = o.worker.then(node => {
-    o.clock.fanStart = performance.now()
-    if (!node || o.planned || !o.early.held()) return false
+  /** It runs the plan without the checks. */
+  let alone = false
+  void o.worker.then(node => {
+    if (node) o.clock.fanStart = performance.now()
+  })
+  const plansAlone = Promise.all([o.worker, o.planned]).then(([node, planned]) => {
+    if (!node || planned || !o.early.held()) return false
+    alone = true
     void o.spawn(node, { kind: 'plan' }, planLog).then(() => (planExited = true))
     return true
   })
@@ -295,7 +286,7 @@ export function checksOnTheWorker(o: {
   const started = o.step.then(async step => {
     const node = step.kind === 'worker' ? await o.worker : null
     if (!node) return null
-    const alone = await plansAlone
+    // A plan of the machines may still be on its way: this one starts beside the checks, and is there to compare.
     const log = alone ? join(o.dir, 'worker-checks.log') : planLog
     return {
       node,
@@ -336,26 +327,22 @@ export function checksOnTheWorker(o: {
 
 // --- the coordinator's wait ------------------------------------------------------------------------------------
 
-/**
- * True once the fan-out settled the check without a worker, so its wait may end. A pass whose Docker suites are still to
- * run keeps waiting: they need a worker.
- */
-export function settledWithoutWorker(o: {
-  readonly fanout: () => MacFirst | null | undefined
-  readonly range: () => { readonly repo: string; readonly main: string; readonly merged: string }
-  readonly env: Record<string, string | undefined>
-}): () => boolean {
-  let docker: boolean | undefined
-  const needsDocker = () => {
-    const { repo, main, merged } = o.range()
-    const v = landingNeedsDocker(repo, main, merged, o.env)
-    return v.kind === 'inconclusive' || v.value === 'needs_docker'
-  }
-  return () => {
-    const verdict = o.fanout()?.settled() ?? null
-    return verdict === 'fail' || (verdict === 'pass' && !(docker ??= needsDocker()))
-  }
+/** Whether the landing of `merged` runs Docker suites (or cannot tell): they need a worker whatever the machines prove. */
+export function needsDockerWorker(
+  { repo, main, merged }: Pick<Range, 'repo' | 'main' | 'merged'>,
+  env: Record<string, string | undefined>,
+): boolean {
+  const v = landingNeedsDocker(repo, main, merged, env)
+  return v.kind === 'inconclusive' || v.value === 'needs_docker'
 }
+
+/** True once the fan-out settled the check and it needs no worker any more, so its wait for one may end. */
+export const settledWithoutWorker =
+  (fanout: Pick<MacFirst, 'settled'> | null, docker: boolean): (() => boolean) =>
+  () => {
+    const verdict = fanout?.settled() ?? null
+    return verdict === 'fail' || (verdict === 'pass' && !docker)
+  }
 
 /** The verdict `fanout` gave without a worker, as the check's result; null: it has none. */
 export function unplacedVerdict(
