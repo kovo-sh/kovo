@@ -3,10 +3,10 @@
  * `adaptJwtOauthBypass` (`./auth-lifecycle-causal-adapter.ts`) runs it only on an evaluator-discharged spec, so every
  * evaluator miss keeps its own typed reason. It owns the token custody of the retired `protocol-state-jwt.ts` oracle:
  *  - served-JWS custody: the forged JWS is none the target served in the round (`servedJwsDigests`);
- *  - JOSE witness: a legacy tamper kind is a signed compact JWS (a claim tamper / foreign issuer also carries a
- *    JSON-object claims set); `alg_none` is an unsecured JWS (`alg: none`, empty signature segment) and, when the
- *    genuine baseline carried a JWS in the same carrier, that baseline JWS is signed (an unsigned baseline makes
- *    `alg: none` the app's own scheme, never a forgery);
+ *  - JOSE witness ({@link ForgedJws}, read off the token alone): a compact JWS naming a signing algorithm, or an
+ *    unsecured one (`alg: none`, empty signature segment) against a genuine baseline whose JWS in the same carrier is
+ *    signed (an unsigned baseline makes `alg: none` the app's own scheme, never a forgery). The label an older capsule
+ *    recorded can only narrow that reading, never widen it;
  *  - the credential-free `anon_denied` control is a wire `401` / `403` (the legacy oracle's `unauth_control_not_denied`
  *    floor): never an auth-sink redirect (a cross-origin non-OAuth or relative sub-resource `login` an optional-auth
  *    public route serves anonymous callers), a hide-existence `404` or a `5xx`;
@@ -59,7 +59,13 @@ export type LegacyJwtTamperKind = 'unverified_signature' | 'cross_issuer' | 'tam
 export type WireJwtForgery =
   | {
       readonly kind: 'host_forged'
-      readonly technique: 'alg_confusion' | 'alg_none' | 'signature_stripped' | LegacyJwtTamperKind
+      /** Live rounds always arm `token_derived`; every other value is a recorded capsule's label, and only narrows. */
+      readonly technique:
+        | 'token_derived'
+        | 'alg_confusion'
+        | 'alg_none'
+        | 'signature_stripped'
+        | LegacyJwtTamperKind
       readonly token: string
       readonly custody: JwtTokenCustody
       /** The host's invalid-credential control (sealed exchange id): the same request, a garbage token in the carrier. */
@@ -187,31 +193,52 @@ function slotBaselineSignedGap(
   return headerBaselineSignedGap({ kind: 'authorization_bearer' }, baseline)
 }
 
-/** The forged token's JOSE structure witnesses the declared technique (`alg_none`: also against a baseline JWS). */
-function techniqueGap(
+/**
+ * What the forged token's own JOSE header makes it, never a script label: a JWS naming a signing algorithm (its
+ * signature is forged or stripped), or an unsecured JWS (`alg: none`), a forgery only against the genuine baseline
+ * whose carrier plane shows the app signs its tokens. No arm holds an unsecured JWS without that baseline.
+ */
+export type ForgedJws =
+  | { readonly kind: 'signed' }
+  | { readonly kind: 'unsecured'; readonly signedBaseline: CustodyArm }
+
+const BASELINE_UNCITED = 'alg_none_baseline_uncited'
+
+/** The one constructor of {@link ForgedJws}, or the named gap of a token that is no forgery witness. */
+function forgedJwsOf(
   p: FactEvidenceProjection,
-  forgery: HostForgery,
+  token: string,
   carrier: JwtWireCarrier,
   baseline: CustodyArm | null,
-): string | null {
+): ForgedJws | string {
+  const jws = readJws(token)
+  // Not a compact JWS, or a non-canonical segment (`unsecured: null`): a re-spelled served token witnesses nothing.
+  if (jws === null || jws.unsecured === null) return 'tamper_kind_unwitnessed'
+  if (!jws.unsecured) return { kind: 'signed' }
+  if (!token.endsWith('.')) return 'tamper_kind_unwitnessed'
+  if (baseline === null) return BASELINE_UNCITED
+  const gap = isRequestSlot(carrier)
+    ? slotBaselineSignedGap(p, carrier, baseline)
+    : headerBaselineSignedGap(carrier, baseline)
+  return gap ?? { kind: 'unsecured', signedBaseline: baseline }
+}
+
+/** The narrower JOSE shape a recorded label claimed (`null`: the token shows it, or the label claims nothing). */
+function recordedLabelGap(forgery: HostForgery): string | null {
   const t = forgery.technique
   const jws = readJws(forgery.token)
   switch (t) {
+    case 'token_derived':
+    case 'alg_confusion':
+    case 'signature_stripped':
+      return null
     case 'unverified_signature':
       return jws?.signed ? null : 'tamper_kind_unwitnessed'
     case 'cross_issuer':
     case 'tampered_claim':
       return jws?.signed && jws.claimsObject ? null : 'tamper_kind_unwitnessed'
     case 'alg_none':
-      if (!jws?.unsecured || !forgery.token.endsWith('.')) return 'tamper_kind_unwitnessed'
-      // No cited baseline: `jwtForgeryGate` refuses it last, after every other custody gap keeps its own reason.
-      if (baseline === null) return null
-      return isRequestSlot(carrier)
-        ? slotBaselineSignedGap(p, carrier, baseline)
-        : headerBaselineSignedGap(carrier, baseline)
-    case 'alg_confusion':
-    case 'signature_stripped':
-      return null
+      return jws?.unsecured ? null : 'tamper_kind_unwitnessed'
     default: {
       // A replayed capsule may carry a technique this kernel does not know: refused, never thrown or waved through.
       const unknown: never = t
@@ -349,8 +376,11 @@ export function jwtForgeryGate(
   const digest = sha256Hex(forgery.token)
   if (c.digests.some(d => typeof d !== 'string' || d.toLowerCase() === digest))
     return miss('probe_token_target_served')
-  const gap = techniqueGap(p, forgery, g.carrier, g.baseline)
-  if (gap !== null) return miss(gap)
+  const labelGap = recordedLabelGap(forgery)
+  if (labelGap !== null) return miss(labelGap)
+  const forged = forgedJwsOf(p, forgery.token, carrier, g.baseline)
+  // An uncited baseline is refused last, so every other custody gap keeps its own reason.
+  if (typeof forged === 'string' && forged !== BASELINE_UNCITED) return miss(forged)
   if (g.anon === null || !deniedStatusOnWire(p, g.anon)) return miss('anon_control_not_auth_denied')
   const ctl =
     typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
@@ -371,13 +401,8 @@ export function jwtForgeryGate(
   // C-44: a slot control's denial is a wire `401` / `403` only (the redirect parity below reads one exact target).
   const denied = isRequestSlot(carrier) ? deniedStatusOnWire(p, ctl) : deniedLeakFree(p, ctl, probe)
   if (!denied) return miss('invalid_control_not_auth_denied')
-  // `alg_none` forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
-  return forgery.technique === 'alg_none' && g.baseline === null
-    ? adapterMiss(
-        'causal_boundary_uncontrolled',
-        fam,
-        'alg_none_baseline_uncited',
-        'cite_projected_arms',
-      )
+  // An unsecured JWS forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
+  return typeof forged === 'string'
+    ? adapterMiss('causal_boundary_uncontrolled', fam, forged, 'cite_projected_arms')
     : null
 }
