@@ -73,8 +73,8 @@ works in a browser and on a server, and so do pages that the server builds, such
 - `BulkWriter`, `recursiveDelete`, `getPartitions`, pipelines, `explain`, `findNearest` and reads at an earlier time (`readTime`): the lab
   refuses them with `UNIMPLEMENTED`;
 - a query whose index is missing: the lab answers it, and production refuses it;
-- the pages that a scan opens: Kovo's browser signs in with Firestore ("What Kovo's browser sends there" below), and is refused every call
-  there afterwards.
+- changes by the pages that a scan opens: they show the account's data and follow what changes there, and a button that saves something
+  does nothing ("What Kovo's browser sends there" below).
 
 For an app that needs one of the first two leave the block out and run the emulator yourself ("Firebase" in `kovo guide
 external-services`), or tell the user what stays untested.
@@ -188,6 +188,11 @@ it may also **write the account's own record**, as often as it likes: every docu
 a document in its path (`users/<user id>`, `users/<user id>/visits/1`). Kovo waits until each such change is made. Still held back are a
 change of any other document, a batch with one such document in it, every delete, transactions, and whatever the page wants to change
 before the account has signed in or after the sign-in is over.
+
+**The pages that the scan itself opens read and listen there, and change nothing yet.** A page asks as the account it was opened for, a
+page without one as a visitor, so each shows what the app's rules let it see. Whatever a page wants to save is held back, the account's own
+record included, and the scan is told so: a button that does nothing there is no fault of the app. Tell the user that what the app's pages
+save in Firestore stays untested.
 
 If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its reason in
 `data.check.signIn.blockedRequests`. For Firestore it names the place of the document that the page wanted to change, without its id: let

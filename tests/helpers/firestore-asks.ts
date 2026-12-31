@@ -84,20 +84,20 @@ export const waits = (id: string, seen = 0, more = {}) =>
 export const idIn = (opening: string): string =>
   /"c","([^"]+)"/.exec(opening)?.[1] ?? assert.fail(opening)
 
+const SIGNS_ADA_IN: FirebaseBrowser = {
+  ...{ kind: 'sign_in', typed: () => ({ password: ADA.password, account: ADA.email }) },
+}
+
 export async function startLab(t: TestContext) {
   const lab = await startFirebaseLab(t, 'firestore')
   const { arrived, put } = lab.firestore
   await put('kc_notes/ada', { owner: { stringValue: 'ada' }, t: { stringValue: 'Ada L.' } })
-  /** One browser of Kovo's, whose requests go out through the lab gate; `kind`: whose it is. */
-  const browser = (kind: FirebaseBrowser['kind'] = 'sign_in') => {
-    const typed = { password: ADA.password, account: ADA.email }
-    const session = new LabVendorSession(
-      kind === 'sign_in'
-        ? { kind, typed: () => typed }
-        : kind === 'scan'
-          ? { kind, passwords: () => [ADA.password] }
-          : { kind },
-    )
+  /** One browser of Kovo's, whose requests go out through the lab gate; `whose`: what it is for. `secrets`: what it hides. */
+  const browser = (
+    whose: FirebaseBrowser = SIGNS_ADA_IN,
+    secrets: readonly string[] = [ADA.password],
+  ) => {
+    const session = new LabVendorSession(whose)
     const send = async ({ url: href, method, headers = {}, body }: Asked) => {
       const url = new URL(href)
       const match = matchLabVendorHost(lab.routes, url)
@@ -106,7 +106,7 @@ export async function startLab(t: TestContext) {
       const outcome = await session.exchange(
         match,
         { method, url, headers: asRawCallerHeaders({ ...ORIGIN, ...headers }), body: bytes },
-        [ADA.password],
+        secrets,
         AbortSignal.timeout(20_000),
       )
       return outcome.kind === 'refused'

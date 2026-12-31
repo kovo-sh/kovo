@@ -197,8 +197,8 @@ export class LabVendorSession {
 
   constructor(browser: FirebaseBrowser = NO_ACCOUNT) {
     this.#firebase = new LabFirebaseCustody(browser)
-    this.#firestore = new LabFirestoreCustody(browser.kind, token =>
-      this.#firebase.gaveIdToken(token),
+    this.#firestore = new LabFirestoreCustody(browser, token =>
+      this.#firebase.isIdTokenOfItsOwn(token),
     )
   }
 

@@ -94,12 +94,27 @@ export async function startFakeEmulator(t: TestContext) {
     const transformResults = byServer.map(([, value]: [string, Json]) => value)
     return { updateTime: time(), ...(byServer.length > 0 ? { transformResults } : {}) }
   }
+  /** The documents of a collection, all or those with one text in one field. */
+  const listed = ({ from, where }: Json): Json[] =>
+    [...documents.values()].filter(({ name, fields }) => {
+      if (name.split('/').at(-2) !== from[0].collectionId) return false
+      const { field, value } = where?.fieldFilter ?? {}
+      return field === undefined || fields[field.fieldPath]?.stringValue === value.stringValue
+    })
   const query = (uid: string | null, { from, where }: Json): Json => {
     const { collectionId, allDescendants } = from[0]
     if (/^__.*__$/.test(collectionId))
       throw new Refused(
         invalid(`Collection id "${collectionId}" is invalid because it is reserved.`),
       )
+    if (where?.fieldFilter?.op === 'EQUAL') {
+      const rows = listed({ from, where })
+      for (const { name } of rows) mayUse(uid, name)
+      return [
+        ...rows.map(document => ({ document, readTime: time() })),
+        { readTime: time(), done: true },
+      ]
+    }
     const count = where?.fieldFilter?.value?.arrayValue?.values?.length ?? 0
     if (count > 30) throw new Refused(invalid("'IN' supports up to 30 comparison values."))
     if (where && count === 0) throw new Refused(invalid("'IN' requires an non-empty ArrayValue."))
@@ -156,6 +171,7 @@ export async function startFakeEmulator(t: TestContext) {
 
   const channels = createFakeChannels({
     find: name => documents.get(name),
+    list: query => listed(query).map(({ name }) => name),
     mayUse: (authorization, name) => {
       try {
         mayUse(uidOf(authorization), name)

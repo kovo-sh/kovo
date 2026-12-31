@@ -125,6 +125,11 @@ export interface FirestoreListening {
    * nobody waits for its end. Null for every other request.
    */
   awaitedBy(method: string, address: string): readonly AskedTarget[] | null
+  /**
+   * Whether such a `GET` is at the server now, and the page has the first news of all its targets: it may last as long as the page. So
+   * may one in a channel that is not known here, of a browser that the lab's route leads nowhere.
+   */
+  onlyListens(method: string, address: string): boolean
   /** Those of all channels. */
   awaited(): readonly AskedTarget[]
 }

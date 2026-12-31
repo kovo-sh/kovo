@@ -2,7 +2,8 @@
  * What a sign-in browser of Kovo's may ask of the lab's Firestore (`lab-firestore-service.ts`), without a browser: the production
  * route and the judge of a sign-in page's requests, against the real sign-in service and Kovo's real Firestore server, in front of
  * a stand-in for Google's emulator. Whatever is refused is counted where it would have arrived. In a real browser:
- * `tests/ui/firestore-sign-in-pages.test.ts`. What it may change: `tests/firestore-own-record.test.ts`.
+ * `tests/ui/firestore-sign-in-pages.test.ts`. What it may change: `tests/firestore-own-record.test.ts`. The pages of a scan:
+ * `tests/firestore-scan-pages.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -279,9 +280,11 @@ describe("a sign-in browser at the lab's Firestore", () => {
     assert.equal(arrived.length, before)
     t.diagnostic(`${refuses.length} requests refused`)
 
-    for (const kind of ['scan', 'no_account'] as const)
-      for (const asked of [opens({}), opens({ inForm: [line(token)] }), get(`${HOST}/v1/${NOTE}`)])
-        assert.match((await browser(kind).send(asked)).text, /^only Kovo's sign-in browser reads/)
+    for (const asked of [opens({}), opens({ inForm: [line(token)] }), get(`${HOST}/v1/${NOTE}`)])
+      assert.match(
+        (await browser({ kind: 'no_account' }).send(asked)).text,
+        /^only a page that Kovo/,
+      )
     assert.equal(arrived.length, before)
     // Nothing of that took anything away.
     assert.equal((await send(get(`${HOST}/v1/${NOTE}`, bearer(token)))).status, 200)

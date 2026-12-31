@@ -160,7 +160,9 @@ describe('what the sign-in page is still doing', () => {
   test('such a request is under way until the first answer to what the page asked, in its own step and once', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     let awaited: { target: number }[] = []
-    const { activity, tell } = observed({ awaitedBy: () => awaited, awaited: () => awaited })
+    const onlyListens = () => awaited.length === 0
+    const listening = { awaitedBy: () => awaited, awaited: () => awaited, onlyListens }
+    const { activity, tell } = observed(listening)
     const waits = { url: () => 'https://firestore.googleapis.com/a-wait', method: () => 'GET' }
     /** Whether the page is silent within `ms`; `limitMs`: the time the step has. */
     const silentWithin = async (ms: number, limitMs = 60_000): Promise<boolean> => {

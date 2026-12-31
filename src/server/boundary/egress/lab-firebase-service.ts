@@ -200,8 +200,20 @@ export type FirebaseBrowser =
   | { readonly kind: 'no_account' }
   /** `typed`: what Kovo typed in the sign-in step under way, or null when none is. */
   | { readonly kind: 'sign_in'; readonly typed: () => TypedFirebaseAccount | null }
-  /** `passwords`: what its accounts sign in with, which is no token. */
-  | { readonly kind: 'scan'; readonly passwords: () => readonly string[] }
+  | ScanBrowser
+
+/** A browser that shows the pages of a scan, as one account or as a visitor. */
+export interface ScanBrowser {
+  readonly kind: 'scan'
+  /** What the accounts of the scan sign in with, which is no token. */
+  readonly passwords: () => readonly string[]
+  /** Whether a text is one that the account came with whose pages these are. A visitor came with none. */
+  readonly isOwn: (text: string) => boolean
+  /** Whether pages of `origin` are the app's. */
+  readonly isApp: (origin: string) => boolean
+  /** A page wanted to change data in the lab's Firestore, and that did not leave. `reason` holds nothing of the page. */
+  readonly onHeldBack: (reason: string) => void
+}
 
 /** What leaves of an admitted request to one of the lab's own Firebase services, written anew, and what is searched before. */
 export interface Leaving {
@@ -265,9 +277,18 @@ export class LabFirebaseCustody {
     return [...this.#idTokens, ...this.#refreshTokens]
   }
 
-  /** Whether the service gave this browser `token` as an ID token. */
-  gaveIdToken(token: string): boolean {
-    return this.#idTokens.has(token)
+  /** Whether `token` is an ID token of the account in this browser: one the service gave it here, or that a scan's page came with. */
+  isIdTokenOfItsOwn(token: string): boolean {
+    switch (this.#browser.kind) {
+      case 'no_account':
+        return false
+      case 'sign_in':
+        return this.#idTokens.has(token)
+      case 'scan':
+        return isIdToken(token) && this.#browser.isOwn(token)
+      default:
+        return assertNever(this.#browser)
+    }
   }
 
   /**
