@@ -63,12 +63,13 @@ import {
 import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
+import { personaPrivilegeLookup, storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
 import {
   buildCrossSiteMessageDelivery,
   sealCrossSiteMessageDelivery,
 } from './prove-browser-exec-message-delivery.ts'
 import type { PreProbeHop } from './choreography/control-arm-builders.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
@@ -475,12 +476,19 @@ export type BrowserExecRenderSweep =
       readonly personas: readonly string[]
       /** A persona's host credential identity (`credentialFingerprintOf`): principal distinctness rides on it. */
       readonly credentialOf: BrowserExecHost['credentialOf']
+      readonly declaredPrivilegeOf: RenderSweepHost['declaredPrivilegeOf']
       readonly budget: RenderSweepBudget
       /** The round's live-write seal for one page the settlement itself opens (the reflected inert control). */
       readonly openWriteSeal: ProveBrowserCustody['openWriteSeal']
       readonly emitCounter: (name: string) => void
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** The round's personas, then the credential-free visitor (last: a signed-in viewer's page is judged first). */
+const sweepRosterOf = (personas: readonly string[]): readonly string[] => [
+  ...personas.filter(p => canonicalPersonaId(p) !== ANONYMOUS_PERSONA),
+  ANONYMOUS_PERSONA,
+]
 
 export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): BrowserExecRenderSweep {
   const emitCounter = (name: string) => core.onCounter?.(name)
@@ -494,8 +502,9 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
         kind: 'bound',
         port: scopedRenderSweepPort(browser.port, signal, emitCounter),
         log: evidenceFactLog(core.evidence),
-        personas: roundPersonasOf(core, state).map(p => p.id),
+        personas: sweepRosterOf(roundPersonasOf(core, state).map(p => p.id)),
         credentialOf: persona => credentialFingerprintOf(core, persona),
+        declaredPrivilegeOf: personaPrivilegeLookup([...core.personaMap.values()]),
         budget: { remainingMs: () => phaseRemainingMs(state.clock, signal) ?? null },
         openWriteSeal: () => openLivePageWriteSeal(core, state),
         emitCounter,

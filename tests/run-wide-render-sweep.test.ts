@@ -35,6 +35,8 @@ interface AppOptions {
   readonly team: (text: string) => string
   /** The page policy stops inline scripts: raw markup renders and never runs. */
   readonly scriptsBlocked?: boolean
+  /** `alice`'s declared role (default `member`). */
+  readonly writerRole?: string
   /** `/team` answers 404 once a proof payload is stored. */
   readonly teamGone?: boolean
 }
@@ -62,15 +64,22 @@ async function appA(t: TestContext, opts: AppOptions) {
     return html(200, 'home')
   })
 
-  const run = sealedProveRun(async (_persona, req) => {
-    const res = await fetch(req.url, {
-      method: req.method,
-      ...(req.headers === undefined ? {} : { headers: { ...req.headers } as HeadersInit }),
-      ...(typeof req.body === 'string' ? { body: req.body } : {}),
-      redirect: 'manual',
-    })
-    return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
-  })
+  const run = sealedProveRun(
+    async (_persona, req) => {
+      const res = await fetch(req.url, {
+        method: req.method,
+        ...(req.headers === undefined ? {} : { headers: { ...req.headers } as HeadersInit }),
+        ...(typeof req.body === 'string' ? { body: req.body } : {}),
+        redirect: 'manual',
+      })
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
+    },
+    persona => (persona === 'anonymous' ? null : `fp-${persona}`),
+  )
   const visits: string[] = []
   const visitPage: ProveBrowserPort['visitPage'] = async (persona, url, o) => {
     visits.push(`${persona} ${new URL(url).pathname}`)
@@ -108,7 +117,7 @@ async function appA(t: TestContext, opts: AppOptions) {
     runId: 'dj1-run-wide-render-sweep',
     targetOrigin: origin,
     personas: attestedPersonas([
-      { id: 'alice', ...user },
+      { id: 'alice', ...user, role: opts.writerRole ?? user.role },
       { id: 'bob', ...user },
     ]),
     send: run.send,
@@ -224,6 +233,35 @@ describe('run-wide render sweep over app-a', () => {
     assert.equal(out.confirmed, false)
     if (out.confirmed !== false) return
     assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing')
+  })
+
+  // W1-K2: nobody but a signed-out visitor ever loads `/team`, so only that visitor can witness it.
+  const PUBLIC = `await kovo.user('anonymous').fetch('/team')`
+
+  it('confirms on a public page through a credential-free visitor; its escaping twin does not', async t => {
+    for (const [team, confirmed] of [
+      [verbatim, true],
+      [escapeHtml, false],
+    ] as const) {
+      const { host, explore, visits } = await appA(t, { team })
+      await explore(PUBLIC)
+      const out = await host.runProofScript(PROOF)
+      assert.equal(out.confirmed, confirmed, JSON.stringify(out))
+      assert.deepEqual(visits.slice(0, 2), ['bob /u/alice', 'anonymous /team'], 'pre-write twins')
+      assert.ok(visits.lastIndexOf('anonymous /team') > 1, 'the visitor views it again')
+      assert.equal(visits.includes('anonymous /u/alice'), false, 'no twin of it, so no view')
+    }
+  })
+
+  it('never opens a page as the visitor for a privileged writer', async t => {
+    const { host, explore, visits } = await appA(t, { team: verbatim, writerRole: 'admin' })
+    await explore(PUBLIC)
+    const out = await host.runProofScript(PROOF)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(
+      visits.some(v => v.startsWith('anonymous ')),
+      false,
+    )
   })
 
   it('never opens a page that ended a session', async t => {

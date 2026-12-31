@@ -21,7 +21,8 @@
  * (`writerOutranked`): the boundary is the second principal. Each seal only vetoes: twin before write before view, the
  * twin the viewer's own visit (same principal), the view's sealed request never carrying the nonce, and writer !=
  * viewer (a credentialed write contradicts the viewer's principal AND both hops are broker-attested personas that
- * contradict; a credential-free write's viewer is a broker-attested persona).
+ * contradict; a credential-free write's viewer is a broker-attested persona). W1-K2: an attested persona writer's viewer
+ * may instead be a broker-attested credential-free visitor (`StoredViewerCustody`), on both the twin and the view.
  * DJ-CBR-1a: a cross-origin message delivery (`delivery: cross_origin_message`, execution `cross_origin_message`): the
  * gate's `messageGate` holds the sealed receipts, and the leaf adds the wire half of sole delivery: the probe load's
  * sealed request (target, `Referer`, body) never carries the nonce, and no other sealed exchange planted it (the
@@ -422,10 +423,20 @@ function nonceDeliveredOffProbe(
   })
 }
 
+const TWIN_BEFORE_WRITE = need(
+  { kind: 'before', a: 'twin', b: 'write' },
+  'clean_twin_after_sink_write',
+)
+const WRITE_BEFORE_VIEW = need(
+  { kind: 'before', a: 'write', b: 'probe' },
+  'frame_precedes_sink_write',
+)
+/** The sealed order alone: two credential-free visits present no principal for `same` to bind. */
+const STORED_ORDER = all(TWIN_BEFORE_WRITE, WRITE_BEFORE_VIEW)
 /** 3k3: the clean twin is the viewer's own visit before the write, and the write precedes the executing view. */
 const STORED_VIEW = all(
-  need({ kind: 'before', a: 'twin', b: 'write' }, 'clean_twin_after_sink_write'),
-  need({ kind: 'before', a: 'write', b: 'probe' }, 'frame_precedes_sink_write'),
+  TWIN_BEFORE_WRITE,
+  WRITE_BEFORE_VIEW,
   need({ kind: 'same', a: 'twin', b: 'probe', axis: ['principal'] }, 'clean_twin_not_viewer'),
 )
 /** 3k3: a credentialed writer's principal contradicts the viewer's (a same-principal render is self-XSS). */
@@ -437,7 +448,7 @@ const WRITER_NOT_VIEWER = all(
 )
 const tree = (
   p: FactEvidenceProjection,
-  node: typeof STORED_VIEW | typeof WRITER_NOT_VIEWER,
+  node: typeof STORED_ORDER | typeof STORED_VIEW | typeof WRITER_NOT_VIEWER,
   arms: Readonly<Record<string, string>>,
 ): Discharge | null => {
   const r = evaluateObligationTree(node, p.view, { arms, groups: {} })
@@ -445,15 +456,49 @@ const tree = (
     ? null
     : Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: r })
 }
-/** A broker-attested credentialed persona (never an unbound, jar-only or liveness-ablated hop). */
-const attestedPersona = (f: CustodyArm['fact']): boolean => {
+/** The handle of a broker-attested credentialed persona (`null`: an unbound, jar-only or liveness-ablated hop). */
+const attestedHandle = (f: CustodyArm['fact']): string | null => {
   const c = f.wireAuthCustody
-  return (
-    c !== null &&
+  return c !== null &&
     c.hostPersonaBinding.kind === 'persona' &&
     c.wireCredentialAtoms.length > 0 &&
     c.livenessAblatedAtomHmac === null
+    ? c.hostPersonaBinding.personaHandle
+    : null
+}
+const attestedPersona = (f: CustodyArm['fact']): boolean => attestedHandle(f) !== null
+/** The broker attests zero credential atoms, no persona and none withheld (an unattested hop is never credential-free). */
+const attestedCredentialFree = (f: CustodyArm['fact']): boolean => {
+  const c = f.wireAuthCustody
+  return (
+    c !== null &&
+    c.wireCredentialAtoms.length === 0 &&
+    c.hostPersonaBinding.kind === 'unbound' &&
+    c.livenessAblatedAtomHmac === null
   )
+}
+
+/** Who the broker attests executed the stored copy: a persona, or a visitor whose requests carried no credential. */
+export type StoredViewerCustody =
+  | { readonly kind: 'attested_persona'; readonly handle: string }
+  | { readonly kind: 'attested_credential_free' }
+
+/**
+ * The view's attested viewer (`null`: none). A credential-free visitor counts only opposite an attested persona writer
+ * and only when the clean twin is credential-free too: beside an anonymous writer it is no second principal.
+ */
+function storedViewerOf(
+  probe: CustodyArm,
+  twin: CustodyArm,
+  write: CustodyArm,
+): StoredViewerCustody | null {
+  const handle = attestedHandle(probe.fact)
+  if (handle !== null) return { kind: 'attested_persona', handle }
+  return attestedPersona(write.fact) &&
+    attestedCredentialFree(twin.fact) &&
+    attestedCredentialFree(probe.fact)
+    ? { kind: 'attested_credential_free' }
+    : null
 }
 
 /**
@@ -491,16 +536,20 @@ function storedViewGate(
   if (!writeCommitted(p, write)) return miss('causal_effect_unwitnessed', 'stored_write_unserved')
   const ids = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
   const arms = { ...ids, write: write.fact.exchangeId }
-  const order = tree(p, STORED_VIEW, arms)
+  const viewer = storedViewerOf(probe, twin, write)
+  const visitor = viewer?.kind === 'attested_credential_free'
+  const order = tree(p, visitor ? STORED_ORDER : STORED_VIEW, arms)
   if (order !== null) return order
   // a5a9: a render request that may carry the nonce (a reflection, never the stored copy). Judged after `STORED_VIEW`, which names an unrecorded
   // header plane as the principal it leaves unproven.
   if (requestMayCarry(p, probe, c.mint.nonce))
     return miss('causal_effect_unwitnessed', 'stored_render_carries_payload')
+  // The writer rode its own persona's credential and the viewer none at all, so the page served the copy to the public.
+  if (visitor) return null
   // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be.
   const w = write.fact.wireAuthCustody
   if (w !== null && w.wireCredentialAtoms.length === 0 && w.hostPersonaBinding.kind === 'unbound')
-    return attestedPersona(probe.fact)
+    return viewer !== null
       ? null
       : miss('causal_boundary_uncontrolled', 'viewer_not_attested_persona')
   const distinct = tree(p, WRITER_NOT_VIEWER, { write: arms.write, probe: arms.probe })
@@ -508,12 +557,15 @@ function storedViewGate(
   // Two sessions of one account contradict on atoms yet are one principal: only a wire-attested persona CONTRADICTION
   // (both hops broker-attested personas, different handles) proves writer != viewer. A bound persona is a self-render;
   // an unbound / unattested persona on either hop is indistinguishable from one and fails closed.
-  if (!attestedPersona(write.fact) || !attestedPersona(probe.fact))
+  const writerHandle = attestedHandle(write.fact)
+  if (writerHandle === null || viewer === null)
     return miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
   const persona = p.view.bind(write.ref, probe.ref, ['persona'], { baseline: null })
   if (!('kind' in persona))
     return miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')
-  return persona.fact.kind === 'contradicted' && persona.dimension === 'persona'
+  return persona.fact.kind === 'contradicted' &&
+    persona.dimension === 'persona' &&
+    writerHandle !== viewer.handle
     ? null
     : miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
 }

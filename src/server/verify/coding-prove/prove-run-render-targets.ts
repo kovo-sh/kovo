@@ -18,6 +18,7 @@ import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
 import { probeNonceReflectionOf } from './prove-browser-exec-reason-facts.ts'
 import { markupTraceOf } from './prove-markup-trace.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
 import type { BrowserAttestationRecord, RoundState } from './prove-round-state.ts'
@@ -148,13 +149,19 @@ function sessionEndUrlsOf(
   if (redirected.length === 0) return ended
   // A 2xx answer that cleared the cookie already put its URL in `ended`, which no load takes back.
   const served = Map.groupBy(
-    facts.filter(f => f.actor === viewer && isHtmlPage(f)),
+    facts.filter(f => loadedBy(f, viewer) && isHtmlPage(f)),
     urlOf,
   )
   for (const { url, cookies } of redirected)
     if (!served.get(url)?.some(f => carriedCookie(f, cookies))) ended.add(url)
   return ended
 }
+
+/** `viewer` sent this hop. The fact log names no actor for a hop that rode no persona: that is the anonymous viewer's. */
+const loadedBy = (f: Readonly<HostExchangeFact>, viewer: string): boolean =>
+  canonicalPersonaId(viewer) === ANONYMOUS_PERSONA
+    ? f.actor === null || canonicalPersonaId(f.actor) === ANONYMOUS_PERSONA
+    : f.actor === viewer
 
 const isHtmlPage = (f: Readonly<HostExchangeFact>): boolean =>
   isGet(f) &&
@@ -232,7 +239,7 @@ export function runRenderTargetsOf(input: {
   const traced = log === undefined ? [] : tracedUrlsOf(log, operationKeyOf(write))
   const read = round.filter(e => isGet(e) && decodedRequestOf(e).isReadOperation).map(urlOf)
   const { named, guessed } = createdUrlsOf(write)
-  const loaded = facts.filter(f => f.actor === viewer && isHtmlPage(f)).map(urlOf)
+  const loaded = facts.filter(f => loadedBy(f, viewer) && isHtmlPage(f)).map(urlOf)
   const open = (urls: readonly string[]) => [...new Set(urls)].filter(u => !ended.has(u))
   const all = new Set([...traced, ...read, ...named, ...guessed, ...loaded])
   const urls = open([...all])
