@@ -152,7 +152,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
     const same = [...(flags.force ? ['--force'] : []), ...(flags.dir ? ['--dir', flags.dir] : [])]
     const yes = kovoCommand(['upgrade', '--back', '--yes', ...same], ctx)
     if (emit !== null || !inTerminal(overrides)) {
-      throw new CliError(`${lost} Ask the user whether to go back. Nothing was changed yet.`, {
+      throw new CliError(`${lost} Kovo has changed nothing yet: it goes back only after a yes.`, {
         status: 'needs_human',
         hint: `Only after a yes: ${yes}`,
         remediation: [{ code: 'next_step', message: 'Only after the user said yes', command: yes }],
