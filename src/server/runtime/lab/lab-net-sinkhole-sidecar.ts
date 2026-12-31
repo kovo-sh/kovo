@@ -22,6 +22,7 @@ import { chmodSync } from 'node:fs'
 import { maxHeaderSize } from 'node:http'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
+import { assertNever } from '../../../shared/run-status.ts'
 import { dnsQnameForms } from '../../boundary/transport/canary-broker-dns.ts'
 import { bridgeLabDnsQuery } from '../../boundary/transport/canary-broker-lab-dns.ts'
 import type { AttestedLabDnsQuery } from '../../boundary/transport/canary-broker-lab-dns.ts'
@@ -237,69 +238,88 @@ function serveDns(conn: SinkholeConn, sinkholeIp: LabBridgeIpv4, initial: Buffer
   pump()
 }
 
+/** One mail session. `unread`: bytes received and not yet consumed (at rest: a cut command line, never body bytes). */
+type SmtpSession =
+  | { readonly phase: 'command'; readonly unread: Buffer }
+  | { readonly phase: 'data'; readonly unread: Buffer; readonly body: SmtpDataBody }
+  | { readonly phase: 'over' }
+
 /**
  * SMTP (server speaks first): one witness per command line and per DATA body, answered per RFC 5321. A DATA body is
  * bounded by the registered {@link CAPTURED_WIRE_VAULT_MAX_BYTES} ceiling (`552`, an explicit `decode_failed` witness,
  * and the session ends), replies are backpressured ({@link writePaced}), and nothing is buffered once the session ends.
  */
 function serveSmtp(conn: SinkholeConn, initial: Buffer): void {
-  let buf = initial
-  let body: SmtpDataBody | null = null
-  let closed = false
+  let session: SmtpSession = { phase: 'command', unread: initial }
   const close = (reply: string): void => {
-    closed = true
-    buf = Buffer.alloc(0)
-    body = null
+    session = { phase: 'over' }
     conn.socket.end(reply)
   }
   const pump = (): void => {
-    while (!closed) {
-      if (body !== null) {
-        if (buf.length === 0) return
-        const step = body.push(buf)
-        buf = Buffer.alloc(0)
-        if (step.kind === 'more') return
-        if (step.kind === 'overflow') {
+    for (;;) {
+      switch (session.phase) {
+        case 'over':
+          return
+        case 'data': {
+          const { body, unread } = session
+          if (unread.length === 0) return
+          const step = body.push(unread)
+          session = { phase: 'data', unread: Buffer.alloc(0), body }
+          if (step.kind === 'more') return
+          if (step.kind === 'overflow') {
+            conn.record({
+              kind: 'decode_failed',
+              detail: `SMTP DATA body over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes (${step.bytes} read)`,
+            })
+            return close('552 5.3.4 Message size exceeds fixed maximum message size\r\n')
+          }
+          const { data, rest } = step
           conn.record({
-            kind: 'decode_failed',
-            detail: `SMTP DATA body over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes (${step.bytes} read)`,
+            kind: 'smtp_data',
+            bytes: data.length,
+            sha256: createHash('sha256').update(data).digest('hex'),
+            text: data.toString('utf8'),
           })
-          return close('552 5.3.4 Message size exceeds fixed maximum message size\r\n')
+          session = { phase: 'command', unread: rest }
+          writePaced(conn.socket, '250 OK\r\n')
+          break
         }
-        const { data, rest } = step
-        conn.record({
-          kind: 'smtp_data',
-          bytes: data.length,
-          sha256: createHash('sha256').update(data).digest('hex'),
-          text: data.toString('utf8'),
-        })
-        buf = rest
-        body = null
-        writePaced(conn.socket, '250 OK\r\n')
-        continue
+        case 'command': {
+          const { unread } = session
+          const lf = unread.indexOf('\r\n')
+          if (lf < 0) {
+            if (unread.length < SMTP_MAX_COMMAND_LINE_OCTETS) return
+            conn.record({
+              kind: 'decode_failed',
+              detail: `SMTP command line over ${SMTP_MAX_COMMAND_LINE_OCTETS} octets`,
+            })
+            return close('500 Line too long\r\n')
+          }
+          const command = parseSmtpCommand(unread.toString('utf8', 0, lf))
+          const rest = unread.subarray(lf + 2)
+          session = { phase: 'command', unread: rest }
+          conn.record({ kind: 'smtp_command', ...command })
+          const { reply, next } = smtpReplyFor(command)
+          if (next === 'quit') return close(reply)
+          writePaced(conn.socket, reply)
+          if (next === 'data')
+            session = {
+              phase: 'data',
+              unread: rest,
+              body: new SmtpDataBody(CAPTURED_WIRE_VAULT_MAX_BYTES),
+            }
+          break
+        }
+        default:
+          return assertNever(session)
       }
-      const lf = buf.indexOf('\r\n')
-      if (lf < 0) {
-        if (buf.length < SMTP_MAX_COMMAND_LINE_OCTETS) return
-        conn.record({
-          kind: 'decode_failed',
-          detail: `SMTP command line over ${SMTP_MAX_COMMAND_LINE_OCTETS} octets`,
-        })
-        return close('500 Line too long\r\n')
-      }
-      const command = parseSmtpCommand(buf.toString('utf8', 0, lf))
-      buf = buf.subarray(lf + 2)
-      conn.record({ kind: 'smtp_command', ...command })
-      const { reply, next } = smtpReplyFor(command)
-      if (next === 'quit') return close(reply)
-      writePaced(conn.socket, reply)
-      if (next === 'data') body = new SmtpDataBody(CAPTURED_WIRE_VAULT_MAX_BYTES)
     }
   }
   writePaced(conn.socket, '220 kovo-sinkhole ESMTP\r\n')
   conn.socket.on('data', (chunk: Buffer) => {
-    if (closed) return
-    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
+    if (session.phase === 'over') return
+    const { unread } = session
+    session = { ...session, unread: unread.length === 0 ? chunk : Buffer.concat([unread, chunk]) }
     pump()
   })
   pump()
