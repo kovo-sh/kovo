@@ -70,7 +70,9 @@ export function createSteps({ settings, store }) {
     const user = store.data().accounts.find(({ id }) => id === account.id) ?? account
     throw failed(403, 'organization_selection_required', 'The user must choose an organization to finish their authentication.', {
       pending_authentication_token: token,
-      organizations: organizations.filter(({ id }) => own.some(({ organizationId }) => organizationId === id)),
+      organizations: organizations
+        .filter(({ id }) => own.some(({ organizationId }) => organizationId === id))
+        .map(({ id, name }) => ({ id, name })),
       user: userOf(user),
     })
   }

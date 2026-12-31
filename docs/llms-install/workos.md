@@ -112,10 +112,10 @@ services:
 - Apps that sign in from the browser alone (above), and signing up on WorkOS's page.
 - A second factor, passkeys, Radar, limits on tries (other than three for a mailed code), sign-in on a device, single sign-on
   connections and Directory Sync.
-- WorkOS's rules for a new password, such as its length: the lab takes any. A weak password that the app accepts here is no finding.
-- **Calls of the app's server: beside those of its own sign-in forms the lab has only `createUser` and `deleteUser`**, with a password and
-  `emailVerified: true`. Every other one, such as `getUser`, `sendVerificationEmail`, `verifyEmail`, `listOrganizationMemberships` or
-  `createOrganization`, answers `404`. If the app needs one to show a page, tell the user.
+- WorkOS's rules for a password that comes from a reset link, such as its length: the lab takes any. A weak password that the app accepts
+  there is no finding.
+- **Calls of the app's server other than those below and those of its own sign-in forms.** Another one, such as `sendInvitation`,
+  `sendVerificationEmail` or `verifyEmail`, answers `404`. If the app needs one to show a page, tell the user.
 - Widgets, the Admin Portal, AuthKit for MCP clients (`*.authkit.app`), fine-grained authorization, Vault, Pipes, feature flags and JWT
   templates.
 
@@ -123,6 +123,25 @@ The ready message of `kovo lab boot` lists this too, and the scan does not test 
 untested. `kovo lab logs kovo-workos --json` shows every call and its answer, without keys, tokens or addresses of people.
 
 An access token stays good for up to 5 minutes after the sign-out, at WorkOS and in the lab. That is by design and no mistake of the app.
+
+## The calls of the app's server that the lab has
+
+With the lab's key, and answered as WorkOS does:
+
+- **Users:** list, get (also by external id), create, update, delete. **Sessions:** list those of a user, revoke one.
+- **Organizations:** list, get (also by external id), create, update, delete, without domains. **Memberships:** list, get, create, update,
+  delete, deactivate, reactivate. **Roles:** list those of the environment and of an organization.
+- **Audit log events** are taken and not kept, and no schema is checked.
+
+What to know when the app or its seed uses them:
+
+- A role must be one of `roles`, so list every role the app gives, `admin` too. A membership has one role.
+- On the lab's own page a user signs in with a password and `emailVerified: true` alone. A password of `createUser` or `updateUser` has 10
+  characters or more, 72 bytes or fewer, and does not contain the address. WorkOS also refuses one that is easy to guess; the lab does not,
+  so a password it takes may fail at WorkOS.
+- Imported password hashes and domains of an organization are refused with `422`, and the log names the field.
+- After a user is deleted, a membership deactivated or a session revoked, nobody can renew that session. A new role is in the next token.
+- An account or organization of `.kovo/lab.json` that the app deleted is made again at the next boot.
 
 ## What Kovo checks at every boot
 

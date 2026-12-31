@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
 import { isSignedBy, readJwt } from '../lab-sign-in/jwt.mjs'
 import { seal, unseal } from '../lab-sign-in/sealed.mjs'
-import { keyId } from './certificate.mjs'
+import { keyId } from '../lab-sign-in/certificate.mjs'
 
 /**
  * @typedef {{ id: string, privateKey: import('node:crypto').KeyObject, publicKey: import('node:crypto').KeyObject }} SigningKey

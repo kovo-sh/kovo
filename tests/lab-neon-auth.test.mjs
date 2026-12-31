@@ -10,7 +10,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { certificateOf } from '../packages/cli/assets/lab-firebase/certificate.mjs'
+import { certificateOf } from '../packages/cli/assets/lab-sign-in/certificate.mjs'
 import { numberOf, parseSettings } from '../packages/cli/assets/lab-neon/settings.mjs'
 import { GATE_IMAGE } from '../packages/cli/src/node-image.mjs'
 import { engineRun, hardened, PG, probeEngines, scratchDir } from './helpers/container-engines.ts'

@@ -37,7 +37,7 @@ import {
 test('every question gets the answer that is written down', async t => {
   assert.deepEqual(
     Object.keys(QUESTIONS).map(name => Number.parseInt(name, 10)),
-    Array.from({ length: 24 }, (_, index) => index + 1),
+    Array.from({ length: 31 }, (_, index) => index + 1),
   )
   // One key pair and folder for all: a question makes its own sessions, and the one that restarts the service is asked last.
   const lab = await startWorkos(t)
@@ -240,7 +240,10 @@ test('other addresses answer 404 and stand in the log; no secret does, and only 
   await lab.redeem(code, { client_secret: 'sk_test_wrong', code_verifier: verifier })
   const { access_token, refresh_token } = (await lab.redeem(code, { code_verifier: verifier })).body
   await lab.renew(refresh_token, {})
-  const paths = ['/user_management/users', `/user_management/invitations/by_token/${refresh_token}`]
+  const paths = [
+    '/user_management/invitations',
+    `/user_management/invitations/by_token/${refresh_token}`,
+  ]
   for (const path of paths) {
     const { status, body } = await lab.ask(`${path}?token=${refresh_token}`)
     assert.deepEqual([status, body], [404, { message: 'Not Found', code: 'not_found' }])
@@ -261,7 +264,7 @@ test('other addresses answer 404 and stand in the log; no secret does, and only 
   )
 
   const log = lab.log.join('\n')
-  assert.match(log, /call="unknown" method=GET path="\/user_management\/users" status=404/)
+  assert.match(log, /call="unknown" method=GET path="\/user_management\/invitations" status=404/)
   assert.match(log, /path="\/user_management\/invitations\/by_token\/\*"/)
   assert.match(log, /call="sign-in" status=403 code="proof_wrong"/)
   assert.match(log, /call="authenticate" status=200 code="OK"/)

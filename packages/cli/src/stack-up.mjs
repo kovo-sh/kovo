@@ -11,6 +11,7 @@ import { ServerMismatchError, serverMismatchEnvelope } from './server-pin.mjs'
 import { jobDeps, startStoppedLabs } from './setup-jobs.mjs'
 import { loginLocal, startStack } from './stack.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
+import { repairState } from './state-repair.mjs'
 import { CliError, isQuestion } from './util.mjs'
 
 /**
@@ -44,6 +45,8 @@ async function closeFolders(ctx, flags) {
 /** @param {{ setup?: object }} [overrides] setup port overrides for hermetic tests */
 export async function cmdUp(ctx, flags, overrides = {}) {
   const started = ctx.now()
+  const repaired = await repairState(ctx, resolveHome(ctx, flags.dir), flags)
+  if (repaired !== null && !flags.json) ctx.err(`[kovo] ${repaired}`)
   const planned = resolveStackConfig(ctx, resolveHome(ctx, flags.dir), flags, { forUp: true })
   const engineOf = () => (overrides.setup?.labEngine ?? labEngine)(ctx, planned.home, planned)
   // Before anything else of Kovo starts, also when Docker was on.
@@ -52,7 +55,7 @@ export async function cmdUp(ctx, flags, overrides = {}) {
   let config, summary
   try {
     ({ config, summary } = await startStack(ctx, flags))
-    summary.warnings.unshift(...folders)
+    summary.warnings.unshift(...(repaired === null ? [] : [{ code: 'state_file_repaired', message: repaired }]), ...folders)
   } catch (error) {
     if (!(flags.json && error instanceof ServerMismatchError)) throw error
     const envelope = serverMismatchEnvelope('up', error, Math.max(0, Math.floor(ctx.now() - started)))

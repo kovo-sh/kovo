@@ -96,10 +96,11 @@ export function createSignIn({ settings, store, now }) {
       if (!isOpen) return refusalPage(400, 'request_not_open', 'This sign-in link is not valid any more. Start again from the app.')
       if (form === null) return signInPage()
 
-      const account = store.data().accounts.find(({ email }) => email === form.get('account'))
-      const proof =
-        account === undefined || account.password === null ? null : proofOf(account.password, { origin, request }, account.email)
-      if (account === undefined || proof === null || !isSameText(form.get('proof'), proof))
+      // An address names its account in any capitals; the proof is made with the ones that were typed.
+      const typed = form.get('account') ?? ''
+      const account = store.accountWith(typed)
+      const proof = account === null || account.password === null ? null : proofOf(account.password, { origin, request }, typed)
+      if (account === null || proof === null || !isSameText(form.get('proof'), proof))
         return refusalPage(403, 'proof_wrong', 'No lab test account with this email and password.')
       // WorkOS's page asks for the mailed code here; nobody could type it on this one.
       if (!account.emailVerified)
