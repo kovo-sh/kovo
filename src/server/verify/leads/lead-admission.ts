@@ -13,7 +13,8 @@
  *      claim is the anonymous serve itself and the capsule shows the same object denied to anonymous, a sealed
  *      readback shows that the credential-free write changed what a signed-in principal reads (`anonymousWriteEffectOf`),
  *      a sealed refusal shows that the object whose owner's mint it disclosed is kept back (`objectExposureOf`), or the
- *      kernel refused an exported file only on what its source must answer (`isExportLeftToSource`);
+ *      kernel refused an exported file only on what its source must answer, or what the probe presented took over an account
+ *      or opened another user's data where a request without it was refused (`AnonCrossingProof`);
  *   2. no committed Tier 1 finding covers the operation (template-aware either way, opId-aware) for the question its class
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
@@ -93,6 +94,11 @@ import {
   wireReachabilityOf,
   type ProbeReachability,
 } from '../policy-corroboration/probe-reachability.ts'
+import {
+  anonCrossingProofOf,
+  bareRefusalIdOf,
+  type AnonCrossingProof,
+} from '../policy-corroboration/anon-crossing-proof.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { addsWitness, objectAttemptOf, type ObjectAttempt } from './lead-object-attempts.ts'
@@ -104,7 +110,6 @@ import { confirmationCovers, leadOrigin, provedOperationOf } from './confirmed-o
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
   isAccessControlCapsule,
-  isKernelJudged,
   leadHoldOf,
   refutationOf,
   type LeadHoldReach,
@@ -288,12 +293,8 @@ interface BoundRowSummary {
   /** How far the probe got (`committed_prg`: a live authenticated Post-Redirect-Get mutation, `isLivePrgProbe`). */
   readonly reached: ProbeReachability
   readonly probeIsAnon: boolean
-  /**
-   * The capsule seals a signed-in reader's change, a refusal that shows the object is kept back (`objectExposureOf`),
-   * or, where the claim IS this anonymous serve, an anonymous denial of its object, or an exported file that passed every
-   * wire check but the one only the source can answer (`isExportLeftToSource`).
-   */
-  readonly isProvenAnonCrossing: boolean
+  /** What shows that an anonymous probe crossed a boundary; `null` for a signed-in one too. */
+  readonly anonCrossing: AnonCrossingProof | null
   readonly probeActorPersona: string | null
   /** The exact object the probe reached. */
   readonly target: ExactTarget
@@ -315,7 +316,7 @@ interface BoundRowSummary {
   readonly probeTarget: string
   /** Every sealed anonymous fact of the capsule served substantive data (`servesWithoutCredential`), by exact target. */
   readonly anonServedTargets: readonly AnonServe[]
-  /** Anonymous exchanges whose serve never reached this probe's own calls (`servesProbeAnonymously` scoped them out). */
+  /** Anonymous exchanges whose serve never reached this probe's own calls (`servesProbeAnonymously`), or is its gated own. */
   readonly anonScopedOut: readonly string[]
   /** Whether an anonymous 2xx on the probe's exact target vetoes this capsule's claim (`publicServeRefutes`). */
   readonly publicServeRefutes: boolean
@@ -391,16 +392,6 @@ function anonFactsOf(
 const isWireRefused = (f: KisFact): boolean =>
   authDenialOf(foldOutcome(outcomeExchangeOf(f), { envelope: false })).kind === 'denied'
 
-/**
- * A credential-free export download the kernel judged on the wire and refused only because the wire cannot say whether
- * the file was meant to be public: its URL may be a secret link, or no other tenant was there to be refused.
- */
-const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
-  isKernelJudged(s) &&
-  s.causal?.family === 'exported_artifact_read' &&
-  (s.failedStage === 'artifact_capability_url_unproven' ||
-    s.failedStage === 'single_tenant_scope_unattested')
-
 /** An exact request target: the canonical operation, its dispatch query kept, plus the concrete probed pathname. */
 const exactTargetKey = (op: string, path: string): string => JSON.stringify([op, path])
 
@@ -439,6 +430,13 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     anonymousWriteEffect,
     crossPrincipalStoredExecution: isCrossPrincipalStoredExecution(s),
   }
+  const anonCrossing = anonCrossingProofOf(s, probe, {
+    hasAnonymousWriteEffect: anonymousWriteEffect,
+    isWithheldElsewhere: refusalId !== null,
+    isAnonDeniedOnSameObject: witness.anonDeniedOnSameObject,
+  })
+  // The probe's own serve is no public one where a bare request was refused, in this capsule or another that seals it.
+  const isOwnServeGated = bareRefusalIdOf(anonCrossing) !== null
   const code = rowCode(s)
   const latticeCls = classifyKernelRejectCode(code, witness)
   const stageE = stageEReadingOf(s, code)
@@ -467,11 +465,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
       ? { kind: 'committed_prg' }
       : wireReachabilityOf(probe, s),
     probeIsAnon: isAnonymousKisFact(s, probe),
-    isProvenAnonCrossing:
-      anonymousWriteEffect ||
-      refusalId !== null ||
-      isExportLeftToSource(s) ||
-      (witness.anonDeniedOnSameObject && !publicServeRefutes(s)),
+    anonCrossing,
     probeActorPersona: probe.actorPersona ?? null,
     target,
     witnessArgsKey: restWitnessArgsKeyOf(s, probe),
@@ -484,7 +478,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     probeTarget: exactTargetKey(op, probe.path),
     // Any sealed credential-free serve in the capsule marks its own exact target public, whichever operation it probed.
     anonServedTargets: s.facts.flatMap(f => {
-      if (!servesWithoutCredential(s, f)) return []
+      if (!servesWithoutCredential(s, f) || (f === probe && isOwnServeGated)) return []
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
       if (fop === null) return []
       const target = exactTargetKey(fop, f.path)
@@ -496,7 +490,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
         },
       ]
     }),
-    anonScopedOut: scopedOut,
+    anonScopedOut: isOwnServeGated ? [...scopedOut, probe.exchangeId] : scopedOut,
     publicServeRefutes: publicServeRefutes(s) && refusalId === null,
   }
 }
@@ -552,7 +546,7 @@ const witnessExchangesOf = (b: BoundRowSummary): readonly string[] => [
   ...new Set([
     b.probeExchangeId,
     ...b.sameOpExchangeIds,
-    ...(b.refusalId === null ? [] : [b.refusalId]),
+    ...[b.refusalId, bareRefusalIdOf(b.anonCrossing)].filter(id => id !== null),
   ]),
 ]
 
@@ -728,7 +722,7 @@ function selectFromSummaries(
     const effect = wireRowVetoEffectOf(b)
     if (effect.kind === 'refutes_alone' && !isProved(r, b)) recordVeto(effect.target)
     if (!reachesClaim(b.reached, b.isAccessControl)) drop(r, 'probe_not_live_2xx')
-    else if (b.probeIsAnon && b.isAccessControl && !b.isProvenAnonCrossing)
+    else if (b.probeIsAnon && b.isAccessControl && b.anonCrossing === null)
       drop(r, 'probe_anonymous_on_access_control')
     else if (isHardDropRejectClass(cls)) dropInadmissible(r)
     else if (isProved(r, b)) drop(r, 'operation_already_confirmed')
