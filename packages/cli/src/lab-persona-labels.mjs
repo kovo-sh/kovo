@@ -1,9 +1,11 @@
 // The `persona` block of a test account in `.kovo/lab.json` (`signIn.accounts`, `signIn.mail`, `supabase.accounts`,
-// `firebase.accounts`): what the agent knows of the account and no sign-in service says, for `kovo persona add --all-lab-accounts`:
+// `firebase.accounts`, `workos.accounts`): what the agent knows of the account and no sign-in service says, for
+// `kovo persona add --all-lab-accounts`:
 //
 //   { "email": "ada@app-a.test", "password": "lab-ada", "persona": { "tenant": "org-a", "privilege": "admin" } }
 //
-// Kovo never guesses it from `roles` or `appMetadata`, whose words are the app's own. Leaf module: no I/O.
+// Kovo never guesses it from `roles` or `appMetadata`, whose words are the app's own. The other way round, the lab's WorkOS puts an
+// account in the organization of its `tenant` (`lab-workos.mjs`). Leaf module: no I/O.
 
 /**
  * @typedef {{ handle: string | null, tenant: string | null, privilege: string | null, role: string | null }} PersonaLabels
@@ -18,7 +20,8 @@ export const PRIVILEGES = Object.freeze(['viewer', 'member', 'editor', 'admin', 
 /** How an account signs in with what the app mails it (`mailSignIns` in `src/domain/persona.ts`). */
 export const MAIL_SIGN_INS = Object.freeze(/** @type {const} */ (['mail-link', 'mail-code']))
 /**
- * `sso`: through the lab's sign-in provider; `form`: the app's own form, even for an account the provider also has;
+ * `sso`: through the lab's sign-in provider, or on the page of the lab's WorkOS; `form`: the app's own form, even for an account that
+ * one of them also has;
  * `mail-link`, `mail-code`: the app mails the account a link or a code, and there is no password.
  * `kovo persona --help` prints this list.
  */

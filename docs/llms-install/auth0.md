@@ -40,7 +40,8 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
 - `clients` has one entry per app of the tenant. `name` is yours, in lower case. `redirectUris` are the app's callback paths or full
   URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
   `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
-  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below).
+  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `management` is for a
+  client whose server calls the Management API ("Users and roles through the Management API" below).
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
   `"rbac": true` stands for "Enable RBAC" together with "Add Permissions in the Access Token" in Auth0's settings: then a token holds
   only the rights of its account. Without it, **every account gets every right of that API it asks for**, as at Auth0. The code does not
@@ -90,6 +91,45 @@ Only when the app uses Auth0's organizations: it sends `organization` with the s
 
 An app that takes the organization from the address of its sign-in needs it in each account's own `--login-url`
 (`<data.origin>/auth/login?organization=org_...`), so add those accounts one by one (`kovo guide test-accounts`).
+
+## Users and roles through the Management API
+
+Only when the app's own server calls Auth0 for itself: `ManagementClient` of the library `auth0`, `/api/v2/`, or
+`grant_type=client_credentials`. Then give that client the rights it has in production, from the app's documents or its set-up script
+(the scopes of the client's grant for the "Auth0 Management API"); **ask the user when neither says, and do not add rights to make a
+call work**:
+
+```json
+{
+  "signIn": {
+    "auth0": {
+      "domain": "app-a.eu.auth0.com",
+      "clients": [
+        { "name": "web", "redirectUris": ["/auth/callback"] },
+        { "name": "server", "management": ["read:users", "update:users"] }
+      ]
+    }
+  }
+}
+```
+
+- An app often has a client of its own for this, which signs nobody in: it needs no `redirectUris`. When one client does both, put
+  `management` there. Hand its id and secret over as in "What the app keeps". A `public` client gets no such token.
+- Without `management` a client gets no token for the Management API. For an API in `apis` every client with a secret gets one, with
+  **all** rights of that API: the lab file does not say which ones it has in production.
+- The calls: list users (`page`, `per_page`, `include_totals`, and `q` only as `email:"..."`), get, create, change and delete one,
+  `users-by-email`, a user's roles (list, add, take away), all roles, one role, and a user's permissions (list). Another call answers 404,
+  and another filter or field 400: Kovo ignores none, because the app would see too many users.
+- What the app changes counts at once: a new name or role is in the next token, and a blocked or deleted user neither signs in nor renews.
+  It stays over a restart.
+- **With `management`, `accounts` are made at the lab's first start only.** After a change to them run `kovo lab down --json` (it deletes
+  the lab's data) and boot again.
+- The roles are those the accounts have in the lab file. Kovo makes each id (`rol_...`) from the name, so it stays the same; the Auth0 line
+  in `data.vendors` lists them. If the app has a role's id in a variable, set it to that one. A role brings no permissions here.
+- Users live in one connection, `Username-Password-Authentication`. The lab sends no mail (`verify_email` has to be false), does not
+  check how strong a password is, and keeps no `last_login` or `logins_count`.
+- 403 `insufficient_scope` names the right that is missing. 401 means that the token is not for `https://<domain>/api/v2/`, or is
+  a user's own.
 
 ## What the app keeps, and what it gets
 
@@ -175,7 +215,7 @@ again. It asks nobody to confirm signing out, and `logout_hint` and `federated` 
 
 ## What the lab does not have
 
-- **The Management API (`/api/v2`)** and tokens for a server of its own (`client_credentials`).
+- The rest of the Management API: clients, connections, organizations, tickets, logs, bulk jobs, and making or changing roles.
 - Invitations to an organization (`invitation`), and Auth0's own page to choose one.
 - An access token without a code (`response_type` with `token`), `code id_token`, and answers after the `#` or to another window
   (`response_mode` `fragment` and `web_message`).
@@ -194,6 +234,7 @@ path, without keys, codes or tokens.
 ## What Kovo checks at every boot
 
 Before the lab counts as ready, the tenant has to refuse forged tokens, a forged code, a wrong secret, an unknown client, a return address
-and an API that are not listed, and a foreign address after signing out. One sign-in request has to end at Kovo's own page. Anything else
-fails the boot.
+and an API that are not listed, and a foreign address after signing out. One sign-in request has to end at Kovo's own page. With
+`management`, a good token of the app's server has to read the users, and one that is altered, for another API or without the right must
+not. Anything else fails the boot.
 `data.credentialChecks` lists the checks; those with forged values are in the log too.

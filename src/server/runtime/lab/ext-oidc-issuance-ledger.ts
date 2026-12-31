@@ -4,7 +4,8 @@
  * Every authorization code, access token, id_token, and userinfo response the provider hands out is recorded as an
  * immutable {@link IdpIssuanceRecord} carrying only secret-free digests (claim values, artifact bytes, JWS signature)
  * plus the consent provenance that admitted it (`consent_ticket` host-minted one-time ticket, `legacy_hint` raw
- * `login_hint` subject, `auto_consent` host default subject, `unattributed` when the minting record was evicted).
+ * `login_hint` subject, `auto_consent` host default subject, `unattributed` when the minting record was evicted, or when an app's
+ * server got the token for itself, which no persona did).
  *
  * Issuance is driven by untrusted target traffic, so the persisted ledger is bounded by the lab capture budget: the
  * oldest records are evicted first and counted in `evicted`, while `seq` stays monotonic so consumers see the gap.

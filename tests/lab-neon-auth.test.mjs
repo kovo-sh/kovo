@@ -1,3 +1,4 @@
+// @linux-only: two cases need Docker
 /**
  * The lab's own Neon Auth (`packages/cli/assets/lab-neon/`): its settings, its pinned packages, and, with
  * `KOVO_REQUIRE_DOCKER_TESTS=1`, what it answers to Neon's own libraries on a real Postgres. The packages, those of the server and

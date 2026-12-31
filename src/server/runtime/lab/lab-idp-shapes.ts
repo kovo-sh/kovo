@@ -18,6 +18,8 @@ import { OPENID_SCOPES, plainOidcRules } from './ext-oidc-tokens.ts'
 import type { OidcRules } from './ext-oidc-tokens.ts'
 import { AUTH0_PATHS, auth0Issuer, auth0Rules, auth0Subject, auth0Url } from './lab-idp-auth0.ts'
 import type { Auth0SignOutWay } from './lab-idp-auth0.ts'
+import type { Auth0Directory } from './lab-idp-auth0-directory.ts'
+import { AUTH0_MANAGEMENT_PATH } from './lab-idp-auth0-management.ts'
 import type {
   LabIdpAccount,
   LabIdpAuth0Config,
@@ -40,6 +42,7 @@ export type LabIdpEndpoint =
   | { readonly kind: 'avatar' }
   /** Auth0's: ends a refresh token, and lets a browser sign out. */
   | { readonly kind: 'revoke' }
+  | { readonly kind: 'management'; readonly tenant: LabIdpAuth0Config }
   | {
       readonly kind: 'sign_out'
       readonly way: Auth0SignOutWay
@@ -156,7 +159,7 @@ function auth0Endpoint(tenant: LabIdpAuth0Config, path: string): LabIdpEndpoint 
     case AUTH0_PATHS.oidcLogout:
       return { kind: 'sign_out', way: 'oidc', tenant }
     default:
-      return null
+      return path.startsWith(AUTH0_MANAGEMENT_PATH) ? { kind: 'management', tenant } : null
   }
 }
 
@@ -244,7 +247,7 @@ function vendorCapabilities(provider: LabIdpVendorConfig) {
         subject_types_supported: ['public'],
         scopes_supported: OPENID_SCOPES,
         claims_supported: [...claims, 'auth_time', 'email_verified', 'nickname', 'picture'],
-        grant_types_supported: ['authorization_code', 'refresh_token'],
+        grant_types_supported: ['authorization_code', 'refresh_token', 'client_credentials'],
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: [
           'client_secret_basic',
@@ -364,7 +367,12 @@ export function labIdpSubject(
 export const labIdpClients = (provider: LabIdpProviderConfig): readonly OidcClient[] =>
   provider.kind === 'auth0'
     ? provider.clients.map(
-        ({ logoutUris: _ofTheTenant, organizationUsage: _ofTheRules, ...client }) => client,
+        ({
+          logoutUris: _ofTheTenant,
+          organizationUsage: _ofTheRules,
+          management: _ofTheRulesToo,
+          ...client
+        }) => client,
       )
     : [provider.client]
 
@@ -373,9 +381,14 @@ const AUDIENCE_CLIENT = 'client'
 
 /**
  * What the provider's tokens say: whom access tokens are for, and the rights they may hold. Never the app's client id unless the lab file
- * asks for it: an API that checks `aud` would otherwise take an ID token too. `ownUserinfo`: the plain issuer's.
+ * asks for it: an API that checks `aud` would otherwise take an ID token too. `ownUserinfo`: the plain issuer's; `directory`: Auth0's
+ * users, when an app may change them.
  */
-export function labIdpRules(provider: LabIdpProviderConfig, ownUserinfo: string): OidcRules {
+export function labIdpRules(
+  provider: LabIdpProviderConfig,
+  ownUserinfo: string,
+  directory: Auth0Directory | null,
+): OidcRules {
   switch (provider.kind) {
     case 'google':
       // An app may ask for the email and the profile by their full names, the ones Google reports.
@@ -406,7 +419,7 @@ export function labIdpRules(provider: LabIdpProviderConfig, ownUserinfo: string)
       )
     }
     case 'auth0':
-      return auth0Rules(provider)
+      return auth0Rules(provider, directory)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
