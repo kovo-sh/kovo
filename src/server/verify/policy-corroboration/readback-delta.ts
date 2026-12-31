@@ -105,7 +105,7 @@ function readTargetOf(f: KisFact): string | null {
   const base = [f.actorPersona, f.method, f.path]
   if (decoded.transport === 'rest') {
     const asked = [...base, f.queryPairs ?? f.query ?? {}]
-    return f.method === 'POST' ? postTargetOf(f, decoded, asked) : JSON.stringify(asked)
+    return decoded.isReadOperation ? JSON.stringify(asked) : postTargetOf(f, decoded, asked)
   }
   const args = objectArgsOf(f, decoded)
   const documents = decoded.transport === 'graphql' ? graphqlDocumentsOf(f) : []
