@@ -19,6 +19,7 @@ import {
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { captureCausalProofSnapshot } from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { captureKernelDirectSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
+import type { SealedZeroMutationPostRead } from '../src/server/verify/replay/kis-zero-mutation-post-codec.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import {
   bracketScenario,
@@ -72,7 +73,9 @@ function capsuleOf(
 ): KernelInputSnapshotV1 {
   const s = exportSnapshotOf(
     // The host knows the seed's owner only as a recorded principal.
-    [fact('owner-home', 0, 'ada', 'GET', { path: '/api/me' }), ...facts].sort((a, b) => a.seq - b.seq),
+    [fact('owner-home', 0, 'ada', 'GET', { path: '/api/me' }), ...facts].sort(
+      (a, b) => a.seq - b.seq,
+    ),
     'p',
   )
   return {
@@ -137,10 +140,7 @@ describe('a write whose canary no read returns', () => {
 
   test('CLEAN: another write between the reads may explain the change', () => {
     const rival = fact('rival', 7, 'ada', 'PUT', { ...sent({ state: 'x' }), ...answer({}) })
-    assert.equal(
-      readingOf(capsuleOf([redeem(), rival, ...readsBy('ada', 'redeemed')])),
-      'refuted',
-    )
+    assert.equal(readingOf(capsuleOf([redeem(), rival, ...readsBy('ada', 'redeemed')])), 'refuted')
   })
 
   test('TP: a write sent with no credential unlocked a record; CLEAN: it stayed locked', () => {
@@ -224,10 +224,12 @@ describe('a before-read sent as `POST`', () => {
       ...{ path: LIST, ...sent({ dir: '/' }), ...answer({ names }) },
       stateUniverse: { kind: 'fork', forkId: FORK },
     })
-  const seal = (exchangeId: string) => {
+  const seal = (exchangeId: string): SealedZeroMutationPostRead => {
     const digest = 'a'.repeat(64)
-    const custody = { kind: 'fork_db_digest', forkId: FORK, preDigest: digest, postDigest: digest }
-    return { exchangeId, custody } as const
+    return {
+      exchangeId,
+      custody: { kind: 'fork_db_digest', forkId: FORK, preDigest: digest, postDigest: digest },
+    }
   }
   const listed = (was: readonly string[], now: readonly string[], attested: readonly string[]) => {
     const s = capsuleOf(
