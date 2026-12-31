@@ -195,7 +195,8 @@ test('gateRepros: a worktree add that registered and then faulted is removed; th
   const gate = await gateRepros(parsed, {
     run: async (command, args, opts) => {
       runs.push(`${command} ${opts.cwd}`)
-      return { code: 0, output: '{"confirmed": true}\n' }
+      const stdout = '{"confirmed": true}\n'
+      return { code: 0, output: stdout, stdout }
     },
     worktree: s.repo,
     base,

@@ -48,7 +48,10 @@ export const MAX_REPRO_BYTES = 64 * 1024
 export type GateRunResult = {
   /** Shell convention (kernel-review-dispatch-process.mts runProcess): a signal kill is 128 + n. */
   readonly code: number
+  /** stdout and stderr joined: text for messages only. */
   readonly output: string
+  /** stdout alone: the only place a repro can answer. */
+  readonly stdout: string
   readonly timedOut?: boolean
   /** How the run ended (runProcess `ended`): `spawn_error` means the child never ran. */
   readonly ended?: RunEnded
@@ -120,7 +123,7 @@ export async function runRepro(
         ? { kind: 'spawn_error', message: tail(res.output) }
         : shellExit(res.code)
   return foldInfraVerdict(
-    childVerdict(exit, 'repro', code => (code === 0 ? parseRepro(res.output) : null)),
+    childVerdict(exit, 'repro', code => (code === 0 ? parseRepro(res.stdout) : null)),
     {
       conclusive: r => r,
       inconclusive: (fault, detail): ReproRun =>
@@ -132,12 +135,8 @@ export async function runRepro(
 }
 
 /** The repro's last stdout line must be `{"confirmed": boolean}`; anything else is a failed run. */
-function parseRepro(output: string): ReproRun {
-  const last =
-    String(output ?? '')
-      .trim()
-      .split('\n')
-      .at(-1) ?? ''
+function parseRepro(stdout: string): ReproRun {
+  const last = stdout.trim().split('\n').at(-1) ?? ''
   let doc: unknown
   try {
     doc = JSON.parse(last)
