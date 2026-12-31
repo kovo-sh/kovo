@@ -357,7 +357,8 @@ describe('3. every text states the same ceiling', () => {
     const ceiling = 'holds or dominates the target principal and any granted tier'
     // The system prompt states it twice: in rule (d) and in the definition of the basis.
     assert.equal(system.split(ceiling).length - 1, 2)
-    assert.equal(check.split(ceiling).length - 1, 1)
+    // The claim check too: for the basis, and for a tenant role claimed as the grant.
+    assert.equal(check.split(ceiling).length - 1, 2)
     for (const text of [system, check]) assert.ok(!text.includes('principal or granted tier'))
   })
 

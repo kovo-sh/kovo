@@ -133,7 +133,8 @@ export const ADJUDICATION_FACT_SPECS = {
       },
       same_entity_same_operation_restricted: {
         means:
-          'this operation is a write, and either its own guard is bypassed or misapplied for this actor, or another write ' +
+          'this operation is a write, and either its own guard (an allowlist, validation or entitlement rule on what a ' +
+          'create may set included) is bypassed or misapplied for this actor, or another write ' +
           'of the SAME entity refuses this actor class while performing the same action or changing no more than this one ' +
           'does, e.g. an unguarded delete of a whole record whose update requires an admin; or the UNAUTHENTICATED WRITE rule ' +
           'finds a violation',

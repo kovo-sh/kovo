@@ -438,7 +438,9 @@ or policy does (for reads, updates or deletes of existing records), and so does 
 write or create
 rule that the executed handler lacks, unless a rule above contradicts it. The cited restriction span never \
 has to run on the
-executed handler itself. Report contradicted when the cited restriction spans refute that restriction, or guard only a
+executed handler itself. An allowlist, or a validation, role or entitlement rule on what a create may set, is a create rule
+for that entity, and one on the executed path that the recorded request gets past establishes the restriction too. \
+Report contradicted when the cited restriction spans refute that restriction, or guard only a
 different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
 When anonymousWrite is not none, no guarded sibling write or create rule is needed: executable lines of a cited restriction
 that keep the state it shows changed from anonymous callers, a read or access guard on that state included, establish the
@@ -455,6 +457,8 @@ contradicts the
 violation. Leave to call the operation is no such concession when violationCase rests on a field, state, or higher
 privilege tier that a cited restriction line withholds from or enforces above this actor; leave to set that field, state,
 or tier is.
+Nor is a shared tenant, or a role in it, when violationCase rests on live authentication or authorization authority, unless
+that role both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
 Report contradicted too when violationCase rests on a read scope and cited lines show another read that production code
 declares open to anonymous callers and that returns the same record with every field violationCase says is withheld: quote
 those lines. A public read that returns fewer of those fields or leaves this record out contradicts nothing, nor does an
