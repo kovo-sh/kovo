@@ -275,7 +275,9 @@ export function createSignInBlockRecorder(): SignInBlockRecorder {
       ({ sight: { kind } }, i) => i < index && (kind === 'window' || kind === 'opening'),
     )?.sight
     if (open?.kind !== 'window' || open.address !== address) return false
-    const ended = record.findLast(({ sight }) => sight.kind === 'window' && sight.address === address)
+    const ended = record.findLast(
+      ({ sight }) => sight.kind === 'window' && sight.address === address,
+    )
     return ended?.sight.kind === 'window' && ended.sight.visit.kind === 'answered'
   }
   /** Each refusal with what kind of request it was, once per rule and address: of several attempts the one that counts. */

@@ -311,7 +311,8 @@ test('what pages asked of their own addresses is said once for the app, and as n
 })
 
 test('a last page that did not open is a warning of a sign-in that stays good', async t => {
-  const reason = 'Kovo did not allow it ("http://0.0.0.0:3000" is no origin the sign-in may navigate to)'
+  const reason =
+    'Kovo did not allow it ("http://0.0.0.0:3000" is no origin the sign-in may navigate to)'
   const ended = { outcome: 'ok', unopenedPage: { address: '0.0.0.0:3000/router', reason } }
   const answers = { ada: ended, alice: ended, bob: { outcome: 'ok' } }
   const people = HANDLES.map(handle => row(handle))

@@ -752,10 +752,7 @@ export async function browserLoginStrategy(
         hiddenNow(capture.exchanges),
         origin => responderOf(origin) !== null || asksFirestore(new URL(origin)),
       ),
-      unopenedPage: unopenedPage(
-        page.url(),
-        blocks.failedWindows(hiddenNow(capture.exchanges)),
-      ),
+      unopenedPage: unopenedPage(page.url(), blocks.failedWindows(hiddenNow(capture.exchanges))),
       session,
     }
     if (settled.needsSecondSignIn)

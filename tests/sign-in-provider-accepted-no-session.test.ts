@@ -113,7 +113,10 @@ test('an app that answers its return address with a server error has signed nobo
   assert.ok(ended instanceof PersonaAuthError, String(ended))
   const lab = { ...cli.NO_LAB, project: 'kovo-lab-shop-0123abcd', service: 'web' }
   const advice = assertAccepted(ended, lab)
-  assert.match(advice, /callback address, GET \/callback, with HTTP 500: look at `kovo lab logs web --json`/)
+  assert.match(
+    advice,
+    /callback address, GET \/callback, with HTTP 500: look at `kovo lab logs web --json`/,
+  )
   assert.doesNotMatch(ended.message + advice, /expired|--login-url/i)
   assert.match(
     ended.message,
