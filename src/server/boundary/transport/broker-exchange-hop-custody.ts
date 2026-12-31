@@ -32,7 +32,7 @@ import type {
   EgressPlane,
 } from '../../core/ports/egress-judge.ts'
 import { egressRefusalReasonCode, type RunEgressSeal } from './live-egress-judge.ts'
-import type { CustodyPreWireHop } from './persona-auth-custody-types.ts'
+import type { CustodyExchange, CustodyPreWireHop } from './persona-auth-custody-types.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
@@ -168,6 +168,12 @@ export interface ExchangeHopState {
   /** Broker counter before the exchange was sent (`PersonaSessionWindows`). */
   readonly sessionSentAt: number
   sessionStanding: PersonaHopStanding
+  /** The check page served the persona's session after this hop was sent (never a declared or fork hop). */
+  sessionVerifiedAlive: boolean
+  /** The current hop as the persona custody read it (`null`: it judged none). */
+  custodyExchange: CustodyExchange | null
+  /** The hop goes out as an account nobody has (`made-up-account.ts`): no ledger compares it with a real one. */
+  isMadeUpTwin: boolean
   /** `null`: no judged hop of a shared or isolated persona session. */
   personaSession: PersonaSessionStamp | null
   /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
@@ -636,7 +642,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     // the *same* login-minted session cookie are the same server session, so at most one of them
     // can be served its declared scope. Record it, withhold nothing (the credential is the
     // declared persona's own), and mark the exchange evidence-invalid.
-    if (personaHandle && s.vaultCookies.size > 0) {
+    if (personaHandle && s.vaultCookies.size > 0 && !s.isMadeUpTwin) {
       const sharing = this.notePersonaSessionSharing({
         origin: requireCanonicalOrigin(url.origin),
         persona: personaHandle,

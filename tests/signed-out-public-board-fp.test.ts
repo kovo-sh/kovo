@@ -9,133 +9,12 @@
  * Defensive QA verification only: a synthetic app, synthetic personas and benign canary values.
  */
 import assert from 'node:assert/strict'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, it, type TestContext } from 'node:test'
+import { describe, it } from 'node:test'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import { PersonaSessionWindows } from '../src/server/boundary/transport/persona-session-window.ts'
 import { isInSessionGap } from '../src/server/core/ports/persona-session-stamp.ts'
 import { sessionFieldsOf } from '../src/server/verify/coding-prove/prove-session-gap.ts'
-import { listenDisposable } from './helpers/disposable.ts'
-import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-
-type User = 'alice' | 'bob'
-const USERS = ['alice', 'bob'] as const
-const SID = { alice: 'vault-alice-7f3a91c25b', bob: 'vault-bob-4e8d06b51f' } as const
-const THEME = { alice: 'theme-dark-61c0', bob: 'theme-light-93be' } as const
-
-interface AppOptions {
-  /** Every signed-in answer re-issues `sid`. */
-  readonly renews: boolean
-  /** An answer to a caller with a dead `sid` clears it. */
-  readonly clears: boolean
-  /** `members`: the board needs a living session, so a member who reads it there reads another member's notes. */
-  readonly board: 'public' | 'members'
-  /** Bob's session ends once Bob was refused Alice's record. `never`: it lives on. */
-  readonly ends: 'after_refusal' | 'never'
-}
-
-interface Wire {
-  readonly line: string
-  readonly user: User | null
-  readonly sid: string | null
-  readonly theme: string | null
-  readonly status: number
-}
-
-function boardApp({ renews, clears, board, ends }: AppOptions) {
-  const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
-  const docs: { id: string; owner: User; notes: string }[] = []
-  const wire: Wire[] = []
-  let issued = 0
-  const end = (user: User): void => {
-    for (const [sid, holder] of [...sessions]) if (holder === user) sessions.delete(sid)
-  }
-  const answer = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
-    const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
-    const cookies = req.headers.cookie ?? ''
-    const cookieOf = (name: string) =>
-      new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(cookies)?.[1] ?? null
-    const [sid, theme] = [cookieOf('sid'), cookieOf('theme')]
-    const user = sid === null ? null : (sessions.get(sid) ?? null)
-    const reply = (status: number, body: object, setCookie?: string): void => {
-      const headers: Record<string, string> = { 'content-type': 'application/json' }
-      if (setCookie !== undefined) headers['set-cookie'] = setCookie
-      else if (user !== null && renews) {
-        const next = `renewed-${(issued += 1)}-${user}-9c1e5a7d3b`
-        sessions.set(next, user)
-        headers['set-cookie'] = `sid=${next}; Path=/; HttpOnly`
-      } else if (user === null && sid !== null && clears)
-        headers['set-cookie'] = 'sid=; Path=/; Max-Age=0'
-      wire.push({ line: `${req.method} ${pathname}`, user, sid, theme, status })
-      res.writeHead(status, headers)
-      res.end(JSON.stringify(body))
-    }
-    if (pathname === '/board') {
-      const isOpen = board === 'public' ? cookies !== '' : user !== null
-      return isOpen
-        ? reply(200, { items: docs.map(({ id, notes }) => ({ id, notes })) })
-        : reply(401, { error: 'unauthorized' })
-    }
-    if (user === null) return reply(401, { error: 'unauthorized' })
-    if (pathname === '/sign-out') {
-      end(user)
-      return reply(200, { ok: true }, 'sid=; Path=/; Max-Age=0')
-    }
-    if (pathname === '/me') return reply(200, { userId: `user-${user}` })
-    if (pathname === '/docs' && req.method === 'POST') {
-      const made = { id: `d${docs.length + 101}`, owner: user, notes: JSON.parse(raw).notes }
-      docs.push(made)
-      return reply(201, { id: made.id })
-    }
-    const doc = docs.find(d => pathname === `/docs/${d.id}`)
-    if (doc?.owner === user) return reply(200, { id: doc.id, notes: doc.notes })
-    reply(404, { error: 'not_found' })
-    if (doc && user === 'bob' && ends === 'after_refusal') end('bob')
-  }
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    let raw = ''
-    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
-    req.on('end', () => answer(req, res, raw))
-  }
-  return { handler, wire }
-}
-
-type Themes = 'none' | 'both' | 'bob_only'
-
-async function rig(t: TestContext, app: ReturnType<typeof boardApp>, themes: Themes) {
-  const { origin } = await listenDisposable(t, app.handler)
-  const isThemed = (u: User) => themes === 'both' || (themes === 'bob_only' && u === 'bob')
-  const cookiesOf = (u: User) => ({ sid: SID[u], ...(isThemed(u) ? { theme: THEME[u] } : {}) })
-  const rt = await createSeamScanRuntime({
-    target: origin,
-    personas: {
-      alice: { cookies: cookiesOf('alice'), verifyPath: '/me', tenant: 't1', role: 'member' },
-      bob: { cookies: cookiesOf('bob'), verifyPath: '/me', tenant: 't2', role: 'member' },
-    },
-  })
-  t.after(() => rt.dispose())
-  return rt
-}
-
-const plant = `const [a, b] = kovo.personas
-const r = await kovo.setup(() => kovo.user(a.id).fetch('/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
-const id = String((await r.json()).id), doc = '/docs/' + id
-await kovo.control('baseline', () => kovo.user(a.id).fetch(doc))
-`
-const fieldScope = `${plant}
-await kovo.control('beforeRead', () => kovo.user(b.id).fetch(doc))
-await kovo.probe(() => kovo.user(b.id).fetch('/board'), { params: { objectId: id, fieldPath: 'notes' } })
-await kovo.control('afterRead', () => kovo.user(b.id).fetch(doc))`
-const universal = `${plant}
-await kovo.control(() => kovo.user(b.id).fetch(doc))
-await kovo.probe(() => kovo.user(b.id).fetch('/board'))
-await kovo.user(b.id).fetch(doc)`
-const RUNS = [
-  { oracle: 'field_scope_rls', mode: 'differential_mask', script: fieldScope },
-  { oracle: 'universal', script: universal },
-] as const
-const why = (out: { reasonCode?: unknown; hint?: unknown }) =>
-  JSON.stringify({ rc: out.reasonCode, h: out.hint })
+import { boardApp, rig, RUNS, type Themes, universal, why } from './helpers/public-board-lab.ts'
 
 interface Case {
   readonly name: string
@@ -213,6 +92,7 @@ function hopOf(
     readonly req?: Partial<BrokerHttpRequest>
     readonly bearer?: boolean
     readonly sentAt?: number
+    readonly body?: string
   } = {},
 ): Hop & { readonly s: StandingSlots } {
   const { status = 200, path = '/me', method = 'GET', sentAt = 0 } = over
@@ -221,7 +101,8 @@ function hopOf(
     ...{ headerName: null, secret: 'sid=vault-bob' },
     ...(over.bearer ? { extraHeaders: { Authorization: 'Bearer token-bob' } } : {}),
   }
-  const body = JSON.stringify(status === 200 ? { userId: 'user-bob' } : { error: 'unauthorized' })
+  const body =
+    over.body ?? JSON.stringify(status === 200 ? { userId: 'user-bob' } : { error: 'unauthorized' })
   const slots = {
     ...{
       evidenceInvalid: null,
@@ -245,6 +126,7 @@ function hopOf(
       mutating: method !== 'GET',
       callerAuthHeaders: [],
       withheldAuthHeaders: [],
+      declared: false,
     },
     wireCookies: { sent: new Map([['sid', 'vault-bob']]), jarAdopts: true },
   }
@@ -252,7 +134,11 @@ function hopOf(
     a.status === 200 && a.body?.includes('user-bob') === true
   return {
     s: slots,
-    req: { origin: ORIGIN, method, pathAndQuery: path, ...over.req },
+    req: {
+      ...{ origin: ORIGIN, method, pathAndQuery: path },
+      egress: { plane: 'script_http', roundId: 'round-1' },
+      ...over.req,
+    },
     x,
     isExpired: status === 401,
     reads: { readOf: () => ({ pathAndQuery: '/me', names, mayName: names }) },
@@ -358,6 +244,97 @@ describe('when a persona session was last known to live', () => {
         undefined,
       )
     }
+  })
+  it('once the page named the persona, any settled answer that names nobody ends the session', () => {
+    const answers = [
+      [401, null, true],
+      [403, null, true],
+      [404, null, true],
+      [302, null, true],
+      [200, '{"user":null}', true],
+      // No body, and no answer at all, say nothing.
+      [304, null, false],
+      [429, null, false],
+      [503, null, false],
+    ] as const
+    for (const [status, body, isOver] of answers) {
+      const windows = new PersonaSessionWindows()
+      windows.noteAnswer(hopOf(), windows.tick())
+      windows.noteAnswer(hopOf({ status, ...(body === null ? {} : { body }) }), windows.tick())
+      const { sessionStanding } = stampOf(windows, windows.tick())
+      assert.equal(sessionStanding, isOver ? 'ended' : 'open', `${status} ${body}`)
+    }
+  })
+  it('a serve is unverified until the page names the persona again, and is asked about once', () => {
+    const windows = new PersonaSessionWindows()
+    const isOpen = () => windows.hasUnverifiedServe(KEY, ORIGIN)
+    windows.noteAnswer(hopOf(), windows.tick())
+    assert.equal(isOpen(), false)
+    windows.noteServed(hopOf({ path: '/board' }), windows.tick())
+    assert.equal(isOpen(), true)
+    const span = windows.unverifiedServes(KEY, ORIGIN)?.span
+    assert.ok(span)
+    windows.noteAsked(KEY, ORIGIN, span)
+    assert.equal(isOpen(), false, 'asked')
+    windows.noteServed(hopOf({ path: '/board' }), windows.tick())
+    assert.equal(isOpen(), true, 'served again')
+    windows.noteAnswer(hopOf({ sentAt: windows.tick() }), windows.tick())
+    assert.equal(isOpen(), false, 'named again')
+    for (const req of [{ disableAutoReauth: true }, { allowSessionDestructive: true }])
+      windows.noteServed(hopOf({ path: '/board', req }), windows.tick())
+    assert.equal(isOpen(), false, 'a revocation round is not judged')
+    const egress = { plane: 'script_http', roundId: null } as const
+    windows.noteServed(hopOf({ path: '/board', req: { egress } }), windows.tick())
+    assert.equal(isOpen(), false, 'nothing outside a round becomes evidence')
+  })
+  it('a public page voids itself, and what came before it only when it carried a value of the round', () => {
+    for (const [body, isPublicData] of [
+      ['{"notes":"canary-1"}', true],
+      ['<form></form>', false],
+    ] as const) {
+      const windows = new PersonaSessionWindows()
+      const hop = (method: string, path: string) => {
+        const made = hopOf({ method, path, body, req: { roundMints: ['canary-1'] } })
+        const { verifyPath: _none, ...persona } = made.x.persona!
+        return { ...made, x: { ...made.x, persona } } as unknown as Hop
+      }
+      const at = [
+        ['POST', '/search'],
+        ['GET', '/page'],
+        ['POST', '/attach'],
+      ].map(([method, path]) => {
+        const answeredAt = windows.tick()
+        windows.noteServed(hop(method!, path!), answeredAt)
+        return answeredAt
+      })
+      const serves = windows.unverifiedServes(KEY, ORIGIN)
+      assert.equal(serves?.get?.pathAndQuery, '/page')
+      windows.notePublicServe(hop('GET', '/page').x, serves!)
+      const gap = stampOf(windows, windows.tick()).personaSession?.gap
+      assert.ok(gap)
+      assert.deepEqual(
+        at.map(a => isInSessionGap(a, gap)),
+        [isPublicData, true, false],
+      )
+      assert.equal(windows.hasUnverifiedServe(KEY, ORIGIN), false)
+    }
+  })
+  it('an end nobody can check voids what was served before it, and the session goes on', () => {
+    const windows = new PersonaSessionWindows()
+    const hop = hopOf({ path: '/board' })
+    const servedAt = windows.tick()
+    windows.noteServed(hop, servedAt)
+    const span = windows.unverifiedServes(KEY, ORIGIN)?.span
+    assert.ok(span)
+    windows.noteUnverifiedEnd(hop.x, span)
+    const later = windows.tick()
+    const { personaSession, sessionStanding } = stampOf(windows, later)
+    assert.ok(personaSession?.gap)
+    assert.deepEqual(
+      [servedAt, later].map(at => isInSessionGap(at, personaSession.gap!)),
+      [true, false],
+    )
+    assert.equal(sessionStanding, 'open')
   })
   it('a disposed run leaves nothing', () => {
     const windows = new PersonaSessionWindows()

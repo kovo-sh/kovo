@@ -56,6 +56,7 @@ function exchange(path: string): CustodyExchange {
       startedAt: 10,
       callerAuthHeaders: [],
       withheldAuthHeaders: [],
+      declared: false,
     },
     wireCookies: { sent: new Map([['sid', 'a1']]), jarAdopts: false },
     servedGeneration: UNATTRIBUTED_GENERATION,

@@ -11,6 +11,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
 import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
 import { PersonaSessionStanding } from '../src/server/boundary/transport/persona-session-standing.ts'
+import { PersonaSessionWindows } from '../src/server/boundary/transport/persona-session-window.ts'
 import { LAB_ORIGIN, labPersona, personaBrokerLab } from './helpers/persona-broker-lab.ts'
 
 const API_ORIGIN = 'https://api.persona-lab.example'
@@ -58,7 +59,10 @@ async function vouches(
   persona: Partial<ResolvedPersona>,
   { origin = LAB_ORIGIN, cookies = {} }: { origin?: string; cookies?: Record<string, string> } = {},
 ): Promise<boolean> {
-  const standing = new PersonaSessionStanding({ probe: async () => 'alive' })
+  const standing = new PersonaSessionStanding(
+    { probe: async () => 'alive' },
+    new PersonaSessionWindows(),
+  )
   const exchange: CustodyExchange = {
     ...{ runKey: 'r1', personaKey: 'r1\0alice', handle: 'alice', origin, method: 'GET' },
     ...{ pathAndQuery: '/api/notes', template: `${origin}\0/api/notes\0GET`, mutating: false },
@@ -69,7 +73,7 @@ async function vouches(
       ...persona,
     },
     wireCookies: { sent: new Map(Object.entries(cookies)), jarAdopts: true },
-    ...{ callerAuthHeaders: [], withheldAuthHeaders: [] },
+    ...{ callerAuthHeaders: [], withheldAuthHeaders: [], declared: false },
   }
   const host: CustodyHost = {
     probe: async () => 'alive',

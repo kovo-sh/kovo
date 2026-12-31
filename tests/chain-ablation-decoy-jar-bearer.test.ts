@@ -148,7 +148,9 @@ describe('sign-in of a chain ablation decoy', () => {
   })
 
   it('TP twin: a persona hop whose ref is required confirms in both rounds', async t => {
-    const { out, hits } = await prove(t, 'required', PERSONA_CHAIN)
+    const { out, hits: all } = await prove(t, 'required', PERSONA_CHAIN)
+    // Between two rounds the host asks the report as a made-up account, whose token is nobody's.
+    const hits = all.filter(h => h.authorization === `Bearer ${ALICE}`)
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.deepEqual(
       hits.map(h => h.status),

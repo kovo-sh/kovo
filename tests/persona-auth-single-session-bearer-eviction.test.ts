@@ -132,6 +132,7 @@ function exchange(
     wireCookies: { sent: new Map(), jarAdopts: false },
     callerAuthHeaders: [],
     withheldAuthHeaders: [],
+    declared: false,
   }
 }
 
