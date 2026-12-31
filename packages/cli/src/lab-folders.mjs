@@ -14,6 +14,8 @@
 //   <project>.restarts       the restart policies that Kovo took from the lab's containers, by container, also of those in a Docker that it
 //                              has left; the next start of these containers puts them back
 //   <project>.swaps          the same for the swap limits of those that have a memory limit
+//   <project>.let-go         `kovo upgrade --back` made its containers ones that Docker can start, for an older Kovo. It goes once a start
+//                              of this one holds the lab again, or finds it running
 //   <project>.from-older-kovo  a Kovo that wrote no start record can have begun a start. It goes when the lab is removed or Docker has no
 //                              container of it, and says nothing beside a start record
 //   looked-for-older-kovo    those marks are written: once, before this Kovo boots a lab, which has a start record before its containers
@@ -36,6 +38,7 @@ const KEPT = '.kept-by-uninstall'
 const STARTED_IN = '.started-in'
 const RESTARTS = '.restarts'
 const SWAPS = '.swaps'
+const LET_GO = '.let-go'
 const FROM_OLDER = '.from-older-kovo'
 const LOOKED_FOR_OLDER = 'looked-for-older-kovo'
 const DOCKER_STARTED = 'docker-started'
@@ -441,7 +444,17 @@ export function hasOtherFolder(home, project, repo) {
 export function forgetStart(home, project) {
   rmSync(file(home, `${project}${STARTED_IN}`), { force: true })
   leaveOlderKovo(home, project)
+  clearLetGo(home, project)
 }
+
+/** Call before Docker can start its containers without Kovo. @param {string} home @param {string} project */
+export const markLetGo = (home, project) => writeFileDurable(file(home, `${project}${LET_GO}`), '', 0o600)
+
+/** The labs to hold again, by project. @param {string} home @returns {string[]} */
+export const labsLetGo = home => marked(home, LET_GO).map(({ project }) => project)
+
+/** The lab is held again, or it runs. @param {string} home @param {string} project */
+export const clearLetGo = (home, project) => rmSync(file(home, `${project}${LET_GO}`), { force: true })
 
 /** @param {string} path @returns {Record<string, any>} by container id */
 const readHeld = path => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {})

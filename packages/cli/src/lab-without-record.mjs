@@ -19,9 +19,9 @@ import { runningJobs } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
 import {
-  dropLeftOff, forgetDockerStart, forgetStart, hasOtherFolder, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isOwnFolder,
-  isStoppedByDown, isStoppedByUser, labsLeftOff, labsWithoutRecord, leadsNow, leaveOlderKovo, leavingLabs, markStoppedByDown,
-  mayLeadAway, noteDockerStart, noteLeaving, noteLeftOff, rememberedLabFolders,
+  clearLetGo, dropLeftOff, forgetDockerStart, forgetStart, hasOtherFolder, hasStartRecord, isDockerStartNoted, isKeptByUninstall,
+  isOwnFolder, isStoppedByDown, isStoppedByUser, labsLeftOff, labsLetGo, labsWithoutRecord, leadsNow, leaveOlderKovo, leavingLabs,
+  markStoppedByDown, mayLeadAway, noteDockerStart, noteLeaving, noteLeftOff, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { lastLine } from './lab-network.mjs'
@@ -29,13 +29,16 @@ import { tellLabNews } from './lab-news.mjs'
 import { recordedLabs, recordPath } from './lab-record.mjs'
 import { labsToStart } from './lab-start-list.mjs'
 import { forgetStanding } from './lab-state.mjs'
-import { holdLab, isOn, labContainers, labFolder, letStart, setupFolders, startsByPolicy, stopAndHold } from './lab-stop.mjs'
+import {
+  holdLab, isOn, labContainers, labFolder, letStart, setupFolders, startOnlyThroughKovo, startsByPolicy, stopAndHold,
+} from './lab-stop.mjs'
 import { inDocker, leadsText, RAN_ON_DATA, reasonOf, runsText, stopCommand, whyOldOff } from './nested-labs.mjs'
 import { machineOf } from './runtime/own-machine.mjs'
 import { ownDockerOff } from './sandbox-stop.mjs'
 import { yesFor } from './setup-job-poll.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { capital, CliError, isQuestion } from './util.mjs'
+import { capital, CliError, isQuestion, readState } from './util.mjs'
+import { CLI_VERSION } from './version.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
@@ -219,8 +222,42 @@ async function giveBack(ctx, engine, home) {
 }
 
 /**
+ * `kovo upgrade --back` let these labs go for an older Kovo, and this one starts instead, or again: those that rest start only through
+ * Kovo again. All of them rested then. So when no other Kovo has started since, one that runs was started by Docker together with itself,
+ * and stops. Else that Kovo may have started it for the user: it goes on, and the next stop holds it.
+ * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home @returns {ReturnType<typeof holdOldLabs>}
+ */
+async function holdAgain(ctx, engineOf, home) {
+  /** @type {Awaited<ReturnType<typeof holdOldLabs>>} */
+  const done = { said: [], failed: [] }
+  // The way back writes that no server is there, and every start of a Kovo writes itself into the same file.
+  const { server, cliVersion } = readState(home)
+  const isFirst = server === null && cliVersion === CLI_VERSION
+  for (const project of labsLetGo(home)) {
+    if (isStarting(ctx, home, project)) continue
+    try {
+      const runs = (await labContainers(engineOf(), project)).some(isOn)
+      if (runs && isFirst) {
+        const stop = await stopAndHold(engineOf(), home, project)
+        if (stop.kind === 'failed') throw new Error(stop.reason)
+        done.said.push(`Docker started ${nameOf(ctx, home, project)} together with itself. Kovo stopped it and kept the data.`)
+      } else if (!runs) await startOnlyThroughKovo(engineOf(), home, project)
+      clearLetGo(home, project)
+    } catch (error) {
+      if (isQuestion(error)) throw error
+      done.failed.push(`${mayStartText(ctx, home, project)}: ${reasonOf(error)}.`)
+    }
+  }
+  return done
+}
+
+/** @param {Ctx} ctx @param {string} home @param {string} project */
+const mayStartText = (ctx, home, project) => `Docker may start ${nameOf(ctx, home, project)} by itself, because Kovo could not prevent that`
+
+/**
  * From now on nothing but `kovo lab boot` starts one of these labs. Those that run go on, except those that {@link whyStop} names.
- * What a command that was cut off took from the other labs, they have again ({@link giveBack}).
+ * What a command that was cut off took from the other labs, they have again ({@link giveBack}), and those that rest are held again after
+ * a way back to an older Kovo ({@link holdAgain}).
  * @param {Ctx} ctx @param {() => LabEngine} engineOf @param {string} home
  * @param {string | null} [own] the lab whose start is this very command: held like every other one until that start begins
  * @returns {Promise<{ said: string[], failed: string[] }>} for the user. `said`: which labs Kovo stopped; `failed`: what Docker did not
@@ -229,6 +266,9 @@ async function giveBack(ctx, engine, home) {
 export async function holdOldLabs(ctx, engineOf, home, own = null) {
   /** @type {Awaited<ReturnType<typeof holdOldLabs>>} */
   const done = { said: [], failed: Object.keys(leavingLabs(home)).length === 0 ? [] : await giveBack(ctx, engineOf(), home) }
+  const again = await holdAgain(ctx, engineOf, home)
+  done.said.push(...again.said)
+  done.failed.push(...again.failed)
   for (const project of oldLabs(ctx, home)) {
     // The start that is at work elsewhere gives it its policies, and must not lose them again.
     if (project !== own && whyStop(ctx, home, project) === null && isStarting(ctx, home, project)) continue
@@ -243,8 +283,7 @@ export async function holdOldLabs(ctx, engineOf, home, own = null) {
       failure = begun.kind === 'failed' ? begun.reason : null
     } else if (isGone) (isEmpty ? forgetStart : leaveOlderKovo)(home, project)
     const reason = isStarted ? null : whyStop(ctx, home, project)
-    const mayStart = `Docker may start ${nameOf(ctx, home, project)} by itself, because Kovo could not prevent that`
-    if (failure !== null) done.failed.push(`${mayStart}: ${redactText(failure)}.`)
+    if (failure !== null) done.failed.push(`${mayStartText(ctx, home, project)}: ${redactText(failure)}.`)
     if (!isRunning || reason === null) continue
     // It keeps the mark that it has: `kovo down` stopped it.
     const stop = await stopAndHold(engine, home, project)

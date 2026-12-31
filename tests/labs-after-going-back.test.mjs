@@ -1,0 +1,272 @@
+/**
+ * After `kovo upgrade --back` an older Kovo starts the labs. It does not know how this one holds a lab that rests, so Docker would refuse
+ * each start. So the way back gives the containers of each lab the limits, networks and restart policies of its lab file again, when
+ * Kovo knows that the folder is still the lab's own. The others stay held, and the answer names them.
+ * The real command and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`; the last case runs on a real Docker.
+ */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { labsLetGo, recordStart, rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
+import { letLabsGo, startOnlyThroughKovo } from '../packages/cli/src/lab-stop.mjs'
+import { writeState } from '../packages/cli/src/stack-files.mjs'
+import { defaultRunner } from '../packages/cli/src/util.mjs'
+import { labComputer } from './helpers/lab-computer.mjs'
+import { LOCK, NONE, POLICIES } from './helpers/lab-docker.mjs'
+import { withJobs } from './helpers/lab-jobs.mjs'
+import { SYSTEMS } from './helpers/kovo-machines.mjs'
+import { strangerOwned } from './helpers/owner-labels.ts'
+
+const MB = 1024 * 1024
+const OLDER = { kind: 'release', tag: 'v0.0.5' }
+const ok = stdout => ({ code: 0, stdout, stderr: '' })
+const LOOKS = / (ps|inspect|version|info|volume ls|--version|--list|status) ?/
+const back = pc => pc.cli('upgrade', '--back', '--yes', '--json')
+
+/**
+ * Kovo 0.0.5 was updated to this one, which changed the database, unless `form` says otherwise. The labs: `shop` runs, `rest` rests,
+ * `desk` has no start record, and at the path of `swapped` is another folder than at its last start.
+ */
+async function computer(t, system, form = 8) {
+  const pc = await labComputer(t, SYSTEMS[system].make)
+  const { world } = pc
+  const more = name => {
+    const repo = join(pc.shop, '..', name)
+    mkdirSync(join(repo, '.kovo'), { recursive: true })
+    const project = labProjectName(repo)
+    pc.labs.up(project, 256 * MB)
+    pc.lab(repo)
+    recordStart(pc.home, project, repo, LAB_COMPOSE_FILE)
+    return { repo, project }
+  }
+  const [rest, swapped] = [more('rest'), more('swapped')]
+  for (const repo of [pc.desk, rest.repo, swapped.repo]) {
+    const stopped = await pc.cli('lab', 'stop', '--app-folder', repo, '--json')
+    assert.equal(stopped.code, 0, stopped.said)
+  }
+  renameSync(swapped.repo, `${swapped.repo}-before`)
+  mkdirSync(join(swapped.repo, '.kovo'), { recursive: true })
+  writeFileSync(join(swapped.repo, LAB_COMPOSE_FILE), 'services: {}\n')
+  writeState(pc.home, { tag: 'v9', formerServers: { from: null, byForm: { 7: OLDER } } })
+
+  const data = { form, copy: form === 7 ? null : { form: 7, madeAt: Date.UTC(2026, 11, 30) } }
+  /** `left`: how many more commands Kovo gets to before it is cut off; `ran`: those it got to. */
+  Object.assign(world, { left: Infinity, ran: [] })
+  const { runner } = world
+  world.runner = async (cmd, args, options) => {
+    world.ran.push([cmd, ...args].join(' '))
+    if (world.left-- <= 0) return { code: 1, stdout: '', stderr: 'this Kovo has ended' }
+    if (args.includes('run') && args.at(-1) === 'look')
+      return ok(`${JSON.stringify({ kind: 'database', refusal: null, ...data })}\n`)
+    if (args.includes('run') && args.at(-1) === 'back') {
+      Object.assign(data, { form: 7, copy: null })
+      return ok('{"kind":"back","form":7,"kept":"kovo.sqlite.newer-form-8.at"}\n')
+    }
+    return runner(cmd, args, options)
+  }
+  // The restore of a lab is no process of its own here.
+  withJobs(pc)
+  return { ...pc, rest, swapped, data }
+}
+
+/** What Docker has of a lab: its restart policies, and whether anything of the hold is there. */
+function stands(pc, project) {
+  const containers = pc.labs.look(project)
+  assert.equal(containers.length, 4)
+  const isHeld = containers.map(one => LOCK in one.networks || one.swap === 1)
+  for (const one of containers) assert.ok('lab' in one.networks)
+  const limits = containers.map(one => one.swap)
+  return { policies: pc.labs.policies(project), isHeld, limits }
+}
+const free = swap => ({
+  policies: POLICIES,
+  isHeld: Array(4).fill(false),
+  limits: Array(4).fill(swap),
+})
+const HELD = { policies: NONE, isHeld: Array(4).fill(true), limits: Array(4).fill(1) }
+
+/** The older Kovo can start the two labs of which Kovo knows the folder, and no other one. */
+function readyForOlder(pc, said) {
+  assert.deepEqual(stands(pc, pc.shopProject), free(-1), said)
+  assert.deepEqual(stands(pc, pc.rest.project), free(512 * MB), said)
+  assert.deepEqual(stands(pc, pc.deskProject), HELD, said)
+  assert.deepEqual(stands(pc, pc.swapped.project), HELD, said)
+}
+
+/** The answer names the two that stay held, each with the command that starts it, and no command that deletes a lab. */
+function namesHeld(pc, message) {
+  for (const repo of [pc.desk, pc.swapped.repo]) {
+    assert.match(message, new RegExp(`The lab of ${repo} stays off, because Kovo cannot tell`))
+    assert.ok(message.includes(`\`kovo lab boot --repo ${repo} --json\``), message)
+  }
+  for (const repo of [pc.shop, pc.rest.repo]) assert.ok(!message.includes(repo), message)
+  assert.doesNotMatch(message, /lab down/)
+}
+
+for (const system of ['macOS', 'Windows']) {
+  test(`${system}: after kovo upgrade --back an older Kovo can start the labs whose folder is still their own, and the others are named`, async t => {
+    const pc = await computer(t, system)
+    const { envelope, said } = await back(pc)
+    assert.equal(envelope.status, 'ok', said)
+    readyForOlder(pc, said)
+    const { message } = envelope.data
+    namesHeld(pc, message)
+    // On Windows the machine has to end, elsewhere the lab that ran goes on.
+    assert.equal(pc.labs.runs(pc.shopProject), system !== 'Windows')
+    assert.match(
+      message,
+      /when you are sure .*, while Kovo runs: `\S.* exec kovo-kovo-1 rm \/data\/kovo\.sqlite\.newer-form-8\.at`/i,
+    )
+
+    const twice = (await back(pc)).envelope
+    namesHeld(pc, twice.data.message)
+    assert.equal(twice.status, system === 'Windows' ? 'ok' : 'error', 'elsewhere nothing is left')
+    readyForOlder(pc)
+  })
+
+  test(`${system}: kovo upgrade --back is cut off before any of its commands: --back goes on, or this version holds its resting labs again`, async t => {
+    const counted = await computer(t, system)
+    counted.world.ran = []
+    assert.equal((await back(counted)).envelope.status, 'ok')
+    const { ran } = counted.world
+    // Up to there nothing of the labs has changed, and the database is the one of this version. Before a command that only looks,
+    // everything is as before the next one that changes something.
+    const first = ran.findIndex(command => command.endsWith(' back')) + 1
+    const steps = ran.flatMap((command, i) => (i < first || LOOKS.test(command) ? [] : [i]))
+    assert.ok(steps.length >= 11, ran.slice(first).join('\n'))
+    for (const left of steps) {
+      const at = `before ${ran[left]}`
+      const cut = async () => {
+        const pc = await computer(t, system)
+        pc.world.left = left
+        await back(pc)
+        assert.equal(pc.data.form, 7)
+        pc.world.left = Infinity
+        return pc
+      }
+      const startsThis = async pc => {
+        const up = await pc.cli('up', '--no-wait', '--json')
+        assert.equal(up.code, 0, `${at}: ${up.said}`)
+        for (const project of [pc.rest.project, pc.deskProject, pc.swapped.project])
+          assert.deepEqual(stands(pc, project), HELD, at)
+        assert.deepEqual(labsLetGo(pc.home), [], at)
+        assert.ok(pc.labs.runs(pc.shopProject), `${at}: the lab that ran comes back`)
+      }
+      await startsThis(await cut())
+      const pc = await cut()
+      const again = await back(pc)
+      readyForOlder(pc, `${at}: ${again.said}`)
+      namesHeld(pc, again.envelope.data.message)
+      await startsThis(pc)
+    }
+  })
+}
+
+test('an update that left the database alone is taken back too, while it holds a lab that the version before could start', async t => {
+  const pc = await computer(t, 'macOS', 7)
+  const { envelope, said } = await back(pc)
+  assert.equal(envelope.status, 'ok', said)
+  readyForOlder(pc, said)
+  assert.doesNotMatch(envelope.data.message, /newer database/)
+})
+
+test('a lab that the version before started goes on when this one comes back, and one that Docker started by itself stops', async t => {
+  for (const isOlderBack of [true, false]) {
+    const pc = await computer(t, 'macOS')
+    assert.equal((await back(pc)).envelope.status, 'ok')
+    if (isOlderBack) {
+      const file = join(pc.home, 'kovo-cli.json')
+      const state = { ...JSON.parse(readFileSync(file, 'utf8')), cliVersion: '0.0.5' }
+      writeFileSync(file, JSON.stringify(state))
+    }
+    pc.labs.restart()
+    assert.ok(pc.labs.runs(pc.rest.project), 'by its policy `always`')
+    const up = await pc.cli('up', '--no-wait', '--json')
+    assert.equal(up.code, 0, up.said)
+    assert.equal(pc.labs.runs(pc.rest.project), isOlderBack)
+    const news = up.envelope.warnings.filter(({ message }) => message.includes(pc.rest.repo))
+    assert.deepEqual(
+      news.map(({ code }) => code),
+      isOlderBack ? [] : ['lab_stopped'],
+    )
+    assert.deepEqual(labsLetGo(pc.home), [])
+  }
+})
+
+test('a lab that Docker does not let go is named and stays held, and the others are ready', async t => {
+  const pc = await computer(t, 'macOS')
+  Object.assign(pc.labs.world, { update: 'refuses', only: pc.rest.project })
+  const { envelope, said } = await back(pc)
+  assert.equal(envelope.status, 'ok', said)
+  assert.ok(envelope.data.message.includes(`The lab of ${pc.rest.repo} is not ready`), said)
+  assert.match(envelope.data.message, /no space left/)
+  assert.deepEqual(stands(pc, pc.shopProject), free(-1))
+  assert.deepEqual(stands(pc, pc.rest.project), HELD)
+
+  pc.labs.world.update = null
+  assert.equal((await back(pc)).envelope.status, 'ok')
+  readyForOlder(pc)
+})
+
+test(
+  'a real Docker starts the containers of a lab that was let go, with the limits and policies they had',
+  {
+    skip: process.env.KOVO_REQUIRE_DOCKER_TESTS !== '1' && 'needs KOVO_REQUIRE_DOCKER_TESTS=1',
+  },
+  async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-let-go-'))
+    const [home, repo] = [join(dir, 'home'), join(dir, 'shop')]
+    for (const folder of [home, repo]) mkdirSync(folder)
+    const project = labProjectName(repo)
+    const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
+    const ids = []
+    t.after(() => {
+      if (ids.length > 0) docker('rm', '-f', ...ids)
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const label = ['--label', `com.docker.compose.project=${project}`]
+    const limits = [[], ['--memory', '64m'], ['--memory', '64m', '--memory-swap', '96m']]
+    for (const [i, limit] of limits.entries()) {
+      const policy = ['always', 'unless-stopped', 'no'][i]
+      const image = 'node:24-bookworm-slim'
+      const run = [
+        'run',
+        '-d',
+        ...strangerOwned,
+        ...label,
+        '--restart',
+        policy,
+        ...limit,
+        image,
+        'sleep',
+        '600',
+      ]
+      ids.push(docker(...run))
+    }
+    const format =
+      '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{len .NetworkSettings.Networks}}'
+    const look = () => docker('inspect', '--format', format, ...ids).split('\n')
+    const before = look()
+    docker('stop', '--time', '0', ...ids)
+    rememberLabFolder(home, project, repo)
+    recordStart(home, project, repo, LAB_COMPOSE_FILE)
+    const run = args => defaultRunner('docker', args, { env: process.env })
+    const sandbox = { homedir: dir, env: { PATH: process.env.PATH }, runner: defaultRunner }
+    const engine = { docker: run, compose: args => run(['compose', ...args]), sandbox }
+
+    await startOnlyThroughKovo(engine, home, project)
+    for (const id of ids) assert.throws(() => docker('start', id), /memoryswap limit/i)
+    const clock = { now: Date.now, sleep: async () => {} }
+    assert.deepEqual(await letLabsGo(clock, engine, home, false), { kind: 'done', left: [] })
+    // No limit for memory and swap is 0 or -1 for Docker.
+    const same = lines => lines.map(line => line.replace(/ 0 (0|-1) /, ' 0 none '))
+    assert.deepEqual(same(look()), same(before))
+    docker('start', ...ids)
+    const states = docker('inspect', '--format', '{{.State.Running}}', ...ids)
+    assert.deepEqual(states.split('\n'), ['true', 'true', 'true'])
+  },
+)

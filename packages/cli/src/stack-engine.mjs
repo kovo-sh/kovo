@@ -26,7 +26,7 @@ import { reusedDockerDown } from './sandbox-left.mjs'
 import { recordEngine } from './stack-started.mjs'
 import { STACK_SETTINGS, stackEnvProblem, stackErrorTeller, stackLineTeller, stackSecrets } from './stack-compose-words.mjs'
 import {
-  DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
+  composeFiles, DEFAULT_BIND, DEFAULT_PORT, DEFAULT_PROJECT, readDotEnv, recordPulledImage, scratchVolumeName, stackPaths,
 } from './stack-files.mjs'
 import { freeProject, prepareUp, stopOrDown } from './stack-guard.mjs'
 import { isKovoRef } from './stack-owner.mjs'
@@ -223,13 +223,9 @@ export function composeArgs(config) {
 }
 
 function composeProjectArgs(config) {
-  const paths = stackPaths(config.home)
-  const args = ['--project-name', config.project, '--project-directory', config.home, '-f', paths.compose]
-  if (existsSync(paths.pin)) args.push('-f', paths.pin)
-  if (existsSync(paths.localLab)) args.push('-f', paths.localLab)
-  if (existsSync(paths.copies)) args.push('-f', paths.copies)
-  if (existsSync(paths.userOverride)) args.push('-f', paths.userOverride)
-  return args
+  const [main, ...others] = composeFiles(config.home).named
+  const files = [main, ...others.filter(file => existsSync(file))]
+  return ['--project-name', config.project, '--project-directory', config.home, ...files.flatMap(file => ['-f', file])]
 }
 
 /**
@@ -257,7 +253,7 @@ export async function runCompose(ctx, config, args, { gives = null, ...options }
  */
 async function giveCompose(ctx, { home }, args, gives) {
   const named = args.filter((_, i) => ['-f', '--env-file'].includes(args[i - 1]))
-  const own = args[args.indexOf('--project-directory') + 1] === home ? [stackPaths(home).seccomp, stackPaths(home).env] : []
+  const own = args[args.indexOf('--project-directory') + 1] === home ? composeFiles(home).found : []
   const nameIn = (folder, file) => relative(folder, file).replaceAll('\\', '/')
   const files = [...new Set([...named, ...(gives?.files ?? []), ...own])].filter(file => isAbsolute(file))
     .filter(file => !nameIn(home, file).startsWith('../') && !isAbsolute(nameIn(home, file)))
