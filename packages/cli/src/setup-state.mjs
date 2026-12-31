@@ -5,6 +5,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { validChat } from './agent-chat.mjs'
 import { writeFileDurable } from './durable-write.mjs'
+import { isOpenRouter, isPlace, MODEL_PROVIDERS, placeInUse } from './model-providers.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { CliError } from './util.mjs'
 
@@ -54,8 +55,9 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  * @typedef {{setting:'vm', engine:'vm'} | {setting:'vm', engine:'native', fallback:string}
  *   | {setting:'native', engine:'native'}} RuntimeSelection the Linux sandbox setup chose; `fallback` says why the
  *   default VM could not run (no usable /dev/kvm)
- * @typedef {{stage:import('./openrouter-auth.mjs').SignInStage, reason:string, at:string}} SignInFailure the last
- *   failed OpenRouter browser sign-in (redacted text)
+ * @typedef {{stage:import('./openrouter-auth.mjs').SignInStage, reason:string, at:string,
+ *   provider?:import('./model-providers.mjs').ProviderId}} SignInFailure the last key that did not get into Kovo (redacted text);
+ *   `provider`: whose key it was, absent for OpenRouter
  * @typedef {{kind:'agent', since:string} | {kind:'human'}} SetupDriver who has driven setup so far: `agent` once any
  *   agent-surface call (`kovo setup --json`) ran since `since`, else `human` (only plain terminal `kovo setup` calls)
  * @typedef {({kind:'current'} | {kind:'folder', path:string} | {kind:'github', url:string} | {kind:'running_url', url:string})
@@ -65,7 +67,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
- *   passedKeys?:string[], namedApp?:NamedApp, steps:Record<SetupStep, StepRecord>}} SetupState
+ *   passedKeys?:string[], namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace, steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
@@ -73,6 +75,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
  *   step has run again; `passedKeys` are the last four characters of each key that was there but does not count, because OpenRouter
  *   refused it or the user wants another one (`found-model-key.mjs`), until a key is saved or skipped;
+ *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
+ *   which one is in use);
  *   `namedApp` is the app an option named, until the app step has run
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
@@ -158,7 +162,10 @@ function validRuntime(sel) {
 export const SIGN_IN_STAGES = Object.freeze(['key_input', 'callback', 'link_ended', 'code_exchange', 'key_check', 'key_save'])
 
 function validSignInFailure(f) {
-  return isObj(f) && SIGN_IN_STAGES.includes(f.stage) && isStr(f.reason) && isStr(f.at) && Object.keys(f).length === 3
+  if (!isObj(f)) return false
+  const { stage, reason, at, provider, ...more } = f
+  const known = provider === undefined || MODEL_PROVIDERS.some(({ id }) => id === provider)
+  return SIGN_IN_STAGES.includes(stage) && isStr(reason) && isStr(at) && known && Object.keys(more).length === 0
 }
 
 function validDriver(d) {
@@ -223,6 +230,7 @@ export function validateSetupState(value) {
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
+  if (value.modelProvider !== undefined && !isPlace(value.modelProvider)) return 'invalid modelProvider'
   if (!isObj(value.steps)) return 'missing steps'
   for (const step of SETUP_STEPS)
     if (!validRecord(value.steps[step])) return `invalid step record: ${step}`
@@ -312,6 +320,8 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
   if (settled) delete base.keptKey
   if (settled) delete base.passedKeys
+  // After a "later" it is still the one the user wants.
+  if (settled && record.status === 'done') delete base.modelProvider
   if (step === 'app' && record.status !== 'pending') delete base.namedApp
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
@@ -418,13 +428,14 @@ export async function runStep(kovoHome, step, run, now) {
 /**
  * The model-key choice this run honors: an explicit flag wins (and is persisted by the caller), else the choice an
  * earlier run recorded, so a `--skip-model-key` given before a Windows restart still applies after it.
- * @param {{'skip-model-key'?: unknown, 'key-stdin'?: unknown, 'model-key'?: unknown, 'found-key'?: unknown}} flags
+ * @param {{'skip-model-key'?: unknown, 'key-stdin'?: unknown, 'model-key'?: unknown, 'found-key'?: unknown,
+ *   'model-provider'?: unknown}} flags
  * @param {SetupState} state
  * @returns {ModelKeyChoice}
  */
 export function modelKeyChoice(flags, state) {
   if (flags['skip-model-key']) return 'skip'
-  if (flags['key-stdin'] || flags['model-key'] || flags['found-key']) return 'ask'
+  if (flags['key-stdin'] || flags['model-key'] || flags['found-key'] || flags['model-provider']) return 'ask'
   return state.modelKeyChoice ?? 'ask'
 }
 
@@ -504,12 +515,14 @@ export function selectRuntime(state, setting, kvm) {
   return { ...(reopen ? reopenFromRuntime(state) : state), runtime }
 }
 
-/** The runtime step and every later one are open again; the app and the "later" for the key stay. @param {SetupState} state */
+/** The runtime step and every later one are open again; the app, the "later" for the key and its provider stay. @param {SetupState} state */
 function reopenFromRuntime(state) {
   const steps = { ...state.steps }
   for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }
   const { restart, ...rest } = state
-  return { ...rest, steps, restartPending: false }
+  const place = placeInUse(state)
+  const choice = place === null || isOpenRouter(place) ? {} : { modelProvider: place }
+  return { ...choice, ...rest, steps, restartPending: false }
 }
 
 /**

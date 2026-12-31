@@ -8,7 +8,8 @@ import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
-import { assertModelCredit, scanCreditBelowCap } from './model-credit.mjs'
+import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
+import { refusedCalls } from './model-in-use.mjs'
 import {
   BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion,
   confirmationRemediation, gateScanTarget, liveApprovalPolicy, normalizeOrigin, unscannableLiveMessage,
@@ -473,8 +474,8 @@ function hostLabel(origin) {
  * Stop before the first scan of a live app: `needs_human` (exit 3) whose `data.question` the agent relays verbatim,
  * then records the user's own answer with `kovo target confirm`.
  */
-function needsConfirmation(ctx, emit, target, limits) {
-  const question = confirmationQuestion(target.origin, limits)
+function needsConfirmation(ctx, emit, target, limits, provider) {
+  const question = confirmationQuestion(target.origin, limits, provider)
   const remediation = confirmationRemediation(ctx, target.origin)
   const message =
     `${target.origin} is a live app, not Kovo's local lab. ` +
@@ -532,7 +533,7 @@ async function scan(ctx, flags, emit) {
   const budget = resolveScanBudget(flags, live ? LIVE_DEFAULT_BUDGET_PRESET : DEFAULT_BUDGET_PRESET)
   const budgetUsd = budget.usd
   const maxRps = maxRpsFlag ?? (live ? LIVE_DEFAULT_MAX_RPS : undefined)
-  if (target.kind === 'needs_confirmation') return needsConfirmation(ctx, emit, target, { maxRps, budgetUsd })
+  if (target.kind === 'needs_confirmation') return needsConfirmation(ctx, emit, target, { maxRps, budgetUsd }, paidProvider(ctx, home, conn))
   const production = target.kind === 'live' && target.confirmation.kind === 'production'
   if (production && tierRaw === 3) {
     throw usage('Production scans run read-only, so --tier 3 (which changes data) is refused. Drop --tier 3, or test staging.', example)
@@ -795,6 +796,7 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
   const exitCode = determineExitCode(reportable, failOn, data.run.status)
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
+  const refused = await refusedCalls(ctx, conn)
   const link = await dashboardLink(ctx, conn, runId)
   nameEnd(ctx, home, end)
   if (emit) {
@@ -802,10 +804,12 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
       ...summary, runId, budget, target: asked.target, personas, failOn, dashboardLink: link.dashboardLink, reports: written,
       export: exported, ...shown,
     }
-    const message = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)
+    const result = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)
+    const message = refused === '' ? result : `${refused} ${result}`
     return emit(SCAN_STATUS[exitCode], `${message}${personas === null ? '' : personaHint(personas)}${more}${openResults(link)}`, found)
   }
   printSummary(ctx, summary)
+  if (refused !== '') ctx.out(`AI model  : ${refused}`)
   if (routes) ctx.out(`Routes    : ${routes}`)
   ctx.out(`Budget    : ${budgetLabel(budget)}`)
   ctx.out('')

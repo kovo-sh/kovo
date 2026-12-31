@@ -5,12 +5,12 @@ import { WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { keyReceived } from './model-key-state.mjs'
-import { dropPendingKey, isPidAlive, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
+import { isOpenRouter, keyName, keyStepTitle, OPENROUTER_PLACE, placeRecord, recordedPlace, wantedPlace } from './model-providers.mjs'
+import { dropPendingKey, isPidAlive, pendingKeyPlace, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
-import { STEP_TITLES } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, remediation, RESUME, SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
-import { recordSignInFailure, signInFailureMessage } from './signin-failure.mjs'
+import { failedProvider, recordSignInFailure, signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
 import { assertNever, CliError } from './util.mjs'
 
@@ -24,13 +24,12 @@ export const needsHuman = (reason, action) => ({ kind: /** @type {const} */ ('ne
 export const FINISH_MODEL_KEY = SKIPPABLE_STEPS.model_key
 export function skippedFixes(state) {
   return state.steps.model_key.status === 'skipped'
-    ? [remediation('Add the OpenRouter key now, or later in the dashboard', FINISH_MODEL_KEY)]
+    ? [remediation(`Add the ${keyName(wantedPlace(state))} now, or later in the dashboard`, FINISH_MODEL_KEY)]
     : []
 }
-export const SKIP_MODEL_KEY = remediation(
-  'Skip for now and add the OpenRouter key later in the dashboard',
-  'kovo setup --json --skip-model-key',
-)
+/** @param {import('./model-providers.mjs').ModelPlace} place */
+const skipModelKey = place =>
+  remediation(`Skip for now and add the ${keyName(place)} later in the dashboard`, 'kovo setup --json --skip-model-key')
 const AFTER_SIGN_IN = 'Check again after the browser sign-in'
 /**
  * What an agent does once the user has the link, or the line for the key. A person at a terminal reads `byHand` instead.
@@ -47,11 +46,15 @@ const waitNext = (reason, action) => {
   const [kind, step] = /** @type {const} */ (['needs_human', 'model_key'])
   return { kind, step, reason, action, command: WAIT_COMMAND }
 }
-/** @param {{ text: string, command: string | null }} first the call that sees the key: the same one `next.command` names */
-const modelKeyFixes = first => [
+/**
+ * @param {{ text: string, command: string | null }} first the call that sees the key: the same one `next.command` names
+ * @param {import('./model-providers.mjs').ModelPlace} place
+ */
+const modelKeyFixes = (first, place) => [
   first,
-  remediation('Give Kovo an existing OpenRouter key instead', 'kovo setup --json --key-stdin'),
-  SKIP_MODEL_KEY,
+  remediation(isOpenRouter(place) ? 'Give Kovo an existing OpenRouter key instead' : `Give Kovo the ${keyName(place)} from standard input`,
+    'kovo setup --json --key-stdin'),
+  skipModelKey(place),
 ]
 
 /**
@@ -72,27 +75,35 @@ export function liveSignInUrl(ctx, home, flags) {
  * @param {string | null} liveUrl a still-waiting browser sign-in link, offered when the result carries none
  * @param {string} [command] the call that picks the key up: `FINISH_MODEL_KEY` once the key step has passed, where a plain
  *   setup call no longer looks for a key
+ * @param {import('./model-providers.mjs').ModelPlace} [place] whose key it is about
  */
-export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
+export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME, place = OPENROUTER_PLACE) {
   if (result.kind === 'ready') {
     // A low credit is still a saved key: the step is done and `model-credit.mjs` carries the warning.
     const { source, profileId, profileName, model, credit } = result
-    return completed({ source, profileId, profileName, model, credit })
+    return completed({ source, profileId, profileName, model, credit, ...placeRecord(recordedPlace(result)) })
   }
   if (result.kind === 'needs_human') {
-    const url = result.url ?? liveUrl
+    // A sign-in link gives an OpenRouter key only.
+    const url = result.url ?? (isOpenRouter(place) ? liveUrl : null)
     const reason = result.url === null && url !== null ? `${result.reason} Or sign in to OpenRouter at ${url}` : result.reason
     return {
       ...needsHuman(reason, result.action),
       // Kovo still has to say why the key given to this call was refused, so a wait would end at once.
-      fixes: modelKeyFixes(result.url === null ? remediation(AFTER_SIGN_IN, command) : waitForKey(command)),
+      fixes: result.url === null
+        ? modelKeyFixes(remediation(isOpenRouter(place) ? AFTER_SIGN_IN : `Ask for the ${keyName(place)} again`, command), place)
+        : modelKeyFixes(waitForKey(command), place),
       data: { signInUrl: url, ...(result.url === null ? {} : { next: waitNext(reason, result.action) }) },
     }
   }
-  if (result.kind === 'remote') {
+  if (result.kind === 'remote' || result.kind === 'key_line') {
     // Once the step has passed, only this command takes up a key. A `kovo wait` for it waits all the same (`key-line.mjs`).
     const waits = command === STEP_COMMAND_RESUME
-    const after = 'Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)'
+    const isSignInLeft = result.kind === 'remote'
+    const after = isSignInLeft
+      ? 'Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)'
+      : 'Check again after the user ran it'
+    const remote = isSignInLeft || result.remote
     return {
       ...needsHuman(result.reason, result.action),
       fixes: [
@@ -100,28 +111,29 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
         // The message already says where the key comes from and what the prompt does.
         remediation('The user (not the agent) runs this in their own terminal: relay it in full, then wait', result.command),
         waits ? waitForKey(command, after) : remediation(after, command),
-        remediation('Use the browser sign-in anyway (port forwarded)', `${command} --browser-signin`),
-        SKIP_MODEL_KEY,
+        ...(isSignInLeft ? [remediation('Use the browser sign-in anyway (port forwarded)', `${command} --browser-signin`)] : []),
+        skipModelKey(place),
       ],
-      data: { signInUrl: null, remote: true, ...(waits ? { next: waitNext(result.reason, result.action) } : {}) },
+      data: { signInUrl: null, ...(remote ? { remote } : {}), ...(waits ? { next: waitNext(result.reason, result.action) } : {}) },
     }
   }
   // The window after a Windows restart: the user reads about the sign-in where their agent can explain it.
   if (result.kind === 'in_chat') {
-    const back = 'Go back to your coding agent: it explains why Kovo needs it and gives you the link.'
-    return { ...needsHuman(`The OpenRouter sign-in is next. ${back}`, back), fixes: [], data: { signInUrl: null } }
+    const [what, gives] = isOpenRouter(place) ? ['OpenRouter sign-in', 'link'] : [keyName(place), 'line to type']
+    const back = `Go back to your coding agent: it explains why Kovo needs it and gives you the ${gives}.`
+    return { ...needsHuman(`The ${what} is next. ${back}`, back), fixes: [], data: { signInUrl: null } }
   }
   // Its own envelope: the recorded failure first, then the explanation with the fresh listener's URL.
   if (result.kind === 'retry') {
     const reason = `${signInFailureMessage(result.failure)} ${waitingResult(result.url, true).reason}`
     return {
       ...needsHuman(reason, result.action),
-      fixes: modelKeyFixes(waitForKey(command)),
+      fixes: modelKeyFixes(waitForKey(command), place),
       data: { signInUrl: result.url, next: waitNext(reason, result.action), signIn: { kind: 'retry', failure: result.failure } },
     }
   }
   const fixes = normalizeRemediation(result.remediation).map(fix => (fix.command === STEP_COMMAND_RESUME ? { ...fix, command } : fix))
-  return failed(result.reason, [...fixes, SKIP_MODEL_KEY])
+  return failed(result.reason, [...fixes, skipModelKey(place)])
 }
 
 /**
@@ -139,7 +151,7 @@ export function keyRedoData(state, outcome) {
 }
 
 /**
- * Where this run's OpenRouter key comes from, in precedence order: a key typed at `--key-prompt` or piped into `--key-stdin` in
+ * Where this run's model key comes from, in precedence order: a key typed at `--key-prompt` or piped into `--key-stdin` in
  * this call (both are kept by now), a key kept earlier, one that was there already, else a browser sign-in.
  * @param {string} home @param {{'key-prompt'?: unknown, 'key-stdin'?: unknown}} flags
  * @param {import('./found-model-key.mjs').FoundKey} found
@@ -154,32 +166,35 @@ export function modelKeySource(home, flags, found) {
       return 'env'
     case 'kept':
     case 'tool':
+    case 'other_provider':
       return 'found'
     case 'none':
       return 'browser'
     default:
-      return assertNever(found, 'OpenRouter key')
+      return assertNever(found, 'model key')
   }
 }
 
 /**
  * The model_key progress line for a key source: only a browser sign-in mentions the browser.
- * @param {ReturnType<typeof modelKeySource>} source
+ * @param {ReturnType<typeof modelKeySource>} source @param {import('./model-providers.mjs').ModelPlace} [place]
  */
-export function modelKeyProgress(source) {
+export function modelKeyProgress(source, place = OPENROUTER_PLACE) {
+  const key = keyName(place)
+  const signsIn = isOpenRouter(place)
   switch (source) {
     case 'staged':
-      return 'Saving the OpenRouter key Kovo received from your browser sign-in or your terminal'
+      return `Saving the ${key} Kovo received from your ${signsIn ? 'browser sign-in or your ' : ''}terminal`
     case 'typed':
-      return 'Saving the OpenRouter key you typed'
+      return `Saving the ${key} you typed`
     case 'piped':
-      return 'Saving the OpenRouter key from standard input'
+      return `Saving the ${key} from standard input`
     case 'env':
-      return 'Saving the OpenRouter key from OPENROUTER_API_KEY'
+      return `Saving the ${key} from ${signsIn ? 'OPENROUTER_API_KEY' : 'the environment'}`
     case 'found':
-      return STEP_TITLES.model_key.title
+      return keyStepTitle(place)
     case 'browser':
-      return `${STEP_TITLES.model_key.title} (sign-in continues in the browser)`
+      return `${keyStepTitle(place)}${signsIn ? ' (sign-in continues in the browser)' : ''}`
     default:
       throw new CliError(`Unexpected OpenRouter key source: ${String(source)}`)
   }
@@ -192,16 +207,20 @@ export function modelKeyProgress(source) {
 export async function saveKeptKey(ctx, home, deps) {
   const conn = localConnection(ctx, home)
   const kept = pendingKeyRecord(home)
-  const saved = await deps.saveOpenRouter(ctx, conn, await deps.readStagedModel(ctx, home))
+  const place = pendingKeyPlace(home)
+  const saved = await deps.saveOpenRouter(ctx, conn, { ...(await deps.readStagedModel(ctx, home)), place })
   if (saved.kind !== 'blocked' || !saved.answered) return saved
   dropPendingKey(home, kept)
   // With the step passed, an earlier key (or the "later") is still what counts.
   if (!isPassed(loadSetupState(home, ctx.now()).steps.model_key))
-    recordSignInFailure(home, { stage: saved.stage, reason: saved.reason, at: new Date(ctx.now()).toISOString() }, ctx.now())
+    recordSignInFailure(
+      home, { stage: saved.stage, reason: saved.reason, at: new Date(ctx.now()).toISOString(), ...failedProvider(place) }, ctx.now(),
+    )
+  const signsIn = isOpenRouter(place)
   return {
     ...saved,
-    reason: `${saved.reason} Kovo did not keep that key: sign in again, or give another one.`,
-    remediation: [{ title: 'Sign in to OpenRouter again', command: STEP_COMMAND_RESUME }],
+    reason: `${saved.reason} Kovo did not keep that key: ${signsIn ? 'sign in again, or give another one' : 'give another one'}.`,
+    remediation: [{ title: signsIn ? 'Sign in to OpenRouter again' : `Give another ${keyName(place)}`, command: STEP_COMMAND_RESUME }],
   }
 }
 

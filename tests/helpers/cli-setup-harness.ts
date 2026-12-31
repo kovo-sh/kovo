@@ -21,7 +21,7 @@ const jobs = await import(jobsModule)
 const labEngineModule = '../../packages/cli/src/lab-engine.mjs'
 const { labEngine } = await import(labEngineModule)
 const signInModule = '../../packages/cli/src/openrouter-signin.mjs'
-const { pendingKeyFile } = await import(signInModule)
+const { pendingKeyFile, pendingKeyHead } = await import(signInModule)
 
 export const sessionToken = 'b'.repeat(64)
 export const pairing = 'http://127.0.0.1:8000/_kovo/auth/pair?token=private-pairing-value'
@@ -34,13 +34,16 @@ const asksForLab = (args: string[]) =>
 
 /** DPAPI stand-in: unreadable at a glance, so a test can look for the key in everything Kovo wrote. */
 const dpapiFake = {
-  stageModel: async (_ctx: unknown, home: string, { key, source, credit }: any) => {
+  stageModel: async (_ctx: unknown, home: string, { key, source, credit, place }: any) => {
     mkdirSync(home, { recursive: true })
     const text = JSON.stringify({ key, source, credit })
-    writeFileSync(pendingKeyFile(home), Buffer.from(text).toString('hex'), { mode: 0o600 })
+    const kept = `${pendingKeyHead(place)}${Buffer.from(text).toString('hex')}`
+    writeFileSync(pendingKeyFile(home), kept, { mode: 0o600 })
   },
-  readStagedModel: async (_ctx: unknown, home: string) =>
-    JSON.parse(Buffer.from(readFileSync(pendingKeyFile(home), 'utf8'), 'hex').toString('utf8')),
+  readStagedModel: async (_ctx: unknown, home: string) => {
+    const hex = readFileSync(pendingKeyFile(home), 'utf8').split('\n').at(-1) ?? ''
+    return JSON.parse(Buffer.from(hex, 'hex').toString('utf8'))
+  },
 }
 
 export function harness(t: TestContext, platform = 'linux') {

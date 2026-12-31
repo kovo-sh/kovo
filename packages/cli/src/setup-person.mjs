@@ -82,10 +82,10 @@ export async function signInOver(ctx, home) {
 
 /**
  * The options of the call that a person would type next. The first one has used up the others: the state remembers the app, the
- * sandbox and the choice about the key. Who wanted another key than the one that was there goes on with the sign-in.
+ * sandbox and the choice about the key. Who wanted another key or provider than the one that was there goes on with the sign-in.
  * @param {Record<string, unknown>} flags
  */
 export const nextCallFlags = flags => ({
-  ...(flags['model-key'] || flags['found-key'] === 'no' ? { 'model-key': true } : {}),
+  ...(flags['model-key'] || flags['found-key'] === 'no' || flags['model-provider'] ? { 'model-key': true } : {}),
   ...(flags['browser-signin'] === undefined ? {} : { 'browser-signin': flags['browser-signin'] }),
 })

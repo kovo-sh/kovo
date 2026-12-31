@@ -69,7 +69,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - RM-01 [cli:openrouter-auth.mjs] Remote: create a key, run one line in their own terminal, tell the agent. «then run this in your own terminal (not through the agent):» «It asks for the key without showing it and saves it to Kovo. » «Tell the agent when it is done.»
 - RM-02 [ref:troubleshooting] General fallback key-prompt lines per OS. «`~/.kovo/bin/kovo setup --key-prompt`» «`& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`»
 - RM-03 [core] Never run `--key-prompt`, never take the key in chat, never pipe a pasted key. «Never run `--key-prompt` yourself» «never pipe a key the user pasted»
-- RM-04 [cli:openrouter-auth.mjs] Fallback: the key in the shell profile, restart the agent. «add export OPENROUTER_API_KEY=<key> to your shell profile»
+- RM-04 [cli:openrouter-auth.mjs] Fallback: the key in the shell profile, restart the agent. «=<key> to your shell profile»
 - RM-05 [cli:openrouter-signin.mjs] A user who forwards the sign-in port can force the browser sign-in. «To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.»
 - RM-06 [core] Recognise a remote session. «**Remote session (`data.remote` is `true`).**»
 - RM-07 [ref:troubleshooting] Why the browser sign-in cannot finish over SSH. «it returns to `localhost` on the Kovo machine»
@@ -115,7 +115,13 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-64 [core] Kovo asks about a key another tool saved: ask the user, never answer for them. «ask the user exactly that, and run the command in `remediation` that fits their answer; never answer for them»
 - S2-65 [ref:troubleshooting] Where Kovo looks for a key, and that it reads no `.env`. «It never reads a `.env` file for this» «Kovo does not see it until the agent is restarted from a new shell»
 - S2-66 [ref:troubleshooting] The two answers about a found key. «`kovo setup --json --found-key yes`» «signs in for another key instead, also after Kovo has saved the one it found»
-- S2-67 [cli:setup-kept-key.mjs] A refused key is named. «OpenRouter refused the key »
+- S2-67 [cli:setup-kept-key.mjs] A refused key is named. «refused the key »
+- S2-68 [cli:model-providers.mjs] The answer that asks for the OpenRouter key names the other providers, once. «Kovo also works with DeepInfra, Fireworks or Together: tell your agent if you prefer one.»
+- S2-69 [core] Another provider: only when the user prefers one; the key is typed in their own terminal. «Do not ask about it yourself.» «`kovo setup --json --model-provider deepinfra`» «`--model-region us` keeps the model on computers in the United States» «The key never goes into the chat.»
+- S2-70 [ref:troubleshooting] A change of provider after setup, and the way back. «Until the new key is saved, Kovo goes on with the old one.» «needs no new key»
+- S2-71 [ref:troubleshooting] Where Kovo looks for a key of the other three, and when it asks. «when only one of these three providers has a key, it asks whether to use it»
+- S2-72 [ref:troubleshooting] No credit warning for them; the scan says what the provider said. «so setup gives no warning about credit»
+- S2-73 [cli:model-providers.mjs] A provider nobody tested with a real account: the answer that saves its key says so. «Nobody has tested Kovo with a real »
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
 - S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»
@@ -429,7 +435,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 
 - S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
-- S5-03 [core] Tell the spend cap and how to change it. «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-03 [core] Tell the spend cap and how to change it, with the provider that is paid. «name that one instead of OpenRouter» «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
 - S5-21 [core] Say how long a scan takes. «"The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take as long again."»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»

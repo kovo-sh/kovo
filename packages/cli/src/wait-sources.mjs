@@ -1,9 +1,10 @@
-// What `kovo wait` looks at, one source for each kind of work: the OpenRouter key, what the user does outside the chat, the background
+// What `kovo wait` looks at, one source for each kind of work: the model key, what the user does outside the chat, the background
 // jobs, and the scans of Kovo's server. Whose turn it is comes from the function that `kovo setup`, `kovo status` and `kovo scan` ask too.
 // A source says only what is. Whether an end is news, the wait knows from `told.mjs`.
 import { endedJobs, peekJob, runningJobs } from './background-job.mjs'
 import { activeRuns } from './active-scans.mjs'
-import { KEY_RECEIVED, keyTurn, MODEL_KEY } from './model-key-state.mjs'
+import { keyPlace, keyReceivedText, keyTurn, MODEL_KEY } from './model-key-state.mjs'
+import { isOpenRouter, keyName } from './model-providers.mjs'
 import { listWorkspace, RpcError } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
 import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
@@ -50,17 +51,20 @@ const waitsLine = what => `Kovo waits for ${what}. Ctrl+C ends only this wait.`
 const keySource = (ctx, home) => ({
   look: async (_look, seen) => {
     const turn = keyTurn(ctx, home, seen.has(MODEL_KEY))
+    const place = keyPlace(home, loadSetupState(home, ctx.now()))
     switch (turn.kind) {
       case 'waiting': {
-        const line = waitsLine('your OpenRouter key')
-        return [going(MODEL_KEY, "the user's OpenRouter key", { onUser: true, mark: 'model_key', line })]
+        const [theirs, yours] = isOpenRouter(place)
+          ? ["the user's OpenRouter key", 'your OpenRouter key']
+          : ["the user's key for the AI model", 'your key for the AI model']
+        return [going(MODEL_KEY, theirs, { onUser: true, mark: 'model_key', line: waitsLine(yours) })]
       }
       case 'received':
-        return [over(MODEL_KEY, turn.end, KEY_RECEIVED, { came: true })]
+        return [over(MODEL_KEY, turn.end, keyReceivedText(home), { came: true })]
       case 'saved': {
         // Every finished setup has a saved key: that is the end of something only for who has heard that it was open.
         const isHeardOf = seen.has(MODEL_KEY) || toldMark(home, MODEL_KEY) !== null
-        return isHeardOf ? [over(MODEL_KEY, turn.end, 'Your OpenRouter key is saved.', { came: true })] : []
+        return isHeardOf ? [over(MODEL_KEY, turn.end, `Your ${keyName(place)} is saved.`, { came: true })] : []
       }
       case 'failed': {
         const said = signInFailureMessage(turn.failure)
@@ -69,7 +73,7 @@ const keySource = (ctx, home) => ({
       case 'nothing':
         return []
       default:
-        return assertNever(turn, 'turn with the OpenRouter key')
+        return assertNever(turn, 'turn with the model key')
     }
   },
 })

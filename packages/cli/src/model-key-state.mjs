@@ -1,8 +1,9 @@
-// Where the OpenRouter key of this install stands, worked out from what is on disk. Every answer of `kovo setup` and `kovo status`
+// Where the model key of this install stands, worked out from what is on disk. Every answer of `kovo setup` and `kovo status`
 // carries it (`setup-envelope.mjs`), so an agent sees at once that a key arrived, also while Kovo itself cannot run yet.
 import { existsSync } from 'node:fs'
 import { keyLineGivenAt } from './key-line.mjs'
-import { listenerFailure, pendingKeyFile, signInNow, signInStatePath } from './openrouter-signin.mjs'
+import { keyName, wantedPlace } from './model-providers.mjs'
+import { listenerFailure, pendingKeyFile, pendingKeyPlace, signInNow, signInStatePath } from './openrouter-signin.mjs'
 import { activeSetupRun, mtimeOrNull } from './setup-lock.mjs'
 import { isPassed, loadSetupState, setupStatePath } from './setup-state.mjs'
 import { settleSkippedSignIn, signInFailureMessage } from './signin-failure.mjs'
@@ -15,7 +16,7 @@ import { assertNever, CliError } from './util.mjs'
  * @typedef {import('./told.mjs').End} End
  * @typedef {{ kind: 'missing' } | { kind: 'waiting' } | { kind: 'received' } | { kind: 'saved' } | { kind: 'skipped' }
  *   | { kind: 'earlier_install' } | { kind: 'refused', failure: SignInFailure } | { kind: 'unknown' }} ModelKeyState
- *   `waiting`: a sign-in link is open; `received`: OpenRouter accepted the key, and Kovo keeps it until its server can save it;
+ *   `waiting`: a sign-in link is open; `received`: the provider accepted the key, and Kovo keeps it until its server can save it;
  *   `earlier_install`: the kept data of an earlier install has one, which setup looks for once Kovo runs; `refused`: the last key
  *   given did not get into Kovo, and `failure` says where and why; `unknown`: the setup state cannot be read
  * @typedef {{ kind: 'waiting' } | { kind: 'received' | 'saved', end: End } | { kind: 'failed', failure: SignInFailure, end: End }
@@ -24,8 +25,11 @@ import { assertNever, CliError } from './util.mjs'
  *   asked for
  */
 
-/** The sentence that goes with `received`, in the terminal and for an agent. */
-export const KEY_RECEIVED = 'Your OpenRouter key was received; Kovo saves it as soon as it runs.'
+/** The sentence that goes with `received`, in the terminal and for an agent. @param {string} home */
+export const keyReceivedText = home => `Your ${keyName(pendingKeyPlace(home))} was received; Kovo saves it as soon as it runs.`
+
+/** Whose key this is about: the one that waits to be saved, else the one setup wants. @param {string} home @param {SetupState} state */
+export const keyPlace = (home, state) => (keyReceived(home) ? pendingKeyPlace(home) : wantedPlace(state))
 
 /** The key, as `told.mjs` knows it. */
 export const MODEL_KEY = 'model_key'
@@ -128,8 +132,10 @@ export function keyTurn(ctx, home, waited) {
 export function withModelKey(ctx, home, message, reader) {
   const key = modelKeyState(ctx, home)
   switch (key.kind) {
-    case 'received':
-      return { message: message.includes(KEY_RECEIVED) ? message : `${KEY_RECEIVED} ${message}`, modelKey: key }
+    case 'received': {
+      const received = keyReceivedText(home)
+      return { message: message.includes(received) ? message : `${received} ${message}`, modelKey: key }
+    }
     case 'refused': {
       const { stage, reason } = key.failure
       const said = reader === 'person' || message.includes(reason) ? message : `${signInFailureMessage(key.failure)} ${message}`
@@ -143,6 +149,6 @@ export function withModelKey(ctx, home, message, reader) {
     case 'unknown':
       return { message, modelKey: key }
     default:
-      return assertNever(key, 'OpenRouter key state')
+      return assertNever(key, 'model key state')
   }
 }

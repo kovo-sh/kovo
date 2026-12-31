@@ -101,7 +101,15 @@ case not listed here.
 - **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY` or an earlier install without a
   question: tell the user the sentence in `data.message` that says which one, with its command for another key. When Kovo
   asks whether it may use a key that another tool saved, ask the user exactly that, and run the command in `remediation`
-  that fits their answer; never answer for them.
+  that fits their answer; never answer for them. It asks the same way about a key of another provider in the environment.
+- **Another provider than OpenRouter.** Setup offers OpenRouter, because it is one click, and says once that Kovo also works with
+  DeepInfra, Fireworks or Together. Do not ask about it yourself. When the user prefers one, run
+  `kovo setup --json --model-provider deepinfra` (or `fireworks`, `together`; `openrouter` goes back), also after setup is
+  complete. For Fireworks and Together, `--model-region us` keeps the model on computers in the United States. There is no
+  sign-in: the user makes a key and types it into one line in their own terminal. Relay `data.message` and
+  `remediation[0].command` in full, then wait (next point). The key never goes into the chat. After a change, tell the user the
+  sentence that says which model stays in Kovo, switched off. Details: "DeepInfra, Fireworks or Together instead of OpenRouter" in
+  `kovo guide troubleshooting`.
 - **Waiting for the key.** First write the link (or the line of a remote session) out in your reply; only then run
   `kovo wait --json`. It ends by itself when the key is there, when it was refused, or when the link has ended, so the
   user does not have to tell you. If the same answer also asks the user about the app or a restart, do not wait: they reply in
@@ -228,6 +236,7 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 1. Tell the user: "Kovo is installed and your app is running in its lab."
 2. Tell the user the scan's spend cap in plain words:
    "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."
+   (If the user chose another provider, name that one instead of OpenRouter.)
    Say how long it takes, too: "The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take
    as long again." More hosts, more source repos or a budget above $25 add a little.
    Pass their answer as `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never

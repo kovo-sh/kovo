@@ -1,0 +1,445 @@
+// `kovo setup --model-provider deepinfra|fireworks|together`: a key that is typed, piped or found goes the same way into Kovo as one of
+// OpenRouter, is refused in the provider's name, and nothing about OpenRouter's credit is said. A later change switches the old model
+// off. Hermetic: the setup harness with temp homes, and one stand-in for the providers and the Kovo server; every key is made up.
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import test from 'node:test'
+import { startDetachedNode } from '../packages/cli/src/detached-process.mjs'
+import { refusedCalls } from '../packages/cli/src/model-in-use.mjs'
+import { MODEL_PROVIDERS, OTHER_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
+import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
+import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
+import { resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
+import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
+import { DEFAULT_PROVIDER, knownProviders, regionsAt } from '../src/domain.ts'
+import { harness, parkedWindows, waitingSignIn } from './helpers/cli-setup-harness.ts'
+
+const OTHERS = MODEL_PROVIDERS.filter(({ id }) => id !== 'openrouter')
+const KEY = 'made-up-model-key-0123456789-good'
+const SECOND = 'made-up-model-key-0123456789-next'
+const REFUSED = 'made-up-model-key-0123456789-nope'
+const NO_SCOPE = 'made-up-model-key-0123456789-scop'
+const NO_MONEY = 'made-up-model-key-0123456789-poor'
+const KEYS = [KEY, SECOND, REFUSED, NO_SCOPE, NO_MONEY]
+const SCOPE_SAYS = 'This key may not run models.'
+const POOR_SAYS = 'The account has no money left.'
+const NAMES = new Map(Object.keys(SERVER_FNS).map(name => [serverFnId(name), name]))
+const CREDIT = /credit|balance|openrouter/i
+
+/** `h` with the providers and a Kovo server behind `request`, and at the end of the test no key in any output or file but the kept one. */
+function withProviders(t, h, more = {}) {
+  /** @type {Record<string, any>[]} */
+  const models = []
+  const asked = []
+  const printed = []
+  h.setup.browserSignIn = waitingSignIn
+  h.setup.prepareOpenRouter = undefined // The real ones.
+  h.setup.saveOpenRouter = undefined
+  const save = ({ key = '', ...data }) => {
+    if (key === NO_SCOPE) throw new Error(SCOPE_SAYS)
+    const known = models.find(({ id }) => id === data.id)
+    if (known !== undefined) return Object.assign(known, data)
+    const model = { id: `model-${models.length + 1}`, providerId: `provider-${models.length + 1}` }
+    models.push({ region: 'any', priority: 100, ...model, ...data, key })
+    return model
+  }
+  const answers = {
+    listModels: () => models.map(({ key: _, ...model }) => model),
+    saveModel: data => ({ ok: true, id: save(data).id }),
+    toggleModelProfile: ({ profileId, enabled }) =>
+      void Object.assign(
+        models.find(({ id }) => id === profileId),
+        { enabled },
+      ),
+  }
+  const request = async (url, { headers, body }) => {
+    const { pathname, searchParams } = new URL(url)
+    const name = NAMES.get(pathname.replace('/_serverFn/', ''))
+    if (name === undefined) {
+      const key = headers.authorization.replace('Bearer ', '')
+      asked.push(url)
+      const status = key === REFUSED ? 401 : 200
+      return { status, headers: {}, text: '{"data":{}}' }
+    }
+    const { data } = decodePayload(JSON.parse(body ?? searchParams.get('payload')))
+    let said
+    try {
+      said = { result: answers[name](data) }
+    } catch (error) {
+      said = { error: { message: error.message } }
+    }
+    return { status: 200, headers: {}, text: JSON.stringify(encodePayload(said).t) }
+  }
+  const run = async (args, { env = {}, setup = {} } = {}) => {
+    const out = await h.cli(args, { env: { ...more.env, ...env }, request, setup })
+    printed.push(out.stdout, out.stderr)
+    return out
+  }
+  t.after(() => {
+    const files = existsSync(h.home)
+      ? readdirSync(h.home, { recursive: true, withFileTypes: true })
+          .filter(file => file.isFile() && file.name !== basename(pendingKeyFile(h.home)))
+          .map(file => readFileSync(join(file.parentPath, file.name), 'utf8'))
+      : []
+    for (const text of [...printed, ...files])
+      for (const key of KEYS) assert.ok(!text.includes(key), text)
+  })
+  const agent = (...args) => run(['setup', '--json', ...args])
+  /** The user types `key` into the line that the answer `out` gave. */
+  const type = (out, key) => {
+    const line = out.envelope.remediation[0].command
+    const args = line.slice(line.indexOf(' setup ') + 1).split(' ')
+    return run(args, { setup: { promptKey: async () => ({ kind: 'key', key }) } })
+  }
+  const pipe = (key, ...args) => {
+    const { prepareOpenRouter } = pipedInto(key)
+    return run(['setup', '--json', '--key-stdin', ...args], { setup: { prepareOpenRouter } })
+  }
+  const status = () => run(['status', '--json'])
+  const state = () => JSON.parse(readFileSync(h.stateFile, 'utf8'))
+  return { ...h, run, agent, type, pipe, status, state, models, asked }
+}
+
+/** The real check with `key` on stdin. */
+function pipedInto(key) {
+  return {
+    prepareOpenRouter: async (ctx, options) => {
+      const auth = await import('../packages/cli/src/openrouter-auth.mjs')
+      return auth.prepareOpenRouter(ctx, { ...options, readStdin: async () => key })
+    },
+  }
+}
+
+const wentOn = out => assert.equal(out.data.next.step, 'app', out.stdout)
+const inUse = h => h.models.filter(({ enabled }) => enabled).map(({ endpoint }) => endpoint)
+
+test('the providers of the CLI are those of the server, with the same address, model and key page', () => {
+  assert.deepEqual(
+    MODEL_PROVIDERS.map(({ variables: _, ...known }) => known),
+    knownProviders.map(({ id, name, endpoint, protocol, keysUrl, serving, testedWithAccount }) => ({
+      ...{ id, name, endpoint, protocol, keysUrl },
+      model: serving.kind === 'own' ? serving.anywhere.model : serving.model,
+      // OpenRouter's choice of region is on the dashboard only.
+      hasUs: serving.kind === 'own' && regionsAt(endpoint).includes('us'),
+      tested: testedWithAccount !== null,
+    })),
+  )
+  assert.equal(MODEL_PROVIDERS[0].model, DEFAULT_PROVIDER.model)
+  for (const { name } of OTHERS) assert.ok(OTHER_PROVIDERS.includes(name))
+})
+
+for (const { id, name, endpoint, model, keysUrl } of OTHERS)
+  test(`${name}: the user gets the page and the line, types the key, and only the untested provider is mentioned`, async t => {
+    const h = withProviders(t, harness(t))
+    const out = await h.agent('--model-provider', id)
+    assert.equal(out.envelope.status, 'needs_human')
+    const [line] = out.envelope.remediation
+    assert.equal(line.command, `~/.kovo/bin/kovo setup --model-provider ${id} --key-prompt`)
+    for (const text of [keysUrl, line.command, `your own ${name} account`])
+      assert.ok(out.data.message.includes(text), out.data.message)
+    assert.equal(out.data.next.command, 'kovo wait --json')
+    assert.equal(out.data.remote, undefined)
+    assert.match(out.data.overview, / > Connecting the AI model +waits for you/)
+    assert.doesNotMatch(out.stdout, CREDIT)
+    // The next plain call still asks for the same key.
+    assert.equal((await h.agent()).envelope.remediation[0].command, line.command)
+
+    const wrong = await h.type(out, REFUSED)
+    assert.ok(wrong.stderr.includes(`${name} did not accept that key.`), wrong.stderr)
+    assert.ok(wrong.stderr.includes(line.command))
+    const why = await h.status()
+    assert.ok(why.data.message.startsWith(`The ${name} key is not in Kovo: ${name} rejected`))
+    assert.doesNotMatch(why.stdout, CREDIT)
+
+    const typed = await h.type(out, KEY)
+    assert.ok(typed.stdout.includes(`${name} key saved.`), typed.stdout)
+    assert.ok(typed.stdout.includes(`Nobody has tested Kovo with a real ${name} account yet`))
+    assert.deepEqual(h.asked, [`${endpoint}/models`, `${endpoint}/models`])
+    const [{ key, region, enabled, ...saved }] = h.models
+    assert.deepEqual([h.models.length, key, region, enabled], [1, KEY, 'any', true])
+    assert.deepEqual([saved.endpoint, saved.model], [endpoint, model])
+    const next = await h.agent()
+    wentOn(next)
+    assert.deepEqual(next.envelope.warnings, [])
+    assert.match(next.data.overview, /✓ Connecting the AI model/)
+    assert.doesNotMatch(next.stdout, CREDIT)
+  })
+
+for (const { id, name, variables } of OTHERS)
+  test(`${name}: a key is piped, or taken from ${variables.join(' or ')}; one without money is saved`, async t => {
+    const piped = withProviders(t, harness(t))
+    const refused = await piped.pipe(REFUSED, '--model-provider', id)
+    assert.ok(refused.data.message.startsWith(`${name} rejected that key`), refused.data.message)
+    assert.doesNotMatch(refused.stdout, CREDIT)
+    // The choice is kept, so the next call need not repeat it.
+    const poor = await piped.pipe(NO_MONEY)
+    wentOn(poor)
+    assert.deepEqual(poor.envelope.warnings, [])
+    assert.doesNotMatch(poor.stdout, CREDIT)
+    assert.equal(piped.models[0].key, NO_MONEY)
+
+    for (const variable of variables) {
+      const h = withProviders(t, harness(t), { env: { [variable]: KEY } })
+      const used = await h.agent('--model-provider', id)
+      wentOn(used)
+      const said = `Kovo uses the ${name} key from ${variable} (ends in …good). To give Kovo another key:`
+      assert.ok(used.data.message.startsWith(said), used.data.message)
+      assert.ok(used.data.message.includes(`Nobody has tested Kovo with a real ${name} account`))
+      assert.equal(h.models[0].key, KEY)
+    }
+  })
+
+test('a found key that its provider refuses is named once, also when only the test call of the server shows it', async t => {
+  for (const [key, said] of [
+    [REFUSED, 'DeepInfra refused the key from DEEPINFRA_API_KEY (ends in …nope)'],
+    [NO_SCOPE, `Kovo could not save the DeepInfra profile: ${SCOPE_SAYS} So Kovo does not use the key`],
+  ]) {
+    const h = withProviders(t, harness(t), { env: { DEEPINFRA_API_KEY: key } })
+    const out = await h.agent('--model-provider', 'deepinfra')
+    assert.ok(out.data.message.startsWith(said), out.data.message)
+    assert.match(out.envelope.remediation[0].command, /--model-provider deepinfra --key-prompt$/)
+    assert.ok(!(await h.agent()).data.message.includes('…'))
+    assert.deepEqual(h.models, [])
+  }
+  const typed = withProviders(t, harness(t))
+  const out = await typed.agent('--model-provider', 'deepinfra')
+  assert.ok((await typed.type(out, NO_SCOPE)).stderr.includes(SCOPE_SAYS))
+  assert.ok(!existsSync(pendingKeyFile(typed.home)), 'a key the server refuses is not kept')
+})
+
+test('a key of one other provider is asked about, once; an OpenRouter key comes first, and of two Kovo picks none', async t => {
+  const env = { TOGETHER_API_KEY: KEY }
+  const h = withProviders(t, harness(t), { env })
+  const question =
+    'Kovo found a Together key from TOGETHER_API_KEY (ends in …good). Use it for Kovo?'
+  const asked = await h.agent()
+  assert.equal(asked.data.message, question)
+  assert.deepEqual(
+    asked.envelope.remediation.map(({ message, command }) => [message, command]),
+    [
+      ['Yes: use that Together key', 'kovo setup --json --found-key yes'],
+      ['No: sign in to OpenRouter for another key', 'kovo setup --json --found-key no'],
+    ],
+  )
+  assert.deepEqual([h.asked, h.models], [[], []], 'nothing is sent before the answer')
+  wentOn(await h.agent('--found-key', 'yes'))
+  assert.equal(h.models[0].endpoint, 'https://api.together.ai/v1')
+
+  const no = withProviders(t, harness(t), { env })
+  await no.agent()
+  for (const more of [['--found-key', 'no'], []])
+    assert.ok((await no.agent(...more)).data.signInUrl.startsWith('https://openrouter.ai/'))
+
+  const two = withProviders(t, harness(t), { env: { ...env, FIREWORKS_API_KEY: SECOND } })
+  assert.ok((await two.agent()).data.signInUrl)
+  const both = withProviders(t, harness(t), { env: { ...env, OPENROUTER_API_KEY: SECOND } })
+  wentOn(await both.agent())
+  assert.deepEqual(inUse(both), ['https://openrouter.ai/api/v1'])
+})
+
+test('Windows is asked for the variables of the user, too', async t => {
+  const h = withProviders(t, harness(t, 'win32'))
+  h.setup.windowsUserKey = async (_ctx, variable) => (variable === 'DEEPINFRA_TOKEN' ? KEY : '')
+  assert.match((await h.agent()).data.message, /^Kovo found a DeepInfra key from DEEPINFRA_TOKEN /)
+})
+
+test('OpenRouter stays the first offer, with one sentence about the others, also over SSH', async t => {
+  const h = withProviders(t, harness(t))
+  h.setup.browserSignIn = undefined
+  const env = { SSH_TTY: '/dev/pts/1' }
+  const out = await h.run(['setup', '--json'], { env })
+  assert.match(out.data.message, /https:\/\/openrouter\.ai\/settings\/keys/)
+  assert.equal(out.data.message.split(OTHER_PROVIDERS).length, 2, 'said once')
+  const other = await h.run(['setup', '--json', '--model-provider', 'fireworks'], { env })
+  assert.equal(other.data.remote, true)
+  assert.match(other.envelope.remediation[0].command, /--model-provider fireworks --key-prompt$/)
+  assert.ok(!other.stdout.includes('--browser-signin'))
+})
+
+test('a key typed before a Windows restart is saved after it, for the same provider and region', async t => {
+  const parked = parkedWindows(t)
+  const h = withProviders(t, parked)
+  const asked = await h.agent('--app-current', '--model-provider', 'together', '--model-region', 'us')
+  assert.match(asked.data.message, /--model-provider together --model-region us --key-prompt/)
+  assert.match(asked.data.message, /Windows needs to restart/)
+  const typed = await h.run(
+    ['setup', '--model-provider', 'together', '--model-region', 'us', '--key-prompt'],
+    { setup: { promptKey: async () => ({ kind: 'key', key: KEY }) } },
+  )
+  assert.ok(typed.stdout.startsWith('Your Together key was received;'), typed.stdout)
+  const received = await h.status()
+  assert.equal(received.data.modelKey.kind, 'received')
+  assert.ok(received.data.message.startsWith('Your Together key was received;'))
+  assert.ok(!readFileSync(pendingKeyFile(h.home), 'utf8').includes(KEY))
+  assert.deepEqual(h.state().modelProvider, { provider: 'together', region: 'us' })
+  parked.state.rebooted = true
+  const done = await h.agent()
+  assert.equal(done.data.complete, true, done.stdout)
+  assert.match(done.data.message, /^Nobody has tested Kovo with a real Together account yet/)
+  assert.deepEqual(
+    h.models.map(({ endpoint, region, key }) => [endpoint, region, key]),
+    [['https://api.together.ai/v1', 'us', KEY]],
+  )
+})
+
+test('without the key before a Windows restart, the window sends the user back to the chat for the line', async t => {
+  const parked = parkedWindows(t)
+  const h = withProviders(t, parked)
+  await h.agent('--app-current', '--model-provider', 'deepinfra')
+  parked.state.rebooted = true
+  const env = { KOVO_SETUP_WINDOW: '1' }
+  const window = (await h.run(['setup', '--resume'], { env })).stderr.replace(/\s+/g, ' ')
+  assert.match(window, /The DeepInfra key is next\. Go back to your coding agent/)
+  assert.match((await h.agent()).envelope.remediation[0].command, /deepinfra --key-prompt$/)
+})
+
+test('a change to OpenRouter goes through its sign-in, and is taken up by the next plain call', async t => {
+  const h = withProviders(t, harness(t))
+  await h.pipe(KEY, '--app-current', '--model-provider', 'deepinfra')
+  const link = await h.agent('--model-provider', 'openrouter')
+  assert.ok(link.data.signInUrl.startsWith('https://openrouter.ai/'), link.stdout)
+  assert.deepEqual(inUse(h), ['https://api.deepinfra.com/v1/openai'])
+  // The listener has saved the key.
+  const { name, endpoint, model } = MODEL_PROVIDERS[0]
+  h.models.push({ id: 'signed-in', providerId: 'p', name, endpoint, model, enabled: true })
+  const profile = { source: 'oauth', profileId: 'signed-in', profileName: name, model }
+  mkdirSync(runDir(h.home), { recursive: true })
+  writeFileSync(
+    join(runDir(h.home), 'openrouter-signin.json'),
+    JSON.stringify({
+      ...{ kind: 'saved', pid: 2 ** 30, sink: 'save' },
+      profile: { ...profile, credit: { kind: 'ok', balanceUsd: 40 } },
+    }),
+  )
+  h.setup.browserSignIn = undefined
+  const done = await h.agent()
+  assert.match(done.data.message, /Kovo uses OpenRouter now\. "DeepInfra DeepSeek V4\.1 Flash" stays/)
+  assert.deepEqual(inUse(h), [endpoint])
+})
+
+test('a key passed over before counts again once the user names its provider', async t => {
+  const h = withProviders(t, harness(t), { env: { FIREWORKS_API_KEY: KEY } })
+  await h.agent('--found-key', 'no')
+  wentOn(await h.agent('--model-provider', 'fireworks'))
+  assert.equal(h.models[0].key, KEY)
+})
+
+test('after setup another provider takes over, the old one stays switched off, and going back needs no key', async t => {
+  const h = withProviders(t, harness(t))
+  const first = await h.pipe(KEY, '--app-current')
+  assert.equal(first.data.complete, true, first.stdout)
+  const asked = await h.agent('--model-provider', 'fireworks')
+  assert.equal(asked.envelope.status, 'needs_human')
+  assert.equal(asked.data.complete, false)
+  assert.deepEqual(inUse(h), ['https://openrouter.ai/api/v1'], 'until then the old one is used')
+  assert.equal((await h.agent()).data.complete, true)
+
+  const typed = await h.type(asked, SECOND)
+  assert.match(typed.stdout, /Kovo uses Fireworks now\./)
+  const off = '"OpenRouter DeepSeek V4.1 Flash" stays in Kovo with the key, switched off.'
+  assert.ok(typed.stdout.includes(off), typed.stdout)
+  assert.deepEqual(inUse(h), ['https://api.fireworks.ai/inference/v1'])
+
+  const us = await h.agent('--model-region', 'us')
+  assert.equal(us.data.complete, true, us.stdout)
+  assert.match(us.data.message, /Kovo uses Fireworks in the United States now\./)
+  assert.equal(h.models[1].region, 'us')
+
+  const back = await h.agent('--model-provider', 'openrouter')
+  assert.equal(back.data.complete, true, back.stdout)
+  assert.match(back.data.message, /Kovo uses OpenRouter now\. "Fireworks DeepSeek V4\.1 Flash" stays/)
+  assert.deepEqual(inUse(h), ['https://openrouter.ai/api/v1'])
+  assert.equal(h.models.length, 2)
+  assert.equal(h.asked.filter(url => url.includes('fireworks')).length, 1)
+  // The same wish once more changes nothing.
+  const same = await h.agent('--model-provider', 'openrouter')
+  assert.doesNotMatch(same.data.message, /now\.|switched off/)
+})
+
+test('a provider named after "later" is asked for, and an install after an uninstall finds its key', async t => {
+  const h = withProviders(t, harness(t))
+  wentOn(await h.agent('--skip-model-key'))
+  const asked = await h.agent('--model-provider', 'deepinfra')
+  assert.match(asked.envelope.remediation[0].command, /--model-provider deepinfra --key-prompt$/)
+  await h.type(asked, KEY)
+  assert.deepEqual(inUse(h), ['https://api.deepinfra.com/v1/openai'])
+
+  resetKeepingAnswers(h.home, Date.now(), false)
+  const again = await h.agent()
+  wentOn(again)
+  assert.match(again.data.message, /^Kovo uses the DeepInfra key that an earlier install saved\./)
+  assert.equal(h.models.length, 1)
+})
+
+test('an unknown provider, a region it does not have, and a "later" beside it are refused', async t => {
+  const h = withProviders(t, harness(t))
+  for (const [args, said] of [
+    [['--model-provider', 'nobody'], /openrouter, deepinfra, fireworks, together/],
+    [['--model-provider', 'deepinfra', '--model-region', 'us'], /fireworks or together/],
+    [['--model-provider', 'together', '--model-region', 'eu'], /us or any/],
+    [['--model-region', 'us'], /fireworks or together/],
+    [['--model-provider', 'together', '--skip-model-key'], /--skip-model-key/],
+  ]) {
+    const out = await h.agent(...args)
+    assert.equal(out.envelope.status, 'usage')
+    assert.match(out.data.message, said)
+  }
+  assert.ok(!existsSync(h.stateFile))
+})
+
+test('a scan says what the provider in use answered when the money is gone, and nothing of one switched off', async () => {
+  const health = error => ({ keyHealth: { state: 'no_credit', error, at: 1 } })
+  const said = {
+    listModels: [
+      { providerId: 'a', enabled: true },
+      { providerId: 'b', enabled: false },
+      { providerId: 'c', enabled: true },
+    ],
+    listProviders: [
+      { id: 'a', name: 'DeepInfra', ...health(POOR_SAYS) },
+      { id: 'b', name: 'OpenRouter', ...health('Old.') },
+      { id: 'c', name: 'Together', keyHealth: { state: 'ok' } },
+    ],
+  }
+  const request = async url => {
+    const result = said[NAMES.get(new URL(url).pathname.replace('/_serverFn/', ''))]
+    return { status: 200, headers: {}, text: JSON.stringify(encodePayload({ result }).t) }
+  }
+  const at = 'http://127.0.0.1:8000'
+  const conn = { url: at, origin: at, token: 'b'.repeat(64) }
+  const ctx = { env: {}, err: () => {}, request }
+  assert.equal(
+    await refusedCalls(ctx, conn),
+    `DeepInfra refused Kovo's last call to the AI model: ${POOR_SAYS}`,
+  )
+  const older = { ...ctx, request: async () => ({ status: 404, headers: {}, text: 'no' }) }
+  assert.equal(await refusedCalls(older, conn), '')
+})
+
+test('the hidden prompt names the provider, and no background process gets a key', async () => {
+  const written = []
+  const input = {
+    isTTY: true,
+    setRawMode: () => {},
+    pause: () => {},
+    removeListener: () => {},
+    on: (_event, listen) => queueMicrotask(() => listen(`${KEY}\r`)),
+    resume: () => {},
+  }
+  const output = { write: text => void written.push(text) }
+  const place = { provider: 'together', region: 'any' }
+  assert.deepEqual(await promptOpenRouterKey({ input, output, place }), { kind: 'key', key: KEY })
+  assert.equal(written[0], 'Together key: ')
+
+  const variables = MODEL_PROVIDERS.flatMap(provider => provider.variables)
+  const env = { ...Object.fromEntries(variables.map(variable => [variable, KEY])), PATH: '/bin' }
+  let child
+  const spawn = (_program, _args, options) => {
+    child = options.env
+    return { pid: 7, unref: () => {} }
+  }
+  const ports = { platform: 'linux', execPath: 'node', cwd: () => '/', spawn, spawnSync: spawn }
+  startDetachedNode({ entry: 'x.mjs', payload: {}, env }, ports)
+  assert.deepEqual(child, { PATH: '/bin' })
+})
