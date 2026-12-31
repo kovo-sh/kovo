@@ -8,8 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { checkService } from '../packages/cli/assets/lab-workos/check.mjs'
 import { toldApp } from '../packages/cli/assets/lab-workos/events.mjs'
-import { CHECK_EMAIL } from '../packages/cli/assets/lab-workos/users.mjs'
 import { SIGN_IN_SERVICES } from '../packages/cli/src/lab-sign-in-services.mjs'
 import { eventsNotTaken } from '../packages/cli/src/lab-sign-in-events.mjs'
 import { partsOf } from './helpers/lab-firebase-rig.mjs'
@@ -66,13 +66,12 @@ test('an app that fills its tables from events alone knows the lab accounts once
   for (const [id, row] of rows.user)
     assert.deepEqual((await lab.manage(`GET ${USERS}/${id}`)).body, row)
 
-  // Told once: not after a restart, and an account that is new in the lab file is. Kovo's own is nobody's business.
+  // Told once: not after a restart, and an account that is new in the lab file is. What Kovo's check makes is nobody's business.
   await settled(lab)
   const cy = { email: 'cy@app-a.test', password: 'made-up password of Cy' }
   await lab.restart({ accounts: [...APP.accounts, cy] })
-  const check = { email: CHECK_EMAIL, password: 'made-up password', email_verified: true }
-  const { body: own } = await lab.manage(`POST ${USERS}`, check)
-  await lab.manage(`DELETE ${USERS}/${own.id}`)
+  const ask = async ({ path, ...more }) => ({ body: null, ...(await lab.ask(path, more)) })
+  assert.equal((await checkService({ settings: lab.settings(), ask })).kind, 'asked')
   const { body: made } = await lab.manage('POST /organizations', { name: 'Gamma' })
   await app.until(got => got.length === LAB_FILE.length + 2)
   const [forCy, forMade] = app.taken().slice(LAB_FILE.length)

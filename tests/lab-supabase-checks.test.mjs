@@ -74,7 +74,7 @@ async function prove({
       if (args[0] === 'ps') return { code: 0, stdout: 'db0001\n', stderr: '' }
       if (args[1] === 'db0001') return policies
       if (args[2] === 'db0001') return db(args.at(-1))
-      const lab = { ...KEYS, signing, account: ACCOUNT, emailSignIn, now }
+      const lab = { ...KEYS, signing, accounts: [ACCOUNT], emailSignIn, now }
       const answers = JSON.parse(gatewayStdout(lab, options.input)).map(a => tamper(a, asked++))
       return { code: 0, stdout: JSON.stringify(answers), stderr: '' }
     },

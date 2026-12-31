@@ -198,6 +198,17 @@ test(
     await seesItsOwn()
     await left()
 
+    // The app removes its accounts and organizations: the check of a boot and of a restart needs none of them.
+    // The notes stay for the steps below.
+    await lab.sql('alter table notes drop constraint notes_organization_fkey')
+    for (const start of [lab.boot, lab.restore]) {
+      await lab.sql('delete from neon_auth.organization; delete from neon_auth."user"')
+      if (start === lab.restore) await lab.stop()
+      const without = await start()
+      assert.equal(without.kind, 'ready', JSON.stringify(without, null, 1))
+      assert.equal(without.credentialChecks.length, 11)
+    }
+
     lab.write(block('another-password'))
     const wrong = await lab.boot()
     assert.equal(wrong.kind, 'failed')

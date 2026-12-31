@@ -11,9 +11,13 @@ import {
 import { isObject } from '../lab-sign-in/jwt.mjs'
 import { pageOf } from './lists.mjs'
 import { failed, optional, required, timeText, wrongField } from './sessions.mjs'
-import { endSessions, newNumber, newOrganization } from './store.mjs'
+import { endSessions, newNumber, newOrganization, numberFrom } from './store.mjs'
 
 /** @typedef {import('./fields.mjs').Fields} Fields */
+
+/** The organization of Kovo's own check. Its id follows from its `external_id`, so that the next check finds one that a stopped check left. */
+export const CHECK_ORGANIZATION = 'kovo-lab-check'
+export const CHECK_ORGANIZATION_ID = numberFrom('org', CHECK_ORGANIZATION)
 
 const KEPT = ['name', 'external_id', 'metadata', 'allow_profiles_outside_organization']
 
@@ -129,11 +133,12 @@ export function createOrganizations({ store, now }) {
     /** @param {Fields} asked */
     create(asked) {
       assertKept(asked, KEPT, 'an organization')
+      const externalId = externalIdOf(asked)
       const organization = newOrganization(
         {
-          id: `org_${newNumber()}`,
+          id: externalId === CHECK_ORGANIZATION ? CHECK_ORGANIZATION_ID : `org_${newNumber()}`,
           name: nameOf(asked),
-          externalId: externalIdOf(asked),
+          externalId,
           metadata: metadataAfter({}, asked),
           allowsOutsideProfiles: flag(asked, 'allow_profiles_outside_organization') ?? false,
         },

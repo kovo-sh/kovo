@@ -27,7 +27,8 @@ export type SupabaseLab = {
   now: number
   s3AccessKeyId: string
   s3SecretAccessKey: string
-  account: { email: string; password: string; id: string }
+  /** Those that can sign in. */
+  accounts: { email: string; password: string; id: string }[]
   /** Whether Auth lets accounts sign in by email. */
   emailSignIn: boolean
 }
@@ -109,8 +110,8 @@ function answerOf(lab: SupabaseLab, base: string, request: Request): Answer {
   if (path.startsWith('/auth/v1/token')) {
     if (!lab.emailSignIn) return answer(422, 'email_provider_disabled')
     const { email, password } = JSON.parse(body ?? '{}')
-    const known = email === lab.account.email && password === lab.account.password
-    return known ? answer(200, null, lab.account.id) : answer(400, 'invalid_credentials')
+    const known = lab.accounts.find(own => own.email === email && own.password === password)
+    return known ? answer(200, null, known.id) : answer(400, 'invalid_credentials')
   }
   if (path.startsWith('/storage/v1/object/sign/')) {
     const { pathname, searchParams } = new URL(path, base)
@@ -144,3 +145,37 @@ export const DB_REFUSED = {
 /** The database container's answer to a `docker exec`: every sign-in refused, and no policy lets `anon` add a bucket. */
 export const databaseAnswer = (args: string[]) =>
   args.includes('-i') ? DB_REFUSED : { code: 0, stdout: '0\n', stderr: '' }
+
+/**
+ * The database as Kovo's own account for the checks is made in it (`packages/cli/src/lab-supabase-check-account.mjs`). `accounts`: that
+ * one while it is there; `told`: what of the app would hear of it; `failing`: the SQL the database refuses. `answer` is null for a
+ * `docker exec` that is about something else.
+ */
+export function checkAccountDatabase({
+  told = '',
+  failing = { test: () => false },
+}: { told?: string; failing?: { test: (sql: string) => boolean } } = {}) {
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+  const state = {
+    accounts: [] as SupabaseLab['accounts'],
+    made: 0,
+    sql: [] as string[],
+    answer(args: string[], input: unknown) {
+      if (!args.includes('psql') || !args.includes('supabase_admin')) return null
+      const sql = String(input)
+      state.sql.push(sql)
+      if (failing.test(sql)) return { code: 1, stdout: '', stderr: 'psql:<stdin>:3: ERROR:  no' }
+      if (sql.includes('pg_trigger')) return ok(told)
+      if (sql.includes('insert into auth.users')) {
+        const [, password = ''] = /crypt\('(\w+)'/.exec(sql) ?? []
+        const [, id = '', email = ''] =
+          /'([\w-]{36})', 'authenticated', 'authenticated', '([^']+)'/.exec(sql) ?? []
+        state.accounts = [{ email, password, id }]
+        state.made++
+      }
+      if (sql.includes('delete from auth.users')) state.accounts = []
+      return ok()
+    },
+  }
+  return state
+}
