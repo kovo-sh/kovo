@@ -208,6 +208,8 @@ export interface RuntimeJarSnapshotHandle {
  * `vault_atom` (recall-a86a57f88a) records none either: the persona read presents that one vault credential alone.
  * `omit_atoms` records none either: the hop leaves the `omit` credentials out, on a frozen fork of the
  * `frozenForkFromJarId` round session key's jar and with that session's own login.
+ * `made_up_twin` records none either: an anonymous read carries the credentials of the persona `personaHandle` with
+ * made-up values, on a jar of its own. Whatever it is served, anyone who sends any credential is served.
  */
 export type RuntimeHostCookieCustody =
   | { readonly kind: 'raw_cookie' }
@@ -223,6 +225,7 @@ export type RuntimeHostCookieCustody =
       readonly omit: readonly RuntimeHostOmitCredentialAtom[]
       readonly frozenForkFromJarId: string
     }
+  | { readonly kind: 'made_up_twin'; readonly personaHandle: string }
 
 /**
  * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof

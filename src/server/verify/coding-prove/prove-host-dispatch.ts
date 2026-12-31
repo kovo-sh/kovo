@@ -15,6 +15,7 @@ import { hopJarLineageOf } from '../../boundary/transport/broker-response-custod
 import { sendWithOriginDownResend } from './choreography/spine.ts'
 import {
   closeCredentialFreeRedirect,
+  type AnonControlLane,
   runIsolatedAnonControl,
   withoutForeignAntiForgery,
 } from './choreography/anon-control.ts'
@@ -658,16 +659,18 @@ function hostRideAutoReauthOf(core: ProveHostCore, persona: string): 'broker' | 
  * edge 52x) is no control verdict, so it earns the registered resend budget (`HOST_CONTROL_ORIGIN_DOWN_RESENDS`;
  * never a loop; 2xx / 4xx / 500 stand). An anonymous send on the `control` jar rides the jar its origin's warm-up
  * left it ({@link anonControlJarOf}: the round's `unarmed` jar once that warm-up armed no anti-forgery pair). A pre-probe
- * arm inherits its probe hop's universe through `dialSource`; a settlement-time control resolves the round's.
+ * arm inherits its probe hop's universe through `dialSource`; a settlement-time control resolves the round's. A
+ * `made_up_twin` lane sends no jar of the round's: the broker gives the made-up account one of its own.
  */
 async function sendHostControl(
   core: ProveHostCore,
   state: RoundState,
   persona: string,
   req: ProveHttpRequest,
-  jar: 'round' | RoundEphemeralJarClass,
+  lane: 'round' | AnonControlLane,
   dialSource: HopDialSource,
 ): Promise<RecordedRoundExchange> {
+  const jar = typeof lane === 'string' ? lane : 'absent'
   const rides =
     jar === 'control' && persona === ANONYMOUS_PERSONA && URL.canParse(req.url)
       ? await anonControlJarOf(state, new URL(req.url).origin, surfaceDialOf(state, dialSource))
@@ -697,23 +700,28 @@ async function sendHostControl(
           sentAs => nonceRecipientOf(core, sentAs),
         )),
         sessionKey,
+        ...(typeof lane === 'string' ? {} : { hostCookieCustody: lane }),
       }),
     e => classifyTargetLoadStatus(e.status) === 'origin_down',
     () => core.onCounter?.('coding_prove.anon_control.origin_down_resend'),
   )
 }
 
-/** One settlement-time anonymous send. The `absent` jar is released once answered: no absent-object control shares it. */
+/**
+ * One settlement-time anonymous send. The `absent` jar is released once answered: no absent-object control and no made-up
+ * twin shares it.
+ */
 async function sendAnonControl(
   core: ProveHostCore,
   state: RoundState,
   req: ProveHttpRequest,
-  jar: RoundEphemeralJarClass,
+  lane: AnonControlLane,
 ): Promise<RecordedRoundExchange> {
   try {
-    return await sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar, ROUND_DIAL)
+    return await sendHostControl(core, state, ANONYMOUS_PERSONA, req, lane, ROUND_DIAL)
   } finally {
-    if (jar === 'absent') core.wire.endSession(roundEphemeralJarSessionKey(state.session, jar))
+    if (lane === 'absent' || typeof lane !== 'string')
+      core.wire.endSession(roundEphemeralJarSessionKey(state.session, 'absent'))
   }
 }
 

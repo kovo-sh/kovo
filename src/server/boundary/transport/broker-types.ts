@@ -179,6 +179,11 @@ export interface BrokerHttpRequest {
    */
   readonly hostOmitCredentialAtoms?: readonly HostOmitCredentialAtom[]
   /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this anonymous read is sent with the
+   * credentials of that persona, their values made up (`madeUpTwinExchangeOf`). It speaks for nobody.
+   */
+  readonly hostMadeUpTwinOf?: string
+  /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.
    */
