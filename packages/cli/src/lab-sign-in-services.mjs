@@ -4,19 +4,21 @@
 //
 //   service   a strict copy of the vendor's on Kovo's own Node image, without root and without a port on this computer. Its program is
 //             `assets/lab-<name>/` (`server.mjs`, and `check.mjs` for the check). The engine may not see the files of this computer, so
-//             program, settings and certificate come read-only over `kovo-trust` (`lab-egress.mjs`). Its data is in a volume of the lab
+//             program, settings and certificate come read-only over `kovo-trust` (`lab-egress.mjs`). Its data is in a volume of the lab,
+//             or in the lab's own database: then it starts after that, and what that waits for does not wait for the service
 //   hosts     each leads to one service. An entry takes a host from the lab's own sign-in provider (`lab-idp.mjs`) when both have it.
 //             Two entries that share one cannot be in the same lab, and Kovo refuses that before anything is written or started
 //   change    a label on the service holds a hash of the block: a restart runs what the boot recorded, so a changed block needs a boot
 //   check     `lab-sign-in-checks.mjs`, at every boot and restart
 //   names     no lab file may use those of an entry's containers and volumes, and Kovo knows its own by them ({@link signInContainers})
-//   accounts  of the block, `<name>.accounts`: `kovo persona add --all-lab-accounts` adds them (`persona-add-lab-accounts.mjs`)
+//   accounts  of the block (`accountsAt`): `kovo persona add --all-lab-accounts` adds them (`persona-add-lab-accounts.mjs`)
 //
 // A lab without such a block gets nothing of all this, and Docker is asked nothing more.
 import { createHash } from 'node:crypto'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
 import { HARDENED, listensOn } from './lab-ext.mjs'
 import { FIREBASE } from './lab-firebase.mjs'
+import { NEON } from './lab-neon.mjs'
 import { programFiles } from './lab-program-files.mjs'
 import { WORKOS } from './lab-workos.mjs'
 
@@ -42,6 +44,12 @@ import { WORKOS } from './lab-workos.mjs'
  * @typedef {{ name: string, what: string }} OwnVolume `what`: "which Kovo gives ..."
  * @typedef {{ kind: 'accounts', accounts: { email: string, password: string, persona?: unknown }[] }
  *   | { kind: 'invalid', reason: string }} ServiceAccounts
+ * @typedef {{ what: string, get: (engine: import('./lab-network.mjs').LabEngine, override: string,
+ *   onDownload: import('./lab-own-images.mjs').OnDownload) => Promise<import('./lab-shared-downloads.mjs').DownloadReady> }}
+ *   ServiceDownload `what`: "checking ..."; `override`: what `compose up` gets
+ * @typedef {{ before: string[], service: { environment?: Record<string, string>, depends_on?: Record<string, { condition: string }>,
+ *   volumes?: object[] }, volumes: Record<string, object> }} ServiceContainer `before`: the services of the lab file that start before
+ *   this one and so do not wait for it; `service`: what its container has beside what each has; `volumes`: those it needs for that
  */
 
 /**
@@ -52,9 +60,12 @@ import { WORKOS } from './lab-workos.mjs'
  *   product: string,
  *   read: (repo: string) => { kind: 'off' } | { kind: 'invalid', reason: string } | On,
  *   alsoReads: (on: On) => { what: string, text: string }[],
- *   makeKeys: (on: On) => void,
+ *   makeKeys: (on: On, repo: string) => void,
  *   service: string,
- *   volume: string,
+ *   volume: string | null,
+ *   download: (on: On) => ServiceDownload | null,
+ *   container: (on: On, model: any) => ServiceContainer,
+ *   mistake: OwnContainer['mistake'],
  *   program: string[],
  *   settings: (on: On, place: ServicePlace) => object,
  *   routes: (on: On, signInRoutes: FakeRoute[]) => FakeRoute[],
@@ -62,6 +73,7 @@ import { WORKOS } from './lab-workos.mjs'
  *   beside: (on: On) => Beside[],
  *   more: { containers: OwnContainer[], volumes: OwnVolume[] },
  *   signInVia: 'form' | 'sso',
+ *   accountsAt: string,
  *   accounts: (repo: string) => ServiceAccounts,
  *   refuses: (on: On, model: any) => LabFit,
  *   report: (on: On) => { untested: string[], note: string },
@@ -71,12 +83,15 @@ import { WORKOS } from './lab-workos.mjs'
  *   `product`: "the app signs in with ...";
  *   `read`: the block, checked. `on.block` is what of it the service is started from;
  *   `alsoReads`: files of the repo that count as a part of the block;
- *   `makeKeys`: puts what the app and the service share into `.kovo/.env`, once, before Compose reads that file;
+ *   `makeKeys`: puts what the app and the service share into `.kovo/.env` of the repo, once, before Compose reads that file;
+ *   `volume`: with its data, null when it keeps none itself;
+ *   `download`: what it runs on beside Kovo's Node image and gets once for all labs, null for nothing;
  *   `program`: what the service runs and imports, from `assets/`;
  *   `routes`: every host it answers for. It gets those of the lab's sign-in provider, and answers for the ones it takes from them;
  *   `appFolders`: folders of its volume that every service of the lab file finds read-only `at` a path;
  *   `more`: every container and volume that `beside` may add, whatever the block says;
  *   `signInVia`: where the accounts sign in, on the app's own form or on a sign-in page of the lab;
+ *   `accountsAt`: where `.kovo/lab.json` lists them;
  *   `accounts`: those of the block that can sign in, none without the block;
  *   `refuses`: a lab file that turns on what the vendor does not do
  */
@@ -86,23 +101,24 @@ import { WORKOS } from './lab-workos.mjs'
  * An entry's module leads back to this one, so whoever needs an entry by itself imports this module before it.
  * @type {SignInService<any>[]}
  */
-export const SIGN_IN_SERVICES = [FIREBASE, WORKOS]
+export const SIGN_IN_SERVICES = [FIREBASE, NEON, WORKOS]
 
 /**
  * Every container the services may run in a lab. A function, like {@link signInVolumes}: `lab-egress.mjs` and this module import each other.
  * @returns {OwnContainer[]}
  */
-export const signInContainers = () => SIGN_IN_SERVICES.flatMap(({ name, label, product, service, more }) => [
+export const signInContainers = () => SIGN_IN_SERVICES.flatMap(({ name, label, product, service, mistake, more }) => [
   {
     name: service, what: `the ${label} service it runs`, turnOn: `\`${name}\` in .kovo/lab.json if the app signs in with ${product}`,
-    failing: `Kovo's ${label} service`, endsWith: null, mistake: null,
+    failing: `Kovo's ${label} service`, endsWith: null, mistake,
   },
   ...more.containers,
 ])
 
 /** Every volume they may have. @returns {OwnVolume[]} */
 export const signInVolumes = () =>
-  SIGN_IN_SERVICES.flatMap(({ label, volume, more }) => [{ name: volume, what: `the accounts of its ${label} service` }, ...more.volumes])
+  SIGN_IN_SERVICES.flatMap(({ label, volume, more }) =>
+    [...(volume === null ? [] : [{ name: volume, what: `the accounts of its ${label} service` }]), ...more.volumes])
 
 /** In the image this folder belongs to the user `node`, and a new volume there takes that over: the service needs no root. */
 const HOME = '/home/node'
@@ -150,10 +166,13 @@ export function readSignInServices(repo) {
   return { kind: 'read', services }
 }
 
-/** Make what the services and the app share, before the lab file is read. @param {ServiceOn[]} services */
-export function makeServiceKeys(services) {
-  for (const { entry, on } of services) entry.makeKeys(on)
+/** Make what the services and the app share, before the lab file is read. @param {string} repo host path @param {ServiceOn[]} services */
+export function makeServiceKeys(repo, services) {
+  for (const { entry, on } of services) entry.makeKeys(on, repo)
 }
+
+/** What the services get once for all labs. @param {ServiceOn[]} services @returns {ServiceDownload[]} */
+export const serviceDownloads = services => services.flatMap(({ entry, on }) => entry.download(on) ?? [])
 
 /**
  * Where the lab's sign-in hosts lead: the routes of its sign-in provider, and those of the services, which take a host both have.
@@ -193,7 +212,8 @@ export function withServiceFiles(transparent, services, lab) {
 }
 
 /**
- * Add the services to the `compose up` override. Every service of the lab file waits for them and finds what they have for the app.
+ * Add the services to the `compose up` override. Every service of the lab file waits for them and finds what they have for the app,
+ * but for those that a service itself waits for.
  * `egressOverride` puts them on the lab networks and mounts their files.
  * @param {string} aliases the override's services so far, JSON @param {any} model the lab file's normalized model
  * @param {ServiceOn[]} services @param {TransparentPlan} transparent {@link withServiceFiles} @returns {string}
@@ -208,10 +228,11 @@ export function withSignInServices(aliases, model, services, transparent) {
     const { entry, on } = service
     const beside = entry.beside(on)
     const waitedFor = Object.assign({ [entry.service]: HEALTHY }, ...beside.map(other => other.waitedFor))
+    const container = entry.container(on, model)
     const folders = entry.appFolders.map(({ folder, at }) => ({
       type: 'volume', source: entry.volume, target: at, read_only: true, volume: { subpath: folder, nocopy: true },
     }))
-    for (const name of Object.keys(model.services)) {
+    for (const name of Object.keys(model.services).filter(name => !container.before.includes(name))) {
       const own = (composed[name] ??= {})
       own.depends_on = { ...own.depends_on, ...waitedFor }
       own.volumes = [...(own.volumes ?? []), ...folders]
@@ -227,10 +248,14 @@ export function withSignInServices(aliases, model, services, transparent) {
       user: 'node',
       entrypoint: run(entry, 'server.mjs'),
       labels: labelsOf(entry.service),
-      volumes: [{ type: 'volume', source: entry.volume, target: HOME }],
+      ...container.service,
+      volumes: [
+        ...(entry.volume === null ? [] : [{ type: 'volume', source: entry.volume, target: HOME }]), ...(container.service.volumes ?? []),
+      ],
       healthcheck: listensOn(FAKE_TLS_PORT),
     }
-    parsed.volumes[entry.volume] = {}
+    if (entry.volume !== null) parsed.volumes[entry.volume] = {}
+    Object.assign(parsed.volumes, container.volumes)
     for (const other of beside) {
       const more = other.containers(labelsOf(other.service))
       Object.assign(composed, more.services)

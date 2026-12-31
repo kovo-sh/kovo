@@ -85,3 +85,19 @@ export function projectLabDataStores(
   if (storage.project(projectId).environment !== 'local-lab') return []
   return storage.boundaryRows.projectLabDataStores(projectId)
 }
+
+/** The vendor of its route (`NEON.routes` in `packages/cli/src/lab-neon.mjs`). */
+const NEON = 'neon'
+/** Its library hands this header on, so an app's own address gives such answers too. */
+const NEON_NOTE =
+  'Answers with `x-neon-ret-request-id: kovo-lab-...` come from Better Auth, which the lab runs as Neon Auth, and not from the app.'
+
+/** What a run is told of the services Kovo runs in the project's lab, as its last boot routed them; mostly nothing. */
+export function projectLabNotes(
+  storage: Pick<Store, 'project' | 'boundaryRows'>,
+  projectId: string,
+): readonly string[] {
+  const routes = projectLabVendorRoutes(storage, projectId)
+  const hosts = routes.kind === 'gate' ? routes.hosts : []
+  return hosts.some(({ vendor }) => vendor === NEON) ? [NEON_NOTE] : []
+}

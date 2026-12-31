@@ -51,7 +51,7 @@ import {
 import { readCompleteBrokerBody } from '../boundary/transport/broker-response-custody.ts'
 import { sessionScopeKey } from '../core/auth/principal-binding.ts'
 import { carriesBrokerCutMark } from '../core/http/stream-horizon.ts'
-import { projectLabDataStores } from '../boundary/custody/lab-vendor-routes.ts'
+import { projectLabDataStores, projectLabNotes } from '../boundary/custody/lab-vendor-routes.ts'
 import { deriveObservedAuthCustodyFacts } from '../boundary/auth/observed-custody-manifest.ts'
 import { bindProberIdentityPort } from '../verify/fact-log-prober-identity.ts'
 import {
@@ -516,6 +516,7 @@ export function buildV9LiveSeam(
       ],
       phase0SpecDocuments: phase0Specs.primaryDocuments,
       labDataStores: projectLabDataStores(host.storage, run.projectId), // `kovo lab boot`: one line of the run facts
+      labNotes: projectLabNotes(host.storage, run.projectId), // the same: one line each
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
