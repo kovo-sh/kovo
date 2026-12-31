@@ -115,7 +115,10 @@ test('the same answers are quiet for the version Neon names', async t => {
 test('no answer is "not checked", and does not hide what the other source says', async t => {
   const [none, oneOfTwo] = await Promise.all([
     drift(t, '1.7.31', {}),
-    drift(t, '1.7.12', { [NEON]: `# @neon/auth\n\n${RELEASE_0_8}`, [NPM]: NOTICES.replace('<1.7.16', '~1.7') }),
+    drift(t, '1.7.12', {
+      [NEON]: `# @neon/auth\n\n${RELEASE_0_8}`,
+      [NPM]: NOTICES.replace('<1.7.16', '~1.7'),
+    }),
   ])
   assert.equal(none.code, 2)
   assert.equal(none.ok, false)

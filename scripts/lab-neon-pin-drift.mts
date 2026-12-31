@@ -17,6 +17,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+// @ts-expect-error untyped zero-dependency CLI module
 import { compareVersions } from '../packages/cli/src/version.mjs'
 
 /** The time a request gets, as in `idp-shape-drift.mts`. */
@@ -107,7 +108,9 @@ function noticesFor(pins: Pins, answer: unknown): Finding[] {
   return Object.entries(answer).flatMap(([name, notices]) => {
     const versions = pins.get(name)
     if (versions === undefined || !Array.isArray(notices))
-      throw new Error(`the answer has no list of notices for a package we asked about: ${JSON.stringify(name)}`)
+      throw new Error(
+        `the answer has no list of notices for a package we asked about: ${JSON.stringify(name)}`,
+      )
     return notices.flatMap((notice: unknown): Finding[] => {
       const { vulnerable_versions: affected, title, url } = isRecord(notice) ? notice : {}
       if (typeof affected !== 'string' || typeof title !== 'string' || typeof url !== 'string')
@@ -167,7 +170,8 @@ async function check(source: string, ask: Promise<Finding[]>): Promise<Outcome> 
   try {
     return { kind: 'checked', findings: await ask }
   } catch (error) {
-    const cause = error instanceof Error && error.cause !== undefined ? `: ${String(error.cause)}` : ''
+    const cause =
+      error instanceof Error && error.cause !== undefined ? `: ${String(error.cause)}` : ''
     return { kind: 'not_checked', source, reason: `${String(error)}${cause}` }
   }
 }
