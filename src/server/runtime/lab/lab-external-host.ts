@@ -33,6 +33,7 @@ import { createServer as createNetServer } from 'node:net'
 import type { AddressInfo, Server as NetServer, Socket } from 'node:net'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { assertNever } from '../../../shared/run-status.ts'
 import { unixSocketPathOverflow } from '../../core/config/unix-socket-path.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
@@ -131,6 +132,34 @@ type Listener =
   | { kind: 'http'; server: HttpServer }
   | { kind: 'net'; server: NetServer; sockets: Set<Socket> }
 
+/** No write is under way. `on_change`: each change starts one, and `onError` hears it fail. */
+type Resting =
+  | { readonly kind: 'on_request' }
+  | { readonly kind: 'on_change'; readonly onError: (err: unknown) => void }
+
+/**
+ * Who saves the state file, and when. `again`: a change came after the write under way began, so one more follows.
+ * `done` settles after the last of them. `signIn` is independent of all this: the listeners ask it in every phase.
+ */
+type HostState = { readonly signIn: LabIdp | null } & (
+  | Resting
+  | {
+      readonly kind: 'writing'
+      readonly again: boolean
+      readonly done: Promise<void>
+      readonly onError: (err: unknown) => void
+    }
+  /** {@link LabExternalServicesHost.close} or a new `persistOnChange` came during a write: `next` starts after it. */
+  | {
+      readonly kind: 'finishing'
+      readonly again: boolean
+      readonly done: Promise<void>
+      readonly next: Resting
+    }
+  /** Another process took over the state file and the sockets. `done`: a write that had begun before that is over. */
+  | { readonly kind: 'disowned'; readonly done: Promise<void> }
+)
+
 export class LabExternalServicesHost {
   readonly oidc: MockOidcProvider
   readonly smtp: MockSmtpInbox
@@ -141,12 +170,7 @@ export class LabExternalServicesHost {
   readonly #runtime: LabExternalHostRuntime
   readonly #listeners: Listener[] = []
   readonly #cloneScopes = new Set<LabExtCloneScope>()
-  #signIn: LabIdp | null = null
-  /** Called after every request or mail command that may have changed the state ({@link persistOnChange}). */
-  #changed: () => void = () => {}
-  #saving: Promise<void> | null = null
-  /** Another process took over the state file and the sockets: this host must not touch either again. */
-  #disowned = false
+  #state: HostState = { kind: 'on_request', signIn: null }
   readonly #socketPaths: string[] = []
   readonly #faults: LabExternalListenerFaults = {
     oidc: { count: 0, lastMessage: null },
@@ -245,8 +269,12 @@ export class LabExternalServicesHost {
     }
     const host = new LabExternalServicesHost(state, runtime, services)
     if (state.signIn !== undefined)
-      host.#signIn = LabIdp.restore(state.signIn, host.#signInOptions())
+      host.#serveSignIn(LabIdp.restore(state.signIn, host.#signInOptions()))
     return host
+  }
+
+  #serveSignIn(signIn: LabIdp | null): void {
+    this.#state = { ...this.#state, signIn }
   }
 
   #signInOptions() {
@@ -263,11 +291,12 @@ export class LabExternalServicesHost {
    * ledger and unchanged accounts are kept.
    */
   applySignIn(config: LabIdpConfig | null): void {
-    const previous = this.#signIn?.snapshot() ?? null
-    if (config !== null) this.#signIn = LabIdp.configure(config, previous, this.#signInOptions())
+    const previous = this.#state.signIn?.snapshot() ?? null
+    if (config !== null)
+      this.#serveSignIn(LabIdp.configure(config, previous, this.#signInOptions()))
     else if (previous !== null) {
       this.oidc.replaceRegistrations([], [])
-      this.#signIn = null
+      this.#serveSignIn(null)
     }
   }
 
@@ -276,23 +305,79 @@ export class LabExternalServicesHost {
    * `onError` hears a failed write; the next change tries again.
    */
   persistOnChange(onError: (err: unknown) => void): void {
-    let pending = false
-    const drain = async (): Promise<void> => {
-      while (pending) {
-        pending = false
-        await this.persist().catch(onError)
-      }
-      this.#saving = null
-    }
-    this.#changed = () => {
-      pending = true
-      this.#saving ??= drain()
-    }
+    void this.#rest({ kind: 'on_change', onError })
   }
 
   /** Give up the state file and the sockets without writing or removing them: their next holder already has them. */
   disown(): void {
-    this.#disowned = true
+    const done = this.#rest({ kind: 'on_request' })
+    this.#state = { kind: 'disowned', signIn: this.#state.signIn, done }
+  }
+
+  /** Go to `next`, after the write under way if there is one; the promise settles when that write is over. */
+  #rest(next: Resting): Promise<void> {
+    const state = this.#state
+    const { signIn } = state
+    switch (state.kind) {
+      case 'on_request':
+      case 'on_change':
+        this.#state = { ...next, signIn }
+        return Promise.resolve()
+      case 'writing':
+      case 'finishing':
+        this.#state = { kind: 'finishing', signIn, again: state.again, done: state.done, next }
+        return state.done
+      case 'disowned':
+        return state.done
+      default:
+        return assertNever(state)
+    }
+  }
+
+  /** Called after every request or mail command that may have changed the state ({@link persistOnChange}). */
+  #changed(): void {
+    const state = this.#state
+    switch (state.kind) {
+      case 'on_change': {
+        const done = this.#write(state.onError)
+        this.#state = { ...state, kind: 'writing', again: false, done }
+        return
+      }
+      case 'writing':
+        this.#state = { ...state, again: true }
+        return
+      case 'on_request':
+      case 'finishing':
+      case 'disowned':
+        return
+      default:
+        return assertNever(state)
+    }
+  }
+
+  async #write(onError: (err: unknown) => void): Promise<void> {
+    do await this.persist().catch(onError)
+    while (this.#writesAgain())
+  }
+
+  /** One write is over: whether another follows it. */
+  #writesAgain(): boolean {
+    const state = this.#state
+    const { signIn } = state
+    switch (state.kind) {
+      case 'writing':
+      case 'finishing':
+        if (state.again) this.#state = { ...state, again: false }
+        else if (state.kind === 'finishing') this.#state = { ...state.next, signIn }
+        else this.#state = { kind: 'on_change', signIn, onError: state.onError }
+        return state.again
+      case 'on_request':
+      case 'on_change':
+      case 'disowned':
+        return false
+      default:
+        return assertNever(state)
+    }
   }
 
   /** Listener faults observed so far (handler exceptions, client socket errors). */
@@ -305,7 +390,7 @@ export class LabExternalServicesHost {
     if (this.#listeners.length > 0) throw new Error('lab external host: already started')
     const socketMode = await socketModeForDir(this.#runtime.socketDir)
     return {
-      oidc: await this.#bindHttp('oidc', socketMode, req => this.#handleOidc(req, this.#signIn)),
+      oidc: await this.#bindHttp('oidc', socketMode, req => this.#handleOidc(req, this.#state.signIn)),
       smtp: await this.#bindSmtp(socketMode),
       http: await this.#bindHttp('http', socketMode, (req, peer) => this.http.handle(req, peer)),
     }
@@ -325,7 +410,7 @@ export class LabExternalServicesHost {
     const sensors = new LabPhysicalSensorJournal(budget, nowMs, processHostOrderClock())
     const smtp = MockSmtpInbox.create(budget, nowMs, sensors)
     const http = MockHttpSink.create(budget, nowMs, sensors)
-    const signIn = this.#signIn?.forClone() ?? null
+    const signIn = this.#state.signIn?.forClone() ?? null
     const listeners = new RunScope()
     const scope: LabExtCloneScope = {
       clone,
@@ -362,7 +447,8 @@ export class LabExternalServicesHost {
 
   /** Atomically writes the full state (`write tmp` -> `chmod 0600` -> `rename`). */
   async persist(): Promise<void> {
-    if (this.#disowned) return
+    const { kind, signIn } = this.#state
+    if (kind === 'disowned') return
     const state: z.infer<typeof stateFileSchema> = {
       version: 1,
       issuer: this.#seed.issuer,
@@ -371,7 +457,7 @@ export class LabExternalServicesHost {
       oidc: this.oidc.snapshot(),
       smtp: this.smtp.snapshot(),
       http: this.http.snapshot(),
-      ...(this.#signIn === null ? {} : { signIn: this.#signIn.snapshot() }),
+      ...(signIn === null ? {} : { signIn: signIn.snapshot() }),
     }
     const tmp = `${this.#runtime.statePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
     await writeFile(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' })
@@ -399,9 +485,9 @@ export class LabExternalServicesHost {
       ),
     )
     const sockets = this.#socketPaths.splice(0)
-    if (!this.#disowned) await Promise.all(sockets.map(path => rm(path, { force: true })))
-    this.#changed = () => {}
-    await this.#saving
+    if (this.#state.kind !== 'disowned')
+      await Promise.all(sockets.map(path => rm(path, { force: true })))
+    await this.#rest({ kind: 'on_request' })
     await this.persist()
   }
 
