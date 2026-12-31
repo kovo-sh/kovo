@@ -190,6 +190,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-36 [ref:databases] Which databases keep data only in memory, need a memory setting, or cannot make the app's database. «DynamoDB Local and the Firestore emulator keep all data in memory by default» «SQL Server cannot make the app's database by itself»
 - S4-37 [ref:databases] SQL Server's licence terms are the user's decision: ask before writing the line. «only the user can decide that, so ask before you write that line»
 - S4-38 [ref:databases] The Firestore emulator is empty after a restart: boot with `--force`, which runs the seed again. «`kovo lab boot --force --json`»
+- S4-60 [ref:databases] Kovo runs Firestore itself; an emulator of the app's own is only for what that lacks. «**Kovo runs Firestore itself: turn it on as "Firestore" in `kovo guide firebase` says» «asks without a token»
 - S4-39 [ref:lab-file] Fresh, made-up data; which page has the database. «never a copy of a real one» «For any other database that runs in a container, read `kovo guide databases`.»
 - S4-40 [core] Read the databases page for any database but Postgres and SQLite. «When the app's database is neither Postgres nor SQLite»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
@@ -334,6 +335,10 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-20 [ref:external-services] The vendor page leads there for pages and the calls of the app's server, and to Google's emulator for the rest. «"Firestore" in `kovo guide firebase`»
 - FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
 - FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.» «when saving takes longer than the lab has to stop»
+- FB-23 [ref:firebase] Rules that the user pastes go into a file of their own, and how the lab file names it. «as `.kovo/firestore.rules`» «`"firestore": { "rules": ".kovo/firestore.rules" }`»
+- FB-24 [ref:firebase] A crash is told at the next start, and the server comes back by itself. «After each of these the next start warns since when changes are lost: tell the user.» «it starts again within seconds and has its data»
+- FB-25 [ref:firebase] The service account in one variable, and in three. «FIREBASE_SERVICE_ACCOUNT=» «the project id, the email address and the private key in three variables» «$$(key private_key)»
+- FB-26 [ref:firebase] An app that insists on https: what a person sees in their own browser, and which settings help. «**Kovo's own browser is not affected**» «`FORCE_HTTPS` or `COOKIE_SECURE`»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
