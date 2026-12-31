@@ -348,6 +348,7 @@ export const NEON = Object.freeze({
   accountsAt: 'neon.auth.accounts',
   accounts: accountsOf,
   refuses,
+  events: () => null,
   report,
   warnings,
 })
