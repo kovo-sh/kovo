@@ -25,6 +25,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-copy-gate.mjs').CopiesWarning
  *       | import('./lab-address.mjs').AddressWarning
  *       | import('./lab-clerk.mjs').ClerkWarning
+ *       | import('./lab-installed-library.mjs').OldLibraryWarning
  *       | import('./lab-clerk-events.mjs').ForgottenUsersWarning
  *       | import('./nested-labs.mjs').StartWarning
  *       | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],

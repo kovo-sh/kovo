@@ -329,6 +329,19 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
 
+## Better Auth
+
+- BA-01 [core] When the app's own server runs Better Auth, read its page. «also read `kovo guide better-auth`»
+- BA-02 [ref:better-auth] `BETTER_AUTH_URL` is the lab's address; without it a production build's cookies are dropped. «**`BETTER_AUTH_URL` is the lab's address of the app**» «The lab is plain HTTP, so the browser drops them»
+- BA-03 [ref:better-auth] Which origins are trusted, and how to add one without a change of the code. «`BETTER_AUTH_TRUSTED_ORIGINS`»
+- BA-04 [ref:better-auth] The secret is made up and stays the same. «**`BETTER_AUTH_SECRET` is made up**» «a new one ends every session»
+- BA-05 [ref:better-auth] Mail goes to the catcher, Google through `signIn.google`. «Point the mailer they use at Kovo's mail catcher» «`/api/auth/callback/google`»
+- BA-06 [ref:better-auth] Three sign-ins in 10 seconds in production; a seed has to wait. «then answers 429 with `X-Retry-After`» «wait 10 seconds after every third one»
+- BA-07 [ref:better-auth] What a request without `Origin` says about a guard. «**A request without `Origin` that is refused proves no guard.**» «**One that passes is no flaw of the app.**»
+- BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `data.warnings`»
+- BA-09 [ref:external-services] Better Auth needs no fake. «Better Auth is no service but a library in the app»
+- BA-10 [ref:test-accounts] Its accounts come from the seed. «An app that runs Better Auth itself keeps its accounts in its own database»
+
 ## Lab boot
 
 - BT-01 [ref:lab-file] What Kovo refuses in a lab file. «any mount of the Docker socket (`docker.sock`)» «bind mounts, build contexts and env files outside the repo»

@@ -28,7 +28,8 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`. Firebase sign-in is not one either: read `kovo guide firebase`.
+   `kovo guide supabase`. Firebase sign-in is not one either: read `kovo guide firebase`. Better Auth is no service but a library in
+   the app, so it needs no fake: read `kovo guide better-auth`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
    small server yourself, when the app has a setting for the address:
