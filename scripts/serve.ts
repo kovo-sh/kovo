@@ -24,13 +24,13 @@ import {
 import {
   allowedOrigins, BodyTooLargeError, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin, isTopLevelDocumentNavigation,
   mime, openRouterReturnPathRegex, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession,
-  resolveListenHost, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
+  resolveListenHost, runOfPath, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
 import { admitTeamRequest } from './lib/serve-team-auth.ts'
 import { hardenHostProcess } from './lib/serve-host-hardening.ts'
-import { sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
+import { openWithoutToken, refuseSpentLink, sendBootstrapHandoff } from './lib/serve-bootstrap-hop.ts'
 import { parseDockerEngineEndpoint, sendServeHealth } from './lib/serve-docker-health.ts'
 import {
   consumeServeBootstrap, formatServePaths, prepareServeState, resolveServeStatePaths, writeServeBootstrapUrl,
@@ -238,7 +238,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         && (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true) || isTopLevelDocumentNavigation(req))
       ) {
         maybeRemindBootstrap(httpsCandidate.origin)
-        return rejectSession(res, { bootstrapActive: true, startedBy, hostHint: httpsCandidate.origin })
+        return rejectSession(res, { bootstrapActive: true, startedBy, runId: null, hostHint: httpsCandidate.origin })
       }
       return reject(res, 421, 'Unexpected host.')
     }
@@ -298,7 +298,8 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     const bootstrapCandidate = path.searchParams.get(bootstrapParam)
     if (method === 'GET' && bootstrapCandidate !== null) {
       const currentMs = now()
-      if (isBootstrapRateLimited(currentMs)) {
+      const signedIn = isSessionAuthorized(req.headers.cookie, token) && isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)
+      if (!signedIn && isBootstrapRateLimited(currentMs)) {
         return reject(res, 429, 'Too many bootstrap attempts. Try again in a minute.')
       }
       let authorized = false
@@ -310,8 +311,10 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         authorized = true
       }
       if (!authorized) {
+        // A link that is used or too old: a browser that is signed in needs no token.
+        if (signedIn) return openWithoutToken(res, path)
         recordFailedBootstrapAttempt(currentMs)
-        return reject(res, 401, 'Invalid or already consumed bootstrap secret.')
+        return refuseSpentLink(req, res, path, origin, { bootstrapActive: !bootstrapConsumed, startedBy })
       }
       // A token link opened from another site gets a same-origin hop page instead of a 303 (serve-bootstrap-hop.ts).
       return sendBootstrapHandoff(req, res, path, origin, sessionCookie(token, origin))
@@ -343,7 +346,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         return
       }
       if (method === 'GET' && path.pathname === '/') maybeRemindBootstrap(origin)
-      return rejectSession(res, { bootstrapActive: !bootstrapConsumed, startedBy })
+      return rejectSession(res, { bootstrapActive: !bootstrapConsumed, startedBy, runId: runOfPath(path.pathname) })
     }
     if (Number(req.headers['content-length'] ?? 0) > bodyLimit) return reject(res, 413, 'Request body is too large.')
 

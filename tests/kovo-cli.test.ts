@@ -1062,7 +1062,10 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
   const out = envelope.data
   assert.equal(out.failOn, 'high')
   assert.deepEqual(out.budget, { kind: 'custom', preset: null, usd: 1.5 })
-  assert.equal(out.url, `${fake.url}/runs/${RUN_ID}`)
+  const link = { url: `${fake.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)}`, expiresAt: '2026-12-02T00:05:00Z' }
+  assert.deepEqual(out.dashboardLink, link)
+  assert.deepEqual([...new Set(r.stdout.match(new RegExp(`${fake.url}[^\\s"]*`, 'g')))], [link.url], 'one address, and it signs in')
+  assert.match(out.message, / Open the full results: \S+ \(this link works once, until \d\d:\d\d [^)]+\)\.$/)
   assert.equal(readFileSync(sarif, 'utf8'), fakeSarif([HIGH_CONFIRMED, HIGH_CANDIDATE]))
   assert.equal(readFileSync(markdown, 'utf8'), '# r\n')
   const names = fake.calls.map(c => c.name)
@@ -1082,6 +1085,7 @@ test('kovo scan --fail-on: 0 when verified findings are below threshold; 2 when 
   const pass = await cli(base(below.url))
   assert.equal(pass.code, 0, pass.stderr)
   assert.match(pass.stdout, /Result    : PASS/)
+  assert.ok(pass.stdout.includes(`View      : ${below.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)} (this link works once`), pass.stdout)
 
   const atMedium = await scanServer(t, [MEDIUM_CONFIRMED])
   const fail = await cli([...base(atMedium.url), '--fail-on', 'medium'])
@@ -1105,6 +1109,7 @@ test('kovo scan --no-wait returns the run id right after scope approval', async 
   const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait'])
   assert.equal(r.code, 0, r.stderr)
   assert.equal(r.stdout.trim(), RUN_ID)
+  assert.ok(r.stderr.includes(`View      : ${fake.url}/runs/${RUN_ID}?pair=`), r.stderr)
   assert.ok(fake.calls.some(c => c.name === 'commandRun' && c.data.action === 'scope'))
   assert.ok(!fake.calls.some(c => c.name === 'exportSarifAction'))
 })
@@ -1130,7 +1135,11 @@ test('kovo scan --budget deep sends $50 on createRun + scope and reports the pre
   const args = ['scan', ...SCAN_ARGS.filter((_, i, a) => a[i] !== '--budget-usd' && a[i - 1] !== '--budget-usd'), '--budget', 'deep']
   const r = await cli([...args, '--url', fake.url, '--token', TOKEN, '--dir', home, '--no-wait', '--json'])
   assert.equal(r.code, 0, r.stderr)
-  assert.deepEqual(JSON.parse(r.stdout).data.budget, { kind: 'preset', preset: 'deep', usd: 50 })
+  const started = JSON.parse(r.stdout).data
+  assert.deepEqual(started.budget, { kind: 'preset', preset: 'deep', usd: 50 })
+  assert.equal(started.dashboardLink.url, `${fake.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)}`)
+  assert.equal(started.url, undefined)
+  assert.match(started.message, / Open this scan in the dashboard: \S+ \(this link works once, until [^)]+\)\.$/)
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.budgetUsd, 50)
   assert.equal(fake.calls.find(c => c.name === 'commandRun' && c.data.action === 'scope')?.data.budgetUsd, 50)
 })

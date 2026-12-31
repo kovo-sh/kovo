@@ -317,14 +317,15 @@ Stop Kovo and remove its CLI and PATH entries. Use --purge to also delete the ma
 With --json: the newest lines (default ${LAB_BOOT_LOG_TAIL_LINES} per container) in one envelope, secrets left out; not with --follow.`,
   },
   login: {
-    options: { ...DIR, ...CONN, json: bool, 'no-save': bool },
+    options: { ...DIR, ...CONN, run: str, json: bool, 'no-save': bool },
     load: () => import('./stack.mjs'),
     run: ({ cmdLogin }, ctx, flags) => cmdLogin(ctx, flags),
-    help: `Usage: kovo login [--dir <path>] [--url <url>] [--token <hex>] [--json] [--no-save]
+    help: `Usage: kovo login [--run <run-id>] [--dir <path>] [--url <url>] [--token <hex>] [--json] [--no-save]
 
 Mint a fresh one-time (5-minute) browser sign-in link from the running stack and save the CLI
 session to <home>/session.json (mode 0600) for \`kovo scan\` / \`kovo runs\`. For a remote server,
-pass --url and --token (or KOVO_TOKEN).`,
+pass --url and --token (or KOVO_TOKEN).
+With --run, the link opens that run, like the one at the end of its scan.`,
   },
   doctor: {
     options: { ...DIR, url: str, json: bool },
