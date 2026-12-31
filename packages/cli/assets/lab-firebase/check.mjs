@@ -1,5 +1,5 @@
 // Proof, at every boot of the lab, that this service lets the right ones in and nobody else. It runs in the service's own
-// container (`docker exec`, `packages/cli/src/lab-firebase-checks.mjs`), where the keys are, so no key and no token leaves it. Each
+// container (`docker exec`, `packages/cli/src/lab-sign-in-checks.mjs`), where the keys are, so no key and no token leaves it. Each
 // question goes the way the app's do: through the lab's gate, to Google's host names, over the lab's certificates.
 //
 // First what must work: an account of Kovo's own signs in, its token is accepted and renewed. Else a refusal proves
