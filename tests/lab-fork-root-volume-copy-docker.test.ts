@@ -17,9 +17,10 @@ import {
   copiedTo,
   copyRig,
   requireEngine,
+  together,
 } from './helpers/lab-fork-real-docker.ts'
 
-const REAL = { skip: ENGINE_SKIP, timeout: 60_000 }
+const REAL = { skip: ENGINE_SKIP }
 
 test(
   'live daemon: a root primary volume of 0700 / 0600 root files is copied to its fork user',
@@ -39,11 +40,15 @@ test(
     const owner = OWNER.split(':')[0]
     const clone = mountCloneValue(volume, ROOT_ONLY_DIR)
     const file = `${ROOT_ONLY_DIR}/aux-cache`
-    assert.equal(
-      await r.sh(clone, `${stat}; stat -c '%u %a' ${file}`),
-      `${owner} 700\n${owner} 600`,
+    await together(
+      async () =>
+        assert.equal(
+          await r.sh(clone, `${stat}; stat -c '%u %a' ${file}`),
+          `${owner} 700\n${owner} 600`,
+        ),
+      async () =>
+        assert.ok(Number(await r.sh(clone, `cat ${file} | wc -c`)) > 0, 'its bytes are readable'),
     )
-    assert.ok(Number(await r.sh(clone, `cat ${file} | wc -c`)) > 0, 'its bytes are readable')
     assert.equal(await r.sh(clone, `echo fork > ${file} && cat ${file}`), 'fork')
     assert.equal(await r.sh(seeded, stat), '0 700', 'the live volume never changes')
     assert.equal(await r.containers(), '')
@@ -64,11 +69,19 @@ test(
     const volume = copiedTo(await r.copy(live, 'root'))
     assert.equal(r.streamed(), 2)
     const tree = "cd /srv && find . -printf '%P %y %m %l\\n' | sort"
-    const before = await r.sh(`type=volume,source=${live.name},target=/srv,readonly`, tree)
-    assert.match(before, /^\.pwd\.lock f 600 $/m)
-    assert.match(before, / l 777 \S+$/m)
     const clone = mountCloneValue(volume, '/srv')
-    assert.equal(await r.sh(clone, tree), before)
-    assert.equal(await r.sh(clone, 'find /srv ! -user 65532 -o -type f ! -readable'), '')
+    await together(
+      async () => {
+        const [before, copied] = await Promise.all([
+          r.sh(`type=volume,source=${live.name},target=/srv,readonly`, tree),
+          r.sh(clone, tree),
+        ])
+        assert.match(before, /^\.pwd\.lock f 600 $/m)
+        assert.match(before, / l 777 \S+$/m)
+        assert.equal(copied, before)
+      },
+      async () =>
+        assert.equal(await r.sh(clone, 'find /srv ! -user 65532 -o -type f ! -readable'), ''),
+    )
   },
 )
