@@ -410,8 +410,8 @@ export function prewriteTwinOfControl(
 }
 
 /**
- * A fired control keeps the clean-twin slot. A silent control yields to a fired pre-write twin, or to a pre-write
- * twin when the control drifted from the probe's request fingerprint.
+ * A fired control keeps the clean-twin slot. A silent control yields to a fired pre-write stand-in, or to a
+ * pre-write twin when the control drifted from the probe's request fingerprint.
  */
 export function manualOrPrewriteTwin(
   probe: BrowserAttestationRecord,
@@ -420,7 +420,7 @@ export function manualOrPrewriteTwin(
 ): BrowserAttestationRecord | null {
   if (twinSlot === null || prewriteTwin === null) return twinSlot ?? prewriteTwin
   return twinSlot.callbackCount === 0 &&
-    (prewriteTwin.callbackCount > 0 ||
+    ((prewriteTwin.callbackCount > 0 && !sameWireDocument(probe, prewriteTwin)) ||
       storedTwinParityDrift(probe, twinSlot, probe.attestationNonce) !== null)
     ? prewriteTwin
     : twinSlot
