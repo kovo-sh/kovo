@@ -3,7 +3,7 @@ import { bootstrapParam } from './serve-local-session.ts'
 import { isAllowedSecFetchSite } from './serve-http-guards.ts'
 
 /**
- * Content-Security-Policy of the bootstrap hop page: no scripts, styles, subresources, forms, frames or `<base>`.
+ * Content-Security-Policy of the hop page: no scripts, styles, subresources, forms, frames or `<base>`.
  * The page only carries a `<meta http-equiv="refresh">` (not governed by CSP) and a plain fallback link.
  */
 const bootstrapHopCsp =
@@ -41,12 +41,8 @@ function bootstrapHopPage(origin: string, path: string): string {
  * Answer a GET whose single-use bootstrap/pairing token was just accepted: set the session cookie, then hand the
  * browser to the token-free target.
  *
- * Browsers compute `Sec-Fetch-Site` (and SameSite cookie eligibility) over the whole redirect chain, so a token link
- * opened from another site (a local `file://` launcher page, another loopback host) would carry `cross-site` on a
- * 303 follow-up, which `isAllowedSecFetchSite` rejects for every non-token request. In that case the answer is a
- * tiny Kovo document that refreshes to the target: that navigation is initiated by a Kovo page, so it carries
- * `Sec-Fetch-Site: same-origin` and the SameSite=Strict cookie. Direct opens (`none`, `same-origin`, or no header)
- * keep the plain 303.
+ * A token link opened from another site (a local `file://` launcher page, another loopback host) gets the hop page, so
+ * its target loads as a same-origin request. Direct opens (`none`, `same-origin`, or no header) keep the plain 303.
  */
 export function sendBootstrapHandoff(
   req: IncomingMessage,
@@ -55,14 +51,22 @@ export function sendBootstrapHandoff(
   origin: string,
   cookie: string,
 ): void {
-  const path = bootstrapHandoffPath(requested)
   res.setHeader('set-cookie', cookie)
   if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)) {
-    res.writeHead(303, { location: path })
+    res.writeHead(303, { location: bootstrapHandoffPath(requested) })
     res.end()
     return
   }
-  const body = bootstrapHopPage(origin, path)
+  sendSameOriginHop(res, requested, origin)
+}
+
+/**
+ * Answer a page load that came from another site with a tiny Kovo document that refreshes to the same page. Browsers
+ * compute `Sec-Fetch-Site` and SameSite cookie eligibility over the whole redirect chain, so a 303 would still count as
+ * cross-site; a refresh starts in a Kovo page, so it carries `Sec-Fetch-Site: same-origin` and SameSite=Strict cookies.
+ */
+export function sendSameOriginHop(res: ServerResponse, requested: URL, origin: string): void {
+  const body = bootstrapHopPage(origin, bootstrapHandoffPath(requested))
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
     'content-length': Buffer.byteLength(body),

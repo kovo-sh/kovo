@@ -153,7 +153,8 @@ Palette: Views, Runs, Findings, Workers, Hosts and core Actions are built in. Ad
 ## 5. Commands, decisions, toasts
 
 - **Only** mutate through `send(command)` from `useRun()` (`Command` = `runCommand` minus runId/requestId).
-  It resolves after the detail refreshed, rejects on failure (an error toast is shown for you).
+  It resolves after the detail refreshed, rejects on failure (an error toast is shown for you;
+  pass `{ showsDenialInline: true }` when your view shows a permission denial itself).
   Real commands available: `decide_approval`, `approve_similar_endpoint`, `approve_all_pending` (carries the
   operator-visible `approvalIds`; use `q.approveAllPending()`), `retest_finding`,
   `cancel_step`, `inject_hint`, `message`, `raise_budget`, `set_approval_policy`, `scope`, `candidate`, `revise`,

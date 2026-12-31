@@ -22,9 +22,9 @@ import {
   writePinnedOrigin,
 } from './lib/serve-local-session.ts'
 import {
-  allowedOrigins, BodyTooLargeError, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin, isTopLevelDocumentNavigation,
-  mime, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession, resolveListenHost, sendJson,
-  shouldReturnJsonAuthError, type ServeRouteContext,
+  allowedOrigins, BodyTooLargeError, isAllowedRequestSite, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin,
+  isTopLevelDocumentNavigation, mime, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject,
+  rejectSession, resolveListenHost, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
@@ -317,7 +317,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     }
 
     const session = isSessionAuthorized(req.headers.cookie, token)
-    if (!isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) {
+    if (!isAllowedRequestSite(req, readOnly, path.pathname)) {
       return reject(res, 403, 'Open Kovo directly.')
     }
     if (!session) {
