@@ -5,6 +5,7 @@
  */
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
+import type { SoughtSecret } from '../egress/secret-search.ts'
 import type { AuthBrowserSession } from './auth-browser-session.ts'
 import { openAuthBrowserSession } from './auth-browser-session.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -37,8 +38,8 @@ export interface SignInBrowserRequest {
   >
   readonly loginUrl: URL
   readonly declaredHeaders: DeclaredSignInHeaders
-  /** What no faked vendor page may be sent; the lab's Firebase sign-in service gets the password in its one place. */
-  readonly vendorSecrets: readonly string[]
+  /** What no faked vendor page may be sent, as of now; the lab's Firebase sign-in service gets the password in its one place. */
+  readonly vendorSecrets: () => readonly SoughtSecret[]
   readonly blocks: SignInBlockRecorder
   /** What no log may show of an address, as of now (`HiddenValues.everywhere`). */
   readonly hidden: () => readonly string[]
@@ -94,7 +95,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
     typed: () => writes.typedPassword(),
   })
   const relay = await openLabVendorRelay(signIn.vendorRoutes, {
-    custody: { session: vendorSession, secrets: () => vendorSecrets },
+    custody: { session: vendorSession, secrets: vendorSecrets },
     signal,
     // The sign-in page itself shows a refused hop (`x-kovo-egress-denied`); nothing reaches a vendor host.
     onRefused: () => undefined,
@@ -108,6 +109,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
         ...allowedHostnames([...persona.originAllowlist, ...assetOrigins]),
       ],
       contextOptions: {},
+      listening: vendorSession.listening,
       openProxy: pinnedHosts =>
         deps.createFormLoopbackProxy({
           ...{ tenantId, policy, pinnedHosts, onDenied: blocks.onDenied },

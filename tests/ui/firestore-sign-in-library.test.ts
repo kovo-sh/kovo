@@ -3,7 +3,8 @@
  * sign-in, with the unchanged `firebase` library in four versions. The lab is the real `kovo-firebase` program and Kovo's real
  * Firestore server, in front of a stand-in for Google's emulator (`fake-firestore-channels.ts`), and both go by a clock that the
  * test moves. In every version Ada signs in, twice: on a page that then closes and keeps its documents in the browser, and on
- * one that stays open, hears of somebody else's change, and goes on after its token ran out. What a page may not do there:
+ * one that stays open, hears of somebody else's change, and goes on after its token ran out. She also signs in to an app that needs
+ * the profile before it asks its own server for a session, however long the profile takes. What a page may not do there:
  * `tests/firestore-sign-in-rules.test.ts` and `tests/ui/firestore-sign-in-pages.test.ts`.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`: the library comes from a small image with pinned npm packages.
@@ -92,17 +93,35 @@ const CODE = `
     await tell('profile ' + data.t)
   }, error => tell('refused ' + error.code)))`
 
+/** Another app: its server gives a session only to whoever comes with the profile, and nothing is shown meanwhile. */
+const PROFILE_FIRST = `
+  let asked = false
+  document.getElementById('login').addEventListener('submit', event => {
+    event.preventDefault()
+    const { email, password } = Object.fromEntries(new FormData(event.target))
+    document.getElementById('login').hidden = true
+    signIn(email, password)
+  })
+  onUser(user => user && watch('kc_notes/' + user.uid, async data => {
+    if (data === undefined || asked) return
+    asked = true
+    const body = JSON.stringify({ idToken: await user.getIdToken(), profile: data.t })
+    await fetch('/session', { method: 'POST', body })
+  }))`
+
 function appWith(library: FirebaseLibraries<Version>, version: Version): AppRoutes {
   const script = (body: string) => () => ({ headers: { 'content-type': 'text/javascript' }, body })
-  const page = (store: Store) => () => ({
-    body: `<!doctype html>${FORM}${loaded(version, store, CODE)}`,
-  })
+  const page =
+    (store: Store, code = CODE) =>
+    () => ({ body: `<!doctype html>${FORM}${loaded(version, store, code)}` })
   return {
     'GET /lib/app.js': script(library[version].app),
     'GET /lib/auth.js': script(library[version].auth),
     'GET /lib/firestore.js': script(library[version].firestore),
     'GET /login': page('memory'),
     'GET /keeps': page('browser'),
+    'GET /profile-first': page('memory', PROFILE_FIRST),
+    'POST /session': () => ({ headers: { 'set-cookie': 'sid=session-of-ada; Path=/; HttpOnly' } }),
   }
 }
 const profile = (t: string) => ({ owner: { stringValue: 'ada' }, t: { stringValue: t } })
@@ -147,6 +166,20 @@ test('Ada signs in to a page that shows her profile from Firestore', { skip: SKI
       const saved = JSON.stringify(kovo.personasOf('closes').get('closes')?.session)
       assert.ok(saved.includes('firebaseLocalStorage'), 'the session itself is saved')
       assert.ok(!saved.includes('"firestore/'), 'and no document')
+
+      for (const newsMs of [0, 750, 2_000]) {
+        lab.firestore.slow.newsMs = newsMs
+        const handle = `waits-${newsMs}`
+        app.writes.length = 0
+        await timed(`signed in, the profile first, which takes ${newsMs} ms`, () =>
+          kovo.signIn(handle, ADA, '/profile-first'),
+        )
+        assert.equal(app.writes.length, 1)
+        assert.match(app.writes[0] ?? '', /^POST \/session .*"profile":"Ada L\."/)
+        const session = JSON.stringify(kovo.personasOf(handle).get(handle)?.session)
+        assert.ok(session.includes('session-of-ada'))
+      }
+      lab.firestore.slow.newsMs = 0
 
       const stop = new AbortController()
       t.after(() => stop.abort())

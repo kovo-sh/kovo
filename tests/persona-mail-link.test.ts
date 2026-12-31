@@ -13,7 +13,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import type { SignInMail } from '../src/server/boundary/auth/sign-in-mail.ts'
+import { oneTimeSecrets, type SignInMail } from '../src/server/boundary/auth/sign-in-mail.ts'
 import type { SignInTimers } from '../src/server/boundary/auth/sign-in-page-activity.ts'
 import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
@@ -127,6 +127,17 @@ describe('Kovo refuses', () => {
     ])
     assert.match(await refusal(app.origin, app.mail()), /the app did not sign the account in/)
   })
+})
+
+test('what no stand-in of the lab is sent: the mailed link with its token, and every code as a whole value', () => {
+  const token = 'Zk4nQ8xV2bT7mP1c'
+  const url = `https://app-a.example/verify?token=${token}&next=/home`
+  assert.deepEqual(oneTimeSecrets([], { kind: 'link', url }), [url, token])
+  assert.deepEqual(oneTimeSecrets(['482913'], { kind: 'code', code: '7Q2X' }), [
+    { wholeValue: '482913' },
+    { wholeValue: '7Q2X' },
+  ])
+  assert.deepEqual(oneTimeSecrets([], null), [])
 })
 
 describe('the write gate and a mailed link', () => {

@@ -381,7 +381,9 @@ export class SignInCustodyGate {
     const read = isReplaySafeReadMethod(request.method)
     const ruling = await this.#rule(request, read)
     if (ruling.kind === 'refuse') return ruling
-    if (!read) this.#wrote = true
+    // Firestore is read by POST too, and only reads are let go there.
+    const ofData = request.destination === 'account_service' && asksFirestore(request.url)
+    if (!read && !ofData) this.#wrote = true
     const step = this.#phase
     if (step.kind === 'submitting' && carriesTyped(request, step)) this.#typedSent += 1
     return ruling

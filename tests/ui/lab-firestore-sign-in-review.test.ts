@@ -1,9 +1,8 @@
 /**
  * UI tier (real Chromium): a review of Kovo's sign-in browser at the lab's Firestore, by somebody who did not write it. The app's
  * pages, another site beside it and, where the test says so, Firestore itself are programs of the test and misbehave. Counted is what
- * arrived at Firestore, and which connections this process opened, never what a page says. A test marked `expectFailure` shows a
- * point that does not hold today; it fails by itself once the point holds, and the mark goes then. Without a browser:
- * `tests/lab-firestore-sign-in-review.test.ts`.
+ * arrived at Firestore, and which connections this process opened, never what a page says.
+ * Without a browser: `tests/lab-firestore-sign-in-review.test.ts`.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab. No test asks a real address of Google.
  */
@@ -19,6 +18,7 @@ import {
   ADA,
   kovoProject,
   startApp,
+  SHOP,
   startFirebaseLab,
   type App,
 } from '../helpers/firebase-sign-in-lab.ts'
@@ -334,27 +334,11 @@ test('point 9: an app that reads the profile before it asks its server for a ses
 
 test(
   'point 9: it signs in too when that profile comes late through the channel',
-  {
-    expectFailure: {
-      label:
-        'the request that waits for news never counts as something under way (`onlyWaits`), also not while the page still waits ' +
-        'for the first answer to what it asked, so the page looks silent and the sign-in ends before the app is done',
-      match: /PersonaAuthError/,
-    },
-  },
   async t => assert.equal(await profileFirst(t, 'channel', 2_000), SIGNED_IN),
 )
 
 test(
   'point 2: a one-time code that Kovo typed does not arrive at Firestore',
-  {
-    expectFailure: {
-      label:
-        'the search knows the password, the seed of the codes and the tokens (`vendorSecrets` in `persona-auth-login.ts`), and no ' +
-        'code or mailed link',
-      match: /arrived with the code: 1/,
-    },
-  },
   async t => {
     const inner = await startFirebaseLab(t)
     const lab = await withPrograms(t, inner, {
@@ -369,6 +353,8 @@ test(
             const code = new FormData(event.target).get('code')
             await fetch(host + '/v1/${DATABASE}/documents:runQuery', { method: 'POST', body: JSON.stringify({ note: code }) })
               .catch(() => null)
+            for (const body of [JSON.stringify({ note: code }), '{"at":1798' + code + '}'])
+              await fetch('https://${SHOP}/', { method: 'POST', mode: 'no-cors', body }).catch(() => null)
             await fetch('/code', { method: 'POST', body: new URLSearchParams({ code }) })
             event.target.remove()
           })</script>`,
@@ -380,6 +366,9 @@ test(
     const code = /code=(\d+)/.exec(app.writes.at(-1) ?? '')?.[1] ?? assert.fail('no code typed')
     const holding = lab.came.filter(({ path, body }) => (path + body).includes(code))
     assert.equal(holding.length, 0, `arrived with the code: ${holding.length}`)
+    // A stand-in for an outside company had the same gap. A longer number with the same digits in it is no code.
+    const atShop = inner.arrived.filter(({ host }) => host === SHOP).map(({ body }) => body)
+    assert.deepEqual(atShop, [`{"at":1798${code}}`])
   },
 )
 
@@ -422,12 +411,5 @@ test("point 8: a saved session leaves out the stores of Firestore's library and 
 
 test(
   "point 8: it keeps an app's own store whose name only begins like the library's",
-  {
-    expectFailure: {
-      label:
-        'a store is known by how its name begins (`FIRESTORE_STORE`), and not by the whole form `firestore/<app>/<project>/main`',
-      match: /firestore\/session/,
-    },
-  },
   async t => assert.deepEqual(await keptOf(t, ['firestore/session']), ['firestore/session']),
 )

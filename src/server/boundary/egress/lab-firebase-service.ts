@@ -40,7 +40,7 @@ import { toLosslessHeaderList, type LosslessHeaderList } from '../../core/http/h
 import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { parseCompactJws } from '../transport/broker-wire-custody.ts'
-import { searchSecrets } from './secret-search.ts'
+import { searchSecrets, type SoughtSecret } from './secret-search.ts'
 
 /** The vendor of its routes (`FIREBASE.routes` in `packages/cli/src/lab-firebase.mjs`). */
 const VENDOR = 'firebase'
@@ -280,7 +280,7 @@ export class LabFirebaseCustody {
       url,
       body,
     }: { readonly method: string; readonly url: URL; readonly body: Buffer | null },
-    secrets: readonly string[],
+    secrets: readonly SoughtSecret[],
     asking: Asking,
   ): FirebaseAdmission {
     const call = firebaseCallOf(method, url)
@@ -359,7 +359,7 @@ export class LabFirebaseCustody {
    * A read without its ID token when that is one the service gave, or why it may not leave. Whatever else stands in that field
    * stays, and is searched like the rest.
    */
-  #withoutToken(asked: JsonObject, secrets: readonly string[]): JsonObject | string {
+  #withoutToken(asked: JsonObject, secrets: readonly SoughtSecret[]): JsonObject | string {
     const { idToken, ...rest } = asked
     if (typeof idToken !== 'string') return asked
     switch (this.#browser.kind) {

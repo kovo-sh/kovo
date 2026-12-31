@@ -15,6 +15,10 @@ import {
   firebaseTokensOf,
   type FirebaseBrowser,
 } from '../src/server/boundary/egress/lab-firebase-service.ts'
+import {
+  ListenChannel,
+  readServerWords,
+} from '../src/server/boundary/egress/lab-firestore-listening.ts'
 import { refusedAtFirestore } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import {
   LabVendorSession,
@@ -118,7 +122,7 @@ async function startLab(t: TestContext) {
       )
       return firebaseTokensOf(text).idTokens[0] ?? assert.fail(text)
     }
-    return { send, signIn, end: () => session.end() }
+    return { send, signIn, end: () => session.end(), listening: session.listening }
   }
   return { ...lab, arrived, put, browser }
 }
@@ -307,6 +311,11 @@ describe("a sign-in browser at the lab's Firestore", () => {
       ...(['a change', CHANGE] as const),
       post(opens({}).url.replace('Listen', 'Write'), opens({ inForm: [line(token)] }).body),
       get(waits(id).url.replace('Listen', 'Write')),
+      opens({ inForm: [line(token)], message: listens({ writes: [] }) }),
+      post(
+        channel(id, { RID: '2' }),
+        String(new URLSearchParams({ count: '0', req7___data__: JSON.stringify(writes) })),
+      ),
       ...['commit', 'batchWrite', 'write'].map(word =>
         post(`${DOCUMENTS}:${word}`, writes, bearer(token)),
       ),
@@ -323,6 +332,12 @@ describe("a sign-in browser at the lab's Firestore", () => {
         post(`${DOCUMENTS}:batchGet`, { documents: [NOTE], [word]: {} }, bearer(token)),
       ),
       get(`${HOST}/v1/${NOTE}?transaction=AA`),
+      get(`${HOST}/v1/${NOTE}?newTransaction.readOnly.readTime=AA`),
+      opens({ message: listens({ 'made-up': 1 }) }),
+      opens({ message: listens({ streamToken: '' }) }),
+      opens({ message: '[]' }),
+      { ...waits(id), method: 'DELETE' },
+      { ...get(channel(id, { TYPE: 'terminate' })), method: 'PUT' },
       get(`${HOST}/`),
       get(`${LISTEN}?VER=8&RID=rpc`),
       post(`${channel(id, { RID: '2' })}&SID=${elsewhere}`, 'count=0&ofs=0'),
@@ -350,6 +365,56 @@ describe("a sign-in browser at the lab's Firestore", () => {
     assert.equal((await send(waits(id))).status, 200)
   })
 
+  test('a page waits for a target until the server completes, refuses or loses it, by nothing but its word', async t => {
+    const { send, signIn, listening } = (await startLab(t)).browser()
+    const target = (id: number, path: string) => ({
+      addTarget: { targetId: id, documents: { documents: [`${DATABASE}/documents/${path}`] } },
+    })
+    const message = (id: string, first: number, ...said: object[]) =>
+      post(
+        channel(id, { RID: '2', AID: '0' }),
+        String(
+          new URLSearchParams({
+            ...{ count: String(said.length), ofs: String(first) },
+            ...Object.fromEntries(said.map((one, i) => [`req${i}___data__`, JSON.stringify(one)])),
+          }),
+        ),
+      )
+    const id = idIn((await send(opens({ inForm: [line(await signIn())] }))).text)
+    const wait = waits(id)
+    const awaits = () => listening.awaitedBy('GET', wait.url)?.map(({ target }) => target)
+    let seen = 0
+    const hear = async (): Promise<void> => {
+      const { text } = await send(waits(id, seen))
+      seen = Math.max(seen, ...[...text.matchAll(/\[(\d+),\[/g)].map(([, one]) => Number(one)))
+    }
+    const settles = async (): Promise<void> => {
+      while (awaits()?.length !== 0) await hear()
+    }
+    assert.deepEqual(awaits(), [2])
+    assert.equal(listening.awaitedBy('POST', wait.url), null, 'only the request that waits')
+    assert.equal(listening.awaitedBy('GET', `${HOST}/v1/${NOTE}`), null)
+    await settles()
+    // One is added to an open channel; the message comes twice, and counts once.
+    const adds = message(id, 1, target(4, 'kc_open/a'))
+    await send(adds)
+    assert.deepEqual(awaits(), [4])
+    await settles()
+    await send(adds)
+    assert.deepEqual(awaits(), [])
+    // The rules refuse it: that is an answer.
+    await send(message(id, 2, target(6, 'kc_secret/a')))
+    assert.deepEqual(awaits(), [6])
+    await settles()
+    // Let go and asked for again at once, under its number: what is said of the first one completes no second one.
+    await send(message(id, 3, { removeTarget: 4 }, target(4, 'kc_open/b')))
+    assert.deepEqual(awaits(), [4])
+    await settles()
+    await send(message(id, 5, target(8, 'kc_open/c')))
+    await send(post(channel(id, { RID: '3', TYPE: 'terminate' }), ''))
+    assert.deepEqual([awaits(), listening.awaited()], [[], []], 'the channel ended')
+  })
+
   test('a request that waits for news ends with the session', async t => {
     const { browser } = await startLab(t)
     const { send, end } = browser()
@@ -369,6 +434,35 @@ describe("a sign-in browser at the lab's Firestore", () => {
     end()
     assert.equal((await answer).code, 'aborted')
   })
+})
+
+test('what the server says of a target the page let go completes no later one with its number', () => {
+  const channel = new ListenChannel()
+  const piece = (...messages: [number, unknown][]) => {
+    const text = JSON.stringify(messages.map(([number, said]) => [number, [said]]))
+    return `${text.length}\n${text}`
+  }
+  const change = (type: string, targetIds?: number[], more = {}) => ({
+    targetChange: { targetChangeType: type, ...(targetIds ? { targetIds } : {}), ...more },
+  })
+  const awaits = (...pieces: string[]) => {
+    channel.hears(readServerWords(pieces.join('')))
+    return channel.awaited().map(({ target }) => target)
+  }
+  channel.says([
+    { number: 0, adds: 2, letsGo: null },
+    { number: 1, adds: null, letsGo: 2 },
+    { number: 2, adds: 2, letsGo: null },
+    { number: 3, adds: 4, letsGo: null },
+  ])
+  const cause = { cause: { code: 7 } }
+  assert.deepEqual(awaits(piece([1, change('ADD', [2])], [2, change('CURRENT', [2])])), [2, 4])
+  assert.deepEqual(awaits(piece([3, change('REMOVE', [2], cause)])), [2, 4])
+  const letGo = piece([4, change('REMOVE', [2])])
+  assert.deepEqual(awaits(letGo, letGo), [2, 4], 'told twice, it counts once')
+  assert.deepEqual(awaits(piece([5, change('NO_CHANGE')], [6, change('CURRENT', [2])])), [4])
+  assert.deepEqual(awaits(`99\n${letGo}`), [4], 'a cut piece says nothing')
+  assert.deepEqual(awaits(piece([7, 'close'])), [])
 })
 
 test("every call of the lab's own table is a read, a change or another one, as the table says", () => {

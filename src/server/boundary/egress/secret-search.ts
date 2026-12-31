@@ -10,6 +10,12 @@ export type SentBody =
   | { readonly kind: 'bytes'; readonly bytes: Buffer }
   | { readonly kind: 'texts'; readonly texts: readonly string[] }
 
+/**
+ * A secret to look for: a text, wherever it stands, or a whole value. A one-time code of a few digits stands by chance in a time or
+ * another long number, so it counts only where it is all of a value: of a field, a part of a path, a header, or JSON.
+ */
+export type SoughtSecret = string | { readonly wholeValue: string }
+
 /** `undecodable`: an address or a form with a malformed percent escape, which receivers read differently. */
 export type SecretSearch = 'clean' | 'secret' | 'undecodable'
 
@@ -22,10 +28,13 @@ export function searchSecrets(
   address: string,
   headers: ReadonlyMap<string, string>,
   body: SentBody,
-  secrets: readonly string[],
+  secrets: readonly SoughtSecret[],
 ): SecretSearch {
-  const wanted = secrets.filter(secret => secret.length > 0)
-  if (wanted.length === 0) return 'clean'
+  const wanted = secrets.flatMap(secret => (typeof secret === 'string' && secret ? [secret] : []))
+  const wantedWhole = secrets.flatMap(secret =>
+    typeof secret === 'object' && secret.wholeValue ? [secret.wholeValue] : [],
+  )
+  if (wanted.length === 0 && wantedWhole.length === 0) return 'clean'
   // A header name reaches the wire in small letters.
   for (const name of headers.keys())
     if (wanted.some(secret => name.includes(secret.toLowerCase()))) return 'secret'
@@ -49,8 +58,32 @@ export function searchSecrets(
     texts.push(...readingsOf(bytes))
   }
   const read = texts.flatMap(text => [text, withoutJsonEscapes(text)])
-  return wanted.some(secret => read.some(text => text.includes(secret))) ? 'secret' : 'clean'
+  return wanted.some(secret => read.some(text => text.includes(secret))) ||
+    wantedWhole.some(secret => read.some(text => hasWholeValue(text, secret)))
+    ? 'secret'
+    : 'clean'
 }
+
+/** What stands around a value in an address, a form, a header, JSON or a part of a multipart body. */
+// @syntactic-regex: wire-grammar RFC 3986 §2.2, RFC 8259 §2, RFC 9110 §5.6 — delimiters; no `.`, `-`, `+` or `:`, which numbers and times have
+const AROUND_VALUES: ReadonlySet<string> = new Set('/?&=#"\'`,;[]{}()<>|\r\n')
+// @syntactic-regex: wire-grammar RFC 8259 §4 — the end of a name, before its value
+const AFTER_NAME = /"\s*:$/
+
+/** Whether `value` is, somewhere in `text`, all that stands between two delimiters. */
+function hasWholeValue(text: string, value: string): boolean {
+  for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+    let [from, to] = [at, at + value.length]
+    while (isBlank(text[from - 1])) from--
+    while (isBlank(text[to])) to++
+    const [before, after] = [text[from - 1], text[to]]
+    const begins =
+      before === undefined || AROUND_VALUES.has(before) || AFTER_NAME.test(text.slice(0, from))
+    if (begins && (after === undefined || AROUND_VALUES.has(after))) return true
+  }
+  return false
+}
+const isBlank = (char: string | undefined): boolean => char === ' ' || char === '\t'
 
 // @syntactic-regex: wire-grammar RFC 3986 §2.1 — one percent-encoded octet
 const PERCENT_OCTET = /%[0-9a-fA-F]{2}/g

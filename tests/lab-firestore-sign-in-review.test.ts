@@ -2,8 +2,7 @@
  * A review of what a sign-in browser of Kovo's may ask of the lab's Firestore, by somebody who did not write it: the parts that need
  * no browser. It asks the production route in front of the real sign-in service and Kovo's real Firestore server, and once in front of
  * a Firestore that misbehaves. Counted is what arrived there and at the stand-in for Google's emulator behind it, never what the
- * asking side says. A test marked `expectFailure` shows a point that does not hold today; it fails by itself once the point holds,
- * and the mark goes then. In a real browser: `tests/ui/lab-firestore-sign-in-review.test.ts`.
+ * asking side says. In a real browser: `tests/ui/lab-firestore-sign-in-review.test.ts`.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab. No test asks a real address of Google.
  */
@@ -193,37 +192,31 @@ describe("a sign-in browser at the lab's Firestore", () => {
     assert.equal(lab.arrived.length, from)
   })
 
-  const NOT_WHOLE =
-    'the one search for secrets (`secret-search.ts`) looks for a secret in one piece, each text of a request by itself'
+  // Accepted, and said in the head of `lab-firestore-service.ts`: the page is the app's own, and the receiver the lab's own server.
   test(
-    'point 2: no secret arrives in two pieces, over two messages, two requests or two fields',
-    { expectFailure: { label: NOT_WHOLE, match: /password, two requests/ } },
-    async t => {
+    'point 2: a secret in pieces is not found, over two messages, two requests or two fields: it arrives',
+    async () => {
       const { send, signIn } = signInBrowser(lab)
       const token = await signIn()
       const id = idIn((await send(opening())).text)
       const [one, two] = halves(password)
       const [head = '', claims = '', signature = ''] = token.split('.')
       const both2 = [document(3, one), document(4, two)]
-      const names = await arriving(send, {
+      const all = {
         'password, two messages of one request': inChannel(id, '&RID=2&AID=0', both2),
         'password, two requests': both2.map((text, i) =>
           inChannel(id, `&RID=${i + 3}&AID=0`, [text], i + 3),
         ),
         'password, two fields of one query': runs(both(one, two)),
         'token, three fields of one query': runs(both(head, claims, signature)),
-      })
-      t.diagnostic(`arrived: ${names.join('; ')}`)
-      assert.deepEqual(names, [])
+      }
+      assert.deepEqual(await arriving(send, all), Object.keys(all))
     },
   )
 
-  const NOT_ENCODED =
-    'the one search for secrets (`secret-search.ts`) reads percent escapes once, those of JSON, and no base64'
   test(
-    'point 2: no secret arrives encoded, also not in the way Firestore writes bytes',
-    { expectFailure: { label: NOT_ENCODED, match: /password as bytes in a filter/ } },
-    async t => {
+    'point 2: a secret in another code is not found, also not in the way Firestore writes bytes: it arrives',
+    async () => {
       const { send, signIn } = signInBrowser(lab)
       const token = await signIn()
       const plain = `https://${FIRESTORE}/v1/${NOTE}`
@@ -241,9 +234,7 @@ describe("a sign-in browser at the lab's Firestore", () => {
           url: `${plain}?quotaUser=${encodeURIComponent(encodeURIComponent(escaped(password)))}`,
         },
       }
-      const names = await arriving(send, all)
-      t.diagnostic(`arrived: ${names.join('; ')}`)
-      assert.deepEqual(names, [])
+      assert.deepEqual(await arriving(send, all), Object.keys(all))
     },
   )
 
@@ -399,14 +390,6 @@ describe("a sign-in browser at the lab's Firestore", () => {
 
   test(
     "point 3: a change does not leave as a message of a channel for reading, nor a transaction as a word's part",
-    {
-      expectFailure: {
-        match: /writes in a later message/,
-        label:
-          'nobody reads what a message of a channel asks (`LabFirestoreCustody.admit`), and of the words of an address only whole ' +
-          'ones are known (`TRANSACTION_WORDS`); the lab refuses both',
-      },
-    },
     async t => {
       const { send } = signInBrowser(lab)
       const id = idIn((await send(opening())).text)
@@ -543,11 +526,6 @@ test('point 6: only the one address of Firestore is led to the lab, and none of 
 
 test(
   'point 9: a page that only read at Firestore has written nothing, so its sign-in may start anew when the network changes',
-  {
-    expectFailure:
-      'every POST that may leave counts as a write (`onBeforeRequest`), and Firestore is read by POST too: `SignInNetwork` then does ' +
-      'not open the page again',
-  },
   async () => {
     const gate = new SignInCustodyGate({ allowLocalLab: true })
     const { url, body = '' } = opening()

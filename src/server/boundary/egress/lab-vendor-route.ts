@@ -46,8 +46,9 @@ import {
   type FirebaseCall,
   type Leaving,
 } from './lab-firebase-service.ts'
-import { asksFirestore, LabFirestoreCustody, type FirestoreRead } from './lab-firestore-service.ts'
-import { searchSecrets, type SentBody } from './secret-search.ts'
+import type { FirestoreListening } from './lab-firestore-listening.ts'
+import { asksFirestore, LabFirestoreCustody, type FirestoreCall } from './lab-firestore-service.ts'
+import { searchSecrets, type SentBody, type SoughtSecret } from './secret-search.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */
@@ -120,7 +121,7 @@ type Refused = Extract<LabVendorOutcome, { kind: 'refused' }>
 /** An admitted call to one of the lab's own Firebase services. */
 type OwnCall =
   | { readonly at: 'sign_in'; readonly call: FirebaseCall }
-  | { readonly at: 'firestore'; readonly call: FirestoreRead }
+  | { readonly at: 'firestore'; readonly call: FirestoreCall }
 
 /** What of a request leaves, judged at that moment. `own`: null for one to an outside company's stand-in. */
 interface LetGo {
@@ -181,6 +182,11 @@ export class LabVendorSession {
     )
   }
 
+  /** What its pages listen to at the lab's Firestore. */
+  get listening(): FirestoreListening {
+    return this.#firestore
+  }
+
   /** The browser is gone or was stopped: what is under way ends, and nothing more leaves. */
   end(): void {
     this.#ended.abort()
@@ -194,13 +200,14 @@ export class LabVendorSession {
   async exchange(
     match: VendorMatch,
     req: LabVendorRequest,
-    secrets: readonly string[],
+    secrets: readonly SoughtSecret[],
     signal: AbortSignal,
   ): Promise<LabVendorOutcome> {
     const judged = this.#judge(match, req, secrets, 'first')
     if (judged.kind === 'refused') return judged
     const { own } = judged
     if (own?.at === 'sign_in') this.#firebase.leaves(own.call)
+    if (own?.at === 'firestore') this.#firestore.leaves(own.call)
     const outcome = await exchangeThroughGate(
       match,
       req,
@@ -219,7 +226,7 @@ export class LabVendorSession {
   #toOwnService(
     match: VendorMatch,
     req: LabVendorRequest,
-    secrets: readonly string[],
+    secrets: readonly SoughtSecret[],
     asking: Asking,
   ): { readonly own: OwnCall; readonly leaving: Leaving } | Refused | null {
     if (!asksLabFirebase(match, req.url)) return null
@@ -237,7 +244,7 @@ export class LabVendorSession {
   #judge(
     match: VendorMatch,
     req: LabVendorRequest,
-    secrets: readonly string[],
+    secrets: readonly SoughtSecret[],
     asking: Asking,
   ): LetGo | Refused {
     const asked = this.#toOwnService(match, req, secrets, asking)
@@ -535,7 +542,7 @@ export async function answerLabVendorHop(
   session: LabVendorSession,
   match: VendorMatch,
   req: LabVendorRequest,
-  secrets: readonly string[],
+  secrets: readonly SoughtSecret[],
   signal: AbortSignal,
 ): Promise<LabVendorOutcome> {
   const outcome = await session.exchange(match, req, secrets, signal)

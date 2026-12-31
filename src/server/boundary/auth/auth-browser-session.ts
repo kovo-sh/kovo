@@ -4,6 +4,8 @@
  * are on the context before its page exists; teardown is page, context, guard, browser, then proxy.
  */
 import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { FirestoreListening } from '../egress/lab-firestore-listening.ts'
+import { LISTENS_NOWHERE } from '../egress/lab-firestore-service.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { SignInPageActivity } from './sign-in-page-activity.ts'
 import { BROWSER_REFRESH_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -98,6 +100,8 @@ export interface AuthContextGuard {
 /** How a profile opens its proxy and browser, and guards its context. */
 export interface AuthBrowserPorts {
   readonly openProxy: (pins: PinnedHosts) => Promise<EgressLoopbackProxy>
+  /** What its pages listen to at the lab's Firestore. */
+  readonly listening: FirestoreListening
   readonly launch: (pins: PinnedHosts) => Promise<AuthBrowserDriver>
   readonly guard: (context: AuthBrowserContext, pins: PinnedHosts) => Promise<AuthContextGuard>
 }
@@ -157,7 +161,7 @@ export async function openAuthBrowserSession(
       proxy: proxy.proxyConfig,
     })
     throwIfRefreshAborted(signal, 'during context setup')
-    const activity = new SignInPageActivity(request.timers)
+    const activity = new SignInPageActivity(request.timers, request.listening)
     activity.attach(context)
     const installed = await request.guard(context, pins)
     guard = { close: installed.dispose }
@@ -241,6 +245,7 @@ export function browserSessionPorts(p: {
     cell.current.evaluateEgress({ origin: url.origin, method, url }).allowed
   return {
     resolveHost,
+    listening: LISTENS_NOWHERE,
     openProxy: pins =>
       createAuthLoopbackProxy(cell, {
         ...p.containment,

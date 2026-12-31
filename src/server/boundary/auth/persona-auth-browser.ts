@@ -47,6 +47,7 @@ import {
   toLosslessHeaderList,
 } from '../../core/http/header-planes.ts'
 import type { LabVendorSession } from '../egress/lab-vendor-route.ts'
+import type { SoughtSecret } from '../egress/secret-search.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
@@ -129,7 +130,8 @@ export interface FormLoginRouteGuard {
   readonly vendor: {
     readonly routes: LabVendorRoutes
     readonly session: LabVendorSession
-    readonly secrets: readonly string[]
+    /** What no vendor host may be sent, as of now. */
+    readonly secrets: () => readonly SoughtSecret[]
   }
   readonly declaredHeaders: DeclaredSignInHeaders
   /** What no log may show of an address, as of now. */
@@ -380,7 +382,7 @@ export async function installFormLoginRouteGuard(
         guard.vendor.session,
         vendor,
         { method, url: parsed, headers, body },
-        guard.vendor.secrets,
+        guard.vendor.secrets(),
         AbortSignal.any([
           ...timeLimitOf(method, parsed, deps.timeoutMs),
           ...writes.endsWith(asked),

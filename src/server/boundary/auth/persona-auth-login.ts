@@ -72,6 +72,7 @@ import {
   awaitMailedSecret,
   mailedSecrets,
   NO_LAB_MAIL,
+  oneTimeSecrets,
   refusedMailMessage,
   type MailedSecret,
 } from './sign-in-mail.ts'
@@ -279,7 +280,11 @@ export async function browserLoginStrategy(
   }
 
   // Never sent to a faked vendor page; the lab's own Firebase sign-in service gets the password (`lab-firebase-service.ts`).
-  const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
+  const ownSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
+  const vendorSecrets = () => [
+    ...ownSecrets,
+    ...oneTimeSecrets(typedSecrets().filter(value => value !== password), mailed),
+  ]
   let usedTotpStep: number | null = null
   // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.
   const receivesCredentials = whenCanonicalOrigin(origin =>
@@ -294,7 +299,7 @@ export async function browserLoginStrategy(
     })
   /** Every secret the sign-in handled so far, and what `exchanges` issued. */
   const secretsIn = (exchanges: readonly CapturedExchange[]): string[] => [
-    ...vendorSecrets,
+    ...ownSecrets,
     ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
     ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
     ...(mailed === null ? [] : mailedSecrets(mailed)),

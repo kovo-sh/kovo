@@ -78,6 +78,8 @@ export async function startFirestore(t: TestContext, rig: any) {
   const arrived: Omit<Arrived, 'status' | 'answer'>[] = []
   return {
     ...{ emulator, arrived, log, port: started.port as number },
+    /** How long a request in which a page waits for news is on its way to the server. */
+    slow: { newsMs: 0 },
     /** What an administrator changes, as somebody else than the page. */
     async put(path: string, fields: object): Promise<void> {
       const name = `/v1/projects/${place.project}/databases/(default)/documents/${path}`
@@ -132,6 +134,8 @@ export async function startFirebaseLab<Data extends 'no_data' | 'firestore' = 'n
     const { headers } = req
     if (host === FIRESTORE && firestore !== null) {
       firestore.arrived.push({ method, host, path, headers, body })
+      if (method === 'GET' && path.includes('SID='))
+        await new Promise(done => setTimeout(done, firestore.slow.newsMs))
       const to = { ...{ host: '127.0.0.1', port: firestore.port }, servername: host, agent: false }
       const asked = httpsRequest(
         { ...to, rejectUnauthorized: false, method, path, headers },

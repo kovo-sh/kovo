@@ -7,6 +7,7 @@
 import type { LabMail } from '../../core/ports/lab-mail.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { SoughtSecret } from '../egress/secret-search.ts'
 import type { SignInEmailCode } from '../custody/lab-sign-in-providers.ts'
 import { comparableAddress } from './account-address.ts'
 import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
@@ -37,6 +38,20 @@ export function linkTokens(link: string): string[] {
 /** What of a mailed secret no text may show: the code, or the link and its tokens. */
 export const mailedSecrets = (mailed: MailedSecret): string[] =>
   mailed.kind === 'code' ? [mailed.code] : [mailed.url, ...linkTokens(mailed.url)]
+
+/**
+ * What no stand-in of the lab may be sent of the one-time secrets of a sign-in: the `codes` Kovo typed, and what the app mailed. A code
+ * is short, so only a whole value is one.
+ */
+export const oneTimeSecrets = (
+  codes: readonly string[],
+  mailed: MailedSecret | null,
+): SoughtSecret[] => [
+  ...(mailed?.kind === 'link' ? mailedSecrets(mailed) : []),
+  ...[...codes, ...(mailed?.kind === 'code' ? [mailed.code] : [])].map(wholeValue => ({
+    wholeValue,
+  })),
+]
 
 export const NO_LAB_MAIL =
   'This account signs in by a mailed link or code, which Kovo reads from the mail catcher of a lab it booted: it cannot ' +

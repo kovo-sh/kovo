@@ -61,8 +61,12 @@ async function readSessionStorage(
   }
 }
 
-/** How Firestore's browser library names the store in which it keeps documents, if the app wants that. */
-const FIRESTORE_STORE = 'firestore/'
+/**
+ * How Firestore's browser library names the store in which it keeps documents, if the app wants that: `firestore/<name of the
+ * Firebase app>/<project>[.<database>]/main`, in version 8 as in 13. Only the name of the app may have a slash in it.
+ */
+// @syntactic-regex: wire-grammar `indexedDbStoragePrefix` of the `firebase` library — the whole name of its store
+const FIRESTORE_STORE = /^firestore\/.+\/[^/]+\/main$/s
 
 /**
  * `state` without the documents that Firestore's library keeps in the browser. They are the app's data and no part of a session,
@@ -73,7 +77,7 @@ const withoutDocuments = (state: PlaywrightStorageState): PlaywrightStorageState
   origins: state.origins.map(entry => {
     if (entry.indexedDB === undefined) return entry
     const isKept = ({ name }: { name?: unknown }): boolean =>
-      !String(name).startsWith(FIRESTORE_STORE)
+      !FIRESTORE_STORE.test(String(name))
     return { ...entry, indexedDB: entry.indexedDB.filter(isKept) }
   }),
 })
