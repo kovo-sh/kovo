@@ -259,10 +259,15 @@ function ownerCookie(ctx, conn) {
   return `kovo_local=${conn.token}`
 }
 
-/** Authenticated `POST /_kovo/auth/pairing-link` -> one-click 5-minute single-use browser link. */
-export async function mintPairingLink(ctx, conn) {
+/**
+ * Authenticated `POST /_kovo/auth/pairing-link` -> a one-click, single-use browser link. The server says how long it works: longer for a
+ * run, whose unused link it gives again.
+ * @param {string | null} runId the run that the link is for
+ */
+export async function mintPairingLink(ctx, conn, runId) {
   const cookie = ownerCookie(ctx, conn)
   const request = ctx.request ?? httpRequest
+  const body = JSON.stringify(runId === null ? { for: 'device' } : { for: 'run', runId })
   const res = await request(`${conn.url}/_kovo/auth/pairing-link`, {
     method: 'POST',
     headers: {
@@ -270,21 +275,23 @@ export async function mintPairingLink(ctx, conn) {
       accept: 'application/json',
       'sec-fetch-site': 'same-origin',
       cookie,
-      'content-length': '0',
+      'content-type': 'application/json',
+      'content-length': String(Buffer.byteLength(body)),
     },
+    body,
     timeoutMs: 10_000,
   })
   if (res.status !== 200) {
     throw new CliError(`Kovo refused to mint a pairing link (HTTP ${res.status}).`, { hint: authHint(res.status) })
   }
-  let body
+  let link
   try {
-    body = JSON.parse(res.text)
+    link = JSON.parse(res.text)
   } catch {
     throw new CliError('Kovo returned an unreadable pairing-link response.')
   }
-  if (typeof body?.url !== 'string') throw new CliError('Kovo returned no pairing link.')
-  return { url: body.url, expiresAt: body.expiresAt, ttlSeconds: body.ttlSeconds }
+  if (typeof link?.url !== 'string') throw new CliError('Kovo returned no pairing link.')
+  return { url: link.url, expiresAt: link.expiresAt, ttlSeconds: link.ttlSeconds }
 }
 
 /** Read-only view of the `SERVER_FNS` entries defined outside `src/actions.ts` (kept for the bundle/MCP tests). */

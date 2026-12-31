@@ -441,13 +441,13 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
 - S5-22 [core] Tell the user about the findings seen live and judged, and never call them proven. «Tell the user about the findings in `data.liveVerified` too, also when nothing else was found» «so never call them proven»
 - S5-09 [core] Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
-- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once and until when. «End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
+- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
 - S5-11 [core] The scan reports the budget. «`data.budget`»
 - S5-12 [ref:troubleshooting] The files written to `.kovo/runs/<run-id>/`. «`findings.sarif` (SARIF 2.1.0)»
 - S5-13 [ref:troubleshooting] Re-export a run, with `--repo` when skipped. «`kovo runs export <run-id> --json`» «add `--repo <path>` when `data.export.kind` is `skipped`»
 - S5-14 [core] When a scan stops: relay word for word, never decide for the user. «relay `data.message` to the user word for word and wait for their own answer» «never approve a step or raise a budget on your own»
 - S5-15 [cli:run-hold.mjs] The hold's commands (raise the cap, resume, stop keeping findings). «If the user agrees to the higher cap» «Stop the run (keeps its findings)»
-- S5-16 [core] No dashboard link before a scan unless the user asks; after one, `kovo login --run` makes the link again. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «Never say the dashboard is open» «never give the bare dashboard URL»
+- S5-16 [core] No dashboard link before a scan unless the user asks; after one, `kovo login --run` gives the link again, for 24 hours. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «which works once, for 24 hours» «Never say the dashboard is open» «never give the bare dashboard URL»
 - S5-17 [ref:troubleshooting] Remote dashboard port-forward steps. «`data.forwardCommand`» «use your usual SSH host instead» «never suggest a third-party tunnel service»
 - S5-18 [cli:setup-ready.mjs] The remote ready message points at the forward command. «Only if the user asks for the dashboard, give them the port-forward command in »
 - S5-19 [dropped:expectation prose; S5-08 already says what the user gets] Step 5 "what the user will see".

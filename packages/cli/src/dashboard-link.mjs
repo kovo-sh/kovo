@@ -23,7 +23,7 @@ export async function mintDashboardLink(ctx, conn, runId, startToken = async () 
   /** @type {MintedLink} */
   let minted
   try {
-    minted = await mintPairingLink(ctx, conn)
+    minted = await mintPairingLink(ctx, conn, runId)
   } catch (error) {
     const token = await startToken()
     if (token === null) throw error
@@ -37,11 +37,17 @@ export async function mintDashboardLink(ctx, conn, runId, startToken = async () 
   return { ...minted, url: link.href }
 }
 
-/** @param {string | null} expiresAt */
-function untilText(expiresAt) {
+/**
+ * How long a link works, in the server's own numbers: "works once, for 24 hours, until 2 Dec, 09:05 GMT+1".
+ * @param {MintedLink} link
+ */
+export function linkTerms({ expiresAt, ttlSeconds }) {
+  const minutes = (ttlSeconds ?? 0) / 60
+  const life = minutes === 0 ? '' : minutes % 60 === 0 ? `, for ${minutes / 60} hours` : `, for ${Math.round(minutes)} minutes`
   const at = new Date(expiresAt ?? Number.NaN)
-  if (Number.isNaN(at.getTime())) return ''
-  return `, until ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}`
+  if (Number.isNaN(at.getTime())) return `works once${life}`
+  const until = at.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
+  return `works once${life}, until ${until}`
 }
 
 /**
@@ -50,8 +56,9 @@ function untilText(expiresAt) {
  */
 export async function dashboardLink(ctx, conn, runId) {
   try {
-    const { url, expiresAt } = await mintDashboardLink(ctx, conn, runId)
-    return { dashboardLink: { url, expiresAt }, address: `${url} (this link works once${untilText(expiresAt)})` }
+    const link = await mintDashboardLink(ctx, conn, runId)
+    const { url, expiresAt } = link
+    return { dashboardLink: { url, expiresAt }, address: `${url} (this link ${linkTerms(link)})` }
   } catch (error) {
     const command = kovoCommand(['login', ...(runId === null ? [] : ['--run', runId])])
     // Not even the reason may hold the bare address.

@@ -400,7 +400,7 @@ when the user asks for the dashboard, relay these steps in full, in this order:
 
 Editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward the port automatically; then skip
 step 1. Only after the user says the forward runs, run `kovo login --run <run-id> --json` (before the first scan
-`kovo login --json`) and relay its link: the one in the scan's answer is too old by then. Never bind the
+`kovo login --json`) and relay its link: the one in the scan's answer may be used or too old by then. Never bind the
 dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
 
 ## Scan results on disk

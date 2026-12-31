@@ -4,7 +4,7 @@
 // `stack-engine.mjs`, the Docker preflights in `stack-preflight.mjs`; their public members are re-exported here.
 import { existsSync } from 'node:fs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
-import { assertKnownRun, mintDashboardLink } from './dashboard-link.mjs'
+import { assertKnownRun, linkTerms, mintDashboardLink } from './dashboard-link.mjs'
 import { remoteDashboardSteps } from './setup-ready.mjs'
 import {
   compose, composeUpFailure, dockerFailure, engineHome, isOwnEngine, nameStack, readContainerSessionToken, requireStack,
@@ -468,7 +468,7 @@ export async function cmdLogin(ctx, flags) {
       `\`${remoteDashboardSteps(ctx.env, summary.origin).command}\` (or use your usual SSH host) and keep it running; ` +
       'editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward it automatically.'
     : ''
-  const message = `Open this one-time sign-in link (it expires in a few minutes): ${summary.link.url}${forward}`
+  const message = `Open this sign-in link (it ${linkTerms(summary.link)}): ${summary.link.url}${forward}`
   return emitWithNews(ctx, envelope('ok', { ...summary.data, remote, message }, []))
 }
 
@@ -504,7 +504,7 @@ async function loginStack(ctx, flags) {
       : { runId: flags.run, dashboardLink: { url, expiresAt }, sessionFile }
     return { origin: target.origin, link: pairing, data }
   }
-  ctx.out(`Open this one-time sign-in link${pairing.ttlSeconds ? ` (expires in ${Math.round(pairing.ttlSeconds / 60)} min)` : ''}:`)
+  ctx.out(`Open this sign-in link (it ${linkTerms(pairing)}):`)
   ctx.out(`  ${pairing.url}`)
   if (sessionFile) ctx.err(`[kovo] CLI session saved to ${sessionFile} (mode 0600).`)
   return 0
