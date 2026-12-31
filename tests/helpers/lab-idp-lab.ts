@@ -264,7 +264,7 @@ export async function signInAt(
   assert.notEqual(request, '', `expected the sign-in page, got ${page.href}`)
   return postForm(lab, page.href, {
     account: account.email,
-    proof: labIdpProof(account.password, request, account.email),
+    proof: labIdpProof(account.password, { origin: page.origin, request }, account.email),
   })
 }
 

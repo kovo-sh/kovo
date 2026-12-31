@@ -719,6 +719,59 @@ describe('what an identity provider gives', () => {
   })
 })
 
+describe("the proof for the lab's own sign-in page", () => {
+  const PROOF = 'pRoof_-0123456789abcdefghijklmnopqrstuvwxyz'
+  const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
+  const held = () => {
+    const gate = open(true)
+    gate.proof.hold({ proof: PROOF, origin: IDP })
+    return gate
+  }
+  const answer = (at: string, ask: Ask = {}) =>
+    request(at, { body: `account=ada&proof=${PROOF}`, headers: FORM, ...ask })
+
+  test('leaves in one request to the origin of its page', async () => {
+    const gate = held()
+    await step(gate, HANDOFF, async () => {
+      assert.equal(await admits(gate, await request(`${IDP}/logo`, { method: 'GET' })), true)
+      const submit = await answer(`${IDP}/kovo/sign-in`, { target: 'page_navigation' })
+      const back = { status: 302, headers: { location: `${APP}/callback?code=c-1` } }
+      assert.deepEqual(await exchange(gate, submit, back), { kind: 'continue' })
+      const again = await refusal(gate, await answer(`${IDP}/kovo/sign-in`))
+      assert.match(again.reason, /which had got it already/)
+      assert.equal(again.lostSignIn, null, 'the sign-in had left')
+      const callback = await request('/callback?code=c-1&q=100%', { method: 'GET' })
+      assert.equal(await admits(gate, callback), true)
+    })
+  })
+
+  test('leaves for no other origin, wherever it stands in the request', async () => {
+    const gate = held()
+    const escaped = [...PROOF].map(c => `%${c.charCodeAt(0).toString(16)}`).join('')
+    const elsewhere = ['https://pay.example.test', 'https://idp.example.test:8443', APP]
+    await step(gate, HANDOFF, async () => {
+      for (const at of elsewhere) {
+        for (const asked of [
+          await answer(`${at}/x`),
+          await answer(`${at}/x`, { target: 'page_navigation' }),
+          await answer(`${at}/x`, { body: { proof: PROOF }, headers: JSON_TYPE }),
+          await request(`${at}/x?p=${PROOF}`, { method: 'GET' }),
+          await request(`${at}/x?p=${escaped}`, { method: 'GET' }),
+          await request(`${at}/${PROOF}?p=%zz`, { method: 'GET' }),
+          await request(`${at}/x`, { method: 'GET', headers: { 'x-a': `is ${PROOF}` } }),
+        ]) {
+          const { reason, lostSignIn } = await refusal(gate, asked)
+          assert.match(reason, /made for the sign-in page of https:\/\/idp\.example\.test alone$/)
+          assert.equal(lostSignIn, reason, 'the page still has to answer')
+        }
+        const read = await request(`${at}/x?p=${PROOF.length}`, { method: 'GET' })
+        assert.equal(await admits(gate, read), true, at)
+      }
+      assert.equal(await admits(gate, await answer(`${IDP}/kovo/sign-in`)), true, 'not used up')
+    })
+  })
+})
+
 describe('a redirect that would repeat a write', () => {
   for (const [method, status, vetoed] of [
     ...([307, 308] as const).map(code => ['POST', code, true] as const),

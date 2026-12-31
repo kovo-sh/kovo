@@ -254,11 +254,12 @@ async function signInWithRoutes(t: TestContext, vendors: Record<string, string>,
   const requests = [...idp.arrived, ...app.arrived].map(text => Buffer.from(text))
   const holding = (text: string) => requests.filter(bytes => bytes.includes(text)).length
   const written = Buffer.from(ACCOUNT.password)
+  const asked = { origin: `https://${PAGE_HOST}`, request: 'r-1' }
   const forms = (['utf8', 'base64', 'base64url', 'hex'] as const).map(e => written.toString(e))
   return {
     ended,
     reached: idp.arrived.length,
-    proofs: holding(labIdpProof(ACCOUNT.password, 'r-1', ACCOUNT.email)),
+    proofs: holding(labIdpProof(ACCOUNT.password, asked, ACCOUNT.email)),
     passwords: forms.reduce((sum, form) => sum + holding(form), 0),
   }
 }

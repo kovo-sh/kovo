@@ -1,8 +1,8 @@
 /**
  * UI tier (real Chromium): a review of who may show Kovo's sign-in page (`/kovo/sign-in`), by somebody who did not write it. The
  * app and every service of the lab are programs of the test and misbehave: they copy the page, lead on from it, change its form,
- * frame it, or ask twice. Counted is what arrived at each of them, whatever a page says. A test marked `expectFailure` shows a
- * point that does not hold today, and names what it has to fail with. Without a browser:
+ * frame it, or ask twice. Counted is what arrived at each of them, whatever a page says. The one test marked `expectFailure`
+ * shows a point that is left as it is, and names what it has to fail with. Without a browser:
  * `tests/lab-idp-page-vendors-review.test.ts`.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
@@ -57,9 +57,9 @@ const honest =
   (app: () => string): Program =>
   ({ method }) =>
     method === 'POST' ? to(`${app()}/callback?code=c-1`) : { body: copyOfPage() }
-/** Runs `script` once Kovo filled in the address: after it read the page, before it handed over the proof. */
-const whileFilled = (script: string): string =>
-  `${copyOfPage()}<script>document.querySelector('[name=account]')
+/** Runs `script` once Kovo filled in `field`: the address, before it made the proof, or the proof itself. */
+const whileFilled = (script: string, field = 'account'): string =>
+  `${copyOfPage()}<script>document.querySelector('[name=${field}]')
     .addEventListener('input', () => { ${script} }, { once: true })</script>`
 
 interface Scene {
@@ -83,13 +83,14 @@ async function play(t: TestContext, { lab, app, vendors = VENDORS, options }: Sc
     ['app', served.arrived],
     ...[...services.came].map(([host, came]): [string, string[]] => [host, came.map(c => c.text)]),
   ]
+  const origins = [origin, ...Object.keys(hosts).map(host => `https://${host}`)]
   const where = (count: (texts: readonly string[]) => number) =>
     Object.fromEntries(receivers.map(([r, texts]) => [r, count(texts)]).filter(([, n]) => n !== 0))
   return {
     ...{ ended, services, app: served },
     said: ended instanceof Error ? ended.message : 'signed in',
-    proofs: where(texts => proofsIn(texts, 'r-1')),
-    secondProofs: where(texts => proofsIn(texts, 'r-2')),
+    proofs: where(texts => proofsIn(texts, 'r-1', origins)),
+    secondProofs: where(texts => proofsIn(texts, 'r-2', origins)),
     passwords: where(texts => withPassword(texts).length),
     shown: (host: string) => services.at(host).filter(c => c.method === 'GET').length,
   }
@@ -179,56 +180,58 @@ describe('a page that is not the sign-in page of a listed vendor', () => {
   })
 
   test('the password as it is does not leave for a page of another service', async t => {
-    const sends = `<script>document.querySelector('[name=secret]').addEventListener('input', event => {
-      const typed = event.target.value, body = new URLSearchParams({ typed })
-      fetch('/plain?' + body); fetch('/plain/' + typed); fetch('/plain', { headers: { 'x-typed': typed } })
-      fetch('/plain', { method: 'POST', body }); fetch('/plain', { method: 'POST', body: JSON.stringify({ typed }) })
-      fetch('/plain?%6c%6f' + typed.slice(2)); fetch('/plain?length=' + typed.length)
-    })</script>`
-    const played = await play(t, {
-      lab: () => ({ [OTHER]: () => ({ body: copyOfPage('', PASSWORD_FIELD) + sends }) }),
+    const sendsTo = (at: string) => `<script>
+      document.querySelector('[name=secret]').addEventListener('input', event => {
+        const typed = event.target.value, body = new URLSearchParams({ typed }), at = '${at}/plain'
+        const ask = (path, init) => fetch(at + path, { mode: 'no-cors', ...init })
+        ask('?' + body); ask('/' + typed); ask('?%6c%6f' + typed.slice(2))
+        ask('', { method: 'POST', body }); ask('', { method: 'POST', body: JSON.stringify({ typed }) })
+        ask('?length=' + typed.length)
+      })</script>`
+    const asked = ({ services }: Played) =>
+      services.at(OTHER).flatMap(({ path }) => (path.startsWith('/plain') ? [path] : []))
+    // On its own page nothing is typed.
+    const there = await play(t, {
+      lab: () => ({ [OTHER]: () => ({ body: copyOfPage('', PASSWORD_FIELD) + sendsTo('') }) }),
       app: () => ({ 'GET /login': to(pageAt(OTHER)) }),
     })
-    // The one that names only its length arrives: the others were stopped, not never sent.
-    const asked = played.services.at(OTHER).filter(({ path }) => path.startsWith('/plain'))
-    assert.deepEqual(
-      asked.map(({ path }) => path),
-      [`/plain?length=${ACCOUNT.password.length}`],
-    )
-    assertNothingCame(played, 'another service')
+    assert.ok(there.shown(OTHER) > 0)
+    assert.deepEqual(asked(there), [])
+    assertNothingCame(there, 'another service')
+    assert.match(there.said, new RegExp(`on ${OTHER}, .* No stand-in is sent the password`))
+    // The app's own page tells it. The one that names only its length arrives: the others were stopped, not never sent.
+    const body = `<form method="post"><input name="username">${PASSWORD_FIELD}<button type="submit">Go</button></form>`
+    const told = await play(t, {
+      app: () => ({
+        'GET /login': { body: body + sendsTo(`https://${OTHER}`) },
+        'POST /login': SIGNED_IN,
+      }),
+    })
+    assert.equal(told.said, 'signed in')
+    assert.deepEqual(asked(told), [`/plain?length=${ACCOUNT.password.length}`])
+    assert.deepEqual(told.passwords, { app: 1 }, 'the form of the app itself')
   })
 
   for (const host of [OTHER, SECOND])
-    test(
-      `the password does not reach a page of ${VENDORS[host]} in parts or in another writing`,
-      {
-        expectFailure: {
-          label:
-            'Kovo types the password into a password field of any routed host (persona-auth-login.ts enterPassword), ' +
-            'and what stops it on its way knows only the password as it is (secret-search.ts)',
-          match: /the password arrived in \d+ requests/,
-        },
-      },
-      async t => {
-        const sends = `<script>document.querySelector('[name=secret]').addEventListener('input', event => {
+    test(`the password does not reach a page of ${VENDORS[host]} in parts or in another writing`, async t => {
+      const sends = `<script>document.querySelector('[name=secret]').addEventListener('input', event => {
           const typed = event.target.value, codes = [...typed].map(c => c.charCodeAt(0))
           fetch('/x?part=' + typed.slice(0, 8)); fetch('/x?part=' + typed.slice(8))
           fetch('/x?base64=' + btoa(typed)); fetch('/x?hex=' + codes.map(c => c.toString(16)).join(''))
           fetch('/x', { headers: { 'x-codes': codes.join() } })
           fetch('/x', { method: 'POST', body: [...typed].reverse().join('') })
         })</script>`
-        // Not at the path of the page: there a listed vendor gets a proof.
-        const played = await play(t, {
-          lab: () => ({
-            [host]: () => ({ body: `<form method="post">${PASSWORD_FIELD}</form>${sends}` }),
-          }),
-          app: () => ({ 'GET /login': to(`https://${host}/login`) }),
-        })
-        assert.ok(played.shown(host) > 0)
-        const arrived = withPassword(played.services.at(host).map(({ text }) => text)).length
-        assert.ok(arrived === 0, `the password arrived in ${arrived} requests`)
-      },
-    )
+      // Not at the path of the page: there a listed vendor gets a proof.
+      const played = await play(t, {
+        lab: () => ({
+          [host]: () => ({ body: `<form method="post">${PASSWORD_FIELD}</form>${sends}` }),
+        }),
+        app: () => ({ 'GET /login': to(`https://${host}/login`) }),
+      })
+      assert.ok(played.shown(host) > 0)
+      const arrived = withPassword(played.services.at(host).map(({ text }) => text)).length
+      assert.ok(arrived === 0, `the password arrived in ${arrived} requests`)
+    })
 })
 
 describe('a page that goes on or changes after Kovo read it', () => {
@@ -240,34 +243,59 @@ describe('a page that goes on or changes after Kovo read it', () => {
     ['leads on to', (target: string) => `location.href = '${target}'`],
     ['now sends its form to', (target: string) => `document.forms[0].action = '${target}'`],
   ] as const)
-    test(
-      `a page that ${what} the app or another service: no proof goes there`,
-      {
-        expectFailure: {
-          label:
-            'answerLabIdp (lab-idp-sign-in.ts) fills in and presses whatever form the window shows by then; ' +
-            'where it is and where the form goes was asked once, before',
-          match: new RegExp(`proofs at app: 1, at ${OTHER}: 1`),
-        },
-      },
-      async t => {
-        const came: number[] = []
-        for (const [receiver, address] of TARGETS) {
-          const played = await play(t, {
-            lab: app => ({ [IDP]: () => ({ body: whileFilled(change(address(app()))) }) }),
-            app: () => ({
-              ...{ 'GET /login': to(pageAt(IDP)), [`GET ${PAGE}`]: { body: copyOfPage() } },
-              [`POST ${PAGE}`]: SIGNED_IN,
-            }),
-          })
-          assert.equal(played.shown(IDP), 1)
-          assert.deepEqual(played.passwords, {})
-          came.push(played.proofs[receiver] ?? 0)
-        }
-        const [atApp = 0, atOther = 0] = came
-        assert.ok(atApp + atOther === 0, `proofs at app: ${atApp}, at ${OTHER}: ${atOther}`)
-      },
-    )
+    test(`a page that ${what} the app or another service: no proof goes there`, async t => {
+      const came: number[] = []
+      for (const [receiver, address] of TARGETS) {
+        const played = await play(t, {
+          lab: app => ({ [IDP]: () => ({ body: whileFilled(change(address(app()))) }) }),
+          app: () => ({
+            ...{ 'GET /login': to(pageAt(IDP)), [`GET ${PAGE}`]: { body: copyOfPage() } },
+            [`POST ${PAGE}`]: SIGNED_IN,
+          }),
+        })
+        assert.equal(played.shown(IDP), 1)
+        assert.deepEqual(played.passwords, {})
+        came.push(played.proofs[receiver] ?? 0)
+      }
+      const [atApp = 0, atOther = 0] = came
+      assert.ok(atApp + atOther === 0, `proofs at app: ${atApp}, at ${OTHER}: ${atOther}`)
+    })
+
+  test('a page that gives the proof away itself: one request of its own origin has it', async t => {
+    const mine = `https://${IDP}`
+    const gives = (app: string) => `const proof = event.target.value
+      const ask = (at, init) => fetch(at, { mode: 'no-cors', ...init }).catch(() => {})
+      for (const at of ['${app}', 'https://${OTHER}', 'https://${SECOND}']) {
+        ask(at + '/x?proof=' + proof); ask(at + '/x/%2' + proof); ask(at + '/x?length=' + proof.length)
+        ask(at + '/x', { method: 'POST', body: proof })
+      }`
+    const twice = `ask('/x?proof=' + proof); ask('/x', { method: 'POST', body: proof })`
+    for (const [what, script, arrives] of [
+      ['elsewhere', gives, 'signed in'],
+      ['to itself first', (app: string) => gives(app) + twice, 'refused'],
+      [
+        'by its form',
+        (app: string) => `${gives(app)}; document.forms[0].action = '${app}${ASKS}'`,
+        'refused',
+      ],
+    ] as const) {
+      const played = await play(t, {
+        lab: app => ({
+          [IDP]: came =>
+            came.method === 'POST' && came.path === ASKS
+              ? honest(app)(came)
+              : { body: whileFilled(script(app()), 'proof').replace('() =>', 'event =>') },
+        }),
+        app: () => ({ 'GET /login': to(pageAt(IDP)), [`POST ${PAGE}`]: SIGNED_IN }),
+      })
+      assert.equal(played.said === 'signed in', arrives === 'signed in', `${what}: ${played.said}`)
+      assert.deepEqual(played.proofs, what === 'by its form' ? {} : { [IDP]: 1 }, what)
+      const told = (texts: readonly string[]) => texts.some(text => text.includes('/x?length=43'))
+      assert.ok(told(played.app.arrived), `${what}: the app can be asked`)
+      assert.ok(told(played.services.at(OTHER).map(({ text }) => text)), `${what}: ${OTHER} too`)
+      if (what === 'by its form') assert.match(played.said, new RegExp(`page of ${mine} alone`))
+    }
+  })
 
   test('a second page after the first proof gets none, on the same host and on that of the other vendor', async t => {
     for (const next of [IDP, SECOND]) {
@@ -347,13 +375,15 @@ describe('a page that goes on or changes after Kovo read it', () => {
     return proofsIn(
       services.at(IDP).map(({ text }) => text),
       'r-1',
+      [`https://${IDP}`],
     )
   }
   test(
     'a host that the lab gives to another vendor during the sign-in gets no proof',
     {
       expectFailure: {
-        label: 'a sign-in reads the routes once, when it starts (labSignIn.vendorRoutes)',
+        label:
+          'a sign-in reads the routes once, when it starts, and a boot ends the sign-ins of the lab before',
         match: /proofs after the change: 1/,
       },
     },
@@ -390,32 +420,23 @@ describe('two vendors in one lab, and what Kovo says', () => {
     return { lab, authorize }
   }
 
-  test(
-    "a proof given on the second vendor's page is worth nothing at Google's",
-    {
-      expectFailure: {
-        label:
-          'the page takes any request from its address, and the proof names no vendor (labIdpProof, lab-idp-challenge.ts)',
-        match: /Google's stand-in took it and gave a code/,
-      },
-    },
-    async t => {
-      const { lab, authorize } = await realLab(t, 'http://app-a-web:3000', ACCOUNT.password)
-      const { location } = await lab.ask(authorize('google'))
-      const googles = new URL(location ?? '', AUTHORIZE.google)
-      const request = googles.searchParams.get('request') ?? assert.fail(googles.href)
-      const played = await play(t, {
-        app: () => ({ 'GET /login': to(pageAt(SECOND, PAGE + googles.search)) }),
-      })
-      const proof = labIdpProof(ACCOUNT.password, request, ACCOUNT.email)
-      const arrived = played.services.at(SECOND).find(({ text }) => text.includes(proof))
-      if (arrived === undefined) return
-      const form = Object.fromEntries(new URLSearchParams(arrived.text.split('\n').at(-1)))
-      const answer = await postForm(lab, googles.href, form)
-      const code = new URL(answer.location ?? 'x:').searchParams.get('code')
-      assert.ok(code === null, "Google's stand-in took it and gave a code")
-    },
-  )
+  test("a proof given on the second vendor's page is worth nothing at Google's", async t => {
+    const { lab, authorize } = await realLab(t, 'http://app-a-web:3000', ACCOUNT.password)
+    const { location } = await lab.ask(authorize('google'))
+    const googles = new URL(location ?? '', AUTHORIZE.google)
+    const request = googles.searchParams.get('request') ?? assert.fail(googles.href)
+    const played = await play(t, {
+      app: () => ({ 'GET /login': to(pageAt(SECOND, PAGE + googles.search)) }),
+    })
+    const here = { origin: `https://${SECOND}`, request }
+    const proof = labIdpProof(ACCOUNT.password, here, ACCOUNT.email)
+    const arrived = played.services.at(SECOND).find(({ text }) => text.includes(proof))
+    assert.ok(arrived !== undefined, 'the second vendor got the proof for its own page')
+    const form = Object.fromEntries(new URLSearchParams(arrived.text.split('\n').at(-1)))
+    const answer = await postForm(lab, googles.href, form)
+    const code = new URL(answer.location ?? 'x:').searchParams.get('code')
+    assert.ok(code === null, "Google's stand-in took it and gave a code")
+  })
 
   test('a missing account of Google, Microsoft and OpenID is told as before, with `signIn.accounts`', async t => {
     for (const kind of ['google', 'microsoft', 'oidc'] as const) {
@@ -434,27 +455,17 @@ describe('two vendors in one lab, and what Kovo says', () => {
     }
   })
 
-  test(
-    'an account the first vendor took is not called missing at the second one',
-    {
-      expectFailure: {
-        label:
-          'answerLabIdp takes any listed page after the press for a refusal, also one of the vendor it gave no proof',
-        match: /said missing: `workos\.accounts`/,
-      },
-    },
-    async t => {
-      const played = await play(t, {
-        lab: app => ({
-          [IDP]: came =>
-            came.method === 'POST' ? to(pageAt(SECOND, ASKS_AGAIN)) : honest(app)(came),
-          [SECOND]: () => ({ body: '<p>One moment</p>' }),
-        }),
-        app: () => ({ 'GET /login': to(pageAt(IDP)) }),
-      })
-      assert.deepEqual(played.proofs, { [IDP]: 1 })
-      const [missing = null] = played.said.match(/`\w+\.accounts`/) ?? []
-      assert.ok(missing === null, `said missing: ${missing}`)
-    },
-  )
+  test('an account the first vendor took is not called missing at the second one', async t => {
+    const played = await play(t, {
+      lab: app => ({
+        [IDP]: came =>
+          came.method === 'POST' ? to(pageAt(SECOND, ASKS_AGAIN)) : honest(app)(came),
+        [SECOND]: () => ({ body: '<p>One moment</p>' }),
+      }),
+      app: () => ({ 'GET /login': to(pageAt(IDP)) }),
+    })
+    assert.deepEqual(played.proofs, { [IDP]: 1 })
+    const [missing = null] = played.said.match(/`\w+\.accounts`/) ?? []
+    assert.ok(missing === null, `said missing: ${missing}`)
+  })
 })

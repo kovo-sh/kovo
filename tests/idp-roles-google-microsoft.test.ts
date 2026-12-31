@@ -341,11 +341,15 @@ describe('the provider refuses what it did not issue', () => {
 
     const start = await lab.ask(authorizeUrl(GOOGLE_AUTH, lab))
     const request = new URL(start.location ?? '', GOOGLE_AUTH).searchParams.get('request') ?? ''
+    const { origin } = new URL(GOOGLE_AUTH)
     const answer = (sealed: string, proofOver = sealed) =>
       postForm(
         lab,
         `https://accounts.google.com/kovo/sign-in?${new URLSearchParams({ request: sealed })}`,
-        { account: ADA.email, proof: labIdpProof(ADA.password, proofOver, ADA.email) },
+        {
+          account: ADA.email,
+          proof: labIdpProof(ADA.password, { origin, request: proofOver }, ADA.email),
+        },
       )
     assert.equal((await answer(request, `${request}x`)).status, 403, 'a proof for another page')
     const [payload = '', mac = ''] = request.split('.')

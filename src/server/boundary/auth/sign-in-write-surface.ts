@@ -52,6 +52,24 @@ export interface SignInRequest {
   readonly body: SignInRequestBody['kind']
 }
 
+/** What an answer gave the page; the gate is told only what `SignInCustodyGate.inspects` asked for. */
+export type SignInDelivery =
+  | { readonly kind: 'not_inspected' }
+  | { readonly kind: 'unreadable' }
+  /** `setsCookie`: also when the browser did not tell. */
+  | { readonly kind: 'read'; readonly setsCookie: boolean; readonly values: readonly string[] }
+
+export type SignInAnswer =
+  /** The request ended without an answer; the app may have acted on it all the same. */
+  | { readonly kind: 'lost' }
+  | {
+      readonly kind: 'answered'
+      readonly status: number
+      /** Where a redirect leads; null for any other answer. */
+      readonly redirect: { readonly url: URL; readonly destination: SignInDestination } | null
+      readonly delivery: SignInDelivery
+    }
+
 /** Header lines that are no session the page came by. Only the exact line is: nothing here asks what a value looks like. */
 export interface DeclaredSignInHeaders {
   /** The operator's own `loginConfig.headers`, on every origin of the app. */

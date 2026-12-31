@@ -77,6 +77,7 @@ import {
 import { parseTotpSeed } from './totp.ts'
 import {
   answerLabIdp,
+  assertTakesPassword,
   hasLabIdp,
   LAB_IDP_FORM,
   labIdpRequest,
@@ -297,6 +298,7 @@ export async function browserLoginStrategy(
     ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
     ...(mailed === null ? [] : mailedSecrets(mailed)),
     ...(browser?.writes.serviceTokens() ?? []),
+    ...(browser?.writes.proof.hidden() ?? []),
   ]
   /** What no address of this sign-in may show, in a message or a log. */
   const hiddenNow = (exchanges: readonly CapturedExchange[]) =>
@@ -373,8 +375,7 @@ export async function browserLoginStrategy(
     },
   }
   try {
-    const emailSelector = emailField.selector
-    const passwordSelector = passwordField.selector
+    const [emailSelector, passwordSelector] = [emailField.selector, passwordField.selector]
     // Each step waits for what the page renders next (a client-rendered sign-in form appears after load), bounded by
     // the sign-in step budget (`deps.timeoutMs`); a page that never renders it fails at that step.
     const renders = (selector: string) => ({ selector, state: 'visible' as const })
@@ -470,16 +471,17 @@ export async function browserLoginStrategy(
       heldBefore ??= await heldNow()
       typing.into = asked
       step = 'password'
-      const typeAgain = async (): Promise<void> => {
-        if (identifier !== null && (await isEmptied(identifier))) await fill(identifier, email)
+      const type = async (again: boolean): Promise<void> => {
+        if (again && identifier && (await isEmptied(identifier))) await fill(identifier, email)
+        assertTakesPassword(vendorRoutes, page.url(), responderOf)
         await fill(passwordInput, password)
       }
       activity.typesPassword({ typed: password, account: email })
-      await (pageChanged ? typeAgain() : fill(passwordInput, password))
+      await type(pageChanged)
       // The password page goes away (signed in, or on to a code step) or the code step renders on it.
       const gone = { selector: forms.secret('left'), state: 'hidden' } as const
       const intent = { kind: 'secret', typed: password, account: email } as const
-      const submit = await submitOf(page, passwordInput, typeAgain, { within })
+      const submit = await submitOf(page, passwordInput, () => type(true), { within })
       if (submit.kind === 'went_on') return { kind: 'none', because: 'password_not_sent' }
       await submitStep(signInBrowser, intent, submit.press, [renders(OTP_INPUT), gone])
       return { kind: viaProvider ? 'provider_page' : 'password' }
@@ -495,12 +497,11 @@ export async function browserLoginStrategy(
       if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
         await firstReached(page, [renders(OTP_INPUT)], 500)
     }
-    const labRequest = atLabIdp(page)
-    if (labRequest !== null) {
+    if (atLabIdp(page) !== null) {
       step = 'identifier'
-      const account = { email, password }
-      const answer = () => answerLabIdp(page, vendorRoutes, labRequest, account, deps.timeoutMs)
       const gone = { selector: LAB_IDP_FORM, state: 'hidden' } as const
+      const account = { email, password }
+      const answer = () => answerLabIdp(signInBrowser, vendorRoutes, account, deps.timeoutMs)
       blocks.onProvider('asked')
       await submitStep(signInBrowser, { kind: 'handoff' }, answer, [gone])
       blocks.onProvider('accepted')

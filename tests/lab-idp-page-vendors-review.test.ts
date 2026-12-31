@@ -1,8 +1,7 @@
 /**
  * A review of who may show Kovo's sign-in page (`/kovo/sign-in`), by somebody who did not write it: the parts that need no
  * browser. Which route and which address count, and what one proof is worth at the lab's own sign-in service, asked over
- * loopback. A test marked `expectFailure` shows a point that does not hold today, and names what it has to fail with. In a
- * browser: `tests/ui/lab-idp-page-vendors-review-browser.test.ts`.
+ * loopback. In a browser: `tests/ui/lab-idp-page-vendors-review-browser.test.ts`.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -65,29 +64,21 @@ describe('which route and which address are those of the sign-in page', () => {
     }
   })
 
-  test(
-    'a vendor name with a space around it is unknown once a boot registered it',
-    {
-      expectFailure: {
-        label: 'registerLabVendorRoutesSchema trims the name, so the lab stores the listed one',
-        match: /counts as listed: " mock-idp","workos\\n"/,
-      },
-    },
-    () => {
-      const counted = [' mock-idp', 'workos\n'].filter(vendor => {
-        const { routes } = registerLabVendorRoutesSchema.parse({
-          ...{ requestId: randomUUID(), projectId: randomUUID() },
-          routes: {
-            ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 1 }, hosts: [given(vendor)] },
-            caPem: '-----BEGIN CERTIFICATE-----',
-          },
-        })
-        return !isUnknown(routes)
+  test('a boot cannot register a vendor name with a space around it', () => {
+    const registered = (vendor: string) =>
+      registerLabVendorRoutesSchema.safeParse({
+        ...{ requestId: randomUUID(), projectId: randomUUID() },
+        routes: {
+          ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 1 }, hosts: [given(vendor)] },
+          caPem: '-----BEGIN CERTIFICATE-----',
+        },
       })
-      const names = counted.map(name => JSON.stringify(name)).join()
-      assert.ok(counted.length === 0, `counts as listed: ${names}`)
-    },
-  )
+    for (const vendor of LISTED) {
+      assert.equal(isUnknown(registered(vendor).data?.routes ?? assert.fail(vendor)), false)
+      for (const other of [` ${vendor}`, `${vendor}\n`, `${vendor} `, `\u00a0${vendor}`])
+        assert.match(String(registered(other).error), /spaces around it/, JSON.stringify(other))
+    }
+  })
 
   test('an address that only looks like the page is not the page', () => {
     for (const vendor of LISTED) {
@@ -148,7 +139,11 @@ async function started(lab: IdpLab, kind: Kind, state: string) {
   })
   const { location } = await lab.ask(`${AUTHORIZE[kind]}?${query}`)
   const page = new URL(location ?? assert.fail(kind), AUTHORIZE[kind])
-  return { page: page.href, request: page.searchParams.get('request') ?? assert.fail(page.href) }
+  return {
+    page: page.href,
+    origin: page.origin,
+    request: page.searchParams.get('request') ?? assert.fail(page.href),
+  }
 }
 /** What the page answers to a proof: `code` with where it sends the browser, or the status of its refusal. */
 async function answered(lab: IdpLab, page: string, account: string, proof: string) {
@@ -161,12 +156,12 @@ describe("what one proof is worth at the lab's own sign-in service", () => {
   test('nothing for another request, another account, another provider or another lab', async t => {
     const [lab, other] = [await startLab(t), await startLab(t)]
     for (const kind of KINDS) {
-      const { page, request } = await started(lab, kind, 'st-1')
-      const proof = labIdpProof(ADA.password, request, ADA.email)
+      const { page, origin, request } = await started(lab, kind, 'st-1')
+      const proof = labIdpProof(ADA.password, { origin, request }, ADA.email)
       const second = await started(lab, kind, 'st-2')
       assert.equal(await answered(lab, second.page, ADA.email, proof), 403, `${kind}: request`)
       assert.equal(await answered(lab, page, BOB.email, proof), 403, `${kind}: account`)
-      const bobs = labIdpProof(BOB.password, request, ADA.email)
+      const bobs = labIdpProof(BOB.password, { origin, request }, ADA.email)
       assert.equal(await answered(lab, page, ADA.email, bobs), 403, `${kind}: password`)
       for (const elsewhere of KINDS.filter(k => k !== kind)) {
         const its = await started(lab, elsewhere, 'st-1')
@@ -176,51 +171,33 @@ describe("what one proof is worth at the lab's own sign-in service", () => {
       assert.equal(await answered(other, page, ADA.email, proof), 400, `${kind}: the other lab`)
       const its = await started(other, kind, 'st-1')
       assert.equal(await answered(other, its.page, ADA.email, proof), 403, `${kind}: its request`)
-      // On another host of the service it is still a sign-in through the provider of the request.
+      // The proof names the host of its page, also where the same service answers on another one.
       const host = kind === 'google' ? MICROSOFT : GOOGLE
       const moved = `${host}${PAGE}?${new URLSearchParams({ request })}`
+      assert.equal(await answered(lab, moved, ADA.email, proof), 403, `${kind}: on ${host}`)
       const back = `code at ${APP}/back/${kind}`
-      assert.equal(await answered(lab, moved, ADA.email, proof), back, `${kind}: on ${host}`)
       assert.equal(await answered(lab, page, ADA.email, proof), back, `${kind}: its own`)
     }
   })
 
-  test(
-    'nothing once it was used, or a year later',
-    {
-      expectFailure: {
-        label: 'a sealed request has no time and is not marked as used (LabIdp #seal, #signIn)',
-        match: /used again: code at .*; a year later: code at /,
-      },
-    },
-    async t => {
-      const lab = await startLab(t)
-      const { page, request } = await started(lab, 'google', 'st-1')
-      const proof = labIdpProof(ADA.password, request, ADA.email)
-      const first = await answered(lab, page, ADA.email, proof)
-      assert.equal(first, `code at ${APP}/back/google`, 'the first use')
-      const again = await answered(lab, page, ADA.email, proof)
-      lab.advance(365 * 24 * 3_600_000)
-      const late = await answered(lab, page, ADA.email, proof)
-      const isRefused = [again, late].every(answer => typeof answer === 'number')
-      assert.ok(isRefused, `used again: ${again}; a year later: ${late}`)
-    },
-  )
+  test('nothing once it was used, or a year later', async t => {
+    const lab = await startLab(t)
+    const { page, origin, request } = await started(lab, 'google', 'st-1')
+    const proof = labIdpProof(ADA.password, { origin, request }, ADA.email)
+    const first = await answered(lab, page, ADA.email, proof)
+    assert.equal(first, `code at ${APP}/back/google`, 'the first use')
+    const again = await answered(lab, page, ADA.email, proof)
+    lab.advance(365 * 24 * 3_600_000)
+    const late = await answered(lab, page, ADA.email, proof)
+    const isRefused = [again, late].every(answer => typeof answer === 'number')
+    assert.ok(isRefused, `used again: ${again}; a year later: ${late}`)
+  })
 
-  test(
-    'nothing for a second sign-in the app starts with the same words',
-    {
-      expectFailure: {
-        label: 'the sealed request holds nothing of its own, so two equal starts are one request',
-        match: /the second sign-in took the proof of the first/,
-      },
-    },
-    async t => {
-      const lab = await startLab(t)
-      const [one, two] = [await started(lab, 'oidc', 'same'), await started(lab, 'oidc', 'same')]
-      const proof = labIdpProof(ADA.password, one.request, ADA.email)
-      const answer = await answered(lab, two.page, ADA.email, proof)
-      assert.equal(answer, 403, 'the second sign-in took the proof of the first')
-    },
-  )
+  test('nothing for a second sign-in the app starts with the same words', async t => {
+    const lab = await startLab(t)
+    const [one, two] = [await started(lab, 'oidc', 'same'), await started(lab, 'oidc', 'same')]
+    const proof = labIdpProof(ADA.password, one, ADA.email)
+    const answer = await answered(lab, two.page, ADA.email, proof)
+    assert.equal(answer, 403, 'the second sign-in took the proof of the first')
+  })
 })

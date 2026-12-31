@@ -80,9 +80,17 @@ export async function reviewLab(t: TestContext, programs: Readonly<Record<string
   return { came, routes, at: (host: string) => came.get(host) ?? [] }
 }
 
-/** How many of `texts` hold the account's proof for `request`. */
-export const proofsIn = (texts: readonly string[], request: string): number =>
-  texts.filter(text => text.includes(labIdpProof(ACCOUNT.password, request, ACCOUNT.email))).length
+/** How many of `texts` hold a proof of the account for `request`, made for the page of any of `origins`. */
+export function proofsIn(
+  texts: readonly string[],
+  request: string,
+  origins: readonly string[],
+): number {
+  const proofs = origins.map(origin =>
+    labIdpProof(ACCOUNT.password, { origin, request }, ACCOUNT.email),
+  )
+  return texts.filter(text => proofs.some(proof => text.includes(proof))).length
+}
 
 /** The shortest part of the password that is counted: shorter ones stand in other words. */
 const PART = 6
