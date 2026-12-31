@@ -8,6 +8,7 @@
 import { isVerdictBearingReject } from '../../../core/coverage/prove-outcome-classifier.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { UniversalRoleSlots } from '../oracle-module-contract.ts'
+import { GENERATED_ROUTE_CAN_SETTLE } from '../oracles/generated-oracle-specs.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import {
@@ -96,41 +97,26 @@ const settlesUniversally = (facts: SealedRoundFacts): boolean =>
   facts.proveCalls > 0 || crossSiteClaimOf(facts) !== null
 
 /**
- * The one oracle a round labelled for a held family is judged by (`null`: any other round). Those three families are
- * still admitted by their label alone: no sealed fact yet tells their round from another.
+ * The oracles whose `canSettle` holds only for the witness label the round declares (`[]`: none): no other sealed fact yet
+ * tells their round from another family's.
  */
-function heldOracleOf({ witnesses }: Pick<SealedRoundFacts, 'witnesses'>): string | null {
-  const [label, ...more] = witnesses
-  if (label === undefined || more.length > 0) return null
-  switch (label) {
-    case 'field_scope':
-      return 'field_scope_rls'
-    case 'identity_binding':
-      return 'auth_state_machine'
-    case 'protocol_state':
-      return 'protocol_state'
-    case 'browser_exec':
-    case 'handle_squat':
-    case 'oob_custody':
-    case 'secondary_fk':
-    case 'self_grant':
-    case 'timing_dose':
-      return null
-    default:
-      return assertNever(label, 'ProveWitnessKind')
-  }
-}
+const labelHeldOraclesOf = (facts: SealedRoundFacts): readonly string[] =>
+  facts.witnesses.size === 0
+    ? []
+    : Object.entries(GENERATED_ROUTE_CAN_SETTLE).flatMap(([oracle, canSettle]) =>
+        canSettle(facts) && !canSettle({ ...facts, witnesses: new Set() }) ? [oracle] : [],
+      )
 
 /**
  * Whether `oracle` may settle the round at all: every candidate reads the ONE probe a `kovo.prove` call marked, except the
- * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone. A round labelled for a
- * held family is that family's alone beside them: its kernel reads the whole transcript as its own runs, so a write a
- * sibling's host arm replays there would void it.
+ * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone. A round one family
+ * claims by its label is that family's alone beside them: its kernel reads the whole transcript as its own runs, so a write
+ * a sibling's host arm replays there would void it.
  */
 export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean => {
   if (judgesCrossSiteRecording(oracle)) return true
-  const held = heldOracleOf(facts)
-  return facts.proveCalls > 0 && (held === null || held === oracle)
+  const held = labelHeldOraclesOf(facts)
+  return facts.proveCalls > 0 && (held.length === 0 || held.includes(oracle))
 }
 
 /** Whether `oracle` judges the round's cross-site recording, never its marked probe. */
