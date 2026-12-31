@@ -382,6 +382,11 @@ for (const [name, exit] of [
 ] as const)
   test(`a suite that ${name} on its node before the branch is queued leaves all it printed in the merge logs`, t => {
     const { dir, local, git, suiteRun } = sandbox(t, 1)
+    // The two streams of a connection keep no common order: here all of stdout comes after all of stderr.
+    fakeTool(
+      join(dir, 'bin/ssh'),
+      'while [ "$1" != -- ]; do shift; done\nshift 2\nout=$(mktemp)\nsh -c "$*" >"$out"\nrc=$?\ncat "$out"\nrm "$out"\nexit $rc\n',
+    )
     const main = git(local, 'rev-parse', 'HEAD')
     const file = 'tests/a-docker.test.ts'
     mkdirSync(join(local, 'tests'))
