@@ -35,7 +35,11 @@ function publicTarget(...patterns: { method?: 'POST' | 'PUT' | 'DELETE'; pathPat
     sent.push(url.pathname)
     return { status: 200, headers: {}, body: '{"ok":true}' }
   })
-  const sandboxWriteAllowlist = patterns.map(one => ({ origin: ORIGIN, method: 'POST' as const, ...one }))
+  const sandboxWriteAllowlist = patterns.map(one => ({
+    origin: ORIGIN,
+    method: 'POST' as const,
+    ...one,
+  }))
   const grant = makePublicGrant(ORIGIN, { tier: 2, sandboxWriteAllowlist })
   const write = (pathAndQuery: string, ask: Partial<BrokerHttpRequest> = {}) =>
     broker.executeHttp(

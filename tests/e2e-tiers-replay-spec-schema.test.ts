@@ -19,7 +19,9 @@ const assertionsJq =
 
 /** The schema's complaints about `spec`; none when it is accepted. */
 function complaints(
-  schema: { safeParse(spec: unknown): { success: boolean; error?: { issues: { path: PropertyKey[] }[] } } },
+  schema: {
+    safeParse(spec: unknown): { success: boolean; error?: { issues: { path: PropertyKey[] }[] } }
+  },
   spec: unknown,
 ): string[] {
   const parsed = schema.safeParse(spec)
@@ -30,7 +32,14 @@ test('a browser step may leave its path out only after the first one, on the pag
   const chain = (first: object) => ({
     ...{ ...baseReplaySpecFields(ORIGIN), kind: 'browser_chain', assertionsJq },
     steps: [
-      { id: 'c1', role: 'control', description: 'Open', origin: ORIGIN, action: 'navigate', ...first },
+      {
+        id: 'c1',
+        role: 'control',
+        description: 'Open',
+        origin: ORIGIN,
+        action: 'navigate',
+        ...first,
+      },
       {
         ...{ id: 'p1', role: 'probe', description: 'Fill a field', origin: ORIGIN },
         ...{ pathAndQuery: '/wizard', action: 'fill', selector: '#name', value: 'alice' },
@@ -95,7 +104,12 @@ test('a token protocol proof has a control and a probe with a token change', () 
   const request = { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/me' }
   const authMutation = { kind: 'alg_none' }
   const spec = {
-    ...{ ...baseReplaySpecFields(ORIGIN), kind: 'auth_protocol_proof', protocol: 'jwt', assertionsJq },
+    ...{
+      ...baseReplaySpecFields(ORIGIN),
+      kind: 'auth_protocol_proof',
+      protocol: 'jwt',
+      assertionsJq,
+    },
     steps: [
       { id: 'c1', role: 'control', description: 'Invalid token rejected', request },
       {
@@ -114,7 +128,10 @@ test('a cache differential needs a cache buster of its own on each path', () => 
     poisonHeaders: { 'X-Forwarded-Host': 'evil-cache.invalid' },
     assertionsJq,
   })
-  const [a, b] = ['?_gcb=0123456789abcdef0123456789abcdef', '?_gcb=fedcba9876543210fedcba9876543210']
+  const [a, b] = [
+    '?_gcb=0123456789abcdef0123456789abcdef',
+    '?_gcb=fedcba9876543210fedcba9876543210',
+  ]
   assert.deepEqual(complaints(declarativeReplaySpecSchema, spec(a, b)), [])
   assert.deepEqual(complaints(declarativeReplaySpecSchema, spec('', b)), ['controlPath'])
   assert.deepEqual(complaints(declarativeReplaySpecSchema, spec(a, '')), ['probePath'])

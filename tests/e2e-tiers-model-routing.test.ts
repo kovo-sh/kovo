@@ -38,7 +38,9 @@ async function storeWith(t: TestContext, ...profiles: (Partial<Settings> & { nam
   const { storage } = makeStore(t)
   const saved = []
   for (const one of profiles)
-    saved.push(await saveModelProfile({ ...PROFILE, ...one }, storage, { skipConnectionCheck: true }))
+    saved.push(
+      await saveModelProfile({ ...PROFILE, ...one }, storage, { skipConnectionCheck: true }),
+    )
   const poolOf = (role: (typeof ROLES)[number]) =>
     resolveProfilePoolForRole(role, storage).map(profile => profile.name)
   return { storage, saved, poolOf }
@@ -100,7 +102,10 @@ test('a disabled profile and one that is cooling down are not asked', async t =>
     .run(Date.now() + 3_600_000, saved[1]!.id)
   const pool = resolveProfilePoolForRole('fast', storage)
   assert.ok(!pool.some(profile => profile.name === 'Disabled'))
-  assert.deepEqual(orderProfiles(pool, 'fast').map(profile => profile.name), ['Healthy'])
+  assert.deepEqual(
+    orderProfiles(pool, 'fast').map(profile => profile.name),
+    ['Healthy'],
+  )
 })
 
 test('a real scan asks the tactical profile, and neither the reasoning nor the fast one', async t => {

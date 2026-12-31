@@ -35,7 +35,11 @@ const NEW_COLUMNS = {
 async function runOn(t: TestContext) {
   const { dir, storage } = makeStore(t)
   const { runId } = await setupApprovedRun(storage)
-  const add = (method: string, pathTemplate: string, source: 'openapi' | 'spa_crawl' = 'openapi') => ({
+  const add = (
+    method: string,
+    pathTemplate: string,
+    source: 'openapi' | 'spa_crawl' = 'openapi',
+  ) => ({
     ...{ runId, scopeRevision: 1, origin: ORIGIN, method, pathTemplate, source },
   })
   return { dir, storage, runId, add }
@@ -77,7 +81,10 @@ test('endpoints can be asked for by the check they still lack, and the run detai
   storage.upsertEndpoint({ ...add('GET', '/tested'), testedClasses: ['sqli_boolean'] })
   storage.upsertEndpoint({ ...add('GET', '/untested'), testedClasses: [] })
   const untested = storage.listEndpoints(runId, { untestedClass: 'sqli_boolean' })
-  assert.deepEqual(untested.map(e => e.pathTemplate), ['/untested'])
+  assert.deepEqual(
+    untested.map(e => e.pathTemplate),
+    ['/untested'],
+  )
   const listed = storage.runDetail(runId).endpoints?.map(e => e.pathTemplate) ?? []
   assert.deepEqual(listed.toSorted(), ['/tested', '/untested'])
 })
@@ -108,12 +115,18 @@ test('a new store has every table, index and column', t => {
 test('a second store on an open directory is refused; after a close the rows are still there', async t => {
   const { dir, storage, runId, add } = await runOn(t)
   storage.upsertEndpoint(add('GET', '/persisted'))
-  assert.throws(() => new Store(dir), /Another Kovo(?: Hunter)? server is using this data directory/)
+  assert.throws(
+    () => new Store(dir),
+    /Another Kovo(?: Hunter)? server is using this data directory/,
+  )
   storage.close()
   const reopened = new Store(dir)
   t.after(() => reopened.close())
   assert.deepEqual(reopened.migrationReport.applied, [], 'nothing left to migrate')
-  assert.deepEqual(reopened.listEndpoints(runId).map(e => e.pathTemplate), ['/persisted'])
+  assert.deepEqual(
+    reopened.listEndpoints(runId).map(e => e.pathTemplate),
+    ['/persisted'],
+  )
 })
 
 test('a database from before these tables is upgraded without losing a row, and then used', async t => {
@@ -145,9 +158,10 @@ test('a database from before these tables is upgraded without losing a row, and 
   assert.equal(upgraded.migrationReport.fromVersion, 2)
   assert.equal(upgraded.run(runId).projectId, projectId)
   const findings = upgraded.client.prepare('SELECT id, finding FROM findings').all()
-  assert.deepEqual(findings.map(row => [row['id'], JSON.parse(String(row['finding'])).title]), [
-    ['old-1', 'Old'],
-  ])
+  assert.deepEqual(
+    findings.map(row => [row['id'], JSON.parse(String(row['finding'])).title]),
+    [['old-1', 'Old']],
+  )
   const endpoint = { runId, scopeRevision: 1, origin: ORIGIN, method: 'GET', pathTemplate: '/new' }
   upgraded.upsertEndpoint({ ...endpoint, source: 'spa_crawl' })
   assert.equal(upgraded.listEndpoints(runId).length, 1)
@@ -167,7 +181,12 @@ test('benchmark runs are kept, the latest first, also one without a target', t =
   const insert = (suite: string, gitSha: string, targetsTotal: number, confirmedCount: number) =>
     storage.insertBenchmarkRun({
       ...{ suite, gitSha, targetsTotal, confirmedCount, falsePositiveCount: 0 },
-      ...{ funnelCounts: funnel, failureTaxonomy: taxonomy, totalCostUsd: 3.45, durationMs: 42_000 },
+      ...{
+        funnelCounts: funnel,
+        failureTaxonomy: taxonomy,
+        totalCostUsd: 3.45,
+        durationMs: 42_000,
+      },
     })
   const older = insert('suite-a', 'sha-1', 25, 11)
   // Both rows would carry the same millisecond: the first one is put a second back.
@@ -176,7 +195,10 @@ test('benchmark runs are kept, the latest first, also one without a target', t =
     .run(older.id)
   insert('suite-a', 'sha-2', 25, 20)
   insert('empty', 'sha-3', 0, 0)
-  assert.deepEqual(storage.listBenchmarkRuns('suite-a', 10).map(r => r.gitSha), ['sha-2', 'sha-1'])
+  assert.deepEqual(
+    storage.listBenchmarkRuns('suite-a', 10).map(r => r.gitSha),
+    ['sha-2', 'sha-1'],
+  )
   const latest = storage.getLatestBenchmarkRun('suite-a')
   assert.deepEqual([latest?.gitSha, latest?.confirmedCount], ['sha-2', 20])
   assert.deepEqual([latest?.funnelCounts, latest?.failureTaxonomy], [funnel, taxonomy])

@@ -55,7 +55,12 @@ test('a raised budget lets a paused run go on', async t => {
   const { storage } = makeStore(t)
   const { runId } = await setupApprovedRun(storage, { budgetUsd: 1, budgetRequests: 10 })
   storage.updateRun(runId, { status: 'budget_paused' })
-  const raise = { action: 'raise_budget', budgetUsd: 10, budgetRequests: 500, resume: true } as const
+  const raise = {
+    action: 'raise_budget',
+    budgetUsd: 10,
+    budgetRequests: 500,
+    resume: true,
+  } as const
   storage.command({ requestId: randomUUID(), runId, ...raise })
   const run = storage.run(runId)
   assert.deepEqual([run.budgetUsd, run.budgetRequests, run.status], [10, 500, 'running'])

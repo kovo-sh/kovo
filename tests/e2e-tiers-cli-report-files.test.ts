@@ -48,7 +48,10 @@ test('a proven finding: exit 2, valid SARIF at --sarif, a Markdown report and su
   const [run] = jsonOf(sarif)['runs'] as { results: { kind?: string }[] }[]
   assert.equal(run?.results.filter(({ kind }) => kind === undefined || kind === 'fail').length, 1)
   const files = readdirSync(scan.out)
-  assert.ok(!files.some(name => name.endsWith('.sarif')), 'the SARIF file is only where it was asked for')
+  assert.ok(
+    !files.some(name => name.endsWith('.sarif')),
+    'the SARIF file is only where it was asked for',
+  )
   assert.equal(files.filter(name => name.endsWith('.md')).length, 1, files.join())
   const summary = jsonOf(join(scan.out, 'summary.json'))
   assert.deepEqual([summary['confirmedCount'], summary['exitCode']], [1, 2])

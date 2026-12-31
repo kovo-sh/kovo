@@ -65,8 +65,7 @@ test('an XSRF-TOKEN cookie is sent back as cookie and as header', async t => {
   const app = await target(
     t,
     cookie('XSRF-TOKEN', token),
-    req =>
-      headerToken(req) === token && String(req.headers.cookie).includes(`XSRF-TOKEN=${token}`),
+    req => headerToken(req) === token && String(req.headers.cookie).includes(`XSRF-TOKEN=${token}`),
   )
   await app.read()
   assert.equal((await app.write(JSON_WRITE)).status, 200)
@@ -84,7 +83,9 @@ test('the token of a csrf-token meta tag is sent as header', async t => {
 for (const field of ['csrfmiddlewaretoken', '_csrf'])
   test(`the token of a hidden ${field} field is sent as that field of the form`, async t => {
     const token = 'hidden-form-csrf-654321'
-    const page = html(`<form method="POST"><input type="hidden" name="${field}" value="${token}"></form>`)
+    const page = html(
+      `<form method="POST"><input type="hidden" name="${field}" value="${token}"></form>`,
+    )
     const app = await target(t, page, (_req, body) => body.includes(`${field}=${token}`))
     await app.read()
     assert.equal((await app.write(FORM_WRITE)).status, 200)
@@ -108,7 +109,11 @@ test('names the caller gives decide which cookie is read and which header is set
 })
 
 test('a session that never saw a token sends the write without one', async t => {
-  const app = await target(t, () => 'ok', () => true)
+  const app = await target(
+    t,
+    () => 'ok',
+    () => true,
+  )
   assert.equal((await app.write(JSON_WRITE)).status, 200)
   assert.equal(app.requests[0]?.headers['x-csrf-token'], undefined)
   assert.equal(app.requests[0]?.headers['x-xsrf-token'], undefined)

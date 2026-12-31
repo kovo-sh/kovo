@@ -204,15 +204,17 @@ test('a recorded exchange holds no cookie value, not even one the target echoes'
   const { storage } = makeStore(t)
   const { runId, run } = await setupApprovedRun(storage, { seeds: [origin] })
   const { id: assignmentId } = storage.makeWorker(run, 'investigation', run.candidates[0], 't', 'o')
-  const ex = await send(
-    new SealedRunBroker({ rejectUnauthorized: false }),
-    makeLabGrant(origin),
-    { origin, pathAndQuery: '/1', session: 'scrub-jar' },
-  )
+  const ex = await send(new SealedRunBroker({ rejectUnauthorized: false }), makeLabGrant(origin), {
+    origin,
+    pathAndQuery: '/1',
+    session: 'scrub-jar',
+  })
   storage.recordExchange({ ...ex, runId, assignmentId, scopeRevision: 1, extent: 'whole' })
   storage.flushNow()
   const rows = storage.client
-    .prepare('SELECT req_headers, resp_headers, body_preview FROM broker_exchanges WHERE run_id = ?')
+    .prepare(
+      'SELECT req_headers, resp_headers, body_preview FROM broker_exchanges WHERE run_id = ?',
+    )
     .all(runId)
   assert.equal(rows.length, 1)
   assert.ok(!JSON.stringify(rows).includes(secret))

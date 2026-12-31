@@ -50,10 +50,12 @@ async function refusalOf(t: TestContext, labConfig: LabConfig): Promise<string> 
   const repoDir = makeTempDir(t, 'kovo-lab-config-')
   writeLabRepoFixture(repoDir)
   const refusal = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
-    runner.startLabTarget({ runId: randomUUID(), environment: 'local-lab', repoDir, labConfig }).then(
-      () => 'started',
-      (error: Error) => error.message,
-    ),
+    runner
+      .startLabTarget({ runId: randomUUID(), environment: 'local-lab', repoDir, labConfig })
+      .then(
+        () => 'started',
+        (error: Error) => error.message,
+      ),
   )
   const created = asked.filter(line => /\b(create|run|build)\b/.test(line))
   assert.deepEqual(created, [], 'refused before anything is built or started')
@@ -61,7 +63,10 @@ async function refusalOf(t: TestContext, labConfig: LabConfig): Promise<string> 
 }
 
 test('the lab config keeps its services and the instrumentation switch', () => {
-  assert.deepEqual(LAB.services?.map(service => service.name), ['app'])
+  assert.deepEqual(
+    LAB.services?.map(service => service.name),
+    ['app'],
+  )
   assert.equal(LAB.iastEnabled, true)
   assert.equal(LAB.iastRuntime, 'node')
 })
@@ -94,7 +99,12 @@ test('an environment variable that changes how programs load, or is no plain nam
     { 'bad-key': '1' },
   ]
   for (const env of refused) {
-    const lab = { enabled: true, dockerfile: 'Dockerfile', internalPort: 3000, healthPath: '/health' }
+    const lab = {
+      enabled: true,
+      dockerfile: 'Dockerfile',
+      internalPort: 3000,
+      healthPath: '/health',
+    }
     assert.match(await refusalOf(t, { ...lab, env }), /unsafe environment variable key/i)
   }
 })
@@ -145,13 +155,25 @@ test('a trace id reaches a lab target and never a public one', async t => {
     names.push('sent', ...Object.keys(options?.headers ?? {}).map(name => name.toLowerCase()))
     return { status: 200, headers: {}, body: 'ok' }
   })
-  await broker.executeHttp({ ...ask, origin: live }, makePublicGrant(live), AbortSignal.timeout(5000))
+  await broker.executeHttp(
+    { ...ask, origin: live },
+    makePublicGrant(live),
+    AbortSignal.timeout(5000),
+  )
   assert.ok(names.includes('sent') && !names.includes('x-kovo-trace-id'), names.join())
 })
 
 test('kovo scan reads --local-lab, --tier and --sarif', () => {
   const origin = ['--origin', 'http://127.0.0.1:3000']
-  const opts = parseCliArgs(['scan', '--local-lab', ...origin, '--tier', '2', '--sarif', '/tmp/out.sarif'])
+  const opts = parseCliArgs([
+    'scan',
+    '--local-lab',
+    ...origin,
+    '--tier',
+    '2',
+    '--sarif',
+    '/tmp/out.sarif',
+  ])
   assert.equal(opts.localLab, true)
   assert.equal(opts.tier, 2)
   assert.equal(opts.sarifPath, '/tmp/out.sarif')
