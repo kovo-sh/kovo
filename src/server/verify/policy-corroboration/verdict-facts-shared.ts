@@ -25,7 +25,7 @@ import { confirmedPairingOf } from '../coding-prove/oracle-spec-compile.ts'
 
 /**
  * What a review was opened on. A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
- *   - `decoded`: the host decoded the recorded request, so its effect is a wire fact;
+ *   - `decoded`: a wire fact, read off the recorded request and the live effect it settled (`reviewedOperationOf`);
  *   - `unstated`: the capsule records no probe.
  */
 export type ReviewedOperation =

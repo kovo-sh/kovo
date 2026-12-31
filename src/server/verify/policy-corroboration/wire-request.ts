@@ -24,6 +24,7 @@ import {
   kisLosslessPathOf,
   kisQueryPairsOf,
 } from '../replay/kis-capsule-arms.ts'
+import type { ThinWireSettlement } from './thin-wire-effect.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
 
 /**
@@ -54,11 +55,20 @@ export const decodedRequestOf: (f: KisFact) => DecodedRequest = perFact(f =>
   decodeProtocolRequest(protocolInputOf(f)),
 )
 
-/** The probe's host-decoded operation (a protocol read, never a verb: a GraphQL query over `POST` is a read). */
-export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOperation {
+/**
+ * The operation a review of `settled` is opened on. A probe whose live effect is a disclosure is reviewed as the read of
+ * what it disclosed, whatever its verb (a `POST` search). Any other probe is what its protocol decodes to: a GraphQL query
+ * over `POST` is a read.
+ */
+export function reviewedOperationOf(
+  snapshot: KernelInputSnapshotV1,
+  settled: ThinWireSettlement,
+): ReviewedOperation {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined) return { kind: 'unstated' }
-  return { kind: 'decoded', effect: decodedRequestOf(probe).isReadOperation ? 'read' : 'write' }
+  const isDisclosure = settled.kind === 'live_effect' && settled.effect.kind === 'disclosure'
+  const isRead = isDisclosure || decodedRequestOf(probe).isReadOperation
+  return { kind: 'decoded', effect: isRead ? 'read' : 'write' }
 }
 
 /** The canonical keys of one fact, by the operation id each was read under. */
