@@ -3,6 +3,7 @@
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-revival.mjs`).
 import { WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { noteKeyLine } from './key-line.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import { dropPendingKey, isPidAlive, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
@@ -90,7 +91,7 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
     }
   }
   if (result.kind === 'remote') {
-    // Once the step has passed, no record says that a new key was asked for.
+    // Once the step has passed, only this command takes up a key. A `kovo wait` for it waits all the same (`key-line.mjs`).
     const waits = command === STEP_COMMAND_RESUME
     const after = 'Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)'
     return {
@@ -199,6 +200,13 @@ async function saveKeptKey(ctx, home, conn, deps) {
  *   | {kind:'blocked', reason:string, remediation:object[]}>}
  */
 export async function connectModel(ctx, home, flags, deps, inChat) {
+  const result = await connectFrom(ctx, home, flags, deps, inChat)
+  if (result.kind === 'remote') noteKeyLine(home, ctx.now())
+  return result
+}
+
+/** {@link connectModel} without the note that the user gets the line for the key. @type {typeof connectModel} */
+async function connectFrom(ctx, home, flags, deps, inChat) {
   const conn = localConnection(ctx, home)
   const source = modelKeySource(ctx, home, flags)
   switch (source) {

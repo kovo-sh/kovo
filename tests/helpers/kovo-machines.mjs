@@ -139,7 +139,8 @@ export function computer(t, platform, system) {
 
 /**
  * What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. The ports of
- * this computer that it holds are in a file beside the socket, and as QEMU does it, it also says so when it gave one back.
+ * this computer that it holds are in a file beside the socket, and as QEMU does it, it also says so when it gave one back. A port that
+ * another program holds has a file there too (`world.takePort`).
  */
 const FAKE_QEMU = `${UNTIL_THE_TEST_ENDS}
 const [, socket, stays] = process.argv
@@ -149,7 +150,8 @@ const ports = new Set()
 const monitor = line => {
   const [command, , rule] = line.split(' ')
   const port = Number(rule?.split(':')[2]?.replace('-', ''))
-  const had = command === 'hostfwd_remove' ? ports.delete(port) : ports.has(port)
+  const isTaken = existsSync(socket + '.taken-' + port)
+  const had = command === 'hostfwd_remove' ? ports.delete(port) : ports.has(port) || isTaken
   if (command === 'hostfwd_add') ports.add(port)
   writeFileSync(socket + '.ports', JSON.stringify([...ports]))
   if (command === 'hostfwd_remove') return 'host forwarding rule for ' + rule + (had ? ' removed' : ' not found') + '\\r\\n'
@@ -238,7 +240,12 @@ function linux(t) {
       while (!existsSync(vm.qmpSocket)) await delay(5, undefined, { signal: t.signal })
     }
     /** The ports of this computer that the VM holds. */
-    world.ports = () => (world.on ? JSON.parse(readFileSync(`${vm.qmpSocket}.ports`, 'utf8')) : [])
+    const portsFile = `${vm.qmpSocket}.ports`
+    world.ports = () =>
+      world.on && existsSync(portsFile) ? JSON.parse(readFileSync(portsFile, 'utf8')) : []
+    /** From now on another program of this computer has the port. */
+    world.takePort = port => put(`${vm.qmpSocket}.taken-${port}`)
+    world.freePort = port => rmSync(`${vm.qmpSocket}.taken-${port}`)
     Object.defineProperty(world, 'stops', {
       set: value => (value === true ? rmSync(stays, { force: true }) : put(stays)),
     })

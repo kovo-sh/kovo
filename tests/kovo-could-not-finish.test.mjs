@@ -12,7 +12,7 @@ import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { markStoppedByDown, recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { restLab } from '../packages/cli/src/lab-stop.mjs'
-import { leaveDocker } from '../packages/cli/src/lab-without-record.mjs'
+import { leaveDocker, leaveMachineOff } from '../packages/cli/src/lab-without-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-jobs.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps } from '../packages/cli/src/setup-runtime.mjs'
 import { loadSetupState } from '../packages/cli/src/setup-state.mjs'
@@ -230,6 +230,21 @@ test(
     assert.ok(!existsSync(join(pc.home, 'labs', 'leaving-docker')))
   },
 )
+
+test('Kovo is killed on its way out of its machine, which is off: Kovo is still in it, and its labs come back with it', async t => {
+  const pc = await labComputer(t, SYSTEMS.macOS.make)
+  const jobs = withJobs(pc)
+  await pc.offByRestart()
+  leaveMachineOff(contextOf(pc), pc.home)
+  assert.deepEqual(pc.world.did, [])
+  // `kovo down` had stopped it, and nothing has started it since.
+  assert.equal(isMarked(pc, pc.shopProject), true)
+  assert.equal((await up(pc)).envelope.status, 'ok')
+  assert.deepEqual(jobs, [restoreOf(pc.shop)])
+  standsAsBefore(pc)
+  for (const note of ['leaving-docker', 'left-while-off'])
+    assert.ok(!existsSync(join(pc.home, 'labs', note)), note)
+})
 
 // ---- A start that was cut off ----
 

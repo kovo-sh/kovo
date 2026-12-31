@@ -3,6 +3,7 @@
 // driving setup the key is saved, or kept while Kovo cannot run yet, and setup stops; with no agent, setup continues in this terminal. Messages printed
 // in the terminal speak to that person, never in the agent's `kovo setup --json` hints.
 import { AGENT_GOES_ON, agentWaits } from './agent-wait.mjs'
+import { noteKeyLine } from './key-line.mjs'
 import { KEY_RECEIVED, keyReceived } from './model-key-state.mjs'
 import { keyPromptCommand } from './openrouter-auth.mjs'
 import { keyRedoData, remediation } from './setup-recovery.mjs'
@@ -27,11 +28,12 @@ export function keyPromptMode(flags, state, interactive) {
 }
 
 /** `--key-prompt` gave no key: no TTY (an agent ran it), the user cancelled, or the input was not a key. */
-export function emitKeyPromptIssue(ctx, emit, got) {
+export function emitKeyPromptIssue(ctx, emit, home, got) {
   const command = keyPromptCommand(ctx)
   const relay = remediation('The user (not the agent) runs this in their own terminal', command)
   switch (got.kind) {
     case 'no_tty':
+      noteKeyLine(home, ctx.now())
       return emit(
         'needs_human',
         '--key-prompt reads the OpenRouter key from the keyboard, so the user must run it in their own terminal. '

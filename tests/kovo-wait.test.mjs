@@ -14,6 +14,7 @@ import {
   runDir,
   runSignInListener,
   stageModel,
+  stopSignInListener,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
@@ -255,6 +256,46 @@ test('a remote session waits for the typed key, past one that was refused, and t
   without.setup.browserSignIn = browserSignIn
   await without.cli(['setup', '--json', '--full'], { env: SSH })
   assert.ok((await type(without, {}, SSH)).stdout.includes(`OpenRouter key saved. ${TELL_IT}`))
+})
+
+test('the user has the line for a typed key, and the key step does not say so: the wait is there until the key is', async t => {
+  const line = /setup --key-prompt/
+  // The step has passed, once skipped and once with a key whose account has no credit.
+  for (const credit of [null, { kind: 'low', cause: 'balance', amountUsd: 0 }]) {
+    const h = harness(t)
+    h.setup.browserSignIn = browserSignIn
+    if (credit === null) await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+    else {
+      Object.assign(h.model, { credit })
+      await type(h, {}, SSH)
+    }
+    assert.match((await wait(h, undefined, { env: SSH })).data.message, /^There is nothing to wait/)
+    const asked = await h.cli(['setup', '--json', '--full', '--model-key'], { env: SSH })
+    assert.match(asked.data.message, line)
+    const out = await wait(h, async look => void (look === 3 && (await type(h, {}, SSH))), {
+      env: SSH,
+    })
+    assert.equal(out.looks, 3)
+    assert.match(out.data.message, /^Your OpenRouter key is saved\. /)
+    // Once.
+    assert.match((await wait(h, undefined, { env: SSH })).data.message, /^There is nothing to wait/)
+  }
+
+  // An agent ran the line itself, before setup came to the key.
+  const early = harness(t)
+  const { data } = await early.cli(['setup', '--json', '--full', '--key-prompt'], {
+    setup: { promptKey: async () => ({ kind: 'no_tty' }) },
+  })
+  assert.match(data.message, line)
+  assert.equal((await wait(early, () => type(early))).looks, 1)
+
+  // The user would rather add a key later.
+  const later = harness(t)
+  later.setup.browserSignIn = browserSignIn
+  later.setup.stopSignInListener = stopSignInListener
+  await later.cli(['setup', '--json'], { env: SSH })
+  const skip = () => later.cli(['setup', '--json', '--skip-model-key'], { env: SSH })
+  assert.equal((await wait(later, skip, { env: SSH })).data.modelKey.kind, 'skipped')
 })
 
 test('before Kovo runs: the wait for a front-loaded key ends once no other setup is at work', async t => {
