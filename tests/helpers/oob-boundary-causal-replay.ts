@@ -30,6 +30,21 @@ export function assertOobBoundaryPinCausal(pin: OobBoundaryPin): string {
 }
 
 /**
+ * A round recorded before the readback tier read its writer, replayed as an attested member's: only an arm with no
+ * recorded writer is stamped, so a recorded admin, owner or unattested (`null`) writer always stands.
+ */
+export function memberWritten<T extends OobBoundaryPinInput>(input: T): T {
+  const stamp = <A extends OobBoundaryPinInput['probe']>(arm: A): A =>
+    arm.carrierWriterPrivilege === undefined ? { ...arm, carrierWriterPrivilege: 'member' } : arm
+  const ctrl = input.inertControl
+  return {
+    ...input,
+    probe: stamp(input.probe),
+    ...(ctrl ? { inertControl: stamp(ctrl) } : {}),
+  }
+}
+
+/**
  * P2-2B-5: the causal settlement of one assembled round input, as `{ confirmed, reasonCode }` (the retired K4 verdict's
  * two fields): `reasonCode` is `confirmed`, or the kernel's typed reason (an obligation's `need` code, else the gate /
  * leaf reason, e.g. `oob_no_connection_hit`, `control_twin_unordered`, `oob_external_blind_webhook_only`).

@@ -50,6 +50,8 @@ export interface LoopbackPersona {
   readonly tenant: string
   readonly role: string
   readonly token: string
+  /** The operator's typed privilege the grant attests on every hop (absent: a role label only, unattested). */
+  readonly privilege?: ResolvedPersona['privilege']
   /** The rows a lab DB plant seeded for the persona (absent: none). */
   readonly seedRows?: readonly PersonaPlantedRow[]
   /** The planted markers the grant attests for the persona (absent: none). */
@@ -110,6 +112,7 @@ function resolvedPersona(
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
     tenantRef: p.tenant,
+    privilege: p.privilege ?? null,
     originAllowlist: [origin, ...also],
     authKind: 'header',
     headerName: 'X-Fixture-Session',

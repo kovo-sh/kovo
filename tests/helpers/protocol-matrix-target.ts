@@ -17,10 +17,34 @@ const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 /** alice owns / writes / fetches; bob is the foreign tenant; carol a same-tenant viewer; admin the privileged role. */
 export const MATRIX_PERSONAS: readonly LoopbackPersona[] = [
-  { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-4b7e1c90d2' },
-  { handle: 'bob', tenant: 'tenant-b', role: 'member', token: 'sess-bob-e81f30a6c5' },
-  { handle: 'carol', tenant: 'tenant-a', role: 'member', token: 'sess-carol-27d9b4f018' },
-  { handle: 'admin', tenant: 'tenant-a', role: 'admin', token: 'sess-admin-c3a05e7b91' },
+  {
+    handle: 'alice',
+    tenant: 'tenant-a',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-alice-4b7e1c90d2',
+  },
+  {
+    handle: 'bob',
+    tenant: 'tenant-b',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-bob-e81f30a6c5',
+  },
+  {
+    handle: 'carol',
+    tenant: 'tenant-a',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-carol-27d9b4f018',
+  },
+  {
+    handle: 'admin',
+    tenant: 'tenant-a',
+    role: 'admin',
+    privilege: 'admin',
+    token: 'sess-admin-c3a05e7b91',
+  },
 ]
 
 export type Twin = 'vulnerable' | 'clean'

@@ -238,7 +238,11 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
             bodyTruncated: false,
             durationMs: Date.now() - startedAt,
           } as never,
-          { actorTenant: persona === 'anonymous' ? null : 't-a', startedAt },
+          {
+            actorTenant: persona === 'anonymous' ? null : 't-a',
+            actorPrivilege: persona === 'anonymous' ? null : 'member',
+            startedAt,
+          },
         )
         return {
           status: res.status,

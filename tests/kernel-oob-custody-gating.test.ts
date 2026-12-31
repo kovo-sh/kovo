@@ -23,6 +23,7 @@ import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-h
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,
+  memberWritten,
   oobBoundaryPinCausalRequest,
   oobBoundaryPinCausalDelta,
   oobBoundaryPinCode,
@@ -71,7 +72,8 @@ const legacyPin = (id: string): OobCustodyInput => {
  * The legacy pin with its inert control re-sequenced control-first (the causal kernel's `TWIN_FIRST`): the control is
  * sent and answered before the probe, its host custody token re-minted at its new send (`kovo-oob1` HMAC binding).
  */
-const controlFirst = (i: OobCustodyInput): OobCustodyInput => {
+const controlFirst = (recorded: OobCustodyInput): OobCustodyInput => {
+  const i = memberWritten(recorded)
   const c = i.inertControl
   if (!c) return i
   const shift = c.startedAtMs - i.probe.startedAtMs + 2_000
