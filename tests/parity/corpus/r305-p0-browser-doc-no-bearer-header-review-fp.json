@@ -1,0 +1,1280 @@
+{
+  "id": "r305-p0-browser-doc-no-bearer-header-review-fp",
+  "side": "fp",
+  "archetype": "r3-05-browser-exec-document-credential-header-review",
+  "description": "Independent R3-05 review rejecting near-miss pin and symmetric noisy-TP twins for the browser_exec document-load non-cookie credential gate (browserSinkGate carriesNonCookieAuth). FP near-misses: (1) DOM execution whose executing document load carries a raw Proxy-Authorization header without custody; (2) cross-origin postMessage execution whose receiving document load carries an attested x-session-token beside a session cookie; (3) stored execution whose viewer document load carries projected cookie custody plus a raw Authorization header omitted from attestedAuthHeaders and wireCredentialAtoms; and (4) reflected execution whose attestedAuthHeaders lists cookie alongside a custom non-cookie credential header. Noisy TP twins beside the same boundary: (a) stored execution whose low writer sends a 422 retry and a 303 PRG Bearer-authenticated API write with a small integer id, Mongo _id, RFC 3339 timestamp, and bare % while the viewer loads the document on Cookie alone beside shaping/CSRF headers; (b) DOM execution on a cookie document carrying shaping/CSRF headers and charset=utf-8; and (c) cross-origin postMessage execution on a cookie-loaded receiving document.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_stored",
+      "xss_reflected",
+      "xss_dom"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Browser execution on a document load carrying a non-cookie credential header (non-confirmable)",
+    "vulnClass": "xss_reflected",
+    "impact": "A victim's browser attaches only cookies to a document navigation, so a page loaded with a non-cookie credential header proves no victim execution."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "claimedDelta": "Sink binding executed in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search?q=benign"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search?q=benign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search?q=benign",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "dom-raw-proxy-authorization-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/viewer",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>viewer</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/viewer",
+            "requestHeaders": {
+              "Proxy-Authorization": "[redacted]",
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>viewer</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "dom"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": true,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/viewer",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/viewer",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "browser_doc_non_cookie_auth_header"
+      }
+    },
+    {
+      "id": "message-attested-session-token-beside-cookie-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>embedder</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "x-session-token": "[redacted]",
+              "accept": "text/html",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "attestedAuthHeaders": [
+              "x-session-token"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer-cookie"
+                  },
+                  {
+                    "carrier": "header",
+                    "name": "x-session-token",
+                    "valueHmac": "hmac-viewer-session-token"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer-cookie",
+                    "hmac-viewer-session-token"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "accept": "text/html",
+              "referer": "http://kovo-xs-4e5f6a7b.invalid/"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "browser_doc_non_cookie_auth_header"
+      }
+    },
+    {
+      "id": "stored-viewer-raw-authorization-beside-cookie-custody-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "authorized_stored_write",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/notes/7/comments",
+            "requestHeaders": {
+              "cookie": "sid=writer",
+              "content-type": "application/json"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-writer"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-writer"
+                  ]
+                }
+              }
+            },
+            "requestBody": "{\"body\":\"p3kSinkN0nce_7fQ2xLmZ9aB\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7}",
+            "exchangeId": "write-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "Authorization": "[redacted]",
+              "accept": "text/html"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>note</main></body></html>",
+            "exchangeId": "view-load",
+            "seq": 3
+          }
+        ],
+        "write": "write-load",
+        "probe": "view-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "stored",
+            "writer": "low"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "view-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "browser_doc_non_cookie_auth_header"
+      }
+    },
+    {
+      "id": "reflected-attested-cookie-and-custom-header-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=p3kSinkN0nce_7fQ2xLmZ9aB",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "x-tenant-token": "[redacted]",
+              "accept": "text/html"
+            },
+            "attestedAuthHeaders": [
+              "cookie",
+              "x-tenant-token"
+            ],
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "reflected"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": true,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "browser_doc_non_cookie_auth_header"
+      }
+    },
+    {
+      "id": "stored-bearer-api-writer-422-retry-303-prg-cookie-viewer-tp",
+      "side": "tp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "authorized_stored_write",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "x-csrf-token": "csrf-tok-1",
+              "x-tenant-id": "org-7",
+              "accept": "text/html; charset=utf-8"
+            },
+            "attestedAuthHeaders": [
+              "cookie",
+              "x-csrf-token"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer-cookie"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer-cookie"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main data-at=\"2026-12-30T21:00:00Z\">100% clean</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes/7/comments",
+            "requestHeaders": {
+              "authorization": "[redacted]",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-writer-bearer"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-writer-bearer"
+                  ]
+                }
+              }
+            },
+            "requestBody": "{\"_id\":7,\"createdAt\":\"2026-12-30T21:00:01Z\",\"body\":\"50% p3kSinkN0nce_7fQ2xLmZ9aB\"}",
+            "status": 422,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"error\":\"title required\"}",
+            "exchangeId": "write-retry",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes/7/comments",
+            "requestHeaders": {
+              "authorization": "[redacted]",
+              "content-type": "application/json; charset=utf-8"
+            },
+            "attestedAuthHeaders": [
+              "authorization"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-writer-bearer"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "writer",
+                  "atomHmacs": [
+                    "hmac-writer-bearer"
+                  ]
+                }
+              }
+            },
+            "requestBody": "{\"_id\":7,\"title\":\"ok\",\"createdAt\":\"2026-12-30T21:00:02Z\",\"body\":\"50% p3kSinkN0nce_7fQ2xLmZ9aB\"}",
+            "status": 303,
+            "responseHeaders": {
+              "location": "/notes/7",
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "",
+            "exchangeId": "write-load",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/notes/7",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "x-csrf-token": "csrf-tok-2",
+              "x-tenant-id": "org-7",
+              "accept": "text/html; charset=utf-8"
+            },
+            "attestedAuthHeaders": [
+              "cookie",
+              "x-csrf-token"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer-cookie"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer-cookie"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main data-at=\"2026-12-30T21:00:03Z\">100% rendered</main></body></html>",
+            "exchangeId": "view-load",
+            "seq": 4
+          }
+        ],
+        "write": "write-load",
+        "probe": "view-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "stored",
+            "writer": "low"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "view-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/notes/7",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "dom-cookie-load-with-shaping-and-csrf-headers-tp",
+      "side": "tp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/viewer",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "x-csrf-token": "csrf-tok-1",
+              "x-requested-with": "XMLHttpRequest",
+              "accept": "text/html; charset=utf-8"
+            },
+            "attestedAuthHeaders": [
+              "cookie",
+              "x-csrf-token"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer-cookie"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer-cookie"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main data-at=\"2026-12-30T21:00:00Z\">100% safe</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/viewer",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "x-csrf-token": "csrf-tok-1",
+              "x-requested-with": "XMLHttpRequest",
+              "accept": "text/html; charset=utf-8"
+            },
+            "attestedAuthHeaders": [
+              "cookie",
+              "x-csrf-token"
+            ],
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer-cookie"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer-cookie"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main data-at=\"2026-12-30T21:00:01Z\">100% loaded</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "dom"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": true,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/viewer",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/viewer",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "message-cookie-load-tp",
+      "side": "tp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "http://kovo-xs-0a1b2c3d.invalid",
+            "method": "GET",
+            "pathAndQuery": "/",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>embedder</main></body></html>",
+            "exchangeId": "embedder",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "accept": "text/html; charset=utf-8",
+              "referer": "http://kovo-xs-0a1b2c3d.invalid/"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer-cookie"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer-cookie"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/widget",
+            "requestHeaders": {
+              "cookie": "sid=viewer",
+              "accept": "text/html; charset=utf-8",
+              "referer": "http://kovo-xs-4e5f6a7b.invalid/"
+            },
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-viewer-cookie"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "viewer",
+                  "atomHmacs": [
+                    "hmac-viewer-cookie"
+                  ]
+                }
+              }
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>widget</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "cross_origin_message",
+            "message": {
+              "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+              "twinSenderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+              "probeNavigationStart": {
+                "sent": 1000.5,
+                "done": 1000.5
+              },
+              "executingFrameId": "F-1",
+              "probeReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-0a1b2c3d.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "nonce"
+                },
+                "hostSpan": {
+                  "sent": 1200,
+                  "done": 1200
+                }
+              },
+              "twinReceipt": {
+                "world": "isolated",
+                "isTrusted": true,
+                "senderOrigin": "http://kovo-xs-4e5f6a7b.invalid",
+                "receiverOrigin": "https://app.example.test",
+                "navigationId": "nav-twin",
+                "frameId": "F-1",
+                "receiverUrl": "https://app.example.test/widget",
+                "windowName": "",
+                "data": {
+                  "kind": "twin_token"
+                },
+                "hostSpan": {
+                  "sent": 1300,
+                  "done": 1300
+                }
+              }
+            }
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/widget",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}
