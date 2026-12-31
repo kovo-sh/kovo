@@ -55,11 +55,13 @@ async function fixture(t: TestContext, guarded: boolean) {
       return res.end(JSON.stringify({ data, errors }))
     }
     return res.end(JSON.stringify(SCHEMA))
-  }).listen(0, '127.0.0.1')
-  t.after(() => {
-    server.closeAllConnections()
-    return new Promise<void>(resolve => server.close(() => resolve()))
   })
+  t.after(() => {
+    const closed = new Promise<void>(resolve => server.close(() => resolve()))
+    server.closeAllConnections()
+    return closed
+  })
+  server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
