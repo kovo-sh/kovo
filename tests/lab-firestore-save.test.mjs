@@ -14,6 +14,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer } from 'node:http'
@@ -190,22 +191,44 @@ test('a save that fails or is cut off at any step leaves the last whole one', LI
     cpSync(join(dir, good), join(dir, 'save-whole'), { recursive: true })
     writeFileSync(join(dir, 'save-whole', metadata), 'newer.')
   }
-  for (const [cut, holds] of [
-    [() => {}, 'good'],
-    [() => mkdirSync(join(dir, 'save-empty')), 'good'],
-    [whole, 'good'],
-    [() => writeFileSync(join(dir, 'current.new'), 'save-wh'), 'good'],
-    [() => writeFileSync(join(dir, 'current'), 'save-whole'), 'newer'],
+  // The time that is told is that of the save, not that of the start.
+  utimesSync(join(dir, good), 1_767_225_600, 1_767_225_600)
+  const older = 'loaded-older 1767225600'
+  const empty = name => mkdirSync(join(dir, name))
+  for (const [what, cut, says, holds] of [
+    ['the one of the kill', () => {}, older, 'good'],
+    ['none', () => {}, 'loaded', 'good'],
+    ['two', () => ['save-one', 'save-two'].forEach(empty), older, 'good'],
+    ['before its name was written', whole, older, 'good'],
+    [
+      'while its name was written',
+      () => (whole(), writeFileSync(join(dir, 'current.new'), 'save-wh')),
+      ...[older, 'good'],
+    ],
+    // From here on it counts, and the one before it is only not removed yet.
+    [
+      'after that',
+      () => (whole(), writeFileSync(join(dir, 'current'), 'save-whole')),
+      ...['loaded', 'newer'],
+    ],
   ]) {
     cut()
     lab = await start()
-    assert.equal(started(), 'loaded')
-    assert.equal(await lab.read(), holds)
+    assert.equal(started(), says, what)
+    assert.equal(await lab.read(), holds, what)
+    assert.equal(names().filter(name => name === 'save-').length, 1, `${what}: the rest is removed`)
     await lab.kill()
   }
   lab = await start()
   await lab.stop()
   assert.deepEqual(names().sort(), ['current', 'save-'], 'the next good save takes the rest away')
+
+  // The only save there was.
+  rmSync(join(dir, 'current'))
+  lab = await start()
+  assert.equal(started(), 'empty-cut')
+  assert.deepEqual(names(), [])
+  await lab.stop()
 })
 
 test(
