@@ -9,7 +9,11 @@ import {
   type CookieSlotScope,
   selectEligibleJarCookies,
 } from './broker-hop-cookies.ts'
-import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merge.ts'
+import {
+  type HopCookieBinding,
+  mergeHopCookies,
+  type VaultCookieCredential,
+} from './broker-hop-cookie-merge.ts'
 import { keepOnlyProofCookies, type ProofCookie } from './broker-renewal-proof.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
@@ -93,6 +97,11 @@ export interface ExchangeHopState {
   signal?: AbortSignal // caller-bound exchange signal (captured at slot lease); bounds persona re-auth
   effectivePersona: Awaited<ReturnType<RequestBroker['resolveEffectivePersonaHeaders']>>
   personaHeaders: PreparedHttp['resolvedPersonaHeaders']
+  /**
+   * The whole login whose vault cookies an answer's `Set-Cookie` replaces, those `SameSite` kept off the request included:
+   * the browser holds them all the same. `null`: the exchange speaks for nobody, or a redirect left the initial origin.
+   */
+  replaceableLogin: VaultCookieCredential | null
   url: URL
   jar: SessionJar | undefined
   /** `BrokerHttpRequest.discardResponseCookies`: the jar absorbs nothing of the exchange's responses. */

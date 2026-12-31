@@ -123,7 +123,8 @@ function noteClearedSlot(jar: SessionJar, { key, cookie }: JarCookieEntry, opts:
  * `frozen_jar` session (`roundReadbackJarSessionKey`) absorbs nothing: its sends keep presenting their first-use
  * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation unless the whole
  * response is an `allSetCookiesToleratedForJar` re-issue; a cut raw `Set-Cookie` line (unparsed) moves it too (DJ-RCP S2).
- * `vaultCookiesAtPath`: the vault cookies the persona presents to a cookie path of `url`'s origin (empty: none ride there).
+ * `vaultCookiesAtPath`: the vault cookies the persona holds for a cookie path of `url`'s origin, whether or not this
+ * request carried them (empty: none).
  */
 export function captureJarCookiesAndCsrf(
   host: JarCaptureHost,
