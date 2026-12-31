@@ -69,6 +69,7 @@ import {
   type LeadWireRow,
 } from './lead-wire-answer.ts'
 import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
+import { RevisionedMap } from './revisioned-map.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
 import { leadMissingFromBoard } from './swarm-contracts.ts'
@@ -298,7 +299,7 @@ export function settleClaimedOracleAgnosticLead(
 
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
-  private readonly leads = new Map<number, BoardLeadRow>()
+  private readonly leads = new RevisionedMap<number, BoardLeadRow>()
   /** The held operations and GraphQL root fields by `claimNameOf`; a row nobody holds has no entry. */
   private readonly frontier = new Map<string, FrontierLease>()
   private readonly confirmations: ConfirmedEvent[] = []
@@ -455,6 +456,11 @@ export class BoardLeadLifecycle {
   /** Keep one bound wire anomaly in which the wire served what a lead on its route may claim (`servedAnomalously`). */
   observeAnomaly(a: WireAnomaly): void {
     if (servedAnomalously(a.kind)) this.anomalies.push(a)
+  }
+
+  /** Moves with every posted lead and every state change, also one no board event tells of (`claim`, `acquit`). */
+  get leadRevision(): number {
+    return this.leads.revision
   }
 
   /** Every lead of the run with its state, board order. */

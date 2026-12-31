@@ -4,16 +4,17 @@ import { isWireTimeout } from '../../boundary/transport/origin-budget-breaker.ts
 import { phase0TransportDeadReason } from '../../discovery/providers/phase0/edge-wall.ts'
 import type { Phase0DeadHostRecord } from '../../discovery/providers/phase0/types.ts'
 import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
-import type { ExecActiveJob, ExecCoordinatorTask, ExecCoreServices } from '../exec-exchange.ts'
+import type { ActiveJobs } from '../active-jobs.ts'
+import type { ExecAdmittedJob, ExecCoordinatorTask, ExecCoreServices } from '../exec-exchange.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SpawnTaskOptions, SupervisedTask } from '../../run-actor.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 
-export type Active = ExecActiveJob
+export type Active = ExecAdmittedJob
 export type CoordinatorTask = ExecCoordinatorTask
 
 export interface ExecReconPlannerHost extends ExecCoreServices {
-  active: Map<string, Active>
+  active: Pick<ActiveJobs, 'admit'>
   coordinator: Map<string, CoordinatorTask>
   authorize: (job: Active) => boolean
   currentCoordinator: (runId: string, task: CoordinatorTask) => boolean

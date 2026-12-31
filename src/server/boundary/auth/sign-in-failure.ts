@@ -18,6 +18,7 @@ import {
   typedSecretAnswer,
   unansweredSignInMessage,
 } from './login-observation.ts'
+import { SET_SECURE_ADDRESS } from './lab-secure-cookie.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
@@ -33,7 +34,7 @@ import {
 import { acceptedSecret } from './sign-in-accepted.ts'
 import { NoSessionError, otherFolderNote } from './sign-in-proof.ts'
 import { MailNotRequestedError, type Typing } from './sign-in-mail-form.ts'
-import { signInCause, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
+import { signInCause, subtleMissedAt, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
 import {
   labAppNotRunning,
@@ -91,6 +92,7 @@ interface FailedSignIn {
   readonly networkChanged: boolean
   /** One that the page made before it sent the password: the form may have lacked something for it. */
   readonly droppedBeforeSecret: boolean
+  readonly subtleAskedAt: string | null
   readonly responderOf: (origin: string) => SignInResponder | null
   readonly isLabFirebase: (origin: string) => boolean
   /** Every secret the sign-in handled, with what `exchanges` issued: that may be a live token. */
@@ -202,6 +204,13 @@ function appDidNotFinishMessage(
 const askedAgainMessage = (loginUrl: string): string =>
   `Browser login on ${loginUrl} did not complete: the app got the password together with the address, and now asks for the ` +
   'password again, without an address. Either the password is wrong, or the app did not look at it in that first request.'
+
+/** What a page that asked for `crypto.subtle` at `origin` may lack; empty for null, or when `said` names the setting already. */
+const subtleNote = (said: string, origin: string | null): string =>
+  origin === null || said.includes(SET_SECURE_ADDRESS)
+    ? ''
+    : ` The page at ${origin} asked for crypto.subtle, which a browser gives only to a secure address, and got none. If the ` +
+      `sign-in needs it, ${SET_SECURE_ADDRESS}.`
 
 function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
   if (error instanceof PersonaRateLimitedError) return { kind: 'rate_limited', limit: error }
@@ -525,7 +534,7 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       typedBesideAddress &&
       failed.asksWithoutAddress &&
       (await secretWentWithAccount(exchanges, failed.typedSecrets, failed.account)),
-    ...{ accepted, otherWayIn: null },
+    ...{ accepted, otherWayIn: null, subtleAskedAt: failed.subtleAskedAt },
   }
   const beside: Beside = {
     ...{ loginUrl: validatedLoginUrl, inLab: policy.allowLocalLab },
@@ -551,7 +560,8 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
     refused && choice !== null
       ? shownForms(choice, text => hideValues(text, everywhere, asWords))
       : null
-  const { code, message: said } = describeCause(cause, facts, beside)
+  const { code, message: described } = describeCause(cause, facts, beside)
+  const said = described + subtleNote(described, subtleMissedAt(cause, facts))
   const message = forms === null ? said : said + choiceMessage(forms)
   const { pageLoad, httpStatus } = pageLoadOf(opening)
   const toToken = accepted?.answer ?? null

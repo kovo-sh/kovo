@@ -4,7 +4,7 @@ import { randomInt } from 'node:crypto'
 import { addressIn } from './mail.mjs'
 import { assertKey, CODE_MS, failed, fieldsOf, refused, required } from './sessions.mjs'
 import { assertNoMore } from './steps.mjs'
-import { isSameText, newNumber } from './store.mjs'
+import { isSameText, newAccount, newNumber } from './store.mjs'
 
 /**
  * @typedef {import('./store.mjs').Account} Account
@@ -79,7 +79,7 @@ export function createCodes({ settings, store, now, send, steps }) {
 
   /** Whoever has the code has the mailbox. @param {Data} draft @param {string} userId */
   const confirm = (draft, userId) => {
-    for (const account of draft.accounts) if (account.id === userId) account.emailVerified = true
+    for (const account of draft.accounts) if (account.id === userId) Object.assign(account, { emailVerified: true, updatedAt: now() })
   }
 
   return {
@@ -90,11 +90,7 @@ export function createCodes({ settings, store, now, send, steps }) {
       if ((asked.invitation_token ?? null) !== null) throw refused('invitation_invalid', 'This lab has no invitations.')
       const email = addressIn(asked)
       const there = store.accountWith(email)
-      /** @type {Account} */
-      const account = there ?? {
-        ...{ id: `user_${newNumber()}`, email, emailVerified: false, password: null },
-        ...{ firstName: null, lastName: null, createdAt: now(), lastSignInAt: null },
-      }
+      const account = there ?? newAccount({ id: `user_${newNumber()}`, email }, now())
       const mailed = newCode('magic_auth', account)
       store.change(draft => {
         if (there === null) draft.accounts.push(account)

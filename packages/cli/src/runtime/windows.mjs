@@ -84,9 +84,25 @@ async function markWslOobeComplete(ctx) {
   if (r.code !== 0) ctx.log(`windows: could not set OOBEComplete (code ${r.code}): ${r.stderr.trim()}`)
 }
 
-async function kovoDistroExists(ctx) {
-  const r = await run(ctx, 'wsl', ['--list', '--quiet'])
-  return r.code === 0 && listsKovo(r)
+/**
+ * Is Kovo's distro there? `wsl --list` also fails where there is no distro at all, or no WSL, and says so in the language of the user:
+ * what Windows itself records tells these two from a WSL that does not answer.
+ * @param {RuntimeCtx} ctx
+ * @returns {Promise<{ kind: 'there' } | { kind: 'absent' } | { kind: 'unknown', reason: string }>} `absent`: nothing uses its disk
+ */
+async function kovoDistro(ctx) {
+  const list = await run(ctx, 'wsl', ['--list', '--quiet'])
+  if (list.code === 0) return { kind: listsKovo(list) ? 'there' : 'absent' }
+  const distros = await registeredDistros(ctx)
+  // Windows can still record the distro of a WSL that is gone.
+  if ((distros !== null && !distros.includes(DISTRO)) || (await wslIsGone(ctx))) return { kind: 'absent' }
+  if (distros !== null) return { kind: 'there' }
+  const failed = wslFailure(list).replace(/[.\s]+$/, '')
+  return {
+    kind: 'unknown',
+    reason: `Kovo could not find out whether its WSL distro "${DISTRO}" is still there: \`wsl --list\` failed (${failed}), `
+      + 'and Windows did not give its own list of the distros.',
+  }
 }
 
 /**
@@ -108,7 +124,10 @@ async function detectDesktop(ctx) {
 /** Kovo's own distro, started when it is there. @param {RuntimeCtx} ctx @returns {Promise<DetectResult>} */
 async function detectDistro(ctx) {
   await markWslOobeComplete(ctx)
-  if (await kovoDistroExists(ctx)) {
+  const distro = await kovoDistro(ctx)
+  // Not `missing`: setup would then make a new, empty distro in the place of one that may be there.
+  if (distro.kind === 'unknown') return blocked(distro.reason)
+  if (distro.kind === 'there') {
     const engine = await ensureDistroDockerd(ctx)
     if (engine.kind !== 'up') return engine
     // A distro from before Kovo did this.
@@ -362,9 +381,12 @@ export async function retire(ctx) {
  */
 export async function cleanup(ctx, { purge }) {
   const removed = []
-  if (await kovoDistroExists(ctx)) {
+  const again = [{ title: 'Try the uninstall again', command: purge ? 'kovo uninstall --purge' : 'kovo uninstall' }]
+  const distro = await kovoDistro(ctx)
+  if (distro.kind === 'unknown') return blocked(`${distro.reason} Its disk is in ${distroDir(ctx)}, so nothing there was deleted.`, again)
+  if (distro.kind === 'there') {
     const r = await run(ctx, 'wsl', ['--unregister', DISTRO])
-    if (r.code !== 0) return blocked(`wsl --unregister ${DISTRO} failed (code ${r.code}): ${wslText(r.stderr).trim()}`)
+    if (r.code !== 0) return blocked(`wsl --unregister ${DISTRO} failed (code ${r.code}): ${wslText(r.stderr).trim()}`, again)
     removed.push(`wsl distro ${DISTRO}`)
   }
   if ((await unregisterResumeTask(ctx)).kind === 'removed') removed.push(`scheduled task ${RESUME_TASK}`)

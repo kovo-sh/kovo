@@ -14,6 +14,7 @@ import type {
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
 import { SIGN_IN_STEP_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
@@ -131,7 +132,7 @@ test('a script of a listed host loads although the browser tells late what asked
 test('a wait for silence that nobody waits for any more does not end the next one', async () => {
   const clock = virtualHostRuntime()
   const listeners = new Map<string, (value: never) => void>()
-  const activity = new SignInPageActivity(clock)
+  const activity = new SignInPageActivity(clock, LISTENS_NOWHERE)
   activity.attach({
     on: (event: string, listener: (value: never) => void) => void listeners.set(event, listener),
   } as unknown as AuthBrowserContext)

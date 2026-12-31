@@ -34,7 +34,8 @@
  *      goes back once, word for word, into the still open conversation, and the whole check runs again
  *      on the corrected call; a second such finding abstains (`span_claim_mismatch`, `span_claim_not_established`). An
  *      unreadable report is asked of the check again, never of the reviewer (`span_claim_decode_failed`). The mint
- *      requires its finding, so no conviction settles unchecked.
+ *      requires its finding, so no conviction settles unchecked. An acquittal that rests on the repository's own policy
+ *      text passes the same seam first (`policy-disclaimer-claim.ts`).
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
@@ -290,7 +291,7 @@ export interface Tier2JudgedSummary {
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
-  /** What the fresh-context span-claim check reported on would-be convictions. */
+  /** What the fresh-context span-claim check reported on would-be convictions and on policy text an acquittal rests on. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
   /** Convictions with a contradicted or unestablished claim that went back to their reviewer (at most one per review). */
   readonly spanClaimsSentBack: number

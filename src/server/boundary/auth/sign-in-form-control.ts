@@ -31,7 +31,6 @@ import {
 } from './sign-in-cover.ts'
 import { firstReached, isShown, type Sought, type StepWait } from './sign-in-fields.ts'
 import { asksAddressAlone, mailFormOn } from './sign-in-mail-form.ts'
-import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
   readonly identifier: string
@@ -238,7 +237,7 @@ async function openForm<Tab extends SignInTab>(
     const startedMs = Date.now()
     forgetRefusals()
     tab = await openSignInPage()
-    await settled(tab.page, groups, left())
+    await settled(tab, groups, left())
     untouched = true
     showing = null
     openMs = Math.max(openMs ?? 0, Date.now() - startedMs)
@@ -282,7 +281,7 @@ async function openForm<Tab extends SignInTab>(
     if (over !== null) return covered(over)
     const signedIn = await went.signedSomebodyIn(async () => {
       await tab.page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
-      await settled(tab.page, groups, left())
+      await settled(tab, groups, left())
     })
     forgetRefusals()
     return { kind: signedIn ? 'signed_in' : 'nothing' } as const
@@ -376,8 +375,9 @@ export async function reachSignInForm<Tab extends SignInTab>(
   const started = Promise.race([firstReached(page, starts, timeoutMs), pageLost])
   if (handOff.kind === 'one_button') {
     // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
-    const loaded = page.waitForLoadState?.('networkidle', { timeout: timeoutMs })
-    await Promise.race([started, loaded?.catch(reportCustodyFailure('page_settle')) ?? started])
+    const loaded = new AbortController()
+    await Promise.race([started, activity.networkIdle(loaded.signal, timeoutMs)])
+    loaded.abort()
     if (await handOff.shown(page)) return itself
   }
   if (!pressesControls) {

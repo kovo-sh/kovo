@@ -168,6 +168,8 @@ export interface PatchLabRetestContext {
   envelopeTrust?: 'host_persisted' | 'untrusted'
   broker: RequestBroker
   grant: Grant
+  /** Aborts when the retest's own job ends early (its run was stopped or cleaned up). */
+  signal: AbortSignal
   storage?: Store
   assignmentId?: string
   baselineCaller?: BrokerHttpRequest

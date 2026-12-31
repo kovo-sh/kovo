@@ -1,6 +1,7 @@
-// The pages of the service, and the proof its sign-in page takes in place of a password. Kovo's own browser fills the page in: it
-// holds the account's password and types the address and this proof, so the password never reaches a page. The rule is that of
-// `labIdpProof` in `src/server/core/auth/lab-idp-challenge.ts`, and the path and the names of the fields are those it looks for.
+// The answers of the service: its pages, JSON, and the way back to the app. With them the proof its sign-in page takes in place of a
+// password. Kovo's own browser fills the page in: it holds the account's password and types the address and this proof, so the
+// password never reaches a page. The rule is that of `labIdpProof` in `src/server/core/auth/lab-idp-challenge.ts`, and the path and
+// the names of the fields are those it looks for.
 import { createHmac } from 'node:crypto'
 
 /**
@@ -53,6 +54,14 @@ export const signInPage = () =>
       '</form>',
     ].join('\n'),
   )
+
+/** @param {object} body @param {number} [status] @param {string} [code] @returns {Answer} */
+export const json = (body, status = 200, code = 'OK') => ({
+  status,
+  code,
+  headers: { 'content-type': 'application/json; charset=utf-8' },
+  body: JSON.stringify(body),
+})
 
 /** @param {string} location @returns {Answer} */
 export const redirectTo = location => ({ status: 302, code: 'OK', headers: { location, 'referrer-policy': 'no-referrer' }, body: '' })

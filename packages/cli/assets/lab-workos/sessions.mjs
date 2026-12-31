@@ -3,7 +3,7 @@
 // `steps.mjs`: each says who signed in, and the session is made here. What is allowed and refused, and in which order, is in the table of
 // `tests/helpers/lab-workos-questions.mjs`. No refusal repeats what was sent.
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto'
-import { certificateOf, keyId } from '../lab-firebase/certificate.mjs'
+import { certificateOf, keyId } from '../lab-sign-in/certificate.mjs'
 import { isObject, signJwt } from '../lab-sign-in/jwt.mjs'
 import { redirectTo, refusalPage } from './page.mjs'
 import { isSameText, newNumber, newSecret } from './store.mjs'
@@ -90,25 +90,25 @@ export function fieldsOf(body, contentType) {
   }
 }
 
-/** @param {number | null} at */
-const timeText = at => (at === null ? null : new Date(at).toISOString())
+/** @param {number} at */
+export const timeText = at => new Date(at).toISOString()
 
 /** @param {import('./store.mjs').Account} account */
-export const userOf = ({ id, email, emailVerified, firstName, lastName, createdAt, lastSignInAt }) => ({
+export const userOf = ({ id, email, name, firstName, lastName, metadata, locale, lastSignInAt, ...own }) => ({
   object: 'user',
   id,
   email,
-  email_verified: emailVerified,
-  name: [firstName, lastName].filter(Boolean).join(' ') || null,
+  email_verified: own.emailVerified,
+  name: name ?? ([firstName, lastName].filter(Boolean).join(' ') || null),
   first_name: firstName,
   last_name: lastName,
   profile_picture_url: null,
-  external_id: null,
-  metadata: {},
-  locale: null,
-  last_sign_in_at: timeText(lastSignInAt),
-  created_at: timeText(createdAt),
-  updated_at: timeText(createdAt),
+  external_id: own.externalId,
+  metadata,
+  locale,
+  last_sign_in_at: lastSignInAt === null ? null : timeText(lastSignInAt),
+  created_at: timeText(own.createdAt),
+  updated_at: timeText(own.updatedAt),
 })
 
 /**

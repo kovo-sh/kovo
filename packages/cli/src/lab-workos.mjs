@@ -55,7 +55,7 @@ const NOT_COVERED = Object.freeze([
   'apps that sign in from the browser alone (authkit-react, authkit-js)',
   'sign-up on the hosted page',
   'second factor, passkeys and Radar',
-  "calls of the app's server other than createUser, deleteUser and those of its own sign-in forms",
+  "calls of the app's server other than those of its own sign-in forms and for users, organizations, memberships, roles and sessions",
   'widgets and the Admin Portal',
   'Directory Sync and single sign-on connections',
   'AuthKit for MCP clients',
@@ -63,7 +63,7 @@ const NOT_COVERED = Object.freeze([
   'JWT templates',
   'device sign-in',
   'limits on tries, other than three for a mailed code',
-  'the rules for a new password',
+  'how easily a password is guessed, and every rule for one from a reset link',
 ])
 
 const KEYS = [
@@ -428,12 +428,7 @@ export const WORKOS = Object.freeze({
   download: () => null,
   container: () => ({ before: [], service: {}, volumes: {} }),
   mistake: null,
-  program: [
-    'lab-workos',
-    'lab-sign-in',
-    'lab-firebase/certificate.mjs',
-    'emulate-compat/resend/smtp.mjs',
-  ],
+  program: ['lab-workos', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],
   settings,
   routes: ({ block }) => [
     { vendor: 'workos', label: LABEL, host: block.apiHostname, composeService: SERVICE },

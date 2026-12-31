@@ -14,6 +14,8 @@ import {
   type RoutedSignInRequest,
   type SignInResponse,
 } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import type { FirestoreListening } from '../src/server/boundary/egress/lab-firestore-listening.ts'
+import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 
 const APP = 'https://app-a.example'
@@ -41,13 +43,13 @@ const read = (resourceType: string): RoutedSignInRequest => ({
 
 describe('what the sign-in page is still doing', () => {
   /** The activity of one page; the test is the browser that reports events, and mocked timers are the clock. */
-  function observed() {
+  function observed(listening: FirestoreListening = LISTENS_NOWHERE) {
     const listeners = new Map<string, (value: never) => void>()
     const onPage = new Map<string, () => void>()
     const page = {
       on: (event: string, listener: () => void) => void onPage.set(event, listener),
     } as unknown as AuthBrowserPage
-    const activity = new SignInPageActivity(liveHostRuntime)
+    const activity = new SignInPageActivity(liveHostRuntime, listening)
     activity.attach({
       on: (event: string, listener: (value: never) => void) => void listeners.set(event, listener),
     } as unknown as AuthBrowserContext)
@@ -118,6 +120,82 @@ describe('what the sign-in page is still doing', () => {
     onPage('load')
     t.mock.timers.tick(500)
     await settled
+  })
+
+  test('the request in which a page waits for Firestore is silence, begun or ended; the ones around it are not', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { activity, tell } = observed()
+    const at = 'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel?VER=8'
+    const channel = (query: string, method = 'GET'): RoutedSignInRequest => ({
+      ...{ url: () => at + query, method: () => method, resourceType: () => 'xhr' },
+    })
+    const waits = channel('&SID=its-id&RID=rpc&AID=0&CI=0')
+    const state = { done: false }
+    const quiet = activity
+      .quiet(new AbortController().signal, 60_000)
+      .then(() => void (state.done = true))
+    // News come all the time, and each answer is followed by the next question.
+    for (let i = 0; i < 4; i++) {
+      tell('request', waits)
+      t.mock.timers.tick(100)
+      tell('requestfinished', waits)
+    }
+    assert.equal(activity.sentAnything(), false)
+    t.mock.timers.tick(100)
+    await quiet
+    const asks = channel('&SID=its-id&RID=2', 'POST')
+    tell('request', asks)
+    const second = { done: false }
+    const settled = activity
+      .quiet(new AbortController().signal, 60_000)
+      .then(() => void (second.done = true))
+    t.mock.timers.tick(5_000)
+    await Promise.resolve()
+    assert.equal(second.done, false, 'what the page asks for is under way')
+    tell('requestfinished', asks)
+    t.mock.timers.tick(500)
+    await settled
+  })
+
+  test('such a request is under way until the first answer to what the page asked, in its own step and once', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    let awaited: { target: number }[] = []
+    const { activity, tell } = observed({ awaitedBy: () => awaited, awaited: () => awaited })
+    const waits = { url: () => 'https://firestore.googleapis.com/a-wait', method: () => 'GET' }
+    /** Whether the page is silent within `ms`; `limitMs`: the time the step has. */
+    const silentWithin = async (ms: number, limitMs = 60_000): Promise<boolean> => {
+      const over = new AbortController()
+      let silent = false
+      const quiet = activity.quiet(over.signal, limitMs).then(() => (silent = !over.signal.aborted))
+      t.mock.timers.tick(ms)
+      await new Promise(done => setImmediate(done))
+      over.abort()
+      await quiet
+      return silent
+    }
+    tell('request', waits)
+    assert.equal(await silentWithin(500), true, 'it only listens')
+    // A message of the page adds a target while the same request is open.
+    awaited = [{ target: 2 }]
+    assert.equal(await silentWithin(5_000), false)
+    // The answer had news, and not all: the next request waits for the rest.
+    tell('requestfinished', waits)
+    tell('request', waits)
+    assert.equal(await silentWithin(5_000), false)
+    const [asked] = awaited
+    awaited = []
+    assert.equal(await silentWithin(500), true, 'the server completed it')
+    awaited = [asked ?? assert.fail()]
+    activity.begin(null)
+    assert.equal(await silentWithin(500), true, 'the step before had asked')
+    awaited = [{ target: 4 }]
+    assert.equal(await silentWithin(1_000, 1_000), true, 'the time of the step is up')
+    assert.equal(await silentWithin(500), true, 'and nobody waits for the same once more')
+    awaited = [{ target: 4 }]
+    assert.equal(await silentWithin(5_000), false, 'another one with its number is another one')
+    // The page may stop to ask, whatever the server never said.
+    tell('requestfinished', waits)
+    assert.equal(await silentWithin(500), true)
   })
 
   test('a navigation that opens no document leaves the page as loaded as it was', async t => {

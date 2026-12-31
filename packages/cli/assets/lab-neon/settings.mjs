@@ -1,4 +1,4 @@
-// The settings of the lab's Neon Auth, from one JSON file. A name that is not known, or a value of the wrong kind, stops the start.
+// The settings of the lab's Neon, from one JSON file. A name that is not known, or a value of the wrong kind, stops the start.
 //   { "origin": "https://ep-app-a.neonauth.app-a.test",
 //     "listen": { "host": "0.0.0.0", "port": 443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" },
 //     "database": { "host": "kovo-neon-db", "port": 5432, "database": "neondb", "user": "neondb_owner", "password": "..." },
@@ -10,6 +10,7 @@
 // `trustedOrigins`: the domains the app's owner added at Neon. Both may be empty, and so may the last two. An account and an
 // organization may have an `id`; without one it follows from the address or the name, so every lab has the same ones. An organization
 // needs no owner: at Neon too it stays when the owner's account goes.
+// Without Neon Auth, for an app that has Neon's database driver alone, `origin` is null and only `listen` and `database` stand beside it.
 // The key that signs cookies is no setting: it comes from a variable (`server.mjs`).
 // This file needs no package, so the CLI can check settings before it has fetched any.
 import { createHash } from 'node:crypto'
@@ -21,10 +22,18 @@ import { isObject } from '../lab-sign-in/jwt.mjs'
  * @typedef {{ id: string, email: string, name: string, password: string, emailVerified: boolean, role: 'user' | 'admin' }} Account
  * @typedef {{ email: string, role: 'owner' | 'admin' | 'member' }} Member
  * @typedef {{ id: string, name: string, slug: string, members: Member[] }} Organization
- * @typedef {{ origin: string, listen: Address & { certFile: string, keyFile: string },
- *   database: Address & { database: string, user: string, password: string }, smtp: Address,
- *   appOrigins: string[], trustedOrigins: string[], accounts: Account[], organizations: Organization[] }} Settings
+ * @typedef {Address & { database: string, user: string, password: string }} Database
+ * @typedef {{ listen: Address & { certFile: string, keyFile: string }, database: Database }} Common
+ * @typedef {Common & { origin: null }} DriverSettings
+ * @typedef {Common & { origin: string, smtp: Address, appOrigins: string[], trustedOrigins: string[], accounts: Account[],
+ *   organizations: Organization[] }} AuthSettings
+ * @typedef {DriverSettings | AuthSettings} Settings
  */
+
+/** The host in the app's `DATABASE_URL`, in the form of Neon's own, where the driver opens its WebSocket. */
+export const DATABASE_HOST = 'ep-kovo-lab.us-east-1.aws.neon.tech'
+/** Where the driver sends single queries: it puts `api` for the first word of that host (DR `src/shims/net/index.ts`). */
+export const SQL_HOST = 'api.us-east-1.aws.neon.tech'
 
 /** What Kovo makes for its check at every boot (`check.mjs`, a program, which the CLI must not load); no lab file may name it. */
 export const CHECK_ACCOUNTS = Object.freeze(['check@kovo-lab.invalid', 'other-check@kovo-lab.invalid'])
@@ -64,10 +73,14 @@ const shape = names => (value, at) => {
   }
 }
 
-const checkSettings = shape({
-  origin: is(value => origin(value) && value.startsWith('https:')),
+const COMMON = {
   listen: shape({ host: is(text), port: is(port), certFile: is(text), keyFile: is(text) }),
   database: shape({ host: is(text), port: is(port), database: is(text), user: is(text), password: is(text) }),
+}
+const checkDriverSettings = shape({ origin: is(value => value === null), ...COMMON })
+const checkAuthSettings = shape({
+  origin: is(value => origin(value) && value.startsWith('https:')),
+  ...COMMON,
   smtp: shape({ host: is(text), port: is(port) }),
   appOrigins: listOf(is(origin)),
   trustedOrigins: listOf(is(trusted)),
@@ -99,6 +112,21 @@ export function numberOf(kind, name) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
+/** The address of a Postgres with all that a login needs, null for any other. @param {unknown} address @returns {Database | null} */
+export function readAddress(address) {
+  if (typeof address !== 'string' || !URL.canParse(address)) return null
+  const { protocol, hostname, port: given, pathname, username, password } = new URL(address)
+  const name = pathname.slice(1)
+  if (!['postgres:', 'postgresql:'].includes(protocol) || name.includes('/')) return null
+  if ([hostname, name, username, password].includes('')) return null
+  try {
+    const [database, user, secret] = [name, username, password].map(decodeURIComponent)
+    return { host: hostname, port: Number(given || 5432), database, user, password: secret }
+  } catch {
+    return null // a `%` that starts no escape
+  }
+}
+
 /** @param {string} what @param {string[]} values */
 function eachOnce(what, values) {
   const twice = values.find((value, index) => values.indexOf(value) !== index)
@@ -108,8 +136,12 @@ function eachOnce(what, values) {
 /** @param {unknown} given @returns {Settings} */
 export function parseSettings(given) {
   if (!isObject(given)) throw new Error('the settings are not a JSON object')
-  checkSettings(given, '')
   const settings = /** @type {any} */ (given)
+  if (settings.origin === null) {
+    checkDriverSettings(settings, '')
+    return settings
+  }
+  checkAuthSettings(settings, '')
   // Better Auth keeps addresses in small letters.
   const accounts = settings.accounts.map((/** @type {any} */ account) => {
     const email = account.email.toLowerCase()

@@ -46,7 +46,7 @@ import {
   decodeSpanClaimReport,
   SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimPromptOf,
-  type SpanClaimCheckInput,
+  type ConvictionClaims,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { quotableTextsOf } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
@@ -166,7 +166,7 @@ const snapshot = (): KernelInputSnapshotV1 =>
 
 /** One lead through the real judged pass: the checker's input, and how the lead settled. */
 async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, report: string) {
-  const seen: SpanClaimCheckInput[] = []
+  const seen: ConvictionClaims[] = []
   const summary = await runTier2JudgedPass({
     timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
@@ -195,6 +195,7 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
       argue: async () => invocation,
       spanClaims: {
         verify: async input => {
+          assert.ok(input.kind === 'conviction')
           seen.push(input)
           return decodeSpanClaimReport(report, () =>
             quotableTextsOf(input.citedSpans, spanClaimPromptOf(input, 'standard').probeJson),

@@ -2,12 +2,14 @@
 // starts using anything of it: a new install takes another project name, an existing one keeps its name and says what is not
 // its own. The engine is an in-memory fake that, like Compose, goes by the project name alone: whatever Kovo does not check
 // itself is lost here as it would be in Docker.
+// Also here: a damaged `kovo-cli.json`, which held that name. Kovo then never starts a second, empty stack beside the one there is.
 import assert from 'node:assert/strict'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -97,7 +99,14 @@ function fakeDocker({
           if (!state[kind].some(r => r.name === row.name)) state[kind].push(row)
       for (const service of services) {
         const volumes = service === 'kovo' ? own.volumes.map(v => v.name) : []
-        state.containers.push(container(project, service, folder, { volumes }))
+        const made = container(project, service, folder, { volumes })
+        if (service === 'kovo')
+          Object.assign(made, {
+            port: env.KOVO_PORT,
+            bind: env.KOVO_BIND_HOST,
+            image: env.KOVO_IMAGE,
+          })
+        state.containers.push(made)
       }
       return ok()
     }
@@ -147,6 +156,16 @@ function fakeDocker({
       if (verb === 'stop') for (const c of state.containers.filter(isNamed)) c.running = false
       if (verb === 'rm') drop('containers', isNamed)
       if (verb !== 'inspect') return ok()
+      if (args.some(arg => arg.includes('PortBindings')))
+        return lines(
+          state.containers
+            .filter(isNamed)
+            .map(({ bind, port }) =>
+              JSON.stringify(
+                port === undefined ? {} : { '8000/tcp': [{ HostIp: bind, HostPort: port }] },
+              ),
+            ),
+        )
       const shown = c => ({
         Id: c.id,
         Name: `/${c.name}`,
@@ -203,11 +222,11 @@ function computer(t, engine, { project, env = {} } = {}) {
     materializeStack(home)
     writeState(home, { project })
   }
-  const kovo = async command => {
+  const kovo = async (command, more = {}) => {
     let stdout = ''
     let stderr = ''
     const code = await runCli(command.split(' '), {
-      env: { PATH: bin, ...env },
+      env: { PATH: bin, ...env, ...more },
       homedir,
       platform: 'linux',
       sleep: async () => {},
@@ -596,4 +615,143 @@ test('kovo setup tells the user about the other name', async t => {
     setup: { startStack: async () => ({ config, note }) },
   })
   assert.ok(data.message.includes(note), data.message)
+})
+
+// ---- A damaged kovo-cli.json
+
+const DAMAGE = {
+  'a cut file': file => writeFileSync(file, readFileSync(file, 'utf8').slice(0, 40)),
+  'an empty file': file => writeFileSync(file, ''),
+  'a file that holds no settings': file => writeFileSync(file, '[]'),
+  'a file without rights': file => chmodSync(file, 0),
+}
+const damagedFile = pc => join(pc.home, 'kovo-cli.json')
+const asideOf = pc => readdirSync(pc.home).filter(name => name.startsWith('kovo-cli.json.damaged-'))
+/** Root reads a file without rights too. */
+const isRoot = process.getuid?.() === 0
+
+/** A Kovo that runs as `kovo-2` on port 8123, beside the user's project `kovo`; then its file is damaged. */
+async function damagedKovo(t, damage) {
+  const engine = fakeDocker(usersProject())
+  const pc = computer(t, engine)
+  const first = await pc.kovo(`${UP} --port 8123`)
+  assert.equal(first.code, 0, first.said)
+  assert.equal(pc.saved(), 'kovo-2')
+  damage(damagedFile(pc))
+  return { engine, pc, before: structuredClone(engine.state) }
+}
+
+test('kovo up puts a damaged file aside and goes on with the Kovo that is there', async t => {
+  for (const [what, damage] of Object.entries(DAMAGE)) {
+    if (isRoot && what === 'a file without rights') continue
+    const { engine, pc, before } = await damagedKovo(t, damage)
+    const names = engine.names()
+    const again = await pc.kovo(UP)
+    assert.equal(again.code, 0, `${what}: ${again.said}`)
+    assert.deepEqual(engine.names(), names, `${what}: no second Kovo`)
+    assertUntouched(engine, { ...usersProject(), containers: before.containers })
+    const { project, port, bind, tag } = JSON.parse(readFileSync(damagedFile(pc), 'utf8'))
+    assert.deepEqual(
+      { project, port, bind, tag },
+      { project: 'kovo-2', port: 8123, bind: '127.0.0.1', tag: RELEASE },
+      what,
+    )
+    const [aside, ...others] = asideOf(pc)
+    assert.deepEqual(others, [], what)
+    const [warning] = JSON.parse(again.stdout).warnings
+    assert.equal(warning.code, 'state_file_repaired', what)
+    for (const said of [aside, '`kovo-2`', '8123'])
+      assert.ok(warning.message.includes(said), warning.message)
+    const once = await pc.kovo(UP)
+    assert.deepEqual(JSON.parse(once.stdout).warnings, [], `${what}: said once`)
+  }
+})
+
+test('every other command names the damaged file and the command that repairs it, and changes nothing', async t => {
+  const { engine, pc, before } = await damagedKovo(t, DAMAGE['a cut file'])
+  const damaged = readFileSync(damagedFile(pc), 'utf8')
+  for (const command of [
+    'status',
+    'status --json',
+    'logs',
+    'login',
+    'login --json',
+    'down',
+    'down --volumes',
+    UPGRADE,
+    PURGE,
+  ]) {
+    const { code, said } = await pc.kovo(command)
+    assert.notEqual(code, 0, command)
+    assert.match(
+      said,
+      /kovo-cli\.json is damaged \(.+?\)\. `kovo up --dir \S+` repairs it\./,
+      command,
+    )
+    assert.deepEqual(engine.state, before, command)
+    assert.equal(readFileSync(damagedFile(pc), 'utf8'), damaged, command)
+  }
+  const { remediation } = JSON.parse(
+    (await pc.kovo('down --json')).stdout || (await pc.kovo('status --json')).stdout,
+  )
+  assert.ok(
+    remediation.some(({ command }) => /^kovo up --dir \S+ --json$/.test(command)),
+    JSON.stringify(remediation),
+  )
+})
+
+test('kovo up asks when Docker does not say which Kovo it was, and starts none until it is told', async t => {
+  const { engine, pc } = await damagedKovo(t, () => {})
+  assert.equal((await pc.kovo('down')).code, 0)
+  DAMAGE['an empty file'](damagedFile(pc))
+  const before = structuredClone(engine.state)
+  // Asked again, it does not take the file for one that is not there.
+  for (const env of [{}, {}, { KOVO_COMPOSE_PROJECT: 'kovo-2' }]) {
+    const asked = await pc.kovo(UP, env)
+    const { status, data } = JSON.parse(asked.stdout)
+    assert.equal(status, 'needs_human', asked.said)
+    assert.match(data.message, /kovo-cli\.json is damaged \(it is empty\)/)
+    assert.match(data.message, /KOVO_COMPOSE_PROJECT=kovo-2 kovo up .*--port/)
+    assert.deepEqual(engine.state, before)
+    assert.equal(readFileSync(damagedFile(pc), 'utf8'), '')
+    assert.deepEqual(asideOf(pc), [])
+  }
+  const told = await pc.kovo(`${UP} --port 8123`, { KOVO_COMPOSE_PROJECT: 'kovo-2' })
+  assert.equal(told.code, 0, told.said)
+  assert.equal(pc.saved(), 'kovo-2')
+  assertUntouched(engine, { volumes: before.volumes })
+  assert.equal(engine.state.volumes.length, before.volumes.length)
+})
+
+test('while Docker does not answer, a damaged file stays where it is', async t => {
+  const { engine, pc } = await damagedKovo(t, DAMAGE['an empty file'])
+  engine.run = () => ({ code: 1, stdout: '', stderr: 'permission denied' })
+  const { code, said } = await pc.kovo(UP)
+  assert.notEqual(code, 0, said)
+  assert.equal(readFileSync(damagedFile(pc), 'utf8'), '')
+  assert.deepEqual(asideOf(pc), [])
+})
+
+test('kovo setup repairs a damaged file in its start step, tells the user, and asks when Docker does not say enough', async t => {
+  const h = harness(t)
+  const done = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+  assert.equal(done.data.complete, true, done.stdout)
+  const file = join(h.home, 'kovo-cli.json')
+  writeFileSync(file, '{"port":')
+  const lost = fakeDocker()
+  const asked = await h.cli(['setup', '--json'], {
+    runner: async (_cmd, args, options) => lost.run(args, options?.env),
+  })
+  assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+  assert.match(asked.data.message, /kovo-cli\.json is damaged/)
+  assert.equal(readFileSync(file, 'utf8'), '{"port":')
+
+  const there = fakeDocker({ containers: stackOf(h.home, 'kovo-3') })
+  Object.assign(there.state.containers[0], { port: '8123', bind: '127.0.0.1' })
+  const runner = async (_cmd, args, options) => there.run(args, options?.env)
+  const repaired = await h.cli(['setup', '--json'], { runner })
+  assert.equal(repaired.data.complete, true, repaired.stdout)
+  assert.match(repaired.data.message, /damaged.*`kovo-3`.*8123/)
+  const { project, port } = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual({ project, port }, { project: 'kovo-3', port: 8123 })
 })

@@ -13,6 +13,7 @@ import type { FactCheckPrompt } from '../src/server/observability/post-loop-verd
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import {
+  decodeSpanClaimReport,
   SPAN_CLAIM_TOOL_NAME,
   SPAN_CLAIM_TOOLS,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -63,6 +64,7 @@ async function checkOver(
       user,
       tools: SPAN_CLAIM_TOOLS,
       quotable: () => ['  return rows'],
+      decode: decodeSpanClaimReport,
     }),
     NOTHING_READ,
   ).verify('claims', stop.signal, (prompt, run) => {

@@ -65,7 +65,7 @@ const neonRules = {
 }
 
 /**
- * @param {{ settings: import('./settings.mjs').Settings, secret: string, pool: import('pg').Pool,
+ * @param {{ settings: import('./settings.mjs').AuthSettings, secret: string, pool: import('pg').Pool,
  *   sendCode: (mail: { email: string, otp: string, type: string }) => Promise<void>, onFailure: (error: unknown) => void }} lab
  *   `onFailure`: gets what is a fault of this server, not of a request
  */

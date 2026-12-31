@@ -440,6 +440,23 @@ test('Windows: WSL was removed: the reset goes on and names the disk of the old 
   assert.equal(existsSync(distroDiskOf(pc)), false, purged.said)
 })
 
+test('Windows: neither WSL nor the registry says whether the distro is there: a purge keeps the folder and names the retry', async t => {
+  const pc = { ...(await windowsWithDocker(t)), leave: RESET }
+  const { runner } = pc.world
+  Object.assign(pc.world, { on: false, engine: false })
+  pc.world.runner = async (cmd, ...rest) =>
+    ['wsl', 'powershell'].includes(cmd) ? FAILS : runner(cmd, ...rest)
+  const { said, envelope } = await pc.cli('uninstall', '--purge', '--json')
+  assert.equal(envelope.status, 'error', said)
+  assert.match(envelope.data.message, /could not find out .*`wsl --list` failed/)
+  assert.ok(
+    envelope.remediation.some(({ command }) => /^kovo uninstall --purge\b/.test(command)),
+    said,
+  )
+  assert.ok(existsSync(distroDiskOf(pc)), said)
+  assert.ok(existsSync(join(pc.home, 'setup-state.json')), said)
+})
+
 test('Windows: a WSL that is there and fails does not say that the distro is off: nothing is reset', async t => {
   const pc = { ...(await windowsWithDocker(t)), leave: RESET }
   const { runner } = pc.world

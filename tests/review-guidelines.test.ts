@@ -79,6 +79,14 @@ test('R3-05: a finding blocks only on all three criteria; everything else is a n
   ])
 })
 
+test('R3-05: a reject reports every blocking case, each with its own script file', () => {
+  includesAll(KERNEL, [
+    'The first blocking case never ends the audit',
+    'one P0 entry per blocking case, each with a repro script of its own',
+    'write each script to its own file',
+  ])
+})
+
 test('R3-05: a word-table patch must cover every sibling entry and copy, and a new word needs its own miss', () => {
   includesAll(KERNEL, [
     'when the diff patches a lexical or stem word table',

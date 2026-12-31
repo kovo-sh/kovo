@@ -148,7 +148,7 @@ export type PolicySpanVerification =
       readonly fileLineCount: number
     }
 
-type RejectedSpan = Extract<SpanVerification, { kind: 'rejected' }>
+type RejectedSpan = Extract<SpanVerification | PolicySpanVerification, { kind: 'rejected' }>
 
 /** One rejected citation as a reviewer's tool result names it: `path:start-end`, the reason and how to fix it. */
 export function rejectedSpanText(check: RejectedSpan): string {
@@ -167,6 +167,12 @@ export function rejectedSpanText(check: RejectedSpan): string {
       return `${at}: blob_over_ceiling (the file is too large to cite)`
     case 'prose_only':
       return `${at}: prose_only (the span holds no executable source line: comments, blanks or prose only)`
+    case 'binary_blob':
+      return `${at}: binary_blob (the file is no text document)`
+    case 'blank_only':
+      return `${at}: blank_only (the cited lines hold no text)`
+    case 'contains_executable_code':
+      return `${at}: contains_executable_code (the file is source code, and a comment in source code is no repository policy)`
     default:
       return assertNever(check, 'RejectedSpan')
   }
@@ -261,7 +267,10 @@ const executableTextOf = (
 
 /** A rejection both kinds of citation share: the path, the blob or the line range, never what the lines hold. */
 type UnresolvedCitation =
-  | Extract<RejectedSpan, { reason: 'line_range' } | { reason: 'unmaterialized_gitlink' }>
+  | Extract<
+      SpanVerification,
+      { kind: 'rejected' } & ({ reason: 'line_range' } | { reason: 'unmaterialized_gitlink' })
+    >
   | {
       readonly kind: 'rejected'
       readonly citation: SpanCitation

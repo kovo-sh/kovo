@@ -25,9 +25,9 @@ import { clearRunLivenessState } from './orchestration/execution-liveness.ts'
 import { RunWallClockBudgets, type ExecutionWallClockOptions } from './orchestration/run-wallclock-helper.ts'
 import { readEngineRunConfig } from './core/config/index.ts'
 import { resolveLlmTurnTimeoutBudgets } from './run-safety-budgets.ts'
-import { AssignmentClaimRegistry, claimAssignment, purgeActiveJobsForRun } from './assignment-claim.ts'
+import { AssignmentClaimRegistry, claimAssignment } from './assignment-claim.ts'
 import type {
-  ExecActiveJob,
+  ExecAdmittedJob,
   ExecCoordinatorTask,
   ExecCoreServices,
 } from './orchestration/exec-exchange.ts'
@@ -37,6 +37,7 @@ import {
 import { ExecVerifier } from './verify/inline/exec-verify.ts'
 import { ExecWorkerRunner } from './orchestration/assignments/exec-worker-runner.ts'
 import { joinScanStartRepoSync } from './orchestration/startup-parallel.ts'
+import { ActiveJobs } from './orchestration/active-jobs.ts'
 import type { LabRunner } from './lab-runner.ts'
 import type { ServerPlace } from './runtime/lab/lab-shared-names.ts'
 import { assertV9ModelConfigured } from './engine/live-adapters.ts'
@@ -123,7 +124,7 @@ import { sealGrantEgress } from './orchestration/run-egress-seal.ts'
 import { requireOwnAddresses } from './orchestration/run-own-addresses.ts'
 import { lookupRunTokenTelemetry, type RunTelemetryLookup } from './runtime/llm/token-telemetry.ts'
 
-type Active = ExecActiveJob
+type Active = ExecAdmittedJob
 
 /** BH24-01: the one triage-aware Gate-6 advisory band (`false_positive`/`accepted_risk`/`severityOverride` honored). */
 export { gate6AdvisoryBand, isGate6AdvisoryEligible } from './core/dedup/gate6-advisory-band.ts'
@@ -243,7 +244,8 @@ export class Execution {
   private readonly personaCustody: ExecutionPersonaCustody // run-scoped custody <-> session pool binding (in-process parity)
   readonly labRunner: LabRunner
   readonly serverPlace: ServerPlace
-  readonly active = new Map<string, Active>()
+  /** Every job that may act for a run right now; `ActiveJobs` alone adds and removes. */
+  readonly active = new ActiveJobs()
   /** Unified per-run orchestration state (Move O5: single-call atomic cleanup on run disposal). */
   readonly runState = new RunOrchestrationStateStore()
   // Live projection views over `runState` keeping legacy external hosts & test seams intact.
@@ -452,7 +454,8 @@ export class Execution {
 
   /** Clear per-run state; the returned promise settles once the run's `RunScope` (fx-2) is LIFO-disposed. */
   cleanupRunState(runId: string, actor?: RunActor): Promise<RunScopeDisposeResult> {
-    purgeActiveJobsForRun(this.active, runId, this.claimRegistry)
+    this.active.disposeRun(runId)
+    this.claimRegistry.disposeRun(runId)
     this.reconPlanner.clearRunState(runId)
     this.runState.disposeRun(runId)
     this.board.cleanupRun(runId)
@@ -663,7 +666,7 @@ export class Execution {
   ): Promise<PatchProposal> {
     const host: PatchWorkflowHost = {
       storage: this.storage, broker: this.broker,
-      backend: this.backend, labRunner: this.labRunner, claimRegistry: this.claimRegistry,
+      backend: this.backend, labRunner: this.labRunner, claimRegistry: this.claimRegistry, active: this.active,
       projectReposMount: projectId => this.projectReposMount(projectId),
       getLabTargetHandle: id => this.getLabTargetHandle(id),
       approvedOriginsSet,
