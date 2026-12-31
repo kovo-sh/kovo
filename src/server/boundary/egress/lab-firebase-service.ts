@@ -40,6 +40,7 @@ import { toLosslessHeaderList, type LosslessHeaderList } from '../../core/http/h
 import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { parseCompactJws } from '../transport/broker-wire-custody.ts'
+import type { ChangeTurns } from './lab-firestore-turns.ts'
 import { searchSecrets, type SoughtSecret } from './secret-search.ts'
 
 /** The vendor of its routes (`FIREBASE.routes` in `packages/cli/src/lab-firebase.mjs`). */
@@ -198,8 +199,12 @@ export interface TypedFirebaseAccount {
 export type FirebaseBrowser =
   /** Nobody said whose browser it is: no credential passes. */
   | { readonly kind: 'no_account' }
-  /** `typed`: what Kovo typed in the sign-in step under way, or null when none is. */
-  | { readonly kind: 'sign_in'; readonly typed: () => TypedFirebaseAccount | null }
+  /** `typed`: what Kovo typed in the sign-in step under way, or null when none is; `turns`: what a change at Firestore waits for. */
+  | {
+      readonly kind: 'sign_in'
+      readonly typed: () => TypedFirebaseAccount | null
+      readonly turns: ChangeTurns
+    }
   | ScanBrowser
 
 /** A browser that shows the pages of a scan, as one account or as a visitor. */
@@ -211,7 +216,9 @@ export interface ScanBrowser {
   readonly isOwn: (text: string) => boolean
   /** Whether pages of `origin` are the app's. */
   readonly isApp: (origin: string) => boolean
-  /** A page wanted to change data in the lab's Firestore, and that did not leave. `reason` holds nothing of the page. */
+  /** Who judges each change of its pages at the lab's Firestore, and lets it wait its turn. */
+  readonly turns: ChangeTurns
+  /** A page wanted to change data in the lab's Firestore, and that did not leave. `reason` names at most the place. */
   readonly onHeldBack: (reason: string) => void
 }
 

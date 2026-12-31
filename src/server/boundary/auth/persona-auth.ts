@@ -17,6 +17,7 @@ import type {
   PersonaSessionPoolOptions,
   PersonaSessionRegistration,
   RefreshTrigger,
+  RequestAsks,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
 } from './persona-auth-types.ts'
@@ -54,6 +55,8 @@ import { jsonLoginStrategy } from './persona-auth-json.ts'
 import { importedLoginStrategy } from './persona-auth-imported.ts'
 import { PersonaSessionPool, normalizePoolRunId } from './persona-auth-pool.ts'
 import type { LoginRequestLog } from './login-request-log.ts'
+import type { RunSignInTurns } from '../browser/lab-data-turns.ts'
+import { OUTSIDE_SCAN, type ChangeTurns } from '../egress/lab-firestore-turns.ts'
 import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
 import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
 import { JOINED_INDEPENDENT_SIGNAL_COUNTER, drainJoinedIndependentSignalCount } from './persona-refresh-flight.ts'
@@ -207,6 +210,8 @@ export class PersonaAuthManager {
   private readonly options: PersonaAuthManagerOptions
   private readonly runTimers = new Map<string, NodeJS.Timeout[]>()
   private readonly runControllers = new Map<string, RunRefresherControllerEntry>()
+  /** By run, from the start of its session to its end ({@link bindRunChangeTurns}). */
+  private readonly runChangeTurns = new Map<string, RunSignInTurns>()
   private readonly sessionPool: PersonaSessionPool
   private readonly killSwitch: GlobalKillSwitch
   private readonly custody: CustodyVault
@@ -255,6 +260,7 @@ export class PersonaAuthManager {
       authenticatePersona: (...args) => this.authenticatePersona(...args),
       registerSession: (...args) => this.registerSession(...args),
       stopRunRefreshers: (runId, scope) => this.stopRunRefreshers(runId, scope),
+      changeTurnsOf: (runId, requestAsks) => this.changeTurnsOf(runId, requestAsks),
     })
   }
 
@@ -303,10 +309,17 @@ export class PersonaAuthManager {
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
-    options?: { persist?: boolean; afterSignIn?: AfterSignIn; requestLog?: LoginRequestLog },
+    options?: {
+      persist?: boolean
+      afterSignIn?: AfterSignIn
+      requestLog?: LoginRequestLog
+      /** Unless told, the sign-in is outside a scan. */
+      changeTurns?: ChangeTurns
+    },
   ): Promise<AuthenticateResult> {
     const persist = options?.persist !== false
     const afterSignIn = options?.afterSignIn ?? CLOSE_AFTER_SIGN_IN
+    const changeTurns = options?.changeTurns ?? OUTSIDE_SCAN
     const deps = options?.requestLog?.observing(this.strategyDeps) ?? this.strategyDeps
     const project = storage.project(projectId)
     const tenantId = project.tenantId ?? null
@@ -346,7 +359,7 @@ export class PersonaAuthManager {
       const { email, password } = this.custody.readLoginCredentials(current.secretPath ?? secretPath)
       const signIn = this.signInOf(storage, projectId, config, email)
       return {
-        persona: current, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
+        persona: current, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, changeTurns, signal, tenantId, persist,
         peerCredentials: () => peerHeaderCredentials(storage, projectId, persona.id),
       }
     }
@@ -389,6 +402,19 @@ export class PersonaAuthManager {
       default:
         return assertNever(adapter, 'PersonaLoginAdapter')
     }
+  }
+
+  /** From here on, what a page of the run's sign-ins changes at the lab's Firestore takes its turn there. Returns the unbind. */
+  bindRunChangeTurns(runId: string, turns: RunSignInTurns): () => void {
+    this.runChangeTurns.set(runId, turns)
+    return () => {
+      if (this.runChangeTurns.get(runId) === turns) this.runChangeTurns.delete(runId)
+    }
+  }
+
+  private changeTurnsOf(runId: string | undefined, requestAsks: RequestAsks): ChangeTurns {
+    const turns = runId === undefined ? undefined : this.runChangeTurns.get(runId)
+    return turns?.(requestAsks) ?? OUTSIDE_SCAN
   }
 
   /** Shared per-run/persona session clones. Seeded by startRunRefreshers()/registerSession(). */
@@ -481,7 +507,8 @@ export class PersonaAuthManager {
       target.personaId,
       effectiveSignal,
       runKey,
-      { persist: false },
+      // A round asks for it, and waits.
+      { persist: false, changeTurns: this.changeTurnsOf(runKey, AbortSignal.abort()) },
     )
     if (!authRes.session)
       throw new Error(`Isolated login of persona "${personaHandle}" returned no session.`)

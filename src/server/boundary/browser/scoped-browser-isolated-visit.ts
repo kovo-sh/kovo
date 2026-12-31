@@ -345,7 +345,11 @@ export async function runIsolatedVisit(
   const labVendor: LabVendorCustody = {
     session: new LabVendorSession(
       scanFirebaseBrowser({
-        ...{ grant, persona: req.persona },
+        visit: {
+          ...{ broker: host.broker, grant, persona: req.persona, runId, assignmentId, secrets },
+          ...{ requestGuard: req.requestGuard, quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY },
+          onLeaving: () => undefined,
+        },
         onHeldBack: reason => subresources.recordHeldBack(reason),
       }),
     ),
@@ -649,6 +653,10 @@ export async function runIsolatedVisit(
     deadline.removeEventListener('abort', onAbort)
     try {
       wsTap.flush()
+      // What the page changed may be made after it is gone, and then nobody would know when.
+      await disposeBounded('isolated visit changes', async () => {
+        await labVendor.session.endChanges(deadline)
+      })
     } finally {
       await forceClose()
     }

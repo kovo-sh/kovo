@@ -7,8 +7,9 @@
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { ProofDecisiveProbe } from '../../core/ports/kovo-scan-runtime.ts'
-import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
+import { EFFECT_POLICY_OPEN, type RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import { leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
+import { sessionEvidenceTagsOf } from '../../kernel/fact-graph/types.ts'
 import { isIdSegment } from '../../kernel/support/id-segment.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import {
@@ -18,8 +19,16 @@ import {
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { operationKeySuffixOf } from '../../protocol/operation-key-serializer.ts'
 import type { OperationKey } from '../../protocol/operation-types.ts'
+import {
+  attestedDeletionOf,
+  type ProbeReachability,
+} from '../policy-corroboration/probe-reachability.ts'
+import { kisFactOf, type KisFact } from '../replay/kernel-input-snapshot.ts'
+import { captureHostGapSnapshot } from '../replay/kis-host-gap-capsule.ts'
+import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+import { sealedFactReader, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { proveOperationKeyOf } from './support/prove-exchange-custody-leaves.ts'
 
 const HTTP_UNAUTHORIZED = 401
@@ -113,6 +122,50 @@ export interface TenantWideRefusalRound {
   readonly mutationMarker: string | undefined
 }
 
+type DeletionOracle = 'intra_tenant_rbac' | 'resource_scoped_rbac' | 'tenancy_canary'
+type AttestedDeletion = Extract<ProbeReachability, { readonly kind: 'attested_deletion' }>
+
+/** Read the same deletion witness from a live round as the Tier 2 selector reads from a saved capsule. */
+export function roundDeletionOf(
+  oracle: DeletionOracle,
+  probe: RecordedProveExchange,
+  facts: readonly KisFact[],
+): AttestedDeletion | null {
+  if (sessionUnproven(probe)) return null
+  const sealed = facts.find(f => f.exchangeId === probe.exchangeId)
+  if (sealed === undefined) return null
+  const snapshot = captureHostGapSnapshot({
+    oracle,
+    reasonCode: EFFECT_POLICY_OPEN,
+    reason: '',
+    missingFact: null,
+    facts,
+    claims: { probe: sealed.exchangeId, controls: [], anonControls: [], transcript: null },
+    canaries: [],
+  })
+  return attestedDeletionOf(snapshot, sealed) === null ? null : { kind: 'attested_deletion' }
+}
+
+/** Project the sealed round once, on its own host clock and per-exchange universe. */
+export function rbacDeletionOf(
+  envelope: ProofRoundEnvelope,
+  probe: RecordedProveExchange,
+  oracle: Exclude<DeletionOracle, 'tenancy_canary'>,
+): AttestedDeletion | null {
+  if (isHttp2xx(probe.status) || sessionUnproven(probe)) return null
+  const sealOf = sealedFactReader(envelope)
+  const facts = envelope.exchanges.map(ex => {
+    const { sentOrder, doneOrder, wireAuthCustody, armIdentity } = sealOf(ex.exchangeId)
+    const stateUniverse = envelope.stateUniverses.get(ex.exchangeId)
+    return {
+      ...kisFactOf({ ...toRbacExchange(ex), sentOrder, doneOrder, wireAuthCustody, armIdentity }),
+      ...(stateUniverse !== undefined ? { stateUniverse } : {}),
+      ...sessionEvidenceTagsOf(ex),
+    }
+  })
+  return roundDeletionOf(oracle, probe, facts)
+}
+
 /** The refused hop's own credential was served a read after it: a `401` on that hop was no dead session. */
 const sessionLiveAfter = (
   refused: RecordedProveExchange,
@@ -194,12 +247,16 @@ export function accessDecisionOf(
  * Whether a refused tenant-wide probe (`refusalFactOf`: a wire `401` / `403` or a typed denial) is the target's own
  * denial of this actor: another same-tenant persona's privileged control opened the probe's operation, and the refusal
  * is judgeable (a `401` only when the same credential is served a later read). Never a denial: a refused write whose
- * marker a later 2xx serves (it took effect), or an operation the round also served this actor. Rejection-only: the
+ * marker a later 2xx serves, a probe that deleted a counterparty's object, or an operation the round also served this actor. The
  * caller settles an unconfirmed verdict from it.
  */
-export function isTenantWideDenial(round: TenantWideRefusalRound): boolean {
+export function isTenantWideDenial(
+  round: TenantWideRefusalRound,
+  deletion: AttestedDeletion | null = null,
+): boolean {
   const { probe, privControl, exchanges, mutationMarker } = round
   if (
+    deletion !== null ||
     sessionUnproven(probe) ||
     !privControl ||
     privControl.credentialFingerprint === null ||

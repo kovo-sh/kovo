@@ -509,8 +509,10 @@ test('the ready message names the hosts, the path of the key and what is not cov
   assert.ok(!data.untested.some(what => /by requests/.test(what)))
   assert.ok(!data.untested.includes('Firestore'))
   assert.ok(data.untested.includes('Realtime Database'))
-  for (const says of [/BulkWriter on a server/, /indexes/, /pages that a scan opens/])
+  for (const says of [/BulkWriter on a server/, /indexes/])
     assert.ok(data.untested.some(what => says.test(what)) && says.test(data.note), String(says))
+  // The pages that a scan opens save there.
+  assert.ok(![data.note, ...data.untested].some(what => /pages that a scan opens/.test(what)))
   assert.ok(!data.untested.some(what => /listen/.test(what)))
   assert.match(
     data.note,

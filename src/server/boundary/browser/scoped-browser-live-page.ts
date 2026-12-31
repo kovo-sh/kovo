@@ -291,7 +291,20 @@ export async function openIsolatedLivePage(
   const blockedOrigins = new Set<string>()
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
-    session: new LabVendorSession(scanFirebaseBrowser({ ...req, grant })),
+    session: new LabVendorSession(
+      scanFirebaseBrowser({
+        visit: {
+          ...{ broker: host.broker, grant, persona: req.persona ?? undefined, secrets },
+          ...{ runId: jarScope.runId, assignmentId: jarScope.assignmentId },
+          // The round's own admission: a change at the lab's Firestore is no hop of the page, and never the round's probe.
+          ...{ requestGuard: req.requestGuard, quiesceOf: req.quiesceOf },
+          onLeaving: change => {
+            if (round !== null) inOpener(() => round.onUnrecorded(change))
+          },
+        },
+        onHeldBack: req.onHeldBack,
+      }),
+    ),
     secrets: () => secrets.map(s => s.value),
   }
   const wsPermits = new WsConnectPermits()
@@ -413,7 +426,9 @@ export async function openIsolatedLivePage(
       unsubscribeRound()
       await tearDownLivePage({
         seal: () => witness.sealBeforeClose(),
-        settleReads: () => subframeReads.settle(signal),
+        settleReads: async () => {
+          await Promise.all([subframeReads.settle(signal), labVendor.session.endChanges(signal)])
+        },
         abortLifetime: () => lifetime.abort(new DOMException('live page closed', 'AbortError')),
         flushState: () => {
           wsTap.flush()

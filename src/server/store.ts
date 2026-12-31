@@ -408,6 +408,7 @@ export class Store {
   onRunEvent(...args: Parameters<DbSession['onRunEvent']>) { return this.session.onRunEvent(...args) }
   onWake(...args: Parameters<DbSession['onWake']>) { return this.session.onWake(...args) }
   emitWake() { return this.session.emitWake() }
+  chargeRequest(...args: Parameters<DbSession['chargeRequest']>) { return this.session.chargeRequest(...args) }
   event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }

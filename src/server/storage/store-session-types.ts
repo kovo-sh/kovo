@@ -422,6 +422,8 @@ export interface DbSession {
   flushPendingWrites(): void
   flushBeforeStatement(): void
   enqueueExchange(item: PendingExchangeWrite): void
+  /** Counts one request that has left and will have no record: nothing else would count it. */
+  chargeRequest(runId: string, assignmentId: string): void
   tableExists(table: string): boolean
   hasCascadeSchema(): boolean
   countRunRows(table: string, runId: string): number

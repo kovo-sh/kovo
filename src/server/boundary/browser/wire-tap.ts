@@ -53,7 +53,7 @@ import { hopFailureOf } from './wire-tap-hop-failure.ts'
 import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, tokenPersonaOf } from './cors-fulfill-parity.ts'
 import { attachedCookiesOf, brokerCookieFieldsOf, shownHeadersOf, withoutMarkers } from './browser-credentials-mode.ts'
 import { sendPageHop } from './wire-tap-hop-recovery.ts'
-import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
+import { brokerLeaseOf, openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
   bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, tappedNavigationOf,
   type NavigationRequestFacts, type TappedNavigation,
@@ -223,18 +223,6 @@ export const HOP_LEASE_ONLY: BrowserQuiesceOf = () =>
     hopCustody: 'shared_explore',
     round: { kind: 'no_round', reason: 'visit_outside_round' },
   })
-
-/** Broker request fields of an admission: a round lease rides its worker (the barrier refuses any other) and token. */
-function brokerLeaseOf(quiesce: BrowserHopQuiesce): { readonly assignmentId?: string; readonly leaseToken?: string } {
-  switch (quiesce.kind) {
-    case 'hop_lease':
-      return {}
-    case 'round_lease':
-      return { assignmentId: quiesce.hold.workerId, leaseToken: quiesce.hold.leaseToken }
-    default:
-      return assertNever(quiesce, 'BrowserHopQuiesce')
-  }
-}
 
 /** {@link WireTapBrokerScope} after its `undefined` entries are stripped (the broker request shape). */
 export type DefinedBrokerScope = { readonly [K in keyof WireTapBrokerScope]?: Exclude<WireTapBrokerScope[K], undefined> }

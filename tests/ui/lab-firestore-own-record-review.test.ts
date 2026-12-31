@@ -280,9 +280,19 @@ test('each page of a scan acts for its own account alone, with a token of anothe
     'visitor-own as visitor',
   ])
   // Each button that saves is told, at the page that has it.
-  for (const { heldBack } of pages) {
+  // The one with the token of another account says so; without that the project has no address for the data.
+  for (const [i, { heldBack }] of pages.entries()) {
     assert.equal(heldBack.length, 2)
-    for (const reason of heldBack) assert.match(reason, /\(commit\): a button that saves something/)
+    const [token, address] = [
+      /not an ID token of the account whose page/,
+      /: the project has no address/,
+    ].map(why => heldBack.filter(reason => why.test(reason)).length)
+    assert.deepEqual([token, address], i === 1 ? [0, 2] : [1, 1])
+    for (const reason of heldBack)
+      assert.match(
+        reason,
+        /^Kovo did not send a change that the page wanted to make( in kc_signed)? in Firestore: /,
+      )
   }
   for (const { page: its } of pages) await its.close()
 })

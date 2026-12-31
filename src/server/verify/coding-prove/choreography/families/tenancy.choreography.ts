@@ -33,6 +33,7 @@ import { sealedPersonaIdentitiesOf } from '../../prove-prior-run-custody.ts'
 import { planSecondaryFkSettlement } from '../../prove-secondary-fk-settlement.ts'
 import { secondaryFkBindingsOf } from '../../prove-explicit-bindings.ts'
 import { planDerivedCopySettlement, roundKernelView } from '../../prove-derived-copy-plan.ts'
+import { kisFactOf } from '../../../replay/kernel-input-snapshot.ts'
 import {
   anonymousReadReadbackOf,
   adoptedOwnerBinding,
@@ -89,6 +90,7 @@ import { probeMovedCells, probeMovedCreditableCell } from '../../prove-db-peer-d
 import { captureRoundDbSnapshot } from '../../prove-db-row-bracket.ts'
 import { vetoConfirmedTenancy } from '../../support/cross-tenant-controls.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
+import { quiesceWindowReject } from '../../prove-prior-run-grants.ts'
 import { roundFirstSightOf, settlementAdoptedBindings } from '../../prove-auto-infer.ts'
 import { isUnjudged } from '../../unjudged-reason.ts'
 import { type ConfirmedTenancyClaim } from '../../support/cross-tenant-controls.ts'
@@ -456,7 +458,12 @@ async function settleBoundTenancy(
     hierarchy: tenantHierarchyOf(core),
     exchanges: state.exchanges,
   }
-  const code = standingTenancyCode(standing)
+  const code = standingTenancyCode(standing, () => {
+    const window = roundQuiesceWindowOf(core, state, state.exchanges, mode, 'tenancy', [])
+    if (quiesceWindowReject(window, mode) !== null) return []
+    const toKernel = roundKernelView(core.evidence, state, () => {})
+    return state.exchanges.map(ex => kisFactOf(toKernel(ex)))
+  })
   // PULSE9: a write whose own answer shows nothing of it (an empty body, a command envelope) or that lacks its HTTP
   // evidence still settles on a bracketed DB row diff (no bracket: `null`). A miss there never closes an effect the
   // owner's own readback shows: that round stays an open policy for the Tier 2 review.

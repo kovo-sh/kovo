@@ -94,6 +94,7 @@ interface Sent {
 function browserPost(sent: Sent, over: Partial<BrokerExchangeResult> = {}): ReceiptTranscriptEntry {
   const factLog = new HostFactLog()
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: {},
     factLog,
     persist: () => 'save',

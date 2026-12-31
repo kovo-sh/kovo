@@ -194,7 +194,7 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
       },
     },
     {
-      // The real timeout path: the replay's own spawn options carry the liveness bound; a 300ms stand-in fires it.
+      // The real timeout path: the replay's own command carries the liveness bound; a 300ms stand-in fires it.
       name: 'timeout',
       fault: 'timeout',
       opts: {
@@ -202,8 +202,9 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
         exit: 0,
         extraEnv: { STUB_HANG: '1' },
         spawn: (cmd, args, o) => {
-          assert.equal(o.timeout, PROOF_GT_REPLAY_TIMEOUT_MS)
-          return textSpawn(cmd, args, { ...o, timeout: 300 })
+          const [runner, limitMs, ...command] = args
+          assert.equal(limitMs, String(PROOF_GT_REPLAY_TIMEOUT_MS))
+          return textSpawn(cmd, [runner!, '300', ...command], o)
         },
       },
     },

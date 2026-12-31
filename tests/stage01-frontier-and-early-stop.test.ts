@@ -356,7 +356,7 @@ describe('7. the push of the last settled worker', () => {
     const s = run(t)
     s.send('POST /orders', 201)
     const rows = renderWorkerEvents(s.push(['w1'], [])).split('\n')
-    assert.match(rows.at(-1) ?? '', /^frontier .*"untriedServedWrites":\["POST \/orders"\]/)
+    assert.match(rows.at(-1) ?? '', /^frontier_added .*"untriedServedWrites":\["POST \/orders"\]/)
     assert.ok(!rows.some(r => r.includes('open_work(')), rows.join('\n'))
     assert.deepEqual(await s.finish(), { kind: 'finished', ...FINISH }, 'accepted on call #1')
   })

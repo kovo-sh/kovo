@@ -149,41 +149,15 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     // Read off the hop's own dial, never off `req.forkDial`: a redirect may leave the fork for a live origin.
     const forkDial = req.forkDial ?? null
     const dial = brokerDialOf({ url: s.url, address: chosenAddress, forkDial })
-    const universe = egressUniverseOf(dial.kind === 'fork' ? dial : null)
-    // One lazy self read-back may scope an unscoped integer own id before the own-principal veto judges this write.
-    const vetoJudged = universe.kind === 'canonical' && !req.authMutation
-    if (personaHandle !== null && vetoJudged && req.allowSessionDestructive !== true)
-      await this.selfPrincipalReadBack(
-        req,
-        grant,
-        scopeRunKey,
-        personaHandle,
-        lease.method,
-        s.url,
-        lease.signal,
-      )
-    // Self-brick quarantine (shared session), own-principal mutation (any session of the account), admin-lane
-    // isolation, degraded fence. A hop inside a lab fork passes them all.
-    const custodyDenial = this.authCustody.preWireDenial(
+    const admitted = await this.askBeforeWire(
       {
-        ...{ runKey: scopeRunKey, handle: personaHandle, lane: req.lane ?? null },
-        universe,
-        ...{ isolated: isolatedKey !== null, method: lease.method, origin: s.url.origin },
-        ...{
-          template: routeCircuitKey(requireCanonicalOrigin(s.url.origin), s.hopRouteTemplate),
-          pathname: s.url.pathname,
-        },
+        ...{ req, grant, runKey: scopeRunKey, plane: lease.plane, dial },
+        ...{ handle: personaHandle, isolated: isolatedKey !== null, headers: s.outboundHeaders },
+        call: { method: lease.method, url: s.url },
       },
-      req,
-      this.now(),
+      [],
+      lease.signal,
     )
-    if (custodyDenial !== null)
-      this.denyExchangeHop(s, req, grant, lease.method, custodyDenial.message, custodyDenial.code)
-    const admitted = await this.judgeExchangeHop(s, req, grant, {
-      ...lease,
-      runKey: scopeRunKey,
-      address: chosenAddress,
-    })
     // Before the quiesce lease: a request waiting for its turn must not hold a lease an earlier one still needs.
     await req.slotTurn?.before
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
@@ -230,50 +204,6 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     s.signal ??= lease.signal
     s.deadline = s.wireDeadline.arm(lease.signal, s.timeoutMs) // wire clock starts after admission
     return { address: chosenAddress, admitted }
-  }
-
-  /**
-   * The ONE lazy `GET <selfReadParent>/<id>` (`PersonaSelfPrincipalLedger.selfReadBackPath`) as the persona's shared
-   * session before its own-principal veto judges `method url`: it rides the full broker pipeline, so a read-back
-   * attesting the identity record scopes the id (the custody observes every persona `GET`). A failed read is reported
-   * and the veto stands (fail closed).
-   */
-  private async selfPrincipalReadBack(
-    req: BrokerHttpRequest,
-    grant: Grant,
-    runKey: string,
-    handle: string,
-    method: string,
-    url: URL,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const pathAndQuery = this.authCustody.selfPrincipals.selfReadBackPath(
-      runKey,
-      handle,
-      method,
-      url.pathname,
-    )
-    if (pathAndQuery === null) return
-    const readBack: BrokerHttpRequest = {
-      ...{ origin: url.origin, method: 'GET', pathAndQuery, personaHandle: handle },
-      ...{ followRedirects: false, hopCustody: req.hopCustody },
-      egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
-      ...(req.runId !== undefined ? { runId: req.runId } : {}),
-      ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
-      ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
-      ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}), // read back where the write goes
-      ...(req.hostTokenAlone ? { hostTokenAlone: true } : {}), // and with the credential the write carries
-      ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
-    }
-    try {
-      await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
-    } catch (err) {
-      this.brokerCustodyHost(req, grant, handle, signal, signal).event(
-        'broker.persona_self_read_back_failed',
-        'Own-principal read-back failed; the own-principal veto stands.',
-        { persona: handle, errorClass: err instanceof Error ? err.name : typeof err },
-      )
-    }
   }
 
   /** The identity questions of every live run (`broker-identity-baseline.ts`). */

@@ -69,6 +69,8 @@ export interface FirestoreLab {
   /** How often the server said that its emulator is gone. */
   readonly lost: () => number
   readonly started: any
+  /** The server ends, `between` happens, and another one starts at the same ports, which knows no channel of the first. */
+  readonly startsAnew: (between: () => Promise<void>) => Promise<void>
 }
 
 /** `beside`: the sign-in service whose tokens it takes; one of its own unless named. */
@@ -87,17 +89,26 @@ export async function startFirestoreLab(
   writeFileSync(rulesFile, rules)
   const log: string[] = []
   let lost = 0
-  const listen = { host: '127.0.0.1', port: 0, ...writeTlsFiles(dir) }
-  const started = await startLabFirestore({
-    settings: {
-      ...{ project: PROJECT, keysDir: rig.dir, rulesFile, rulesName: 'firestore.rules' },
-      ...{ emulator, listen, plain: { host: '127.0.0.1', port: 0 } },
-    },
-    now: () => rig.clock.at,
-    log: (line: string) => log.push(line),
-    onLost: () => lost++,
-  })
-  t.after(() => started.close?.())
+  const tls = writeTlsFiles(dir)
+  const starts = (port: number, plainPort: number): Promise<any> =>
+    startLabFirestore({
+      settings: {
+        ...{ project: PROJECT, keysDir: rig.dir, rulesFile, rulesName: 'firestore.rules' },
+        ...{ emulator, listen: { host: '127.0.0.1', port, ...tls } },
+        plain: { host: '127.0.0.1', port: plainPort },
+      },
+      now: () => rig.clock.at,
+      log: (line: string) => log.push(line),
+      onLost: () => lost++,
+    })
+  const started = await starts(0, 0)
+  let last = started
+  t.after(() => last.close?.())
+  const startsAnew = async (between: () => Promise<void>): Promise<void> => {
+    await last.close()
+    await between()
+    last = await starts(started.port, started.plainPort)
+  }
   const ask = (path: string, more: object = {}) =>
     request(started.port, FIRESTORE, path, { method: 'GET', ...more })
   let access = { token: '', until: 0 }
@@ -133,5 +144,5 @@ export async function startFirestoreLab(
         : { port: rig.port(), rejectUnauthorized: false },
     ),
   }
-  return { place, plain, ask, rig, log, lost: () => lost, started }
+  return { place, plain, ask, rig, log, lost: () => lost, started, startsAnew }
 }
