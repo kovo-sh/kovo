@@ -77,8 +77,7 @@ export const protocolCallOf: (f: KisFact) => ProtocolCall | null = perFact(f => 
   if (opId === '' || !isObservedOperation(decoded)) return null
   const args = objectArgsOf(f, decoded)
   const slots = inspectGraphqlRequestSlots(protocolInputOf(f))
-  if (slots === null)
-    return { opId, args: operationCallIds(decoded).length === 1 ? args : null }
+  if (slots === null) return { opId, args: operationCallIds(decoded).length === 1 ? args : null }
   if (slots.some(slot => slot.truncated)) return null
   const [slot, ...others] = slots
   if (args === null || slot === undefined || others.length > 0) return { opId, args: null }

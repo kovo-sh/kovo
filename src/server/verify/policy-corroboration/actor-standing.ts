@@ -115,11 +115,7 @@ function heldBeforeAt(path: string, { references, heldIds }: PreWriteRecord): He
 }
 
 /** The write sets a reference the record did not hold with that value, or the host cannot read what it sets. */
-function movesRecord(
-  probe: KisFact,
-  before: PreWriteRecord,
-  object: TargetObject,
-): boolean {
+function movesRecord(probe: KisFact, before: PreWriteRecord, object: TargetObject): boolean {
   const sent = argumentReadingsOf(objectArgsOf(probe, decodedRequestOf(probe)) ?? undefined)
   if (sent === null) return decodedRequestOf(probe).argSlots.length > 0
   return [...sent].some(([path, readings]) => {
@@ -161,8 +157,7 @@ export function actorOwnerRelationOf(
   const isCertainOwner = (): boolean => {
     if (named.length === 0 || !named.every(isOfNamedAccount)) return false
     const creator = stated.actorPersona
-    if (creator !== null && isOfNamedAccount(creator) && createdRecord(stated, object))
-      return true
+    if (creator !== null && isOfNamedAccount(creator) && createdRecord(stated, object)) return true
     const [only, ...others] = references
     return (
       only !== undefined &&

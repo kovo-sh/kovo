@@ -148,7 +148,11 @@ describe('a typed refusal inside a 200', () => {
   test('CLEAN: it speaks for its own document and object alone', () => {
     const wide = ask(ACTOR, '{ record(id: 5) { id auditNote } }', REFUSED)
     assert.deepEqual(denialsIn([wide, record(OWNER, 5)]), [])
-    assert.equal(denialsIn([wide, record(OWNER, 5), { ...wide, who: OWNER, body: record(OWNER, 5).body }]).length, 1)
+    assert.equal(
+      denialsIn([wide, record(OWNER, 5), { ...wide, who: OWNER, body: record(OWNER, 5).body }])
+        .length,
+      1,
+    )
     assert.deepEqual(denialsIn([record(ACTOR, 5, REFUSED), record(OWNER, 6)]), [])
   })
 
