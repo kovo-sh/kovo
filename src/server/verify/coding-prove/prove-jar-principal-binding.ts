@@ -7,7 +7,10 @@
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
-import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+
+/** A recorded exchange by its id and sender; its answer is read from the fact log. */
+type ActorExchange = Pick<RecordedProveExchange, 'exchangeId' | 'actorPersona'>
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -25,16 +28,16 @@ function readJsonLeaf(root: unknown, segs: readonly string[]): unknown {
 }
 
 /**
- * Every own-property path of `ex`'s JSON answer that serves an identity the host attests for `persona`: the leaves
+ * Every own-property path of the exchange's JSON answer that serves an identity the host attests for `persona`: the leaves
  * {@link resolveElevatedPrincipal} can bind that persona at (`[]`: none, or the host attests no identity for it).
  */
 export function principalLeafPathsOf(
   factLog: HostFactLog,
   persona: string,
-  ex: RecordedRoundExchange,
+  { exchangeId }: Pick<RecordedProveExchange, 'exchangeId'>,
 ): readonly (readonly string[])[] {
   const identity = proberIdentityAttestationOf(factLog, persona)
-  const root = factLog.toImpactStep(ex.exchangeId)?.json
+  const root = factLog.toImpactStep(exchangeId)?.json
   if (identity.kind !== 'attested' || !isRecord(root)) return []
   const paths: (readonly string[])[] = []
   const stack: (readonly [Readonly<Record<string, unknown>>, readonly string[]])[] = [[root, []]]
@@ -90,12 +93,12 @@ function hasPrincipalLeafMismatch(
  * cannot stand in for the vault's identity attestation.
  */
 export function resolveElevatedPrincipal(
-  core: ProveHostCore,
+  core: Pick<ProveHostCore, 'personaMap'>,
   factLog: HostFactLog,
   identityPath: readonly string[],
-  enroll: RecordedRoundExchange,
-  before: RecordedRoundExchange,
-  after: RecordedRoundExchange,
+  enroll: ActorExchange,
+  before: ActorExchange,
+  after: ActorExchange,
 ):
   | { readonly kind: 'bound'; readonly principal: string }
   | { readonly kind: 'unmatched' }

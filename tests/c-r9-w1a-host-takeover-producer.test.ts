@@ -8,14 +8,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   principalLeafPathsOf,
   resolveElevatedPrincipal,
 } from '../src/server/verify/coding-prove/prove-jar-principal-binding.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   ONE_WORKSPACE,
   proveOnForks,
@@ -210,7 +208,7 @@ useAuthzLoopbackHost()
 
 describe('account takeover on a fork', () => {
   for (const session of ['cookie', 'bearer'] as const) {
-    it(`cross-tenant, ${session} session: the revoked old login shows whose account it was`, async () => {
+    it(`cross_tenant vulnerable twin: ${session} session, the revoked old login shows whose account it was`, async () => {
       const proved = await proveTakeover(
         'cross_tenant',
         { ...OPEN, session },
@@ -221,7 +219,7 @@ describe('account takeover on a fork', () => {
       assert.equal(fact.authMechanism, session)
     })
 
-    it(`same-tenant, ${session} session: sealed without a word on who held the account`, async () => {
+    it(`same_tenant vulnerable twin: ${session} session, sealed without a word on who held the account`, async () => {
       const fact = assertSealed(
         await proveTakeover('same_tenant', { ...OPEN, session }, { session }),
       )
@@ -370,15 +368,19 @@ describe('whose account a jar credential opens', () => {
         { id, tenant: 'org-a', role: 'member', authenticated: true, routingHeaders: {} },
       ]),
     ),
-  } as unknown as ProveHostCore
+  }
   /** A run log that serves each exchange the JSON `bodies` names, with Olga's identity attested or not. */
   const read = (bodies: Record<string, unknown>, isAttested = true) => {
-    const factLog = {
-      toImpactStep: (id: string) => ({ json: bodies[id] }),
-    } as unknown as HostFactLog
+    const factLog = new HostFactLog()
+    for (const [exchangeId, json] of Object.entries(bodies))
+      factLog.recordExchange({
+        ...{ exchangeId, method: 'GET', status: 200 },
+        ...{ origin: 'http://127.0.0.1', pathAndQuery: '/api/me' },
+        responseHeaders: { 'content-type': 'application/json' },
+        rawResponseBody: JSON.stringify(json),
+      })
     if (isAttested) bindProberIdentityPort(factLog, new Map([['olga', [idOf('olga')]]]))
-    const ex = (exchangeId: string, actorPersona: string) =>
-      ({ exchangeId, actorPersona }) as RecordedProveExchange
+    const ex = (exchangeId: string, actorPersona: string) => ({ exchangeId, actorPersona })
     const owner = ex('owner', 'olga')
     return {
       paths: principalLeafPathsOf(factLog, 'olga', owner),
