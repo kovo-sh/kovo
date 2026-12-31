@@ -292,7 +292,8 @@ async function computer(t) {
     const payload = JSON.parse(body || at.searchParams.get('payload') || 'null')
     const name = names.get(at.pathname.split('/').at(-1))
     // Only a server function's payload has the RPC form: the request for a dashboard link is plain JSON.
-    const data = payload === null || name === undefined ? undefined : wire.decodePayload(payload).data
+    const data =
+      payload === null || name === undefined ? undefined : wire.decodePayload(payload).data
     const sent = await answer(name, data).then(
       result => wire.encodePayload({ result }).t,
       error => ({
