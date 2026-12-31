@@ -95,6 +95,7 @@ function brokerProveSend(
       ...brokerBodyFields(req),
       ...(anonymous ? {} : { persona }),
       ...(req.session ? { session: roundSessionBrokerHandle(req.session) } : {}),
+      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),

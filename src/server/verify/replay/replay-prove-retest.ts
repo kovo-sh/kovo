@@ -152,6 +152,7 @@ function brokerProveSend(
       headers: { ...(req.headers ?? {}) },
       ...brokerBodyFields(req),
       ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
+      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
