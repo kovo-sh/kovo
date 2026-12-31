@@ -1,6 +1,6 @@
 /**
  * C60 S3a: the pure evidence-binding vocabulary (dimensions, unbound reasons, results, reject suffixes) and the one
- * shared fold from per-dimension reasons to a binding result. Type-only imports, so both `evidence-binding.ts`
+ * shared fold from per-dimension reasons to a binding result. No runtime import but the pure wire fold, so both `evidence-binding.ts`
  * (requirement matching over host transcripts) and `kernel/evidence-view/` (`view.bind()` over sealed exchanges)
  * depend on it without either importing the other: the evidence-view tree never reaches `evidence-binding.ts` or the
  * `composite-terminal.ts` cycle behind it. C104a W0-A1: also the one fail-closed kernel seal of the host's broker
@@ -14,6 +14,7 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../../core/ports/kernel-host-ports.ts'
+import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 
 export type EvidenceBindingDimension =
   | 'object'
@@ -275,9 +276,13 @@ export function renewedWithin(first: RenewingHop, last: CustodyHop): boolean {
   if (from.session !== to.session || from.others !== to.others) return false
   if (from.renewedIn !== null && from.renewedIn !== to.renewedIn) return false
   if (clearsHeldCookie(first.wireAuthCustody)) return false
-  const { method, status } = first
-  const renews = status !== null && status >= 200 && status < 300
-  const refuses = (method === 'GET' || method === 'HEAD') && (status === 403 || status === 404)
+  const outcome = foldStatus(first.status)
+  const renews = outcomeIsOk(outcome)
+  // A `401` ended the session, so it is the one denial that never renews.
+  const refuses =
+    (first.method === 'GET' || first.method === 'HEAD') &&
+    outcomeIsDeniedOrNotFound(outcome) &&
+    outcome.kind !== 'unauthenticated'
   if (!renews && !refuses) return false
   const b = last.wireAuthCustody?.hostPersonaBinding
   const proofs = b?.kind === 'renewed_persona' ? (b.refusalProofs ?? []) : []

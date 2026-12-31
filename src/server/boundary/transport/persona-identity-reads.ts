@@ -105,9 +105,7 @@ export class PersonaIdentityReads {
     const isFirstRepeat = prior.lastAt === prior.firstAt
     const candidates = isFirstRepeat ? [...prior.record.scalars.keys()] : [...prior.steady]
     prior.steady = new Set(
-      candidates.filter(
-        k => k !== 'id' && record.scalars.get(k) === prior.record.scalars.get(k),
-      ),
+      candidates.filter(k => k !== 'id' && record.scalars.get(k) === prior.record.scalars.get(k)),
     )
     prior.contradicted ||= record.id !== prior.record.id
     prior.lastAt = at

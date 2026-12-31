@@ -380,7 +380,7 @@ await kovo.user(b.id).fetch(doc)
 await kovo.probe(() => kovo.user('anonymous').fetch(doc))`
 
 describe('rolling session middleware: spare chunk clears, long cookies and renewal on a 404', () => {
-  it('field_scope_rls: the list leak confirms across the refused reads', async t => {
+  it('TP twin: field_scope_rls confirms the list leak across the refused reads', async t => {
     const { rt, wire } = await rollingRig(t, 'vulnerable')
     const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField(whoAmI) })
     assert.equal(out.confirmed, true, why(out))
@@ -388,7 +388,7 @@ describe('rolling session middleware: spare chunk clears, long cookies and renew
     const miss = bob.findIndex(p => p.endsWith(' 404'))
     assert.deepEqual(bob.slice(miss + 1, miss + 3), ['GET /api/me 200', 'GET /api/docs 200'])
   })
-  it('universal: the list leak reaches the open-policy verdict, and the signed-out leak confirms', async t => {
+  it('TP twin: universal confirms the signed-out leak, and the list leak reaches the open-policy verdict', async t => {
     const list = await rollingRig(t, 'vulnerable')
     const open = await list.rt.kernel.runProofScript({
       ...{ oracle: 'universal', script: rollingUniversal },

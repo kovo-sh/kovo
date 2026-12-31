@@ -27,11 +27,15 @@ const VISITOR: IdentityReader = { kind: 'visitor' }
 function record(steps: readonly (readonly [IdentityReader, unknown, number?])[], path = '/me') {
   const reads = new PersonaIdentityReads()
   for (const [reader, body, status] of steps)
-    reads.note({ runKey: RUN, origin: ORIGIN, pathAndQuery: path }, reader, answer(body, status), host)
+    reads.note(
+      { runKey: RUN, origin: ORIGIN, pathAndQuery: path },
+      reader,
+      answer(body, status),
+      host,
+    )
   return reads
 }
-const bobReads = (...args: Parameters<typeof record>) =>
-  record(...args).readOf(RUN, ORIGIN, 'bob')
+const bobReads = (...args: Parameters<typeof record>) => record(...args).readOf(RUN, ORIGIN, 'bob')
 
 describe('a path that answers by caller', () => {
   it('names the persona by its exact id once a peer was given another one later', () => {
@@ -106,7 +110,7 @@ describe('asking the app whose cookie it is', () => {
   }
   const atom = (name: string, valueHmac: string, carrier: 'cookie' | 'header' = 'cookie') => ({
     ...{ carrier, name, valueHmac: valueHmac as WireBindingHmac },
-    ...{ vaultOrigin: 'in_run_jar', jarOrigin: 'other' } as const,
+    ...({ vaultOrigin: 'in_run_jar', jarOrigin: 'other' } as const),
   })
   async function settle(over: Partial<RenewalProofInput>, visitor: unknown = {}, status = 401) {
     const log: string[] = []
@@ -140,7 +144,11 @@ describe('asking the app whose cookie it is', () => {
     assert.deepEqual(await settle({}), ['signed_out', 'persona', 'prove'])
   })
   it('asks nobody when another credential could answer in its place', async () => {
-    const rows = [null, new Map([['sid', 'hm-other']]), new Map([...[['sid', v]] as const, ['t', 'x']])]
+    const rows = [
+      null,
+      new Map([['sid', 'hm-other']]),
+      new Map([...([['sid', v]] as const), ['t', 'x']]),
+    ]
     for (const planned of rows) assert.deepEqual(await settle({ wouldSend: () => planned }), [])
   })
   it('stops when the visitor is given the id, or gets no answer', async () => {
@@ -160,7 +168,12 @@ describe('asking the app whose cookie it is', () => {
       })
     assert.deepEqual(await reply({ id: 7 }, 200), ['prove'])
     assert.deepEqual(await reply({ id: 7 }, 200, [atom('authorization', 'hm-t', 'header')]), [])
-    for (const [body, status] of [[{ id: 9 }, 200], [{}, 401], [{}, 302], [{ id: 7 }, 503]] as const)
+    for (const [body, status] of [
+      [{ id: 9 }, 200],
+      [{}, 401],
+      [{}, 302],
+      [{ id: 7 }, 503],
+    ] as const)
       assert.deepEqual(await reply(body, status), ['refute'], String(status))
   })
 })

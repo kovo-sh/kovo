@@ -60,7 +60,11 @@ import {
   routeCircuitKey,
   routeScopeForHop,
 } from './broker-types.ts'
-import { capturedBodyText, readCompleteBrokerBody } from './broker-response-custody.ts'
+import {
+  capturedBodyText,
+  readCompleteBrokerBody,
+  type CapturedResponseBody,
+} from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { ExchangeJarLineage } from './broker-jar-incarnation.ts'
 
@@ -295,16 +299,16 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       )
     }
     const ask = async (pathAndQuery: string, as: 'persona' | 'signed_out') => {
-      const got: { raw: { body: string; bodyTruncated: boolean } | null } = { raw: null }
+      const got: { body: CapturedResponseBody | null } = { body: null }
       const read = identityReadRequest(req, { origin: s.initialOrigin, pathAndQuery }, as)
       const res = await this.executePreparedHttp(
         null,
-        { ...read, onRawResponse: raw => (got.raw = raw) },
+        { ...read, onRawResponse: raw => (got.body = readCompleteBrokerBody(raw)) },
         grant,
         signal,
         { bypassConcurrency: true, reauthAttempted: true, renewalProof: true },
       )
-      const body = got.raw?.bodyTruncated === false ? got.raw.body : ''
+      const body = got.body?.kind === 'complete' ? got.body.text : ''
       const atoms = res.wireAuth?.wireCredentialAtoms ?? []
       return { status: res.status, mediaType: res.mediaType, body, atoms }
     }

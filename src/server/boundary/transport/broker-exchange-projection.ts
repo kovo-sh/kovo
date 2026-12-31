@@ -287,7 +287,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       hopInput,
       hops.redirectHopArmIdentities,
     )
-    if (hops.redirectPaths.length === 0) this.noteIdentityRead(s, req, grant, hops.method, projected)
+    if (hops.redirectPaths.length === 0)
+      this.noteIdentityRead(s, req, grant, hops.method, projected)
     const vaultSecretAbsent = this.attestVaultSecretAbsent(s, req, grant, hops.redirectPaths)
     const wireAuth = { ...projected, vaultSecretAbsent }
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
@@ -403,13 +404,14 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     sent: WireAuthCustody,
   ): void {
     const reader = identityReaderOf(s, req, sent)
-    if (method !== 'GET' || reader === null || s.response.bodyTruncated === true) return
+    const captured = readCompleteBrokerBody(s.response)
+    if (method !== 'GET' || reader === null || captured.kind !== 'complete') return
     const store = this.options.storage ?? grant.storage
     const runKey = this.resolveScopeRunKey(req, grant)
     this.authCustody.identityReads.note(
       { runKey, origin: s.url.origin, pathAndQuery: `${s.url.pathname}${s.url.search}` },
       reader,
-      { status: s.response.status, body: s.rawBody, mediaType: s.obs.mediaType },
+      { status: s.response.status, body: captured.text, mediaType: s.obs.mediaType },
       {
         event: (kind, message, detail) =>
           store?.event(runKey === 'default' ? null : runKey, kind, message, detail),
