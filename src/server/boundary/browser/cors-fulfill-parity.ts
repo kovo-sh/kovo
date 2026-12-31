@@ -13,7 +13,7 @@
  */
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import type { ResolvedPersona } from '../custody/vault-types.ts'
+import type { Grant } from '../transport/broker.ts'
 import type { DefinedBrokerScope } from './wire-tap.ts'
 
 /** The members of an intercepted request CORS is decided on. */
@@ -217,7 +217,7 @@ export async function admitCrossOriginSend(
   return 'no_ambient_credentials'
 }
 
-/** `scope` with no session jar to read or write: a preflight's, and a request's sent without ambient credentials. */
+/** `scope` with no session jar to read or write: a preflight's, and a guarded visit's. */
 export function jarlessScope(scope: DefinedBrokerScope): DefinedBrokerScope {
   const { runId, assignmentId, traceId, sessionGroupRole, forkDial } = scope
   return {
@@ -231,13 +231,15 @@ export function jarlessScope(scope: DefinedBrokerScope): DefinedBrokerScope {
 }
 
 /**
- * Whether the host authenticates `request` as `persona` by cookies. It does not when the persona holds a header
- * credential, nor when the page set `Authorization` itself: a header needs no credentials mode, only the app's permission.
+ * Whose token a request the app permits with `no_ambient_credentials` may carry; the broker sends it without a cookie
+ * (`hostTokenAlone`), and for nobody when the persona has none. A header credential needs no credentials mode, only the
+ * app's permission: a signed-in page says so by setting `Authorization` itself, any other persona's rides every request.
  */
-export function ridesCookies(
+export function tokenPersonaOf(
   request: Pick<CorsRequestFacts, 'headers'>,
-  persona: Pick<ResolvedPersona, 'authKind'> | undefined,
-): boolean {
-  if (persona?.authKind === 'bearer' || persona?.authKind === 'header') return false
-  return headerCI(request.headers(), 'authorization') === ''
+  persona: string | undefined,
+  personas: Grant['personas'],
+): string | undefined {
+  const signedIn = personas?.get(persona ?? '')?.authKind === 'login'
+  return signedIn && headerCI(request.headers(), 'authorization') === '' ? undefined : persona
 }
