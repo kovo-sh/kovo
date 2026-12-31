@@ -47,10 +47,7 @@ import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import {
-  oracleRefSettles,
-  parseOracleRef,
-} from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { oracleRefSettles, parseOracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'

@@ -609,7 +609,9 @@ describe('(c) a lead spelled without the mount of its app', () => {
       const h = harness(t)
       showMount(h, '/api/v1')
       h.redirect('/users/7', location)
-      const bare = h.ledger.snapshot().operations.find(o => o.identity.operation.template === '/users/:id')
+      const bare = h.ledger
+        .snapshot()
+        .operations.find(o => o.identity.operation.template === '/users/:id')
       assert.deepEqual(
         bare?.answers.map(a => a.status),
         [302],
