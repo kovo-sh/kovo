@@ -13,12 +13,13 @@
  * exchanges themselves (`windowGrantsOf`), whatever stage rejected the capsule, and then the run's authority flips
  * (`RunAuthority`). The capsule is read, never marked.
  *
- * One pollution is only suspected: a grant no recorded fact ties to the probe (`SuspectedGrantFact`). It landed in the
+ * One pollution is only suspected: a grant no recorded fact says helped the actor (`SuspectedGrantFact`). It landed in the
  * round's window, or ran on another fork and showed a sealed value that no recorded exchange presented, or the kernel's
  * run-wide scan cited it for its words alone, or the capsule's own scan found one that shares only a scope with the probe,
  * or only made the record it addresses, or whose token the actor read off the app, or that an anonymous caller sent before an
- * anonymous probe it is not linked to (`wordTieReaderOf` decides all of these). The review intake shows its raw exchange to the reviewer
- * (`WindowGrantReading`); every other reader counts it as pollution.
+ * anonymous probe it is not linked to, or is an earlier step of the actor's own chain or an edit of what the probed user may do,
+ * neither of which helped the actor on the wire (`wordTieReaderOf` decides all of these). The review intake shows its raw
+ * exchange to the reviewer (`WindowGrantReading`); every other reader counts it as pollution.
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -335,7 +336,7 @@ export interface PollutionFact {
   readonly causes: PollutionCauses
 }
 
-/** A pollution no recorded fact ties to the probe: the raw exchanges behind it, for a reviewer to weigh. */
+/** A pollution no recorded fact says helped the probe's actor: the raw exchanges behind it, for a reviewer to weigh. */
 export interface SuspectedGrantFact extends PollutionFact {
   readonly exchangeIds: readonly string[]
 }
