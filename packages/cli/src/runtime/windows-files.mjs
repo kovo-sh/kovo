@@ -4,8 +4,9 @@
 // writing them would write into the real folder: nothing is written then.
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { repoTar } from '../lab-repo-copy.mjs'
+import { stackPaths } from '../stack-files.mjs'
 import { toWslPath } from './windows-engine.mjs'
 import { DISTRO, run } from './windows-host.mjs'
 
@@ -41,8 +42,15 @@ const GIVEN_BY_STARTS = 'cd "$1" 2>/dev/null || exit 0; here=$(pwd -P); for f in
 /** Remove what the lines of the input name in the folder `$1`. */
 const TAKE_NAMED = 'set -e; cd "$1"; while read -r f; do rm -rf "$f"; done'
 
-/** Remove the folder `$2`, only where the drive `$1` is surely not attached: with it, that is the real folder. */
-const TAKE_HOME = 'if grep -qF " $1" /proc/mounts || mountpoint -q "$1"; then echo "$1 is attached" >&2; exit 1; fi; rm -rf "$2"'
+/**
+ * Remove from the Kovo home `$2` the files `$3...` and what starts of labs and killed commands left, only where the drive `$1` is surely
+ * not attached: with it, that is the real folder. All else stays: Docker makes the folder of a mount in the user's
+ * `compose.override.yml` there too, and what its container wrote is nowhere else. A folder goes only when that leaves it empty.
+ */
+const TAKE_HOME = 'if grep -qF " $1" /proc/mounts || mountpoint -q "$1"; then echo "$1 is attached" >&2; exit 1; fi; '
+  + 'set -e; [ -e "$2" ] || exit 0; cd "$2"; home=$2; shift 2; for f; do [ -d "$f" ] || rm -f "$f"; done; '
+  + 'rm -rf .given.[0-9]* labs/kovo-lab-*.checked-* lab-images/kovo-lab-*; '
+  + 'for d in docker labs lab-images "$home"; do rmdir "$d" 2>/dev/null || :; done'
 
 /** Where the distro would have the drive of a path, by {@link toWslPath}. @param {string} path */
 const driveOf = path => /^\/mnt\/[a-z](?=\/)/.exec(path)?.[0] ?? path
@@ -118,12 +126,15 @@ export const takeFromHome = (ctx, home, names) =>
   run(ctx, 'wsl', asRoot(['sh', '-c', TAKE_NAMED, 'sh', toWslPath(home)]), { input: names.map(name => `${name}\n`).join('') })
 
 /**
- * Remove all that the distro has of the Kovo home: the copies that this Kovo and its labs gave it.
+ * Remove the copies that this Kovo and its labs gave the distro of the Kovo home, and nothing else that is there.
  * @param {Exec} ctx @param {string} home on this computer @returns {Promise<ExecResult>} it fails, and removes nothing, with the drive there
  */
 export async function takeHome(ctx, home) {
   const there = toWslPath(home)
-  const taken = await runInDistro(ctx, ['sh', '-c', TAKE_HOME, 'sh', driveOf(there), there])
+  // The state is the one file of the stack that Compose does not read.
+  const { home: _home, state: _state, ...files } = stackPaths(home)
+  const names = Object.values(files).map(file => relative(home, file).replaceAll('\\', '/'))
+  const taken = await runInDistro(ctx, ['sh', '-c', TAKE_HOME, 'sh', driveOf(there), there, ...names])
   forgetGiven()
   return taken
 }

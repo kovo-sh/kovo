@@ -670,6 +670,31 @@ test(
 )
 
 test(
+  "kovo upgrade --back removes only Kovo's own copies: what a container wrote into a folder there stays",
+  POSIX,
+  async t => {
+    const c = await afterUpdate(t)
+    const there = join(c.disk, c.home)
+    const copies = [
+      ...['.env', 'compose.override.yml', 'compose.kovo-local-lab.yml', '.given.4194305/.env'],
+      ...['compose.kovo-lab-copies.yml', ...LIVE],
+    ]
+    for (const name of copies) put(join(there, name), 'a copy')
+    assert.ok(filesIn(there).includes('docker-compose.yml'))
+    // Docker made the folders of the mounts in the user's compose.override.yml, also inside those that Kovo uses.
+    const users = ['data/app.db', 'docker/data/app.db', 'lab-images/mine/a.png', 'labs/notes.txt']
+    for (const name of users) put(join(there, name), 'only here')
+
+    const back = await c.cli('upgrade', '--back', '--yes', '--json')
+    assert.equal(back.envelope.status, 'ok', back.said)
+    assert.deepEqual(filesIn(there), users)
+    assert.equal((await olderUp(c)).code, 0)
+    await thisUp(c)
+    for (const name of users) assert.equal(readFileSync(join(there, name), 'utf8'), 'only here')
+  },
+)
+
+test(
   'kovo upgrade --back is cut off before any of its commands: this version still starts, or --back goes on',
   POSIX,
   async t => {
