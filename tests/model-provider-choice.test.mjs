@@ -1,4 +1,4 @@
-// `kovo setup --model-provider deepinfra|fireworks|together`: a key that is typed, piped or found goes the same way into Kovo as one of
+// `kovo setup --model-provider deepinfra|fireworks|together|parasail`: a key that is typed, piped or found goes the same way into Kovo as one of
 // OpenRouter, is refused in the provider's name, and nothing about OpenRouter's credit is said. A later change switches the old model
 // off. Hermetic: the setup harness with temp homes, and one stand-in for the providers and the Kovo server; every key is made up.
 import assert from 'node:assert/strict'
@@ -126,7 +126,10 @@ test('the providers of the CLI are those of the server, with the same address, m
     })),
   )
   assert.equal(MODEL_PROVIDERS[0].model, DEFAULT_PROVIDER.model)
-  for (const { name } of OTHERS) assert.ok(OTHER_PROVIDERS.includes(name))
+  assert.equal(
+    OTHER_PROVIDERS,
+    'Kovo also works with DeepInfra, Fireworks, Together or Parasail: tell your agent if you prefer one.',
+  )
 })
 
 for (const { id, name, endpoint, model, keysUrl } of OTHERS)
@@ -427,7 +430,7 @@ test('a provider named after "later" is asked for, and an install after an unins
 test('an unknown provider, a region it does not have, and a "later" beside it are refused', async t => {
   const h = withProviders(t, harness(t))
   for (const [args, said] of [
-    [['--model-provider', 'nobody'], /openrouter, deepinfra, fireworks, together/],
+    [['--model-provider', 'nobody'], /openrouter, deepinfra, fireworks, together, parasail/],
     [['--model-provider', 'deepinfra', '--model-region', 'us'], /fireworks or together/],
     [['--model-provider', 'together', '--model-region', 'eu'], /us or any/],
     [['--model-region', 'us'], /fireworks or together/],
