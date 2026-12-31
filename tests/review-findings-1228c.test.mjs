@@ -1,3 +1,4 @@
+// @linux-only: every case starts Kovo's rootless Docker, which is for Linux
 // What a review found about the data folders of Kovo's rootless Docker: damaged data that stays in place is explained to the user,
 // an uninstall keeps the start lock until nothing is left to start, and a folder that a check is using is never called unused.
 // Hermetic: temp homes, and shell scripts as Kovo's Docker programs. The commands that race are real processes.

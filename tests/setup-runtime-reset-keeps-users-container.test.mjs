@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * `kovo setup --reset` moves Kovo from its own machine to a Docker of the user's that answers, and on Linux `--runtime native` does, with
  * and without `--reset`. A container of the user's in that machine goes on, as with `kovo down`: Kovo and its labs stop there, the machine

@@ -20,10 +20,11 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import {
   linuxOnlyReason,
-  MJS_SHARD_COUNT,
-  mjsShardIndex,
+  MJS_SHARD_COUNTS,
+  mjsShard,
   mjsSuites,
   mjsSuitesOfShard,
+  type MjsShardKind,
 } from '../scripts/lib/mjs-suite-shards.mts'
 import { buildImportGraph, listCodeFiles } from '../scripts/lib/test-impact-graph.ts'
 import {
@@ -32,7 +33,12 @@ import {
   type ReachScope,
 } from '../scripts/lib/test-impact-opaque.mts'
 import { resolveUrlAndBarrelEdges } from '../scripts/lib/test-impact-url-barrel.mts'
-import { assertMjsSuitePassed, failedMjsCases, runMjsSuite } from './helpers/mjs-suite-run.ts'
+import {
+  assertMjsSuitePassed,
+  failedMjsCases,
+  runMjsSuite,
+  settleMjsSuite,
+} from './helpers/mjs-suite-run.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { startForTest } from './helpers/spawn-async.ts'
 import { ALWAYS_ON, makeFixture, T, write } from './helpers/test-impact-fixture.ts'
@@ -288,45 +294,38 @@ test('real process: the selector CLI keeps a non-kernel edit on the spine and a 
   )
 })
 
-const shardFile = (k: number) => `tests/mjs-suites-shard-${k}.test.ts`
-const MJS_LINUX_SHARD = 'tests/mjs-suites-linux.test.ts'
+const shardFiles = (kind: MjsShardKind): string[] =>
+  Array.from({ length: MJS_SHARD_COUNTS[kind] }, (_, k) => `tests/mjs-suites-${kind}-${k}.test.ts`)
+const LINUX_SHARDS = shardFiles('linux')
+const ALL_SHARDS = [...shardFiles('shard'), ...LINUX_SHARDS]
 
-test('the shard files are exactly 0..count-1, and together own every file once', () => {
-  const present = readdirSync(import.meta.dirname).flatMap(f => mjsShardIndex(`tests/${f}`) ?? [])
-  const all = Array.from({ length: MJS_SHARD_COUNT }, (_, k) => k)
-  assert.deepEqual(
-    present.toSorted((a, b) => a - b),
-    all,
-  )
-  const owned = [...all.map(shardFile), MJS_LINUX_SHARD].map(file => mjsSuitesOfShard(ROOT, file))
+test('the shard files are exactly 0..count-1 of each kind, and together own every file once', () => {
+  const present = readdirSync(import.meta.dirname).map(f => `tests/${f}`)
+  assert.deepEqual(present.filter(f => mjsShard(f) !== null).sort(), ALL_SHARDS.toSorted())
+  const owned = ALL_SHARDS.map(file => mjsSuitesOfShard(ROOT, file))
   assert.ok(owned.every(files => files.length > 0))
   assert.deepEqual(owned.flat().sort(), mjsSuites(ROOT))
   assert.deepEqual(mjsSuitesOfShard(ROOT, 'tests/test-impact-opaque.test.ts'), [])
 })
 
-test('a suite that says it needs Linux belongs to the Linux shard file alone, any other never does', t => {
+test('a suite that says it needs Linux belongs to one Linux shard file alone, any other never does', t => {
   const root = makeFixture(t)
-  const shards = [
-    ...Array.from({ length: MJS_SHARD_COUNT }, (_, k) => shardFile(k)),
-    MJS_LINUX_SHARD,
-  ]
-  const owners = (suite: string) => shards.filter(f => mjsSuitesOfShard(root, f).includes(suite))
+  const owners = (suite: string) => ALL_SHARDS.filter(f => mjsSuitesOfShard(root, f).includes(suite))
   // Many names, so that the marked ones would come from every hash.
   const names = Array.from({ length: 60 }, (_, i) => `tests/s${i}.test.mjs`)
   for (const name of names) write(root, name, '// What it checks.\nrun()\n')
   const before = new Map(names.map(name => [name, owners(name)]))
   assert.ok(names.every(name => before.get(name)?.length === 1))
-  assert.deepEqual(mjsSuitesOfShard(root, MJS_LINUX_SHARD), [])
+  assert.ok(LINUX_SHARDS.every(shard => mjsSuitesOfShard(root, shard).length === 0))
   const marked = names.filter((_, i) => i % 2 === 0)
   for (const name of marked)
     write(root, name, '// What it checks.\n// @linux-only: it reads /proc\nrun()\n')
   assert.equal(linuxOnlyReason(root, names[0]), 'it reads /proc')
-  for (const name of names)
-    assert.deepEqual(
-      owners(name),
-      marked.includes(name) ? [MJS_LINUX_SHARD] : before.get(name),
-      name,
-    )
+  for (const name of names) {
+    const now = owners(name)
+    if (!marked.includes(name)) assert.deepEqual(now, before.get(name), name)
+    else assert.ok(now.length === 1 && LINUX_SHARDS.includes(now[0]), `${name}: ${now.join()}`)
+  }
 
   for (const line of [
     '// @linux-only',
@@ -335,7 +334,7 @@ test('a suite that says it needs Linux belongs to the Linux shard file alone, an
     '// @linux-only it reads',
   ]) {
     write(root, 'tests/s0.test.mjs', `${line}\nrun()\n`)
-    assert.throws(() => mjsSuitesOfShard(root, MJS_LINUX_SHARD), /s0\.test\.mjs.*gives no reason/)
+    assert.throws(() => mjsSuitesOfShard(root, LINUX_SHARDS[0]), /s0\.test\.mjs.*gives no reason/)
     const [shard] = before.get('tests/s0.test.mjs') ?? []
     assert.throws(() => mjsSuitesOfShard(root, shard), /s0\.test\.mjs.*gives no reason/)
   }
@@ -350,14 +349,11 @@ test('the test selector reaches a shard from its files and from what they import
     const suite = "import { x } from '../src/dep.ts'\nx\n"
     writeFileSync(join(root, 'tests/a.test.mjs'), suite)
     writeFileSync(join(root, 'tests/l.test.mjs'), `// @linux-only: it reads /proc\n${suite}`)
-    const hashed = Array.from({ length: MJS_SHARD_COUNT }, (_, k) => shardFile(k))
-    const shards = [...hashed, MJS_LINUX_SHARD]
-    for (const f of shards) writeFileSync(join(root, f), '')
-    const { forward } = buildImportGraph(root, shards)
-    const owners = (file: string) => shards.filter(f => forward.get(f)?.get(file) === 'import')
-    assert.equal(owners('tests/a.test.mjs').length, 1)
-    assert.ok(!owners('tests/a.test.mjs').includes(MJS_LINUX_SHARD))
-    assert.deepEqual(owners('tests/l.test.mjs'), [MJS_LINUX_SHARD])
+    for (const f of ALL_SHARDS) writeFileSync(join(root, f), '')
+    const { forward } = buildImportGraph(root, ALL_SHARDS)
+    const owners = (file: string) => ALL_SHARDS.filter(f => forward.get(f)?.get(file) === 'import')
+    assert.deepEqual(owners('tests/a.test.mjs').map(f => mjsShard(f)?.kind), ['shard'])
+    assert.deepEqual(owners('tests/l.test.mjs').map(f => mjsShard(f)?.kind), ['linux'])
     for (const file of ['tests/a.test.mjs', 'tests/l.test.mjs'])
       assert.equal(forward.get(file)?.get('src/dep.ts'), 'import')
   } finally {
@@ -463,3 +459,21 @@ await runMjsSuite({ after() {}, signal }, 'tests/stuck.test.mjs', ${JSON.stringi
     ended = true
   },
 )
+
+test('a .test.mjs file that skips a case on a Mac counts as skipped there, so that Linux runs it too', async t => {
+  const root = makeFixture(t)
+  const head = "import { test } from 'node:test'\ntest('runs', () => {})\n"
+  write(root, 'tests/part.test.mjs', `${head}test('left out', { skip: 'needs Linux' }, () => {})\n`)
+  write(root, 'tests/whole.test.mjs', head)
+  const skips = async (file: string, platform: NodeJS.Platform): Promise<string[]> => {
+    const said: string[] = []
+    const r = await runMjsSuite(t, file, root)
+    settleMjsSuite({ skip: why => void said.push(why ?? '') }, file, r, platform)
+    return said
+  }
+  assert.deepEqual(await skips('tests/part.test.mjs', 'darwin'), [
+    '1 case(s) cannot run on darwin: give the file a // @linux-only line',
+  ])
+  assert.deepEqual(await skips('tests/part.test.mjs', 'linux'), [])
+  assert.deepEqual(await skips('tests/whole.test.mjs', 'darwin'), [])
+})

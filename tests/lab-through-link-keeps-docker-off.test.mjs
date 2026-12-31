@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * Docker can start a lab together with itself. So while Kovo's own Docker is off, and the path of a lab without a start record leads
  * through a link, `kovo up`, `kovo setup` and a typed `kovo lab boot` of another lab start nothing, not even that Docker. They answer

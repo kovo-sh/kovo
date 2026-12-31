@@ -1,3 +1,4 @@
+// @linux-only: the real save script runs in a Linux container
 /**
  * How the lab's Firestore keeps its data when the lab stops (`packages/cli/assets/lab-firestore/save.sh`): the real script around a
  * small stand-in for Google's emulator, which like the real one reads a save before it opens its port, and ends when it cannot. What a

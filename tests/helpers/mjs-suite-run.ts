@@ -1,7 +1,7 @@
 /**
  * Runs the `.test.mjs` files in the merge gate. The gate's own runner, test selection and failure parsing know `.test.ts`
  * only, and a rename needs types these files never had. So each `tests/mjs-suites-shard-<k>.test.ts` runs its share, and
- * `tests/mjs-suites-linux.test.ts` the ones that need Linux (scripts/lib/mjs-suite-shards.mts): one Node process per file, reported
+ * `tests/mjs-suites-linux-<k>.test.ts` the ones that need Linux (scripts/lib/mjs-suite-shards.mts): one Node process per file, reported
  * as a case named after the file.
  */
 import assert from 'node:assert/strict'
@@ -63,6 +63,22 @@ export function assertMjsSuitePassed(file: string, r: SpawnAsyncResult): void {
   assert.ok(passed > 0, `${file} ran no case:\n${output}`)
 }
 
+/**
+ * Settles the case `t` of one suite. A suite that left cases out on another system than Linux is a skipped case, not a passed
+ * one: the merge gate runs a file on a Linux machine too when a Mac skipped cases of it (scripts/lib/tests-only-failures.mts),
+ * and all it sees of a suite is this one case.
+ */
+export function settleMjsSuite(
+  t: Pick<TestContext, 'skip'>,
+  file: string,
+  r: SpawnAsyncResult,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  assertMjsSuitePassed(file, r)
+  const left = Number(/^# skipped (\d+)$/m.exec(r.stdout)?.[1] ?? 0)
+  if (platform !== 'linux' && left > 0) t.skip(`${left} case(s) cannot run on ${platform}: give the file a // @linux-only line`)
+}
+
 export function defineMjsSuiteShard(shardFileUrl: string): void {
   const shard = relative(ROOT, fileURLToPath(shardFileUrl))
   describe(`${shard}: its .test.mjs files`, { concurrency: CONCURRENCY }, () => {
@@ -71,7 +87,7 @@ export function defineMjsSuiteShard(shardFileUrl: string): void {
         // At once and with its reason: some of these wait for ever on another system.
         const needsLinux = linuxOnlyReason(ROOT, file)
         if (needsLinux !== null) assert.equal(process.platform, 'linux', `${file}: ${needsLinux}`)
-        assertMjsSuitePassed(file, await runMjsSuite(t, file))
+        settleMjsSuite(t, file, await runMjsSuite(t, file))
       })
   })
 }

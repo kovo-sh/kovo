@@ -1,3 +1,4 @@
+// @linux-only: a starting process has an empty command line in /proc only
 // A process that is just starting a program has not ended. Linux shows an empty command line for it at that moment, and every
 // place in the CLI that asks "is this still Kovo's process?" must not take that for an end: Kovo would leave its engine running
 // without a pidfile, call a sandbox gone that still runs, or start a second keeper in WSL.

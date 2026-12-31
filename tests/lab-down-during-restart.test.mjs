@@ -1,3 +1,4 @@
+// @linux-only: the real script that starts the labs runs on Linux only
 // `kovo down` stops a lab for good, also while Kovo's Docker still starts that lab again, and also when one of its containers
 // could not start. The stop is the one of `kovo down` and the script is the engine's own; only the docker program is a fake.
 // The same for a change of app, `kovo lab down` and an uninstall, and for Kovo's own VM: there the guest's scripts run in a temp

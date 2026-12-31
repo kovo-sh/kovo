@@ -1,3 +1,4 @@
+// @linux-only: the last two cases need Docker
 /**
  * What an app stores at a lab's stand-ins (Stripe, S3, Resend, GitHub, Slack, Clerk) is there after a restart, as its
  * database is, and gone after `kovo lab down`. A forged credential is refused on the kept data too, and a service that

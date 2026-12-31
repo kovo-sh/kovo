@@ -1,3 +1,4 @@
+// @linux-only: one case reads a real process in /proc
 /**
  * A setup lock is judged by the process that wrote it, on every system (hermetic: temp dirs, stand-ins for `ps`, PowerShell and
  * the signal to a pid; no program is started):

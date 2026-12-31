@@ -1,3 +1,4 @@
+// @linux-only: most cases are about Kovo's Linux sandbox
 // A Docker that is installed on this Linux computer and stopped. The docker clients of some versions, Debian 13's among them, then
 // answer `docker info` for the version alone with exit code 0 and an empty line, which must never count as a Docker that runs.
 // The answers of the two clients are recorded from the real ones with no engine (26.1.5 of Debian 13, and 29.9.2).

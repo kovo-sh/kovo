@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * Which labs Kovo knows nothing about, and in which Docker. An older Kovo wrote no start record, so the first command of this one marks
  * the labs that it can have begun, once: no lab that comes later is one of them. What Kovo notes of its labs is about the Docker it runs

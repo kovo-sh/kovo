@@ -1,3 +1,4 @@
+// @linux-only: the real script that starts the labs runs on Linux only
 // The script that starts the labs again after Kovo's Docker has started. Whatever cuts it off, a container leaves its list only when it
 // runs, so the next start still finds the others. The script runs for real, against a fake docker program in a temp folder.
 import assert from 'node:assert/strict'
