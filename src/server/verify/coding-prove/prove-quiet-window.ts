@@ -251,8 +251,9 @@ export function releaseQuietWindow(core: ProveHostCore, session: string): boolea
 /**
  * The sign-ins a write proof on lab forks may credit to its round ({@link RoundSignInCredit} `before_baseline`), read off
  * the judged facts. The window must end on a read, and hold the same request of the same account, served, before every
- * write of another account. The two answers must differ: when they agree, whatever changed the app did so before the
- * first one, and that may have been the sign-in. Anything else credits none.
+ * write of another account. Both reads must have reached the same fork: two forks may differ for reasons no write in the
+ * window explains. The two answers must differ: when they agree, whatever changed the app did so before the first one,
+ * and that may have been the sign-in. Anything else credits none.
  */
 function forkWriteSignInCreditOf(
   core: Pick<ProveHostCore, 'evidence' | 'roundLeases'>,
@@ -270,9 +271,11 @@ function forkWriteSignInCreditOf(
   if (last === undefined || !isNonMutatingHop(last)) return NO_SIGN_IN_CREDIT
   const blamed = facts.filter(f => f.actor !== last.actor && !isNonMutatingHop(f))
   if (blamed.length === 0) return NO_SIGN_IN_CREDIT
+  const lastReadFork = dispatches.universesOf([last])
   const first = bySeq.findLast(
     f =>
       f !== last &&
+      dispatches.mayReach(f, lastReadFork) &&
       f.method === last.method &&
       f.origin === last.origin &&
       f.pathAndQuery === last.pathAndQuery &&

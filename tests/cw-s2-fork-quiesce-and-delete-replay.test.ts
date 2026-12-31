@@ -4,7 +4,8 @@
  *  1. Two rounds write at once, each on its own fork of one origin: neither counts the other's write. A sign-in on the
  *     round's own fork that ended before the owner's first read does not cost the round its window.
  *  2. A write of somebody else on the same fork, one whose universe nobody attested, and a sign-in that may explain the
- *     difference between the owner's two reads each still reject `foreign_mutations_in_window`.
+ *     difference between the owner's two reads each still reject `foreign_mutations_in_window`. So does a sign-in when
+ *     the owner's two reads reached different forks.
  *
  * Real parts: the run fact log, the dispatch ledger, the sign-in marks of the server, and the window mint of the host with
  * the kernel's own verdict on it. The answers of the app are written by hand; nothing is sent.
@@ -166,6 +167,17 @@ describe('a write round on its own fork keeps its window', () => {
       assert.equal(w.reject, null)
       assert.ok(w.counters.includes(CREDITED), 'the sign-in stood in the window and was credited')
     })
+
+  it('a read of another fork between the two reads of its own does not cost it the sign-in', async t => {
+    const run = runOf(t)
+    const round = [run.sends(plant('fork-a'))]
+    run.signIn('fork-a', run.askedBy('round-a'))
+    round.push(run.sends(present('fork-a')), run.sends(gone('fork-b')))
+    round.push(run.sends(removal('fork-a')), run.sends(gone('fork-a')))
+    const w = await run.windowOf('round-a', round)
+    assert.equal(w.reject, null)
+    assert.ok(w.counters.includes(CREDITED))
+  })
 })
 
 describe('what may have changed the app itself still rejects the window', () => {
@@ -174,12 +186,12 @@ describe('what may have changed the app itself still rejects the window', () => 
     t: TestContext,
     at: 'after the plant' | 'before the delete',
     meddle: (run: ReturnType<typeof runOf>) => void,
-    { holds = null as Fork, on = 'fork-a' as Fork, last = gone(on) } = {},
+    { holds = null as Fork, on = 'fork-a' as Fork, first = present(on), last = gone(on) } = {},
   ) => {
     const run = runOf(t)
     const round = [run.sends(plant(on))]
     if (at === 'after the plant') meddle(run)
-    round.push(run.sends(present(on)))
+    round.push(run.sends(first))
     if (at === 'before the delete') meddle(run)
     round.push(run.sends(removal(on)), run.sends(last))
     const w = await run.windowOf('round-a', round, holds)
@@ -226,6 +238,11 @@ describe('what may have changed the app itself still rejects the window', () => 
   it('a sign-in before two reads that agree: the change came before both', async t => {
     const own = (run: ReturnType<typeof runOf>) => run.signIn('fork-a', run.askedBy('round-a'))
     assert.equal(await rejectOf(t, 'after the plant', own, { last: present('fork-a') }), RACED)
+  })
+
+  it('a sign-in before two reads that reached different forks: they compare two apps', async t => {
+    const own = (run: ReturnType<typeof runOf>) => run.signIn('fork-a', run.askedBy('round-a'))
+    assert.equal(await rejectOf(t, 'after the plant', own, { first: present('fork-b') }), RACED)
   })
 
   it('a sign-in of another round, or of the host on a fork the round does not hold', async t => {
