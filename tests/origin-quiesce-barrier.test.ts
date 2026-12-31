@@ -252,7 +252,10 @@ describe('origin quiesce barrier', () => {
     assert.deepEqual(Object.keys(telemetry.workers).sort(), ['wa', 'wb'])
     assert.equal(telemetry.overflow?.shared_grants, 1)
     assert.equal(telemetry.foldedEvents, 1)
+    assert.equal(barrier.hasLiveLease(a!), false, 'revoked')
+    assert.equal(barrier.hasLiveLease(barrier.openLease({ origin: ORIGIN, workerId: 'w' })), true)
     assert.equal(barrier.releaseLease(a!).state, 'revoked')
+    assert.equal(barrier.hasLiveLease(a!), false, 'released')
     barrier.dispose()
 
     const huge = newBarrier({
