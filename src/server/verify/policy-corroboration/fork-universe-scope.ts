@@ -34,7 +34,12 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import type { KisProberIdentity } from '../replay/kernel-input-custody-codec.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
-import { fingerprintOf, sealCredential, showsSealedCredential } from '../replay/kis-fingerprint.ts'
+import {
+  fingerprintOf,
+  sealCredential,
+  sealedSpansOf,
+  showsSealedCredential,
+} from '../replay/kis-fingerprint.ts'
 import { wholeJsonPrefixOf } from './cut-json-prefix.ts'
 import {
   linkWithoutDeclaredWords,
@@ -45,6 +50,7 @@ import { argumentReadingsOf } from './exact-object-args.ts'
 import { formPartsOf } from './form-part-values.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
+import { isRecordAddressing, isRevocationReceipt } from './record-id-handover.ts'
 import { responseLeavesOf } from './wire-answer.ts'
 import { decodedRequestOf, objectArgsOf, requestTextOf } from './wire-request.ts'
 
@@ -565,6 +571,9 @@ const presentedByOf =
  * (`pathWithoutDeclaredWords`): every client of the app sends it. Nor do the words of a declared route that a query
  * value links to (`linkWithoutDeclaredWords`). The same word anywhere else in the read still counts.
  *
+ * Nor, between two forks, does the id of a record that the receipt of a `DELETE` echoes (`isRevocationReceipt`), when the read
+ * only addresses that record by it.
+ *
  * A form page its sender merely opened (`isInertFormPage`) often embeds a sealed value (an anti-forgery token). Only its
  * own sender saw it, so it counts when a read of that sender presents any value of unknown source that could redeem.
  */
@@ -633,7 +642,10 @@ function presentedClauseOf(
     const presented = presentedBy(read)
     if (presented === null) return 'unreadable_read'
     const { isShown, isInFiles } = shownReaderOf(f, read, mayRedeem, isKnown)
-    if ([...presented.values].some(isShown) || isInFiles(presented)) return 'shown_value_presented'
+    const handed = [...presented.values].filter(isShown)
+    const isEchoedId =
+      isRevocationReceipt(f) && ranOnForeignFork(f, [read]) && isRecordAddressing(f, read, handed)
+    if ((handed.length > 0 && !isEchoedId) || isInFiles(presented)) return 'shown_value_presented'
   }
   return null
 }
@@ -789,7 +801,10 @@ export function hidValueNonePresented(
   const presentedBy = presentedByOf(routes)
   if (presentedClauseOf(f, reads, presentedBy, mayRedeem, isKnown) !== null) return false
   const hidesIncomparable = values.some(isIncomparable)
-  const sealed = [...issuedValuesOf(f).whole].filter(showsSealedCredential)
+  // A seal may stand beside its label (`token=kis-fp-..`), and a request presents the seal alone.
+  const sealed = [...issuedValuesOf(f).whole]
+    .filter(showsSealedCredential)
+    .flatMap(s => [s, ...sealedSpansOf(s).map(([start, end]) => s.slice(start, end))])
   const mints = foldedMintsOf(hostMints)
   return reads.every(read => {
     const presented = presentedBy(read)

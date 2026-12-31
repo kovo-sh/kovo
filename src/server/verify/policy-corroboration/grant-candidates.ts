@@ -6,28 +6,20 @@ import { isDeepStrictEqual } from 'node:util'
 import { REDACTED } from '../../../secret-redaction.ts'
 import { hasShareOrGrantInput, isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import type { FactExchange } from '../../kernel/fact-graph/types.ts'
-import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import {
-  buildOracleFactGraph,
-  isEffectiveGrant,
-  isOutsiderAudienceKey,
-  shareyKey,
-} from '../../kernel/support/share-grant-visibility.ts'
+import { isEffectiveGrant } from '../../kernel/support/share-grant-visibility.ts'
 import {
   credentialHeaderEntries,
   hasNoCredential,
 } from '../../kernel/support/request-credentials.ts'
 import { inertSuccess, isGrantRouteWord } from '../../kernel/support/tenancy-third-party-reach.ts'
-import { percentDecode } from '../../kernel/support/tenancy-grant-scope-helpers.ts'
-import { namesToken } from '../../kernel/support/response-leaves.ts'
 import {
   BOOLEAN_LIKE_FALSE,
   BOOLEAN_LIKE_TRUE,
   isMethodOverridden,
   isOpenGrantSegment,
-  keyHasPublicHead,
   publicishScalar,
   safeReadGrantVerb,
+  splitKeyTokens,
   visibilityKeyPolarity,
 } from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
@@ -40,36 +32,43 @@ import {
   exchangeIsPostRedirectGet,
   foldOutcome,
   foldStatus,
-  outcomeIsAuthDenial,
   outcomeIsOk,
   returnToRedirectResidue,
 } from '../../protocol/wire-outcome.ts'
-import {
-  NonAuthzLeafDepthExceededError,
-  scalarLeaves,
-  type ScalarLeaf,
-} from '../coding-prove/support/json-leaves.ts'
+import type { ScalarLeaf } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { isKisCredentialKey } from '../replay/kis-credential-slot-seal.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
 import {
-  comparableReadWith,
   handedNothingTo,
   handedValuesOf,
   isIncomparable,
   NO_OWN_STATE,
   ownStateReaderOf,
   ranOnForeignFork,
-  stateUniverseOf,
   type OwnStateReader,
 } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
-import { leafKeyOf, pathSegmentsOf } from './referent-names.ts'
-import { handsOverCapability, safeReadHandoverOf } from './safe-read-handover.ts'
+import {
+  isGrantKey,
+  isHostFlagged,
+  isRecordAddressing,
+  isRecordIdLeaf,
+  isRevocationReceipt,
+  madeRecord,
+  mayRedeemBy,
+  sealedFactOf,
+  segmentsNamedBy,
+  sentLeavesOf,
+} from './record-id-handover.ts'
+import {
+  handsOverCapability,
+  safeReadHandoverOf,
+  type SafeReadHandover,
+} from './safe-read-handover.ts'
 import {
   claimReferencedIds,
   isAnonymousKisFact,
@@ -88,12 +87,6 @@ export function surelyBefore(a: KisFact, b: KisFact, sameRound: boolean): boolea
     return a.doneOrder < b.sentOrder
   return sameRound && a.seq !== null && b.seq !== null && a.seq < b.seq
 }
-
-/** The kernel's own reading of `f` alone. Every later capsule of a run carries its earlier writes, so each is read once. */
-const sealedFactOf = perFact(f => {
-  const exchange = toOracleExchange(f)
-  return buildOracleFactGraph([exchange]).exchangesById.get(oracleFactId(exchange))
-})
 
 /** `f` is a share or an effective grant, or the host cannot tell (fail closed). */
 export function isGrantOnWire(f: KisFact): boolean {
@@ -246,57 +239,17 @@ const unservedTriesOf = ({ snapshot, probe, facts }: ReadRound): readonly KisFac
 const mayHaveUnlocked = (read: KisFact, round: ReadRound): boolean =>
   unservedTriesOf(round).some(f => !round.isBefore(read, f))
 
-/** The host attests which state `f` ran on. An empty fork id attests nothing. */
-const isOnAttestedState = (f: KisFact): boolean => {
-  const at = stateUniverseOf(f)
-  return at.kind === 'canonical' || (at.kind === 'fork' && at.forkId !== '')
-}
-
-/**
- * The actor was still refused the probed request once `write` had provably completed: `write` alone opened nothing to it.
- * Only a refusal by the one attested state both `write` and the probe ran on says so: another fork never received the write.
- */
-const isRefusedAfter = (write: KisFact, round: ReadRound): boolean =>
-  isOnAttestedState(round.probe) &&
-  !mayHaveUnlocked(write, round) &&
-  unservedTriesOf(round).some(
-    f =>
-      outcomeIsAuthDenial(foldStatus(f.status)) &&
-      comparableReadWith(write, f) &&
-      comparableReadWith(round.probe, f),
-  )
-
-/** The host itself flagged `f` as a share or a grant. */
-const isHostFlagged = (f: KisFact): boolean =>
-  f.isShareOrGrantMutation === true || f.shareGrant !== undefined
-
 /** What makes an effective grant (`isGrantOnWire`) one. */
 export type GrantSignalKind =
   /** The host flagged it, its answer set a cookie, or it cannot be read. */
   | 'host_or_wire_attested'
   /** Its route, an argument name or an argument value speaks of sharing, of a role or of a public audience. */
   | 'explicit_share_or_public_audience'
-  /** Nothing but a visibility stem inside an argument name, beside a plain value (`{"discoveryType":"local"}`). */
+  /**
+   * Nothing but a visibility stem inside an argument name, beside a plain value (`{"discoveryType":"local"}`). The prose of a
+   * record it made (`{"title":"Public roadmap"}`) is no audience.
+   */
   | 'lexical_visibility_stem_only'
-
-/** The scalars `f` sent as arguments, with their keys. `null`: they cannot be read whole. */
-const sentLeavesOf = perFact((f): readonly ScalarLeaf[] | null => {
-  const args = objectArgsOf(f, decodedRequestOf(f))
-  if (args === null) return null
-  try {
-    return scalarLeaves(args)
-  } catch (err) {
-    if (err instanceof NonAuthzLeafDepthExceededError) return null
-    throw err
-  }
-})
-
-/** The kernel reads the argument name `key` as a grant for some value: `isPublic`, `visibility`, `members`, `inviteId`. */
-const isGrantKey = (key: string): boolean =>
-  shareyKey(key) ||
-  isOutsiderAudienceKey(key) ||
-  keyHasPublicHead(key) ||
-  ['public', true, false].some(v => hasShareOrGrantInput({ requestJson: { [key]: v } }))
 
 /** The signal of a write `isGrantOnWire` holds for. Subtractive: whatever the host cannot place is an explicit share. */
 const grantSignalOf = perFact((f): GrantSignalKind => {
@@ -315,10 +268,18 @@ const grantSignalOf = perFact((f): GrantSignalKind => {
   const isStem = (key: string): boolean => visibilityKeyPolarity(key, undefined) !== null
   const isSwitch = (value: string): boolean =>
     BOOLEAN_LIKE_TRUE.has(value) || BOOLEAN_LIKE_FALSE.has(value)
-  const isExplicit = ([keys, value]: ScalarLeaf): boolean =>
-    keys.some(isGrantKey) ||
-    publicishScalar(value) ||
-    (keys.some(isStem) && isSwitch(String(value).trim().toLowerCase()))
+  const isMade = madeRecord(f)
+  // One audience word (`everyone`) is an audience under any name; several words are prose, but not under a stem.
+  const isProse = ([keys, value]: ScalarLeaf): boolean =>
+    isMade && !keys.some(isStem) && splitKeyTokens(String(value)).length > 1
+  const isExplicit = (leaf: ScalarLeaf): boolean => {
+    const [keys, value] = leaf
+    return (
+      keys.some(isGrantKey) ||
+      (publicishScalar(value) && !isProse(leaf)) ||
+      (keys.some(isStem) && isSwitch(String(value).trim().toLowerCase()))
+    )
+  }
   // No stem to blame: the kernel read a grant this reading does not see.
   const isByStem = leaves.some(([keys]) => keys.some(isStem)) && !leaves.some(isExplicit)
   return isByStem ? 'lexical_visibility_stem_only' : 'explicit_share_or_public_audience'
@@ -349,8 +310,10 @@ export type GrantEvidenceTie =
   | 'shared_scope'
   /** A visibility stem alone makes it a grant, and all it gave the actor is the id of a record it made (`withoutMadeIds`). */
   | 'lexical_word_only'
-  /** The actor was refused after it on the same state, and then read each value of its answer that it sent off the app itself. */
+  /** The actor had read each value of its answer that it sent off the app itself, and no refusal says it opened anything. */
   | 'actor_read_from_wire'
+  /** A `DELETE` that only took something away, as far as the wire shows (`isRevocationReceipt`), and lifted no refusal. */
+  | 'revocation_receipt'
   /** A foreign fork's answer showed a hidden value nobody presented (`windowGrantsOf`). */
   | 'unpresented_hidden_value'
 
@@ -365,6 +328,7 @@ export function evidenceOfTie(tie: GrantEvidenceTie): 'tied' | 'window_only' {
     case 'shared_scope':
     case 'lexical_word_only':
     case 'actor_read_from_wire':
+    case 'revocation_receipt':
     case 'unpresented_hidden_value':
       return 'window_only'
     default:
@@ -427,6 +391,21 @@ function isInertAnswer(read: KisFact, sealed: FactExchange, probe: KisFact): boo
   return inertSuccess({ ...sealed, responseHeaders: Object.fromEntries(kept) })
 }
 
+/** What a bare read carried of a grant leaves it inert. A listing that handed the probe an id must have carried nothing. */
+function isInertInput(handover: SafeReadHandover, input: GrantInput): boolean {
+  switch (handover.kind) {
+    case 'none':
+    case 'form_or_non_capability':
+      return input !== 'names_issued_value'
+    case 'inert_listing_record_ids':
+      return input === 'none'
+    case 'issued_capability_handover':
+      return false
+    default:
+      return assertNever(handover, 'SafeReadHandover')
+  }
+}
+
 /**
  * The sealed exchanges behind `SEALED_GRANT_BEFORE_PROBE`: each is an effective grant (the kernel's own `isEffectiveGrant`) that is
  * not provably sent after the probe and either names the probe actor, names the probed object, or landed inside the
@@ -444,7 +423,7 @@ function isInertAnswer(read: KisFact, sealed: FactExchange, probe: KisFact): boo
  * actor's own role, so the reviewer weighs it (`earlier_try`), unless it handed the probe a value or a session, or the
  * probed request was refused before it: then it is tied.
  * A write that names the probed object by nothing but a scope both ran under (`shared_scope`) is weighed by the reviewer too,
- * as are `lexical_word_only` and `actor_read_from_wire` (`wordTieReaderOf` decides all three).
+ * as are `lexical_word_only`, `actor_read_from_wire` and `revocation_receipt` (`wordTieReaderOf` decides all four).
  * Whatever universe each one ran on: `windowGrantsOf` scopes them to the round's own reads.
  */
 export function grantCandidatesOf(
@@ -482,13 +461,16 @@ export function grantCandidatesOf(
     // A form page that handed the probe a value is never dropped as mere navigation: the reviewer is shown it.
     const isNavigation = handover?.kind === 'none' && grantInput === 'none'
     const isInertRead = isBare && isInertAnswer(f, sealed, probe)
-    const isInert = isInertRead && grantInput !== 'names_issued_value'
+    const isInert = isInertRead && isInertInput(handover, grantInput)
     const isUnlocking = mayHaveUnlocked(f, round)
     const isOnWire = mayGrant || isHostFlagged(f) || !isNavigation || !isInertRead
     if (!isOnWire && !isUnlocking && !namesGrantRoute(f, sealed)) return null
     const basis = isOnWire || isUnlocking ? 'wire' : 'route_word'
     const tie = isInert && !isUnlocking ? 'inert_safe_read' : 'tied'
-    if (reach.actor(f)) return { grant: f, tie, basis }
+    if (reach.actor(f)) {
+      const isRevocation = tie === 'tied' && wordTieOf(f) === 'revocation_receipt'
+      return { grant: f, tie: isRevocation ? 'revocation_receipt' : tie, basis }
+    }
     if (controls.has(f.exchangeId)) return null
     if (reach.object(f)) return { grant: f, tie: tie === 'tied' ? wordTieOf(f) : tie, basis }
     if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
@@ -541,9 +523,6 @@ function writesOnProbedPath(f: KisFact, probe: KisFact): boolean {
   return holds(probed, written) || (!mayTargetAction(f.method) && holds(written, probed))
 }
 
-const segmentsNamedBy = (f: KisFact): string[] =>
-  pathSegmentsOf(f.path).flatMap(seg => (seg === '' ? [] : [percentDecode(seg).toLowerCase()]))
-
 /**
  * `f` names a path segment of the probe that the host cannot tell from a route word (a slug, a short id), which `probeReachOf`
  * therefore never reads: past the words both paths open with, or as a value it sent or was answered.
@@ -586,27 +565,11 @@ function withoutMadeIds(f: KisFact, requests: readonly KisFact[]): KisFact {
       ? parseJsonSafe(responseBody)
       : { ok: true as const, value: responseJson }
   if (!parsed.ok) return f
-  const mayRedeem = (r: KisFact, id: string): boolean => {
-    const headers = Object.entries(r.requestHeaders ?? {}).filter(([k]) => !isTransportHeaderKey(k))
-    const sent = sentLeavesOf(r)
-    return (
-      headers.some(([, v]) => namesToken(String(v).toLowerCase(), id)) ||
-      (isOpenGrantSegment(r.path.split('?', 1)[0] ?? '') && segmentsNamedBy(r).includes(id)) ||
-      sent === null ||
-      sent.some(
-        ([keys, v]) =>
-          String(v).trim().toLowerCase() === id &&
-          keys.some(k => isGrantKey(k) || isKisCredentialKey(k)),
-      )
-    )
-  }
   const isMadeId = (keys: readonly string[], value: unknown): boolean => {
     if (typeof value !== 'string' && typeof value !== 'number') return false
-    const named = keys.filter(k => !Number.isInteger(Number(k)))
-    if (leafKeyOf(named.join('.')).kind === 'plain') return false
-    if (named.some(k => isGrantKey(k) || isKisCredentialKey(k))) return false
+    if (!isRecordIdLeaf(keys)) return false
     const id = String(value).trim().toLowerCase()
-    return !requests.some(r => mayRedeem(r, id))
+    return !requests.some(r => mayRedeemBy(r, id))
   }
   const strip = (node: unknown, keys: readonly string[]): unknown => {
     if (node === null || typeof node !== 'object') return node
@@ -621,22 +584,30 @@ function withoutMadeIds(f: KisFact, requests: readonly KisFact[]): KisFact {
 /** How a write that reads as a grant by its words is tied to the probe. */
 export type WordTie = Extract<
   GrantEvidenceTie,
-  'tied' | 'earlier_try' | 'shared_scope' | 'lexical_word_only' | 'actor_read_from_wire'
+  | 'tied'
+  | 'earlier_try'
+  | 'shared_scope'
+  | 'lexical_word_only'
+  | 'actor_read_from_wire'
+  | 'revocation_receipt'
 >
 
 /**
  * Writes that read as grants by their words alone (`{"discoveryType":"local"}`), whether the kernel's run-wide scan stopped at
- * them or the capsule's own scan found them, and no recorded fact ties one to the probe. Tied: the host flagged it; the
- * actor's account sent it, or nobody recorded did; it names an attested identity of that account, or the probed object; it
+ * them or the capsule's own scan found them, and no recorded fact ties one to the probe. Tied: the host flagged it; nobody
+ * recorded sent it, or the actor's account did (but for a record of its own that a visibility stem alone makes a grant, and a
+ * revocation); it names an attested identity of that account, or the probed object; it
  * handed any request of the actor a value (an invite the actor redeemed), or cannot be read whole; or the actor was refused
  * the probed request before it. The id of a scope both ran under (`ProbeReach.onlyScope`) names no object, unless the route
  * of the write is itself a grant (`POST /shares`), which may open the whole scope. A verdict cites one write alone, so a
  * tied grant somebody else sent beside it counts as well.
  *
- * Two ties are weighed by the reviewer instead. `lexical_word_only`: a visibility stem alone makes it a grant, and nothing
- * but the id of a record it made ties it (`withoutMadeIds`). `actor_read_from_wire`: the actor was refused the probed
- * request after it, and every value of its answer that the actor sent, the actor had first read off a recorded safe read
- * of its own. A value no such read showed came out of band, so it stays `tied`.
+ * Three ties are weighed by the reviewer instead, none of them for a write the actor was refused the probed request before.
+ * `lexical_word_only`: a visibility stem alone makes it a grant, and nothing but the id of a record it made ties it
+ * (`withoutMadeIds`), whoever sent it. `actor_read_from_wire`: somebody else sent it, and every value of its answer that the
+ * actor sent, the actor had first read off a recorded safe read of its own. A value no such read showed came out of band, so
+ * it stays `tied`. `revocation_receipt`: a `DELETE` that issued nothing (`isRevocationReceipt`), and whose receipt handed the
+ * actor nothing but ids of records. It taints no other write either.
  *
  * An anonymous probe has no account a write could belong to: that nobody signed in sent either says nothing. So an
  * anonymous write before it is tied only by what the wire shows (`anonymousTieOf`).
@@ -673,7 +644,7 @@ export function wordTieReaderOf(
   )
   const isReadFromWire = (f: KisFact): boolean => {
     if (grantSignalOf(f) === 'host_or_wire_attested') return false
-    if (reach.actor(f) || !isRefusedAfter(f, round)) return false
+    if (reach.actor(f) || mayBeActor(f) || mayHaveUnlocked(f, round)) return false
     const handed = ofActor.map(r => ({ r, values: handedValuesOf(f, r, routes) }))
     return (
       handed.some(({ values }) => values !== null && values.length > 0) &&
@@ -706,7 +677,16 @@ export function wordTieReaderOf(
     if (isSameActorOperation(snapshot, f, probe)) return 'earlier_try'
     return namesTarget(f) ? 'tied' : 'shared_scope'
   }
+  const isInertRevocation = (f: KisFact): boolean =>
+    isRevocationReceipt(f) &&
+    !mayHaveUnlocked(f, round) &&
+    ofActor.every(r => {
+      if (handedNothingTo(f, r, routes, NO_OWN_STATE)) return true
+      const values = handedValuesOf(f, r, routes)
+      return values !== null && isRecordAddressing(f, r, values)
+    })
   const ownTieOf = (f: KisFact): WordTie => {
+    if (isInertRevocation(f)) return 'revocation_receipt'
     if (isAnonymousPeer(f)) return anonymousTieOf(f)
     if (!isTied(f)) return 'shared_scope'
     const unmade = withoutMadeIds(f, ofActor)
@@ -735,8 +715,16 @@ export function wordTieReaderOf(
   }
   // The same for every write asked about: none is tied itself by the time it is read.
   let tiedBeside: boolean | null = null
+  // The actor is on record as having made a record of its own: a visibility stem alone gave it nothing.
+  const isOwnRecord = (f: KisFact): boolean =>
+    f.actorPersona !== null &&
+    madeRecord(f) &&
+    grantSignalOf(f) === 'lexical_visibility_stem_only' &&
+    !mayHaveUnlocked(f, round)
+  const isJudged = (f: KisFact): boolean =>
+    !mayBeActor(f) || isAnonymousPeer(f) || isInertRevocation(f) || isOwnRecord(f)
   return f => {
-    if (!isLexicalWrite(f) || (mayBeActor(f) && !isAnonymousPeer(f))) return 'tied'
+    if (!isLexicalWrite(f) || !isJudged(f)) return 'tied'
     const tie = ownTieOf(f)
     return tie !== 'tied' && (tiedBeside ??= isTiedBeside()) ? 'tied' : tie
   }

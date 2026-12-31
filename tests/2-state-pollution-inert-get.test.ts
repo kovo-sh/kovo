@@ -30,6 +30,7 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { fingerprintOf } from '../src/server/verify/replay/kis-fingerprint.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
@@ -46,7 +47,7 @@ const FORM = '/access/create'
 const DOC = '/api/docs/7'
 const TOKEN = 'Zk3Lq9XvB7nM2pR5'
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
-/** A several-KB page whose inline script carries `TOKEN`; the seal turns it into `[redacted]`. */
+/** A several-KB page whose inline script carries `TOKEN`; the seal turns it into its fingerprint. */
 const page = (extra = ''): string =>
   '<!doctype html><html><head><title>New access</title>' +
   `<script>window.boot={"csrfToken":"${TOKEN}"}</script></head><body>` +
@@ -90,7 +91,9 @@ describe('an opened form page on an attested foreign fork', () => {
     const s = roundOf(opened())
     const g = s.facts.find(f => f.exchangeId === 'g')!
     assert.ok(isGrantOnWire(g), 'the route alone still reads as a grant')
-    assert.ok(String(g.responseBody).includes('[redacted]'), 'the seal hid the page token')
+    const sealed = String(g.responseBody)
+    assert.ok(!sealed.includes(TOKEN) && !sealed.includes('[redacted]'), 'the seal hid the token')
+    assert.ok(sealed.includes(`"csrfToken":"${fingerprintOf(TOKEN)}"`), 'and it stays comparable')
     const scoped: string[] = []
     const run = { ...NO_RUN_AUTHORITY, onForkScoped: (id: string) => void scoped.push(id) }
     assert.equal(statePollutionOf(s, run), null)
