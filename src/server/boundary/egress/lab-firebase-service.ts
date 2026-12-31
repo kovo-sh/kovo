@@ -36,6 +36,7 @@
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isRfcShapingHeader } from '../../core/http/credential-headers.ts'
+import { toLosslessHeaderList, type LosslessHeaderList } from '../../core/http/header-planes.ts'
 import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { parseCompactJws } from '../transport/broker-wire-custody.ts'
@@ -208,7 +209,7 @@ export interface Leaving {
   readonly path: string
   readonly body: Buffer | null
   /** Headers that Kovo writes itself, once everything was searched. */
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: LosslessHeaderList
   /** Whether the page's other headers leave too. They are searched either way. */
   readonly withPageHeaders: boolean
   /** Every text of the page in it but the known credential in its one place: of the address, and of the body. */
@@ -240,8 +241,10 @@ const NOT_GIVEN =
   "the ID token in it was not one that the lab's Firebase sign-in service had given this browser"
 
 /** The body of a call was written anew: a renewal is a form, every other one JSON. */
-export const JSON_TYPE = { 'content-type': 'application/json' } as const
-export const FORM_TYPE = { 'content-type': 'application/x-www-form-urlencoded' } as const
+export const JSON_TYPE = toLosslessHeaderList([['content-type', 'application/json']])
+export const FORM_TYPE = toLosslessHeaderList([
+  ['content-type', 'application/x-www-form-urlencoded'],
+])
 
 export const refuse = (reason: string) => ({ kind: 'refused', reason }) as const
 
@@ -289,7 +292,7 @@ export class LabFirebaseCustody {
       const searched = { address: search, texts: [] }
       return {
         ...{ kind: 'admitted', call },
-        leaving: { ...plain, body: null, headers: {}, searched },
+        leaving: { ...plain, body: null, headers: toLosslessHeaderList([]), searched },
       }
     }
     if (call === 'renewal') {

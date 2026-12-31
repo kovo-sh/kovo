@@ -277,7 +277,7 @@ export class LabVendorSession {
       )
     // Everything of the page was searched, also what does not leave.
     if (leaving?.withPageHeaders === false) headers.clear()
-    for (const [name, value] of Object.entries(leaving?.headers ?? {})) headers.set(name, value)
+    for (const [name, value] of leaving?.headers ?? []) headers.set(name, value)
     headers.set('accept-encoding', 'identity')
     const cookies = this.#jar.get(match.host)
     if (cookies !== undefined && cookies.size > 0)

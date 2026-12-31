@@ -20,7 +20,7 @@
  *
  * Which calls there are: `packages/cli/assets/lab-firestore/calls.mjs`, and `channels.mjs` beside it for the channels.
  */
-import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
+import { toLosslessHeaderList, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   FIRESTORE_HOST,
@@ -48,11 +48,12 @@ export const asksFirestore = ({ hostname }: URL): boolean => hostname === FIREST
 
 const change = (name: string): Refusal =>
   refuse(`Kovo does not let a page change data in Firestore during a sign-in yet (${name})`)
-const notRead = (what: string): Refusal =>
-  refuse(
-    `Kovo lets a page only read and listen in Firestore during a sign-in, and this was ${what}`,
-  )
-const UNKNOWN = notRead('no call that Kovo knows')
+const ONLY_READS = 'Kovo lets a page only read and listen in Firestore during a sign-in'
+const notRead = (what: string): Refusal => refuse(`${ONLY_READS}, and this was ${what}`)
+const UNKNOWN: Refusal = {
+  kind: 'refused',
+  reason: `${ONLY_READS}, and this was no call that Kovo knows`,
+}
 
 /** What a `POST` with `word` after the colon asks. A word that Kovo does not know is not told: it is the page's own text. */
 function callOf(word: string): PlainRead | Refusal {
@@ -166,7 +167,7 @@ function readBlock(block: string): HeaderBlock {
   const rest = lines.filter(line => line !== '' && !isToken(line))
   // One that only another reader would take for that header is no token of anybody, and never leaves.
   const misspelled = rest
-    .flatMap(line => line.split(/[\r\n]/))
+    .flatMap(line => line.replaceAll('\r', '\n').split('\n'))
     .filter(line => nameOf(line).trim().toLowerCase() === 'authorization')
   return {
     held: [...lines.filter(isToken).map(line => line.slice(line.indexOf(':') + 1)), ...misspelled],
@@ -242,7 +243,11 @@ export class LabFirestoreCustody {
       return refuse("only Kovo's sign-in browser reads at the lab's Firestore")
     const call = readOf(method, url)
     if (call.kind === 'refused') return call
-    if ([...url.searchParams.keys()].some(word => TOKEN_WORDS.has(word.replace(/^\$/, ''))))
+    if (
+      [...url.searchParams.keys()].some(word =>
+        TOKEN_WORDS.has(word.startsWith('$') ? word.slice(1) : word),
+      )
+    )
       return refuse(ELSEWHERE)
     const lines = Object.entries(headers)
     const inHeader = lines
@@ -271,7 +276,7 @@ export class LabFirestoreCustody {
       leaving: {
         path: `${url.pathname}?${search}`,
         body: body === null ? null : Buffer.from(String(written)),
-        headers: { ...originOf(lines), ...(body === null ? {} : FORM_TYPE) },
+        headers: toLosslessHeaderList([...originOf(lines), ...(body === null ? [] : FORM_TYPE)]),
         withPageHeaders: true,
         searched: {
           address: `?${withBlock(query, '$httpHeaders', null)}`,
@@ -315,10 +320,10 @@ export class LabFirestoreCustody {
 }
 
 /** Chromium wrote it, and the server answers no page without it. */
-const originOf = (lines: readonly (readonly [string, string])[]): Record<string, string> => {
-  const origin = lines.find(([name]) => name.toLowerCase() === 'origin')?.[1]
-  return origin === undefined ? {} : { origin }
-}
+const originOf = (lines: readonly (readonly [string, string])[]) =>
+  lines.flatMap(([name, value]) =>
+    name.toLowerCase() === 'origin' ? [['origin', value] as const] : [],
+  )
 
 function plainRead(
   call: Extract<FirestoreRead, { kind: 'plain' }>,
@@ -341,11 +346,11 @@ function plainRead(
     leaving: {
       path: url.pathname + address,
       body: body === null ? null : Buffer.from(text),
-      headers: {
+      headers: toLosslessHeaderList([
         ...originOf(lines),
-        ...(body === null ? {} : JSON_TYPE),
-        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
-      },
+        ...(body === null ? [] : JSON_TYPE),
+        ...(token === null ? [] : [['authorization', `Bearer ${token}`] as const]),
+      ]),
       withPageHeaders: true,
       searched: { address: call.below.join('/') + address, texts: [text] },
     },
