@@ -25,13 +25,18 @@ const NOT_SERVED = [
   ...['/delete-user', '/delete-user/callback'],
   // D guides/user-management: "Email address changes are not currently supported."
   ...['/change-email', '/email-otp/request-email-change', '/email-otp/change-email'],
-  // Neon has these, Kovo's copy does not yet: sign-in with Google and others, and links by mail.
-  ...['/sign-in/social', '/link-social', '/send-verification-email', '/verify-email', '/request-password-reset', '/reset-password'],
+  // Neon has it, Kovo's copy does not yet: sign-in with Google and others.
+  ...['/sign-in/social', '/link-social'],
+  // D guides/email-verification: links that confirm an address need "a custom email provider", codes do not. The lab mails codes.
+  '/verify-email',
   // Neither the documents nor the library (L `server/endpoints.ts`) say that Neon answers these.
   ...['/ok', '/error', '/update-session', '/verify-password', '/unlink-account'],
 ]
 /** The same for those with a name in their path, which Better Auth's own setting cannot tell. */
-const NOT_SERVED_BELOW = ['/callback/', '/reset-password/']
+const NOT_SERVED_BELOW = ['/callback/']
+
+/** Where an app has the library's route: D quick-start/nextjs-api-only; L `server/middleware/route-protection.ts` has the same. */
+const APP_BASE_PATH = '/api/auth'
 
 /** @param {number} status @param {{ code: string, message: string }} error */
 const refusal = (status, error) => ({ response: Response.json(error, { status }) })
@@ -66,10 +71,22 @@ const neonRules = {
 
 /**
  * @param {{ settings: import('./settings.mjs').AuthSettings, secret: string, pool: import('pg').Pool,
- *   sendCode: (mail: { email: string, otp: string, type: string }) => Promise<void>, onFailure: (error: unknown) => void }} lab
+ *   mail: ReturnType<typeof import('./mail.mjs').createMail>, onFailure: (error: unknown) => void }} lab
  *   `onFailure`: gets what is a fault of this server, not of a request
  */
-export function createLabAuth({ settings, secret, pool, sendCode, onFailure }) {
+export function createLabAuth({ settings, secret, pool, mail, onFailure }) {
+  /**
+   * Better Auth's link, through the app's own route: L `CHANGELOG.md` 0.10.0, "password reset links under `/api/auth`". It leads to the
+   * address of the app that asks, but never to one that a request made up.
+   * @param {string} url @param {Request | undefined} request
+   */
+  function throughApp(url, request) {
+    const asking = request?.headers.get('origin')
+    const app = settings.appOrigins.find(origin => origin === asking) ?? settings.appOrigins[0]
+    if (app === undefined) throw new Error('the settings have no address of the app')
+    return `${app}${APP_BASE_PATH}${url.slice(`${settings.origin}${BASE_PATH}`.length)}`
+  }
+
   /** D guides/plugins/jwt, "Example decoded JWT payload" and "Organization claim". @param {{ user: any, session: any }} signedIn */
   async function claimsOf({ user: { image: _, ...user }, session }) {
     const claims = { ...user, role: 'authenticated' }
@@ -88,8 +105,19 @@ export function createLabAuth({ settings, secret, pool, sendCode, onFailure }) {
     secret,
     // D authentication-flow: "All authentication data ... lives in your database's `neon_auth` schema".
     database: { dialect: new PostgresDialect({ pool }), type: 'postgres', schemaName: 'neon_auth', transaction: true },
-    // D authentication-flow, "Sign-up flow": email and password, no confirmed address needed.
-    emailAndPassword: { enabled: true },
+    emailAndPassword: {
+      enabled: true,
+      // D guides/email-verification, "Required vs optional verification": without it "users can sign in immediately".
+      requireEmailVerification: settings.confirmAddress,
+      // D guides/password-reset: a link, good for 1 hour, and the sessions stay. Both are Better Auth's own.
+      sendResetPassword: ({ user, url }, request) => mail.sendPasswordLink({ email: user.email, link: throughApp(url, request) }),
+    },
+    emailVerification: {
+      // Neon's API has it as `send_verification_email_on_sign_in`. Better Auth asks it only where a confirmed address is needed.
+      sendOnSignIn: true,
+      // D guides/email-verification, "Handle code verification": "auto-sign-in is enabled (default behavior)".
+      autoSignInAfterVerification: true,
+    },
     trustedOrigins: [
       ...settings.appOrigins,
       // D guides/configure-domains: "Any `localhost` port".
@@ -122,7 +150,8 @@ export function createLabAuth({ settings, secret, pool, sendCode, onFailure }) {
         jwt: { expirationTime: '15m', definePayload: claimsOf },
       }),
       // D guides/email-verification: 5 minutes; guides/customize-emails: 6 digits. Both are Better Auth's own, as are the three tries.
-      emailOTP({ sendVerificationOTP: sendCode }),
+      // D guides/email-verification: whatever asks for a mail that confirms an address gets the kind that is set, here a code.
+      emailOTP({ sendVerificationOTP: mail.sendCode, overrideDefaultEmailVerification: true }),
     ],
     telemetry: { enabled: false },
     // Its lines can hold addresses of links, with what stands in them.
