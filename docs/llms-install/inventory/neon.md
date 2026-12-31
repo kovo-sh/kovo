@@ -1,8 +1,9 @@
 # What `docs/llms-install/neon.md` must say
 
-- Never the user's real project; a plain Postgres, at the container's address for an ordinary client. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container» «It gets the address of the container»
-- Neon's own driver: how to tell it, the block and the address for the app. «**Neon's own driver**: `@neondatabase/serverless`, `drizzle-orm/neon-http`» «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app»
-- An app with both; which client the migration tools take. «**An app can have both.**» «`drizzle-kit` takes `pg` when it is installed»
+- Never the user's real project; a plain Postgres. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container»
+- One address for every client: the block, and the address for the app. «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app?sslmode=require» «**Every client takes this address**, as at Neon» «The app's code stays as it is.»
+- What the address leaves out, and where the lab is less strict than Neon. «**Leave out `channel_binding=require`**» «it also takes an ordinary client without TLS, which Neon refuses»
+- When a client needs the address of the container. «checks certificates with a store of its own»
 - What the driver's part refuses, and whose words those are. «An error that starts with `Kovo refused` comes from the lab» «`authToken` of the driver» «a second database or project at Neon»
 - What the image build needs of the driver's address, and what not of Neon Auth's. «at the top of a file needs the variable in the image build too**» «It needs no `NEON_AUTH_BASE_URL`»
 - What the log says when the database is full. «that the database has no connection free, start Postgres with more: `command: postgres -c max_connections=300`»

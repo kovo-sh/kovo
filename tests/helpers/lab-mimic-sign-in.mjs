@@ -19,6 +19,7 @@ const mimicEntry = signInVia => ({
   alsoReads: () => [],
   makeKeys: () => {},
   service: 'kovo-mimic',
+  ports: [],
   volume: 'kovo-mimic-data',
   download: () => null,
   container: () => ({ before: [], service: {}, volumes: {} }),

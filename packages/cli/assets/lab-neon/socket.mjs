@@ -8,6 +8,7 @@ import net from 'node:net'
 import { postgresMd5PasswordHash } from 'pg/lib/crypto/utils.js'
 import sasl from 'pg/lib/crypto/sasl.js'
 import { createWebSocketStream, WebSocketServer } from 'ws'
+import { ENCRYPTION_REQUESTS, take } from './postgres-port.mjs'
 import { Refused } from './sql-over-http.mjs'
 
 /**
@@ -18,7 +19,6 @@ import { Refused } from './sql-over-http.mjs'
 
 // Postgres' document, "Message Formats": how a connection begins, and the kinds of an `R` message.
 const PROTOCOL_3 = 3
-const ENCRYPTION_REQUESTS = [80877103, 80877104]
 const LOGIN = { taken: 0, clear: 3, md5: 5, sasl: 10, saslContinue: 11, saslFinal: 12 }
 
 const int32 = (/** @type {number} */ value) => {
@@ -35,19 +35,6 @@ function packet(type, ...parts) {
 /** @param {string} code of Postgres @param {string} message */
 const fatal = (code, message) =>
   packet('E', ...['SFATAL', 'VFATAL', `C${code}`, `M${message}`].map(cString), Buffer.from([0]))
-
-/** @param {Duplex} stream @param {number} count @param {AbortSignal} gone @returns {Promise<Buffer>} */
-async function take(stream, count, gone) {
-  if (count === 0) return Buffer.alloc(0)
-  for (;;) {
-    gone.throwIfAborted()
-    const bytes = stream.read(count)
-    if (bytes?.length === count) return bytes
-    // At its end a stream gives what it has.
-    if (bytes !== null) throw new Error('the connection ended within a message')
-    await once(stream, 'readable', { signal: gone })
-  }
-}
 
 /** @param {Duplex} stream @param {AbortSignal} gone @returns {Promise<Message>} */
 async function takeMessage(stream, gone) {
