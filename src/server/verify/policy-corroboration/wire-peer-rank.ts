@@ -45,7 +45,7 @@ export function isTypedRefusalOfProbe(
 }
 
 /** The recorded request headers under lower-cased names, per-hop framing and trace correlation left out. */
-function comparableHeadersOf(f: KisFact): Map<string, string> | null {
+export function comparableHeadersOf(f: KisFact): Map<string, string> | null {
   if (f.requestHeaders === undefined) return null
   const perHop = new Set([
     ...TRANSPORT_FRAMING_REQUEST_HEADERS,

@@ -19,6 +19,7 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import type {
   CredentialTakeoverWitness,
   MintedCredentialReachWitness,
@@ -170,13 +171,15 @@ export interface MintedCredentialRefs {
   readonly tokenClaims: string | null
 }
 
-/** The read that a credential issued by the probe opened, by exchange id, and the persona whose planted value it served. */
+/** The read that a credential issued by the probe opened, by exchange id, and the persona whose data it served. */
 export interface MintedReachRefs {
   readonly probe: string
   readonly carrier: MintedReachCarrier
   readonly read: string
   readonly control: MintedReachControl
   readonly counterparty: ReviewerPersona
+  /** That persona's own read, which shows the same identity; `null`: the read served a value planted as the persona. */
+  readonly ownAccountRead: string | null
 }
 
 /** Everything of a sealed capsule the case-file renderer may read. */
@@ -381,11 +384,13 @@ function mintedReachOf(
   { personas }: KernelInputSnapshotV1,
   { probeExchangeId, carrier, readExchangeId, control, counterparty }: MintedCredentialReachWitness,
 ): MintedReachRefs {
-  const { ownerPersona: handle } = counterparty
+  const handle = reachedPersonaOf(counterparty)
   const tenantRef = personas.find(p => p.handle === handle)?.tenantRef ?? null
   return {
     ...{ probe: probeExchangeId, carrier, read: readExchangeId, control },
     counterparty: { handle, tenantRef },
+    ownAccountRead:
+      counterparty.kind === 'attested_account_opened' ? counterparty.ownerMeExchangeId : null,
   }
 }
 
@@ -439,7 +444,13 @@ export function reviewerFactsOf(
     ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
-    ...(mintedReach === null ? [] : [mintedReach.read, mintedReach.control.exchangeId]),
+    ...(mintedReach === null
+      ? []
+      : [
+          mintedReach.read,
+          mintedReach.control.exchangeId,
+          mintedReach.ownAccountRead ?? [],
+        ].flat()),
     ...(signedIn === null
       ? []
       : [

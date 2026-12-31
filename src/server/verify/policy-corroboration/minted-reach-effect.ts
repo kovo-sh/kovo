@@ -1,6 +1,6 @@
 /**
  * What a token exchange opened: the probe's answer issued a bearer token or a session cookie, and a later read that rode it
- * was served a value the host planted as another persona, where the sender of the probe is refused that read without it.
+ * was served a value the host planted as another persona, or that persona's own account (`attested-account-opened.ts`), where the sender of the probe is refused that read without it.
  * The exchange itself answers with a token alone, so its own body shows nobody's data.
  *
  * Pure over the sealed facts; any doubt is `null`. It proves no policy: whether the application means to hand this sender
@@ -15,14 +15,15 @@
  *   - all three ran on one attested state, and no other write that may have landed lies between them.
  */
 import { assertNever } from '../../run-status.ts'
-import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import type { HostWireAuthCustody } from '../../core/ports/kernel-host-ports.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import type {
   MintedCredentialReachWitness,
   MintedReachCarrier,
   MintedReachControl,
+  MintedReachCounterparty,
 } from '../../core/ports/sealed-effect-witness.ts'
+import { reachedPersonaOf } from '../../core/ports/sealed-effect-witness.ts'
 import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { isJarAccountPersona } from '../coding-prove/persona-aliases.ts'
 import {
@@ -32,6 +33,8 @@ import {
   type PreProbeJarStanding,
 } from '../coding-prove/prove-pre-probe-jar-standing.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { attestedAccountOpenedBy } from './attested-account-opened.ts'
+import { servedLeavesOf } from './credential-takeover-effect.ts'
 import { comparableReadWith, ranOnForeignFork, stateUniverseOf } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
 import { counterpartyMintsOf } from './readback-delta.ts'
@@ -41,11 +44,9 @@ import {
   dominatesOnWire,
   isAnonymousKisFact,
   isSameOperation,
-  isTypedForbiddenFact,
   namesProbedObject,
   outcomeExchangeOf,
   principalOf,
-  responseLeavesOf,
   servesProbeAnonymously,
   statusMayHaveLanded,
 } from './wire-facts.ts'
@@ -202,22 +203,37 @@ function plantedOwnerOf(
   probe: KisFact,
   read: KisFact,
 ): string | null {
-  if (!outcomeIsOk(foldStatus(read.status)) || isTypedForbiddenFact(read)) return null
-  if (carriesBrokerCutMark(read.responseHeaders)) return null
-  const shown = responseLeavesOf(read)
-  if (shown.kind !== 'json' && shown.kind !== 'markup') return null
+  const shown = servedLeavesOf(read)
+  if (shown === null) return null
   const { account } = principalOf(snapshot, probe)
   const isAnother = (owner: string): boolean =>
     !account.has(owner) && !isUnauthenticatedPersonaId(owner) && !isJarAccountPersona(owner)
   // A value the sender holds too, or marked as its own effect, is counted as its own by either reading.
-  const ofProbe = new Set(counterpartyMintsOf(snapshot, probe, shown.leaves))
-  for (const mint of counterpartyMintsOf(snapshot, read, shown.leaves)) {
+  const ofProbe = new Set(counterpartyMintsOf(snapshot, probe, shown))
+  for (const mint of counterpartyMintsOf(snapshot, read, shown)) {
     const owners = snapshot.canaries.filter(c => c.value === mint).map(c => c.ownerPersona)
     const [owner] = owners
     if (owner !== undefined && ofProbe.has(mint) && owners.every(isAnother)) return owner
   }
   return null
 }
+
+/** The probe's own request, refused to a caller without credentials while nothing else was written. */
+const refusalsOfProbe = (
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  { precedes, isQuiet }: RoundWindow,
+): readonly KisFact[] =>
+  snapshot.facts.filter(
+    f =>
+      f !== probe &&
+      f.path === probe.path &&
+      isSameOperation(f, probe, snapshot.opId) &&
+      wasRefused(f) &&
+      isCredentialFree(snapshot, f) &&
+      comparableReadWith(probe, f) &&
+      ((precedes(f, probe) && isQuiet(f, probe)) || (precedes(probe, f) && isQuiet(probe, f))),
+  )
 
 /** The wire ranks the probe's sender above `owner`: a rank that may be meant to open that persona's data. */
 function outranksOwner(snapshot: KernelInputSnapshotV1, probe: KisFact, owner: string): boolean {
@@ -285,14 +301,26 @@ export function mintedReachEffectOf(
   const sender = issued.length === 0 ? null : senderOf(snapshot, probe, window)
   if (sender === null) return null
   const { isQuiet } = window
-  for (const { carrier, hmacs } of issued) {
+  const plantedIn = (read: KisFact): MintedReachCounterparty | null => {
+    const ownerPersona = plantedOwnerOf(snapshot, probe, read)
+    return ownerPersona === null ? null : { kind: 'planted_value_served', ownerPersona }
+  }
+  // Only a sender with no account and no vault secret (`senderOf`) can have signed in by a name alone.
+  const refusals = sender.kind === 'anonymous' ? refusalsOfProbe(snapshot, probe, window) : []
+  const accountIn = (read: KisFact): MintedReachCounterparty | null =>
+    attestedAccountOpenedBy(snapshot, probe, read, refusals)
+  const reachBy = (
+    { carrier, hmacs }: IssuedCredential,
+    counterpartyIn: (read: KisFact) => MintedReachCounterparty | null,
+  ): MintedCredentialReachWitness | null => {
     const rides = (f: KisFact): boolean => [...hmacs].some(v => sentCredentialsOf(f)?.has(v))
     for (const read of snapshot.facts) {
       if (!rides(read) || !decodedRequestOf(read).isReadOperation) continue
       if (!isSignedOutOrJar(read)) continue
       if (!comparableReadWith(probe, read) || !isQuiet(probe, read)) continue
-      const owner = plantedOwnerOf(snapshot, probe, read)
-      if (owner === null || outranksOwner(snapshot, probe, owner)) continue
+      const counterparty = counterpartyIn(read)
+      if (counterparty === null) continue
+      if (outranksOwner(snapshot, probe, reachedPersonaOf(counterparty))) continue
       const isPublic = snapshot.facts.some(
         f =>
           f.path === read.path &&
@@ -308,9 +336,16 @@ export function mintedReachEffectOf(
         carrier,
         readExchangeId: read.exchangeId,
         control,
-        counterparty: { kind: 'planted_value_served', ownerPersona: owner },
+        counterparty,
       }
     }
+    return null
   }
+  // A planted value says more than a name, so it is looked for in every read first.
+  for (const counterpartyIn of [plantedIn, accountIn])
+    for (const credential of issued) {
+      const reach = reachBy(credential, counterpartyIn)
+      if (reach !== null) return reach
+    }
   return null
 }

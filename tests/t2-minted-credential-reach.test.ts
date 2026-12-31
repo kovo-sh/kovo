@@ -219,7 +219,7 @@ function reached(s: KernelInputSnapshotV1): MintedCredentialReachWitness {
   const settled = settledOf(s)
   assert.ok(settled.kind === 'live_effect', JSON.stringify(settled))
   assert.deepEqual(settled.effect, effect)
-  assert.equal(effect.counterparty.ownerPersona, 'owner')
+  assert.deepEqual(effect.counterparty, { kind: 'planted_value_served', ownerPersona: 'owner' })
   return effect
 }
 function neverReached(s: KernelInputSnapshotV1, why: string): void {
@@ -380,7 +380,7 @@ describe('one recorded fact changed', () => {
     const { snapshot: s } = await sealed(t, SWAP)
     const effect = effectOf(s)
     assert.equal(effect?.control.kind, 'refused_before_issuance')
-    assert.equal(effect.counterparty.ownerPersona, 'owner')
+    assert.deepEqual(effect.counterparty, { kind: 'planted_value_served', ownerPersona: 'owner' })
     const own = await sealed(t, { ...SWAP, plant: plantAs('member') })
     assert.equal(effectOf(own.snapshot), null, 'the member reads its own note')
     // An anonymous refusal only shows that the read needs an account, which the member has.

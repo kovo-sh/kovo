@@ -83,7 +83,7 @@ function isRefusedSecret(f: KisFact): boolean {
 }
 
 /** The leaves of a whole served read; `null`: refused, cut or unreadable. */
-function servedLeavesOf(f: KisFact): ReadonlyMap<string, string> | null {
+export function servedLeavesOf(f: KisFact): ReadonlyMap<string, string> | null {
   if (!outcomeIsOk(foldStatus(f.status)) || carriesBrokerCutMark(f.responseHeaders)) return null
   if (isTypedForbiddenFact(f) || !decodedRequestOf(f).isReadOperation) return null
   const read = responseLeavesOf(f)

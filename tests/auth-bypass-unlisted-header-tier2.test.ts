@@ -215,7 +215,7 @@ test('every stage code is registered, and none admits a round without a sealed e
     probe_host_credential_escalation: 'flash_suppliable',
     derived_credential_requires_composite: 'flash_suppliable',
     pre_creation_nonexistence_404: 'flash_suppliable',
-    [VALUE_GATED]: 'inconclusive',
+    [VALUE_GATED]: 'flash_suppliable',
     unreadable_request_body: 'inconclusive',
   }
   for (const [code, cls] of Object.entries(CLASSES)) {
