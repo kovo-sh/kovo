@@ -442,8 +442,13 @@ test('a link given while Kovo starts: the wait ends with the key or with the sta
   assert.equal(start.data.next.command, SETUP)
 
   const startFirst = await given()
-  const done = await wait(startFirst.h, () => job(startFirst.h, 'start', { kind: 'start' }, started))
-  assert.match(done.data.message, /^Starting Kovo is done\. .*Not over yet: the user's OpenRouter key\./)
+  const done = await wait(startFirst.h, () =>
+    job(startFirst.h, 'start', { kind: 'start' }, started),
+  )
+  assert.match(
+    done.data.message,
+    /^Starting Kovo is done\. .*Not over yet: the user's OpenRouter key\./,
+  )
   assert.equal(done.data.next.command, SETUP)
   const then = await wait(startFirst.h, () => startFirst.user.approve())
   assert.match(then.data.message, RECEIVED)

@@ -88,8 +88,8 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 **Work in progress.** Long work (the Windows sandbox, starting Kovo, booting the lab) runs in the background: the answer
 has `data.job.kind` = `running` and the progress in `data.message`. With `ok`, do not ask the user anything, and never
 promise a link for later. With `needs_human`, the same answer asks for the model key (below). Run its `next.command`,
-`kovo wait --json`. On Windows, when the progress says "Windows is installing updates first; this can take a while", tell
-the user once, in plain words, that this can take 20 minutes or more and nothing is stuck; do not repeat it on every check.
+`kovo wait --json`. On Windows, when the progress says "Windows is installing updates first; this can take a while",
+tell the user once, in plain words, that this can take 20 minutes or more and nothing is stuck; do not repeat it on every check.
 
 **`install_behind` in `warnings`.** The installer may take an older commit while the newest one's server images are still
 building. It is not an error: mention it to the user once and carry on with setup. To update later, run

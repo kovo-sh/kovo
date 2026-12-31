@@ -339,7 +339,9 @@ export async function keyAhead(ctx, home, state, flags, deps, { ask, show }) {
     ...{ sink: 'stage', command: STEP_COMMAND_RESUME, inChat: false, ask, show, say: text => said.push(text) },
   })
   if (!('outcome' in taken)) return { said, asks: null }
-  return { said, asks: { ...taken, outcome: { ...taken.outcome, reason: redactText(taken.outcome.reason) } } }
+  const { outcome } = taken
+  if (outcome.kind !== 'failed') return { said, asks: taken }
+  return { said, asks: { ...taken, outcome: { ...outcome, reason: redactText(outcome.reason) } } }
 }
 
 /**

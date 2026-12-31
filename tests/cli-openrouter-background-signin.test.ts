@@ -247,11 +247,11 @@ test('background sign-in: an expired waiting record is replaced, and a staged Wi
     spawnListener: () => (spawns++, DEAD_PID),
   })
   assert.equal(first.kind, 'blocked')
-  await signin.stageModel(
-    { ...ctx(), platform: 'linux' },
-    dir,
-    { key: KEY, source: 'openrouter', credit: null },
-  )
+  await signin.stageModel({ ...ctx(), platform: 'linux' }, dir, {
+    key: KEY,
+    source: 'openrouter',
+    credit: null,
+  })
   writeState(dir, { kind: 'staged', pid: DEAD_PID, sink: 'stage' })
   assert.deepEqual(await signin.browserSignIn(ctx(), dir, options), { kind: 'staged' })
   assert.equal(spawns, 1)

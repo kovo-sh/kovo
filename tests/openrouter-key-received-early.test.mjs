@@ -315,7 +315,10 @@ test('a key that is there already is taken while the images load, and said once;
     const run = (...more) => h.cli(['setup', '--json', ...more], { readTextFile })
     const asked = await run('--app-current')
     assert.equal(asked.envelope.status, 'needs_human')
-    assert.match(asked.data.message, /^Setup in progress: .*Kovo found an OpenRouter key that OpenCode/s)
+    assert.match(
+      asked.data.message,
+      /^Setup in progress: .*Kovo found an OpenRouter key that OpenCode/s,
+    )
     // They answer in the chat: the agent waits for nothing.
     assert.deepEqual(asked.data.next, {
       ...{ kind: 'needs_human', step: 'model_key', command: 'kovo setup --json' },
