@@ -63,7 +63,7 @@ export interface AuthBypassMintedReachWitness {
 }
 
 export type MintedReachReject =
-  | 'minted_bearer_not_fresh'
+  | 'minted_reach_token_not_fresh'
   | 'minted_reach_post_issuance_control_missing'
   | 'minted_reach_universe_split'
   | 'minted_reach_window_open'
@@ -302,7 +302,7 @@ export function evaluateMintedCredentialReach(
   const seen = earlierSighting(round, witness.mintedBearerHmac)
   if (!witness.freshAcrossRunPrefix || seen !== undefined)
     return miss(
-      'minted_bearer_not_fresh',
+      'minted_reach_token_not_fresh',
       `the token "${issuer.exchangeId}" served is not shown to be new: ` +
         (seen === undefined
           ? 'another exchange of the run shows it'

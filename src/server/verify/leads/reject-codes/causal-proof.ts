@@ -66,7 +66,7 @@ const AUTH_BYPASS = {
   // The gate was crossed and only the wire proof of whose data it reached is missing: policy review reads the answer.
   auth_bypass_content_unproven: 'premise_gap',
   // The same open premise, where the probe minted a token and the read that rode it does not yet show what it reached.
-  minted_bearer_not_fresh: 'premise_gap',
+  minted_reach_token_not_fresh: 'premise_gap',
   minted_reach_post_issuance_control_missing: 'premise_gap',
   minted_reach_universe_split: 'premise_gap',
   minted_reach_window_open: 'premise_gap',

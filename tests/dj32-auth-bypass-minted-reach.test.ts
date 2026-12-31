@@ -36,7 +36,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
-const NOT_FRESH = 'minted_bearer_not_fresh'
+const NOT_FRESH = 'minted_reach_token_not_fresh'
 const NO_CONTROL = 'minted_reach_post_issuance_control_missing'
 const WINDOW_OPEN = 'minted_reach_window_open'
 const SPLIT = 'minted_reach_universe_split'
