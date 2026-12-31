@@ -5,8 +5,10 @@
  * post-job-placement.mts imports it through `RemoteSessionPort`, never the reverse.
  */
 import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { cappedRunSh } from './child-mem-cap.mts'
-import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
+import { KOVO_TMPDIR_SHELL_PRELUDE, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { casDeleteBranch, type GitRun } from './git-branch-cas.mts'
 import { CANONICAL_LAYOUT } from './pool-registry.mts'
 
@@ -181,8 +183,17 @@ export function runRemoteSession(
   const scratch = scratchRef(job.stream)
   const args = ['remote-exec', '--host', p.host, '--node-name', p.node, '--repo', port.repoRoot]
   args.push('--base-ref', head, '--job-name', `post-job-${job.stream}`, '--job-kind', port.jobKind)
-  args.push('--branch', scratch, '--cmd', remoteSessionCommand(spec), '--json')
-  const r = port.scheduler(args)
+  // The command is a 0600 file (remote-exec ships it on ssh stdin), never an argv string: it inlines the prompt, and a
+  // long repair prompt would fail execve with E2BIG (Linux MAX_ARG_STRLEN, 128 KiB) before the session starts.
+  const cmdDir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-post-job-cmd-'))
+  const cmdFile = join(cmdDir, 'cmd.sh')
+  let r: SpawnResult
+  try {
+    writeFileSync(cmdFile, remoteSessionCommand(spec), { mode: 0o600 })
+    r = port.scheduler([...args, '--branch', scratch, '--cmd-file', cmdFile, '--json'])
+  } finally {
+    rmSync(cmdDir, { recursive: true, force: true })
+  }
   const fellBack = remoteFallbackReason(r)
   if (fellBack !== null) return { fellBack }
   const res = lastJsonLine(r.stdout)

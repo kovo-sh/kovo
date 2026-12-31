@@ -284,7 +284,7 @@ function neonChain(
     if (args[1] === 'pick')
       return { status: 0, stdout: '{"action":"place","node":"w9","leaseId":"L9"}', stderr: '' }
     if (args[1] !== 'remote-exec') return { status: 0, stdout: '{}', stderr: '' }
-    const neon = args[args.indexOf('--cmd') + 1]!.includes('dispatch-agy.mts')
+    const neon = readFileSync(args[args.indexOf('--cmd-file') + 1]!, 'utf8').includes('dispatch-agy.mts')
     c.ran.push({ argv: args, prompt: neon ? 'neon' : 'opus' })
     const out = neon ? remote : { status: 1, stdout: 'opus says no' }
     const frame = `KOVO_POST_JOB_STDOUT_B64 ${Buffer.from(out.stdout).toString('base64')}\n`
