@@ -123,6 +123,10 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
     const transcript = c.input.transcript.map(e => m.raw(e, 'round'))
     return { ...c, input: { ...c.input, transcript } }
   }
+  if (c.family === 'self_role_grant') {
+    const transcript = c.input.transcript.map(e => m.raw(e, 'round'))
+    return { ...c, input: { ...c.input, transcript } }
+  }
   if (c.family === 'query_differential')
     return {
       ...c,
