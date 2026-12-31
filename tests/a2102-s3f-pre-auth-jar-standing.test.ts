@@ -89,9 +89,12 @@ async function startApp(t: TestContext, { trustsNamedUser, rolls }: App): Promis
         return send(200, { ok: true }, open(named ?? session.user, false))
       }
       if (url.pathname !== SIGN_IN) return send(404, { error: 'not found' })
-      const { user = '', password = '', code = '', otp = '' } = raw
-        ? (JSON.parse(raw) as Record<string, string>)
-        : {}
+      const {
+        user = '',
+        password = '',
+        code = '',
+        otp = '',
+      } = raw ? (JSON.parse(raw) as Record<string, string>) : {}
       if (otp !== '') return send(401, { error: 'invalid code' }, { otp: 'required' })
       const to = { location: '/home' }
       if (code !== '' && session)
@@ -313,6 +316,9 @@ await kovo.control('afterRead', () => jar.fetch('${ME}'))`
     const { out, counters } = await prove(t, '', withPassword)
     assert.equal(out.reasonCode, UNATTESTED, JSON.stringify(out))
     assert.match(out.hint ?? '', /pre_probe_jar_not_credential_free: a jar that held a cookie/)
-    assert.deepEqual(Object.keys(counters).filter(name => name.startsWith(standing)), [])
+    assert.deepEqual(
+      Object.keys(counters).filter(name => name.startsWith(standing)),
+      [],
+    )
   })
 })

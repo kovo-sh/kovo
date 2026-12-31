@@ -59,9 +59,5 @@ export function signedInJarOf(
     denied.some(d => sameTarget(d, read)) &&
     sealed(read).custody?.wireCredentialAtoms.some(a => issued.has(a.valueHmac)) === true
   if (!hops.slice(at + 1).some(isOpened)) return null
-  return preProbeJarStandingOf(
-    custody.wireCredentialAtoms,
-    hops.map(sealed),
-    denied.map(sealed),
-  )
+  return preProbeJarStandingOf(custody.wireCredentialAtoms, hops.map(sealed), denied.map(sealed))
 }
