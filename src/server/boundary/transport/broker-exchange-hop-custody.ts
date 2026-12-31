@@ -112,6 +112,8 @@ export interface ExchangeHopState {
   loginRide: LoginRide
   /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
   identityBaseline: boolean
+  /** The cookies a renewal proof hop asks about: the jar absorbs those alone of its answer (`null`: no proof hop). */
+  renewalProofOnlyCookies: readonly ProofCookie[] | null
   includePersona: boolean
   addresses: PublicAddress[]
   outboundHeaders: StagedOutboundHeaders

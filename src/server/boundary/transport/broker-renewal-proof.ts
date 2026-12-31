@@ -6,7 +6,11 @@
  * the answer may speak for that one. The answer that identifies the persona proves the cookie; any other ends the session's
  * lineage. With no such page, or where the cookie does not reach it, nothing is asked and the cookie stays unattested.
  */
+import type { IncomingHttpHeaders } from 'node:http'
+import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
+import { custodySetCookieLines } from '../custody/set-cookie-lines.ts'
 import type { HopCookieBinding } from './broker-hop-cookie-merge.ts'
+import { parseSetCookieHeaderEntries } from './broker-jar-cookies.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
@@ -77,6 +81,31 @@ export function keepOnlyProofCookies(
     mergedCookies,
     jarCookieNames: binding.jarCookieNames.filter(name => mergedCookies.has(name)),
     vaultCookieNames: binding.vaultCookieNames.filter(name => mergedCookies.has(name)),
+  }
+}
+
+/**
+ * The `Set-Cookie` lines of a proof hop's answer by whether the persona's jar takes them, each as headers of their own.
+ * The app saw only the cookies `only` names, so it may answer as to a new browser: a device cookie, a language or an
+ * anti-forgery token it hands out would replace the one the persona holds. The jar takes a clear of an asked cookie, and
+ * its new value from a `2xx` (a single-use cookie is spent by the read); elsewhere that value may be a visitor's.
+ */
+export function splitRenewalProofSetCookies(
+  only: readonly ProofCookie[],
+  status: number,
+  headers: IncomingHttpHeaders,
+  url: URL,
+): { readonly stored: IncomingHttpHeaders; readonly refused: IncomingHttpHeaders } {
+  const lines = custodySetCookieLines(headers['set-cookie'])
+  const isKept = (line: string) =>
+    parseSetCookieHeaderEntries({ 'set-cookie': [line] }, url).some(
+      ({ action, entry }) =>
+        only.some(c => c.name === entry.cookie.name) &&
+        (action === 'delete' || isHttp2xxStatus(status)),
+    )
+  return {
+    stored: { 'set-cookie': lines.filter(isKept) },
+    refused: { 'set-cookie': lines.filter(line => !isKept(line)) },
   }
 }
 

@@ -813,6 +813,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       replaceableLogin: null,
       ...{ discardResponseCookies: false, crossSite: null, loginRide: 'whole' },
       identityBaseline: false,
+      renewalProofOnlyCookies: null,
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,
