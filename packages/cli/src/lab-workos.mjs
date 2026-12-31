@@ -441,4 +441,5 @@ export const WORKOS = Object.freeze({
   accounts,
   refuses,
   report,
+  warnings: () => [],
 })

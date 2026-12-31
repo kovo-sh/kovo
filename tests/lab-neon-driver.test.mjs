@@ -161,7 +161,7 @@ test('the block without `auth` gives the driver its two hosts, and nothing of Ne
   const model = { services: { db: { healthcheck }, app: { depends_on: { db: {} } } } }
   assert.deepEqual(entry.container(on, model).service.environment, {})
   assert.deepEqual(checkServicesLab(services, model), { kind: 'fine' })
-  const [{ note, untested }] = serviceReports(services, [])
+  const [{ note, untested }] = serviceReports(services, [], 'plain')
   assert.match(note, /^Neon's database driver: .*postgresql:\/\/<user>:<password>@ep-kovo-lab\./)
   assert.ok(!/Better Auth|lab-db-pw/.test(note))
   assert.ok(!untested.some(what => /sign-in|driver'?s? own/.test(what)))

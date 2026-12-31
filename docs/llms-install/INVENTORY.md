@@ -359,7 +359,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - NE-13 [ref:neon] Neon's own driver: how to tell it, the block and the address for the app. «**Neon's own driver**: `@neondatabase/serverless`, `drizzle-orm/neon-http`» «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app»
 - NE-14 [ref:neon] An app with both; which client the migration tools take. «**An app can have both.**» «`drizzle-kit` takes `pg` when it is installed»
 - NE-15 [ref:neon] What the driver's part refuses, and whose words those are. «An error that starts with `Kovo refused` comes from the lab» «`authToken` of the driver» «a second database or project at Neon»
-- NE-04 [ref:neon] Kovo's own browser cannot sign in to such an app yet, and what to tell the user. «**Kovo's own browser cannot sign in to such an app yet.**» «Whether one user can reach the data of another stays untested.»
+- NE-04 [ref:neon] `secureAddress` belongs to the block, and where the guide says what it changes. «**`secureAddress` is part of it.**» «"secureAddress": true,» «"When the app needs a secure address"»
 - NE-05 [ref:neon] The block, the address and the cookie secret for the app. «NEON_AUTH_BASE_URL: https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth» «NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}»
 - NE-06 [ref:neon] Organizations come from the tenants, roles from the privilege. «Each `tenant` is then one» «every other one is `member`»
 - NE-07 [ref:neon] The order of starting; a seed finds accounts and organizations. «**Kovo sets the order.**» «So a seed finds the accounts»

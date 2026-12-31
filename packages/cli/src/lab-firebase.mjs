@@ -186,6 +186,7 @@ export const FIREBASE = Object.freeze({
   accounts: labFirebaseAccounts,
   refuses,
   report,
+  warnings: () => [],
 })
 
 /**
