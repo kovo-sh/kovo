@@ -17,7 +17,6 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-// @ts-expect-error untyped zero-dependency CLI module
 import { compareVersions } from '../packages/cli/src/version.mjs'
 
 /** The time a request gets, as in `idp-shape-drift.mts`. */
