@@ -44,6 +44,7 @@ import type {
 } from '../primitives/obligation-types.ts'
 import { HTTP_NOT_MODIFIED } from '../evidence-view/wire-completeness.ts'
 import { boundedContains } from '../support/bounded-contains.ts'
+import { requestPathSegments } from '../support/object-address.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import {
   foldSealedOutcome,
@@ -795,14 +796,18 @@ export function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birt
   return h
 }
 
+/** RFC 9110 15.4.1: `300 Multiple Choices` serves a representation list (no redirect target required). */
+const HTTP_MULTIPLE_CHOICES = 300
+
 /**
- * Whether `arm`'s wire status may stand on a served view: a `2xx`, a `304` (the view the caller already holds) or no
- * readable final status. Any other status (a login redirect, a `4xx` refusal, a `5xx`) shows no collection.
+ * Whether `arm`'s wire status may stand on a served view: a `2xx`, a `300` (representation list), a `304` (the view the
+ * caller already holds) or no readable final status. Any other status (a redirect, a `4xx` refusal, a `5xx`) shows no
+ * collection.
  */
 function mayShowView(p: FactEvidenceProjection, arm: CustodyArm): boolean {
   const o = foldStatus(p.view.read(p.view.status(arm.ref)))
   if (o.kind === 'ambiguous') return o.band !== 'client'
-  return o.kind === 'ok' || o.status === HTTP_NOT_MODIFIED
+  return o.kind === 'ok' || o.status === HTTP_NOT_MODIFIED || o.status === HTTP_MULTIPLE_CHOICES
 }
 
 /**
@@ -858,19 +863,33 @@ function routedSegments(arm: CustodyArm): readonly string[] {
   return out
 }
 
-/**
- * Veto polarity of `bindsServerMintedHandleAtSlot`: only the path addresses an entity (CE-01), so only the path is
- * read. `arm` is under the parent `h` when `h` is the segment right after the create's collection, every earlier segment
- * a create route literal in create order. The query, body and headers never rule a read in or out: a repeated key or
- * an undecoded body neither hides the parent's own listing nor turns another path into it (R3-05 `c60-e301af462a`).
- */
-function underParent(create: CustodyArm, arm: CustodyArm, h: EntityHandle): boolean {
-  const [route, own] = [routedSegments(create), routedSegments(arm)]
+function matchesParentSlot(
+  route: readonly string[],
+  own: readonly string[],
+  h: EntityHandle,
+): boolean {
   const collection = route.at(-1)
   const at = collection === undefined ? -1 : own.indexOf(collection)
   if (at < 0 || own[at + 1] !== String(h.value)) return false
   let from = 0
   return own.slice(0, at).every(segment => (from = route.indexOf(segment, from) + 1) > 0)
+}
+
+/**
+ * Veto polarity of `bindsServerMintedHandleAtSlot`: only the path addresses an entity (CE-01), so only the path is
+ * read. `arm` is under the parent `h` when `h` is the segment right after the create's collection, every earlier segment
+ * a create route literal in create order — checked against both the exact create segments `bindsServerMintedHandleAtSlot`
+ * reads and their leniently-routed form so `credit => veto` holds on every create path. The query, body and headers
+ * never rule a read in or out: a repeated key or an undecoded body neither hides the parent's own listing nor turns
+ * another path into it (R3-05 `c60-e301af462a`).
+ */
+function underParent(create: CustodyArm, arm: CustodyArm, h: EntityHandle): boolean {
+  const own = routedSegments(arm)
+  const exact = requestPathSegments(create.fact.pathAndQuery)
+  return (
+    (exact !== null && matchesParentSlot(exact, own, h)) ||
+    matchesParentSlot(routedSegments(create), own, h)
+  )
 }
 
 function judgeBirth(

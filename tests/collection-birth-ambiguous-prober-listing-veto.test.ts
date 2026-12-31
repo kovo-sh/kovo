@@ -367,6 +367,14 @@ describe('a prober request vetoes a birth only when it was served under the pare
     test(`FP: a served empty listing on ${pathAndQuery} vetoes`, () => {
       assert.equal(verdict(41, { pathAndQuery, ...EMPTY_LISTING }), SHARED.reject)
     })
+    test(`FP: a 300 Multiple Choices representation list on ${pathAndQuery} vetoes`, () => {
+      const extra = {
+        pathAndQuery,
+        status: 300,
+        responseBody: '{"items":[],"choices":["/api/projects/41/tasks?format=json"]}',
+      }
+      assert.equal(verdict(41, extra), SHARED.reject)
+    })
     // Its body is unread, so the earlier first-sight check of the child already refuses it.
     test(`FP: a 304 revalidation on ${pathAndQuery} never confirms`, () => {
       const extra = { pathAndQuery, status: 304, responseHeaders: {}, responseBody: '' }
@@ -392,4 +400,19 @@ describe('a prober request vetoes a birth only when it was served under the pare
     }
     assert.equal(verdict(41, extra), SHARED.reject)
   })
+})
+
+describe('r305-c60-e301af462a-birth-create-route-300-veto-fp review pin replays through kernel.evaluateCausalProof', () => {
+  const kernel = createKernel()
+  const url = new URL(
+    './parity/corpus/r305-c60-e301af462a-birth-create-route-300-veto-fp.json',
+    import.meta.url,
+  )
+  const { causalSealerPins } = JSON.parse(readFileSync(url, 'utf8')) as SealerCorpus
+  for (const pin of causalSealerPins)
+    test(`${pin.side === 'fp' ? 'FP' : 'TP'}: ${pin.id}`, () => {
+      const r = kernel.evaluateCausalProof(pin.request)
+      const code = r.ok ? 'confirmed' : 'cause' in r.unsat ? r.unsat.code : r.unsat.reason
+      assert.equal(code, pin.side === 'fp' ? 'collection_shared_with_prober' : 'confirmed')
+    })
 })
