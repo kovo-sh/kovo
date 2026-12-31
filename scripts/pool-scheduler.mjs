@@ -88,6 +88,7 @@ import { formatCpuPressureRank } from './lib/pool-cpu-pressure-rank.mts'
 import { formatGateRank } from './lib/pool-gate-rank.mts'
 import { isGateUnitRole } from './lib/gate-unit-cache-store.mts'
 import { NODE_NAME_RE, PoolConfigError, loadPoolConfig, validateRemoteRepoDir } from './lib/pool-registry.mts'
+import { receivedJobCost } from './lib/pool-job-cost.mts'
 import { JOB_PROFILES, leaseTtlMs } from './lib/pool-profiles.mjs'
 import { readUsageQuota } from './lib/pool-disk-quota.mjs'
 import {
@@ -156,6 +157,7 @@ export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs pick --job <kind> [--json] [--ssh-timeout-ms <ms>] [--no-lease] [--dry-run]
       [--lease-pid <pid>] [--node-name <name>]... [--exclude-node <name>] [--require-cap <cap>]
       [--min-headroom <ratio>] [--priority critical|high|normal|low|p0..p3] [--job-id <id>]
+      [--cores <n> --ram-gb <n>]
       [--wait-id <id> [--wait-since <ms>] [--wait-asks first|more]]
   node scripts/pool-scheduler.mjs release --lease-id <id> [--json]
   node scripts/pool-scheduler.mjs renew --lease-id <id> [--json]
@@ -177,6 +179,7 @@ Load-aware placement across the compute pool (KOVO_COMPUTE_POOL, else
 Job kinds: ${Object.keys(JOB_PROFILES).join(', ')}.
 pick records a cross-process placement lease (leaseId) in \${KOVO_STATE_DIR:-~/.config/kovo}/pool-leases.json
 (KOVO_POOL_LEASES_PATH overrides, KOVO_POOL_LEASES_OFF=1 disables); the lease pid defaults to the caller (ppid).
+--cores / --ram-gb state this one job's cost instead of its kind's; such picks spread evenly over the nodes with room.
 Docker kinds need >= 25 GiB free disk + room under the container ceiling; status shows the Claude usage-quota tier.
 gc prunes builder cache + orphan dev.kovo.lab=1 networks/volumes on idle nodes below 45 GiB free disk.
 pick exit: 0 placed, ${WAIT_EXIT_CODE} wait (pool saturated / no eligible node / lease ledger unavailable), ${USAGE_EXIT_CODE} usage error.
@@ -219,6 +222,9 @@ export function parseCliArgs(argv) {
     leaseId: undefined,
     requiredCap: undefined,
     minHeadroom: undefined,
+    cores: undefined,
+    ramGb: undefined,
+    cost: undefined,
     priority: undefined,
     waitId: undefined,
     waitSince: undefined,
@@ -275,6 +281,8 @@ export function parseCliArgs(argv) {
       if (!/^(?:0(?:\.\d{1,6})?|1(?:\.0{1,6})?)$/.test(v)) throw new PoolConfigError(`--min-headroom must be a ratio 0..1 (got "${v}")`)
       opts.minHeadroom = Number(v)
     }
+    else if (flag === '--cores') opts.cores = take()
+    else if (flag === '--ram-gb') opts.ramGb = take()
     else if (flag === '--priority') opts.priority = pickLane(take())
     else if (flag === '--wait-id') opts.waitId = take()
     else if (flag === '--wait-since') opts.waitSince = Number(take())
@@ -293,6 +301,12 @@ export function parseCliArgs(argv) {
     if (n !== undefined && !NODE_NAME_RE.test(n)) throw new PoolConfigError(`invalid node name ${JSON.stringify(n)}`)
   }
   if (opts.minHeadroom !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--min-headroom applies to pick only')
+  try {
+    opts.cost = receivedJobCost(opts.cores, opts.ramGb)
+  } catch (err) {
+    throw new PoolConfigError(err.message)
+  }
+  if (opts.cost !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--cores / --ram-gb apply to pick only')
   if (opts.priority !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--priority applies to pick only')
   if (opts.jobId !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--job-id applies to pick only')
   try {
@@ -403,15 +417,16 @@ let memoryLeaseStore = null
  * post-job saturated fallback's dispatcher headroom). A disabled file ledger falls back to a
  * process-local memory store; a ledger I/O error (a coded fs / lock-busy error) is a `lease_ledger_unavailable` wait,
  * never a lease-less placement. Any other throw (a TypeError, an unknown job kind) is a bug: it propagates, so a
- * polling caller fails instead of waiting forever. `wait`: the job's wait across its picks (null: this is the only one).
+ * polling caller fails instead of waiting forever. `cost`: what this job costs instead of its kind's profile, for the fit
+ * check and the lease (pool-job-cost). `wait`: the job's wait across its picks (null: this is the only one).
  */
 export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
-  const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap, wait = null, jobId } = opts
+  const { job, dryRun = false, noLease = false, leasePid, nodeName, excludeNode, requiredCap, wait = null, jobId, cost } = opts
   const pins = opts.nodeNames ?? (nodeName ? [nodeName] : [])
   const env = leaseOpts.env ?? process.env
   const priority = pickLane(opts.priority, env) // fleet lane: --priority, else KOVO_JOB_PRIORITY, else normal
   const floor = { priority, ...(opts.minHeadroom === undefined ? {} : { minHeadroom: opts.minHeadroom }) }
-  const prof = resolveProfile(job)
+  const prof = cost ? { ...resolveProfile(job), ...cost } : resolveProfile(job)
   const is = (n, x) => n.name === x || n.host === x || (x === 'local' && n.local)
   const all = Array.isArray(state) ? state : state?.nodes ?? []
   const workloadClass = prof.workloadClass ?? 'worker'
@@ -453,7 +468,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, env })
     reserveDemandLine = view.line
     const among = (cands) => selectNode(withContainerReservations(cands, leases, now), job, view.inflight,
-      { lastPlacedAt, requiredCap, gateDemand, ...floor })
+      { lastPlacedAt, requiredCap, gateDemand, profile: prof, evenly: cost !== undefined, ...floor })
     for (const p of pins.length > 1 ? pins : []) {
       const d = among(open.filter((n) => is(n, p)))
       if (d.action === 'place') return d

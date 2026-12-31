@@ -18,10 +18,12 @@ import type { DeclaredRouteReader } from './declared-route-words.ts'
 import {
   formPageValuesOf,
   handedNothingTo,
+  handedValuesOf,
   isIncomparable,
   type OwnStateReader,
 } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
+import { isRecordAddressing } from './record-id-handover.ts'
 
 export type SafeReadHandover =
   /** No value the probe sent came from the read. */
@@ -31,6 +33,11 @@ export type SafeReadHandover =
    * probe submits or reads as nothing a server issues.
    */
   | { readonly kind: 'form_or_non_capability' }
+  /**
+   * Each value the probe took from it is the id of a record, wherever the read shows it, and the probe only addressed that
+   * record by it (`isRecordAddressing`), whatever state each ran on.
+   */
+  | { readonly kind: 'inert_listing_record_ids' }
   /** It handed on a value that may redeem something, or the host cannot tell (fail closed). */
   | { readonly kind: 'issued_capability_handover' }
 
@@ -114,8 +121,11 @@ export function safeReadHandoverOf(
 ): SafeReadHandover {
   if (handedNothingTo(read, probe, routes, isKnown)) return { kind: 'none' }
   const values = formPageValuesOf(read, probe, routes, isKnown)
-  return values !== null && isFormAtWork(read, probe, values)
-    ? { kind: 'form_or_non_capability' }
+  if (values !== null && isFormAtWork(read, probe, values))
+    return { kind: 'form_or_non_capability' }
+  const handed = handedValuesOf(read, probe, routes) ?? []
+  return handed.length > 0 && isRecordAddressing(read, probe, handed)
+    ? { kind: 'inert_listing_record_ids' }
     : { kind: 'issued_capability_handover' }
 }
 
@@ -124,6 +134,7 @@ export function handsOverCapability(handover: SafeReadHandover): boolean {
   switch (handover.kind) {
     case 'none':
     case 'form_or_non_capability':
+    case 'inert_listing_record_ids':
       return false
     case 'issued_capability_handover':
       return true

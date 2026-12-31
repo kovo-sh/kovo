@@ -373,8 +373,9 @@ export async function judgeCopiedReads(engine, { repo, root, files }) {
 }
 
 /**
- * @typedef {{ kind: 'read', normalized: import('./lab-network.mjs').RunResult, envTexts: Buffer[] }} ReadLab `envTexts`: what the env
- *   files of `bound.args` say, in their order
+ * @typedef {{ kind: 'read', normalized: import('./lab-network.mjs').RunResult, envTexts: Buffer[], opened: Seen['opened'],
+ *   names: Record<string, string> }} ReadLab `envTexts`: what the env files of `bound.args` say, in their order; `opened`: every file
+ *   Compose read; `names`: what `namesFor` gave for them
  * @typedef {{ kind: 'refused', fixBy: 'compose_file', services: import('./lab-boot-result.mjs').FailedLabService[],
  *   hint: string }} RefusedLab Kovo refuses it for what it says, so a lab that runs from it stops too
  * @typedef {{ kind: 'changed', file: string }} ChangedLab two looks did not agree, which says nothing against the lab
@@ -386,8 +387,10 @@ export async function judgeCopiedReads(engine, { repo, root, files }) {
  * @param {import('./lab-network.mjs').LabEngine} engine
  * @param {{ home: string, bound: import('./lab-repo-config.mjs').BoundLab, root: string, composeFile: string,
  *   onDownload: import('./lab-own-images.mjs').OnDownload, clock: { now: () => number, sleep: (ms: number) => Promise<void> },
- *   onWait: (label: string) => void, copyAgain: () => Promise<import('./setup-windows.mjs').LabSource> }} lab `root`: the app's folder
- *   as the engine sees it; `composeFile`: the lab file, relative to it with `/`; `onWait` hears once which file Kovo waits for;
+ *   onWait: (label: string) => void, copyAgain: () => Promise<import('./setup-windows.mjs').LabSource>,
+ *   namesFor: (texts: string[]) => Record<string, string> }} lab `namesFor`: the variables with the lab's own names
+ *   (`lab-own-names.mjs`), for the files that say this; `root`: the app's folder as the engine sees it;
+ *   `composeFile`: the lab file, relative to it with `/`; `onWait` hears once which file Kovo waits for;
  *   `copyAgain` brings the engine's copy of the app up to date
  * @returns {Promise<(ReadLab & { leftMs: number }) | RefusedLab | { kind: 'still_changing', hint: string }
  *   | { kind: 'not_ready', fixBy: 'network' | 'this_computer', hint: string }
@@ -395,8 +398,13 @@ export async function judgeCopiedReads(engine, { repo, root, files }) {
  *   to start; `still_changing`: it left nothing, and what runs of the lab goes on; `not_ready`: the image Kovo's helper needs is
  *   missing; `blocked`: the engine's copy could not be made again
  */
-export async function readLabFile(engine, { home, bound, root, composeFile, onDownload, clock, onWait, copyAgain }) {
+export async function readLabFile(engine, { home, bound, root, composeFile, onDownload, clock, onWait, copyAgain, namesFor }) {
   const { repo, project, args } = bound
+  /** What each file said last. @type {Map<string, string>} */
+  const said = new Map()
+  const keep = (/** @type {string} */ path, /** @type {Buffer} */ bytes) => void said.set(path, bytes.toString('utf8'))
+  const names = () => namesFor([...said.values()])
+  const named = () => ({ ...bound, env: { ...bound.env, ...names() } })
   const api = /^[A-Za-z]:[\\/]/.test(root) ? win32 : posix
   const onHost = (/** @type {string} */ path) => join(repo, ...api.relative(root, path).split(api.sep))
   const forEngine = (/** @type {string} */ path) => api.join(root, ...relative(repo, path).split(sep))
@@ -408,7 +416,8 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
   /** @type {ParseYaml} */
   const parse = (yaml, own) => {
     const call = ['-p', project, '--project-directory', api.dirname(forEngine(composePath)), '-f', '-', ...envArgs([...own.map(forEngine), ...given])]
-    return labCompose(engine, bound, { args: call, env: bound.env, held: false })(['config', '--format', 'json'], { input: Buffer.from(yaml) })
+    const compose = labCompose(engine, bound, { args: call, env: named().env, held: false })
+    return compose(['config', '--format', 'json'], { input: Buffer.from(yaml) })
   }
   // The Kovo VM has a copy too, but Compose runs on this computer there.
   const isCopy = api.resolve(root) !== resolve(repo)
@@ -416,7 +425,7 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
   let copied = null
   /** @returns {Promise<JudgedReads | EditedLab>} */
   const judge = async () => {
-    const here = await judgeLabReads(parse, lab)
+    const here = await judgeLabReads(parse, lab, keep)
     if (!isCopy) return here
     copied ??= here
     const file = changedFile(repo, copied, here)
@@ -446,7 +455,7 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
    */
   const readCopies = async seen => {
     const copies = copyFolder({ home, project, repo, border: lab.border, root })
-    const compose = (/** @type {string[]} */ call) => labCompose(engine, bound, { args: call, env: bound.env, held: true })
+    const compose = (/** @type {string[]} */ call) => labCompose(engine, bound, { args: call, env: named().env, held: true })
     /** @type {string | null} */
     let left = null
     /** @type {ParseYaml} `own`: copies */
@@ -459,6 +468,7 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
       (yaml, own) => parseCopy(yaml, own.map(copies.at)),
       lab,
       (path, bytes) => {
+        keep(path, bytes)
         if (copies.has(path)) copies.put(path, bytes)
         else left ??= shownIn(repo, path)
       },
@@ -482,14 +492,14 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
     const read = await compose(call)(['config', '--format', 'json'], { gives: copies.gives })
     if (read.code !== 0) return { kind: 'rejected' }
     const normalized = { ...read, stdout: JSON.stringify(copies.inApp(JSON.parse(read.stdout))) }
-    return { kind: 'read', normalized, envTexts: textsOf(judged) }
+    return { kind: 'read', normalized, envTexts: textsOf(judged), opened: judged.opened, names: names() }
   }
   /** Judge, let Compose read, judge again. @returns {Promise<ReadLab | RefusedLab | ChangedLab | EditedLab>} */
   const look = async () => {
     const before = await judge()
     if (before.kind === 'edited') return before
     // Compose does not get what Kovo refuses, not even when it is about to change.
-    const normalized = before.kind === 'refused' ? null : await labCompose(engine, bound)(['config', '--format', 'json'])
+    const normalized = before.kind === 'refused' ? null : await labCompose(engine, named())(['config', '--format', 'json'])
     const after = await judge()
     if (after.kind === 'edited') return after
     const other = changedFile(repo, before, after)
@@ -499,13 +509,13 @@ export async function readLabFile(engine, { home, bound, root, composeFile, onDo
     if (normalized === null || before.kind === 'refused') return changed(replaced ?? composeFile)
     if (after.kind === 'refused') return changed(replaced ?? after.where)
     // Compose says itself what it cannot read.
-    const rejected = { kind: /** @type {const} */ ('read'), normalized, envTexts: [] }
+    const rejected = { kind: /** @type {const} */ ('read'), normalized, envTexts: [], opened: after.opened, names: names() }
     if (before.kind === 'unread' || after.kind === 'unread') {
       if (replaced !== null || before.kind !== after.kind) return changed(replaced ?? composeFile)
       return normalized.code === 0 ? refused(null, `${after.reason}. Fix the file, then retry.`) : rejected
     }
     if (replaced === null && normalized.code !== 0) return rejected
-    if (replaced === null && after.times === before.times) return { kind: 'read', normalized, envTexts: textsOf(after) }
+    if (replaced === null && after.times === before.times) return { ...rejected, envTexts: textsOf(after) }
     const read = await readCopies(after)
     if (read.kind !== 'rejected') return read
     return normalized.code === 0 ? changed(composeFile) : rejected

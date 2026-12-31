@@ -181,7 +181,7 @@ test("a warning is told on its own, and Kovo's own variable in it is still read"
   for (const env of ['P=zqplum$zqorchid\n', 'P=zqplum${X:?$zqorchid}\nQ="blank string"\n']) {
     const { answer } = await told(t, { env, stderr, code: 0 })
     assert.match(answer.stderr, /\nnetwork x is new$/)
-    const lab = { text: '', shown: LAB_COMPOSE_FILE, envFiles: [] }
+    const lab = { text: '', shown: LAB_COMPOSE_FILE, envFiles: [], names: {} }
     const read = readLabModel({ ...answer, stdout: '{"services":{}}' }, lab)
     assert.match(read.hint, /KOVO_SIGNIN_URL/)
   }

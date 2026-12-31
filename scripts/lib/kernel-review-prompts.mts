@@ -31,6 +31,9 @@ export const reproScriptLines = (base: string): string[] => [
   `  processes, network or writes, ${REPRO_TIMEOUT_MS}ms). It imports from <repo-root> (process.argv[2]), exits 0 and prints`,
   '  `{"confirmed": true|false}` as its LAST stdout line (true = the transcript confirms in that tree). An FP must confirm at',
   `  HEAD and not at ${base}; a \`lost_real_catch\` replays the real violation and must confirm at ${base} and not at HEAD.`,
+  '- ALWAYS write a script you run yourself to a file first (a `.mjs` under `$KOVO_SCRATCH` when it is set, else in a new',
+  '  `mktemp -d` directory outside the worktree) and run `node <file>`. NEVER pass its source inline in a shell command (`node -e`,',
+  '  `node --eval`, `node -p`, or source piped to `node`). Bound its loops and data: the session, with all it starts, runs under a memory cap.',
 ]
 /** The default repair of a rejected kernel change, stated alike to every author session. */
 export const DEFAULT_REPAIR_LINES: readonly string[] = Object.freeze([

@@ -15,6 +15,7 @@ export interface MemCapConfig {
   readonly memTier: string
   readonly slice: string
   readonly sliceMax: string | null
+  readonly sliceMaxBytes: number | null
 }
 /** The slice of a `createMemCap()` handle the dry-run plan reads. */
 export interface MemCap {
@@ -50,3 +51,34 @@ export declare function wrapInvocation<
   readonly args: string[]
   readonly env: Record<string, string | undefined>
 }
+type Invocation = {
+  readonly command: string
+  readonly args: readonly string[]
+  readonly env: Env
+}
+/** A wrapped child's unit; `finish` stops its tracker. */
+export interface MemCapScope {
+  readonly unit: string
+  readonly tracker: { start(): void }
+}
+/** What `createMemCap()` returns: the plan's view plus the wrap / finish pair around one child. */
+export interface MemCapController extends MemCap {
+  wrap(
+    inv: Invocation,
+    role?: string,
+  ): {
+    readonly inv: { command: string; args: string[]; env: Record<string, string | undefined> }
+    readonly scope: MemCapScope | null
+  }
+  finish(
+    scope: MemCapScope | null,
+    exit: { readonly exitCode: number | null; readonly signal: NodeJS.Signals | null },
+  ): { readonly oom: boolean; readonly evidence: string | null }
+}
+export declare function createMemCap(o: {
+  readonly config: MemCapConfig
+  readonly env: Env
+  readonly run: (cmd: string, args: readonly string[]) => SpawnSyncReturns<string>
+  readonly worktree: string
+  readonly apply: boolean
+}): MemCapController

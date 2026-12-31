@@ -28,6 +28,7 @@ import { blamingDeadEngine, containerStops } from './lab-boot-diagnostics.mjs'
 import { LAB_FILE_GONE } from './lab-boot-result.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
+import { forgetEndedSessions } from './lab-down.mjs'
 import { currentOverride, EGRESS_SERVICE, GATE_IMAGE, groupBlockedHosts, readOverride, runtimeEgressReport } from './lab-egress.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { labRunning } from './lab-helpers.mjs'
@@ -35,13 +36,14 @@ import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-name
 import { closeLabToHost, labNetworkNames } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { askComposeVersion } from './lab-engine.mjs'
-import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
+import { labFilesOutside } from './lab-file-reads.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { dropLabModel, holdLabModel, mountAppPaths, mountsAsBefore, refusedMount } from './lab-app-mounts.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { getOwnImage } from './lab-own-images.mjs'
+import { foreignAddresses, foreignRefusal, readNamedLab, recordedLab } from './lab-own-names.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
@@ -181,7 +183,7 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
   for (const port of record.hostPorts)
     if (!(await hostPortOpen(port)))
       return { kind: 'down', reason: `The lab port 127.0.0.1:${port} is no longer forwarded from the Kovo VM.` }
-  if (record.restore !== null && (await lostSeededData(engine, repo, record.restore)))
+  if (record.restore !== null && (await lostSeededData(engine, repo, { origin: record.origin, restore: record.restore })))
     return { kind: 'down', reason: 'Part of the lab was restarted, which emptied the data it keeps in memory.' }
   if (record.restore !== null) {
     const { root, copied, override } = record.restore
@@ -206,13 +208,12 @@ async function isApart(engine, kovoId, network) {
 /**
  * Whether a lab that answers lost what its seeds wrote: under a `restart:` policy Docker brings the whole lab back after a
  * computer restart, so without this nothing would ever restore it. When compose or the engine does not say, the answer of
- * the app stands. @param {LabEngine} engine @param {string} repo
- * @param {NonNullable<NonNullable<ReturnType<typeof readLabRecord>>['restore']>} spec
+ * the app stands. @param {LabEngine} engine @param {string} repo @param {Parameters<typeof recordedLab>[1]} record
  */
-async function lostSeededData(engine, repo, spec) {
+async function lostSeededData(engine, repo, record) {
   const project = labProjectName(repo)
-  const lab = labCompose(engine, { repo, project, args: spec.args, env: {} })
-  const config = await lab(['-f', '-', 'config', '--format', 'json'], { input: Buffer.from(spec.override) })
+  const lab = labCompose(engine, recordedLab(repo, record))
+  const config = await lab(['-f', '-', 'config', '--format', 'json'], { input: Buffer.from(record.restore.override) })
   if (config.code !== 0 || config.stdout.trim() === '') return false
   const refill = await oneShotsToRefill(engine, project, JSON.parse(config.stdout))
   return refill.kind === 'known' && refill.services.length > 0
@@ -349,14 +350,16 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (compose.kind === 'unfit') return fail('validate', 'this_computer', [], compose.hint)
   const starting = { label: 'restarting the lab', step: 1, total: /** @type {number | null} */ (null) }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
-  const file = await readLabFile(engine, {
+  const file = await readNamedLab(engine, {
     home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload, clock: ctx,
     onWait: label => input.onProgress({ ...starting, label }), copyAgain: input.labSource,
-  })
+  }, { origin: record.origin, supabase: supabase.kind === 'on', appOf: () => ({ kind: 'app', origin: record.origin }) })
   if (file.kind === 'blocked') return notCopied(file)
   if (file.kind === 'not_ready') return fail('validate', file.fixBy, [], file.hint)
   // Nothing is wrong with the lab, so what runs of it goes on.
   if (file.kind === 'still_changing') return fail('validate', 'this_computer', [], file.hint)
+  if (file.kind === 'which_app' || file.kind === 'no_name')
+    return fail('validate', 'compose_file', [], file.kind === 'no_name' ? file.hint : file.reason)
   if (file.kind === 'refused') return refuse(fail('validate', file.fixBy, file.services, file.hint))
   const parseModel = normalized => {
     if (normalized.code !== 0) throw new Error(lastLine(normalized))
@@ -372,8 +375,13 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (policy.kind === 'refused') return refuse(fail('validate', 'compose_file', policy.services, policy.hint))
   const strict = checkFirebaseLab(firebase, model)
   if (strict.kind === 'refused') return refuse(fail('validate', 'compose_file', strict.services, strict.hint))
+  const foreign = foreignAddresses(model, { repo: hostRoot, project, composeFile: spec.composeFile, read: file })
+  if (foreign.length > 0) {
+    const { services, hint } = foreignRefusal(foreign)
+    return fail('validate', 'compose_file', services, hint)
+  }
   const folder = engineJoin(spec.root, spec.composeFile.split('/').slice(0, -1))
-  const held = holdLabModel(engine, input.home, bound, { folder, model, envTexts: file.envTexts })
+  const held = holdLabModel(engine, input.home, { ...bound, env: { ...env, ...file.names } }, { folder, model, envTexts: file.envTexts })
   const { lab } = held
   const volumes = await judgeKeptVolumes(engine, { project, model, root: spec.root, hostRoot })
   if (volumes.kind === 'refused') return refuse({ ...fail('validate', 'kovo', [], volumes.reason), fixes: volumes.fixes })
@@ -495,6 +503,9 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   // A lab of an older Kovo has no link yet, and without it the server takes this lab's containers for another app's.
   const linked = await linkLabExt(engine, kovo.id, project, record.projectId)
   if (linked.kind === 'failed') return fail('register', 'kovo', [], linked.reason)
+  // A `kovo lab down` that failed halfway leaves the record, and may have deleted the data.
+  const forgot = await forgetEndedSessions(input.rpc, input.home, project, record.projectId)
+  if (forgot.kind === 'failed') return fail('register', 'kovo', [], redactText(forgot.reason))
   // A move took Kovo off every network it was on, those of the lab's fakes too.
   const networks = new Map([spec.network, ...(moved?.kovoOn ?? [])].map(name => [name, spec.alias]))
   for (const p of probes)

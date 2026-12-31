@@ -52,7 +52,7 @@ import { recordStartedStack } from './stack-fingerprint.mjs'
 import { reusedDockerDown } from './sandbox-left.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
-import { keepGivenKey, keptKeyOutcome, modelKeyStep, wantsOtherKey } from './setup-kept-key.mjs'
+import { declineWaitingKey, keepGivenKey, keptKeyOutcome, modelKeyStep, wantsOtherKey } from './setup-kept-key.mjs'
 import { proxyNote } from './preflight.mjs'
 import { recordSignInFailure, settleSkippedSignIn } from './signin-failure.mjs'
 import {
@@ -360,6 +360,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     saveSetupState(home, (state = withAskedPlace(state, asked)))
     movePendingKey(home, asked)
   }
+  if (flags['found-key'] === 'no') state = await declineWaitingKey(ctx, home, state, deps)
   // No agent has driven setup: a terminal `--key-prompt` goes on through the later steps like plain `kovo setup`.
   // Decided here, before a pending Windows restart is handled.
   const keyPrompt = keyPromptMode(flags, state, interactive)
@@ -385,8 +386,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     const given = await keepGivenKey(ctx, home, state, flags, deps)
     if (given.kind === 'not_kept') {
       // `kovo status --json` reports it until it is fixed; with the key step passed, what that has recorded still counts.
-      const failure = { ...given.failure, at: new Date(ctx.now()).toISOString() }
-      if (!isPassed(state.steps.model_key)) state = recordSignInFailure(home, failure, ctx.now())
+      if (!isPassed(state.steps.model_key)) state = recordSignInFailure(home, given.failure, ctx.now())
       return emitTypedKeyIssue(ctx, recordEmit, flags, home, state, given.outcome)
     }
   }
@@ -651,7 +651,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     dropPendingKey(home, kept)
     return null
   }
-  if (isPassed(state.steps.model_key) && (keyReceived(home) || wantsOtherKey(home, state, flags))) {
+  if (isPassed(state.steps.model_key) && (keyReceived(home) || (await wantsOtherKey(ctx, home, state, flags, deps)))) {
     const stopped = await redoKey()
     if (stopped !== null) return stopped
   }

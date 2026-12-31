@@ -113,7 +113,10 @@ function appLab(
   const bound = { repo, project, args, env: {} }
   const onDownload = () => {}
   const check = async () => {
-    const read = await readLabFile(engine, { home, bound, root, composeFile: SHOWN, onDownload })
+    const read = await readLabFile(engine, {
+      ...{ home, bound, root, composeFile: SHOWN, onDownload },
+      namesFor: () => ({}),
+    })
     if (read.kind === 'refused') return read
     assert.equal(read.normalized.code, 0, read.normalized.stderr)
     const model = JSON.parse(read.normalized.stdout)
@@ -1059,7 +1062,10 @@ services:
       }
       writeFileSync(join(lab.beside, 'app.env'), `MARK=${MARKER}\n`)
       const read = () =>
-        readLabFile({ ...engine, compose }, { home, bound, root, composeFile: SHOWN, onDownload })
+        readLabFile(
+          { ...engine, compose },
+          { home, bound, root, composeFile: SHOWN, onDownload, namesFor: () => ({}) },
+        )
       const quiet = await read()
       exchanged.on = true
       const busy = await read()
@@ -1119,6 +1125,7 @@ test('the files that the lab files of the guide name are read', it, async t => {
         root,
         composeFile: SHOWN,
         onDownload,
+        namesFor: () => ({}),
       })
       assert.equal(read.kind, 'read', `${page}: ${read.hint}`)
     }

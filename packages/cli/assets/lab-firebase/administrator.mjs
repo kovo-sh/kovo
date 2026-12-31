@@ -15,7 +15,7 @@
 //   - The list has no `salt` and no `version` of a password.
 import { sign } from 'node:crypto'
 import { noAdministrator, noServiceAccount, notPermitted, OAuthRefusal, readFields, Refusal, wrongAdministrator } from './answers.mjs'
-import { isSignedBy, readJwt } from './jwt.mjs'
+import { isSignedBy, readJwt } from '../lab-sign-in/jwt.mjs'
 import { CLOCK_SECONDS } from './sessions.mjs'
 import { claimsText, emailAddress, lookupAnswer, pageAnswer, passwordByAdministrator, requestedUser, updateAnswer } from './users.mjs'
 

@@ -26,12 +26,14 @@ import {
   travellingCredentials,
 } from './kis-credential-slot-seal.ts'
 import { userPassHalvesOf } from './kis-fingerprint.ts'
+import { labelledTokensOf } from './kis-scrubbed-tokens.ts'
 import { isTrivialText, type KisTextWork } from './kis-text-work.ts'
 import {
   type BinarySecretScanResult,
   isShieldableMint,
   redactKeepingCanaries,
   scanKisBytes,
+  type ShieldedLabels,
 } from './kis-wire-fidelity.ts'
 
 declare const SEALED_CREDENTIAL_TEXT: unique symbol
@@ -73,7 +75,11 @@ export interface CapsuleValueSeal {
   /** Text with each credential of the capsule it spells replaced by that credential's fingerprint. */
   readonly sealText: (text: string) => SealedCredentialText
   /** Canary-shielded `redact()` (already sealed values survive it). */
-  readonly redact: (text: SealedCredentialText, keep?: readonly string[]) => string
+  readonly redact: (
+    text: SealedCredentialText,
+    keep?: readonly string[],
+    labels?: ShieldedLabels,
+  ) => string
   /** What a secret scan of recorded bytes finds: only `clean` ones persist. */
   readonly scanBytes: (bytes: Uint8Array) => BinarySecretScanResult
   /** Whether a header value is a credential: one by its own name (`isNamed`), or by its name on another exchange. */
@@ -93,6 +99,7 @@ const tokensOf = (text: string): readonly string[] => [
   ...(text.includes('eyJ') ? [...text.matchAll(JWT_RE)].map(([token]) => token) : []),
   // @syntactic-regex: redaction `KNOWN_CREDENTIAL_TOKEN_RE` — a shape `redact()` scrubs
   ...[...text.matchAll(KNOWN_CREDENTIAL_TOKEN_RE)].map(([token]) => token),
+  ...labelledTokensOf(text),
 ]
 /** A key relayed as half of a user-pass credential is a credential wherever else it is spelled. */
 const slotValuesOf = (value: string): readonly string[] => [value, ...userPassHalvesOf(value)]
@@ -256,7 +263,8 @@ export function capsuleValueSealOf(capsule: {
         sealTravellingCredentials(handled, travelling, travellingIn, canaries, sealSlot),
       )
     },
-    redact: (v, keep = []) => redactKeepingCanaries(v, [...keep, ...canaries], [], texts),
+    redact: (v, keep = [], labels = 'kept') =>
+      redactKeepingCanaries(v, [...keep, ...canaries], [], texts, labels),
     isCredentialLine: (value, isNamed) => isNamed || headerLines.has(value),
   }
   return seal

@@ -22,6 +22,7 @@ import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/st
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
+import { isBareLabel } from './kis-scrubbed-tokens.ts'
 import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 
 const PLACEHOLDER = '[redacted]'
@@ -38,17 +39,24 @@ function shieldSpans(text: string, live: number): (readonly [number, number])[] 
     .map(m => [m.index, m.index + m[0].length] as const)
 }
 
-/** A redacted hunk that swallowed shields: each shield kept, each non-shield run of the hunk one placeholder. */
-function rebuildHunk(deleted: string, live: number): string {
+/**
+ * What becomes of the bare label (`token=`) of a shielded value. `kept`: free text, where it holds no secret. `cut`: a plane
+ * of `name=value` pairs, whose own seal alone decides which name stays (one that did not decode live must not on replay).
+ */
+export type ShieldedLabels = 'kept' | 'cut'
+
+/** A redacted hunk that swallowed shields: each shield kept, each other run one placeholder, but for a `kept` label. */
+function rebuildHunk(deleted: string, live: number, labels: ShieldedLabels): string {
   if (shieldSpans(deleted, live).length === 0) return PLACEHOLDER
+  const kept = (run: string): string => (labels === 'kept' && isBareLabel(run) ? run : PLACEHOLDER)
   let out = ''
   let cursor = 0
   for (const [s, e] of shieldSpans(deleted, live)) {
-    if (s > cursor) out += PLACEHOLDER
+    if (s > cursor) out += kept(deleted.slice(cursor, s))
     out += deleted.slice(s, e)
     cursor = e
   }
-  return cursor < deleted.length ? `${out}${PLACEHOLDER}` : out
+  return cursor < deleted.length ? `${out}${kept(deleted.slice(cursor))}` : out
 }
 
 /** The placeholder `text` spells at `at` (the longest one, so no placeholder is read as a shorter prefix of it). */
@@ -76,6 +84,7 @@ function restoreOverwrittenShields(
   output: string,
   live: number,
   named: readonly string[],
+  labels: ShieldedLabels,
 ): string | null {
   const spans = shieldSpans(input, live)
   if (shieldSpans(output, live).length === spans.length) return output
@@ -104,7 +113,7 @@ function restoreOverwrittenShields(
             : -1
           : input.indexOf(seg, i + 1)
       if (end <= i) return null
-      if (placeholder === PLACEHOLDER) out += rebuildHunk(input.slice(i, end), live)
+      if (placeholder === PLACEHOLDER) out += rebuildHunk(input.slice(i, end), live, labels)
       else if (spans.some(([s, e]) => s < end && e > i)) return null
       else out += placeholder
       hunks.push([i, end])
@@ -154,6 +163,7 @@ export function redactKeepingCanaries(
   canaries: readonly string[],
   secrets: readonly NamedSecret[] = [],
   texts: KisTextWork = DIRECT_TEXT_WORK,
+  labels: ShieldedLabels = 'cut',
 ): string {
   if (!text) return text
   // A shield inside a named secret would hide that secret from its exact match: only a value the named secrets leave
@@ -171,7 +181,7 @@ export function redactKeepingCanaries(
   })
   const redacted = scrub(shielded)
   const named = secrets.map(s => s.placeholder).filter(p => p !== '')
-  let out = restoreOverwrittenShields(shielded, redacted, live.length, named) ?? redacted
+  let out = restoreOverwrittenShields(shielded, redacted, live.length, named, labels) ?? redacted
   live.forEach((c, i) => {
     out = out.split(shieldToken(i)).join(c)
   })

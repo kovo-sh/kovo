@@ -1,6 +1,7 @@
 // What the service says about an account, and the rules every way to make or change one shares.
 import { randomBytes } from 'node:crypto'
-import { isObject, Refusal } from './answers.mjs'
+import { isObject } from '../lab-sign-in/jwt.mjs'
+import { Refusal } from './answers.mjs'
 import { hashPassword } from './store.mjs'
 
 /** @typedef {import('./store.mjs').User} User */

@@ -73,7 +73,7 @@ export async function runHostExploreScript(
     input,
     io => {
       const [notes, exchanges] = [new Map<string, ProveScriptNote>(), [] as RecordedRoundExchange[]]
-      const { state, roundAbort, vmContext, scope, cleanupWarnings } = openRoundSandbox(
+      const sandbox = openRoundSandbox(
         core,
         core.runLedger.nextSessionSeq(),
         0,
@@ -84,12 +84,14 @@ export async function runHostExploreScript(
         io,
         cancel,
       )
+      const { state, roundAbort, vmContext, scope, cleanupWarnings, readOpenPages } = sandbox
       opened = state
       return {
         vmContext,
         clock: state.clock,
         scope,
         roundAbort,
+        readOpenPages,
         deferred: state.deferred,
         cleanupWarnings,
         notes,

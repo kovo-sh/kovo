@@ -56,6 +56,7 @@ import {
 import type { TicketPriority } from './merge-train-priority.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
 import { receivedPoolJobId } from './pool-critical-waiter.mts'
+import type { JobCost } from './pool-job-cost.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { sessionBusSh } from './session-bus-env.mts'
 
@@ -69,6 +70,18 @@ const isLane = (v: string | undefined): v is keyof typeof LANE_PRIORITY =>
 
 /** The id of the landing or pre-queue check that runs this suite and others (merge-stream.sh makes it); unset: none. */
 const DOCKER_LANE_JOB_ENV = 'KOVO_DOCKER_LANE_JOB_ID'
+
+/**
+ * What one suite books on its node; `merge-train-check` alone books a type check's 2 cores and 8 GB. Measured 2026-12-31
+ * on five workers, with a suite's processes and labelled containers summed:
+ *
+ *   peak memory (109 runs)              0.19 GB median, 0.6 GB p90, 2.0 GB most (MySQL)
+ *   a container without an owner label  up to 0.5 GB, not in that sum
+ *   average CPU (32 runs)               0.4 cores, 1.5 most
+ *
+ * Memory: the largest peak plus one container without a label.
+ */
+const SUITE_COST: JobCost = { cores: 1, ramGb: 2.5 }
 
 const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
@@ -304,6 +317,7 @@ function main(argv: readonly string[]): number {
       label: 'merge-docker-suite',
       jobKind: 'merge-train-check',
       requiredCap: values['require-podman'] ? 'podman' : null,
+      cost: SUITE_COST,
       writes: [],
     },
   }

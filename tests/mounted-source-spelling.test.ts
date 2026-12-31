@@ -117,13 +117,11 @@ describe('a source write whose path the app serves under the mount only', () => 
     ]
     assert.deepEqual(openRows([...MOUNTED, ...toMount]), closed)
   })
-  it('is open under the mount before anyone asked for it there, once the app answers beneath it', () => {
-    const at = 'DELETE /api/items/:id'
+  it('is open as spelled while nobody asked for it under the mount, whatever else answers beneath it', () => {
     const live: Sent = ['GET', '/api/users', 200]
-    const mounted = { source: [at], unsent: [[at, []]] }
-    assert.deepEqual(openRows([live], false), mounted)
-    assert.deepEqual(openRows([live, ['GET', '/items/7', 404]], false), mounted)
     const asSpelled = { source: [ROOT], unsent: [[ROOT, []]] }
+    assert.deepEqual(openRows([live], false), asSpelled)
+    assert.deepEqual(openRows([live, ['GET', '/items/7', 404]], false), asSpelled)
     assert.deepEqual(openRows([['GET', '/api/users', 404]], false), asSpelled)
     assert.deepEqual(openRows([live, ['GET', '/items', 403]], false), asSpelled)
   })

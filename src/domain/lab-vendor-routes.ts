@@ -29,6 +29,12 @@ export function labVendorEndpoint(host: string): LabVendorEndpoint {
     : { scheme: 'https', port: 443 }
 }
 
+/** The web origin of a registered host, where it answers. */
+export function labVendorOrigin(host: string): string {
+  const { scheme, port } = labVendorEndpoint(host)
+  return new URL(`${scheme}://${host}:${port}`).origin
+}
+
 /** One faked vendor host: a bare lowercase DNS name, and the vendor faking it (for messages only). */
 export interface LabVendorHost {
   readonly host: string
@@ -95,7 +101,12 @@ const vendorHost = z.object({
     .refine(h => h === LAB_OIDC_URL.hostname || isBareDnsHost(h), {
       message: 'A faked vendor host is not a bare lowercase DNS host name.',
     }),
-  vendor: z.string().trim().min(1).max(64),
+  /** Taken as it is: the name decides what the host may be sent, so another spelling is no name of a vendor. */
+  vendor: z
+    .string()
+    .min(1)
+    .max(64)
+    .refine(name => name === name.trim(), { message: 'A vendor name has spaces around it.' }),
   label: z.string().trim().min(1).max(64),
 })
 

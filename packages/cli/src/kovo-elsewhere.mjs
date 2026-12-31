@@ -162,21 +162,32 @@ export async function elsewhereAfterUninstall(ctx, home, progress) {
 export function askWhere(ctx, home) {
   /** @type {Set<string>} */
   const waiting = new Set()
+  /** @type {() => void} */
+  let onAsked
+  const asked = new Promise(resolve => (onAsked = () => resolve(undefined)))
   const started = ctx.now()
   const rows = whereChecks(ctx, home, async (name, answer) => {
     waiting.add(name)
-    const said = await answer()
-    waiting.delete(name)
-    return said
+    onAsked()
+    try {
+      return await answer()
+    } finally {
+      waiting.delete(name)
+    }
   }).then(made => made.map(row => ({ ...row, durationMs: Math.max(0, ctx.now() - started) })))
   // Who waits for them gets the error; until then it is no unhandled one.
   rows.catch(() => {})
   return {
     rows,
-    /** The rows, or null while a Docker has not answered. */
-    byNow: () => Promise.race([rows, Promise.resolve(null)]),
+    /** The rows, or null when a Docker was asked and has not answered. Kovo's own files are no Docker: it waits while they are read. */
+    byNow: async () => {
+      await Promise.race([rows, asked])
+      // All are asked in one go. An answer that is there already is taken in before the event loop turns.
+      await new Promise(resolve => setImmediate(resolve))
+      return waiting.size > 0 ? Promise.race([rows, null]) : rows
+    },
     waitText: () =>
-      `Still waiting for ${[...waiting].join(' and ') || 'the other Docker on this computer'} to say whether it holds a Kovo of ` +
+      `Still waiting for ${[...waiting].join(' and ')} to say whether it holds a Kovo of ` +
       'this home too. The checks above do not depend on it: stop this command if you do not want to wait.',
   }
 }

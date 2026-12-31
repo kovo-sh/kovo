@@ -221,7 +221,17 @@ export function dualHorizonCpuLoad(node, busyCores = measuredBusyCores(node)) {
 }
 
 /**
- * Headroom of one node after its reserve, live load (dualHorizonCpuLoad: busy cores floored by load1),
+ * Live CPU load of one node given its live leases. A `testsOnly` machine runs nothing but the pool's own test shards, so
+ * with no lease on it the 1-minute load average is only the tail of the shard that just ended: its busy-core sample
+ * stands alone (0 without one). With a lease, and on every other node, `dualHorizonCpuLoad`.
+ */
+export function leasedCpuLoad(node, inflight, busyCores = measuredBusyCores(node)) {
+  if (node.testsOnly === true && !(inflight?.jobs > 0)) return busyCores ?? 0
+  return dualHorizonCpuLoad(node, busyCores)
+}
+
+/**
+ * Headroom of one node after its reserve, live load (leasedCpuLoad: busy cores floored by load1),
  * predicted in-flight cost ({ cores, ramGb, jobs }), the live leases' undecayed `leasedCores` floor
  * (pool-lease-cpu-floor), the untracked heavy reserve, and the fast pressure ceilings (cpu / mem cap their ratios, IO caps the effective one).
  */
@@ -235,7 +245,7 @@ export function computeHeadroom(node, inflight = {}) {
   const heavyBurstCores = untrackedHeavyCores(node.heavyProcs, trackedJobs)
   const usableCores = node.nproc * (1 - reserve.coresRatio)
   const busyCores = measuredBusyCores(node)
-  const cpuLoad = dualHorizonCpuLoad(node, busyCores)
+  const cpuLoad = leasedCpuLoad(node, inflight, busyCores)
   const leasedCores = inflight?.leasedCores ?? 0
   const measuredCores = Math.max(cpuLoad, heavyBurstCores)
   const cpu = leaseCpuDemand({
@@ -376,13 +386,13 @@ export function selectCheckFloorNode(
 }
 
 /** One admitted node's whole load for one billed check shard (`checkFloorLoad`). */
-function checkFloorRow({ node, h, launchCores }, checksByNode) {
+function checkFloorRow({ node, h, inflight, launchCores }, checksByNode) {
   const sampled = measuredBusyCores(node) !== null || finite(node.load1) !== null
   return checkFloorLoad({
     node: node.name,
     nproc: node.nproc,
     usableCores: h.usableCores,
-    liveCores: sampled ? dualHorizonCpuLoad(node) : null,
+    liveCores: sampled ? leasedCpuLoad(node, inflight) : null,
     launchCores,
     running: checksByNode.get(node.name),
     shardCores: JOB_PROFILES['pre-enqueue-check'].cores,
@@ -435,7 +445,7 @@ function floorRows(nodes, inflightByNode, { lastPlacedAt, cleanHeldShards }) {
     const gates = Math.max(0, Number(inflight?.gates) || 0)
     const launchCores = Math.max(0, Number(inflight?.cores) || 0)
     const placedAt = Number(lastPlacedAt?.[node.name]) || 0
-    rows.push({ node, h, gates, launchCores, placedAt })
+    rows.push({ node, h, inflight, gates, launchCores, placedAt })
   }
   return { rows, rejected, floorChecks }
 }

@@ -194,12 +194,14 @@ export function captureCustodyManifest(params: {
   )
   const loginEntryRoutes = loginEntryRoutesOf(params.exchanges, refreshTuples)
   const loginRoutes = [...refreshTuples, ...loginEntryRoutes]
+  const redirectTargets = redirectTargetsOf(params.exchanges)
   return {
     v: 1,
     capturedAt: nowMs,
     refreshTuples,
     loginEntryRoutes,
     sessionEndRoutes: sessionEndRoutesOf(params.exchanges, authCookies, loginRoutes, nowMs),
+    ...(redirectTargets.length > 0 ? { redirectTargets } : {}),
     ...(schedule
       ? {
           expRefresh: {
@@ -232,6 +234,30 @@ function responseHeaderBag(exchange: CapturedExchange): Record<string, string> {
       typeof value === 'string' ? value : value.join(', '),
     ]),
   )
+}
+
+/** The method a client follows a redirect with (Fetch §4.4 step 12, RFC 9110 §15.4: only `307` / `308` keep every method). */
+function followedMethodOf(status: number, method: string): string {
+  const becomesGet =
+    status === 303 ? method !== 'HEAD' : (status === 301 || status === 302) && method === 'POST'
+  return becomesGet ? 'GET' : method
+}
+
+/** Where the capture's `3xx` answers pointed on the origin that gave them: path alone, never the query or fragment. */
+function redirectTargetsOf(exchanges: readonly CapturedExchange[]): CustodyTuple[] {
+  const targets = new Map<string, CustodyTuple>()
+  for (const exchange of exchanges) {
+    const status = exchange.status ?? 0
+    const at = capturedRoute(exchange)
+    const location = firstHeaderValue(exchange.responseHeaders, 'location')
+    if (at === null || !location || status < 300 || status > 399) continue
+    const to = URL.parse(location, at.url)
+    if (to === null || to.origin !== at.url.origin) continue
+    const { origin, method } = at.route
+    const target = { origin, method: followedMethodOf(status, method), path: to.pathname }
+    targets.set(routeKey(target), target)
+  }
+  return [...targets.values()]
 }
 
 /**

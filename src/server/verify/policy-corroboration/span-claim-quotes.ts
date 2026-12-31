@@ -8,6 +8,7 @@ import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
   STRING_LITERAL_MARK,
+  type VerifiedPolicyDisclaimerSpan,
 } from './span-attestor.ts'
 
 /** Where a quote may come from. Stated to the check when its report is refused, and it favors no verdict. */
@@ -78,4 +79,44 @@ export function unheldQuoteOf(quotes: readonly string[], texts: readonly string[
       .map(comparable)
       .some(wanted => wanted !== '' && held.some(text => text.includes(wanted)))
   return quotes.find(quote => !isHeld(quote)) ?? null
+}
+
+/** Fewer words than this name no actor or boundary, so they quote nothing in particular. */
+const POLICY_QUOTE_MIN_WORDS = 3
+
+/** Unicode word segmentation: it also finds the words of a script that puts no spaces between them. */
+const WORDS = new Intl.Segmenter('und', { granularity: 'word' })
+
+export type PolicyBoundaryQuoteCheck =
+  | { readonly kind: 'verified'; readonly span: VerifiedPolicyDisclaimerSpan }
+  | { readonly kind: 'decode_failed'; readonly detail: string }
+
+/** Whether `text` holds `quote` as whole words: `authorized access` is no quote of `unauthorized access`. */
+function holdsWholeWords(text: string, quote: string): boolean {
+  const edges = new Set([...WORDS.segment(text)].map(({ index }) => index)).add(text.length)
+  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1))
+    if (edges.has(at) && edges.has(at + quote.length)) return true
+  return false
+}
+
+/**
+ * The policy span that holds `quote` verbatim (line wrapping aside). Only `policySpans` can hold it, never the probe or
+ * cited code; a quote of too few words, or one no single span holds, fails closed as an unreadable report.
+ */
+export function verifyPolicyBoundaryQuote(
+  quote: string,
+  policySpans: readonly VerifiedPolicyDisclaimerSpan[],
+): PolicyBoundaryQuoteCheck {
+  const unwrapped = (text: string): string => text.trim().split(/\s+/).join(' ')
+  const wanted = unwrapped(quote)
+  const words = [...WORDS.segment(wanted)].filter(segment => segment.isWordLike).length
+  if (words < POLICY_QUOTE_MIN_WORDS)
+    return {
+      kind: 'decode_failed',
+      detail: `the policy quote has ${words} words; it needs at least ${POLICY_QUOTE_MIN_WORDS}`,
+    }
+  const span = policySpans.find(({ text }) => holdsWholeWords(unwrapped(text), wanted))
+  return span === undefined
+    ? { kind: 'decode_failed', detail: 'no cited policy span holds the policy quote verbatim' }
+    : { kind: 'verified', span }
 }

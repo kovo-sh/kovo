@@ -1,6 +1,6 @@
 // Custom tokens: the app's own server signs one with the service account key to say who a user is.
-import { isObject, Refusal } from './answers.mjs'
-import { isSignedBy, readJwt } from './jwt.mjs'
+import { isObject, isSignedBy, readJwt } from '../lab-sign-in/jwt.mjs'
+import { Refusal } from './answers.mjs'
 import { CLOCK_SECONDS } from './sessions.mjs'
 import { refuseReservedClaims } from './users.mjs'
 

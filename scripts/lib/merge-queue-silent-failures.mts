@@ -27,6 +27,7 @@ import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isEmptyImplementBranch } from './empty-implement-branch.mts'
+import { hostSystem, readMacCommands } from './host-counters.mts'
 import { OPERATOR_PARKED_STATUSES } from './merge-status.mts'
 import { flockHeld, repairClaimPath } from './kovo-dispatch-repair-claim.mts'
 import { foldInfraVerdict } from './merge-infra-verdict.mts'
@@ -536,8 +537,12 @@ export function silentFailureLines(s: SilentFailures): string[] {
   return lines
 }
 
-/** `ps` rows (pid, ppid, elapsed seconds, full args); a missing/failed `ps` is a hard error, never an empty table. */
+/**
+ * `ps` rows (pid, ppid, elapsed seconds, full args); a missing/failed `ps` is a hard error, never an empty table. Both
+ * systems print the arguments joined, so a path with a space reads the same on both: its last word still names the script.
+ */
 export function readConsumerTable(): ConsumerProcessRow[] {
+  if (hostSystem() === 'darwin') return macConsumerTable()
   const r = spawnSync('ps', ['-eo', 'pid=,ppid=,etimes=,args='], {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
@@ -551,6 +556,20 @@ export function readConsumerTable(): ConsumerProcessRow[] {
       rows.push({ pid: Number(m[1]), ppid: Number(m[2]), ageMs: Number(m[3]) * 1000, args: m[4] })
   }
   return rows.filter(p => p.pid !== process.pid)
+}
+
+function macConsumerTable(): ConsumerProcessRow[] {
+  let table: ReturnType<typeof readMacCommands>
+  try {
+    table = readMacCommands()
+  } catch (err) {
+    throw new Error(`strayConsumers: ps failed: ${(err as Error).message}`, { cause: err })
+  }
+  return [...table].flatMap(([pid, p]) =>
+    p.own && pid !== process.pid && p.args.includes(CONSUMER_SCRIPT)
+      ? [{ pid, ppid: p.ppid, ageMs: p.ageSec * 1000, args: p.args }]
+      : [],
+  )
 }
 
 /** Production deps (real fs/ps/git); every lock probe is read-only (`flockHeld`). */

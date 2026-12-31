@@ -171,83 +171,46 @@ describe('a numeric mount', () => {
   })
 })
 
-describe('a mount the whole origin showed, on a route nobody asked for beneath it', () => {
-  const READ = 'GET /import_items'
-  const numeric = (a: ReturnType<typeof app>) => {
-    for (const leaf of ['users', 'orders', 'notes']) a.send(`GET /en/123/${leaf}/`, 200)
+describe('a live mount, on a route nobody asked for beneath it', () => {
+  const [READ, WRITE] = ['GET /import_items', 'POST /import_items']
+  const mountedAt = (path: string, kind: ObservedMountKind) => (a: ReturnType<typeof app>) => {
+    a.mount(path, kind)
+    a.send('GET /ctx/users', 200)
+  }
+  const shownBy: Record<string, (a: ReturnType<typeof app>) => void> = {
+    'a served spec': mountedAt('/ctx', 'served_spec'),
+    'a root redirect': mountedAt('/ctx/', 'root_redirect'),
+    'a sign-in path': mountedAt('/ctx', 'auth_path'),
+    'an invariant number': a => {
+      for (const leaf of ['users', 'orders', 'notes']) a.send(`GET /en/123/${leaf}/`, 200)
+    },
   }
 
-  it('spells an unasked read and write beneath the invariant number', () => {
-    const a = app()
-    for (const op of [READ, 'POST /import_items', 'DELETE /items/:id']) a.source(op)
-    numeric(a)
-    assert.deepEqual(a.spellings(READ), ['GET /en/:id/import_items'])
-    assert.deepEqual(a.reads(), ['GET /en/:id/import_items'])
-    assert.deepEqual(a.unsent(), [
-      ['POST /en/:id/import_items', []],
-      ['DELETE /en/:id/items/:id', []],
-    ])
-    // A `404` as spelled keeps it there; the mounted read, once sent, stands for the bare one.
-    a.send('GET /import_items', 404)
-    assert.deepEqual(a.spellings('POST /import_items'), ['POST /en/:id/import_items'])
-    a.send('GET /en/123/import_items', 200)
-    assert.deepEqual(a.reads(), [])
-  })
-
-  for (const [kind, path] of [
-    ['served_spec', '/ctx'],
-    ['root_redirect', '/ctx/'],
-  ] as const)
-    for (const bare of ['unasked', '404'] as const)
-      it(`spells a route (${bare} as spelled) beneath a live ${kind}`, () => {
-        const a = app()
-        a.source(READ)
-        a.mount(path, kind)
-        if (bare === '404') a.send(READ, 404)
-        assert.deepEqual(a.spellings(READ), [], 'nothing answered beneath the mount yet')
-        a.send('GET /ctx/users', 404)
-        assert.deepEqual(a.spellings(READ), [], 'only a 404 beneath it')
-        a.send('GET /ctx/orders', 200)
-        assert.deepEqual(a.spellings(READ), ['GET /ctx/import_items'])
-        a.send('POST /ctx/import_items', 404)
-        assert.deepEqual(a.spellings(READ), [], 'the app has no such path there')
-      })
-
-  it('needs one mount: two that spell it differently, or a spec at the root, name none', () => {
-    const two = app()
-    two.source(READ)
-    for (const at of ['/a', '/b']) {
-      two.mount(at)
-      two.send(`GET ${at}/users`, 200)
-    }
-    assert.deepEqual(two.spellings(READ), [])
-    two.send('POST /b/import_items', 403) // an answer on the path itself still settles which
-    assert.deepEqual(two.spellings(READ), ['GET /b/import_items'])
-
-    const root = app()
-    root.source(READ)
-    numeric(root)
-    root.mount('/')
-    assert.deepEqual(root.spellings(READ), [])
-  })
-
-  it('leaves a route spelled with one live mount out of the other', () => {
-    const a = app()
-    a.source('GET /api/items')
-    a.mount('/api')
-    a.mount('/ctx')
-    a.send('GET /ctx/users', 200)
-    assert.deepEqual(a.spellings('GET /api/items'), [])
-  })
-
-  it('takes no page for a mount: a sign-in path, or a root redirect to a leaf', () => {
-    for (const kind of ['auth_path', 'root_redirect'] as const) {
+  for (const [by, show] of Object.entries(shownBy))
+    it(`stands as the source spells it: an unrelated answer beneath ${by} says nothing of it`, () => {
       const a = app()
-      a.source(READ)
-      a.mount('/login', kind)
-      a.send('GET /login/help', 200)
-      assert.deepEqual(a.spellings(READ), [], kind)
+      for (const op of [READ, WRITE]) a.source(op)
+      show(a)
+      const isAsSpelled = (why: string) => {
+        for (const op of [READ, WRITE]) assert.deepEqual(a.spellings(op), [], `${op} ${why}`)
+        assert.deepEqual(a.unsent(), [[WRITE, []]], why)
+      }
+      isAsSpelled('unasked')
+      assert.deepEqual(a.reads(), [READ])
+      a.send(READ, 404)
+      isAsSpelled('404 as spelled')
+    })
+
+  it('moves once the mounted path itself answers, and only to the mount that answered', () => {
+    const a = app()
+    a.source(READ)
+    for (const at of ['/a', '/b']) {
+      a.mount(at)
+      a.send(`GET ${at}/users`, 200)
     }
+    assert.deepEqual(a.spellings(READ), [])
+    a.send('POST /b/import_items', 403)
+    assert.deepEqual(a.spellings(READ), ['GET /b/import_items'])
   })
 
   it('leaves a route the root itself answers, and one without a literal segment', () => {
@@ -259,14 +222,14 @@ describe('a mount the whole origin showed, on a route nobody asked for beneath i
     for (const op of [READ, 'GET /:id']) assert.deepEqual(a.spellings(op), [], op)
   })
 
-  it('pairs a 404 as spelled only with a mount live in the same universe', () => {
+  it('pairs a 404 as spelled only with an answer on the mounted path in the same universe', () => {
     const a = app()
     a.source(READ)
     a.mount('/ctx')
     a.send(READ, 404)
-    a.send('GET /ctx/users', 200, null, { kind: 'fork', forkId: 'f1' })
+    a.send('POST /ctx/import_items', 403, null, { kind: 'fork', forkId: 'f1' })
     assert.deepEqual(a.spellings(READ), [])
-    a.send('GET /ctx/users', 200)
+    a.send('POST /ctx/import_items', 403)
     assert.deepEqual(a.spellings(READ), ['GET /ctx/import_items'])
   })
 })

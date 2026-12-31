@@ -138,6 +138,7 @@ import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
 import { roundUserPages } from './prove-playwright-page.ts'
+import { renderedDomReaderOf } from './prove-rendered-dom.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { appendChainHop, bindChainValueFromHop, declareRoundChain } from './prove-chain-ledger.ts'
 import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
@@ -267,6 +268,8 @@ export function openRoundSandbox(
   readonly browserCustody: ProveBrowserCustody
   /** The script's pending `setTimeout` timers (released with the phase that armed them). */
   readonly timers: RoundTimers
+  /** Read what the round's open pages show into the run's marker trace, before `roundAbort` closes them. */
+  readonly readOpenPages: () => Promise<void>
 } {
   const roundAbort = new AbortController()
   const openedAtMs = crossSiteHostNow() // `kovo.targetLogs({ since: 'round' })` (same host clock as exchange spans)
@@ -523,6 +526,7 @@ export function openRoundSandbox(
       ? { kind: 'scratch', scratch: { ...io.browserScratch, onCounter: core.onCounter } }
       : { kind: 'none' },
     emitCounter: (name, delta) => core.onCounter?.(name, delta),
+    readRenderedDom: renderedDomReaderOf(core, state),
     // Every root script page binds to the round's C-8 live witness ledger at its first `goto`.
     liveEntry: withLiveWitnessEntry(state, roundLiveEntry(state)),
   })
@@ -742,5 +746,9 @@ export function openRoundSandbox(
     assertNoSyncCapture('another async kovo.* capability')
     return roundGate(op)
   }
-  return { state, roundAbort, vmContext, scope, cleanupWarnings, browserCustody, timers }
+  const { readOpenPages } = userPages
+  return {
+    ...{ state, roundAbort, vmContext, scope, cleanupWarnings, browserCustody, timers },
+    readOpenPages,
+  }
 }
