@@ -19,6 +19,8 @@
  *   node scripts/check-repo-invariants.mts                 # every rule over this checkout, exit 0 / 1
  *   node scripts/check-repo-invariants.mts --root <dir>    # another tree (fixture repos)
  *   node scripts/check-repo-invariants.mts --only a,b      # a subset of rule ids (unknown id: exit 2)
+ *   node scripts/check-repo-invariants.mts --shard 1/2     # every 2nd discovered rule, from the 1st: parts 1/n .. n/n
+ *                                                          # hold every rule once (a part without a rule: exit 1)
  *   node scripts/check-repo-invariants.mts --json          # machine-readable report on stdout
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -33,6 +35,7 @@ import {
   resolveCanonicalPath,
   type PathMoveLedger,
 } from './lib/path-aliases.ts'
+import { parseStaticCheckShard, type StaticCheckShard } from './lib/static-check-lanes.mts'
 import {
   extractResolvedSourceFileImports,
   loadResolverConfig,
@@ -234,6 +237,17 @@ export function ruleModuleNames(dir: string): string[] {
   return names
 }
 
+/** Part `k` of `n` of the sorted rule modules: every n-th name from the k-th; an empty part throws (fail closed). */
+export function shardRuleModules(
+  names: readonly string[],
+  { k, n }: StaticCheckShard,
+): readonly string[] {
+  const part = names.filter((_, i) => i % n === k - 1)
+  if (part.length === 0)
+    throw new Error(`${TAG}: part ${k}/${n} holds none of the ${names.length} rule modules`)
+  return part
+}
+
 /** The well-formed `invariant` export of rule module `name`; a malformed module throws (fail closed). */
 export function invariantOf(name: string, mod: { invariant?: unknown }): RepoInvariant {
   const id = name.slice(0, -'.mts'.length)
@@ -243,13 +257,15 @@ export function invariantOf(name: string, mod: { invariant?: unknown }): RepoInv
 }
 
 /**
- * Every `static-invariants/*.mts` rule, sorted by id. The import site names INVARIANTS_DIR itself (never a
+ * Every `static-invariants/*.mts` rule (or one part of them), sorted by id. The import site names INVARIANTS_DIR itself (never a
  * caller-supplied directory), so the test-impact graph scopes it to `scripts/static-invariants/` instead of
  * marking this runner opaque for every test that reaches it.
  */
-export async function loadInvariants(): Promise<RepoInvariant[]> {
+export async function loadInvariants(
+  shard: StaticCheckShard = { k: 1, n: 1 },
+): Promise<RepoInvariant[]> {
   const out: RepoInvariant[] = []
-  for (const name of ruleModuleNames(INVARIANTS_DIR))
+  for (const name of shardRuleModules(ruleModuleNames(INVARIANTS_DIR), shard))
     out.push(
       invariantOf(
         name,
@@ -285,12 +301,14 @@ export function runInvariants(
 interface CliOptions {
   readonly root: string
   readonly only: ReadonlySet<string> | null
+  readonly shard: StaticCheckShard | undefined
   readonly json: boolean
 }
 
 function parseCli(argv: readonly string[]): CliOptions {
   let root = REPO_ROOT
   let only: Set<string> | null = null
+  let shard: StaticCheckShard | undefined
   let json = false
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -301,10 +319,13 @@ function parseCli(argv: readonly string[]): CliOptions {
     }
     if (arg === '--root') root = resolve(value())
     else if (arg === '--only') only = new Set(value().split(',').filter(Boolean))
+    else if (arg === '--shard') shard = parseStaticCheckShard(value())
     else if (arg === '--json') json = true
     else throw new Error(`unknown argument '${arg}'`)
   }
-  return { root, only, json }
+  if (only !== null && shard !== undefined)
+    throw new Error('--only and --shard are mutually exclusive')
+  return { root, only, shard, json }
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
@@ -313,10 +334,12 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     opts = parseCli(argv)
   } catch (err) {
     process.stderr.write(`${TAG}: ${(err as Error).message}\n`)
-    process.stderr.write(`Usage: node scripts/${TAG}.mts [--root <dir>] [--only id,id] [--json]\n`)
+    process.stderr.write(
+      `Usage: node scripts/${TAG}.mts [--root <dir>] [--only id,id | --shard k/n] [--json]\n`,
+    )
     return 2
   }
-  let rules = await loadInvariants()
+  let rules = await loadInvariants(opts.shard)
   if (opts.only !== null) {
     const known = new Set(rules.map(r => r.id))
     const unknown = [...opts.only].filter(id => !known.has(id))

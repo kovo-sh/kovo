@@ -35,7 +35,6 @@ import { isLeftOut, kovoCommand } from './user-command.mjs'
 import { CliError, parseIntOption, parseNumberOption, readState, table } from './util.mjs'
 
 export const FAIL_ON_LEVELS = Object.freeze(['critical', 'high', 'medium', 'low'])
-export const TERMINAL_STATUSES = Object.freeze(['complete', 'failed', 'stopped', 'paused', 'budget_paused'])
 export const DEFAULT_GOAL = 'Find, verify, and report exploitable security vulnerabilities in the approved origins.'
 /** Named spend caps (USD); live-target.mjs holds the table (setup's ready step reads it too). */
 export { BUDGET_PRESETS }
@@ -652,17 +651,20 @@ async function scan(ctx, typed, emit) {
   })
   log(`[kovo] Created run ${runId} with budget ${budgetLabel(budget)}; waiting for discovery to finish ...`)
 
-  // 3. Approve scope once discovery lands in review (bounded wait).
+  // 3. Approve scope once discovery lands in review (bounded wait). Somebody may do that in the dashboard first.
   const deadline = ctx.now() + timeoutSec * 1000
   let data = await rpcCall(ctx, conn, 'runData', { runId })
-  while (runTurn(data).kind !== 'scope_open') {
-    if (data?.run && !['consent', 'discovery', 'review'].includes(data.run.phase)) break
-    if (TERMINAL_STATUSES.includes(data?.run?.status) && data?.run?.phase !== 'review') break
+  let turn = runTurn(data)
+  while (turn.kind === 'working' && !turn.hasScope) {
     if (ctx.now() >= deadline) throw new CliError(`Timed out waiting for run ${runId} discovery.`)
     await ctx.sleep(Math.min(pollMs, 2_000))
     data = await rpcCall(ctx, conn, 'runData', { runId })
+    turn = runTurn(data)
   }
-  if (data?.run?.phase === 'review') {
+  if (turn.kind === 'needs_user' || turn.kind === 'over') {
+    return answerRun(ctx, flags, emit, 'scan', conn, data, new Date(ctx.now()).toISOString())
+  }
+  if (turn.kind === 'scope_open') {
     // Only where the user named the live app itself is the scan of nothing else: the name of a lab stands for its project.
     const kind = target.kind === 'live' && scanOrigins.includes(target.confirmation.origin) ? 'live' : 'local_lab'
     const assetIds = scopeAssetIds(home, { kind, projectId, named: scanOrigins }, data)

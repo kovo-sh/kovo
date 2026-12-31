@@ -1,0 +1,117 @@
+/**
+ * Re-verifying a stored lead always targets the lead's own host. Once that host leaves the approved scope the request is
+ * refused before any command or disposition write, instead of running on the first approved host.
+ * The real store, scope command and RPC handler run over a temp folder: no network, no Docker.
+ */
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test, { type TestContext } from 'node:test'
+import { createActionContext } from '../src/server/app/action-context.ts'
+import { leadsRpc } from '../src/server/app/rpc/leads.ts'
+import type { Execution } from '../src/server/execution.ts'
+import { runsRepo } from '../src/server/storage/repos/runs.ts'
+import { openPrimedStore } from './helpers/store-template.ts'
+import { setupApprovedRun, withEnv } from './v4-tier-helpers.ts'
+
+const FIRST = 'http://127.0.0.1:4310'
+const SECOND = 'http://127.0.0.1:4311'
+
+/** A run with two approved hosts and one open lead on `leadOrigin`; `commands` and `wakes` record what the RPC sent. */
+async function harness(t: TestContext, leadOrigin: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-reverify-scope-'))
+  const store = openPrimedStore(dir)
+  t.after(() => {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { run } = await setupApprovedRun(store, { seeds: [FIRST, SECOND] })
+  const lead = store.upsertVerificationLead({
+    ...{ runId: run.id, origin: leadOrigin, operationKey: 'GET /api/notes/:id' },
+    ...{ vulnClass: 'explore_unproved', oracle: 'explore_unproved', method: 'GET' },
+    ...{ pathTemplate: '/api/notes/:id', rejectCode: null, admitClass: 'explore_unproved' },
+    ...{ witnessKind: 'explore_served_2xx', exchangeIds: ['bx-1'], kisSnapshotId: null },
+    missingFact: null,
+  })
+  const repo = runsRepo(store)
+  const commands: Parameters<typeof repo.command>[0][] = []
+  const wakes: true[] = []
+  const context = createActionContext({
+    store: () => store,
+    runs: () => ({
+      ...repo,
+      command: input => {
+        commands.push(input)
+        return repo.command(input)
+      },
+    }),
+    execution: () => ({ wake: () => wakes.push(true) }) as unknown as Execution,
+  })
+  const assetOn = (origin: string): string => {
+    const asset = run.candidates.find(c => c.origin === origin)
+    assert.ok(asset, `${origin} is a candidate`)
+    return asset.id
+  }
+  const reverify = () =>
+    leadsRpc.reverifyLead(context, { runId: run.id, leadId: lead.id, title: 'ignored' })
+  const disposition = () =>
+    store.listVerificationLeadsForRun(run.id).find(l => l.id === lead.id)?.operatorDisposition
+  return { store, run, commands, wakes, assetOn, reverify, disposition }
+}
+
+type Harness = Awaited<ReturnType<typeof harness>>
+
+function assertRefusedUntouched(h: Harness, host: string) {
+  const steps = h.store.listChainSteps(h.run.id).length
+  assert.throws(h.reverify, (error: Error) => {
+    assert.match(error.message, /no longer in the approved scope/)
+    assert.ok(error.message.includes(host), 'the error names the lead host')
+    return true
+  })
+  assert.deepEqual(h.commands, [], 'no command was dispatched')
+  assert.deepEqual(h.wakes, [], 'execution was not woken')
+  assert.equal(h.store.listChainSteps(h.run.id).length, steps, 'no step on another host')
+  assert.equal(h.disposition(), 'open')
+}
+
+test('a lead whose host was removed from the approved scope is refused before any write', async t => {
+  const h = await harness(t, SECOND)
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
+    h.store.command({
+      requestId: randomUUID(),
+      runId: h.run.id,
+      action: 'scope',
+      expectedScopeRevision: h.run.scopeRevision,
+      assetIds: [h.assetOn(FIRST)],
+      consent: true,
+      approvedPersonaIds: [],
+    }),
+  )
+  const { approved, candidates } = h.store.run(h.run.id)
+  assert.deepEqual(approved, [h.assetOn(FIRST)])
+  assert.ok(
+    candidates.some(c => c.origin === SECOND),
+    'still a candidate, only not approved',
+  )
+  assertRefusedUntouched(h, '127.0.0.1:4311')
+})
+
+test('a lead whose host is not a candidate at all is refused before any write', async t => {
+  assertRefusedUntouched(await harness(t, 'http://127.0.0.1:4999'), '127.0.0.1:4999')
+})
+
+test('a lead on an approved host targets that host, not the first approved one', async t => {
+  const h = await harness(t, SECOND)
+  assert.equal(h.run.candidates.find(c => h.run.approved.includes(c.id))?.origin, FIRST)
+  h.reverify()
+  assert.equal(h.commands.length, 1)
+  const [command] = h.commands
+  assert.ok(command?.action === 'inject_hint')
+  assert.equal(command.targetAssetId, h.assetOn(SECOND))
+  const step = h.store.listChainSteps(h.run.id).find(s => s.title.startsWith('Operator hint'))
+  assert.deepEqual(step?.targetAssetIds, [h.assetOn(SECOND)])
+  assert.equal(h.wakes.length, 1)
+  assert.equal(h.disposition(), 'reverify_requested')
+})

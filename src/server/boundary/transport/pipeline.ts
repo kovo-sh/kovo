@@ -5,11 +5,11 @@
  * `Transport`) -> `PROJECTORS` for one `ExchangeCtx`, filtering every table strictly by
  * `stage.appliesTo.includes(ctx.protocol)` and recording executed/skipped stage names in `ctx.meta`.
  *
- * Error contract: every error (`BrokerDenied`, `BrokerApprovalRequired`, `BrokerCircuitOpen`,
+ * Error contract: every error (`BrokerDenied`, `BrokerApprovalRequired`, `BrokerCircuitOpen`, `BrokerThrottled`,
  * `RedactionCapacityError`, aborts, kill-switch trips) propagates unchanged. `onError` hooks of the
  * entered exchange interceptors run in reverse order and may only REPLACE the error by throwing
  * (the kill-switch scope translates errors raised while bound into the trip reason); `finalize`
- * hooks then run on every exit path. Nothing is swallowed. A `BrokerCircuitOpen` leaving an
+ * hooks then run on every exit path. Nothing is swallowed. A `BrokerCircuitOpen` or `BrokerThrottled` leaving an
  * exchange that already dispatched a hop is stamped `wire: 'sent'` (a redirect / re-auth hop
  * refused at admission still follows bytes the target received): only a first-dispatch refusal
  * stays `unsent`, the sole state a caller may re-admit verbatim. A `BrokerDenied` leaving an exchange
@@ -19,7 +19,7 @@
  * a stage that does not apply to the protocol, throws before any stage runs.
  */
 import { isBrokerDenied } from './broker-denial.ts'
-import { BrokerCircuitOpen } from './broker-types.ts'
+import { BrokerCircuitOpen, BrokerThrottled } from './broker-types.ts'
 import {
   EXCHANGE_PIPELINE,
   HOP_PIPELINE,
@@ -250,7 +250,8 @@ export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx
     return ctx
   } catch (error) {
     const out = await unwindOnError(ctx, entered, error)
-    if (out instanceof BrokerCircuitOpen && ctx.hop.origins.length > 0) out.markWireSent()
+    const stopped = out instanceof BrokerCircuitOpen || out instanceof BrokerThrottled
+    if (stopped && ctx.hop.origins.length > 0) out.markWireSent()
     if (isBrokerDenied(out) && ctx.response !== null) out.markAnswered()
     throw out
   } finally {

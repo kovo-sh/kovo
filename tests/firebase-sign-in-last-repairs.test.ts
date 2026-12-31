@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { LabVendorRoutes } from '../src/domain.ts'
 import { searchSecrets } from '../src/server/boundary/egress/secret-search.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { ADA } from './helpers/firebase-sign-in-lab.ts'
 import {
   LOOKUP_URL,
@@ -16,6 +17,7 @@ import {
   vendorBrowser,
   type Asked,
 } from './helpers/firebase-sign-in-review-lab.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const QUOTED = 'lab-"ada"\\pass/é-1'
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
@@ -131,7 +133,11 @@ describe('the ID token that a scan hands to the service', () => {
     for (const password of ['password', 'firebase', ADA.email]) {
       const at = given.length / 2
       const secrets = [password, ADA.email, given, given.slice(0, at), given.slice(at)]
-      const send = vendorBrowser(lab, { kind: 'scan', passwords: () => [password] }, secrets)
+      const send = vendorBrowser(
+        lab,
+        scanBrowser(() => [password]),
+        secrets,
+      )
       assert.equal(await send(read(given)), 'answered 200', password)
     }
   })
@@ -141,7 +147,11 @@ describe('the ID token that a scan hands to the service', () => {
     const given = token(CLAIMS)
     const half = given.slice(0, given.lastIndexOf('.'))
     const secrets = [QUOTED, ADA.email, given, half]
-    const send = vendorBrowser(lab, { kind: 'scan', passwords: () => [QUOTED] }, secrets)
+    const send = vendorBrowser(
+      lab,
+      scanBrowser(() => [QUOTED]),
+      secrets,
+    )
     assert.equal(await send(read(token({ ...CLAIMS, sub: 'bob' }))), 'answered 200')
     for (const built of [
       token({ ...CLAIMS, note: QUOTED }),
@@ -159,7 +169,7 @@ test('a sign-in browser reads the account with the token the service gave, and w
   const given = token(CLAIMS)
   const lab = await startReviewLab(t, () => ({ body: json({ idToken: given }) }))
   const typed = () => ({ password: ADA.password, account: ADA.email })
-  const send = vendorBrowser(lab, { kind: 'sign_in', typed })
+  const send = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed })
   const signsIn = { email: ADA.email, password: ADA.password }
   assert.equal(await send({ url: SIGN_IN_URL, body: json(signsIn) }), 'answered 200')
   assert.equal(await send(read(given)), 'answered 200')

@@ -62,7 +62,8 @@ type Invocation = {
 /** A wrapped child's unit; `finish` stops its tracker. */
 export interface MemCapScope {
   readonly unit: string
-  readonly tracker: { start(): void }
+  /** `oomKills`: processes of the scope the kernel killed at its cap, as far as sampled. */
+  readonly tracker: { start(): void; readonly oomKills: number }
 }
 /** What `createMemCap()` returns: the plan's view plus the wrap / finish pair around one child. */
 export interface MemCapController extends MemCap {
@@ -84,4 +85,5 @@ export declare function createMemCap(o: {
   readonly run: (cmd: string, args: readonly string[]) => SpawnSyncReturns<string>
   readonly worktree: string
   readonly apply: boolean
+  readonly cgroupRoot?: string | undefined
 }): MemCapController

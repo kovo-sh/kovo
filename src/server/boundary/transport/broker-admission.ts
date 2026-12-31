@@ -32,6 +32,7 @@ import { withAbort } from './wire-helpers.ts'
 import { stripBracketsAndZone, requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { type BrokerRejection, err, ok, type Result, unwrapOrThrow } from '../../core/fx/index.ts'
 import { BrokerCircuitBase } from './broker-admission-helpers.ts'
+import { ForkAdmissionLanes } from './broker-fork-admission.ts'
 import {
   type AllowedAdmissionDecision,
   BrokerApprovalRequired,
@@ -39,6 +40,7 @@ import {
   type BrokerHttpRequest,
   BrokerThrottled,
   type GrantScopeCheck,
+  normalizeRunKey,
   type OriginHealth,
   type PublicAddress,
   routeCircuitKey,
@@ -70,6 +72,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
    */
   protected readonly originThrottleEvidence = new Map<string, OriginThrottleEvidence>()
 
+  /** Fork hops admit on their fork's own lane, so forks never pace or trip each other or the live target. */
+  protected readonly forkAdmission = new ForkAdmissionLanes(lane => {
+    this.resetCircuit(lane)
+    this.origins.delete(lane)
+  })
+
   // Implemented by a later layer (ultimately `RequestBroker` in ./broker.ts); signatures are derived from it.
   protected abstract isEphemeralTokenAuthorized(
     ...args: Parameters<RequestBroker['isEphemeralTokenAuthorized']>
@@ -87,10 +95,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   /**
    * Admission lease wrapper. Callers arm the per-request wire deadline only AFTER this returns, so Retry-After / token /
    * queue waits never consume the network timeout; an admission abort while queued (run still live) is a typed
-   * `BrokerThrottled` deferral, never a `TimeoutError` that host breakers would count as an origin hang.
+   * `BrokerThrottled` deferral, never a `TimeoutError` that host breakers would count as an origin hang. A typed
+   * refusal (open circuit, or a deferral that already carries its own wait) passes through unchanged.
    */
   protected async admitWithinBudget(
     origin: string,
+    lane: string,
     run: AbortSignal,
     admission: AbortSignal,
     lease: () => Promise<() => void>,
@@ -102,10 +112,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         run.aborted ||
         !admission.aborted ||
         err instanceof BrokerCircuitOpen ||
+        err instanceof BrokerThrottled ||
         err instanceof KillSwitchTrippedError
       )
         throw err
-      const until = this.origins.get(origin)?.retryAfterUntil
+      const until = this.origins.get(lane)?.retryAfterUntil
       throw new BrokerThrottled(
         origin,
         Math.max(0, (until ?? this.now()) - this.now()),
@@ -129,9 +140,12 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       runId?: string | null
       targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
+      /** The admission lane that answered (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
+      lane?: string
     },
   ) {
-    const state = this.health(origin, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
+    const lane = meta?.lane ?? origin
+    const state = this.health(lane, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold5xx =
@@ -158,7 +172,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       const retryAfter = declared.resetSec
       const configured = Math.max(1, meta?.configuredRps ?? defaultMaxRpsPerOrigin)
       const routeTemplate = meta?.routeTemplate
-      const scope = this.recordRouteThrottle(origin, routeTemplate, retryAfter, now, windowMs)
+      const scope = this.recordRouteThrottle(lane, routeTemplate, retryAfter, now, windowMs)
       // Self-induced (exclusive burst holder) 429s never pace the shared origin; they only answer an in-flight slot.
       // A rate-limit probe's own 429 is its evidence: like a self-induced one it never paces the origin.
       const unpaced = scope === 'self_induced' || meta?.rawRateLimitProbe === true
@@ -261,13 +275,14 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         runId: meta?.runId ?? null,
         targetClass,
         storage: meta?.storage,
+        lane,
       })
       return
     }
 
     // Any 2xx–4xx (non-429) response proves the origin is up — and that no origin-wide limiter rejected it.
     this.markOriginAnswered(state, now)
-    this.recordOriginAdmission(origin, meta?.routeTemplate, now)
+    this.recordOriginAdmission(lane, meta?.routeTemplate, now)
     // Healthy response: recover an adaptive RPS cap toward the configured ceiling.
     if (statusClass === 'healthy') {
       state.throttleCooldowns = 0
@@ -291,7 +306,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     // Any non-5xx response from a route proves half-open recovery for that route only.
     if (status < 500 && meta?.routeTemplate) {
       const route = this.routeCircuits.get(
-        routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate),
+        routeCircuitKey(requireCanonicalOrigin(lane), meta.routeTemplate),
       )
       if (route) {
         route.failures = []
@@ -300,7 +315,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
         route.openUntil = undefined
       }
       const throttle = this.routeThrottles.get(
-        routeCircuitKey(requireCanonicalOrigin(origin), meta.routeTemplate),
+        routeCircuitKey(requireCanonicalOrigin(lane), meta.routeTemplate),
       )
       if (throttle && now >= throttle.retryAfterUntil) throttle.consecutive = 0
     }
@@ -461,6 +476,11 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
             ?.retryAfterUntil ?? 0)
         : 0
     return Math.max(0, Math.max(state.retryAfterUntil ?? 0, routeUntil) - now)
+  }
+
+  override disposeRun(runId: string): void {
+    super.disposeRun(runId)
+    this.forkAdmission.disposeRun(normalizeRunKey(runId))
   }
 
   override resetCircuit(origin?: string): void {

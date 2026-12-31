@@ -682,8 +682,9 @@ function runChain(
   const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
   const labels: LabelPermutation = [a!, b!, c!]
   const premise = {
-    operation: reviewedOperationOf(snapshot),
+    operation: reviewedOperationOf(snapshot, gate),
     effectPlane: 'state',
+    authorityRaised: false,
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   } as const
   const parse = decodeSubmitVerdict(args, offerOf(labels, premise))

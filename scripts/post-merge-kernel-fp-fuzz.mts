@@ -49,6 +49,7 @@ import {
   writeFileAtomic,
 } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
+import { KERNEL_FP_FUZZ_SOURCE } from './lib/post-merge-review-backlog-p0.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './lib/pool-lease-hold.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import {
@@ -449,7 +450,7 @@ export function kernelFpFuzzBacklogInput(
     receipt.failedNames.length > 0 ? receipt.failedNames : ['(runner reported no test name)']
   const row = (summary: string): BacklogInput & { id: string } => ({
     id: backlogIdFor(receipt.sha),
-    source: 'post-merge-kernel-fp-fuzz',
+    source: KERNEL_FP_FUZZ_SOURCE,
     track: 'recall',
     priority: 'p0',
     urgency: 'interrupt',

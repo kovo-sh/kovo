@@ -101,7 +101,7 @@ type CappedBody = CompleteOrTruncatedBody & {
 export type CappedResponseBody = CappedBody & { headers: IncomingHttpHeaders }
 
 /** {@link WireBodyRead} hooks of a caller that settles the flat {@link CappedResponseBody} projection. */
-export interface CappedBodyRead extends Omit<WireBodyRead, 'settle'> {
+export interface CappedBodyRead extends Omit<WireBodyRead, 'settle' | 'hears'> {
   /** Settle with the body; must mark the read done. */
   settle: (body: CappedResponseBody) => void
 }
@@ -113,6 +113,7 @@ export interface CappedBodyRead extends Omit<WireBodyRead, 'settle'> {
 export function readCappedResponseBody(read: CappedBodyRead): void {
   readWireBody({
     ...read,
+    hears: null,
     settle: (capture, headers) => {
       if (capture.kind === 'decode_error') {
         read.fail(Object.assign(new Error(capture.message), { code: capture.code }))

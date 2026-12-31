@@ -116,6 +116,7 @@ function loopbackDeps(): PersonaAuthStrategyDeps {
       throw new Error('browser not used')
     },
     launchBrowserSession: undefined,
+    beginWrites: () => () => undefined,
     mfaAbortMessage: email => `mfa:${email}`,
     assertCredentialTarget: async rawUrl =>
       ({

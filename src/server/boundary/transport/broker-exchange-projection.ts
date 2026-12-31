@@ -11,6 +11,12 @@ import {
 } from './broker-vault-cookie-samesite.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { splitResponseCookies } from './broker-token-alone.ts'
+import {
+  companionRequestOf,
+  isUnnamedAnswer,
+  splitRenewalProofSetCookies,
+} from './broker-renewal-proof.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
@@ -23,6 +29,7 @@ import {
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
+import { personaVerifyPathOn } from '../custody/persona-verify-path.ts'
 import { personaRequestOf } from './renewed-cookie-lineage.ts'
 import { projectWireFraming } from './broker-wire-framing.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
@@ -41,8 +48,8 @@ import {
   hardMaxBodyBytes,
   normalizeRunKey,
 } from './broker-types.ts'
-import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
-import { headerCI } from '../../core/http/header-read.ts'
+import { vaultWritesOf } from './broker-jar-vault-write.ts'
+import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import {
   captureJarCookiesAndCsrf,
   discardedCookieSecrets,
@@ -81,19 +88,30 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     method: BrokerHttpRequest['method'],
     body: string | Buffer | undefined,
   ): void {
+    // Asked with some of its cookies left out, the app may answer as to a new visitor: the jar keeps the session it has.
+    if (isUnnamedAnswer(s.companionProof, s.response)) {
+      s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
+      return
+    }
     // DJ-RCP S2 (CE-22): the persona's `principalEpoch` already moved at this hop's wire settle on ANY `Set-Cookie`
     // (`stampHopJarLineage`), jar-less and `frozen_jar` hops included; a cut raw line leaves the jar state unattested.
     if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
-    if (s.includePersona && s.personaHandle) {
+    const holder = s.replaceableLogin?.persona
+    if (holder) {
       const issued = parseSetCookieHeaderEntries(s.response.headers, s.url).map(i => ({
         name: i.entry.cookie.name,
         value: i.action === 'delete' ? '' : i.entry.cookie.value,
         sameSite: i.entry.cookie.sameSite,
       }))
-      const records = grant.personas?.get(s.personaHandle)?.session?.bundle?.cookies
-      this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', s.personaHandle, records, issued)
+      const records = holder.session?.bundle?.cookies
+      this.vaultCookieReissues.note(s.telemetryRunId ?? 'default', holder.handle, records, issued)
     }
     if (s.discardResponseCookies) {
+      s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
+      return
+    }
+    // A baseline page that refused the persona may hand it a visitor's cookie: its jar keeps the session it has.
+    if (s.identityBaseline && s.includePersona && !isHttp2xxStatus(s.response.status)) {
       s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
       return
     }
@@ -103,14 +121,26 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
         wasMutating: this.isMutatingMethod(method, typeof body === 'string' ? body : undefined),
         ...{ retiredSecrets: [], transientSecrets: [] },
       }
-      const captured = {
-        mediaType: s.obs.mediaType,
-        text: capturedBodyText(readCompleteBrokerBody(s.response)),
-      }
+      const only = s.renewalProofOnlyCookies
+      // A proof hop's answer brings no anti-forgery token either: neither its body nor its other headers are read.
+      const captured =
+        only === null
+          ? {
+              mediaType: s.obs.mediaType,
+              text: capturedBodyText(readCompleteBrokerBody(s.response)),
+            }
+          : { mediaType: '', text: '' }
       const host = this.jarCaptureHost()
-      const { jar, url, response, vaultCookies } = s
-      const vaultAt = personaVaultCookiesAtPath(s, grant)
-      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, vaultAt, opts)
+      const { jar, url, vaultCookies } = s
+      const { headers, status } = s.response
+      const { stored, refused } =
+        only === null
+          ? splitResponseCookies(s.crossSite, headers, url)
+          : splitRenewalProofSetCookies(only, status, headers, url)
+      s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
+      const response = { ...s.response, headers: stored }
+      const writes = vaultWritesOf(s)
+      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, writes, opts)
       s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
     }
   }
@@ -132,7 +162,11 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     return {
       ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
       // A followed hop that still writes re-sends the exchange's own body; one that dropped it is a `GET`.
-      request: personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
+      request: s.companionProof
+        ? companionRequestOf(s.companionProof, s.response)
+        : s.identityBaseline
+          ? { kind: 'identity_baseline', isOwnPage: asksOwnVerifyPage(s, req, grant) }
+          : personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
       nowMs: this.now(),
       tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
       headerProfile: this.transportConfig.headerProfile,
@@ -406,21 +440,10 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
   }
 }
 
-/**
- * The vault cookies the exchange's persona presents to a path of the current origin; none once a redirect left the
- * initial origin (the vault credential never rides there, so no write there rotates it).
- */
-function personaVaultCookiesAtPath(
-  s: ExchangeHopState,
-  grant: Grant,
-): (cookiePath: string) => ReadonlyMap<string, string> {
-  if (!s.includePersona || s.url.origin !== s.initialOrigin) return () => new Map()
-  const credential = {
-    personaCookieRaw: headerCI(s.personaHeaders ?? {}, 'cookie'),
-    persona: s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined,
-    login: s.effectivePersona,
-  }
-  return cookiePath => vaultCookiesAt(credential, cookiePath).cookies
+/** Whether an identity baseline read asks the page its own persona's sign-in is checked on. */
+function asksOwnVerifyPage(s: ExchangeHopState, req: BrokerHttpRequest, grant: Grant): boolean {
+  const persona = s.personaHandle ? grant.personas?.get(s.personaHandle) : undefined
+  return personaVerifyPathOn(persona, s.initialOrigin) === req.pathAndQuery
 }
 
 /** DJ-AFL S3b: the `onRawResponse` raw `Cookie` field, captured before `scrubOutboundRequestPlane` (`{}`: none). */

@@ -45,11 +45,14 @@ no session, so a page that is loaded anew may ask for the sign-in again.
 - `clients` has one entry per app of the tenant. `name` is yours, in lower case. `redirectUris` are the app's callback paths or full
   URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
   `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
-  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `webOrigins` is Auth0's
-  "Allowed Web Origins": whose pages may read the tenant's answers. Leave it out when only the app's own pages do. Else list every
-  address with scheme, host and port, and `/` for the app's own: `["/", "http://localhost:5173"]`. `management` is for a
-  client whose server calls the Management API ("Users and roles through the Management API" below), and `loginUri` for one that people
-  are invited to ("Organizations and invitations through the Management API").
+  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `webOrigins` stands
+  for Auth0's "Allowed Origins (CORS)" and "Allowed Web Origins": whose pages may read the tenant's answers. **The address of a callback
+  counts by itself, as at Auth0, and needs no line.** Leave `webOrigins` out when only the app's own pages and those at a callback's
+  address read. Else list every other address with scheme, host and port, and `/` for the app's own: `["/", "http://localhost:5173"]`.
+  An address of another service of the lab has the variable of that service for its host, as in
+  `http://${KOVO_HOST_ADMIN}:4000` for service `admin`: that fits every folder, and a boot refuses any other variable there.
+  `management` is for a client whose server calls the Management API ("Users and roles through the Management API" below), and
+  `loginUri` for one that people are invited to ("Organizations and invitations through the Management API").
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
   `"rbac": true` stands for "Enable RBAC" together with "Add Permissions in the Access Token" in Auth0's settings: then a token holds
   only the rights of its account. Without it, **every account gets every right of that API it asks for**, as at Auth0. The code does not
@@ -126,9 +129,9 @@ call work**:
 - Without `management` a client gets no token for the Management API. For an API in `apis` every client with a secret gets one, with
   **all** rights of that API: the lab file does not say which ones it has in production.
 - The calls: list users (`page`, `per_page`, `include_totals`, `q` only as `email:"..."`, and `search_engine` only as `v3`), get, create,
-  change and delete one, `users-by-email`, a user's roles (list, add, take away), all roles, one role, a user's permissions (list), and
-  those of organizations (next section). Another call answers 404, and another filter or field 400: Kovo ignores none, because the app
-  would see too many users.
+  change and delete one, `users-by-email`, a user's roles (list, add, take away), all roles, one role, a user's permissions (list), the
+  questions answered with "none" ("What the lab does not have"), and those of organizations (next section). Another call answers 404,
+  and another filter or field 400: Kovo ignores none, because the app would see too many users.
 - What the app changes counts at once: a new name or role is in the next token, and a blocked or deleted user neither signs in nor renews.
   It stays over a restart.
 - **With `management`, `accounts` are made at the lab's first start only.** After a change to them run `kovo lab down --json` (it deletes
@@ -276,15 +279,18 @@ again. It asks nobody to confirm signing out, and `logout_hint` and `federated` 
 ## A page that the tenant does not answer
 
 The browser's console says "blocked by CORS policy", or the library says "Failed to fetch", and `kovo lab logs kovo-ext --json` has
-`refused (204 origin_not_listed)`: the page has an address that no client lists. If production allows it, add it to `webOrigins` of the
-client and boot again. A page may read `/oauth/token`, `/oauth/revoke`, `/userinfo` and what is under `/.well-known/`, without cookies
+`refused (204 origin_not_listed)`: the page has an address that no client has in its `redirectUris` or `webOrigins`.
+If production allows it, add it to `webOrigins` of the client and boot again. A page may read `/oauth/token`, `/oauth/revoke`, `/userinfo` and what is under `/.well-known/`, without cookies
 (`credentials: 'include'` reads nothing).
 
 ## What the lab does not have
 
 - The rest of the Management API: clients, tickets, logs, bulk jobs, deleting an organization, and making or changing roles.
-- **Connections, also an organization's own (`enabled_connections`), SCIM, and a user's second factors** (`authentication-methods`,
-  `guardian`): these calls answer 404. A page of the app for company sign-in, for user provisioning or for second factors stays untested.
+- **Company sign-in (connections, SCIM) and second factors.** Reading `guardian/factors` (all off), a user's `authentication-methods`
+  (none) and an organization's `enabled_connections` (only the password store) works, and every other call about them, such as creating,
+  switching on or enrolling, answers 404. So the app's pages for these open and show none, and what they change stays untested.
+- The password store has the id `con_KovoLabUserStore` in every lab. If the app has the id of its default connection in a variable, to
+  leave it out of a list, set the variable to that one.
 - Auth0's own page to choose an organization.
 - An access token without a code (`response_type` with `token`), `code id_token`, and answers after the `#` or to another window
   (`response_mode` `fragment` and `web_message`).

@@ -42,6 +42,7 @@ import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import {
   namedOpenRowsOf,
+  openRedirectedOf,
   renderNamedRows,
   unprovedServedOf,
   type OpenOperationRow,
@@ -190,7 +191,7 @@ export interface RootFooterFacts {
   readonly activeChildren: number
   /** Board leads in state `open`: not claimed, acquitted or confirmed (raw counts, never a gate). */
   readonly openLeads: OpenLeadSplit
-  /** The open leads with a verified source line on an operation answered `2xx` (`served_2xx`), every one. */
+  /** The open leads with a verified source line on an operation that served or carried out a request (`served_2xx`), every one. */
   readonly servedLeads: readonly ServedLeadRow[]
   readonly maxChildren: number
   /** The run's first lab copy (`lab_copy`, shown only while it is being prepared). */
@@ -265,11 +266,16 @@ function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFo
   return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside})` }]
 }
 
-/** Every write answered `2xx` whose access claim is still open, first-seen order. */
+/** Every write answered `2xx`, then every one only by an attested Post/Redirect/Get, whose access claim is still open. */
 export const unprovedServedWritesOf = (
   open: readonly OpenOperationRow[],
 ): ReturnType<typeof namedOpenRowsOf> =>
-  namedOpenRowsOf(unprovedServedOf(open).filter(r => isStateChangingMethod(r.method)))
+  namedOpenRowsOf([
+    ...unprovedServedOf(open).filter(r => isStateChangingMethod(r.method)),
+    ...openRedirectedOf(open).filter(
+      r => r.attestedPrgWrite === true && r.outstandingProofFamilies.includes('authz'),
+    ),
+  ])
 
 /**
  * The host-fact line a held `finish_scan` answers with: `unproved_served_writes=N [PATCH /a/:id; ...]`, every one named,
@@ -459,7 +465,7 @@ export interface FinishFacts {
   readonly boardLeads: readonly OpenBoardLead[]
   /** Every refused shared-explore write still open. */
   readonly refusedWrites: readonly RefusedWriteRow[]
-  /** Every write answered `2xx` with no settled access prove, by operation and persona (`unprovedServedWritesOf`). */
+  /** Every write answered `2xx` or by Post/Redirect/Get with no settled access prove, by operation and persona (`unprovedServedWritesOf`). */
   readonly unprovedServedWrites: ReturnType<typeof unprovedServedWritesOf>
 }
 
@@ -476,7 +482,7 @@ export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
 /** The run's raw surface facts (`SurfaceCoverage`), and its anchored and unvisited source directories, unclipped. */
 export interface RouteCoverageFacts extends SurfaceCoverage {
   readonly anchoredDirs: readonly string[]
-  /** `AnchoredDirShare.unvisited`: the live directories no verified anchor names (`null`: no file in the checkout). */
+  /** `unvisitedRootsOf`: the topmost live directories no verified anchor reaches (`null`: no file in the checkout). */
   readonly unvisitedDirs: readonly string[] | null
 }
 

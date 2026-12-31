@@ -2,7 +2,7 @@
  * KIS codec of a capsule's host-attested account takeovers (`layer: verify/replay`, pure): the one encode, strict decode
  * and secret-free projection of {@link SealedJarTakeoverFact} on `KisSnapshotEnvelope.jarTakeovers`.
  *
- * A fact holds exchange ids, one persona handle and two closed tags, never a credential: the logins, cookies and bearers
+ * A fact holds exchange ids, one persona handle and closed tags, never a credential: the logins, cookies and bearers
  * it speaks of stay in the cited exchanges, which the capsule sanitizer seals. Decoding is fail closed: an unknown member
  * (where a raw token could ride along), a missing one, a tag outside its union, one exchange cited for two arms, or an
  * exchange the capsule never recorded refuses the whole capsule. An absent plane (every older capsule) stays absent, and
@@ -16,7 +16,7 @@ import { fingerprintOf } from './kis-fingerprint.ts'
  * One account takeover the host attested: `probeExchangeId` overwrote the target's password, and a fresh jar then signed
  * in with it and read the target's own account. Every other id is a control of that claim.
  */
-export interface SealedJarTakeoverFact {
+interface TakeoverArms {
   readonly probeExchangeId: string
   readonly targetPersona: string
   readonly ownerMeExchangeId: string
@@ -26,9 +26,28 @@ export interface SealedJarTakeoverFact {
   readonly enrolledMeExchangeId: string
   readonly unauthWriteDeniedExchangeId: string
   readonly authMechanism: 'cookie' | 'bearer'
-  /** What shows the target held the account before; `none` only on a same-tenant lead, which no kernel may confirm. */
+  /** What shows the target held the account before; never `none` on a cross-tenant lead. No kernel may confirm a `none`. */
   readonly incumbencyKind: 'incumbent_revoked' | 'victim_canary_readback' | 'none'
 }
+
+/**
+ * Who sent the write. A signed-in sender is told by the absence of both members, as in every older capsule. An
+ * unauthenticated one presented a token: `unauthWriteDeniedExchangeId` is then the same write without the token, and
+ * `actorMeExchangeId` the target's account read refused to that token before the write.
+ */
+export type TakeoverSender =
+  | { readonly boundary?: never; readonly wrongTokenDeniedExchangeId?: never }
+  | { readonly boundary: 'unauthenticated'; readonly wrongTokenDeniedExchangeId: string }
+
+/**
+ * Who chose the new password. Without the member the probe wrote it. A `server_issued` one first appeared in the probe's
+ * own answer, so `preLoginDeniedExchangeId` is the same sign-in with another password, refused before the probe.
+ */
+export type TakeoverSecret =
+  | { readonly secretOrigin?: never }
+  | { readonly secretOrigin: 'server_issued' }
+
+export type SealedJarTakeoverFact = TakeoverArms & TakeoverSender & TakeoverSecret
 
 const AUTH_MECHANISMS: ClosedTags<SealedJarTakeoverFact['authMechanism']> = {
   cookie: true,
@@ -53,11 +72,27 @@ export interface KisJarTakeoverPlane {
 
 const malformed = (reason: string): KisJarTakeoversRead => ({ kind: 'malformed', reason })
 const nonBlank = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+type Raw = Readonly<Record<string, unknown>>
 
 /** Every member but the handle and the tags is an exchange id: one added to the fact is cited without a list to extend. */
 const citedIdsOf = (f: SealedJarTakeoverFact): readonly string[] => {
-  const { targetPersona: _handle, authMechanism: _how, incumbencyKind: _held, ...ids } = f
+  const { targetPersona: _handle, authMechanism: _how, incumbencyKind: _held, ...tagged } = f
+  const { boundary: _who, secretOrigin: _whose, ...ids } = tagged
   return Object.values(ids)
+}
+
+/** The sender members of a record; a string names what is wrong with them. */
+function senderOf({ boundary, wrongTokenDeniedExchangeId }: Raw): TakeoverSender | string {
+  if (boundary === undefined && wrongTokenDeniedExchangeId === undefined) return {}
+  if (boundary !== 'unauthenticated') return 'jar_takeover_boundary_unknown'
+  return nonBlank(wrongTokenDeniedExchangeId)
+    ? { boundary, wrongTokenDeniedExchangeId }
+    : 'jar_takeover_member_blank'
+}
+
+function secretOf({ secretOrigin }: Raw): TakeoverSecret | string {
+  if (secretOrigin === undefined) return {}
+  return secretOrigin === 'server_issued' ? { secretOrigin } : 'jar_takeover_secret_unknown'
 }
 
 /** One record rebuilt member by member; a string names why it is no takeover fact (never a recorded value). */
@@ -81,6 +116,10 @@ function decodeFact(raw: unknown): SealedJarTakeoverFact | string {
   const incumbencyKind = closedTagOf(INCUMBENCIES, raw.incumbencyKind)
   if (authMechanism === 'unrecognized') return 'jar_takeover_mechanism_unknown'
   if (incumbencyKind === 'unrecognized') return 'jar_takeover_incumbency_unknown'
+  const sender = senderOf(raw)
+  if (typeof sender === 'string') return sender
+  const secret = secretOf(raw)
+  if (typeof secret === 'string') return secret
   const fact: SealedJarTakeoverFact = {
     probeExchangeId,
     targetPersona,
@@ -92,6 +131,8 @@ function decodeFact(raw: unknown): SealedJarTakeoverFact | string {
     unauthWriteDeniedExchangeId,
     authMechanism,
     incumbencyKind,
+    ...sender,
+    ...secret,
   }
   // Every member above was read off `raw`, so any further one it holds is no part of a fact.
   if (Object.keys(raw).length !== Object.keys(fact).length) return 'jar_takeover_member_unknown'

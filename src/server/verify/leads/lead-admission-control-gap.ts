@@ -17,7 +17,9 @@ import { opensAuthorityOn } from '../policy-corroboration/authority-gain.ts'
 import { counterpartyWitnessOf } from '../policy-corroboration/counterparty-witness.ts'
 import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
+import { mintedReachEffectOf } from '../policy-corroboration/minted-reach-effect.ts'
 import { opaqueMintCarrierOf } from '../policy-corroboration/opaque-mint-carrier.ts'
+import { attestedDeletionOf } from '../policy-corroboration/probe-reachability.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
 import { carriesCounterpartyMint, readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { isAttemptDefect } from './reject-lattice.ts'
@@ -47,6 +49,8 @@ export type ControlGapEffect =
   | { readonly kind: 'authority_gain' }
   /** A fresh session signed in to another principal's account with what the probe wrote. */
   | { readonly kind: 'credential_takeover' }
+  /** The credential the probe's answer issued opened another principal's data in a later read. */
+  | { readonly kind: 'minted_credential_reach' }
   | { readonly kind: 'none' }
 
 /**
@@ -90,6 +94,7 @@ function disclosureOf(
 }
 
 export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): ControlGapEffect {
+  if (attestedDeletionOf(s, probe) !== null) return { kind: 'state_delta' }
   if (mayHaveLandedWrite(outcomeExchangeOf(probe))) {
     // The bracket shows a changed row itself, whatever the verb; a readback speaks of a write alone.
     if (dbRowEffectOf(s)?.probeExchangeId === probe.exchangeId) return { kind: 'state_delta' }
@@ -103,6 +108,7 @@ export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): Co
   const disclosed = disclosureOf(s, probe)
   if (disclosed !== null) return { kind: disclosed }
   if (credentialTakeoverEffectOf(s, probe) !== null) return { kind: 'credential_takeover' }
+  if (mintedReachEffectOf(s, probe) !== null) return { kind: 'minted_credential_reach' }
   return opensAuthorityOn(s, probe) ? { kind: 'authority_gain' } : { kind: 'none' }
 }
 
@@ -127,6 +133,7 @@ export function selectionClassOf(
     case 'counterparty_witness':
     case 'authority_gain':
     case 'credential_takeover':
+    case 'minted_credential_reach':
       return 'control_gap'
     case 'none':
       return cls

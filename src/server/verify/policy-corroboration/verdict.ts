@@ -19,6 +19,7 @@ import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
 import type { CasePreWriteOwner } from './case-doc.ts'
+import { verifiedCitedDefectClassOf } from './cited-defect-class.ts'
 import { attestedDataClassOf } from './effect-data-class.ts'
 import {
   settleAdjudicatedConviction,
@@ -58,6 +59,8 @@ export interface JudgedAssessmentFacts extends SourceReviewFacts {
   readonly effect: LiveEffectWitness
   /** What the effect reached, as the host attests it (`attestedDataClassOf`), never as the reviewer claims it. */
   readonly effectDataClass: EffectDataClass
+  /** The defect class the cited source shows, as the host attests it (absent: none, and the lead's own class stands). */
+  readonly verifiedCitedDefectClass?: string
   /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */
   readonly packetSha256: string
 }
@@ -157,7 +160,7 @@ function actorOwnsRestrictedRecord(
 
 /**
  * Whether owning the written record may account for what the wire shows. It accounts neither for access the application had
- * refused before the write, nor for a sign-in to another principal's account.
+ * refused before the write, nor for a sign-in to another principal's account, nor for what an issued credential opened.
  */
 function ownershipMayExplain(thinWire: ThinWireSettlement): boolean {
   if (thinWire.kind !== 'live_effect') return true
@@ -165,6 +168,7 @@ function ownershipMayExplain(thinWire: ThinWireSettlement): boolean {
   switch (effect.kind) {
     case 'authority_gain':
     case 'credential_takeover':
+    case 'minted_credential_reach':
       return false
     case 'disclosure':
     case 'state_delta':
@@ -230,6 +234,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
   if (conviction.kind === 'gap') return abstain(conviction.reason, conviction.detail)
   if (actorOwnsRestrictedRecord(input, reply))
     return abstain('actor_owns_record', 'the record named the actor itself before the write')
+  const verifiedCitedDefectClass = verifiedCitedDefectClassOf(reply, checks, spanClaim)
   // The single mint of the Tier 2 brand, reached only after the full conjunction above held (the literal is typed
   // first, so a missing or misspelled fact is a `tsc` error rather than hidden by the brand assertion).
   const judged: JudgedAssessmentFacts & Pick<JudgedAssessment, 'tier' | 'ciExitPolicy'> = {
@@ -248,6 +253,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     citedSpans: conviction.spans,
     effect: thinWire.effect,
     effectDataClass: attestedDataClassOf(reply, checks, spanClaim),
+    ...(verifiedCitedDefectClass === undefined ? {} : { verifiedCitedDefectClass }),
     packetSha256,
   }
   return judged as JudgedAssessment

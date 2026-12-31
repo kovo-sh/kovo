@@ -43,7 +43,7 @@ import type {
 } from './browser-session-auth-types.ts'
 import { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
 import { normalizeRefreshAbortError, throwIfRefreshAborted } from './refresh-abort.ts'
-import { attestIssuedSameSite } from './issued-same-site.ts'
+import { attestIssuedSameSite, cookiesIssuedBy } from './issued-same-site.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { deriveExpRefreshSchedule } from './observed-custody-manifest.ts'
 import {
@@ -247,7 +247,7 @@ export async function refreshBrowserSession(
 
   const cell: AuthPolicyCell = { current: egressPolicy }
   const ports = browserSessionPorts({
-    containment: options.containment,
+    ...{ containment: options.containment, beginWrites: options.beginWrites },
     ...{ cell, timeoutMs, launchBrowser: options.launchBrowser, resolveHost: options.resolveHost },
   })
   let browserSession: AuthBrowserSession | undefined
@@ -344,7 +344,11 @@ export async function refreshBrowserSession(
     throwIfRefreshAborted(signal, 'while settling the wire record')
     const normalizedFreshState = {
       ...freshJar,
-      cookies: attestIssuedSameSite(freshJar.cookies, exchanges, inputStorageState.cookies),
+      cookies: attestIssuedSameSite(
+        freshJar.cookies,
+        cookiesIssuedBy(exchanges),
+        inputStorageState.cookies,
+      ),
     }
     const { storageState: freshStorageState } = egressPolicy.filterStorageState(
       normalizedFreshState,

@@ -83,6 +83,7 @@ import type { EngineEndpoint } from '../../core/ports/engine-endpoint.ts'
 import type {
   CheckedOutForkEntropy,
   ForkCheckoutOutcome,
+  ForkColdRestartPort,
   ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
 import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
@@ -114,8 +115,10 @@ export interface LaunchedForkUniverse {
   readonly statementJournal: ForkStatementJournalPort
   /** What code that ran inside it left behind. */
   readonly witness: ForkWitnessPort
-  /** Its app container's own boot, or the VM template it woke from. */
+  /** Its app container's launch boot, or the VM template it woke from. */
   readonly entropy: CheckedOutForkEntropy
+  /** The app's in-place restart on a host-owned container, or an explicit refusal. */
+  readonly coldRestart: ForkColdRestartPort
   /** Proof that no round has dialed it yet: the pool never takes one back. */
   readonly heap: AttestedCleanS0Heap
 }
@@ -146,7 +149,7 @@ export type LabForkOutcome<N extends ForkNeed = ForkNeed> = ForkCheckoutOutcome<
 export interface LabForkPort {
   /** The target's frozen `S_0` forkability, attested once per run without starting a container. */
   forkability(signal: AbortSignal): Promise<S0Reading>
-  /** A fork that serves `need`: only an independent boot answers one that needs it. */
+  /** A fork that serves `need`, including app lifecycle custody when a restart is required. */
   fork<N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>>
   /** Start single-flight S_0 freeze and keep the run's fork stock while `signal` is unaborted. */
   prewarm(signal: AbortSignal): Promise<PoolPrewarmOutcome>

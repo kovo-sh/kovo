@@ -53,6 +53,8 @@ export interface BrowserVisitRecorderDeps {
   readonly factLog: HostFactLog
   /** The run's canonical exchange recorder (`forkId`: the universe the hop ran in, absent = unattested); returns its id. */
   readonly persist: (exchange: BrokerExchangeResult, forkId: string | undefined) => string
+  /** Counts toward the run's budget one request of a page that leaves and will have no record. */
+  readonly chargeUnrecorded: () => void
   /** The run's live role-denial ledgers: attested visits record; a dropped visit cuts its origin's veto transcript. */
   readonly liveRoleDenial: LiveRoleDenialSink
   /** The run's seam counter sink (`dispatch_ledger.browser_dispatch_opened` per opened pre-send span). */
@@ -81,12 +83,16 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
   // The ledger dispatch behind each span the wire tap opened (it holds the span; only this recorder closes it).
   const opened = new WeakMap<BrowserDispatchSpan, OriginDispatch>()
   if (grant.scopePolicy)
-    bindBrowserDispatchOpener(grant.scopePolicy, (origin, method, universe) => {
-      const dispatch = ledger.dispatch(origin, method, universe)
-      opened.set(dispatch, dispatch)
-      deps.count(BROWSER_DISPATCH_OPENED_COUNTER)
-      return dispatch
-    })
+    bindBrowserDispatchOpener(
+      grant.scopePolicy,
+      (origin, method, universe) => {
+        const dispatch = ledger.dispatch(origin, method, universe)
+        opened.set(dispatch, dispatch)
+        deps.count(BROWSER_DISPATCH_OPENED_COUNTER)
+        return dispatch
+      },
+      deps.chargeUnrecorded,
+    )
   return {
     record(x, raw) {
       const hop = takeVisitDispatch(x)

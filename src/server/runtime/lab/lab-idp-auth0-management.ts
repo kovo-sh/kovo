@@ -51,6 +51,7 @@ import {
   listOrganizations,
   oneOrganization,
   organizationByName,
+  organizationOf,
   organizationsOfUser,
   removeMembers,
 } from './lab-idp-auth0-management-organizations.ts'
@@ -345,6 +346,59 @@ const call = (
   takes: readonly string[] = [],
 ): Call => ({ method, path, right, takes, run })
 
+/** Auth0's names of the second factors a tenant can switch on. */
+const FACTORS = [
+  ...['sms', 'push-notification', 'email', 'duo', 'otp', 'webauthn-roaming', 'webauthn-platform'],
+  ...['recovery-code', 'passkey'],
+]
+/** The user store as a connection. Every lab has the same id, so an app can have it in a variable (`docs/llms-install/auth0.md`). */
+const USER_STORE_CONNECTION = {
+  connection_id: 'con_KovoLabUserStore',
+  assign_membership_on_login: false,
+  is_signup_enabled: false,
+  connection: { name: AUTH0_USER_STORE, strategy: 'auth0' },
+}
+
+interface FixedList {
+  readonly path: string
+  readonly right: string
+  /** The key that holds a page of it; null when Auth0 gives it whole and takes no parameter. */
+  readonly key: string | null
+  /** Refuses the call when what the path names is not there. */
+  readonly checks: (ask: Ask) => unknown
+  readonly rows: readonly unknown[]
+}
+
+/**
+ * What an app may ask for although the lab has none of it: no second factor and no company sign-in. Only reading; every other call to
+ * these addresses is unknown, so nothing can be switched on or enrolled.
+ */
+const FIXED_LISTS: readonly FixedList[] = [
+  {
+    path: 'guardian/factors',
+    right: 'read:guardian_factors',
+    key: null,
+    checks: () => undefined,
+    rows: FACTORS.map(name => ({ name, enabled: false, trial_expired: false })),
+  },
+  {
+    path: 'users/{id}/authentication-methods',
+    right: 'read:authentication_methods',
+    key: 'authenticators',
+    checks: ({ directory, id }) => userOf(directory, id),
+    rows: [],
+  },
+  {
+    // Members sign in to an organization through a connection that is enabled for it (Auth0's "Enable Organization Connections"). In the
+    // lab all of them do with their password, also in an organization the app made, so each one has the user store and no other.
+    path: 'organizations/{id}/enabled_connections',
+    right: 'read:organization_connections',
+    key: 'enabled_connections',
+    checks: organizationOf,
+    rows: [USER_STORE_CONNECTION],
+  },
+]
+
 /** Every call the lab has. Rights that only a user's own token or another provider's tokens need are not here. */
 const CALLS: readonly Call[] = [
   call('GET', 'users', any('read:users'), listUsers, [...PAGE, 'q', SEARCH_ENGINE]),
@@ -436,6 +490,18 @@ const CALLS: readonly Call[] = [
     'organizations/{id}/invitations/{invitation_id}',
     any('delete:organization_invitations'),
     deleteInvitation,
+  ),
+  ...FIXED_LISTS.map(({ path, right, key, checks, rows }) =>
+    call(
+      'GET',
+      path,
+      any(right),
+      ask => {
+        checks(ask)
+        return key === null ? ok(rows) : paged(ask.query, key, rows)
+      },
+      key === null ? [] : PAGE,
+    ),
   ),
 ]
 

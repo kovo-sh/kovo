@@ -1,4 +1,4 @@
-# Max-Throughput — Compute Pool, Feeder & Saturation Reference
+# Max-Throughput — Compute Pool, Drainer & Saturation Reference
 
 On-demand reference for [`max-throughput/SKILL.md`](SKILL.md).
 
@@ -35,9 +35,9 @@ Transport wrapper: `foundry/scripts/remote-lab-exec.sh --host <alias>` (`--check
 - **Credentials in:** derived runtime provider keys (`$KOVO_DATA_DIR/credentials/<profile-id>`) sync via `scripts/kovo-pool-sync.mjs --with-creds` (base64 over SSH stdin into `0600` files) or ephemeral `0600` files in `0700` `mktemp` dirs wiped by `trap … EXIT` (never in argv, env, logs, repos, or local shell vars; print profile names only). `~/.codex/auth.json` is never copied between nodes; each attested node signs in itself.
 - **Results out:** commits (as bundles) + secret-free JSON/SQLite (`scorecard.json`, `report.json`, `findings.json`, `kovo.sqlite`) into a `0700` dir outside git working trees. Strict host-alias validation (`ssh … -- <host>`).
 
-## 2. The 4 Standing Velocity Primitives (Continuous AIMD Feeder)
+## 2. The 4 Standing Velocity Primitives
 
-1. **Persistent on-disk queue on EVERY wakeup / post-compaction turn:** `node scripts/recall-feeder.mjs status` (`~/.config/kovo/recall-queue.json`, `KOVO_RECALL_QUEUE_PATH`). Compaction never resets the queue.
+1. **Persistent on-disk queue on EVERY wakeup / post-compaction turn:** `node scripts/coord-backlog.mts next --limit 10` and `node scripts/coord-backlog-drainer.mts --status` (its current policy). Compaction never resets the queue.
 2. **`$0` 5-second auto-forensics after every live probe:** `node scripts/wave-forensics-summary.mjs --runs-dir <dir>` over persisted `kovo.sqlite` (`topRejectedAttempts` tuples — never raw logs).
 3. **Rolling per-app verification on merge:** `node scripts/rolling-app-probe.mjs --app <a> --mode cassette (--cassette <file> | --runs-dir <dir>)` (`$0` replay), then `--mode live` (~6-min default micro-probe) right after merge; save full multi-app waves for milestone certs.
 4. **Coalescing merge train:** implement jobs auto-land via `kovo-dispatch.mjs` → `scripts/lib/merge-train-queue.mjs` (one `merge-batch.mjs` gate per batch, `O(log N)` bisect on FAIL; R3-05 branches partitioned).
@@ -60,7 +60,7 @@ Every gate is `$0`:
 1. **Orthogonal coding:** up to **3** disjoint coding councils. Gate: `next-council-gate.mjs` `codingCouncils < 3`.
 2. **Always-warm deliberation:** up to **2** read-only councils (`--pool remote`, stdout-direct). Gate: `deliberatingCouncils < 2`, headless headroom `>= 25%` (`low_cluster_headroom`).
 3. **Idle-node Proof-GT replay:** `node scripts/proof-gt-replay.mts --fail-on-fp`, once per new `main` SHA. Gate: `0` active ephemeral containers on node (`CLUSTER_UNDERUTILIZED`).
-4. **Continuous QA:** merge gates, kernel review, bug-hunt. Gate: existing feeder / pulse rules.
+4. **Continuous QA:** merge gates, kernel review, bug-hunt. Gate: existing drainer / pulse rules.
 
 - **Approval boundary:** auto-run `$0` / read-only work silently (Lanes 2–3, gate re-runs); keep 1-tap `<pino-action>` before any new coding DAG (Lane 1), kernel changes listed in [human-only-decisions.md](../room-manager/rules/human-only-decisions.md) (routine kernel fixes go through R3-05 review without a card), release cut, or live Flash spend outside the active objective ([`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #14).
 - **`ACTION CLUSTER_UNDERUTILIZED`** (`parallel-pulse.sh`: 2+ online headless nodes, all `>= 60%` free, `< 6` jobs, and idle Docker or `0` jobs) → run the Lane 3 replay + `node scripts/next-council-gate.mjs --json` to fill Lane 2 (never auto-start a coding DAG from this alert alone).

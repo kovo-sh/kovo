@@ -11,7 +11,11 @@ import type {
   SessionExpirySignal,
 } from '../auth/session-liveness.ts'
 import type { CustodyExchange, PersonaAuthCustody, PersonaReauth } from './persona-auth-custody.ts'
-import { type PersonaRecoveryOutcome, recoveredWith } from './broker-reauth-recovery.ts'
+import {
+  type PersonaRecoveryOutcome,
+  recoveredWith,
+  SESSION_LIVES,
+} from './broker-reauth-recovery.ts'
 import {
   type CustodyHost,
   exchangeSessionEnd,
@@ -31,6 +35,12 @@ const NO_REFRESH_HANDLER: PersonaReauth = {
 /** Seam event of every request-context soft-200 RPC session-expiry detection (keeper decision attached). */
 export const SOFT200_RPC_REAUTH_CHECKED_EVENT = 'broker.soft200_rpc_reauth_checked'
 
+/**
+ * What a fork hop presented of the clone's copy of the shared session: all of it (`shared`), a part Chromium would send
+ * (`part`), or a credential of its own.
+ */
+export type ForkRide = 'shared' | 'part' | 'own'
+
 /** One persona-bound exchange's session sentinel inputs (the broker binds its keeper, custody and refresh paths). */
 export interface PersonaSessionSentinel {
   readonly keeper: PersonaSessionKeeper
@@ -43,6 +53,8 @@ export interface PersonaSessionSentinel {
    * pair (single-session / unisolatable) never logs in again under its sibling.
    */
   readonly lease: PersonaRoundLease | null
+  /** The wire attested that this login generation ended: no page is asked whether it lives. */
+  readonly sessionEnded: boolean
   /** The caller explicitly opted this request into ending its own session (`allowSessionDestructive`). */
   readonly callerRevocation: boolean
   /** False for `disableAutoReauth` requests and retries / probes that already re-authed. */
@@ -56,17 +68,19 @@ export interface PersonaSessionSentinel {
   }
   readonly personaHeaders: NonNullable<HeaderBag> | undefined
   readonly host: CustodyHost
+  /** {@link host} for a question the whole shared flight waits for: it asks under the flight's signal, not one caller's. */
+  readonly flightHost: (flightSignal: AbortSignal) => CustodyHost
   /** The broker-wide re-auth (or the isolated re-mint), bound to the shared flight's signal; `null` when none is wired. */
   readonly refresh: ((flightSignal: AbortSignal) => Promise<PersonaRecoveryOutcome>) | null
   /** This exchange's own cancellation: it detaches this caller from a shared refresh flight, never the flight itself. */
   readonly callerSignal: AbortSignal | undefined
   /** The origin this exchange's persona headers were built for (a joiner of another origin's flight rebuilds its own). */
   readonly initialOrigin: string
-  /** The hop's fork (`null`: the live target); `rodeShared`: it presented the clone's copy of the shared session. */
+  /** The hop's fork (`null`: the live target), and what it presented of the clone's copy of the shared session. */
   readonly forkLogin: {
     readonly latches: ForkLoginLatches
     readonly s0Epoch: ForkLoginKey['s0Epoch']
-    readonly rodeShared: boolean
+    readonly rode: ForkRide
   } | null
   /** Drop this exchange's jar copies of `rebuilt`'s cookies: a joiner's stale ones, or a dead rotation of the vault's. */
   readonly clearJar: (rebuilt: Record<string, string> | null) => void
@@ -74,9 +88,11 @@ export interface PersonaSessionSentinel {
 
 /**
  * Always-on persona session sentinel: every persona response feeds the keeper and the shared-session custody, handler
- * or not. On an expiry an isolated session re-mints and a shared one without a run-bound `PersonaReauth` runs the
- * broker-wide re-auth, single-flighted per SESSION; otherwise (static / arena, run-bound ADT, failed refresh) the
- * custody confirms death on the persona's known-good liveness endpoint, then adopts an escrowed credential, re-mints,
+ * or not. On an expiry of the shared session the account's check page is asked first, inside the flight that whoever needs
+ * the answer waits for: while it serves the account, nothing is renewed. Then an isolated session re-mints and a shared one
+ * without a run-bound `PersonaReauth` runs the broker-wide re-auth, single-flighted per SESSION;
+ * otherwise (static / arena, run-bound ADT, failed refresh) the custody confirms death on the persona's
+ * known-good liveness endpoint, then adopts an escrowed credential, re-mints,
  * or publishes ONE `[auth_degraded]`. `null` when no refresh applies.
  */
 export async function runPersonaSessionSentinel(
@@ -125,17 +141,27 @@ export async function runPersonaSessionSentinel(
     )
   if (!decision.refresh) return null
   if (x.lease !== null && !x.lease.rotatable) return null
+  /** The first step of a shared recovery: is the session over at all? */
+  const unlessItLives =
+    (renew: (flightSignal: AbortSignal) => Promise<PersonaRecoveryOutcome>) =>
+    async (flightSignal: AbortSignal): Promise<PersonaRecoveryOutcome> =>
+      !isolated &&
+      !x.sessionEnded &&
+      (await custody.sessionLives(exchange, x.flightHost(flightSignal)))
+        ? SESSION_LIVES
+        : renew(flightSignal)
   let runReauth = isolated ? undefined : custody.reauthFor(exchange.runKey, handle)
   const refresh = x.refresh
   if (!runReauth && refresh) {
     const mintStartedAt = host.now()
     // The shared heal runs INSIDE the flight: exactly one custody generation per refresh, whoever joins or detaches.
-    const flight = await sharedRecoveryFlight(x, async flightSignal => {
+    const renew = async (flightSignal: AbortSignal) => {
       const settled = await refresh(flightSignal)
       const rotated = settled.kind === 'recovered' && settled.credential === 'rotated'
       if (rotated && !isolated) custody.noteRefreshed(exchange, host)
       return settled
-    })
+    }
+    const flight = await sharedRecoveryFlight(x, unlessItLives(renew))
     // This caller's own abort is no session evidence: the shared refresh runs on for the remaining joiners.
     if (flight.kind === 'aborted') return { kind: 'aborted' }
     const result = flight.result
@@ -144,18 +170,21 @@ export async function runPersonaSessionSentinel(
       await custody.probeSessionConcurrency(exchange, mintStartedAt, host, null)
     if (isolated) custody.isolatedRelogin(exchange, result, host)
     if (ok || isolated) return result
-    // The renewal outlived this exchange's wait: its outcome is still open, so nothing here confirms a death.
-    if (result.kind === 'aborted') return result
+    if (result.kind === 'session_lives') return null
+    // The renewal outlived this exchange's wait, or the app let nobody sign in just now: nothing here confirms a death.
+    if (result.kind === 'aborted' || result.kind === 'throttled') return result
     if (result.kind === 'unconfigured') runReauth = NO_REFRESH_HANDLER
   }
   if (isolated) return null
   const refreshFailed = !runReauth && x.refresh !== null
-  const recovery = await sharedRecoveryFlight(x, () =>
+  const recover = () =>
     custody.recover(
       ...([exchange, signal.reason, x.personaHeaders, runReauth, refreshFailed] as const),
       ...([x.clearJar, host] as const),
-    ),
-  )
+    )
+  // The failed refresh has asked already.
+  const asked = runReauth === NO_REFRESH_HANDLER || refreshFailed
+  const recovery = await sharedRecoveryFlight(x, asked ? recover : unlessItLives(recover))
   return recovery.kind === 'settled' && recovery.result.kind === 'recovered'
     ? recovery.result
     : null

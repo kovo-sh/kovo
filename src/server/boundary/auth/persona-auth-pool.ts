@@ -12,6 +12,7 @@
  *   token swap) so sibling workers retry with the fresh credential instead of re-authenticating.
  */
 
+import { assertNever } from '../../../shared/run-status.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   CredentialGeneration,
@@ -24,6 +25,7 @@ import type {
   RefreshTrigger,
 } from './persona-auth-types.ts'
 import {
+  asksForRequest,
   credentialGeneration,
   PersonaRateLimitedError,
   PersonaUnreachableError,
@@ -91,6 +93,8 @@ interface PersonaSessionPoolEntry {
   onRefreshError?: (error: unknown) => void
   /** The renewal in progress (`null` = none). */
   renewing: Promise<PersonaSessionRefreshOutcome> | null
+  /** Of the last renewal: whether a request waits for it. */
+  requestAsks: AbortController
   /** What the last renewal was started for. */
   renewingFor: RefreshTrigger['kind'] | null
   /** Announces a committed renewal to the run's observers. */
@@ -99,6 +103,8 @@ interface PersonaSessionPoolEntry {
   lastRefreshedAt: number
   consecutiveFailures: number
   nextRetryAt: number
+  /** Until when the app lets nobody sign in, by its own answer to the last renewal. */
+  throttledUntil: number
   circuitOpenUntil: number
   /** Generation minted by the last successful upstream refresh (`0` = none yet). */
   refreshedGeneration: number
@@ -112,16 +118,23 @@ interface PersonaSessionPoolEntry {
   retired: boolean
 }
 
+/** What a clone still answers. Only a serving one hands out credentials; a logout outlives a disposal, in either order. */
+type ClonePhase =
+  | {
+      readonly phase: 'serving'
+      /** Cookies set on this clone only, and the pool generation they were seen under. */
+      readonly cookies: readonly PersonaCookieRecord[]
+      readonly cookiesGeneration: number
+    }
+  | { readonly phase: 'logged-out' }
+  /** Disposed (or its entry was unregistered). */
+  | { readonly phase: 'disposed' }
+
 export class PersonaSessionCloneImpl implements PersonaSessionClone {
   readonly id: string
   readonly handle: string
   readonly runId?: string
-  private loggedOut = false
-  /** Disposed (or its entry was unregistered): the clone fails closed and never serves the shared credential. */
-  private disposed = false
-  private localCookies: PersonaCookieRecord[] = []
-  /** Pool generation the jarred `localCookies` were observed under (cleared once a refresh advances it). */
-  private localCookiesGeneration: number
+  private state: ClonePhase
   private seenGeneration: number
   private lastServedGeneration: number
   private readonly entry: PersonaSessionPoolEntry
@@ -133,7 +146,7 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
     this.entry = entry
     this.seenGeneration = entry.generation
     this.lastServedGeneration = entry.generation
-    this.localCookiesGeneration = entry.generation
+    this.state = { phase: 'serving', cookies: [], cookiesGeneration: entry.generation }
     entry.clones.add(this)
   }
 
@@ -155,72 +168,49 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
   }
 
   isLoggedOut(): boolean {
-    return this.loggedOut
+    return this.state.phase === 'logged-out'
   }
 
-  private revoked(): boolean {
-    return this.loggedOut || this.disposed || this.entry.retired
+  /** This clone's own cookies (`null`: it serves nothing). Those from before a refresh never overwrite fresh ones. */
+  private get localCookies(): readonly PersonaCookieRecord[] | null {
+    if (this.state.phase !== 'serving' || this.entry.retired) return null
+    return this.state.cookiesGeneration === this.entry.generation ? this.state.cookies : []
   }
 
-  /** Stale pre-refresh Set-Cookie overlays must never overwrite freshly refreshed bundle cookies. */
-  private dropStaleLocalCookies(): void {
-    if (this.localCookiesGeneration === this.entry.generation) return
-    this.localCookies = []
-    this.localCookiesGeneration = this.entry.generation
-  }
-
-  private view(): MintedPersonaSession {
+  private view(cookies: readonly PersonaCookieRecord[]): MintedPersonaSession {
     this.lastServedGeneration = this.entry.generation
-    this.dropStaleLocalCookies()
-    if (!this.localCookies.length) return this.entry.session
+    if (!cookies.length) return this.entry.session
     const base = this.entry.session
     const baseBundle = promoteFlatSessionBundle(base, this.entry.allowlist, base.headerName)
     const { bundle: _flatBundle, ...rest } = base
-    const bundle = cookieCodec.merge(baseBundle, this.localCookies)
+    const bundle = cookieCodec.merge(baseBundle, cookies)
     return bundle ? { ...rest, bundle } : rest
   }
 
-  headersFor(rawOrigin: string): Record<string, string> | null {
+  private frameFor(rawOrigin: string): ReturnType<typeof frameForSessionOrigin> {
     const origin = toCanonicalOrigin(rawOrigin)
-    if (origin === null || this.revoked()) return null
-    const frame = frameForSessionOrigin(
-      this.view(),
-      this.entry.allowlist,
-      origin,
-      this.entry.session.headerName,
-    )
-    if (!frame || !Object.keys(frame.headers).length) return null
-    return frame.headers
+    const cookies = origin === null ? null : this.localCookies
+    if (origin === null || cookies === null) return null
+    const { allowlist, session } = this.entry
+    return frameForSessionOrigin(this.view(cookies), allowlist, origin, session.headerName)
+  }
+
+  headersFor(rawOrigin: string): Record<string, string> | null {
+    const frame = this.frameFor(rawOrigin)
+    return frame && Object.keys(frame.headers).length ? frame.headers : null
   }
 
   storageFor(rawOrigin: string): PersonaStorageSnapshot | null {
-    const origin = toCanonicalOrigin(rawOrigin)
-    if (origin === null || this.revoked()) return null
-    return (
-      frameForSessionOrigin(
-        this.view(),
-        this.entry.allowlist,
-        origin,
-        this.entry.session.headerName,
-      )?.storage ?? null
-    )
+    return this.frameFor(rawOrigin)?.storage ?? null
   }
 
   cookiesFor(rawOrigin: string): PersonaCookieRecord[] {
-    const origin = toCanonicalOrigin(rawOrigin)
-    if (origin === null || this.revoked()) return []
-    return (
-      frameForSessionOrigin(
-        this.view(),
-        this.entry.allowlist,
-        origin,
-        this.entry.session.headerName,
-      )?.cookies ?? []
-    )
+    return this.frameFor(rawOrigin)?.cookies ?? []
   }
 
   applySetCookie(origin: string, setCookieLines: readonly string[]): void {
-    if (this.revoked()) return
+    const own = this.localCookies
+    if (own === null) return
     let parsedOrigin: URL
     try {
       parsedOrigin = new URL(origin)
@@ -233,21 +223,31 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
       if (cookie) next.push(cookie)
     }
     if (!next.length) return
-    this.dropStaleLocalCookies()
     // One canonical jar identity (case-folded scope, host-only apart from `Domain`), the same key `merge` uses.
     const replaced = new Set(next.map(cookieCodec.jarKey))
-    this.localCookies = [
-      ...this.localCookies.filter(existing => !replaced.has(cookieCodec.jarKey(existing))),
-      ...next,
-    ]
+    const kept = own.filter(existing => !replaced.has(cookieCodec.jarKey(existing)))
+    this.state = {
+      phase: 'serving',
+      cookies: [...kept, ...next],
+      cookiesGeneration: this.entry.generation,
+    }
   }
 
   async reportUnauthorized(
     observedGeneration?: number,
     options?: PersonaSessionRefreshOptions,
   ): Promise<PersonaSessionRefreshOutcome> {
-    if (this.loggedOut) return 'logged-out'
-    if (this.disposed || this.entry.retired) return 'unknown'
+    switch (this.state.phase) {
+      case 'logged-out':
+        return 'logged-out'
+      case 'disposed':
+        return 'unknown'
+      case 'serving':
+        if (this.entry.retired) return 'unknown'
+        break
+      default:
+        return assertNever(this.state)
+    }
     const observed = observedGeneration ?? this.seenGeneration
     const trigger: RefreshTrigger = {
       kind: 'expiry',
@@ -262,14 +262,12 @@ export class PersonaSessionCloneImpl implements PersonaSessionClone {
   }
 
   logout(): void {
-    this.loggedOut = true
-    this.localCookies = []
+    this.state = { phase: 'logged-out' }
     this.entry.clones.delete(this)
   }
 
   dispose(): void {
-    this.disposed = true
-    this.localCookies = []
+    if (this.state.phase !== 'logged-out') this.state = { phase: 'disposed' }
     this.entry.clones.delete(this)
   }
 }
@@ -343,6 +341,7 @@ export class PersonaSessionPool {
       existing.generation += 1
       existing.consecutiveFailures = 0
       existing.nextRetryAt = 0
+      existing.throttledUntil = 0
       existing.circuitOpenUntil = 0
       return
     }
@@ -354,6 +353,7 @@ export class PersonaSessionPool {
       session: registration.session,
       allowlist: [...registration.allowlist],
       renewing: null,
+      requestAsks: new AbortController(),
       renewingFor: null,
       announce: rotation => {
         for (const observer of this.observers.get(effectiveRunId ?? '') ?? []) observer(rotation)
@@ -365,6 +365,7 @@ export class PersonaSessionPool {
       lastRefreshedAt: 0,
       consecutiveFailures: 0,
       nextRetryAt: 0,
+      throttledUntil: 0,
       circuitOpenUntil: 0,
       refreshedGeneration: 0,
       succeededGeneration: 0,
@@ -420,6 +421,11 @@ export class PersonaSessionPool {
     return this.resolveEntry(handle, runId)?.refreshCount ?? 0
   }
 
+  /** The app throttled the last renewal, and its wait is not over: that renewal did not fail, it is still to come. */
+  isThrottled(handle: string, runId?: string): boolean {
+    return (this.resolveEntry(handle, runId)?.throttledUntil ?? 0) > this.policy.now()
+  }
+
   isExpired(handle: string, runId?: string, skewMs = 5_000): boolean {
     const entry = this.resolveEntry(handle, runId)
     if (!entry) return true
@@ -440,6 +446,7 @@ export class PersonaSessionPool {
     entry.generation += 1
     entry.consecutiveFailures = 0
     entry.nextRetryAt = 0
+    entry.throttledUntil = 0
     entry.circuitOpenUntil = 0
     return entry.generation
   }
@@ -479,6 +486,7 @@ export class PersonaSessionPool {
     if (error instanceof PersonaRateLimitedError) {
       const askedMs = (error.retryAfterSec ?? 0) * 1_000
       entry.nextRetryAt = now + Math.max(policy.failureBackoffBaseMs, askedMs)
+      entry.throttledUntil = entry.nextRetryAt
       return
     }
     entry.consecutiveFailures += 1
@@ -504,6 +512,8 @@ export class PersonaSessionPool {
     const joined = entry.renewing !== null
     const joinedFor = joined ? entry.renewingFor : trigger.kind
     entry.renewingFor = joinedFor
+    if (!joined) entry.requestAsks = new AbortController()
+    if (asksForRequest(trigger)) entry.requestAsks.abort()
     entry.renewing ??= PersonaSessionPool.runRefresh(entry, refresh, trigger).finally(() => {
       entry.renewing = null
     })
@@ -570,7 +580,7 @@ export class PersonaSessionPool {
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
     try {
-      const next = await refresh(trigger)
+      const next = await refresh(trigger, entry.requestAsks.signal)
       const stale = superseded()
       if (stale) return stale
       if (next === 'unchanged') return 'unchanged'
@@ -587,6 +597,7 @@ export class PersonaSessionPool {
       entry.lastRefreshedAt = policy.now()
       if (!priorRefreshDead) entry.consecutiveFailures = 0
       entry.nextRetryAt = 0
+      entry.throttledUntil = 0
       entry.circuitOpenUntil = 0
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err

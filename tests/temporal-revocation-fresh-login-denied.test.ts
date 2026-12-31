@@ -8,6 +8,7 @@
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -231,6 +232,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
       ...{ round: 1, exchanges, canaries: [], seq: 100, deltaMints: new Map() },
+      fork: newSharedRoundForkLedger(),
       bindings: newProveRoundBindings({ revocationKind }),
     } as unknown as RoundState
     return settleTemporalSameSurface(core, state, {

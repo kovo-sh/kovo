@@ -8,6 +8,7 @@ import net from 'node:net'
 import { postgresMd5PasswordHash } from 'pg/lib/crypto/utils.js'
 import sasl from 'pg/lib/crypto/sasl.js'
 import { createWebSocketStream, WebSocketServer } from 'ws'
+import { ENCRYPTION_REQUESTS, take } from './postgres-port.mjs'
 import { Refused } from './sql-over-http.mjs'
 
 /**
@@ -18,7 +19,6 @@ import { Refused } from './sql-over-http.mjs'
 
 // Postgres' document, "Message Formats": how a connection begins, and the kinds of an `R` message.
 const PROTOCOL_3 = 3
-const ENCRYPTION_REQUESTS = [80877103, 80877104]
 const LOGIN = { taken: 0, clear: 3, md5: 5, sasl: 10, saslContinue: 11, saslFinal: 12 }
 
 const int32 = (/** @type {number} */ value) => {
@@ -35,19 +35,6 @@ function packet(type, ...parts) {
 /** @param {string} code of Postgres @param {string} message */
 const fatal = (code, message) =>
   packet('E', ...['SFATAL', 'VFATAL', `C${code}`, `M${message}`].map(cString), Buffer.from([0]))
-
-/** @param {Duplex} stream @param {number} count @param {AbortSignal} gone @returns {Promise<Buffer>} */
-async function take(stream, count, gone) {
-  if (count === 0) return Buffer.alloc(0)
-  for (;;) {
-    gone.throwIfAborted()
-    const bytes = stream.read(count)
-    if (bytes?.length === count) return bytes
-    // At its end a stream gives what it has.
-    if (bytes !== null) throw new Error('the connection ended within a message')
-    await once(stream, 'readable', { signal: gone })
-  }
-}
 
 /** @param {Duplex} stream @param {AbortSignal} gone @returns {Promise<Message>} */
 async function takeMessage(stream, gone) {
@@ -87,8 +74,10 @@ async function askLogin(client, database, gone) {
 }
 
 /**
- * Logs in to the lab's Postgres. The client gets what that says from there on, a refusal too.
+ * Logs in to the lab's Postgres. The client gets what that says from there on, a refusal too. Postgres can still refuse once it has
+ * taken the password, so a login ends with its `Z`, "ready for a query".
  * @param {Duplex} client @param {net.Socket} db @param {Awaited<ReturnType<typeof askLogin>>} login @param {AbortSignal} gone
+ * @returns {Promise<{ kind: 'in' } | { kind: 'refused', code: string | undefined }>} `code`: Postgres' own
  */
 async function logIn(client, db, { start, user, password }, gone) {
   db.write(start)
@@ -98,12 +87,15 @@ async function logIn(client, db, { start, user, password }, gone) {
     const { type, body, bytes } = await takeMessage(db, gone)
     if (type !== 'R') {
       client.write(bytes)
+      if (type === 'Z') return { kind: 'in' }
+      if (type === 'E') return { kind: 'refused', code: body.toString().split('\0').find(field => field.startsWith('C'))?.slice(1) }
       continue
     }
     const data = body.subarray(4)
     switch (body.readInt32BE()) {
       case LOGIN.taken:
-        return void client.write(bytes)
+        client.write(bytes)
+        break
       case LOGIN.clear:
         db.write(packet('p', cString(password)))
         break
@@ -127,8 +119,8 @@ async function logIn(client, db, { start, user, password }, gone) {
   }
 }
 
-/** @param {Database} database @param {(line: string) => void} log */
-export function databaseSockets(database, log) {
+/** @param {Database} database @param {(line: string) => void} log @param {import('./sql-over-http.mjs').Shortage} shortage */
+export function databaseSockets(database, log, shortage) {
   // `maxPayload` 0: no limit of its own, for Neon names none.
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 0 })
   const stopping = new AbortController()
@@ -145,11 +137,17 @@ export function databaseSockets(database, log) {
     socket.once('close', () => either.abort())
     try {
       const login = await askLogin(client, database, gone)
+      const began = shortage.now()
       db = net.connect({ host: database.host, port: database.port, noDelay: true })
       db.on('error', () => {})
       db.once('close', () => either.abort())
       await once(db, 'connect', { signal: gone })
-      await logIn(client, db, login, gone)
+      const answer = await logIn(client, db, login, gone)
+      if (answer.kind === 'refused') {
+        if (!shortage.refused(answer.code, began)) log(`the database refused a connection: ${answer.code}`)
+        return
+      }
+      db.once('close', shortage.ended)
       // What one side has said before its end still reaches the other.
       client.pipe(db).pipe(client)
       if (!db.closed) await once(db, 'close', { signal: stopping.signal })

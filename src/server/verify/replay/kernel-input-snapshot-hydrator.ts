@@ -62,12 +62,13 @@ export const windowStamps = ({
   ...(a !== undefined ? { absentAnonControls: a } : {}),
 })
 
+/** Recorded headers as wire lines. An unrecorded (`null`) value leaves its bare name, never a made-up `null` text. */
 export function headerMapToLines(
-  h: Readonly<Record<string, string>> | undefined,
+  h: Readonly<Record<string, string | null>> | undefined,
 ): string | undefined {
   if (h === undefined) return undefined
   return Object.entries(h)
-    .map(([k, v]) => (k.startsWith('x-kis-raw-') ? v : `${k}: ${v}`))
+    .map(([k, v]) => (v === null ? k : k.startsWith('x-kis-raw-') ? v : `${k}: ${v}`))
     .join('\r\n')
 }
 

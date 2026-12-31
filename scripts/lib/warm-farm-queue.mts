@@ -8,11 +8,14 @@
  *   verdicts  `~/.config/kovo/warm-farm-verdicts/<id>.json` (writers MUST rename into place: a verdict file is read
  *             whole and a torn / off-contract file fails closed, never retried as "not yet written")
  *
- * Every read is strict: an off-contract queue line or verdict is a typed failure, never skipped or defaulted.
+ * Every read is strict: an off-contract queue line or verdict throws or is a typed failure, never defaulted. The one
+ * line a read skips is a request whose write was cut short (jsonl-torn-tail.mts), and it is reported.
  */
 import { randomBytes } from 'node:crypto'
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { type FileLockOptions, withFileLockSync } from './file-lock.mts'
+import { appendJsonlRows, readJsonlRows } from './jsonl-torn-tail.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 export const WARM_FARM_SNIPER_REQUEST_SCHEMA = 'warm_farm_sniper_request_v1'
@@ -221,6 +224,14 @@ export function parseWarmFarmSniperVerdictV1(raw: unknown): Parsed<WarmFarmSnipe
 
 export class WarmFarmQueueError extends Error {}
 
+const QUEUE_LOCK: FileLockOptions = {
+  staleMs: 120_000,
+  timeoutMs: 30_000,
+  retryMs: 10,
+  label: 'warm-farm queue',
+  busyCode: 'WARM_FARM_QUEUE_BUSY',
+}
+
 /** `~/.config/kovo` (ignores KOVO_STATE_DIR: the Foundry poller shares this exact root). */
 const canonicalKovoRoot = (env: Readonly<Record<string, string | undefined>>): string =>
   resolveKovoStateDir({ HOME: env.HOME })
@@ -253,9 +264,9 @@ export interface WarmFarmQueueLocation {
 }
 
 /**
- * Validate and append one request line. The line is written by a single O_APPEND `write` and fsynced, so
- * concurrent writers never interleave bytes and a returned request is durable. Throws `WarmFarmQueueError` on an
- * off-contract request (nothing is written).
+ * Validate and append one request line. The append holds the queue lock (`<queue>.lock`), so a writer never judges
+ * another's half-written line as torn, and is fsynced, so a returned request is durable. Throws `WarmFarmQueueError`
+ * on an off-contract request (nothing is written).
  */
 export function enqueueWarmFarmSniperRequest(
   input: WarmFarmSniperEnqueueInput,
@@ -278,48 +289,26 @@ export function enqueueWarmFarmSniperRequest(
   if (!parsed.ok) throw new WarmFarmQueueError(`warm-farm request rejected: ${parsed.reason}`)
   mkdirSync(dirname(at.queuePath), { recursive: true, mode: 0o700 })
   mkdirSync(at.verdictDir, { recursive: true, mode: 0o700 })
-  const line = Buffer.from(`${JSON.stringify(parsed.value)}\n`, 'utf8')
-  const fd = openSync(at.queuePath, 'a', 0o600)
-  try {
-    const written = writeSync(fd, line, 0, line.length)
-    if (written !== line.length)
-      throw new WarmFarmQueueError(`warm-farm queue short write (${written}/${line.length} bytes)`)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
+  withFileLockSync(
+    at.queuePath,
+    () => appendJsonlRows(at.queuePath, [parsed.value], { mode: 0o600, flush: true }),
+    QUEUE_LOCK,
+  )
   return parsed.value
 }
 
 const isMissing = (err: unknown): boolean => isObject(err) && err.code === 'ENOENT'
 
-/** Every request in the queue, in append order; an absent queue is empty, any off-contract line throws. */
+/**
+ * Every request in the queue, in append order; an absent queue is empty. A request cut short mid-write is skipped and
+ * reported (its writer never returned an id); any other off-contract line throws.
+ */
 export function readWarmFarmQueue(queuePath: string): readonly WarmFarmSniperRequestV1[] {
-  let text: string
-  try {
-    text = readFileSync(queuePath, 'utf8')
-  } catch (err) {
-    if (isMissing(err)) return []
-    throw err
-  }
-  if (text.length > 0 && !text.endsWith('\n'))
-    throw new WarmFarmQueueError(`${queuePath}: torn trailing line (no newline)`)
-  const out: WarmFarmSniperRequestV1[] = []
-  for (const [i, line] of text.split('\n').entries()) {
-    if (line === '') continue
-    let raw: unknown
-    try {
-      raw = JSON.parse(line)
-    } catch (err) {
-      throw new WarmFarmQueueError(
-        `${queuePath}:${i + 1}: invalid JSON (${(err as Error).message})`,
-      )
-    }
+  return readJsonlRows(queuePath, (raw, at) => {
     const parsed = parseWarmFarmSniperRequestV1(raw)
-    if (!parsed.ok) throw new WarmFarmQueueError(`${queuePath}:${i + 1}: ${parsed.reason}`)
-    out.push(parsed.value)
-  }
-  return out
+    if (!parsed.ok) throw new WarmFarmQueueError(`${at}: ${parsed.reason}`)
+    return parsed.value
+  })
 }
 
 export type WarmFarmVerdictRead =

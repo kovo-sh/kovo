@@ -7,11 +7,11 @@
  * `confirmed` field at all. Runtime: the authz facade witness mints only `confirmed: true`, Stage E drops the clean-twin
  * no-op write decoy (`r305-c111-stage-e-write-decoy-fp`) at `$0` and mints only a Tier 3 candidate otherwise.
  *
- * Tier 3 Source-Evidenced (`SourceEvidencedVerdict`): compile-time pins that it never crosses into a Tier 1
- * (`KernelConfirmedVerdict`, `FindingSink.confirm`) or Tier 2 (`JudgedAssessment`, the judged store) sink and that no
- * other tier crosses into its store; the shared conviction gate convicts only on the full conjunction; the real store persists
- * it under its CHECK constraints and a read-only pre-upgrade snapshot lists it as empty; and the real-process
- * `check-adt-boundary-bans` run counts a `SourceEvidencedVerdict` named inside the Judged or confirmation seam.
+ * Tier 3 Source-Evidenced (`StoredSourceEvidencedFinding`, rows older runs stored): compile-time pins that one never
+ * crosses into a Tier 1 (`KernelConfirmedVerdict`, `FindingSink.confirm`) or Tier 2 (`JudgedAssessment`, the judged
+ * store) sink; the shared conviction gate convicts only on the full conjunction; the real store reads and dismisses a
+ * row under its CHECK constraints and a read-only pre-upgrade snapshot lists it as empty; and the real-process
+ * `check-adt-boundary-bans` run counts a lower tier brand named inside the shared review or the confirmation seam.
  */
 import {
   settleAdjudicatedConviction,
@@ -38,7 +38,6 @@ import {
 import type {
   KernelConfirmedVerdict,
   PolicyCorroboratedVerdict,
-  SourceEvidenceIntake,
   WireHitUnboundCandidate,
 } from '../src/shared/brands.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
@@ -49,13 +48,10 @@ import type {
   SpanVerification,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import type { PolicyCorroboratedAssessmentsRepository } from '../src/server/storage/repos/policy-corroborated-assessments.ts'
-import type {
-  SourceEvidencedFindingRecord,
-  StoredSourceEvidenceWireWitness,
-} from '../src/server/storage/repos/source-evidenced-findings.ts'
+import type { StoredSourceEvidencedFinding } from '../src/server/storage/repos/source-evidenced-findings.ts'
 import { verifyStoreSchema } from '../src/server/storage/store-facade-schema.ts'
 import { Store } from '../src/server/store.ts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 type V = {
@@ -92,14 +88,16 @@ type JudgedStoreInput = Parameters<
   PolicyCorroboratedAssessmentsRepository['recordPolicyCorroboratedAssessment']
 >[2]
 type ConfirmInput = Parameters<FindingSink['confirm']>[0]
-type Tier3Intake = SourceEvidenceIntake<StoredSourceEvidenceWireWitness>
+
+type Tier3From<S extends StoredSourceEvidencedFinding['intakeSource']> = Extract<
+  StoredSourceEvidencedFinding,
+  { intakeSource: S }
+>
 
 /* --- Compile-time Tier 3 isolation (never executed; `tsc` is the assertion) --- */
 export function tier3IsolationTypeChecks(
-  sourceEvidenced: SourceEvidencedFindingRecord,
+  sourceEvidenced: StoredSourceEvidencedFinding,
   judged: JudgedAssessment,
-  kernel: KernelConfirmedVerdict<V>,
-  suspected: WireHitUnboundCandidate,
 ): void {
   // @ts-expect-error Tier 3 Source-Evidenced never stands in for a Tier 1 kernel confirmation.
   const toKernel: KernelConfirmedVerdict<V> = sourceEvidenced
@@ -118,52 +116,22 @@ export function tier3IsolationTypeChecks(
     citedSpans: judged.citedSpans,
     packetSha256: judged.packetSha256,
   }
-  // @ts-expect-error A Tier 2 Judged assessment never enters the Tier 3 store.
-  const judgedToTier3: SourceEvidencedFindingRecord = judged
-  // @ts-expect-error A Tier 1 kernel confirmation never enters the Tier 3 store.
-  const kernelToTier3: SourceEvidencedFindingRecord = kernel
-  // @ts-expect-error A Tier 3 Suspected wire candidate never enters the Tier 3 Source-Evidenced store.
-  const suspectedToTier3: SourceEvidencedFindingRecord = suspected
-  // @ts-expect-error A structural `{ tier: 'source_evidenced' }` literal is not a branded Tier 3 verdict.
-  const forgedTier3: SourceEvidencedFindingRecord = {
-    tier: 'source_evidenced',
-    wireProven: false,
-    runtimeConfirmed: false,
-    countsTowardConfirmed: false,
-    ciExitPolicy: 0,
-    intakeSource: 'board_lead',
-    wireWitness: null,
-    label: 'SOURCE_EVIDENCED_DEFECT',
-    vulnClass: sourceEvidenced.vulnClass,
-    vulnerabilityCase: sourceEvidenced.vulnerabilityCase,
-    steelmanDefense: sourceEvidenced.steelmanDefense,
-    guardCheckTrace: sourceEvidenced.guardCheckTrace,
-    missingRuntimeProofReason: sourceEvidenced.missingRuntimeProofReason,
-    intakeCommitSha: sourceEvidenced.intakeCommitSha,
-    packetSha256: sourceEvidenced.packetSha256,
-    citedSpans: sourceEvidenced.citedSpans,
-  }
   // @ts-expect-error The source-evidenced tier's CI exit policy is locked to `0` at compile time.
-  const tier3Exit: SourceEvidencedFindingRecord['ciExitPolicy'] = 2
-  // @ts-expect-error A Tier 3 verdict is never wire proof.
-  const tier3Wire: SourceEvidencedFindingRecord['wireProven'] = true
-  // @ts-expect-error A Tier 3 verdict carries no `confirmed` verdict at all.
+  const tier3Exit: StoredSourceEvidencedFinding['ciExitPolicy'] = 2
+  // @ts-expect-error A Tier 3 row is never wire proof.
+  const tier3Wire: StoredSourceEvidencedFinding['wireProven'] = true
+  // @ts-expect-error A Tier 3 row carries no `confirmed` verdict at all.
   const tier3Confirmed: boolean = sourceEvidenced.confirmed
   // @ts-expect-error A board lead never carries a wire witness.
-  const boardLeadWithWitness: Tier3Intake = {
-    intakeSource: 'board_lead',
-    wireWitness: { leadId: 'l', kisSnapshotId: 'k', admitClass: 'premise_gap', rejectCode: 'r' },
+  const boardLeadWitness: NonNullable<Tier3From<'board_lead'>['wireWitness']> = {
+    ...{ leadId: 'l', kisSnapshotId: 'k', admitClass: 'premise_gap', rejectCode: 'r' },
   }
-  // @ts-expect-error A kernel-rejected intake always carries its wire witness.
-  const kernelRejectWithoutWitness: Tier3Intake = {
-    intakeSource: 'kernel_reject_unreviewed',
-    wireWitness: null,
-  }
+  // @ts-expect-error A kernel-rejected row always carries its wire witness.
+  const kernelRejectWitness: Tier3From<'kernel_reject_unreviewed'>['wireWitness'] = null
   // The Judged tier persists through its own store.
   const judgedStore: JudgedStoreInput = judged
-  void [toKernel, toConfirm, toJudged, toJudgedStore, forgedJudged, judgedToTier3, kernelToTier3]
-  void [suspectedToTier3, forgedTier3, tier3Exit, tier3Wire, tier3Confirmed, boardLeadWithWitness]
-  void [kernelRejectWithoutWitness, judgedStore]
+  void [toKernel, toConfirm, toJudged, toJudgedStore, forgedJudged, tier3Exit, tier3Wire]
+  void [tier3Confirmed, boardLeadWitness, kernelRejectWitness, judgedStore]
 }
 
 describe('authz facade witness (Tier 1 Proven)', () => {
@@ -384,13 +352,6 @@ const replied = (
   ],
   spanClaim: Replied['spanClaim'] = { kind: 'consistent' },
 ): Replied => ({ kind: 'replied', reply: reply(over), checks, spanClaim })
-const BOARD: Tier3Intake = { intakeSource: 'board_lead', wireWitness: null }
-/** A stored-shape Tier 3 verdict over two spans that still carry their text. */
-const minted = (intake: Tier3Intake = BOARD, steelmanDefense = reply().steelmanDefense) =>
-  mintSourceEvidence(intake, reply().violationCase, {
-    steelmanDefense,
-    citedSpans: [span('src/routes/hook.ts'), span('src/routes/accounts.ts')],
-  })
 
 describe('settleAdjudicatedConviction (the shared conviction gate)', () => {
   it('convicts on the full conjunction, with every verified span', () => {
@@ -477,14 +438,14 @@ describe('source_evidenced_findings store', () => {
   const subject = {
     sourceLeadRef: 'board-msg-1',
     origin: 'http://app-a.test:8080',
-    method: 'post',
+    method: 'POST',
     pathTemplate: '/api/hooks/billing',
-    operationKey: 'POST /api/hooks/billing',
+    vulnerabilityCase: 'The handler mutates account state without a signature check.',
   }
 
-  it('persists only a branded verdict, idempotently, and dismisses it', async t => {
+  it('lists a stored row and dismisses it', async t => {
     const { storage, runId } = await tier3Store(t)
-    const row = storage.recordSourceEvidencedFinding(runId, subject, minted(), 'flash', () => false)
+    const row = insertSourceEvidencedRow(storage, runId, subject)
     assert.deepEqual(
       [
         row.tier,
@@ -497,17 +458,7 @@ describe('source_evidenced_findings store', () => {
       ],
       ['source_evidenced', 'tier_3_source_evidenced', false, 0, 'board_lead', null, 'POST'],
     )
-    assert.equal(row.citedSpans.length, 2)
-    assert.ok(!('text' in row.citedSpans[0]!), 'span text is never stored')
-    const again = storage.recordSourceEvidencedFinding(
-      runId,
-      subject,
-      minted(BOARD, 'other'),
-      'flash',
-      () => false,
-    )
-    assert.equal(again.id, row.id, 'one row per (run, origin, operation, class)')
-    assert.equal(again.steelmanDefense, row.steelmanDefense)
+    assert.equal(row.citedSpans.length, 1)
     assert.equal(storage.listSourceEvidencedFindingsForRun(runId).length, 1)
     const dismissed = storage.dismissSourceEvidencedFinding(runId, row.id, 'expected by design')
     assert.deepEqual(
@@ -526,7 +477,7 @@ describe('source_evidenced_findings store', () => {
 
   it('redacts a credential pasted into the dismissal note before storing it, keeping the prose', async t => {
     const { storage, runId } = await tier3Store(t)
-    const row = storage.recordSourceEvidencedFinding(runId, subject, minted(), 'flash', () => false)
+    const row = insertSourceEvidencedRow(storage, runId, subject)
     const credential = randomBytes(24).toString('hex')
     const dismissed = storage.dismissSourceEvidencedFinding(
       runId,
@@ -542,7 +493,7 @@ describe('source_evidenced_findings store', () => {
     assert.equal(storage.dismissSourceEvidencedFinding(runId, row.id, '  ').operatorNote, null)
   })
 
-  it('a kernel-reject row binds its witness lead; the intake CHECK refuses a board lead carrying wire context', async t => {
+  it('a kernel-reject row reads back its witness lead; the intake CHECK refuses a board lead carrying wire context', async t => {
     const { storage, runId } = await tier3Store(t)
     const witness = {
       leadId: 'lead-7',
@@ -550,21 +501,11 @@ describe('source_evidenced_findings store', () => {
       admitClass: 'unseedable_custody',
       rejectCode: 'r',
     } as const
-    const verdict = minted({
-      intakeSource: 'kernel_reject_unreviewed',
+    const row = insertSourceEvidencedRow(storage, runId, {
+      ...subject,
+      sourceLeadRef: 'lead-7',
       wireWitness: witness,
     })
-    assert.throws(
-      () => storage.recordSourceEvidencedFinding(runId, subject, verdict, 'flash', () => false),
-      /is not the reviewed intake row/,
-    )
-    const row = storage.recordSourceEvidencedFinding(
-      runId,
-      { ...subject, sourceLeadRef: 'lead-7' },
-      verdict,
-      'flash',
-      () => false,
-    )
     assert.deepEqual(row.wireWitness, witness)
     const insert = (intake: string, kis: string | null) =>
       storage.client
@@ -638,14 +579,14 @@ function adtBaseline(files: Record<string, string>): Record<string, number> {
 }
 
 describe('check-adt-boundary-bans tier firewall (real process)', () => {
-  const NAMES_TIER3 =
-    "import type { SourceEvidencedVerdict } from '../../shared/brands.ts'\nexport type X = SourceEvidencedVerdict<object, object>\n"
-  it('counts a SourceEvidencedVerdict named in the shared review or the confirmation seam; the Tier 3 store stays quiet', () => {
+  const NAMES_SUSPECTED =
+    "import type { WireHitUnboundCandidate } from '../../shared/brands.ts'\nexport type X = WireHitUnboundCandidate\n"
+  it('counts a lower tier brand named in the shared review or the confirmation seam; the Tier 3 store stays quiet', () => {
     assert.deepEqual(
       adtBaseline({
-        'src/server/orchestration/run-session-judged.ts': NAMES_TIER3,
-        'src/server/verify/finding-sink.ts': NAMES_TIER3,
-        'src/server/storage/repos/source-evidenced-findings.ts': NAMES_TIER3,
+        'src/server/orchestration/run-session-judged.ts': NAMES_SUSPECTED,
+        'src/server/verify/finding-sink.ts': NAMES_SUSPECTED,
+        'src/server/storage/repos/source-evidenced-findings.ts': NAMES_SUSPECTED,
       }),
       {
         'src/server/orchestration/run-session-judged.ts': 2,

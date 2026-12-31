@@ -22,7 +22,10 @@ import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { globalKillSwitch } from '../../src/server/kill-switch.ts'
 import type { ScopePolicy } from '../../src/server/core/scope/policy.ts'
 
-export type TestRefreshBrowserSessionOptions = Omit<RefreshBrowserSessionOptions, 'target' | 'timers' | 'containment'> &
+export type TestRefreshBrowserSessionOptions = Omit<
+  RefreshBrowserSessionOptions,
+  'target' | 'timers' | 'containment' | 'beginWrites'
+> &
   Pick<RefreshTargetCandidate, 'targetOrigin'> &
   Partial<RefreshTargetCandidate>
 
@@ -57,6 +60,7 @@ export function createTestBrowserRefreshOptions(
   return {
     ...rest,
     timers: liveHostRuntime,
+    beginWrites: () => () => undefined,
     containment: { killSwitch: globalKillSwitch, tenantId: null },
     target: admitRefreshTarget({
       ...{ targetOrigin, scopePolicy, verifyPath, livenessCalibration },

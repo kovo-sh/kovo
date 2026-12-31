@@ -60,7 +60,8 @@ export type JarBearerOutcome =
 
 /**
  * Where the bearer a jar rides was minted. `minted_bearer`: a `kovo.jar({ bearer, from })` token, by the recorded
- * exchange that minted it. `none`: any other account (a login the jar itself sent is that jar's own sign-in).
+ * exchange that minted it, or in a capsule the token its own probe minted (`prove-host-gap.ts`). `none`: any other account
+ * (a login the jar itself sent is that jar's own sign-in).
  */
 export type MintedBearerProvenance =
   | { readonly kind: 'none' }
@@ -70,7 +71,10 @@ export type MintedBearerProvenance =
       /** Who sent the minting request (`null`: an anonymous token exchange). */
       readonly mintActorPersona: string | null
       readonly tokenHmac: WireBindingHmac
-      /** The JWT payload without `sub`, `email`, `name` and `jti`; `null` for an opaque token. Unverified, so context only. */
+      /**
+       * The JWT payload without `sub`, `email`, `name` and `jti`; `null` for an opaque token, or one the capsule's own probe
+       * minted. Unverified, so context only.
+       */
       readonly sanitizedJwtClaims: Readonly<Record<string, unknown>> | null
     }
 
@@ -222,6 +226,11 @@ export class JarBearerCustody {
   /** The mint a `from` jar is bound to (`none`: no {@link adopt} held a token). */
   get provenance(): MintedBearerProvenance {
     return this.#provenance
+  }
+
+  /** Whether `value` is the token this jar holds. */
+  holds(value: string): boolean {
+    return this.#held?.token === value
   }
 
   /** Read the leaf of one answered hop, and mask every token this jar was served out of its response. */

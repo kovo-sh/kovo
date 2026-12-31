@@ -189,6 +189,15 @@ export interface TcpSentinelHooks {
 /** One sentinel port; `owner` is its sentinel token (null while it is the armed spare). */
 type TcpSentinelPort = Server & { owner: string | null; closeAllConnections(): void }
 
+/** What the last `open` asked for; `idleMs` bounds the connections of every port, also of those bound before it. */
+type TcpSentinelBind = { readonly address: string; readonly idleMs: number }
+
+/** `unarmed`: no spare is bound (yet), so `take` fails closed. A finished bind arms only the address still open. */
+type TcpSentinelState =
+  | { readonly phase: 'closed' }
+  | ({ readonly phase: 'unarmed' } & TcpSentinelBind)
+  | ({ readonly phase: 'armed'; readonly spare: TcpSentinelPort } & TcpSentinelBind)
+
 const closePort = (server: TcpSentinelPort): void => {
   server.closeAllConnections()
   server.close()
@@ -203,9 +212,7 @@ const closePort = (server: TcpSentinelPort): void => {
 export class TcpSentinelPorts {
   private readonly hooks: TcpSentinelHooks
   private readonly ports = new Map<string, TcpSentinelPort>()
-  private spare: TcpSentinelPort | null = null
-  private bindAddress: string | null = null
-  private idleMs = 0
+  private state: TcpSentinelState = { phase: 'closed' }
 
   constructor(hooks: TcpSentinelHooks) {
     this.hooks = hooks
@@ -213,14 +220,15 @@ export class TcpSentinelPorts {
 
   /** Arm on `address` (the internal listener's bound address); resolves once the first spare port is bound. */
   async open(address: string, idleMs: number): Promise<void> {
-    this.bindAddress = address
-    this.idleMs = idleMs
+    const { state } = this
+    const bind = { address, idleMs }
+    this.state = state.phase === 'armed' ? { ...state, ...bind } : { phase: 'unarmed', ...bind }
     await this.arm()
   }
 
   private async arm(): Promise<void> {
-    const address = this.bindAddress
-    if (address === null || this.spare) return
+    if (this.state.phase !== 'unarmed') return
+    const { address } = this.state
     const create = (): TcpSentinelPort => {
       const sockets = new Set<Socket>()
       const server = createServer({ allowHalfOpen: true }, socket =>
@@ -235,16 +243,18 @@ export class TcpSentinelPorts {
     const port = await listenCanaryServer('tcp_sentinel', create, 0, address)
     this.hooks.attachErrors(port)
     port.unref()
-    if (this.bindAddress !== address || this.spare) closePort(port)
-    else this.spare = port
+    const { state } = this
+    if (state.phase !== 'unarmed' || state.address !== address) closePort(port)
+    else this.state = { ...state, phase: 'armed', spare: port }
   }
 
   /** Hand the armed spare port to sentinel `token`: its port number, or null when none is armed (fail closed). */
   take(token: string): number | null {
-    const server = this.spare
-    const addr = server?.address()
-    if (!server || !addr || typeof addr === 'string') return null
-    this.spare = null
+    if (this.state.phase !== 'armed') return null
+    const { spare: server, address, idleMs } = this.state
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') return null
+    this.state = { phase: 'unarmed', address, idleMs }
     server.owner = token
     this.ports.set(token, server)
     this.arm().catch((err: unknown) =>
@@ -263,10 +273,10 @@ export class TcpSentinelPorts {
   }
 
   closeAll(): void {
-    this.bindAddress = null
+    const { state } = this
+    this.state = { phase: 'closed' }
     for (const token of [...this.ports.keys()]) this.close(token)
-    if (this.spare) closePort(this.spare)
-    this.spare = null
+    if (state.phase === 'armed') closePort(state.spare)
   }
 
   /**
@@ -277,10 +287,13 @@ export class TcpSentinelPorts {
    * never does. The write side half-closes after the banner, so read-to-EOF clients return.
    */
   private serve(server: TcpSentinelPort, sockets: Set<Socket>, socket: Socket): void {
+    const { state } = this
     const token = server.owner
     const plan = token ? this.hooks.plan(token) : undefined
     const remoteIp = (socket.remoteAddress ?? '').slice(0, 128)
-    if (!token || plan?.mode !== 'internal_tcp_sentinel' || !this.hooks.admit(remoteIp)) {
+    // Every port closes with `closeAll`, so none accepts a connection while `closed`.
+    const served = state.phase !== 'closed' && token && plan?.mode === 'internal_tcp_sentinel'
+    if (!served || !this.hooks.admit(remoteIp)) {
       socket.destroy()
       return
     }
@@ -288,7 +301,7 @@ export class TcpSentinelPorts {
     socket.on('close', () => sockets.delete(socket))
     // A peer reset only ends this connection; its receipts were recorded when observed.
     socket.on('error', () => socket.destroy())
-    socket.setTimeout(this.idleMs, () => socket.destroy())
+    socket.setTimeout(state.idleMs, () => socket.destroy())
     const record = (hitToken: string, receiptKind?: 'readback_served' | 'internal_hit'): void => {
       const ts = this.hooks.now()
       const receipt = receiptKind

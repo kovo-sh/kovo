@@ -27,6 +27,7 @@ const noForkDb = () => NO_FORK_DB
 test('newRoundExecLedgers builds no hard-wired detached port', () => {
   const ledgers = newRoundExecLedgers() as unknown as Record<string, unknown>
   assert.deepEqual(Object.keys(ledgers).sort(), [
+    'asyncFsControlHoldMs',
     'bracketPeer',
     'browserAttestations',
     'browserExecNonces',
@@ -41,6 +42,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'nonceEgress',
     'openWsSockets',
     'phases',
+    'postReads',
     'preProbeObserve',
     'probeAdjudication',
     'proveCalls',
@@ -73,6 +75,7 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   assert.deepEqual(Object.keys(fork).sort(), [
     'boot',
     'canonicalDemanded',
+    'coldRestart',
     'explore',
     'oobPeers',
     'raceTwins',
@@ -83,6 +86,8 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   ])
   assert.deepEqual(fork.universe, { kind: 'uncommitted' })
   assert.deepEqual(fork.raceTwins, { kind: 'none' })
+  // Data, never a port: what `kovo.coldRestart()` did to the round's fork.
+  assert.deepEqual(fork.coldRestart, { kind: 'none' })
   // Data, never a port: whose callbacks are the dialed fork's own (none before a fork is dialed).
   assert.equal(fork.oobPeers, null)
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.

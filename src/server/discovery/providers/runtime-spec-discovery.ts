@@ -395,6 +395,8 @@ async function probeOrigin(
       switch (failure.kind) {
         case 'circuit_open':
           return { kind: 'stop', reason: 'circuit_open' }
+        case 'throttled':
+          return { kind: 'stop', reason: 'throttled' }
         // A path-prefix operator denylist refuses only this location: skip it and keep walking the
         // origin. Every other denial (origin denylist, scope, tier, egress) is origin-wide or unscoped and ends the walk.
         case 'denied':

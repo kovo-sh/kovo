@@ -30,7 +30,7 @@ const ROUND_MEMOS: readonly string[] = [
   'prove-auth-jar-transition.ts:ROUND_AUTH_JARS',
   'prove-blind-exec-mints.ts:CHALLENGES',
   'prove-browser-exec-live-witness.ts:PAGES_OF_ROUND',
-  'prove-browser-exec-settlement.ts:prewriteTwinsByRound',
+  'prove-browser-exec-prewrite-capture.ts:prewriteTwinsByRound',
   'prove-burst.ts:burstOrdinalByRound',
   'prove-burst.ts:releasesByRound',
   'prove-cross-site-round-records.ts:roundDiffInputs',

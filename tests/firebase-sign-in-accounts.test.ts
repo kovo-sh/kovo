@@ -129,7 +129,10 @@ test("what the app's own server asked in vain is read from the lab's gate, since
       { firebase: true, refusedToApp: read },
     ).map(({ text }: { text: string }) => text)
   const [missing, own] = fixes(null)
-  assert.match(missing, /^The app may wait .*Firebase Emulator Suite .*api\.mail\.example\.test/)
+  assert.match(
+    missing,
+    /^The app may wait .*turn it on in the lab, as "Firestore" in `kovo guide firebase` .*api\.mail\.example\.test/,
+  )
   assert.match(own, /^Firebase accepted the password, so do not change the secret/)
   assert.deepEqual(fixes(answer).length, 2)
   assert.match(fixes(answer)[0], /why the app answered POST \/api\/session with HTTP 401/)

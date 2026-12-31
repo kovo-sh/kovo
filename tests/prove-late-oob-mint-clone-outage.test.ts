@@ -103,7 +103,7 @@ function labOf(t: TestContext, twin: Twin, boots: Boots, sentinelRoot: string) {
   const fork = async <N extends ForkNeed>(_signal: AbortSignal, _purpose: string, need: N) => {
     const forkId = `kovo_fork_${String(needs.push(need)).padStart(16, '0')}`
     const cloned = need.kind === 'fresh_state'
-    if (!cloned && need.why !== 'round_two' && boots === 'round1_outage')
+    if (need.kind === 'independent_boot' && need.why !== 'round_two' && boots === 'round1_outage')
       return { kind: 'unavailable', reason: 'not_started' } as const
     const { origin } = await serveUniverse(t, twin, `c-${forkId}`)
     const universe = {

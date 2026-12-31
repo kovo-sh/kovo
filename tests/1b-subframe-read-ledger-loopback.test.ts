@@ -130,7 +130,9 @@ async function prove(t: TestContext, over: Partial<AppShape> = {}) {
   })
   const counter = (name: string): number => rt.counters()[`coding_prove.live_round.${name}`] ?? 0
   const panelRows = (out.trace ?? []).filter(row => row.includes('GET /embed/panel'))
-  return { out, counter, panelRows, panelsSent: app.panelsSent(), brief: JSON.stringify(out) }
+  const background = rt.counters()['coding_prove.phase.background_hop_unrecorded.unanswered'] ?? 0
+  const brief = JSON.stringify(out)
+  return { out, counter, background, panelRows, panelsSent: app.panelsSent(), brief }
 }
 
 describe('a subframe read in flight when the proof phase returns', () => {
@@ -169,24 +171,36 @@ describe('a subframe read in flight when the proof phase returns', () => {
     assert.equal(counter('unanswered_unrecorded'), 0)
   })
 
-  it('a panel the target never answers still fails the phase closed', async t => {
+  it('a panel the target never answers is background: the returned document still settles', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { out, counter, panelRows, brief } = await prove(t, { panel: 'dropped' })
-    assert.equal(out.confirmed, false, brief)
-    assert.equal(out.reasonCode, 'sandbox_api_misuse', brief)
-    assert.match(brief, /no lossless ledger row/)
+    const { out, counter, background, panelRows, brief } = await prove(t, { panel: 'dropped' })
+    assert.equal(out.reasonCode, 'effect_policy_open', brief)
     assert.equal(panelRows.length, 0, brief)
     assert.equal(counter('unanswered_unrecorded'), 1)
+    assert.equal(background, 1, 'the lost hop is counted by its cause')
   })
 
-  it('an answered panel whose query repeats a key still fails the phase closed', async t => {
+  it('a panel whose query repeats a key is recorded pair by pair and the round settles', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { out, counter, brief } = await prove(t, { panelQuery: '?tag=a&tag=b' })
-    assert.equal(out.confirmed, false, brief)
-    assert.equal(out.reasonCode, 'sandbox_api_misuse', brief)
-    assert.match(brief, /no lossless ledger row/)
-    assert.equal(counter('repeated_query_unrecorded'), 1)
+    const { out, counter, background, panelRows, brief } = await prove(t, {
+      panelQuery: '?tag=a&tag=b',
+    })
+    assert.equal(out.reasonCode, 'effect_policy_open', brief)
+    assert.equal(panelRows.length, 1, brief)
+    assert.equal(counter('repeated_query_recorded'), 1)
+    assert.equal(counter('hop_committed'), 2)
+    assert.equal(background, 0)
   })
+
+  for (const over of [{ panel: 'dropped' }, { panelQuery: '?tag=a&tag=b' }] as const)
+    it(`owner-enforced twin beside ${JSON.stringify(over)} never confirms (0 FP)`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const { out, brief } = await prove(t, { access: 'owner_only', ...over })
+      assert.equal(out.confirmed, false, brief)
+      assert.equal(out.receiptId, undefined)
+      assert.notEqual(out.reasonCode, 'effect_policy_open', brief)
+      assert.notEqual(out.reasonCode, 'sandbox_api_misuse', brief)
+    })
 })
 
 describe('LiveSubframeReads: what a closing lease waits for', () => {

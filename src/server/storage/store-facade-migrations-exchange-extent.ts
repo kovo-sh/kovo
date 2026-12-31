@@ -38,6 +38,7 @@ const EXCHANGE_COLUMNS: readonly (readonly [column: string, definition: string])
   ['lock_wait_ms', 'INTEGER'],
   ['origin_mutation_epoch', 'INTEGER'],
   ['fork_id', 'TEXT'],
+  ['exchange_kind', 'TEXT'],
 ]
 
 function addResponseExtent(ctx: MigrationContext): void {

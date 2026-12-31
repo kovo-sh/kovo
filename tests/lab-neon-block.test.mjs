@@ -5,7 +5,7 @@
  * `lab-neon-docker.test.ts` runs the real ones.
  */
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, sign } from 'node:crypto'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -29,6 +29,7 @@ import {
   checkServicesLab,
   makeServiceKeys,
   readSignInServices,
+  recordsSignInServices,
   serviceDownloads,
   serviceReports,
   serviceWarnings,
@@ -139,6 +140,11 @@ test('a wrong block is refused with words that say what is possible, and without
     [auth({ signUp: false }), /signUp can only be true yet.*tell the user/],
     [auth({ confirmAddress: 'yes' }), /confirmAddress must be true or false/],
     [auth({ trustedOrigins: ['https://app-a.test/x'] }), /"trustedOrigins\[0\]".*without a path/],
+    [auth({ trustedOrigins: 'https://app-a.test' }), /trustedOrigins must be a list/],
+    [
+      auth({ trustedOrigins: ['https://app-a.test', '${KOVO_APP_URL}'] }),
+      /neon\.auth\.trustedOrigins\[1\] has \$\{KOVO_APP_URL\}, .*Only \$\{KOVO_HOST_<SERVICE>\} may/,
+    ],
     [auth({ accounts: {} }), /accounts must be a list/],
     [
       account({ claims: {} }),
@@ -165,6 +171,33 @@ test('a wrong block is refused with words that say what is possible, and without
   const externalServices = [{ name: 'Neon', host: HOST, mode: 'test' }]
   const both = read(t, { neon: NEON_BLOCK, externalServices })
   assert.match(both.reason, /answers for ep-kovo-lab.*which externalServices also lists/)
+})
+
+test('a trusted origin has the name of a service of the lab, and the block stays as it is written', t => {
+  const trustedOrigins = ['https://*.app-a.test', 'http://${KOVO_HOST_APP}:4000']
+  const [{ entry, on }] = servicesOf(t, {
+    neon: { ...NEON_BLOCK, auth: { ...AUTH, trustedOrigins } },
+  })
+  assert.deepEqual(
+    [on.block, on.written.auth].map(own => own.trustedOrigins),
+    [trustedOrigins, trustedOrigins],
+  )
+  const listen = { host: '0.0.0.0', port: 443, certFile: 'cert', keyFile: 'key' }
+  const settings = entry.settings(on, {
+    appOrigins: [],
+    listen,
+    names: { KOVO_HOST_APP: 'app-b-app' },
+  })
+  assert.deepEqual(parseSettings(settings).trustedOrigins, [
+    'https://*.app-a.test',
+    'http://app-b-app:4000',
+  ])
+  assert.throws(() => entry.settings(on, { appOrigins: [], listen, names: {} }), /no KOVO_HOST_APP/)
+  assert.deepEqual(checkServicesLab([{ entry, on }], MODEL), { kind: 'fine' })
+  assert.match(
+    checkServicesLab([{ entry, on }], { services: { db: MODEL.services.db } }).hint,
+    /neon\.auth\.trustedOrigins\[1\] has \$\{KOVO_HOST_APP\}, .*It has \$\{KOVO_HOST_DB\}\. Fix it/,
+  )
 })
 
 const healthcheck = { test: ['CMD', 'pg_isready'] }
@@ -307,11 +340,61 @@ test('the service starts after the database, everything else after it, and not w
   assert.deepEqual(settings.appOrigins, ['http://app-a:3000'])
   assert.deepEqual(settings.smtp, { host: 'kovo-ext', port: 2525 })
   assert.equal(settings.accounts.length, 3)
+  assert.equal(settings.postgresPort, 5432)
+  const gate = JSON.parse(services['kovo-egress'].environment.KOVO_EGRESS_GATE)
+  // On the gate's address in the lab, not on the network where this computer has one, and to nothing else.
+  const relay = { listen: 5432, address: '10.9.8.254', host: 'kovo-neon', port: 5432 }
+  assert.deepEqual(gate.relays, [relay])
+})
+
+test('a restart knows a block that the user changed, and not a setting that Kovo added', t => {
+  const { text } = started(t, servicesOf(t))
+  const { accounts, ...rest } = AUTH
+  const other = change => servicesOf(t, { neon: { ...NEON_BLOCK, auth: { ...AUTH, ...change } } })
+  const same = { kind: 'same' }
+  assert.deepEqual(recordsSignInServices(text, servicesOf(t)), same)
+  const reordered = servicesOf(t, { neon: { auth: { accounts, ...rest }, database: DATABASE } })
+  assert.deepEqual(recordsSignInServices(text, reordered), same)
+  const [{ entry, on }] = servicesOf(t)
+  const newer = [{ entry, on: { ...on, block: { ...on.block, madeUp: false } } }]
+  assert.deepEqual(recordsSignInServices(text, newer), same)
+  for (const now of [
+    other({ accounts: [{ ...ADA, password: 'lab-ada-2' }] }),
+    other({ confirmAddress: true }),
+    [],
+  ])
+    assert.deepEqual(recordsSignInServices(text, now), {
+      kind: 'changed',
+      what: '`neon` in .kovo/lab.json changed since this lab was booted.',
+    })
+})
+
+test('a lab that an older Kovo booted is called changed only when that is sure', t => {
+  const services = servicesOf(t)
+  const { text } = started(t, services)
+  /** As c956a7f673 recorded it: the hash of what that Kovo made of the block. */
+  const recorded = block => {
+    const hash = createHash('sha256').update(JSON.stringify(block)).digest('hex')
+    return text.replace(
+      /"sh\.kovo\.lab-neon-written":\s*"[0-9a-f]{64}"/,
+      `"sh.kovo.lab-neon-block":"${hash}"`,
+    )
+  }
+  const [{ on }] = services
+  const { confirmAddress: _, ...before } = on.block
+  assert.ok(!recorded(before).includes('lab-neon-written'))
+  assert.deepEqual(recordsSignInServices(recorded(on.block), services), { kind: 'same' })
+  const unsure = recordsSignInServices(recorded(before), services)
+  assert.equal(unsure.kind, 'cannot_tell')
+  assert.match(unsure.what, /^Another version of Kovo booted this lab, .*`neon` in/)
+  assert.equal(recordsSignInServices(recorded(before), []).kind, 'changed')
+  assert.equal(recordsSignInServices(started(t, []).text, services).kind, 'changed')
 })
 
 test('a lab without the block gets nothing of it', t => {
   const { services, volumes } = started(t, servicesOf(t, {}))
   assert.ok(!JSON.stringify([Object.keys(services), volumes]).includes('neon'))
+  assert.deepEqual(JSON.parse(services['kovo-egress'].environment.KOVO_EGRESS_GATE).relays, [])
   assert.deepEqual(serviceDownloads([]), [])
   const repo = repoWith(t, {})
   makeServiceKeys(repo, [])
@@ -605,6 +688,23 @@ test('the check passes on right answers, and each question answered wrongly once
         report.kind === 'asked' && report.checks.every(({ result }) => result === 'refused')
       assert.ok(!passes, `question ${n}, ${what}: ${JSON.stringify(report)}`)
     }
+})
+
+test('the check asks about nothing of the lab file: the app may have removed every account and organization', async () => {
+  const member = { email: ADA.email, role: 'owner' }
+  const settings = {
+    ...settingsWith(false),
+    accounts: [{ name: 'Ada', ...ADA }],
+    organizations: [{ id: 'org-of-the-lab', name: 'Org A', slug: 'org-a', members: [member] }],
+  }
+  // The stand-in has none of them.
+  const lab = standIn(settings)
+  const asked = []
+  const ask = question => (asked.push(JSON.stringify(question)), lab.ask(question))
+  const report = await checkService({ ...lab, settings, ask })
+  assert.equal(report.kind, 'asked', JSON.stringify(report))
+  assert.ok(report.checks.every(({ result }) => result === 'refused'))
+  assert.ok(!asked.some(text => [ADA.email, 'org-a', 'org-of-the-lab'].some(o => text.includes(o))))
 })
 
 test('accounts that cannot be removed fail the check', async () => {

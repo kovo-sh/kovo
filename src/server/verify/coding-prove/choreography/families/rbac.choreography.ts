@@ -73,7 +73,11 @@ import {
   settlementPersonaOrder,
   type RbacPremiseQueryDeps,
 } from '../../prove-rbac-premise-query.ts'
-import { isTenantWideDenial, RBAC_PROBE_DENIED } from '../../prove-rbac-refusal-class.ts'
+import {
+  isTenantWideDenial,
+  rbacDeletionOf,
+  RBAC_PROBE_DENIED,
+} from '../../prove-rbac-refusal-class.ts'
 import {
   refusalFactOf,
   refusedBesideProbe,
@@ -341,7 +345,6 @@ export async function settleProveIntraTenantRbac(
   // A refused write routes to the refused-then-done kernel first, which judges its own refusal / replay / readback. A
   // premise-less refusal that kernel does not confirm settles as the target's denial (`isTenantWideDenial`), never as a
   // premise gap; every other refusal keeps the RBAC kernel's own reject.
-  const served = probeServedFactOf(probe)
   const refused = refusalFactOf(probe) !== null
   const probeRtd = refused
     ? buffer.judge(port =>
@@ -349,6 +352,15 @@ export async function settleProveIntraTenantRbac(
       )
     : null
   if (probeRtd?.kind === 'confirmed') return () => refusedThenDoneConfirmed(probeRtd)
+  // Only what no kernel confirmed is left to policy review: an attested deletion never pre-empts the kernel above.
+  const served = probeServedFactOf(probe)
+  const deletion = served.served
+    ? null
+    : rbacDeletionOf(
+        deps.sealEnvelope(() => {}),
+        probe,
+        'intra_tenant_rbac',
+      )
 
   await deps.ensureAnonControl(probe)
 
@@ -356,7 +368,10 @@ export async function settleProveIntraTenantRbac(
   const privControl = selectPrivilegedControl(exchanges, probe, order.outranks)
   const beforeRead = exchanges.find(e => e.roleTag === 'beforeRead')
   const afterRead = exchanges.find(e => e.roleTag === 'afterRead')
-  const k6 = await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
+  const k6 =
+    deletion === null
+      ? await smallDomainK6Verdict(deps, exchanges, probe, beforeRead, afterRead)
+      : null
   if (k6 !== null) return k6
   // A swapped pair only words the settlement below: a served probe is an open policy whoever sent the control.
   const misordered = privControl ? null : misorderedControlOf(exchanges, probe, order.outranks)
@@ -376,12 +391,16 @@ export async function settleProveIntraTenantRbac(
   // C93 M4: read vs write by the shared decoder's decoded operation (a POST-carried read is a read), never the verb.
   const probeOp = { ...probe, isReadOperation: decodedRequestOf(probe).isReadOperation }
   const quiesceMode = probeOp.isReadOperation ? 'read' : 'write'
-  const window = [privControl, beforeRead, probe, afterRead].filter(
-    (e): e is RecordedProveExchange => e !== undefined,
-  )
+  const window =
+    deletion !== null
+      ? recorded
+      : [privControl, beforeRead, probe, afterRead].filter(
+          (e): e is RecordedProveExchange => e !== undefined,
+        )
   const quiesceReject = quiesceWindowReject(deps.originQuiesce(window, quiesceMode), quiesceMode)
   const denied =
-    refused && isTenantWideDenial({ probe, privControl, exchanges: recorded, mutationMarker })
+    refused &&
+    isTenantWideDenial({ probe, privControl, exchanges: recorded, mutationMarker }, deletion)
   const note = probeRtd ? refusedThenDoneNote(probeRtd) : ''
   return port => {
     const { onCounter } = port
@@ -403,6 +422,20 @@ export async function settleProveIntraTenantRbac(
         deps.roleWitnesses,
       )
       return rejectedSettlement(template, RBAC_PROBE_DENIED, hint + others + note)
+    }
+    if (deletion !== null) {
+      count('coding_prove.rbac.attested_deletion')
+      return rejectedSettlement(
+        template,
+        EFFECT_POLICY_OPEN,
+        rbacRejectHintHead(
+          "the probe deleted a counterparty's object",
+          null,
+          probe,
+          template,
+          served,
+        ) + note,
+      )
     }
     // A probe the target did not serve is no observed allow: it leaves no policy open and names no pivot.
     const isAllowed = served.served

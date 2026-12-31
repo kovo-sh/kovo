@@ -29,6 +29,7 @@ import {
   submitVerdictTool,
   type VerdictOffer,
 } from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { thinWireEffectOf } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
@@ -102,8 +103,12 @@ export async function runG4GateBypassed(
     const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
     const offer: VerdictOffer = {
       labels: [a!, b!, c!],
-      operation: reviewedOperationOf(s.snapshot),
+      operation: reviewedOperationOf(
+        s.snapshot,
+        thinWireEffectOf(s.snapshot, { runId: lead.runId, port: { kind: 'wire_only' } }),
+      ),
       effectPlane: 'state',
+      authorityRaised: false,
       conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
     }
     const invocation = await argued(port, {

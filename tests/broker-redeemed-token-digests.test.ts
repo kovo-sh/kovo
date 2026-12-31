@@ -178,6 +178,8 @@ describe('redeemed-token digests: (run, round, fork, origin) allowlist on the an
       assignmentId: 'a1',
       origin: ORIGIN,
       forkDial: null,
+      round: 'r1:1',
+      signal: new AbortController().signal,
     })
     assert.equal(minted.kind, 'minted')
     // A persona jar cookie rotation: the first value leaves the redaction table (retired), the second stays live.

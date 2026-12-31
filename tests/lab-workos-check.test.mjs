@@ -6,11 +6,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkService } from '../packages/cli/assets/lab-workos/check.mjs'
+import {
+  CHECK_ORGANIZATION,
+  CHECK_ORGANIZATION_ID,
+} from '../packages/cli/assets/lab-workos/organizations.mjs'
 import { parseSettings } from '../packages/cli/assets/lab-workos/settings.mjs'
 import { CHECK_EMAIL, CHECK_ID } from '../packages/cli/assets/lab-workos/users.mjs'
 import { probeSignInService } from '../packages/cli/src/lab-sign-in-checks.mjs'
 import { SIGN_IN_SERVICES } from '../packages/cli/src/lab-sign-in-services.mjs'
-import { APP, HOST, KEY, startWorkos } from './helpers/lab-workos-questions.mjs'
+import { APP, HOST, KEY, MEMBERSHIPS, startWorkos, USERS } from './helpers/lab-workos-questions.mjs'
 
 const LISTEN = { host: '127.0.0.1', port: 443, certFile: 'c', keyFile: 'k' }
 const asIs = (_question, reply) => reply
@@ -45,10 +49,11 @@ const boot = report =>
     { project: 'kovo-lab-app-a', deadline: 0 },
   )
 
-/** Everything of an account that a check could leave. */
+/** Everything that a check could leave. */
 const kept = lab => {
-  const { accounts, memberships, sessions, codes } = lab.state()
-  return { accounts: accounts.map(({ email }) => email), memberships, sessions, codes }
+  const { accounts, organizations, memberships, sessions, codes } = lab.state()
+  const emails = accounts.map(({ email }) => email)
+  return { accounts: emails, organizations, memberships, sessions, codes }
 }
 
 test('the service as it is passes, also in a lab without organizations, and keeps nothing of the check', async t => {
@@ -82,12 +87,68 @@ test('the service as it is passes, also in a lab without organizations, and keep
     method === 'DELETE' && real.status === 200 ? broken : real,
   )
   assert.equal(left.kind, 'account_left')
+  assert.equal((await check(lab)).kind, 'asked')
+  const orgLeft = await check(lab, ({ method, path }, real) =>
+    method === 'DELETE' && path.startsWith('/organizations/') && real.status < 300 ? broken : real,
+  )
+  assert.deepEqual(
+    [orgLeft.kind, orgLeft.said],
+    ['account_left', "the removal of Kovo's own organization answered 503"],
+  )
   const stopped = await startWorkos(t, { organizations: [], accounts: [] })
   const made = { email: CHECK_EMAIL, password: 'left behind', email_verified: true }
   await call(stopped, 'POST', '', made)
+  const madeToo = { name: 'Kovo', external_id: CHECK_ORGANIZATION }
+  assert.equal(
+    (await stopped.manage('POST /organizations', madeToo)).body.id,
+    CHECK_ORGANIZATION_ID,
+  )
   const alone = await check(stopped, asIs, { organizations: [], accounts: [] })
   assert.equal((await boot(alone)).kind, 'proven', JSON.stringify(alone))
-  assert.deepEqual(kept(stopped).accounts, [])
+  assert.deepEqual([kept(stopped).accounts, kept(stopped).organizations], [[], []])
+})
+
+test('the check passes after the app removed the first or every organization, account and membership, and brings none back', async t => {
+  const lab = await startWorkos(t)
+  const removed = async (path, status) =>
+    assert.equal((await lab.manage(`DELETE ${path}`)).status, status, path)
+  const passes = async () => {
+    const before = kept(lab)
+    const report = await check(lab)
+    assert.equal((await boot(report)).kind, 'proven', JSON.stringify(report))
+    assert.deepEqual(kept(lab), before)
+  }
+  const [organization, second] = lab.state().organizations
+  await removed(`/organizations/${organization.id}`, 202)
+  await passes()
+  assert.deepEqual(
+    lab.state().organizations.map(({ id }) => id),
+    [second.id],
+  )
+  await removed(`${MEMBERSHIPS}/${lab.state().memberships[0].id}`, 200)
+  await passes()
+  for (const { id } of lab.state().accounts) await removed(`${USERS}/${id}`, 200)
+  await removed(`/organizations/${second.id}`, 202)
+  await passes()
+  assert.deepEqual([lab.state().accounts, lab.state().organizations], [[], []])
+  // The service starts again, as after a restart of the computer.
+  await lab.restart()
+  await passes()
+})
+
+test('a service that lets the account into the foreign organization fails the check', async t => {
+  const lab = await startWorkos(t)
+  const before = kept(lab)
+  const asks = ({ body }) => body.includes('"organization_id"')
+  const report = await check(lab, (question, real) =>
+    asks(question)
+      ? { status: 200, body: { organization_id: CHECK_ORGANIZATION_ID }, headers: {} }
+      : real,
+  )
+  const failed = await boot(report)
+  assert.equal(failed.kind, 'failed')
+  assert.match(failed.hint, /did not refuse a change to a foreign organization: it answered 200/)
+  assert.deepEqual(kept(lab), before)
 })
 
 test('each question that is answered wrongly once fails the boot, and the account goes all the same', async t => {
@@ -143,6 +204,7 @@ test('what has to work and does not fails the boot too', async t => {
       "the exchange of an account's code",
     ],
     [right('/sso/jwks', 'GET'), no, 'the published token keys'],
+    [right('/organizations', 'POST'), no, "a new organization of the app's server"],
     [
       right('/sso/jwks', 'GET'),
       { status: 200, body: strangers, headers: {} },

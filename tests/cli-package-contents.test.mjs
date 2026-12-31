@@ -170,12 +170,13 @@ test('a page of the guide that is missing, changed or not in docs/ stops the pub
   assert.deepEqual(readdirSync(guide).toSorted(), guideFiles().toSorted())
   rmSync(join(guide, 'lab-file.md'))
   writeFileSync(join(guide, 'guide.md'), 'an older text\n')
-  writeFileSync(join(guide, 'INVENTORY.md'), 'not for agents\n')
+  mkdirSync(join(guide, 'inventory'))
+  writeFileSync(join(guide, 'inventory/guide.md'), 'not for agents\n')
   const wrong = check('--root', root)
   assert.equal(wrong.code, 1)
   assert.deepEqual(wrong.problems.toSorted(), [
-    '::error::@kovo-sh/cli: guide/INVENTORY.md would ship, but docs/llms-install/ has no such page',
     '::error::@kovo-sh/cli: guide/guide.md differs from docs/llms-install/guide.md',
+    '::error::@kovo-sh/cli: guide/inventory/guide.md would ship, but docs/llms-install/ has no such page',
     '::error::@kovo-sh/cli: guide/lab-file.md is missing in the package',
   ])
   // A release that never made the copy names every page.

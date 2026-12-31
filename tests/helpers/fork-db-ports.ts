@@ -3,7 +3,7 @@
  * its OWN databases. A fake fork with no database of its own carries {@link NO_FORK_DB}; a lab `LabForkPort` reaches
  * the prove host through the production run binding ({@link boundForkUniverse}), exactly as a live run session's does.
  */
-import { independentBootOf } from '../../src/server/core/ports/fork-entropy.ts'
+import { entropyServes, independentBootOf } from '../../src/server/core/ports/fork-entropy.ts'
 import type { ForkNeed } from '../../src/server/core/ports/fork-entropy.ts'
 import { resolveLabForkStandbyDepth } from '../../src/server/run-safety-budgets.ts'
 import type { LabForkStandbySizing } from '../../src/server/run-safety-budgets.ts'
@@ -45,11 +45,14 @@ export const NO_FORK_DB: ProveDbSnapshotPort = Object.freeze({
 })
 
 /** A fake fork's entropy: an independent boot, as every container the host engine starts. */
-export const OWN_BOOT = independentBootOf({
-  engine: { kind: 'host' },
-  containerId: 'c-test-fork',
-  startedAt: '2026-01-01T00:00:00Z',
-})
+export const OWN_BOOT = independentBootOf(
+  {
+    engine: { kind: 'host' },
+    containerId: 'c-test-fork',
+    startedAt: '2026-01-01T00:00:00Z',
+  },
+  'boot_only',
+)
 
 /** What a fake fork's own sensors attest: it holds no database server and no witness, and no host sink names its senders. */
 export const NO_FORK_SENSORS = Object.freeze({
@@ -62,8 +65,13 @@ export const NO_FORK_SENSORS = Object.freeze({
 export const FRESH_FORK_POD = Object.freeze({
   heap: attestCleanS0Heap({ kind: 'independent_boot', boot: OWN_BOOT }),
   entropy: OWN_BOOT,
+  coldRestart: async () =>
+    ({ kind: 'failed', stage: 'before', detail: 'Test fork has no engine.' }) as const,
   ...NO_FORK_SENSORS,
-} satisfies Pick<LaunchedForkUniverse, 'heap' | 'entropy' | keyof typeof NO_FORK_SENSORS>)
+} satisfies Pick<
+  LaunchedForkUniverse,
+  'heap' | 'entropy' | 'coldRestart' | keyof typeof NO_FORK_SENSORS
+>)
 
 /** What `startForkIsolation` needs of an app on `appNetworks` whose every other container is a database or a peer. */
 export const noSiblings = (...appNetworks: readonly string[]) =>
@@ -186,13 +194,16 @@ export function pooledLaunch(
   return { kind: 'launched', lease: { universe, readmit, vitality: FORK_ALIVE, lifetime } }
 }
 
-/** A fake port's `fork`: whatever it answers booted on its own, so it serves every need. */
+/** A fake port's `fork`: check the requested entropy before answering. */
 export const independentForks =
   (open: (signal: AbortSignal) => Promise<LabForkOutcome>): LabForkPort['fork'] =>
-  async <N extends ForkNeed>(signal: AbortSignal, _need: N): Promise<LabForkOutcome<N>> => {
+  async <N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>> => {
     const out = await open(signal)
-    if (out.kind === 'forked' && out.fork.entropy.kind !== 'independent_boot')
-      throw new Error('test fork port: a clone cannot serve every need')
+    if (
+      out.kind === 'forked' &&
+      (out.fork.entropy.kind !== 'independent_boot' || !entropyServes(out.fork.entropy, need))
+    )
+      throw new Error(`test fork port: fork cannot serve ${need.kind}`)
     return out as LabForkOutcome<N>
   }
 

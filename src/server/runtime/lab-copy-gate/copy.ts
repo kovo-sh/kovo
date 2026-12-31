@@ -52,7 +52,7 @@ const egressConfig = (host: string, port: number): string =>
   JSON.stringify({
     ...{ phase: 'runtime', port: 3128, allow: [], resolve: [], fakes: [], tls: null, http: null },
     ...{ dns: [{ address: '0.0.0.0', port: 53 }], beyond: { kind: 'refuse' } },
-    relays: [{ listen: RELAY_PORT, host, port }],
+    relays: [{ listen: RELAY_PORT, address: null, host, port }],
   })
 
 /** Ends with 0 once the app answers HTTP through the relay, whatever it answers. */

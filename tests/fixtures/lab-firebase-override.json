@@ -132,7 +132,7 @@
         "/etc/kovo/firebase/settings.json"
       ],
       "labels": {
-        "sh.kovo.lab-firebase-block": "d8ca72a1f40b20c9bd8c390c9015fbc9ea4c510857f70e46402a1484a0d0825e",
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
         "sh.kovo.lab-firebase-files": "<files>"
       },
       "volumes": [
@@ -191,7 +191,7 @@
         "/etc/kovo/firestore/settings.json"
       ],
       "labels": {
-        "sh.kovo.lab-firebase-block": "d8ca72a1f40b20c9bd8c390c9015fbc9ea4c510857f70e46402a1484a0d0825e",
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
         "sh.kovo.lab-firebase-files": "<files>"
       },
       "depends_on": {
@@ -279,7 +279,7 @@
         "8081"
       ],
       "labels": {
-        "sh.kovo.lab-firebase-block": "d8ca72a1f40b20c9bd8c390c9015fbc9ea4c510857f70e46402a1484a0d0825e",
+        "sh.kovo.lab-firebase-written": "08eba7ca092d33ce45585801e8956cebd2a691781c213aab00306af55e8f55be",
         "sh.kovo.lab-firebase-files": "<files>",
         "sh.kovo.lab-firestore-emulator-file": "{\"url\":\"https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.23.0.jar\",\"name\":\"cloud-firestore-emulator-v1.23.0.jar\",\"size\":139904327,\"sha256\":\"05fc86a1b77fd2c2cb145b54a23755a48fdd990699aff2916b8d560bff55867a\"}"
       },

@@ -9,6 +9,7 @@ import type { HostExchangeFact, HostFactLog } from '../../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
 import type { AuthBypassMintedReachWitness } from '../../../kernel/causal/adapters/auth-bypass-minted-reach.ts'
 import { settleAuthBypassLedger } from '../../../kernel/index.ts'
+import type { SelfSabotageCause } from '../../../proof-kernel/control-legitimacy.ts'
 import {
   foldStatus,
   outcomeIsAuthDenial,
@@ -224,6 +225,10 @@ function reachSupportOf(
   return { anchors, ownerWrites: new Set(ownerWrites.map(e => e.exchangeId)) }
 }
 
+/** The kernel's typed self-sabotage cause as one structured hint line (`''`: another refusal), never read off its prose. */
+const selfSabotageFact = (cause: SelfSabotageCause | null): string =>
+  cause === null ? '' : `\nself_sabotage_cause: ${JSON.stringify(cause)}`
+
 /** Settle one `auth_bypass` round, its host causal arms sent, on the causal kernel's verdict, relayed as is. */
 export function settleAuthBypassRound(
   core: ProveHostCore,
@@ -328,7 +333,7 @@ export function settleAuthBypassRound(
     return rejectedSettlement(
       pathTemplate,
       machineCode(verdict.rejectedBy, verdict.stageCode),
-      `Auth bypass rejected: ${verdict.reason}.`,
+      `Auth bypass rejected: ${verdict.reason}.${selfSabotageFact(verdict.selfSabotageCause)}`,
       FAILED_STAGE,
     )
   }

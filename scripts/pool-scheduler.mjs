@@ -71,7 +71,6 @@
 
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import {
   createMemoryLeaseStore,
   leasesDisabled,
@@ -476,8 +475,9 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     return withWithheldNodes(among(open), withheld)
   }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
-  // gate); else the pause renews and never lifts.
-  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(takers, requiredCap).capable).length > 0
+  // gate); else the pause renews and never lifts. A gate that yields asks for no node, so it pauses nobody.
+  const trackGateDemand = !yielded && job === 'merge-gate' &&
+    gateDemandRemotes(partitionByCapability(takers, requiredCap).capable).length > 0
   const lease = dryRun || noLease
     ? null
     : () => ({
@@ -674,7 +674,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
   return d.action === 'place' ? 0 : WAIT_EXIT_CODE
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   installHangupAsTerm() // remote-exec: SIGHUP runs the SIGTERM remote rescue instead of dying mid-job
   // A cancelled caller often dies with its whole group, and with it the reader of this output: a broken pipe must not
   // end this process before the rescue has ended the remote job.

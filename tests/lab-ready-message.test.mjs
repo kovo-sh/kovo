@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { harness } from './helpers/cli-setup-harness.ts'
+import { keepStartedFiles } from './helpers/started-files.mjs'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(SRC, file)).href)
@@ -91,6 +92,7 @@ async function readyMessage(t, vendors, ports) {
     startedAt: Date.now(),
   }
   publishJob(join(home, '.kovo'), labJobName(repo), { ...record, kind: 'finished', result })
+  keepStartedFiles(join(home, '.kovo'), repo, result)
   let stdout = ''
   const ctx = createContext({
     env: {},

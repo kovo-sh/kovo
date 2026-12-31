@@ -3,7 +3,8 @@
 // (`lab-clerk-library.mjs`), and so does the boot, for an app that runs an old Better Auth itself.
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import { listCommittable } from './lab-repo-copy.mjs'
+import { readManifestObject } from './lab-repo-config.mjs'
+import { listCommittable, unlessGone } from './lab-repo-copy.mjs'
 import { compareVersions } from './version.mjs'
 
 /**
@@ -70,15 +71,36 @@ export const installedVersions = (repo, git, library) => readVersions(repo, git,
 /** The version of Better Auth that repaired the security problems of those before it. */
 const REPAIRED = '1.7.16'
 
+const SCRIPT = /\.[cm]?[jt]sx?$/
+/** The two entries of Better Auth that have its server. */
+const SERVER_ENTRY = /['"]better-auth(?:\/minimal)?['"]/
+
 /**
- * Says that the app has a Better Auth from before {@link REPAIRED}. It stops nothing.
+ * Whether Better Auth's server is the app's own. With Neon Auth it is Kovo's, and the app's library only talks to it, unless a file of
+ * the app makes a `betterAuth` too.
+ * @param {string} repo host path @param {import('./lab-repo-copy.mjs').GitRunner} git
+ */
+async function runsBetterAuth(repo, git) {
+  // The boot has checked the `neon` block by now (`lab-neon.mjs`).
+  const lab = readManifestObject(repo)
+  if (lab.kind === 'invalid' || lab.value.neon?.auth === undefined) return true
+  const listed = await listCommittable(repo, git, '')
+  if (listed.kind === 'failed') return true
+  return listed.files.filter(file => SCRIPT.test(file)).some(file => {
+    const text = unlessGone(() => readFileSync(join(repo, ...file.split('/')), 'utf8')) ?? ''
+    return SERVER_ENTRY.test(text) && /\bbetterAuth\b/.test(text)
+  })
+}
+
+/**
+ * Says that the app runs a Better Auth from before {@link REPAIRED}. It stops nothing.
  * @param {string} repo host path @param {import('./lab-repo-copy.mjs').GitRunner} git @returns {Promise<OldLibraryWarning[]>}
  */
 export async function oldBetterAuthWarnings(repo, git) {
   const versions = new Set((await installedVersions(repo, git, 'better-auth')).map(({ version }) => version))
   // `compareVersions` does not look at a suffix, and 1.7.16-beta.1 came before 1.7.16.
   const old = [...versions].filter(version => compareVersions(version, REPAIRED) < 0 || version.startsWith(`${REPAIRED}-`))
-  if (old.length === 0) return []
+  if (old.length === 0 || !(await runsBetterAuth(repo, git))) return []
   const message = `This app has Better Auth ${old.sort(compareVersions).join(' and ')}. Security problems in it were repaired in ` +
     `${REPAIRED}. A finding may come from the library: update it first.`
   return [{ code: 'old_better_auth', message }]

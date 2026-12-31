@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -160,8 +160,10 @@ function spillPayload(payload: Record<string, unknown>): { path: string; bytes: 
   mkdirSync(IPC_SPILL_DIR, { recursive: true, mode: 0o700 })
   const path = join(IPC_SPILL_DIR, `${randomUUID()}.json`)
   const text = JSON.stringify(payload)
-  // 0644: the host reads every spill through the `/kovo-ipc` bind mount (never `docker exec`).
-  writeFileSync(path, text, { mode: 0o644 })
+  writeFileSync(path, text)
+  // The host reads every spill through the `/kovo-ipc` bind mount (never `docker exec`), as a user outside this file's
+  // group. Set by `chmod`: the umask below would take the read right away again. The host's own dir keeps others out.
+  chmodSync(path, 0o644)
   return { path, bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') }
 }
 

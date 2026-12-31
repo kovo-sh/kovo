@@ -211,10 +211,11 @@ function changedBodyFieldsOf(
 
 /**
  * The arguments some root field call received with another value in two sends of one document, defaults applied and each call
- * compared with itself; `null`: the documents differ, or were not read.
+ * compared with itself; `null`: the documents differ, or were not read (a repeated JSON key has two readings).
  */
 function changedArgsOf(view: ProtocolRequestView, base: ProtocolRequestView): string[] | null {
   const sole = (of: ProtocolRequestView) => {
+    if (of.body.kind === 'json_duplicate_key') return null
     const read = parseGraphqlRequestView(of)
     const [pair, ...more] = read === null || read.conflict || read.overflow ? [] : read.pairs
     return pair === undefined || more.length > 0 || pair.truncated ? null : pair.env

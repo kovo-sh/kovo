@@ -21,7 +21,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import {
   keepLaneLog,
   laneLogField,
@@ -737,6 +737,6 @@ async function earlyLayer1PoolCli(argv: readonly string[]): Promise<number> {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   process.exitCode = await earlyLayer1PoolCli(process.argv.slice(2))
 }

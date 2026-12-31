@@ -597,6 +597,7 @@ describe('the lab file', () => {
       ],
       [auth({ jwtExpiry: '1h' }), /auth\.jwtExpiry must be a whole number/],
       [auth({ redirectPaths: ['http://localhost:3000/x'] }), /must list paths of the app/],
+      [auth({ redirectPaths: ['/x/${KOVO_APP_URL}'] }), /redirectPaths must .* without a variable/],
       [auth({ external: ['gitlab'] }), /"gitlab", which the lab cannot serve yet/],
       [auth({ external: ['google'] }), /without `signIn\.google`/],
       [auth({ hooks: { customAccessToken: 'http://host/fn' } }), /cannot run in the lab/],

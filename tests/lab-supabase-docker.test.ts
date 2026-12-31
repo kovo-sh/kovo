@@ -450,6 +450,23 @@ for (const postgres of [17, 15])
       assert.deepEqual(await buckets(), wanted)
       assert.equal((await download(bob.access_token, 'private/bob.txt')).body, 'from bob')
       assert.equal((await prove()).kind, 'proven')
+
+      // The app's administrator gives the first account another address and password: the check does not need it.
+      const admin = (method: string, body?: object) =>
+        ask(`/auth/v1/admin/users/${ADA.id}`, {
+          method,
+          headers: {
+            apikey: keys.serviceRoleKey,
+            authorization: `Bearer ${keys.serviceRoleKey}`,
+            'content-type': 'application/json',
+          },
+          ...(body && { body: JSON.stringify(body) }),
+        })
+      const moved = { email: 'moved@app-a.test', password: 'changed-by-the-app' }
+      assert.equal((await admin('PUT', { ...moved, email_confirm: true })).status, 200)
+      const alone = await prove()
+      assert.equal(alone.kind, 'proven', JSON.stringify(alone, null, 2))
+      assert.equal(JSON.parse((await admin('GET')).body).email, moved.email)
     },
   )
 

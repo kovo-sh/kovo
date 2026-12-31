@@ -130,7 +130,8 @@ export interface ChainPlaneBindPorts extends SendOrderPorts {
 export function chainPlaneBindPortsOf(core: ProveHostCore, state: RoundState): ChainPlaneBindPorts {
   return {
     relyOn: sensor => {
-      if (!sensorReachesClone(sensor)) state.fork.boot = 'independent_only'
+      const { fork } = state
+      if (!sensorReachesClone(sensor) && fork.boot === 'by_need') fork.boot = 'independent_only'
     },
     captures: core.planeCaptures,
     ...sendOrderPortsOf(core, state),

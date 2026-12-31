@@ -25,6 +25,7 @@ export function fixture(t: TestContext) {
   const [repo, state] = [join(dir, 'repo'), join(dir, 'state')]
   mkdirSync(repo)
   mkdirSync(state)
+  writeFileSync(join(state, 'coord-backlog.jsonl'), '') // the check needs one
   const git = (...args: string[]): string =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.local', ...args], {
       ...{ cwd: repo, env: ENV, encoding: 'utf8', stdio: 'pipe' },

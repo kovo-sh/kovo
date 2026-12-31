@@ -8,12 +8,14 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { TestContext } from 'node:test'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   PersonaAuthError,
   PersonaAuthManager,
@@ -113,7 +115,7 @@ after(async () => {
 /** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 
@@ -140,6 +142,7 @@ async function signIn(path: string, timeoutMs: number) {
       plaintext: 'local_lab',
       signIn: NO_VENDOR,
       afterSignIn: CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signal: undefined,
       tenantId: null,
       persist: false,

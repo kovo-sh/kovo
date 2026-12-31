@@ -23,13 +23,16 @@ export const joinNotices = notices => notices.filter(Boolean).join(' ') || undef
 
 /**
  * May Kovo restart its VM although something in it does not work? A scan needs Docker, not Kovo's own way into the VM: while
- * Docker answers, a scan that runs goes on, so it is not interrupted, nor is one Kovo cannot rule out.
- * @param {{ why: string, dockerAnswers: boolean, scans: ScanUse }} vm `why`: what does not work
+ * Docker answers, a scan that runs goes on, so it is not interrupted, nor is one Kovo cannot rule out. When nobody says whether Docker
+ * answers, a server that names a scan is itself at work in the VM.
+ * @param {{ why: string, dockerAnswers: boolean | null, scans: ScanUse }} vm `why`: what does not work; `dockerAnswers`: null when
+ *   nobody says
  * @returns {{ reason: string, remediation: { title: string, command: string } } | null} null: restart it
  */
 export function holdRestart({ why, dockerAnswers, scans }) {
-  if (!dockerAnswers) return null
-  const what = `Kovo's VM runs, but something in it does not work: ${why.replace(/\.$/, '')}. Docker in the VM still answers`
+  if (dockerAnswers === false || (dockerAnswers === null && scans.kind !== 'unfinished')) return null
+  const what = `Kovo's VM runs, but something in it does not work: ${why.replace(/\.$/, '')}. ` +
+    `${dockerAnswers === null ? "Kovo's server" : 'Docker'} in the VM still answers`
   const command = 'kovo setup --json'
   switch (scans.kind) {
     case 'none':

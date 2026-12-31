@@ -31,7 +31,6 @@ import { makeFreshProviderCall } from '../../remediation/patch-workflow-generate
 import type { PatchLlmCall } from '../../remediation/patch-workflow-types.ts'
 import { standingReviewedLeads } from '../../storage/repos/reviewed-leads.ts'
 import type { Store } from '../../store.ts'
-import { cweOfJudgedClass } from '../../verify/judged-lead-class.ts'
 import { UNTRUSTED_DATA_RULE } from '../../verify/policy-corroboration/case-file.ts'
 import {
   gitRun,
@@ -189,7 +188,7 @@ function liveVerifiedMembers(
           band,
           repo,
         },
-        ...{ title: writeUp.title, cwe: cweOfJudgedClass(row.standing.vulnClass) },
+        ...{ title: writeUp.title, cwe: writeUp.cwe },
         ...{ score: grade.cvssScore, vector: grade.cvssVector },
         endpoint: `${row.method} ${row.pathTemplate}`,
         ...{ reason: writeUp.reason ?? writeUp.title, impact: null, fix: writeUp.fix },

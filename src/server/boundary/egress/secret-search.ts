@@ -57,7 +57,11 @@ export function searchSecrets(
     if (MALFORMED_ESCAPE.test(bytes.toString('latin1'))) return 'undecodable'
     texts.push(...readingsOf(bytes))
   }
-  const read = texts.flatMap(text => [text, withoutJsonEscapes(text)])
+  // A page may keep JSON as a text inside its JSON, and then each escape stands there twice.
+  const read = texts.flatMap(text => {
+    const once = withoutJsonEscapes(text)
+    return once === text ? [text] : [text, once, withoutJsonEscapes(once)]
+  })
   return wanted.some(secret => read.some(text => text.includes(secret))) ||
     wantedWhole.some(secret => read.some(text => hasWholeValue(text, secret)))
     ? 'secret'

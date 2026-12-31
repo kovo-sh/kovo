@@ -163,7 +163,7 @@ type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
 
 /** The summary's counts, for the pass end event (each abstain has its own event). */
 function countsOf(summary: PassSummary): Record<string, unknown> {
-  const { abstentions: _sealed, sourceAbstentions: _source, sourceOnly, ...counts } = summary
+  const { abstentions: _sealed, sourceOnly, ...counts } = summary
   return { ...counts, sourceOnly: sourceOnly.length }
 }
 
@@ -210,6 +210,10 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.effect.disclosure', disclosure)
   trace.count('policy.review.effect.authority_gain', summary.effects.authority_gain)
   trace.count('policy.review.effect.credential_takeover', summary.effects.credential_takeover)
+  trace.count(
+    'policy.review.effect.minted_credential_reach',
+    summary.effects.minted_credential_reach,
+  )
   trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',
@@ -245,7 +249,6 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.insufficient.retried', summary.insufficientRetried)
   trace.count('policy.review.sibling_spans.reopened', summary.siblingReopened)
   trace.count('policy.tier2_live_verified.persisted', summary.judged)
-  trace.count('policy.tier3_source_evidenced.persisted', summary.sourceEvidenced)
 }
 
 /**
@@ -595,6 +598,7 @@ export async function startTier2JudgedPass(
         requirementBasis: verdict.requirementBasis,
         effect: verdict.effect,
         effectDataClass: verdict.effectDataClass,
+        verifiedCitedDefectClass: verdict.verifiedCitedDefectClass ?? null,
         ciExitPolicy: verdict.ciExitPolicy,
       })
     }

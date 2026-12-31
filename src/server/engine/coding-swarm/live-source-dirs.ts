@@ -95,6 +95,26 @@ export function anchoredDirShareOf(
   }
 }
 
+/**
+ * `unvisited` rolled up to the topmost directories with no anchor anywhere below them, sorted: a service nobody opened is
+ * one row, and a tree somebody did open names only its unopened branches. No name is judged and none is lost: a directory
+ * that holds an anchored one further down (the repo root too) stands for its own files alone.
+ */
+export function unvisitedRootsOf(
+  anchored: readonly string[],
+  unvisited: readonly string[],
+): readonly string[] {
+  const opened = new Set(anchored.flatMap(lineageOf))
+  return [...new Set(unvisited.map(dir => lineageOf(dir).find(d => !opened.has(d)) ?? dir))].sort()
+}
+
+/** `a/b/` as `a/`, `a/b/`; the repo root is its own only entry, since every directory lies below it. */
+const lineageOf = (dir: string): string[] => {
+  if (dir === './') return [dir]
+  const segments = dir.split('/').slice(0, -1)
+  return segments.map((_, i) => `${segments.slice(0, i + 1).join('/')}/`)
+}
+
 /** `anchored_dirs=<n>/<total>` (`/unknown`: no file in the checkout). */
 export const renderAnchoredDirs = ({ anchored, total }: AnchoredDirShare): string =>
   `anchored_dirs=${anchored}/${total ?? 'unknown'}`

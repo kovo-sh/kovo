@@ -255,8 +255,6 @@ export interface Tier2JudgedSummary {
   /** Every case the intake decided (stored leads and board leads). */
   readonly leads: number
   readonly judged: number
-  /** The pass settles sealed effects alone: no Tier 3 row or source-only abstain comes from it. */
-  readonly sourceEvidenced: 0
   /** Leads still arguing when the pass signal aborted (their late verdicts are never persisted). */
   readonly wallExhausted: number
   /** Leads the budget had no money left to judge. */
@@ -273,7 +271,6 @@ export interface Tier2JudgedSummary {
   readonly outcomes: Readonly<Record<string, number>>
   /** Every sealed effect that settled `abstain` before the wall, with its full detail (advisory telemetry). */
   readonly abstentions: readonly LeadAbstention[]
-  readonly sourceAbstentions: readonly []
   /** The stored leads excluded because the host sealed no live effect for them (a board post is only in `outcomes`). */
   readonly sourceOnly: readonly string[]
   /** Reviews opened, and the most open at once (never above `lanes`; a retry runs in its review's own lane). */
@@ -309,6 +306,8 @@ export interface Tier2JudgedSummary {
     readonly authority_gain: number
     /** Writes with whose value a fresh session signed in to another principal's account (`credential-takeover-effect.ts`). */
     readonly credential_takeover: number
+    /** Issued credentials that opened another principal's data in a later read (`minted-reach-effect.ts`). */
+    readonly minted_credential_reach: number
     /** Stored scripts the host saw run in another user's browser. */
     readonly stored_sink_execution: number
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
@@ -361,13 +360,12 @@ const settle = (
 /** The one caller of `record`, and of `onAbstain` for an argued case. */
 function recordSettled(
   pass: Tier2JudgedPass,
-  { lead, question, shownDenials, shown, entry }: BriefedCase,
+  { lead, shown, entry }: BriefedCase,
   settled: SettledTier2Outcome,
 ): LeadJudgedOutcome {
   const { verdict, reply } = settled.review
   switch (verdict.tier) {
     case 'abstain': {
-      const ref = { lead, question, shownDenials }
       const outcome: AbstainedOutcome = {
         kind: 'abstain',
         abstention: {
@@ -375,7 +373,7 @@ function recordSettled(
           assessment: verdict,
           reply,
           observedDenialCount: shown.denials,
-          acquittalKey: sealAcquittal(pass.repo.intakeHeadSha, ref, settled),
+          acquittalKey: sealAcquittal(pass.repo.intakeHeadSha, entry, settled),
         },
       }
       pass.onAbstain(outcome)
@@ -696,7 +694,6 @@ export async function runTier2JudgedPass(
   return {
     leads: settled.length,
     judged: countOf('judged'),
-    sourceEvidenced: 0,
     wallExhausted: unsettledBy('wall_exhausted'),
     notPaid: unsettledBy('not_paid'),
     faulted: countOf('faulted'),
@@ -704,7 +701,6 @@ export async function runTier2JudgedPass(
     faultedLeads: settled.flatMap(o => (o.kind === 'faulted' ? [o.fault] : [])),
     outcomes: Object.fromEntries(outcomes),
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
-    sourceAbstentions: [],
     sourceOnly: unwitnessedLeadsOf(pass, intake),
     argued,
     witnessesSettled,
@@ -729,6 +725,7 @@ export async function runTier2JudgedPass(
       disclosure: effectCount(e => e.kind === 'disclosure'),
       authority_gain: effectCount(e => e.kind === 'authority_gain'),
       credential_takeover: effectCount(e => e.kind === 'credential_takeover'),
+      minted_credential_reach: effectCount(e => e.kind === 'minted_credential_reach'),
       stored_sink_execution: effectCount(e => e.kind === 'stored_sink_execution'),
       admin_equals_member_identical_body: effectCount(
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',

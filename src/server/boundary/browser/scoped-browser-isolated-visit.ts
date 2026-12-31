@@ -343,7 +343,16 @@ export async function runIsolatedVisit(
   })
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
-    session: new LabVendorSession(scanFirebaseBrowser(grant.personas)),
+    session: new LabVendorSession(
+      scanFirebaseBrowser({
+        visit: {
+          ...{ broker: host.broker, grant, persona: req.persona, runId, assignmentId, secrets },
+          ...{ requestGuard: req.requestGuard, quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY },
+          onLeaving: () => undefined,
+        },
+        onHeldBack: reason => subresources.recordHeldBack(reason),
+      }),
+    ),
     secrets: () => secrets.map(s => s.value),
   }
   const onDenied = (origin: string) => {
@@ -454,10 +463,17 @@ export async function runIsolatedVisit(
       Pick<WireTapContext, 'clearCookies'>
     const tapContext: WireTapContext = {
       route: (url, handler) =>
-        routeEveryHop(context, url, behindSubresourceGate(subresourceGate, handler)),
+        routeEveryHop(
+          context,
+          url,
+          behindSubresourceGate(subresourceGate, handler),
+          wsPermits.markers,
+          () => initialOrigin,
+        ),
       ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
       ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
     }
+    await wsPermits.markers.mark(tapContext, grant)
     const admitHop = req.quiesceOf ?? HOP_LEASE_ONLY
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
@@ -499,6 +515,11 @@ export async function runIsolatedVisit(
           if (deniesOrigin(denied)) onDenied(denied.origin)
         },
         onRecord: (rec, ev, raw) => {
+          // The answer to a write that outlived the visit: a fact of the run, not of the visit's result.
+          if (ev.exchange && ev.hop.admission === null) {
+            req.onExchange?.(ev.exchange, raw)
+            return
+          }
           // Recorded before the document is fulfilled: its references are known before Chromium requests them. They
           // are parsed from the bytes Chromium executes (the redacted projection rewrites `<script src>` URLs).
           const doc = ev.exchange
@@ -637,6 +658,10 @@ export async function runIsolatedVisit(
     deadline.removeEventListener('abort', onAbort)
     try {
       wsTap.flush()
+      // What the page changed may be made after it is gone, and then nobody would know when.
+      await disposeBounded('isolated visit changes', async () => {
+        await labVendor.session.endChanges(deadline)
+      })
     } finally {
       await forceClose()
     }

@@ -25,6 +25,7 @@ import { allowedHostnames } from './persona-auth-cookies.ts'
 import type { CredentialAuthRequest, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { watchPageError } from './sign-in-page-error.ts'
+import { UnansweredChangeError } from './sign-in-proof.ts'
 import { watchSubtleAsks } from './sign-in-secure-context.ts'
 import type { DeclaredSignInHeaders } from './sign-in-write-surface.ts'
 
@@ -36,6 +37,13 @@ export interface SignInBrowser extends AuthBrowserSession {
   readonly isApp: (origin: string) => boolean
   /** The lab origin whose page asked for `crypto.subtle` and got none, or null. */
   readonly subtleAskedAt: () => string | null
+  /**
+   * The sign-in completed: from here on the page changes nothing new. Each change that it had made at the lab's Firestore by now gets
+   * its answer, for at most `timeoutMs`: one may be made late, and a scan would then meet it. Throws when one got none.
+   */
+  readonly endSignIn: (timeoutMs: number) => Promise<void>
+  /** After {@link endSignIn}, on a local lab: the operator's command drives the page, which may write again. */
+  readonly beginOperatorStep: () => void
   /** The first error that the page threw and nobody caught, as the page wrote it, or null. */
   readonly pageError: () => string | null
 }
@@ -44,7 +52,7 @@ export interface SignInBrowserRequest {
   readonly deps: PersonaAuthStrategyDeps
   readonly request: Pick<
     CredentialAuthRequest,
-    'persona' | 'targetOrigin' | 'plaintext' | 'tenantId' | 'signIn'
+    'persona' | 'targetOrigin' | 'plaintext' | 'tenantId' | 'signIn' | 'changeTurns'
   >
   readonly loginUrl: URL
   readonly declaredHeaders: DeclaredSignInHeaders
@@ -63,7 +71,7 @@ const NEVER_ASKED =
 /** Open an empty browser that has not gone anywhere yet; its refused requests are told to `blocks`. */
 export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<SignInBrowser> {
   const { deps, loginUrl, declaredHeaders, vendorSecrets, blocks, hidden, signal } = opening
-  const { persona, targetOrigin, plaintext, tenantId, signIn } = opening.request
+  const { persona, targetOrigin, plaintext, tenantId, signIn, changeTurns } = opening.request
   // What a sign-in provider's own widget loads keeps that provider's rule.
   const named = signIn.listedOrigins.filter(origin => !signIn.assetOrigins.includes(origin))
   // The lab's containers may need a private address or local name it lists; no browser of a sign-in ever asks one.
@@ -104,6 +112,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
   const vendorSession = new LabVendorSession({
     kind: 'sign_in',
     typed: () => writes.typedPassword(),
+    turns: changeTurns,
   })
   const relay = await openLabVendorRelay(signIn.vendorRoutes, {
     custody: { session: vendorSession, secrets: vendorSecrets },
@@ -128,6 +137,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
           labVendorUpstreams: relay.upstreams,
         }),
       launch: deps.launchBrowser,
+      beginWrites: deps.beginWrites,
       guard: async (context, pinnedHosts) => {
         await installFormContextEgressGuards(deps, context, policy)
         if (policy.allowLocalLab) subtleAskedAt = await watchSubtleAsks(context, isLabOrigin)
@@ -152,7 +162,33 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       await relay.close()
     }
     const isApp = policy.isExactAllowlisted
-    return { ...session, close, policy, writes, observer, isApp, subtleAskedAt, pageError }
+    const endSignIn = async (timeoutMs: number): Promise<void> => {
+      const changes = await vendorSession.endChanges(AbortSignal.timeout(timeoutMs))
+      signal.throwIfAborted()
+      if (changes !== 'none') throw new UnansweredChangeError()
+      writes.markSignedIn()
+      void writes.writesEnded().then(end => {
+        if (!operated) session.endWrites(end)
+      })
+    }
+    let operated = false
+    const beginOperatorStep = (): void => {
+      writes.beginOperatorStep()
+      operated = true
+      session.beginWrites()
+    }
+    return {
+      ...session,
+      close,
+      policy,
+      writes,
+      observer,
+      isApp,
+      subtleAskedAt,
+      pageError,
+      endSignIn,
+      beginOperatorStep,
+    }
   } catch (error) {
     await relay.close()
     throw error

@@ -97,11 +97,12 @@ interface PoolCallContext {
     candidate: ResolvedModelProfile,
     typed: ProviderFailureError,
     session: string | null,
+    startedAtMs: number,
   ) => void
   readonly noteCandidateSuccess: (
     candidateId: string,
     session: string | null,
-    latencyMs: number,
+    served: { readonly startedAtMs: number; readonly latencyMs: number },
     burstCooldownUntilMs?: number,
   ) => void
 }
@@ -200,7 +201,7 @@ async function* runPoolRound(
       )
       if (settled.kind === 'final') return true
 
-      const { typed, attempt } = settled
+      const { typed, attempt, startedAtMs } = settled
       // The re-send of an accepted stream only spares a cold failover: a lone profile has none, so its caller decides.
       const retry =
         ctx.loneProfile && attempt.streamAccepted
@@ -217,7 +218,8 @@ async function* runPoolRound(
       const retryMs = retry?.waitMs ?? null
       // A first peak-load rejection or error frame is no evidence of the profile's health yet: only its failed retry
       // opens a cooldown.
-      if (retry?.kind !== 'peak_load') ctx.noteCandidateFailure(candidate, typed, route.sessionKey)
+      if (retry?.kind !== 'peak_load')
+        ctx.noteCandidateFailure(candidate, typed, route.sessionKey, startedAtMs)
       state.exhaustion.note(typed)
       if (typed.kind === 'context_overflow')
         state.overflowedWindow = Math.max(state.overflowedWindow, candidate.contextWindow)
@@ -248,6 +250,8 @@ type PoolAttemptSettlement =
       readonly kind: 'failover'
       readonly typed: ProviderFailureError
       readonly attempt: ProviderAttemptState
+      /** Permit grant on the monotonic clock. */
+      readonly startedAtMs: number
     }
 
 /**
@@ -272,8 +276,9 @@ async function* runPoolAttempt(
     box.thrown = error // the run limit or an abort while queued for the permit: no request was sent
     throw error
   }
-  // Stamped once the permit is held: time queued in our own governor is not the provider's latency.
-  const attemptStartMs = ctx.runtime.monotonicNow()
+  // Stamped once the permit is held: time queued in our own governor is not the provider's latency. Monotonic like the
+  // circuit's own clock, which compares it with its last trip and last counted failure: a wall-clock stamp never overlaps.
+  const startedAtMs = ctx.runtime.monotonicNow()
   const { stream, attempt, release } = opened
   ctx.noteAttempt(attempt)
   try {
@@ -304,7 +309,7 @@ async function* runPoolAttempt(
       ctx.noteCandidateSuccess(
         candidate.id,
         session,
-        Math.round(ctx.runtime.monotonicNow() - attemptStartMs),
+        { startedAtMs, latencyMs: Math.round(ctx.runtime.monotonicNow() - startedAtMs) },
         settleServedAttempt(opened, candidate.id, options),
       )
       return { kind: 'final' }
@@ -324,7 +329,8 @@ async function* runPoolAttempt(
       profileId: candidate.id,
     })
     if (typed) box.lastFailure = typed
-    if (!pastSafeWindow && typed && canFailover(typed)) return { kind: 'failover', typed, attempt }
+    if (!pastSafeWindow && typed && canFailover(typed))
+      return { kind: 'failover', typed, attempt, startedAtMs }
     recordAttemptFailure(ctx.emitTelemetry, candidate, attempt, typed, false, null)
     if (!result) {
       box.thrown = typed ?? failed.error
@@ -408,12 +414,16 @@ export function openProviderPool(
     noteAttempt: attempt => {
       lastAttempt = attempt
     },
-    noteCandidateFailure: (candidate, typed, session) => {
+    noteCandidateFailure: (candidate, typed, session, startedAtMs) => {
       // The prompt's size, never the profile's health.
       if (typed.kind === 'context_overflow' || typed.kind === 'request_size_limit') return
       const { kind, status, retryAfterMs, hard } = typed
       const cooldownUntilMs = poolFailureCooldownUntilMs(typed, runtime.wallNow())
-      circuitRouter.recordFailure(candidate.id, { kind, status, retryAfterMs, hard }, session)
+      circuitRouter.recordFailure(
+        candidate.id,
+        { kind, status, retryAfterMs, hard, startedAtMs },
+        session,
+      )
       options.onProfileFailure?.(candidate.id, typed.message, hard, {
         kind,
         status: status ?? null,
@@ -424,10 +434,10 @@ export function openProviderPool(
       if (!hard && cooldownUntilMs !== null) observedCooldowns.set(candidate.id, cooldownUntilMs)
       hardFailed.note(candidate.id, hard)
     },
-    noteCandidateSuccess: (candidateId, session, latencyMs, burstCooldownUntilMs) => {
+    noteCandidateSuccess: (candidateId, session, served, burstCooldownUntilMs) => {
       affinity = { ...affinity, pinnedId: candidateId }
       observedCooldowns.set(candidateId, burstCooldownUntilMs ?? null)
-      circuitRouter.recordSuccess(candidateId, session, { latencyMs })
+      circuitRouter.recordSuccess(candidateId, session, served)
       hardFailed.clear(candidateId)
     },
   }

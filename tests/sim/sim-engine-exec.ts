@@ -100,9 +100,10 @@ function clonedPod(at: number, forkId: string): ClonedPod {
       ...{ cloneId: forkId, vmgenidUuid: gates.cloneGenId },
     },
     heap: attestCleanS0Heap({ kind: 'snapshot_clone', gates }),
+    coldRestart: async () => ({ kind: 'unsupported', reason: 'template_clone' }),
   }
 }
-type ClonedPod = Pick<LaunchedForkUniverse, 'entropy' | 'heap'>
+type ClonedPod = Pick<LaunchedForkUniverse, 'entropy' | 'heap' | 'coldRestart'>
 
 const bootMsOf = (behavior: SimForkBehavior): number => {
   switch (behavior.kind) {

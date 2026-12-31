@@ -16,6 +16,7 @@ import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import {
   causalSlotRefusalMessage,
   resolveCausalSlot,
+  type CausalSlotExchange,
   type CausalSlotRefusal,
 } from './prove-causal-slot-resolver.ts'
 import { afterPreRound, roundHostOrder, type HostOrderFields } from './prove-host-order.ts'
@@ -291,15 +292,15 @@ export function toOutcomeOracleExchange(ex: RecordedRoundExchange): ComputeExprE
   }
 }
 
-/** The wire facts the causal receipt view reads: the role binding plus the resolver's host order, method and jar. */
-type RoleBoundExchange = Pick<RecordedRoundExchange, 'seq' | 'method' | 'actorPersona' | 'roleTag'>
+/** The wire facts the causal receipt view reads: the role binding plus the resolver's host order, request and jar. */
+type RoleBoundExchange = CausalSlotExchange & Pick<RecordedRoundExchange, 'seq' | 'roleTag'>
 
 /**
  * The causal receipt of each role of a round, or the first role whose bindings do not resolve to one receipt. A role
  * binds the exchanges tagged with it, else (in synonym order) the first registry synonym that tags any; those bindings,
  * in host commit order, resolve through the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`): one jar,
- * its one state-changing request as its last request, else its one request. A second write, a second jar, a request
- * after the write or two reads bound to one role refuse instead of citing a guess (never "the first tagged wins").
+ * its one state-changing request, else its one request. A second write, a second jar or two reads bound to one role
+ * refuse instead of citing a guess (never "the first tagged wins").
  */
 export type CausalRoleReceipts<E extends RoleBoundExchange> =
   | { readonly kind: 'resolved'; readonly receiptOf: (role: string) => E | undefined }

@@ -16,6 +16,7 @@ import {
   requestSelection,
   type ShardRequest,
 } from '../scripts/lib/merge-batch-shard-request.mts'
+import type { CriticalScope } from '../scripts/lib/merge-train-critical-scope.mts'
 import type { TipPlans } from '../scripts/lib/merge-tip-plan.mts'
 import type { ShardedGateRequest } from '../scripts/lib/remote-sharded-gate.mts'
 import { dataFileRoute } from '../scripts/lib/test-impact.ts'
@@ -52,9 +53,14 @@ test('the pin path is a kernel-metadata route (the always-on parity set this lan
 
 /**
  * One head pass (`agents/head`, always lands) then ONE speculative batch claimed as [pin, scripts]; `select` answers
- * each member's own selection. Returns the speculative gate's requests and the log.
+ * each member's own selection. Returns the speculative gate's requests and the log. `critical`: the pin ticket is
+ * critical, and claimable as an `emergency` (the critical lane takes it) or as `any` other one (a critical wave).
  */
-async function runPipeline(t: TestContext, select: SelectMember) {
+async function runPipeline(
+  t: TestContext,
+  select: SelectMember,
+  critical: CriticalScope | null = null,
+) {
   const stateDir = mkdtempSync(join(tmpdir(), 'kovo-spec-member-union-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const logs: string[] = []
@@ -62,7 +68,9 @@ async function runPipeline(t: TestContext, select: SelectMember) {
     branch,
     sha: branch.length.toString(16).repeat(40),
   })
-  const batches: QueueClaim[][] = [[claim('agents/head')], [claim(PIN), claim(SCRIPTS)]]
+  const pin: QueueClaim = critical ? { ...claim(PIN), priority: 'critical' } : claim(PIN)
+  const waiting = critical === 'emergency' ? [pin] : [pin, claim(SCRIPTS)]
+  const batches: QueueClaim[][] = [[claim('agents/head')], waiting]
   const specGates: GateRequest[] = []
   const asked: string[] = []
   let main = 'm0'
@@ -114,7 +122,8 @@ async function runPipeline(t: TestContext, select: SelectMember) {
       dequeueReadyBatch: () => batches.shift() ?? [],
       claimableTickets: () => batches.flat(),
       fitsNextBatch: () => batches.length <= 1,
-      criticalClaimable: () => false,
+      criticalClaimable: (_file, scope) =>
+        batches.length > 0 && (critical === 'emergency' || critical === scope),
       batchPassRate: () => ({ p: 1, samples: 10 }),
       releaseClaims: claims => void batches.unshift([...claims]),
       applyBatchResults: claims => ({
@@ -192,6 +201,28 @@ test('a FULL member falls back to the whole-diff selection (logged with the reas
   )
 })
 
+test("a critical ticket's stacked gate and its member plans never ask in the lane that yields", async t => {
+  const run = async (critical: CriticalScope | null) => {
+    const planned: string[] = []
+    const select: SelectMember = async at => {
+      planned.push(at.priorityLane)
+      return { kind: 'selected', files: SCRIPTS_TESTS, absent: 0 }
+    }
+    const { specGates, logs } = await runPipeline(t, select, critical)
+    return { gates: specGates.map(g => g.priorityLane), planned, log: logs.join('\n') }
+  }
+  const emergency = await run('emergency')
+  assert.match(emergency.log, /CRITICAL_LANE stacked on=tip-agents\/head /)
+  assert.deepEqual(emergency.gates, ['speculative_critical'], emergency.log)
+  const wave = await run('any')
+  assert.match(wave.log, /SPECULATIVE_CRITICAL_WAVE gate=2 /)
+  assert.deepEqual(wave.gates, ['speculative_critical'], wave.log)
+  assert.deepEqual(wave.planned, ['speculative_critical', 'speculative_critical'])
+  const normal = await run(null)
+  assert.deepEqual(normal.gates, ['speculative'], normal.log)
+  assert.deepEqual(normal.planned, ['speculative', 'speculative'])
+})
+
 /** A batch the train never drops. */
 const KEPT = new AbortController().signal
 
@@ -204,6 +235,7 @@ test('an unplannable or throwing member falls back to the whole-diff selection',
       { name: PIN, sha: 'a' },
       { name: SCRIPTS, sha: 'b' },
     ],
+    priorityLane: 'speculative' as const,
     dropped: KEPT,
   }
   for (const select of [
@@ -234,6 +266,7 @@ test('a one-member stacked gate (k = 1) uses its own selection; the head gate (k
     onSha: 'on',
     gateTip: 'tip',
     members: [{ name: SCRIPTS, sha: 'b' }],
+    priorityLane: 'speculative' as const,
     dropped: KEPT,
   }
   assert.deepEqual(await memberUnionRequest(one, own, l => void logs.push(l)), {
@@ -267,6 +300,7 @@ test('an empty union keeps the whole-diff selection (one member or two)', async 
     onSha: 'on',
     gateTip: 'tip',
     members: [{ name: SCRIPTS, sha: 'b' }],
+    priorityLane: 'speculative' as const,
     dropped: KEPT,
   }
   assert.deepEqual(
@@ -329,6 +363,7 @@ test('memberSelector plans each member from merge-base(onSha, member) and drops 
     onSha,
     gateTip: onSha,
     member: { name: 'agents/member', sha: member },
+    priorityLane: 'speculative_critical' as const,
     dropped: KEPT,
   }
   assert.deepEqual(await select(at), { kind: 'selected', files: ['tests/kept.test.ts'], absent: 1 })
@@ -336,6 +371,7 @@ test('memberSelector plans each member from merge-base(onSha, member) and drops 
   assert.equal(seen[0]!.tipSha, member)
   assert.equal(seen[0]!.baseRef, 'main')
   assert.deepEqual(seen[0]!.shardRequest, DEFAULT_SHARD_REQUEST)
+  assert.equal(seen[0]!.priorityLane, at.priorityLane, 'its pool pick asks in the lane of its gate')
   assert.equal(seen[0]!.dropped, KEPT, 'a dropped batch cancels its member plans')
   lane = 'full'
   assert.deepEqual(await select(at), { kind: 'full', reason: 'stub plan' })

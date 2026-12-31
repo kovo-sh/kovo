@@ -5,9 +5,13 @@
  * lists, zero I/O. A decode error or a TLS / compression upgrade is reported once and stops decoding for the
  * connection (later bytes would be misframed); a non-clean end with buffered client bytes reports the truncation.
  *
- * Buffering is bounded by each protocol's own declared message length (a decoder holds at most one incomplete
- * message per direction and never reads past a declared length).
+ * A decoder holds at most one incomplete message per direction, never reads past its declared length, and never keeps
+ * more than the registered {@link CAPTURED_WIRE_VAULT_MAX_BYTES} ceiling. An SQL client message declared past it is
+ * reported `decode_failed` and skipped by its declared length, so later statements on a pooled connection still decode;
+ * any other message that passes the ceiling (session setup, MongoDB, Redis) stops the decoder with `decode_failed`.
  */
+import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+
 // ===========================================================================
 // Wire events (pure codecs)
 // ===========================================================================
@@ -194,9 +198,19 @@ class Cursor {
 /** Per-direction accumulation buffer. */
 export class ByteQueue {
   #buf: Buffer = Buffer.alloc(0)
+  /** Bytes of a skipped message still to arrive; they are dropped, never buffered. */
+  #toDrop = 0
 
   push(bytes: Buffer): void {
-    this.#buf = this.#buf.length === 0 ? bytes : Buffer.concat([this.#buf, bytes])
+    const dropped = Math.min(this.#toDrop, bytes.length)
+    this.#toDrop -= dropped
+    const kept = dropped === 0 ? bytes : bytes.subarray(dropped)
+    this.#buf = this.#buf.length === 0 ? kept : Buffer.concat([this.#buf, kept])
+  }
+
+  /** Drop the next `n` bytes of the stream, whether they are held already or still to arrive. */
+  skip(n: number): void {
+    this.#toDrop += n - this.take(Math.min(n, this.length)).length
   }
 
   get length(): number {
@@ -215,8 +229,8 @@ export class ByteQueue {
 }
 
 /**
- * Shared decoder shell: a decode error or an opaque upgrade is reported once and stops decoding; a non-clean end
- * with buffered client bytes reports the truncation.
+ * Shared decoder shell: any decoder failure (never thrown into the tap's data handler) or an opaque upgrade is
+ * reported once, stops decoding and frees the buffers; a non-clean end with buffered client bytes reports the truncation.
  */
 function decoderShell(
   protocol: DbTapProtocol,
@@ -231,22 +245,29 @@ function decoderShell(
     server: new ByteQueue(),
   }
   let stopped = false
+  const stop = (): void => {
+    stopped = true
+    queues.client = new ByteQueue()
+    queues.server = new ByteQueue()
+  }
   return {
     protocol,
     push(direction, bytes) {
       const out: DbWireEvent[] = []
       if (stopped) return out
-      queues[direction].push(bytes)
+      const queue = queues[direction]
       try {
-        const outcome = step(direction, queues[direction], e => out.push(e))
+        queue.push(bytes)
+        const outcome = step(direction, queue, e => out.push(e))
         if (outcome !== 'more') {
-          stopped = true
+          stop()
           out.push({ protocol, kind: 'opaque', reason: outcome })
-        }
+        } else if (queue.length > CAPTURED_WIRE_VAULT_MAX_BYTES)
+          throw new DecodeError(`${direction} buffer over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes`)
       } catch (err) {
-        if (!(err instanceof DecodeError)) throw err
-        stopped = true
-        out.push({ protocol, kind: 'decode_failed', detail: err.message })
+        stop()
+        const detail = err instanceof DecodeError ? err.message : `unexpected error: ${String(err)}`
+        out.push({ protocol, kind: 'decode_failed', detail })
       }
       return out
     },
@@ -257,6 +278,12 @@ function decoderShell(
       return [{ protocol, kind: 'stream_truncated', bufferedBytes: buffered }]
     },
   }
+}
+
+/** The report of one client message past the ceiling: its bytes are skipped and the decoder stays framed. */
+function skippedMessage(protocol: DbTapProtocol): DbWireEvent {
+  const detail = `client message over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes skipped`
+  return { protocol, kind: 'decode_failed', detail }
 }
 
 // --- Postgres v3 (frontend messages) ---------------------------------------
@@ -313,6 +340,11 @@ function postgresDecoder(): DbWireDecoder {
       if (queue.length < 5) return 'more'
       const len = queue.peek().readInt32BE(1)
       if (len < 4) throw new DecodeError(`message length ${len}`)
+      if (len + 1 > CAPTURED_WIRE_VAULT_MAX_BYTES) {
+        emit(skippedMessage('postgres'))
+        queue.skip(len + 1)
+        continue
+      }
       if (queue.length < len + 1) return 'more'
       const msg = queue.take(len + 1)
       const c = new Cursor(msg, 5)
@@ -374,32 +406,64 @@ const MYSQL_CLIENT_QUERY_ATTRIBUTES = 1 << 27
 // kovo-cap: physical:MYSQL_PACKET_LENGTH_FIELD — the 3-byte header length; a full-length packet continues.
 const MYSQL_MAX_PACKET_PAYLOAD = 0xff_ffff
 
-/** Reassemble one logical MySQL payload (a `0xffffff`-length packet continues into the next); `null` if incomplete. */
-function takeMysqlPayload(queue: ByteQueue): Buffer | null {
+type MysqlPayload =
+  | { readonly kind: 'whole'; readonly payload: Buffer }
+  | { readonly kind: 'incomplete' }
+  /** Not taken: its packets up to `bytes` pass the ceiling; `continues`: the next packet belongs to it too. */
+  | { readonly kind: 'over_ceiling'; readonly bytes: number; readonly continues: boolean }
+
+/** Reassemble one logical MySQL payload (a `0xffffff`-length packet continues into the next). */
+function takeMysqlPayload(queue: ByteQueue): MysqlPayload {
   const buf = queue.peek()
   const parts: Buffer[] = []
   let offset = 0
   for (;;) {
-    if (buf.length < offset + 4) return null
+    if (buf.length < offset + 4) return { kind: 'incomplete' }
     const len = buf.readUIntLE(offset, 3)
-    if (buf.length < offset + 4 + len) return null
+    const bytes = offset + 4 + len
+    if (bytes > CAPTURED_WIRE_VAULT_MAX_BYTES)
+      return { kind: 'over_ceiling', bytes, continues: len === MYSQL_MAX_PACKET_PAYLOAD }
+    if (buf.length < bytes) return { kind: 'incomplete' }
     parts.push(buf.subarray(offset + 4, offset + 4 + len))
     offset += 4 + len
     if (len < MYSQL_MAX_PACKET_PAYLOAD) break
   }
   queue.take(offset)
-  return Buffer.concat(parts)
+  return { kind: 'whole', payload: Buffer.concat(parts) }
 }
 
 function mysqlDecoder(): DbWireDecoder {
   let phase: 'handshake' | 'auth' | 'command' = 'handshake'
   let caps = 0
+  /** The next client packet continues a skipped command. */
+  let skipping = false
   return decoderShell('mysql', (direction, queue, emit) => {
     for (;;) {
-      const payload = takeMysqlPayload(queue)
-      if (payload === null) return 'more'
+      // Only the auth outcome matters: a result set is never framed or held.
+      if (direction === 'server' && phase === 'command') {
+        queue.take(queue.length)
+        return 'more'
+      }
+      if (direction === 'client' && skipping) {
+        if (queue.length < 4) return 'more'
+        const len = queue.peek().readUIntLE(0, 3)
+        skipping = len === MYSQL_MAX_PACKET_PAYLOAD
+        queue.skip(4 + len)
+        continue
+      }
+      const taken = takeMysqlPayload(queue)
+      if (taken.kind === 'incomplete') return 'more'
+      if (taken.kind === 'over_ceiling') {
+        // Session setup cannot be skipped (it decides the framing): the shell stops at the ceiling.
+        if (phase !== 'command') return 'more'
+        emit(skippedMessage('mysql'))
+        skipping = taken.continues
+        queue.skip(taken.bytes)
+        continue
+      }
+      const { payload } = taken
       if (direction === 'server') {
-        // Only the auth outcome matters: the OK packet that ends authentication opens the command phase.
+        // The OK packet that ends authentication opens the command phase.
         if (phase === 'auth' && payload[0] === 0x00) {
           if (caps & MYSQL_CLIENT_ANY_COMPRESSION) return 'compressed'
           phase = 'command'

@@ -81,6 +81,7 @@ async function driveLiveRun(
       broker: {
         runtime: liveHostRuntime,
         bindRunEgressSeal: () => undefined,
+        bindRunHostExchanges: () => undefined,
         executeHttp: async () => Promise.reject(new Error('no network')),
       } as never,
       personaAuth: new PersonaAuthManager(),

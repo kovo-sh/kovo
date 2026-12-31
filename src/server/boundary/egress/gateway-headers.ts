@@ -13,6 +13,7 @@ import {
   createZstdDecompress,
 } from 'node:zlib'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import type { BodilessReason } from '../../core/http/wire-contracts.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
@@ -71,9 +72,17 @@ export function isReservedProtoHeaderKey(name: string): boolean {
 }
 
 /**
+ * Names never ingested from the wire: reserved prototype keys, and the broker's own cut mark. Only the host stamps that
+ * mark, after ingestion, so an app that sends it cannot pass a whole response off as a cut one.
+ */
+function isDroppedWireHeader(lower: string): boolean {
+  return RESERVED_PROTO_HEADER_KEYS.has(lower) || lower === BROKER_CUT_MARK_HEADER
+}
+
+/**
  * R3-C-1: Parse Node's flat `IncomingMessage.rawHeaders` array directly into a null-prototype
  * `IncomingHttpHeaders` map, skipping reserved prototype accessor keys (`__proto__`, `constructor`,
- * `prototype`). Never touches Node's lazy `IncomingMessage.headers` getter, which assigns onto a
+ * `prototype`) and a forged broker cut mark. Never touches Node's lazy `IncomingMessage.headers` getter, which assigns onto a
  * plain object and throws `ERR_PROTO_ACCESS` when an upstream sends a reserved header name.
  */
 export function parseRawHeadersNullProto(
@@ -83,7 +92,7 @@ export function parseRawHeadersNullProto(
   if (!Array.isArray(rawHeaders)) return out
   for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
     const lower = String(rawHeaders[i]).toLowerCase()
-    if (!lower || RESERVED_PROTO_HEADER_KEYS.has(lower)) continue
+    if (!lower || isDroppedWireHeader(lower)) continue
     const value = String(rawHeaders[i + 1])
     if (lower === 'set-cookie') {
       const existing = out['set-cookie']
@@ -105,7 +114,7 @@ export function cloneNullProtoHeaders(headers: IncomingHttpHeaders): IncomingHtt
   const out = Object.create(null) as IncomingHttpHeaders
   for (const [key, value] of Object.entries(headers)) {
     if (value === undefined) continue
-    if (RESERVED_PROTO_HEADER_KEYS.has(key.toLowerCase())) continue
+    if (isDroppedWireHeader(key.toLowerCase())) continue
     out[key] = Array.isArray(value) ? [...value] : value
   }
   return out
@@ -117,7 +126,7 @@ export function responseHeadersFromRawHeaders(rawHeaders: readonly string[] | un
   for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
     const name = String(rawHeaders[i])
     const lower = name.toLowerCase()
-    if (!lower || RESERVED_PROTO_HEADER_KEYS.has(lower)) continue
+    if (!lower || isDroppedWireHeader(lower)) continue
     headers.append(name, String(rawHeaders[i + 1]))
   }
   return headers

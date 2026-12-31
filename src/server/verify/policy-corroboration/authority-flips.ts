@@ -3,12 +3,14 @@
  * served write (`AuthorityFlip`). One reader serves both sides of that fact: `state-pollution.ts` asks whether somebody
  * else's write explains what a probe obtained, `authority-gain.ts` whether the probe alone does.
  */
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
 import type { KisFact } from '../replay/kernel-input-snapshot.ts'
+import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import { mayNameSameObject, statusMayHaveLanded } from './wire-facts.ts'
 
 /** One recorded broker row, in broker record order. */
@@ -20,16 +22,19 @@ export type AuthorityRow = Pick<
   | 'pathAndQuery'
   | 'personaHandle'
   | 'isAnonymous'
+  | 'anonymousHeadersKey'
   | 'status'
   | 'forkId'
   | 'opId'
   | 'target'
   | 'reading'
+  | 'issuesCredential'
 >
 
-/** One persona's same request answered differently across a served write of the run. */
+/** One caller's same request answered differently across a served write of the run. */
 export interface AuthorityFlip {
-  readonly persona: string
+  /** `null`: the caller without a credential. */
+  readonly persona: string | null
   readonly origin: string
   /** The one universe whose timeline flipped. */
   readonly forkId: string
@@ -37,13 +42,13 @@ export interface AuthorityFlip {
   /** What the flipped request named (an `exact_target` flip speaks for it alone). */
   readonly target: WireTarget
   /**
-   * `resource_family`: a `403` / `2xx` flip of a safe read, a policy line that moved; `exact_target`: a `404 -> 2xx`, or
+   * `resource_family`: a refused / `2xx` flip of a safe read, a policy line that moved; `exact_target`: a `404 -> 2xx`, or
    * any flip of an unsafe method, whose answer also turns on what it sent.
    */
   readonly reach: 'resource_family' | 'exact_target'
   /** `granted`: refused, then served; `withdrawn`: served, then refused. */
   readonly direction: 'granted' | 'withdrawn'
-  /** The answer that withheld the target: a `403` or a clean typed refusal, or the `404` of a hidden target. */
+  /** The answer that withheld the target: a `403`, an anonymous `401`, a clean typed refusal or a hidden target's `404`. */
   readonly refusedExchangeId: string
   readonly servedExchangeId: string
   /** Every served write of the universe between the two answers, in record order: one of them moved the line. */
@@ -75,10 +80,13 @@ export function inFlippedFamily(flipped: string, path: string): boolean {
 /**
  * A persona's authority over one resource family provably changed when its same request was answered `403` and `2xx`
  * (either order) with a served write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc`
- * endpoint are two requests). A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither opens
- * nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks
- * only for that persona on that target; `2xx -> 404` is an ordinary delete. A flip of an unsafe method speaks for its own
- * target alone too: one refused `POST` says nothing of the reads beside it.
+ * endpoint are two requests). A persona's `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
+ * opens nor closes a flip. A caller without a credential has no session to lapse, so its `401 -> 2xx` across a write is the
+ * gate itself being lifted, unless the served answer is that of a sign-in, which turns on the credentials sent. That
+ * caller's requests are the same only with the same `anonymousHeadersKey`: a forged header may have opened the gate, not
+ * the write. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks only for
+ * that persona on that target; `2xx -> 404` is an ordinary delete. A flip of an unsafe method speaks for its own target
+ * alone too: one refused `POST` says nothing of the reads beside it.
  *
  * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
  * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
@@ -107,12 +115,13 @@ export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly Author
  * What a recorded answer says about a persona's authority over the target (the `authorityFlipsOf` rules): a clean typed
  * refusal inside a protocol `2xx` refuses like a `403`, but only the document it answered; else the status alone speaks.
  */
-type AuthorityAnswer = 'served' | 'refused' | 'missing'
-function authorityAnswerOf({ status, reading }: AuthorityRow): AuthorityAnswer | null {
+type AuthorityAnswer = 'served' | 'refused' | 'anonymous_401' | 'missing'
+function authorityAnswerOf({ status, reading, isAnonymous }: AuthorityRow): AuthorityAnswer | null {
   if (reading === 'refused_document') return 'refused'
   const outcome = foldStatus(status)
   if (outcomeIsOk(outcome)) return 'served'
   if (outcome.kind === 'forbidden') return 'refused'
+  if (outcome.kind === 'unauthenticated') return isAnonymous ? 'anonymous_401' : null
   return outcome.kind === 'not_found' && !outcome.gone ? 'missing' : null
 }
 
@@ -125,7 +134,7 @@ interface PriorAnswer {
   readonly writes: number
 }
 
-/** One universe's answers so far: each persona's last answer per request and per document, and the served writes up to it. */
+/** One universe's answers so far: each caller's last answer per request and per document, and the served writes up to it. */
 class AuthorityTimeline {
   readonly flips: AuthorityFlip[]
   private readonly forkId: string
@@ -151,6 +160,7 @@ class AuthorityTimeline {
 
   observe(row: AuthorityRow): void {
     const { id, origin, method, pathAndQuery, personaHandle, status, opId, reading } = row
+    const persona = row.isAnonymous ? null : personaHandle
     const { objectKey, document } = row.target
     const answer = authorityAnswerOf(row)
     const inBand = reading === 'refused_document'
@@ -158,15 +168,18 @@ class AuthorityTimeline {
     const writesBefore = this.writes.length
     // An answer is stored with its own write counted, so no request is ever its own intervening write.
     if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes.push(id)
-    if (!personaHandle || answer === null) return
-    const request = concreteRequestKeyOf({
-      personaHandle,
+    if (answer === null) return
+    // Of a caller recorded under no handle, only the lifted `401` gate is read.
+    if (!personaHandle && answer !== 'anonymous_401' && answer !== 'served') return
+    const concrete = concreteRequestKeyOf({
+      personaHandle: persona ?? '',
       origin,
       method,
       pathAndQuery,
       opId,
       objectKey,
     })
+    const request = JSON.stringify([concrete, row.anonymousHeadersKey])
     const asked = JSON.stringify([request, document])
     // An in-band refusal speaks for the document it answered alone; a status speaks for the whole request.
     const scopes = inBand ? [asked] : [request, asked]
@@ -176,9 +189,11 @@ class AuthorityTimeline {
     })
     for (const scope of scopes)
       this.last.set(scope, { id, answer, shown, writes: this.writes.length })
+    const isSignIn = row.issuesCredential && !isSafeMethod(method)
     const lineMoved = priors.find(
       prior =>
         (prior.answer === 'refused' && answer === 'served') ||
+        (prior.answer === 'anonymous_401' && answer === 'served' && !isSignIn) ||
         (prior.answer === 'served' && answer === 'refused'),
     )
     const moved =
@@ -186,7 +201,7 @@ class AuthorityTimeline {
     if (moved === undefined) return
     const path = pathAndQuery.split('?', 1)[0] ?? ''
     const event =
-      `${method.toUpperCase()} ${path} answered one persona ${moved.shown}, then ${shown}, ` +
+      `${method.toUpperCase()} ${path} answered ${persona === null ? 'an anonymous caller' : 'one persona'} ${moved.shown}, then ${shown}, ` +
       'across a served write'
     const reach = lineMoved && isSafeMethod(method) ? 'resource_family' : 'exact_target'
     const { forkId } = this
@@ -194,13 +209,20 @@ class AuthorityTimeline {
     const writesBetween = this.writes.slice(moved.writes, writesBefore)
     const isGranted = answer === 'served'
     this.flips.push({
-      ...{ persona: personaHandle, origin, forkId, path, target, reach, writesBetween, event },
+      ...{ persona, origin, forkId, path, target, reach, writesBetween, event },
       direction: isGranted ? 'granted' : 'withdrawn',
       refusedExchangeId: isGranted ? moved.id : id,
       servedExchangeId: isGranted ? id : moved.id,
     })
   }
 }
+
+/** `fact` was sent by the flipped caller; a capsule that records no sender names nobody. */
+const isSentBy = (persona: string | null, fact: KisFact): boolean =>
+  persona === null
+    ? !isActorlessKisFact(fact) &&
+      (fact.isAnonymous === true || isUnauthenticatedPersonaId(fact.actorPersona))
+    : fact.actorPersona === persona
 
 /**
  * The first run flip that reaches one of the capsule's `facts`: the same persona on the same origin, on the flipped
@@ -220,7 +242,7 @@ export const flipReaching = (
   return flips.find(flip =>
     facts.some(
       f =>
-        f.actorPersona === flip.persona &&
+        isSentBy(flip.persona, f) &&
         f.origin === flip.origin &&
         (flip.reach === 'exact_target' ? onTarget(flip, f) : inFlippedFamily(flip.path, f.path)),
     ),

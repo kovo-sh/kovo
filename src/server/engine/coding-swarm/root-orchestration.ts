@@ -145,6 +145,8 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 /** One batch of worker events as the Root is pushed it: with what is left to try, named, as of the push. */
 export interface RootEventPush extends PendingWorkerEventBatch {
   readonly frontier: RootFrontier
+  /** Path the Root can read the full coverage at, once the first spill is written. */
+  readonly routeCoverageFile: string | null
 }
 
 /** The pool's events as the Root's session reads them. */
@@ -286,7 +288,13 @@ export class RootOrchestrator {
     this.events = {
       peekEvents: () => {
         const batch = events.peekEvents()
-        return batch === null ? null : { ...batch, frontier: rootFrontierOf(host.surfaceTally()) }
+        return batch === null
+          ? null
+          : {
+              ...batch,
+              frontier: rootFrontierOf(host.surfaceTally()),
+              routeCoverageFile: this.coverage?.file ?? null,
+            }
       },
       ackEvents: batchId => events.ackEvents(batchId),
       parkUntilEvent: signal => events.parkUntilEvent(signal),

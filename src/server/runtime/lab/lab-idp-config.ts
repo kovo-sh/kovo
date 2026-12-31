@@ -41,7 +41,7 @@ const auth0Schema = z.strictObject({
         logoutUris: z.array(z.url()).optional(),
         /** Its "Application Login URI", where the link of an invitation leads; absent when the lab file names none. */
         loginUri: z.url().optional(),
-        /** Whose pages may read the tenant's answers (Auth0's "Allowed Web Origins"); absent in every older state, and then none. */
+        /** Whose pages may read the tenant's answers, those at the address of a callback too; absent in every older state, and then none. */
         webOrigins: z.array(z.url().refine(origin => new URL(origin).origin === origin)).optional(),
         /** Whether its accounts sign in to an organization: if the request names one, always, or never. */
         organizationUsage: z.enum(['allow', 'require', 'deny']).default('allow'),

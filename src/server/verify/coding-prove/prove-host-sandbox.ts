@@ -118,6 +118,7 @@ import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi } from './prove-logs.ts'
 import { bindDiffPageResponse, inDiffProbePhase, type KovoDiffDeps } from './prove-diff.ts'
 import { createKovoPhaseBlocks, divertRaceProbe } from './prove-fork-blocks.ts'
+import { withFsControlHold } from './prove-fs-snapshot-poll.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
@@ -145,6 +146,8 @@ import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
 import { autoForkPlanOf, runExploreCustodyOf, runInFork } from './prove-fork-universe.ts'
 import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { roundSessionPlan } from './prove-round-session-plan.ts'
+import { coldRestartRound } from './prove-cold-restart.ts'
+import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -174,7 +177,8 @@ function scopeSessionEndingLogins(
   const underReauthPolicy = (persona: string, req: SendReq): SendReq => {
     const hop = { persona, onFork: req.forkDial !== undefined }
     const forkedIds = new Set(state.fork.scopes.map(s => s.exchangeId))
-    const round = { exchanges: state.exchanges, forkedIds, freshSessions }
+    const coldRestarted = state.fork.coldRestart.kind !== 'none'
+    const round = { exchanges: state.exchanges, forkedIds, freshSessions, coldRestarted }
     const reauth = roundPlanHopAutoReauth(plan, hop, round)
     if (reauth.kind === 'broker') return req
     core.onCounter?.(reauth.counter)
@@ -313,7 +317,7 @@ export function openRoundSandbox(
   // a watchdog-bounded trampoline compiled before any script ran, so the script function is never bound, read or
   // awaited on the host stack (`Function.prototype.bind` alone reads a script `length` / `name` getter). A realm object
   // result crosses host promise resolution boxed (`realmCallValue`): its `then` is never read outside the watchdog; it is
-  // unboxed only where it goes back to the script (a callback argument, a bridge result).
+  // unboxed only where it goes back to the script (a callback argument here, a bridge result in the realm membrane).
   const callScript = (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) =>
     scope.call(fn, args.map(unboxRealmValue)).then(realmCallValue)
   // Host auth handshakes: their personas ride their own broker jars on every path (the run core's `sendFn`).
@@ -508,6 +512,7 @@ export function openRoundSandbox(
     () => openLivePageWriteSeal(core, state),
   )
   // `user.newPage()` live pages: every page this round opened closes on round exit (host cleanup, beside sockets).
+  const toldHeldBack = new Set<string>()
   const userPages = roundUserPages({
     browser,
     custody: browserCustody,
@@ -517,6 +522,12 @@ export function openRoundSandbox(
     secrets: handshake.secretCustody,
     dialogNonces: () =>
       [...state.mints.values()].flatMap(m => (m.kind === 'browserExecNonce' ? [m.plaintext] : [])),
+    // The script reads it beside its own output, once for each kind of change: a page may try the same one again and again.
+    onHeldBack: reason => {
+      if (toldHeldBack.has(reason)) return
+      toldHeldBack.add(reason)
+      state.console.append('warn', [reason])
+    },
     origin: core.targetOrigin,
     origins: [...core.allowedOrigins],
     uncoveredOrigins: core.uncoveredOrigins,
@@ -664,7 +675,7 @@ export function openRoundSandbox(
     users,
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     setup: blocks.setup,
-    control: blocks.control,
+    control: withFsControlHold(state, blocks.control, op => callGate(op)),
     probe: state.explore ? refuseExploreProbe : blocks.probe,
     crossSite: kovoCrossSiteApi({
       ...choreography,
@@ -699,10 +710,12 @@ export function openRoundSandbox(
         plane: chainPlaneBindPortsOf(core, state),
       }),
     // P5C: `kovo.fork` runs the callback's hops on a lab fork of the booted target (a proof round's own auto-fork).
-    fork: (fn: unknown) =>
-      callGate(async () =>
-        unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, []))),
-      ),
+    fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
+    coldRestart: () => {
+      const { oracle } = input
+      const settles = oracle !== undefined && settlesTemporalSameSurface({ ...input, oracle })
+      return callGate(() => coldRestartRound(core, state, settles))
+    },
     settle: roundSettleApi({
       core,
       state,

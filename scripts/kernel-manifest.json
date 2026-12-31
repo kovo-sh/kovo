@@ -92,6 +92,7 @@
     "src/server/kernel/causal/adapters/sql-canary-adapter.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
+    "src/server/kernel/causal/adapters/temporal-revocation-restart.ts",
     "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
     "src/server/kernel/causal/adapters/webhook-readback-bound.ts",
     "src/server/kernel/causal/anon-create-entitlement.ts",
@@ -2141,6 +2142,18 @@
     },
     {
       "file": "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export",
+        "src/server/kernel/index.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/temporal-revocation-restart.ts",
       "reasons": [
         "kernel_directory",
         "re_export_target"

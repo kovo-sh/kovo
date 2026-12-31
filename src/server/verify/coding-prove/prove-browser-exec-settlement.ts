@@ -19,7 +19,6 @@
  * script-supplied class never skips stored writer / viewer separation.
  */
 import { randomBytes } from 'node:crypto'
-import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   browserExecVulnClassOf,
@@ -61,26 +60,22 @@ import {
   XSS_STORED,
 } from './prove-browser-exec-judged-class.ts'
 import { storedPrewriteTwinBlockerOf } from './prove-browser-exec-twin-blocker.ts'
-import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
+import { personaPrivilegeLookup, storedWriterPrivilegeOf } from './prove-persona-privilege.ts'
 import {
   buildCrossSiteMessageDelivery,
   sealCrossSiteMessageDelivery,
 } from './prove-browser-exec-message-delivery.ts'
-import type { PreProbeHop } from './choreography/control-arm-builders.ts'
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import { roundBrowserOf } from './prove-round-browser.ts'
 import { openLivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { phaseRemainingMs } from './prove-settlement-clock.ts'
 import {
-  capturePrewriteTwins,
-  type TwinCaptureKind,
   failedManualNavigationUrls,
   scopedRenderSweepPort,
   sweepCrossPrincipalRenders,
-  type PrewriteTwinSet,
   type RenderSweepBrowserPort,
   type RenderSweepBudget,
   type RenderSweepCandidate,
@@ -101,6 +96,7 @@ import {
   recordNavigationSubresources,
   withUnreadPages,
 } from './prove-browser-exec-reason-facts.ts'
+import { prewriteTwinsOf, sweepHostOf } from './prove-browser-exec-prewrite-capture.ts'
 import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
@@ -108,6 +104,7 @@ import {
   executingPageOf,
   manualOrPrewriteTwin,
   observedLiveRecordOf,
+  ownDocumentTwinOrControl,
   pageOf,
   prewriteTwinForProbe,
   prewriteTwinOfControl,
@@ -122,8 +119,12 @@ import {
   unarmedBrowserExecHint,
   type InertControlReject,
   type Page,
-  type RoundPrewriteTwins,
 } from './prove-browser-exec-twin-controls.ts'
+
+export {
+  captureRenderSweepTwinsBeforeWrite,
+  captureTwinsBeforePausedPageWrite,
+} from './prove-browser-exec-prewrite-capture.ts'
 
 /** Role tag of the judged navigation, beside `CLEAN_TWIN_TAG` (the documented `kovo.http` role vocabulary). */
 const PROBE_TAG = 'probe'
@@ -475,12 +476,19 @@ export type BrowserExecRenderSweep =
       readonly personas: readonly string[]
       /** A persona's host credential identity (`credentialFingerprintOf`): principal distinctness rides on it. */
       readonly credentialOf: BrowserExecHost['credentialOf']
+      readonly declaredPrivilegeOf: RenderSweepHost['declaredPrivilegeOf']
       readonly budget: RenderSweepBudget
       /** The round's live-write seal for one page the settlement itself opens (the reflected inert control). */
       readonly openWriteSeal: ProveBrowserCustody['openWriteSeal']
       readonly emitCounter: (name: string) => void
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** The round's personas, then the credential-free visitor (last: a signed-in viewer's page is judged first). */
+const sweepRosterOf = (personas: readonly string[]): readonly string[] => [
+  ...personas.filter(p => canonicalPersonaId(p) !== ANONYMOUS_PERSONA),
+  ANONYMOUS_PERSONA,
+]
 
 export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): BrowserExecRenderSweep {
   const emitCounter = (name: string) => core.onCounter?.(name)
@@ -494,8 +502,9 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
         kind: 'bound',
         port: scopedRenderSweepPort(browser.port, signal, emitCounter),
         log: evidenceFactLog(core.evidence),
-        personas: roundPersonasOf(core, state).map(p => p.id),
+        personas: sweepRosterOf(roundPersonasOf(core, state).map(p => p.id)),
         credentialOf: persona => credentialFingerprintOf(core, persona),
+        declaredPrivilegeOf: personaPrivilegeLookup([...core.personaMap.values()]),
         budget: { remainingMs: () => phaseRemainingMs(state.clock, signal) ?? null },
         openWriteSeal: () => openLivePageWriteSeal(core, state),
         emitCounter,
@@ -503,122 +512,6 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
     }
     default:
       return assertNever(browser, 'RoundBrowser')
-  }
-}
-
-const sweepHostOf = (
-  state: RoundState,
-  sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }>,
-  mint: BrowserExecNonceMintRecord,
-): RenderSweepHost => ({
-  ...sweep,
-  exchanges: state.exchanges,
-  attestationNonce: mint.nonce,
-})
-
-/** A round's one pre-write capture: still rendering (`done` never rejects), or its twins. */
-type PrewriteCapture =
-  | { readonly kind: 'capturing'; readonly done: Promise<void> }
-  | { readonly kind: 'captured'; readonly prewrite: RoundPrewriteTwins }
-
-/** Pre-write clean twins of a round, under the nonce they were armed with (live and die with the round). */
-const prewriteTwinsByRound = new WeakMap<RoundState, PrewriteCapture>()
-
-const prewriteTwinsOf = (state: RoundState): RoundPrewriteTwins | null => {
-  const capture = prewriteTwinsByRound.get(state)
-  return capture?.kind === 'captured' ? capture.prewrite : null
-}
-
-/** The resolved hop `prepareExchange` is about to send (handles substituted), plus the round handles it carried. */
-export type RenderSweepWriteHop = Pick<
-  PreProbeHop,
-  | 'persona'
-  | 'method'
-  | 'resolvedUrl'
-  | 'query'
-  | 'resolvedHeaders'
-  | 'resolvedBody'
-  | 'usedHandles'
->
-
-/**
- * `budget` as it stands now, spent by elapsed time alone. The round clock stops while another hop of the script is on the
- * wire (`holdForHttpWait`), so on that clock each hung twin page could take the whole budget again before the write leaves.
- */
-function wallBoundedBudget(budget: RenderSweepBudget, runtime: HostRuntime): RenderSweepBudget {
-  const startedAt = runtime.monotonicNow()
-  const startedWithMs = budget.remainingMs()
-  return {
-    remainingMs: () => {
-      const left = budget.remainingMs()
-      if (left === null || startedWithMs === null) return null
-      return Math.min(left, startedWithMs - (runtime.monotonicNow() - startedAt))
-    },
-  }
-}
-
-/**
- * Before the round's first `browserExecNonce`-carrying non-read hop reaches the wire, capture `principal_b`'s clean
- * twins (armed with that nonce) so the settlement sweep can pair its post-write renders. A no-op on explore rounds,
- * read hops, hops carrying no sink nonce, and rounds that already captured. A planting hop sent while another one's
- * capture still renders waits for it, so no plant of the round reaches the wire under a twin.
- */
-export function captureRenderSweepTwinsBeforeWrite(
-  state: RoundState,
-  hop: RenderSweepWriteHop,
-  sweepOf: () => BrowserExecRenderSweep,
-): Promise<void> {
-  return captureTwinsBeforeWrite(state, hop, sweepOf, 'script_hop')
-}
-
-/** {@link captureRenderSweepTwinsBeforeWrite} for a page's own write, held under a `sweepOf` budget of the capture's own. */
-export function captureTwinsBeforePausedPageWrite(
-  state: RoundState,
-  hop: RenderSweepWriteHop,
-  sweepOf: () => BrowserExecRenderSweep,
-): Promise<void> {
-  return captureTwinsBeforeWrite(state, hop, sweepOf, 'paused_page_write')
-}
-
-async function captureTwinsBeforeWrite(
-  state: RoundState,
-  hop: RenderSweepWriteHop,
-  sweepOf: () => BrowserExecRenderSweep,
-  kind: TwinCaptureKind,
-): Promise<void> {
-  if (state.explore) return
-  const mint = state.browserExecNonces.find(m => hop.usedHandles.has(m.handle))
-  if (mint === undefined) return
-  const decoded = decodeProtocolRequest({
-    origin: hop.resolvedUrl.origin,
-    method: hop.method,
-    path: hop.resolvedUrl.pathname,
-    query: hop.query,
-    headers: hop.resolvedHeaders,
-    body: hop.resolvedBody,
-  })
-  if (decoded.isReadOperation) return
-  let held = prewriteTwinsByRound.get(state)
-  while (held !== undefined) {
-    if (held.kind === 'captured') return
-    await held.done
-    held = prewriteTwinsByRound.get(state)
-  }
-  const sweep = sweepOf()
-  // No browser: no twin to capture (the settlement sweep is unavailable too and settles the manual path).
-  if (sweep.kind === 'unavailable') return
-  const settled = Promise.withResolvers<void>()
-  prewriteTwinsByRound.set(state, { kind: 'capturing', done: settled.promise })
-  let twins: PrewriteTwinSet | null = null
-  try {
-    const budget = wallBoundedBudget(sweep.budget, state.clock.runtime)
-    const host = sweepHostOf(state, { ...sweep, budget }, mint)
-    twins = await capturePrewriteTwins(host, hop.persona, decoded.operationKey, kind)
-  } finally {
-    if (twins === null) prewriteTwinsByRound.delete(state)
-    else
-      prewriteTwinsByRound.set(state, { kind: 'captured', prewrite: { nonce: mint.nonce, twins } })
-    settled.resolve()
   }
 }
 
@@ -791,24 +684,36 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const sealLive = ({ probe: judged, twin: hostTwin }: LiveJudged) => {
     const page = controlPageOf(judged)
     if (page !== null && calledBinding(judged, page)) return seal({ probe: judged, twin: page })
-    // The host twin of the probe's own document holds the slot; a same-template stand-in yields to the script's
-    // recorded `control` visit (never discarding a fired one), held to every clean-twin gate.
+    // The host twin of the probe's own document holds the slot unless it is a silent error page; a same-template stand-in
+    // yields to the script's recorded `control` visit (never discarding a fired one), held to every clean-twin gate.
     const ownDocument = hostTwin !== null && sameWireDocument(judged, hostTwin)
-    const twin = ownDocument ? hostTwin : manualOrPrewriteTwin(judged, twinSlot, hostTwin)
+    const twin = ownDocument
+      ? ownDocumentTwinOrControl(judged, hostTwin, twinSlot)
+      : manualOrPrewriteTwin(judged, twinSlot, hostTwin)
     return seal({ probe: judged, twin: twin ?? page })
   }
   if (live.kind === 'witnessed') return sealLive(live)
-  // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page settles
-  // the round as never observed settled, never as a refutation.
+  // Nothing executed on a live page and the sweep rendered nothing: the `probe` arm's own silent page closed with its
+  // script, so the host judges its own settled visit of that URL; a visit that is not conclusive settles the round as
+  // never observed settled, never as a refutation. A page the script itself handed the nonce is never opened again.
   // With no page to judge at all, the missing probe names each page the host could not arm, and why.
-  const unswept = () =>
-    live.silent !== null
-      ? sealLive(live.silent)
-      : settledReject(
-          inferPathTemplate(input, state),
-          'browser_exec_missing_probe_navigation',
-          unarmedPagesHint(live.unarmed),
-        )
+  const unswept = async (): Promise<SealedBrowserExecRound> => {
+    if (live.silent === null)
+      return settledReject(
+        inferPathTemplate(input, state),
+        'browser_exec_missing_probe_navigation',
+        unarmedPagesHint(live.unarmed),
+      )
+    const { probe: page } = live.silent
+    const mint = state.browserExecNonces.find(m => m.nonce === page.attestationNonce)
+    if (mint === undefined || carriesNonceOf(page, mint)) return sealLive(live.silent)
+    const judged = await observedLiveRecordOf(state, page, PROBE_TAG, controlBrowser)
+    const twin = prewriteTwinForProbe(state, judged, mint, prewrite)
+    const sealed = sealLive({ probe: judged, twin })
+    // A settled silence only refutes: with no round the kernel can judge it in, the script's own page names the reject.
+    const unjudged = judged.callbackCount === 0 && sealed.kind === 'settled'
+    return unjudged ? sealLive(live.silent) : sealed
+  }
   if (sweep.kind === 'unavailable') return unswept()
   const swept = await sweptNavigationsOf(state, sweep)
   if (swept === null) return unswept()

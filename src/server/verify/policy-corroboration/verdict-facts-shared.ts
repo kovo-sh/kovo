@@ -25,7 +25,7 @@ import { confirmedPairingOf } from '../coding-prove/oracle-spec-compile.ts'
 
 /**
  * What a review was opened on. A reviewer never states it: it is what a stated `restrictionBasis` is checked against.
- *   - `decoded`: the host decoded the recorded request, so its effect is a wire fact;
+ *   - `decoded`: a wire fact, read off the recorded request and the live effect it settled (`reviewedOperationOf`);
  *   - `unstated`: the capsule records no probe.
  */
 export type ReviewedOperation =
@@ -339,6 +339,7 @@ export const ACQUITTAL_CLAIM_KINDS = Object.freeze([
   'operation_access',
   'field_authority',
   'identity_verification',
+  'privilege_ceiling',
 ] as const)
 export type AcquittalClaimKind = (typeof ACQUITTAL_CLAIM_KINDS)[number]
 
@@ -351,6 +352,8 @@ export function settlingCheckOf(claim: AcquittalClaimKind): string {
       return 'code that decides which fields or values this actor may read or set'
     case 'identity_verification':
       return 'code that verifies the identity the request asserts'
+    case 'privilege_ceiling':
+      return 'code that decides the maximum access this actor may confer and permits the access observed here'
     default:
       return assertNever(claim, 'AcquittalClaimKind')
   }
@@ -408,6 +411,8 @@ export interface ReviewPremise {
   readonly operation: ReviewedOperation
   /** What the sealed live effect shows: served data or changed state, or a stored script that ran in another user's browser. */
   readonly effectPlane: 'state' | 'stored_sink_execution'
+  /** The host witnessed the same read succeed after this write, following an earlier refusal. */
+  readonly authorityRaised: boolean
   /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
   readonly conflictingDenials: readonly ConflictingDenial[]
 }

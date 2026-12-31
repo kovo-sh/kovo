@@ -13,7 +13,7 @@
  */
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
-import type { ResolvedPersona } from '../custody/vault-types.ts'
+import type { Grant } from '../transport/broker.ts'
 import type { DefinedBrokerScope } from './wire-tap.ts'
 
 /** The members of an intercepted request CORS is decided on. */
@@ -27,7 +27,7 @@ export interface CorsRequestFacts {
 const NO_PERMITTED_ORIGIN = 'https://kovo-cors-absent.invalid'
 
 /** The request's `Origin` when it is not `url`'s own (`null` for an opaque origin included); `''` when it is no such request. */
-function foreignOriginOf(request: Pick<CorsRequestFacts, 'headers'>, url: URL): string {
+export function foreignOriginOf(request: Pick<CorsRequestFacts, 'headers'>, url: URL): string {
   const origin = headerCI(request.headers(), 'origin')
   return origin === url.origin ? '' : origin
 }
@@ -44,6 +44,32 @@ export function corsFulfillHeaders(
   const answered = Object.keys(headers).some(k => k.toLowerCase() === 'access-control-allow-origin')
   if (answered || foreignOriginOf(request, url) === '') return headers
   return { ...headers, 'access-control-allow-origin': NO_PERMITTED_ORIGIN }
+}
+
+/** A redirect of `request` to its own `url` that no CORS rule stops, whoever asks: it permits exactly this request. */
+export function corsSelfRedirectHeaders(
+  request: Pick<CorsRequestFacts, 'headers'>,
+  url: string,
+): NonNullable<HeaderBag> {
+  const origin = headerCI(request.headers(), 'origin')
+  if (origin === '') return { location: url }
+  return {
+    location: url,
+    'access-control-allow-origin': origin,
+    'access-control-allow-credentials': 'true',
+  }
+}
+
+/** Nothing says whether Chromium attaches cookies to a request, so the host neither sends nor withholds them. */
+export class CookiesUnknown extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'CookiesUnknown')
+  }
+
+  constructor() {
+    super('cookies_unknown: the browser never showed which cookies this request carries')
+    this.name = 'CookiesUnknown'
+  }
 }
 
 /** The app did not permit a cross-origin request in its preflight answer: Chromium never sends it. */
@@ -181,25 +207,18 @@ function refusalOf(asked: CorsPreflight, answer: PreflightAnswer, credentials: b
 }
 
 /**
- * What the app lets a cross-origin request carry: `as_issued` (it needs no preflight, or its preflight permits
- * credentials), or `no_ambient_credentials` (its preflight permits it only without cookies).
- */
-export type CrossOriginSend = 'as_issued' | 'no_ambient_credentials'
-
-/**
  * Resolves once `request` may be sent, after asking the app through `sendPreflight` when Chromium would; throws
- * {@link CorsPreflightRefused} when it may not. `credentials`: the host knows the page asked for credentials. Chromium
- * does not say so, except by the cookies it attached; without either, a request the app permits only without
- * credentials is sent without them, the one form in which Chromium could send it.
+ * {@link CorsPreflightRefused} when it may not. `credentials`: Chromium would send its cookies
+ * (`browser-credentials-mode.ts`), so the app must permit a request with credentials.
  */
 export async function admitCrossOriginSend(
   request: CorsRequestFacts,
   url: URL,
   credentials: boolean,
   sendPreflight: (headers: Record<string, string>) => Promise<PreflightAnswer>,
-): Promise<CrossOriginSend> {
+): Promise<void> {
   const asked = preflightOf(request, url)
-  if (asked === null) return 'as_issued'
+  if (asked === null) return
   const answer = await sendPreflight({
     accept: '*/*',
     origin: asked.origin,
@@ -208,16 +227,11 @@ export async function admitCrossOriginSend(
       ? { 'access-control-request-headers': asked.headerNames.join(',') }
       : {}),
   })
-  const withCredentials = refusalOf(asked, answer, true)
-  if (withCredentials === null) return 'as_issued'
-  if (credentials || headerCI(request.headers(), 'cookie') !== '')
-    throw new CorsPreflightRefused(withCredentials)
-  const without = refusalOf(asked, answer, false)
-  if (without !== null) throw new CorsPreflightRefused(without)
-  return 'no_ambient_credentials'
+  const refusal = refusalOf(asked, answer, credentials)
+  if (refusal !== null) throw new CorsPreflightRefused(refusal)
 }
 
-/** `scope` with no session jar to read or write: a preflight's, and a request's sent without ambient credentials. */
+/** `scope` with no session jar to read or write: a preflight's, and a guarded visit's. */
 export function jarlessScope(scope: DefinedBrokerScope): DefinedBrokerScope {
   const { runId, assignmentId, traceId, sessionGroupRole, forkDial } = scope
   return {
@@ -231,13 +245,15 @@ export function jarlessScope(scope: DefinedBrokerScope): DefinedBrokerScope {
 }
 
 /**
- * Whether the host authenticates `request` as `persona` by cookies. It does not when the persona holds a header
- * credential, nor when the page set `Authorization` itself: a header needs no credentials mode, only the app's permission.
+ * Whose token a request Chromium sends without cookies may carry; the broker leaves them out
+ * (`hostTokenAlone`), and for nobody when the persona has none. A header credential needs no credentials mode, only the
+ * app's permission: a signed-in page says so by setting `Authorization` itself, any other persona's rides every request.
  */
-export function ridesCookies(
+export function tokenPersonaOf(
   request: Pick<CorsRequestFacts, 'headers'>,
-  persona: Pick<ResolvedPersona, 'authKind'> | undefined,
-): boolean {
-  if (persona?.authKind === 'bearer' || persona?.authKind === 'header') return false
-  return headerCI(request.headers(), 'authorization') === ''
+  persona: string | undefined,
+  personas: Grant['personas'],
+): string | undefined {
+  const signedIn = personas?.get(persona ?? '')?.authKind === 'login'
+  return signedIn && headerCI(request.headers(), 'authorization') === '' ? undefined : persona
 }

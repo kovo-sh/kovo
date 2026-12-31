@@ -71,6 +71,7 @@ import { type BatchBranch } from './merge-batch-blame.mts'
 import { p0BaseAlignment, p0FindingLease, writeP0DagManifest } from './post-merge-review-p0.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { VERBOSE_ENV } from './kovo-dispatch-compact-output.mts'
+import { parsePreflightFails } from './dispatch-preflight-line.mts'
 import { NO_APPEND_ARGV } from './kovo-dispatch-dag-room.mts'
 import { gitOut } from './merge-infra-git.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
@@ -269,7 +270,12 @@ function logTail(log: AttemptLog): string {
   } catch (err) {
     return `(dispatch log unreadable: ${message(err)})`
   }
-  return oneLine(redact(text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS))) || '(empty dispatch log)'
+  // A refused dispatch prints its reason first and the whole usage text after it: the tail would hold only usage.
+  const refused = parsePreflightFails(text).map(f => f.text)
+  const why = refused.length
+    ? refused.join(' | ').slice(0, MAX_DISPATCH_LOG_TAIL_CHARS)
+    : text.slice(-MAX_DISPATCH_LOG_TAIL_CHARS)
+  return oneLine(redact(why)) || '(empty dispatch log)'
 }
 
 /**

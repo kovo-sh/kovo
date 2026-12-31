@@ -333,7 +333,8 @@ export interface LiveRoundPendingHop {
 export type LiveUncommittedHop = Pick<LiveRoundPendingHop, 'url' | 'headers' | 'body'>
 
 /** A hop the broker never answered, told once it failed: `sentAtMs` is the host clock just before it was sent. */
-export interface LiveUnansweredHop extends LiveUncommittedHop {
+export interface LiveUnansweredHop extends LiveRoundPendingHop {
+  readonly resourceType: string
   readonly sentAtMs: number
 }
 
@@ -368,7 +369,7 @@ export interface LiveRoundTap {
   /** Read once in the async context that opens the lease: whether its page rides the round jar or a fork of it. */
   readonly jarFork: () => LiveRoundJarFork
   readonly tick: () => number
-  /** Commit one hop into the round ledger: its round exchange id, `null` when it has no lossless ledger row. */
+  /** Commit one hop into the round ledger: its round exchange id, `null` when the tap keeps no ledger. */
   readonly commit: (hop: LiveRoundHop) => string | null
   /**
    * Hook 1, awaited before the hop's send tick: the round's host-brokered pre-probe arms for the hop. Runs in the async
@@ -431,6 +432,8 @@ export interface LivePageRequest {
    * dialog observer reads them at each dialog (`dialog_nonce_seen` diagnostics only).
    */
   readonly dialogNonces: () => readonly string[]
+  /** The page wanted to change data in the lab's Firestore, and that did not leave ({@link ScanBrowser.onHeldBack}). */
+  readonly onHeldBack: (reason: string) => void
   /** Run exchange recorder (host fact log) every brokered page exchange persists through; `null` = no run store. */
   readonly onExchange: VisitExchangeSink | null
   /** Grant-level egress scrub layered over the page's own secret redaction. */

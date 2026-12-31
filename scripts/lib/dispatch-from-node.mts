@@ -28,6 +28,7 @@ import { constants, hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { ALLOW_PROACTIVE_CYBER_KEY } from './dispatch-proactive-cyber.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
+import { separateFlagValue } from './dispatch-flag-value.mts'
 import { HOLD_FLAG } from './kovo-dispatch-auto-merge.mts'
 import { ANY_ROOM_FLAG, dagOwnerRoom } from './kovo-dispatch-dag-room.mts'
 
@@ -175,27 +176,36 @@ export function shouldRelayDispatchToHost(env: Env): boolean {
   return Boolean(env[DISPATCH_HOST_ENV]) && env[GATEWAY_ACTIVE_ENV] !== '1'
 }
 
-/** `--flag=value` -> `--flag value`, so both sides walk one grammar. */
+/** `--flag=value` -> `--flag value`; a value starting with `--` stays inline, the only form the dispatcher accepts. */
 function splitInlineValues(argv: readonly string[]): string[] {
   return argv.flatMap(a => {
     const eq = a.startsWith('--') ? a.indexOf('=') : -1
-    return eq > 0 ? [a.slice(0, eq), a.slice(eq + 1)] : [a]
+    return eq > 0 && !a.startsWith('--', eq + 1) ? [a.slice(0, eq), a.slice(eq + 1)] : [a]
   })
 }
 
 interface ArgvStep {
   flag: string
   kind: ValueKind | null
+  /** The argv token holding the value, after `prefix` (`--flag=` for an inline value, else empty). */
   valueIndex: number
+  prefix: string
 }
 
-/** Walk argv against the allowlist (a value flag always consumes the next token, as kovo-dispatch does). */
+const stepValue = (argv: readonly string[], s: ArgvStep) =>
+  argv[s.valueIndex].slice(s.prefix.length)
+const setStepValue = (argv: string[], s: ArgvStep, v: string) => {
+  argv[s.valueIndex] = s.prefix + v
+}
+
+/** Walk argv against the allowlist (value flags follow kovo-dispatch: `--flag value` or `--flag=value`). */
 function walkRelayArgv(argv: readonly string[]): ArgvStep[] {
   const steps: ArgvStep[] = []
   for (let i = 0; i < argv.length; i++) {
-    const flag = argv[i]
-    if (BOOL_FLAGS.has(flag)) {
-      steps.push({ flag, kind: null, valueIndex: -1 })
+    const eq = argv[i].startsWith('--') ? argv[i].indexOf('=') : -1
+    const flag = eq > 0 ? argv[i].slice(0, eq) : argv[i]
+    if (eq <= 0 && BOOL_FLAGS.has(flag)) {
+      steps.push({ flag, kind: null, valueIndex: -1, prefix: '' })
       continue
     }
     if (!Object.hasOwn(VALUE_FLAGS, flag)) {
@@ -205,8 +215,8 @@ function walkRelayArgv(argv: readonly string[]): ArgvStep[] {
           : `unexpected argument ${JSON.stringify(flag)} (subcommands never relay)`,
       )
     }
-    if (i + 1 >= argv.length) reject(`${flag} requires a value`)
-    steps.push({ flag, kind: VALUE_FLAGS[flag], valueIndex: ++i })
+    if (eq <= 0) separateFlagValue(flag, argv[++i], RelayRejectError)
+    steps.push({ flag, kind: VALUE_FLAGS[flag], valueIndex: i, prefix: eq > 0 ? `${flag}=` : '' })
   }
   return steps
 }
@@ -355,7 +365,7 @@ export function validateRelayRequest(raw: unknown): RelayRequest {
   let outs = 0
   for (const step of walkRelayArgv(req.argv)) {
     if (step.kind === null) continue
-    const v = req.argv[step.valueIndex]
+    const v = stepValue(req.argv, step)
     checkValue(step.kind, step.flag, v, names)
     if (step.kind === 'outFile') outs++
     if (step.kind === 'promptFile') referenced.add(v)
@@ -420,15 +430,15 @@ export function buildRelayRequest(argv: readonly string[], o: BuildOptions): Rel
   for (const step of walkRelayArgv(args)) {
     if (step.kind === 'outFile') {
       const name = `out${outPaths.size}`
-      outPaths.set(name, resolve(o.cwd, args[step.valueIndex]))
-      args[step.valueIndex] = name
+      outPaths.set(name, resolve(o.cwd, stepValue(args, step)))
+      setStepValue(args, step, name)
       continue
     }
     const path =
       step.kind === 'promptFile' || step.kind === 'dagFile'
-        ? resolve(o.cwd, args[step.valueIndex])
+        ? resolve(o.cwd, stepValue(args, step))
         : ''
-    if (step.kind === 'promptFile') args[step.valueIndex] = carry(read(step.flag, path), '.md')
+    if (step.kind === 'promptFile') setStepValue(args, step, carry(read(step.flag, path), '.md'))
     if (step.kind !== 'dagFile') continue
     let parsed: unknown
     try {
@@ -443,7 +453,7 @@ export function buildRelayRequest(argv: readonly string[], o: BuildOptions): Rel
           '.md',
         )
     }
-    args[step.valueIndex] = carry(`${JSON.stringify(parsed, null, 2)}\n`, '.json')
+    setStepValue(args, step, carry(`${JSON.stringify(parsed, null, 2)}\n`, '.json'))
   }
   const req: RelayRequest = {
     version: RELAY_VERSION,
@@ -473,13 +483,14 @@ export function rebaseRelayFileArgs(
   const argv = [...req.argv]
   const outNames: string[] = []
   for (const step of walkRelayArgv(argv)) {
-    const v = argv[step.valueIndex]
+    if (step.kind === null) continue
+    const v = stepValue(argv, step)
     if (step.kind === 'outFile') outNames.push(v)
     if (step.kind === 'promptFile' || step.kind === 'dagFile' || step.kind === 'outFile')
-      argv[step.valueIndex] = join(dir, v)
+      setStepValue(argv, step, join(dir, v))
     if (step.kind === 'repoName') {
       if (!isRelayRepoName(v)) return reject(`--repo: unknown host repo ${JSON.stringify(v)}`)
-      argv[step.valueIndex] = repoDir(v)
+      setStepValue(argv, step, repoDir(v))
     }
   }
   return { argv, outNames }

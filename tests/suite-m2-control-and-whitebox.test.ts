@@ -174,7 +174,10 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
 
     // Mint isolated session: must execute login flow and return a distinct token without touching disk or sessionPool.
-    const isolated = await authManager.mintIsolatedPersonaSession('member_b', runId, { origin: targetOrigin, universe: CANONICAL_LOGIN })
+    const isolated = await authManager.mintIsolatedPersonaSession('member_b', runId, {
+      ...{ origin: targetOrigin, universe: CANONICAL_LOGIN },
+      waiting: new AbortController().signal,
+    })
     assert.equal(getLoginCount(), 2)
     assert.ok(isolated.kind === 'minted')
     assert.equal(isolated.session.headers.Authorization, 'Bearer tok_minted_seq_2_abcdef123456')
@@ -185,7 +188,7 @@ describe('RequestBroker isolated control sessions', () => {
     assert.equal(authManager.sessions.session('member_b', runId)?.value, 'tok_minted_seq_1_abcdef123456')
     assert.deepEqual(buildPersonaHeader(grantMember, targetOrigin), sharedHeaderBefore)
 
-    const live = { storage, origin: targetOrigin, universe: CANONICAL_LOGIN }
+    const live = { storage, origin: targetOrigin, universe: CANONICAL_LOGIN, waiting: new AbortController().signal }
     // A static credential is unisolatable, and an unknown persona a fault: neither makes a login HTTP call.
     const unisolatable = { kind: 'unisolatable', why: 'static_credential' }
     assert.deepEqual(await authManager.mintIsolatedPersonaSession('static_viewer', runId, live), unisolatable)
@@ -236,8 +239,8 @@ describe('RequestBroker isolated control sessions', () => {
     const broker = new SealedRunBroker({
       resolve: async () => [publicAddr],
       transport,
-      mintIsolatedSession: ({ personaHandle, runId: reqRunId, origin }) =>
-        authManager.mintIsolatedPersonaSession(personaHandle, reqRunId, { storage, origin, universe: CANONICAL_LOGIN }),
+      mintIsolatedSession: ({ personaHandle, runId: reqRunId, origin, waiting }) =>
+        authManager.mintIsolatedPersonaSession(personaHandle, reqRunId, { storage, origin, universe: CANONICAL_LOGIN, waiting }),
     })
     t.after(() => broker.disposeRun(runId))
 

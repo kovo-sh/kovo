@@ -10,6 +10,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { shownAddress, shownPath } from '../src/server/boundary/auth/login-observation.ts'
 import {
   readSignInRequest,
@@ -33,6 +34,7 @@ import {
   wellBehaved,
   type Asked,
 } from './helpers/firebase-sign-in-review-lab.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const TYPED = { password: ADA.password, account: ADA.email }
 const RIGHT = JSON.stringify({ email: ADA.email, password: ADA.password, returnSecureToken: true })
@@ -102,7 +104,7 @@ describe('a request that waits for its connection', () => {
   test('leaves as it is judged then: a password typed anew meanwhile does not arrive', async t => {
     const { lab, reached, open } = await heldLab(t)
     let typed = TYPED
-    const send = vendorBrowser(lab, { kind: 'sign_in', typed: () => typed })
+    const send = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => typed })
     const waiting = send({ url: SIGN_IN_URL, body: RIGHT })
     await reached
     typed = { password: BOB.password, account: BOB.email }
@@ -116,7 +118,11 @@ describe("the read's token field in a scan's browser", () => {
   const SESSION = 'app-session-of-ada_0123456789abcdef'
   const read = async (lab: Lab, idToken: string) => {
     const secrets = [ADA.password, SESSION, ID_TOKEN, RENEWAL]
-    const send = vendorBrowser(lab, { kind: 'scan', passwords: () => [ADA.password] }, secrets)
+    const send = vendorBrowser(
+      lab,
+      scanBrowser(() => [ADA.password]),
+      secrets,
+    )
     return await send({ url: LOOKUP_URL, body: JSON.stringify({ idToken }) })
   }
   test('takes a signed token that Firebase issued for a project', async t => {
@@ -137,7 +143,11 @@ describe("the read's token field in a scan's browser", () => {
       ['without a signature', token(CLAIMS, '')],
       ['that is a renewal token', RENEWAL],
     ] as const) {
-      const send = vendorBrowser(lab, { kind: 'scan', passwords: () => [] }, [other])
+      const send = vendorBrowser(
+        lab,
+        scanBrowser(() => []),
+        [other],
+      )
       const asked = { url: LOOKUP_URL, body: JSON.stringify({ idToken: other }) }
       assert.match(await send(asked), /^sign_in_service_refused/, what)
     }
@@ -156,7 +166,7 @@ describe('what else of a request reaches a host of the lab', () => {
   test('a header the library writes stays with Kovo, and one a page adds is searched', async t => {
     const lab = await startReviewLab(t)
     const ask = (headers: Record<string, string>) =>
-      vendorBrowser(lab, { kind: 'sign_in', typed: () => TYPED })({
+      vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => TYPED })({
         ...{ url: SIGN_IN_URL, body: RIGHT, headers },
       })
     assert.equal(await ask({ 'x-client-version': `Chrome/${ADA.password}` }), 'answered 200')
@@ -175,7 +185,7 @@ describe('what else of a request reaches a host of the lab', () => {
         ? { body: JSON.stringify({ idToken: ID_TOKEN, refreshToken: RENEWAL }) }
         : {},
     )
-    const send = vendorBrowser(lab, { kind: 'sign_in', typed: () => TYPED })
+    const send = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => TYPED })
     assert.equal(await send({ url: SIGN_IN_URL, body: RIGHT }), 'answered 200')
     for (const secret of [ADA.password, ID_TOKEN, RENEWAL])
       assert.match(
@@ -294,7 +304,10 @@ test('an address in a log hides a token, also one written with escapes', () => {
 
 test('nothing of the password is in what a refused request says', async t => {
   const lab = await startReviewLab(t)
-  const send = vendorBrowser(lab, { kind: 'scan', passwords: () => [ADA.password] })
+  const send = vendorBrowser(
+    lab,
+    scanBrowser(() => [ADA.password]),
+  )
   const said = await send({ url: LOOKUP_URL, body: JSON.stringify({ idToken: ADA.password }) })
   assert.ok(!said.includes(ADA.password), said)
   assert.deepEqual(holding(lab, ADA.password), [])

@@ -13,6 +13,10 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
+
+// A clean twin's silent drop dir is listed for the host's whole late-write window: keep it short here.
+PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 type Mode = 'out_of_root_write' | 'archive_slip'
 type Build = 'escaping' | 'confined'

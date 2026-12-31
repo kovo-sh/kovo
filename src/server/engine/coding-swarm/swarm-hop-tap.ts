@@ -8,6 +8,11 @@
  *     (`countHostMarkers`) folds to `:id`. A value no single segment holds leaves no route (counted, never guessed).
  *   - An explore hop waits for its round (`RoutePriorIndex`), so a round's own sends never read as its `prior`.
  */
+import {
+  graphqlRequestByOutline,
+  graphqlSlotResultsOf,
+  isGraphqlResult,
+} from '../../boundary/browser/wire-frame-operation.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
   ExplorePriorRow,
@@ -16,8 +21,13 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { readGraphqlOpId } from '../../protocol/graphql-op-id.ts'
-import { inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  inspectGraphqlRequestSlots,
+  type GraphqlSlotInfo,
+} from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
+import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 import { classifyErrorObject, isRecord } from '../../protocol/wire-error.ts'
 import {
   declarableFormPairsOf,
@@ -32,6 +42,10 @@ import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-
 import type { EgressUniverse } from '../../core/ports/universe-dial.ts'
 import type { OperationSpelling } from '../../core/coverage/operation-identity.ts'
 import type { GraphqlErrorReading } from '../../core/coverage/surface-ledger-types.ts'
+import {
+  responseCredentialIssuance,
+  type CredentialIssuance,
+} from '../../core/http/credential-response.ts'
 import { extractHtmlFormActions } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { redirectTargetOf } from '../../core/http/redirect-location.ts'
@@ -66,12 +80,10 @@ export type GraphqlResponseEnvelopeFact =
   | { readonly kind: 'graphql_result_only' }
   | {
       readonly kind: 'graphql_envelope'
-      readonly hasData: boolean
-      /** The selected root fields `data` carries. */
-      readonly dataKeys: readonly string[]
-      readonly hasErrors: boolean
-      /** The selected root fields an error raised while running them names in its `path` (`ranAndFailed`). */
-      readonly failedFields: readonly string[]
+      /** The individual root operations the answer served. */
+      readonly servedOperations: readonly string[]
+      /** The individual root operations that ran and raised an error. */
+      readonly failedOperations: readonly string[]
       /** What an answer with errors still served (`null`: it has none). */
       readonly errorReading: GraphqlErrorReading | null
     }
@@ -104,6 +116,8 @@ export interface RouteHop {
   readonly status: number
   /** Where a `3xx` answer's `Location` points, scrubbed (`null`: no redirect, or no `Location`). */
   readonly redirectTarget: RedirectTargetFact | null
+  /** How the answer handed its caller a credential, never its value. */
+  readonly credentialIssued: CredentialIssuance
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
   readonly allowedMethods: readonly string[]
   /** The operations the answered page's `<form>`s submit to, scrubbed and spelled as a sent hop is (`[]`: none). */
@@ -280,15 +294,6 @@ function formActionsOf(
   })
 }
 
-// @syntactic-regex: wire-grammar GraphQL spec §7.1 Response Format — response member names, not a semantic wordlist
-const GRAPHQL_RESPONSE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
-
-/** An execution result (GraphQL spec §7.1): `data`, `errors` or both, and nothing else but `extensions`. */
-const isGraphqlResult = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  isRecord(v) &&
-  Object.keys(v).every(k => GRAPHQL_RESPONSE_KEYS.has(k)) &&
-  (isRecord(v.data) || (Array.isArray(v.errors) && v.errors.length > 0))
-
 /**
  * Whether `data` serves the member `key`. A `null` stands for a failed field when an error names it in its `path`, or names
  * no path at all; beside errors of other fields alone it is the field's own answer.
@@ -359,41 +364,64 @@ function ranAndFailed(result: Readonly<Record<string, unknown>>): ReadonlySet<un
   return new Set(failed)
 }
 
-function graphqlEnvelopeOf(
+function graphqlHopOf(
   h: AnsweredHop,
   url: URL,
-  protocolOp: string,
-): GraphqlResponseEnvelopeFact {
-  const envelope = slotEnvelopeOf(h, url, protocolOp)
-  return envelope.kind === 'none' ? resultOnlyOf(h, protocolOp) : envelope
-}
-
-/** `protocolOp`: the hop's host-free opId, so every root field name read here is host-free too. */
-function slotEnvelopeOf(
-  { req, responseBody }: AnsweredHop,
-  url: URL,
-  protocolOp: string,
-): GraphqlResponseEnvelopeFact {
-  const { kind } = readGraphqlOpId(protocolOp)
-  if (kind !== 'single' && kind !== 'batch') return { kind: 'none' }
-  const slots = inspectGraphqlRequestSlots({
+  stampedKey: string | null,
+  mints: readonly string[],
+): { readonly protocolOp: string; readonly graphqlEnvelope: GraphqlResponseEnvelopeFact } {
+  const { req } = h
+  const request = {
     origin: url.origin,
     method: req.method,
     path: `${url.pathname}${url.search}`,
     headers: req.headers ?? {},
     ...(req.body === undefined ? {} : { body: req.body }),
-  })
-  const answer = creditReading(parseWireJsonText(responseBody))
-  if (slots === null || answer === null) return { kind: 'none' }
-  // A batch is answered with an array, a single request never is.
-  if (Array.isArray(answer.value) !== (kind === 'batch')) return { kind: 'none' }
-  const results: readonly unknown[] = Array.isArray(answer.value) ? answer.value : [answer.value]
-  if (results.length !== slots.length || !results.every(isGraphqlResult)) return { kind: 'none' }
-  const dataKeys = new Set<string>()
-  const failedFields = new Set<string>()
+  }
+  const stampedOp = hostFreeOf(splitOperationSuffix(stampedKey).opId, mints)
+  const { kind } = readGraphqlOpId(stampedOp)
+  let slots: readonly GraphqlSlotInfo[] | null =
+    kind === 'single' || kind === 'batch' ? inspectGraphqlRequestSlots(request) : null
+  let protocolOp = stampedOp
+  const mayBeOversized = stampedKey === null || stampedKey.endsWith(`#${OVERSIZED_OP_ID}`)
+  if (
+    slots?.some(s => s.truncated) ||
+    (mayBeOversized && (req.body != null || url.search !== ''))
+  ) {
+    const outlined = graphqlRequestByOutline(request, decodeProtocolRequest(request))
+    if (outlined !== null) {
+      protocolOp = hostFreeOf(outlined.decoded.opId, mints)
+      slots = outlined.slots
+    }
+  }
+  const envelope = slotEnvelopeOf(h.responseBody, protocolOp, slots)
+  return {
+    protocolOp,
+    graphqlEnvelope: envelope.kind === 'none' ? resultOnlyOf(h, protocolOp) : envelope,
+  }
+}
+
+/** Match the response against whole slots, using only root names and aliases for an outlined request. */
+function slotEnvelopeOf(
+  responseBody: string,
+  protocolOp: string,
+  slots: readonly GraphqlSlotInfo[] | null,
+): GraphqlResponseEnvelopeFact {
+  const { kind } = readGraphqlOpId(protocolOp)
+  if (kind !== 'single' && kind !== 'batch') return { kind: 'none' }
+  if (slots === null || slots.some(s => s.truncated)) return { kind: 'none' }
+  if (
+    (kind === 'batch' ? `gql:batch:[${slots.map(s => s.opId).join('|')}]` : slots[0]?.opId) !==
+    protocolOp
+  )
+    return { kind: 'none' }
+  const results = graphqlSlotResultsOf(responseBody, kind === 'batch', slots.length)
+  if (results === null) return { kind: 'none' }
+  const servedOperations = new Set<string>()
+  const failedOperations = new Set<string>()
   const servedFields = new Set<string>()
   let isAnyServed = false
-  for (const [i, { rootSelections }] of slots.entries()) {
+  for (const [i, { type, rootSelections }] of slots.entries()) {
     const { data } = results[i]!
     const errors = errorsOf(results[i]!)
     // Of a persisted query the host reads no selection: any member it serves shows it ran.
@@ -403,9 +431,12 @@ function slotEnvelopeOf(
     isAnyServed ||= asked.some(k => !typeNames.includes(k) && servesMember(data, k, errors))
     const failed = ranAndFailed(results[i]!)
     for (const { field, responseKey } of rootSelections) {
-      if (isRecord(data) && Object.hasOwn(data, responseKey)) dataKeys.add(field)
-      if (failed.has(responseKey)) failedFields.add(field)
-      if (servesMember(data, responseKey, errors)) servedFields.add(field)
+      const opId = `gql:${type}:${field}`
+      if (failed.has(responseKey)) failedOperations.add(opId)
+      if (servesMember(data, responseKey, errors)) {
+        servedOperations.add(opId)
+        servedFields.add(field)
+      }
     }
   }
   const hasErrors = results.some(r => errorsOf(r).length > 0)
@@ -413,10 +444,8 @@ function slotEnvelopeOf(
   const erroredFields = [...selected].filter(field => !servedFields.has(field))
   return {
     kind: 'graphql_envelope',
-    hasData: results.some(r => isRecord(r.data)),
-    dataKeys: [...dataKeys],
-    hasErrors,
-    failedFields: [...failedFields],
+    servedOperations: [...servedOperations],
+    failedOperations: [...failedOperations],
     errorReading: hasErrors ? { kind: isAnyServed ? 'partial' : 'refused', erroredFields } : null,
   }
 }
@@ -445,7 +474,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
     body: overrideBodyOf(req),
   })
   const { template, query } = requestSpellingOf(method, url, wireRoute, mints)
-  const protocolOp = hostFreeOf(splitOperationSuffix(h.operationKeyOf(exchangeId)).opId, mints)
+  const { protocolOp, graphqlEnvelope } = graphqlHopOf(h, url, h.operationKeyOf(exchangeId), mints)
   const redirect = { status, headers: h.responseHeaders, requestUrl: req.url }
   return {
     lane,
@@ -464,12 +493,16 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       redirect,
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
+    credentialIssued: responseCredentialIssuance({
+      ...{ method, status, headers: h.responseHeaders },
+      ...{ body: h.responseBody, undatedAtMs: Date.now() },
+    }),
     // An answer no route could be read for says nothing about the path that stands in for it.
     allowedMethods:
       scrubbed === null ? [] : allowedMethodsOf(req.method, status, h.responseHeaders),
     formActions: formActionsOf(h, mints, bump),
     wireObservedServedIdParams: h.servedIdParamsOf(exchangeId),
-    graphqlEnvelope: graphqlEnvelopeOf(h, url, protocolOp),
+    graphqlEnvelope,
     exchangeId,
   }
 }

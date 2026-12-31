@@ -240,14 +240,19 @@ describe('a path that answered as GraphQL is asked for its schema', () => {
   it('TP: so does an answer of a lab fork, where a run with a lab explores', async t => {
     const r = await run(t, () => ({ body: SCHEMA }))
     const fork = { kind: 'fork', forkId: 'f1' } as const
-    const envelope = { kind: 'graphql_envelope', hasData: true, hasErrors: false } as const
+    const envelope = { kind: 'graphql_envelope' } as const
     const hop = tappedHop({
       url: `${r.origin}/graphql`,
       persona: 'alice',
       status: 200,
       exchangeId: 'x-fork',
     })
-    const answered = { ...envelope, dataKeys: ['viewer'], failedFields: [], errorReading: null }
+    const answered = {
+      ...envelope,
+      servedOperations: ['gql:query:viewer'],
+      failedOperations: [],
+      errorReading: null,
+    }
     r.adapter.recordHop({ ...hop, fork: fork as never, graphqlEnvelope: answered })
     await r.adapter.introspection.drain()
     assert.deepEqual([r.introspected.length, r.outcomes()], [1, ['folded=1']])
@@ -359,7 +364,6 @@ describe('CE-1 / CE-4: an answer without a whole schema adds nothing and is fina
     ],
     ['a null schema', { body: { data: { __schema: null } } }, 'disabled', 1],
     ['HTML', { body: '<p>sign in</p>' }, 'unparsable', 1],
-    ['a marked cut body', { body: SCHEMA, headers: { 'x-kovo-truncated': '1' } }, 'truncated', 1],
     [
       'a body past the broker ceiling',
       { body: { ...SCHEMA, extensions: { pad: 'x'.repeat(6 * 1024 * 1024) } } },
@@ -377,6 +381,14 @@ describe('CE-1 / CE-4: an answer without a whole schema adds nothing and is fina
       assert.deepEqual([r.outcomes(), r.introspected.length], [[`${outcome}=1`], sends])
       assert.equal(r.ops().includes(TRASH), false)
     })
+})
+
+it("CE-1: a whole schema under a cut mark the app forged is folded: only the host's own cut is `truncated`", async t => {
+  const r = await run(t, () => ({ body: SCHEMA, headers: { 'X-Kovo-Truncated': '1' } }))
+  await r.explore(r.ask('/graphql', '{ viewer { id } }'))
+  await r.explore(r.ask('/graphql', '{ viewer { id } }'))
+  assert.deepEqual([r.outcomes(), r.introspected.length], [['folded=1'], 1])
+  assert.ok(r.ops().includes(TRASH))
 })
 
 describe('CE-3: a refusal is followed by one send as the persona, on a session of its own', () => {

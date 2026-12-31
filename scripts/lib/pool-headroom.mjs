@@ -59,8 +59,7 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { join } from 'node:path'
 import { HEAVY_KINDS } from './pool-heavy-procs.mjs'
 import { diskAdmission, dockerAdmission } from './pool-disk-quota.mjs'
 import { JOB_PROFILES, RESERVES } from './pool-profiles.mjs'
@@ -721,7 +720,7 @@ function localProcFixture(root) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   pickLocalGate(process.argv.slice(2)).catch(err => {
     console.error(`pool-headroom: ${err.message}`)
     process.exitCode = 1

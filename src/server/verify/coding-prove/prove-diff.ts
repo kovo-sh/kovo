@@ -16,21 +16,21 @@
  * commits them in that phase's async context), in host commit order (`seq`). Every refusal fails closed as
  * `sandbox_api_misuse` before settlement:
  *
- *   - Redirect chains collapse first: a replay-safe read Chromium followed from an earlier hop of the phase continues
+ *   - Redirect chains collapse first: a read Chromium followed from an earlier hop of the phase continues
  *     that hop (a Post-Redirect-Get form submit is ONE write; a 307 / 308 write continuation stays its own write).
  *   - The tag-free causal slot resolver (`prove-causal-slot-resolver.ts`) then picks the phase's single state-changing
- *     request (as its last request), else its single request, all sent by one jar; no request, two jars, two writes,
- *     a request after the write or two reads are refused.
+ *     request, else its single request, all sent by one jar; no request, two jars, two writes or two reads are refused.
+ *     Reads after the write stay in the round ledger, in host order, and fill no slot.
  *   - Explicit return: the phase returns a page response (`return await page.waitForResponse(...)`, `page.goto()`)
  *     or a `user.fetch()` response; its request's round exchange (registered in a `WeakMap` when the response was
  *     handed to the script), collapsed
  *     to its redirect-chain head, must be a hop of this phase and every state-changing request of the phase must BE
  *     that exchange. It resolves the resolver's read ambiguity (a noisy SPA), never a write or jar one.
- *   - THE unnamed control alone may read after its one write: it is that write, whatever it returned
- *     ({@link writeBeforeReadbacks}); the reads stay in the round ledger, in host order, and fill no slot.
  *
- * A page hop with no lossless ledger row (raw-bytes body, repeated query key, no broker answer) fails its phase closed
- * (an unrecorded write may have reached the wire).
+ * Page hops with no ledger row ({@link UnrecordedPageHop}) still take part in attribution: one the host withheld, or an
+ * unanswered write (it may have reached the wire, so it is a candidate for the phase's slot), fails the phase closed. An
+ * unanswered read counts like a recorded one (it can make a phase ambiguous) but never takes the place of the exchange
+ * the phase is about: beside a write or an explicitly returned response it is background, counted by cause.
  *
  * Probe hop: the host arms its pre-probe negative controls on the `probe` phase's FIRST claimable hop
  * ({@link claimDiffProbeHop}): its first `user.fetch` hop, or its first state-changing page hop (the WireTap's pre-send
@@ -87,6 +87,7 @@ import {
   CROSS_USER_STORED_BROWSER,
   ONE_WRITE_PER_PHASE,
   resolveCausalSlot,
+  type CausalSlotExchange,
   type CausalSlotRefusal,
   type CausalSlotResolution,
 } from './prove-causal-slot-resolver.ts'
@@ -117,6 +118,7 @@ import {
 import type { KovoPage } from './prove-playwright-page.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { hostRecordOfRealmCopy } from './prove-realm-copy-identity.ts'
+import { isReadOperationRequest } from './prove-request-targets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
@@ -153,6 +155,8 @@ interface DiffPageHop {
 /** The active phase of the calling async context: its pages, claimable hop count and page ledger hops. */
 interface DiffArm {
   readonly phase: PhaseLabel
+  /** The phase reads the owner's state: a readback, or a control that fills a readback slot. */
+  readonly isReadback: boolean
   readonly pages: KovoPage[]
   readonly crossSitePages: CrossSitePageRecord[]
   /** What the claimable hops prepared in this phase so far were (script, host-armed and state-changing page hops alike). */
@@ -162,9 +166,20 @@ interface DiffArm {
   /** Host step run right before each cross-site page click of this phase dispatches (`null`: none). */
   readonly beforeCrossSiteClick: (() => Promise<void>) | null
   readonly pageHops: DiffPageHop[]
-  /** Page hops of the phase that reached the wire with no lossless ledger row. */
-  unrecordedPageHops: number
+  /** Page hops of the phase the round ledger holds no row for. */
+  readonly unrecordedPageHops: UnrecordedPageHop[]
 }
+
+/**
+ * A page hop with no ledger row, by cause: the host refused to send it, or the broker never answered it (it may have
+ * reached the wire), with the wire facts attribution reads.
+ */
+export type UnrecordedPageHop =
+  | { readonly cause: 'withheld' }
+  | (CausalSlotExchange & { readonly cause: 'unanswered'; readonly resourceType: string })
+
+/** Counter prefix: an unrecorded page hop beside a phase's attributed exchange was read as background (`.<cause>`). */
+const BACKGROUND_HOP_UNRECORDED = 'coding_prove.phase.background_hop_unrecorded'
 
 const diffArmStore = new AsyncLocalStorage<DiffArm>()
 
@@ -202,6 +217,9 @@ export function diffArmJarForkRole(): DiffJarForkRole | null {
 /** Whether the calling async context runs a differential's `probe` phase (`prove-fork-blocks.ts` diverts a race there). */
 export const inDiffProbePhase = (): boolean => diffArmStore.getStore()?.phase === 'probe'
 
+/** Whether the calling async context is an explicit readback (`prove-post-read-bracket.ts` brackets its `POST`s). */
+export const inDiffReadback = (): boolean => diffArmStore.getStore()?.isReadback === true
+
 /** A page opened inside a phase belongs to that phase and closes when it ends (returned unchanged). */
 export function enrolDiffArmPage(page: KovoPage): KovoPage {
   diffArmStore.getStore()?.pages.push(page)
@@ -227,10 +245,9 @@ export function recordDiffArmPageHop(
   diffArmStore.getStore()?.pageHops.push({ recorded, redirectedFrom })
 }
 
-/** A page hop of the calling phase reached the wire with no lossless ledger row: the phase fails closed. */
-export function noteDiffArmUnrecordedPageHop(): void {
-  const arm = diffArmStore.getStore()
-  if (arm !== undefined) arm.unrecordedPageHops += 1
+/** A page hop of the calling phase has no ledger row: attribution judges it by its cause (no-op outside a phase). */
+export function noteDiffArmUnrecordedPageHop(hop: UnrecordedPageHop): void {
+  diffArmStore.getStore()?.unrecordedPageHops.push(hop)
 }
 
 /**
@@ -322,7 +339,7 @@ const misuse = (problem: string): ProveSandboxApiMisuseError =>
 interface DiffPhaseRun extends PhaseRun {
   /** Page hop exchange id -> the exchange id Chromium redirected it from. */
   readonly redirects: ReadonlyMap<string, string>
-  readonly unrecordedPageHops: number
+  readonly unrecordedPageHops: readonly UnrecordedPageHop[]
 }
 
 /**
@@ -341,75 +358,71 @@ export type BrowserArmReceiptOf = (
 
 export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none' })
 
-/**
- * Which control a phase is. `unnamed_control` is THE benign twin: its one write names it even when reads followed.
- * A `named_slot` (`commit`, `revoke`, ...) is a causal anchor, so a request after its write (a `GET` can mutate too)
- * still fails closed, exactly as in a probe or a readback.
- */
-export type ControlPhaseKind = 'unnamed_control' | 'named_slot'
+type UnansweredPageHop = Extract<UnrecordedPageHop, { readonly cause: 'unanswered' }>
 
-/** What one attributed phase is; only an `unnamed_control` tolerates reads after its write. */
-type AttributedPhaseKind = ControlPhaseKind | 'probe' | 'readback'
+const isUnanswered = (hop: UnrecordedPageHop): hop is UnansweredPageHop =>
+  hop.cause === 'unanswered'
 
-/** The kind of a differential's own phase: its `control` arm is always the unnamed one. */
-function phaseKindOf(label: AttributedPhase): Exclude<AttributedPhaseKind, 'named_slot'> {
-  switch (label) {
-    case 'control':
-      return 'unnamed_control'
-    case 'probe':
-      return 'probe'
-    case 'beforeRead':
-    case 'afterRead':
-      return 'readback'
-    default:
-      return assertNever(label, 'AttributedPhase')
-  }
-}
+const noLedgerRow = (label: AttributedPhase, sent: string): ProveSandboxApiMisuseError =>
+  misuse(
+    `${label} ${sent}, so its request has no lossless ledger row; send that request with user.fetch, or move it ` +
+      'into setup',
+  )
 
-/**
- * The write of an unnamed control that sent it first and then only read (`null`: any other phase or shape). The resolver's
- * `trailing_after_write` already proves one jar, one write and nothing but replay-safe reads after it.
- */
-function writeBeforeReadbacks(
-  kind: AttributedPhaseKind,
+/** The slot of `units` beside `unanswered` reads: they add ambiguity (another read, another jar), never a receipt. */
+function recordedSlotOf(
   units: readonly RecordedProveExchange[],
-  resolved: CausalSlotResolution<RecordedProveExchange>,
-): RecordedProveExchange | null {
-  if (kind !== 'unnamed_control' || resolved.kind !== 'refused') return null
-  if (resolved.refusal.kind !== 'trailing_after_write') return null
-  const first = units[0]
-  return first !== undefined && !isReplaySafeReadMethod(first.method) ? first : null
+  unanswered: readonly UnansweredPageHop[],
+): CausalSlotResolution<RecordedProveExchange> {
+  const slot = resolveCausalSlot<CausalSlotExchange>([...units, ...unanswered])
+  return slot.kind === 'refused' ? slot : resolveCausalSlot(units)
 }
 
-/** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
+/** The one exchange a phase is attributed to; every unrecorded hop it leaves as background is counted by cause. */
 function attributedExchange(
+  deps: Pick<KovoDiffDeps, 'onCounter'>,
   label: AttributedPhase,
-  kind: AttributedPhaseKind,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
-  if (run.unrecordedPageHops > 0)
-    throw misuse(
-      `${label} sent ${run.unrecordedPageHops} page request(s) with no lossless ledger row (a raw-bytes body, a ` +
-        'repeated query key, or no broker answer); send that request with user.fetch, or move it into setup',
-    )
+  const exchange = attributionOf(label, run, browserReceipt)
+  for (const hop of run.unrecordedPageHops)
+    deps.onCounter?.(`${BACKGROUND_HOP_UNRECORDED}.${hop.cause}`)
+  return exchange
+}
+
+/** The attribution itself (module doc); every refusal fails closed before any bind. */
+function attributionOf(
+  label: AttributedPhase,
+  run: DiffPhaseRun,
+  browserReceipt: BrowserArmReceiptOf,
+): RecordedProveExchange {
+  const unanswered = run.unrecordedPageHops.filter(isUnanswered)
+  if (unanswered.length < run.unrecordedPageHops.length)
+    throw noLedgerRow(label, 'opened a page whose request the host refused to send')
+  // It may have changed state, so it is a candidate for the slot whatever else the phase sent.
+  const lostWrite = unanswered.find(h => !isReadOperationRequest(h))
+  if (lostWrite !== undefined)
+    throw noLedgerRow(label, `sent a ${lostWrite.method} page request that got no broker answer`)
   const receipt = browserReceipt(run.recorded, run.pageHopIds)
-  if (receipt.kind === 'plant' && kind !== 'readback') return receipt.exchange
+  if (receipt.kind === 'plant' && (label === 'control' || label === 'probe'))
+    return receipt.exchange
   const byId = new Map(run.recorded.map(e => [e.exchangeId, e]))
-  // A replay-safe read Chromium followed from an earlier hop of this phase continues that hop (a 307 / 308 write
+  // A read Chromium followed from an earlier hop of this phase continues that hop (a 307 / 308 write
   // continuation stays its own state-changing request).
   const headOf = (e: RecordedProveExchange): RecordedProveExchange => {
     let cur = e
     for (;;) {
       const from = run.redirects.get(cur.exchangeId)
       const prev = from === undefined ? undefined : byId.get(from)
-      if (prev === undefined || !isReplaySafeReadMethod(cur.method)) return cur
+      if (prev === undefined || !isReadOperationRequest(cur)) return cur
       cur = prev
     }
   }
   const units = run.recorded.filter(e => headOf(e) === e)
-  const resolved = resolveCausalSlot(units)
-  const readBackWrite = writeBeforeReadbacks(kind, units, resolved)
+  if (units.length === 0 && unanswered.length > 0)
+    throw noLedgerRow(label, 'sent only page requests that got no broker answer')
+  const resolved = recordedSlotOf(units, unanswered)
   const id = roundExchangeIdOfResponse(run.value)
   if (id !== undefined) {
     const hit = id === null ? undefined : byId.get(id)
@@ -418,38 +431,32 @@ function attributedExchange(
         `${label} returned a response this phase has no ledger row for: return a response of a request the ` +
           `phase sent (a passive static resource is never an operation)${PAGE_IN_PHASE}`,
       )
-    if (readBackWrite !== null) return readBackWrite
     const head = headOf(hit)
-    const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
+    const writes = units.filter(e => !isReadOperationRequest(e))
     // Every write of a `visit` is its page's own background one: the returned document stays the phase's request.
     const isMixed = resolved.kind === 'refused' && resolved.refusal.kind === 'mixed_jar_lineage'
-    if (receipt.kind === 'visit' && !isMixed && isReplaySafeReadMethod(head.method)) return head
+    if (receipt.kind === 'visit' && !isMixed && isReadOperationRequest(head)) return head
     if (writes.some(w => w !== head))
       throw misuse(
         `${label} returned a response but sent ${writes.length} state-changing request(s), at least one of them not ` +
           `the request it returned; ${ONE_WRITE_PER_PHASE}`,
       )
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
-    // An explicit return disambiguates reads, and in THE control the reads after its write (`head` is that one write,
-    // checked above). A jar or write refusal, and any other phase's order refusal, still fails closed.
+    // An explicit return disambiguates reads; a jar or write refusal still fails closed.
     if (resolved.kind === 'refused' && resolved.refusal.kind === 'ambiguous_reads') return head
-    if (
-      kind === 'unnamed_control' &&
-      resolved.kind === 'refused' &&
-      resolved.refusal.kind === 'trailing_after_write'
-    )
-      return head
     if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
+  // A lost document may be the very one a `visit` is about: the first recorded read would then be another page.
+  if (receipt.kind === 'visit' && unanswered.some(h => h.resourceType === 'document'))
+    throw noLedgerRow(label, 'opened a document that got no broker answer')
   // A lone write of a `visit` is its page's own background one: the phase is the document, never that write.
   if (
     receipt.kind === 'visit' &&
-    !(resolved.kind === 'resolved' && isReplaySafeReadMethod(resolved.exchange.method))
+    !(resolved.kind === 'resolved' && isReadOperationRequest(resolved.exchange))
   )
     return receipt.exchange
   if (resolved.kind === 'resolved') return resolved.exchange
-  if (readBackWrite !== null) return readBackWrite
   throw misuse(
     `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,
   )
@@ -472,12 +479,14 @@ function pageHintOf(refusal: CausalSlotRefusal): string {
       )
     case 'mixed_jar_lineage':
     case 'ambiguous_writes':
-    case 'trailing_after_write':
       return ''
     default:
       return assertNever(refusal, 'CausalSlotRefusal')
   }
 }
+
+/** The slots an owner readback fills. */
+const isReadbackSlot = (slot: string): boolean => slot === 'beforeRead' || slot === 'afterRead'
 
 /** Run one phase in its own arm context and an unforced recording scope; its pages close when it ends. */
 async function runDiffPhase(
@@ -485,16 +494,18 @@ async function runDiffPhase(
   fn: () => Promise<unknown>,
   onProbeHop: () => void,
   beforeCrossSiteClick: (() => Promise<void>) | null,
+  isReadback: boolean = isReadbackSlot(phase),
 ): Promise<DiffPhaseRun> {
   const arm: DiffArm = {
     phase,
+    isReadback,
     pages: [],
     crossSitePages: [],
     sent: 'nothing',
     onProbeHop,
     beforeCrossSiteClick,
     pageHops: [],
-    unrecordedPageHops: 0,
+    unrecordedPageHops: [],
   }
   let ran: Awaited<ReturnType<typeof runExchangeScope>>
   try {
@@ -566,6 +577,7 @@ const runPhaseAlone = (
   deps: KovoDiffDeps,
   label: 'control' | 'afterRead',
   fn: ScriptCallback,
+  slot: string = label,
 ): Promise<DiffPhaseRun> =>
   runEnrolledPhase(
     deps,
@@ -573,25 +585,22 @@ const runPhaseAlone = (
     () => deps.callScript(fn, [undefined]),
     () => {},
     null,
+    isReadbackSlot(slot),
   )
 
 /**
  * One gated phase run on its own and attributed to its ONE exchange exactly like a differential's arm: a readback around a
- * `kovo.control` block, or a named control (`named_slot`). Never bound here (the caller binds it).
+ * `kovo.control` block, or a named control, which fills `slot`. Never bound here (the caller binds it).
  */
 export function runDiffPhaseAlone(
   deps: KovoDiffDeps,
   label: 'control' | 'afterRead',
   fn: ScriptCallback,
   browserReceipt: BrowserArmReceiptOf,
+  slot: string = label,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
-    attributedExchange(
-      label,
-      label === 'control' ? 'named_slot' : 'readback',
-      await runPhaseAlone(deps, label, fn),
-      browserReceipt,
-    ),
+    attributedExchange(deps, label, await runPhaseAlone(deps, label, fn, slot), browserReceipt),
   )
 }
 
@@ -610,7 +619,7 @@ export function runControlAlone(
       ? { kind: 'cross_site', pages: run.crossSitePages }
       : {
           kind: 'exchange',
-          exchange: attributedExchange('control', 'unnamed_control', run, browserReceipt),
+          exchange: attributedExchange(deps, 'control', run, browserReceipt),
         }
   })
 }
@@ -638,8 +647,7 @@ export function runDiffArms(
           hooks.onProbeHop,
           hooks.beforeCrossSiteClick,
         ),
-      attribute: (label, run) =>
-        attributedExchange(label, phaseKindOf(label), run, arms.browserReceipt),
+      attribute: (label, run) => attributedExchange(deps, label, run, arms.browserReceipt),
       misuse,
       ledger,
     }

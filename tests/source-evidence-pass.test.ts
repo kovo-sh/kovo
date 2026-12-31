@@ -597,7 +597,7 @@ describe('Wave-0 falsification cases through the production close', () => {
     assert.equal(counters['policy.review.candidates_argued'], 1)
     assert.equal(counters['policy.tier2_live_verified.persisted'], 1)
     assert.equal(counters['policy.review.excluded.unwitnessed_source_only'] ?? 0, 0)
-    assert.equal(counters['policy.tier3_source_evidenced.persisted'], 0)
+    assert.deepEqual(run.storage.listSourceEvidencedFindingsForRun(run.runId), [])
     assert.equal(counters['policy.review.source_only'], 0)
   })
 
@@ -940,7 +940,13 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
   ) =>
     decodeSubmitVerdict(
       { ...DEFECT_ARGS, ...patch },
-      { labels: LABELS, operation, effectPlane: 'state', conflictingDenials: [] },
+      {
+        labels: LABELS,
+        operation,
+        effectPlane: 'state',
+        authorityRaised: false,
+        conflictingDenials: [],
+      },
     )
 
   test('the schema offers the shared enum values, before the label', () => {

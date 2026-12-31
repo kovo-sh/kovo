@@ -46,6 +46,7 @@ const broker = {
   ...brokerQuiesceLeaseMethods(),
   releaseRoundSessionJar: () => 0,
   bindRunEgressSeal: () => undefined,
+  bindRunHostExchanges: () => undefined,
   executeHttp: async (req: BrokerHttpRequest) => ({
     origin: req.origin,
     finalOrigin: req.origin,

@@ -57,8 +57,8 @@ export const authCallback = url => `${url}/auth/v1/callback`
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isTextList = v => Array.isArray(v) && v.every(isText)
-/** A path on the app; the allow list Auth reads is comma-separated. */
-const isAppPath = v => v.startsWith('/') && !v.startsWith('//') && !v.includes(',')
+/** A path on the app, without a variable: nothing fills one in. The allow list Auth reads is comma-separated. */
+const isAppPath = v => v.startsWith('/') && !v.startsWith('//') && !v.includes(',') && !v.includes('${')
 const DB_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** Password character classes, as the CLI maps `password_requirements`. */
@@ -252,7 +252,7 @@ export function readLabSupabase(repo, signIn, hosts) {
 
   const redirectPaths = given.get('auth.redirectPaths') ?? []
   if (!isTextList(redirectPaths) || !redirectPaths.every(isAppPath))
-    return invalid('.auth.redirectPaths must list paths of the app, such as /auth/callback')
+    return invalid('.auth.redirectPaths must list paths of the app without a variable, such as /auth/callback')
   const adminEmail = given.get('auth.email.adminEmail') ?? 'noreply@supabase.lab.test'
   if (!isText(adminEmail) || !adminEmail.includes('@')) return invalid('.auth.email.adminEmail must be an email address')
   const names = given.get('auth.external') ?? []

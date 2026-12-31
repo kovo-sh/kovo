@@ -26,6 +26,7 @@ import {
   type Sought,
   type StepWait,
 } from './sign-in-fields.ts'
+import { onPage, type PageJudge } from './sign-in-on-page.ts'
 import type { SignInPageActivity } from './sign-in-page-activity.ts'
 import type { SignInStep } from './sign-in-seen.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
@@ -61,7 +62,7 @@ interface PressedForm {
 }
 
 /** `went_on`: the page left the form, or showed what comes next, before Kovo pressed anything. */
-type PreparedSubmit =
+export type PreparedSubmit =
   | {
       readonly kind: 'press'
       /** The form's one button, which the page left switched off. */
@@ -159,10 +160,12 @@ export async function prepareSubmit(
     readonly byHand: string
     /** A text of the page as Kovo may show it. */
     readonly shown: (text: string) => string
+    /** Lets the page that is open by then have the press. */
+    readonly takes: PageJudge
   },
 ): Promise<PreparedSubmit> {
   const { within, step, persona, timeoutMs, instead, typeAgain } = submit
-  const { formPressedOpen, covering, byHand, shown } = submit
+  const { formPressedOpen, covering, byHand, shown, takes } = submit
   const startedMs = Date.now()
   const look = () => filled.evaluateAll(describeFilledForm)
   let form = await look()
@@ -236,11 +239,13 @@ export async function prepareSubmit(
       ...{ times: 'once', byHand, typeAgain, shown },
       prepare: async ms => await prepareSubmit(p, filled, { ...submit, timeoutMs: ms }),
     }
-    submitting.press()
+    const [target, by] = choice.kind === 'click' ? [choice.control, 'click'] : [filled, 'enter']
     const act = async (): Promise<void> =>
-      await (choice.kind === 'click'
-        ? choice.control.click({ timeout: 5_000 })
-        : filled.press('Enter', { timeout: 5_000 }))
+      await onPage(p, target, takes, async (element, leftMs) => {
+        submitting.press()
+        const timeout = leftMs()
+        await (by === 'click' ? element.click({ timeout }) : element.press('Enter', { timeout }))
+      })
     if (instead === null) return await act()
     // The password field came after the look above: nothing was pressed, and the step goes on with that field.
     if ((await pressAddressAlone(filled, act)) === 'held_back') covering.pressed = null

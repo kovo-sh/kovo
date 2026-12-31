@@ -286,7 +286,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 
 **When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused`, `paused`, or `awaiting_approval` on a
 live app), relay `data.message` to the user word for word and wait for their own answer; never approve a step or raise a
-budget on your own. Then run the matching `remediation[].command`, and `kovo wait <run-id> --json` for the rest of the scan. `kovo runs inspect <run-id> --json` shows the run.
+budget on your own. Show the user each step before you approve it: the commands name the steps of this answer, and one that comes
+later is a new question. Then run the matching `remediation[].command`, and `kovo wait <run-id> --json` for the rest of the scan. `kovo runs inspect <run-id> --json` shows the run.
 
 **The dashboard.** Setup never opens the dashboard, and you give no link to it before a scan unless the user asks: then
 run `kovo login --json` and give them the link in its `data.message`. After a scan, when the link was used, is too old or

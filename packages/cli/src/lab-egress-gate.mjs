@@ -76,7 +76,8 @@ export const sortedUnique = names => [...new Set(names)].sort()
  * @param {{ kind: 'build', reach: BuildReach, fakedHosts: string[] } | { kind: 'runtime' }} phase `reach`: what only the
  *   build may reach; `fakedHosts`: hosts neither a redirect nor a learning build opens
  * @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
- * @param {string[]} addresses the gate's fixed addresses @param {{ listen: number, host: string, port: number }[]} relays
+ * @param {string[]} addresses the gate's fixed addresses @param {{ listen: number, address: string | null, host: string, port: number }[]}
+ *   relays
  * @param {{ name: string, host: string, port: number }[]} fakes faked vendor hosts and their sidecar's HTTPS front: they
  *   resolve to the gate and are never forwarded to the real host
  */

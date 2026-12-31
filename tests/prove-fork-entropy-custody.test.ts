@@ -323,12 +323,21 @@ describe('boot facts', () => {
   const container = { engine: { kind: 'host' }, containerId: 'c1', startedAt: 'T1' } as const
 
   it('a boot is one start of one container', () => {
-    const { bootId } = independentBootOf(container)
-    assert.equal(independentBootOf(container).bootId, bootId)
-    assert.notEqual(independentBootOf({ ...container, startedAt: 'T2' }).bootId, bootId)
-    assert.notEqual(independentBootOf({ ...container, containerId: 'c2' }).bootId, bootId)
+    const { bootId } = independentBootOf(container, 'boot_only')
+    assert.equal(independentBootOf(container, 'boot_only').bootId, bootId)
+    assert.notEqual(
+      independentBootOf({ ...container, startedAt: 'T2' }, 'boot_only').bootId,
+      bootId,
+    )
+    assert.notEqual(
+      independentBootOf({ ...container, containerId: 'c2' }, 'boot_only').bootId,
+      bootId,
+    )
     for (const missing of [{ containerId: '' }, { startedAt: undefined }])
-      assert.throws(() => independentBootOf({ ...container, ...missing }), /fork boot identity/)
+      assert.throws(
+        () => independentBootOf({ ...container, ...missing }, 'boot_only'),
+        /fork boot identity/,
+      )
   })
 
   it("the settle grace keeps the independent boot's wait however fast the last clone resumed", async t => {

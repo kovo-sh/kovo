@@ -469,6 +469,8 @@ interface RoundUserPagesDeps extends PageIoDeps {
   readonly recipientOf: (persona: string) => NonceRecipient
   /** The round's `browserExecNonce` plaintexts so far, in mint order: a page arms the latest one at its first `goto`. */
   readonly dialogNonces: () => readonly string[]
+  /** Told each time a page wanted to change data in the lab's Firestore, and why that did not leave. */
+  readonly onHeldBack: (reason: string) => void
   /** An explore round's HAR, wire-index and script-chunk files for each page; a proof round keeps none. */
   readonly capture: LivePageCapture
   /** Reads what an open page shows into the run's marker trace (`renderedDomReaderOf`); never rejects. */
@@ -590,6 +592,7 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
           signal: deps.signal,
           requestGuard: seal.requestGuard,
           dialogNonces: deps.dialogNonces,
+          onHeldBack: deps.onHeldBack,
           entry: { kind: 'navigate' },
           jar: 'round',
           emulation,

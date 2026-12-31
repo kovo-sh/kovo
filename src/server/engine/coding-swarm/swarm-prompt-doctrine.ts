@@ -241,7 +241,7 @@ const STEP_UP_FACTOR_FACT =
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
   'and live surface (routes, auth boundaries and non-AuthZ sinks). Do not stop after your first finding. Finishing with ' +
-  'idle worker slots while open_work and runway remain leaves that surface untested (the [worker events] name it: ' +
+  'idle worker slots while open_work and runway remain leaves that surface untested ([worker events] show changes: ' +
   'untriedServedWrites, unsentMutatingOps). ' +
   'The host enforces the hard wall deadline.'
 

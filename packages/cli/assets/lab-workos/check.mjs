@@ -3,8 +3,9 @@
 // question goes the way the app's do: through the lab's gate, to WorkOS's host name, over the lab's certificate.
 //
 // An account of Kovo's own, made with the lab's key, signs in as a browser and an app's server do it, and at each step what is wrong
-// is asked before what is right: a refusal proves something only where the right question then works. The account goes at the end with
-// all it had, and one that a stopped check left goes at the start.
+// is asked before what is right: a refusal proves something only where the right question then works. An organization of Kovo's own,
+// without that account in it, is the foreign one: the app may have removed any other. Both go at the end with all they had, and what
+// a stopped check left goes at the start.
 // Start: `node check.mjs <settings.json>`, with `{ gate: { host, port }, caFile, timeoutMs }` on standard input. It prints one
 // `Report` (`lab-sign-in/boot-check.mjs`) as JSON.
 import { createHash, createPublicKey, randomBytes } from 'node:crypto'
@@ -12,6 +13,7 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { bootCheck, NotWorking, throughGate } from '../lab-sign-in/boot-check.mjs'
 import { isObject, isSignedBy, readJwt } from '../lab-sign-in/jwt.mjs'
+import { CHECK_ORGANIZATION, CHECK_ORGANIZATION_ID } from './organizations.mjs'
 import { proofOf } from './page.mjs'
 import { readSettings } from './settings.mjs'
 import { CHECK_EMAIL, CHECK_ID } from './users.mjs'
@@ -77,25 +79,30 @@ export async function checkService({ settings, ask }) {
     return new URL(String(headers.location), origin)
   }
 
-  const removeAccount = () =>
+  const remove = (/** @type {string} */ what, /** @type {string} */ path) =>
     expects(
-      "the removal of Kovo's own account",
+      `the removal of Kovo's own ${what}`,
       ask({
         host,
         method: 'DELETE',
-        path: `/user_management/users/${CHECK_ID}`,
+        path,
         headers: { authorization: `Bearer ${apiKey}` },
         body: '',
       }),
       reply =>
-        reply.status === 200 || (reply.status === 404 && codeOf(reply) === 'entity_not_found'),
+        [200, 202].includes(reply.status) ||
+        (reply.status === 404 && codeOf(reply) === 'entity_not_found'),
     )
+  const removeOwn = async () => {
+    await remove('account', `/user_management/users/${CHECK_ID}`)
+    await remove('organization', `/organizations/${CHECK_ORGANIZATION_ID}`)
+  }
 
-  /** Whether there may be an account to remove. */
+  /** Whether there may be something to remove. */
   let isMade = false
 
   async function askAll() {
-    await removeAccount()
+    await removeOwn()
     const password = madeUp()
     isMade = true
     await refuses(
@@ -192,13 +199,19 @@ export async function checkService({ settings, ask }) {
       throw new NotWorking('the token of a signed-in account', 'is for another one')
 
     await refuses('a made-up renewal token', renew(madeUp()), 400, SAYS.renewal)
-    // The account is in none. A lab without any has only one that does not exist to ask for.
-    const [organization] = settings.organizations
+    const { id: organization } = await must(
+      "a new organization of the app's server",
+      post(
+        '/organizations',
+        { name: 'Kovo', external_id: CHECK_ORGANIZATION },
+        { authorization: `Bearer ${apiKey}` },
+      ),
+    )
     await refuses(
       'a change to a foreign organization',
-      renew(renewal, { organization_id: organization?.id ?? 'org_01KOVOLABNOBODYS' }),
+      renew(renewal, { organization_id: organization }),
       400,
-      organization === undefined ? 'organization_not_found' : 'organization_membership_not_found',
+      'organization_membership_not_found',
     )
     const { refresh_token: newest } = await must('the renewal of a session', renew(renewal))
 
@@ -208,7 +221,7 @@ export async function checkService({ settings, ask }) {
   }
 
   return report(askAll, async () => {
-    if (isMade) await removeAccount()
+    if (isMade) await removeOwn()
   })
 }
 

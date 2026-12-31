@@ -58,13 +58,13 @@ const stub =
     res
 
 const FAULTS: ReadonlyArray<readonly [string, GateRunResult, RegExp]> = [
-  ['timeout', { code: 124, output: '', timedOut: true, ended: 'timeout' }, /timed out/],
+  ['timeout', { code: 124, output: '', stdout: '', timedOut: true, ended: 'timeout' }, /timed out/],
   [
     'spawn failure',
-    { code: 127, output: 'spawn failed: EAGAIN', ended: 'spawn_error' },
+    { code: 127, output: 'spawn failed: EAGAIN', stdout: '', ended: 'spawn_error' },
     /spawn failed/,
   ],
-  ['signal kill', { code: 137, output: '', ended: 'exit' }, /killed by SIG#9/],
+  ['signal kill', { code: 137, output: '', stdout: '', ended: 'exit' }, /killed by SIG#9/],
 ]
 
 for (const [name, res, detail] of FAULTS) {
@@ -91,8 +91,17 @@ test('gateRepros: a real self-killing repro (production runner) cannot keep a bl
   assert.match(JSON.stringify(f?.provenance), /killed by/)
 })
 
+const crash: GateRunResult = { code: 1, output: 'Error: boom', stdout: '', ended: 'exit' }
+/** A run that exited 0 with `stdout` and an empty stderr. */
+const printed = (stdout: string): GateRunResult => ({
+  code: 0,
+  output: stdout,
+  stdout,
+  ended: 'exit',
+})
+
 test('control: a repro that exits non-zero by itself is its own answer and is downgraded', async t => {
-  const { verdict } = await gate(t, 'x', stub({ code: 1, output: 'Error: boom', ended: 'exit' }))
+  const { verdict } = await gate(t, 'x', stub(crash))
   const [f] = verdict.advisories
   assert.equal(verdict.findings.length, 0)
   assert.equal(f?.classification, 'hardening_advisory')
@@ -101,8 +110,8 @@ test('control: a repro that exits non-zero by itself is its own answer and is do
 })
 
 test('an unclassified finding and a lost real catch are run like every other P0 claim', async t => {
-  const refuted = stub({ code: 0, output: '{"confirmed":false}', ended: 'exit' })
-  const confirmed = stub({ code: 0, output: '{"confirmed":true}', ended: 'exit' })
+  const refuted = stub(printed('{"confirmed":false}'))
+  const confirmed = stub(printed('{"confirmed":true}'))
   // Unclassified: nothing confirms at HEAD, so it is a note.
   const untyped = await gate(t, 'x', refuted, null)
   assert.equal(untyped.verdict.findings.length, 0)
@@ -158,15 +167,11 @@ async function gateWithBase(
   })
 }
 
-const answer = (confirmed: boolean): GateRunResult => ({
-  code: 0,
-  output: JSON.stringify({ confirmed }),
-  ended: 'exit',
-})
+const answer = (confirmed: boolean): GateRunResult => printed(JSON.stringify({ confirmed }))
 const NO_ANSWER_AT_BASE = [
   ...FAULTS,
-  ['crash', { code: 1, output: 'Error: boom', ended: 'exit' }, /exited 1: Error: boom/],
-  ['malformed answer', { code: 0, output: 'done', ended: 'exit' }, /last stdout line is not/],
+  ['crash', crash, /exited 1: Error: boom/],
+  ['malformed answer', printed('done'), /last stdout line is not/],
 ] as const
 
 for (const classification of ['lost_real_catch', 'blocking_fp_regression'] as const) {

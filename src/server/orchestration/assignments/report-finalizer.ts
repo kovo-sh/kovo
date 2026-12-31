@@ -112,6 +112,12 @@ export function buildOobDrainCoverageGap(errors: readonly OobDrainError[]): stri
   )
 }
 
+/** What the last relay read found. `promoteOk` is independent of the count: a failed promotion can still be counted. */
+type RelayRead =
+  | { readonly kind: 'counted'; readonly remaining: number; readonly promoteOk: boolean }
+  /** The pending check failed: `remaining` is the count of the last read that worked, 0 when none did. */
+  | { readonly kind: 'unreadable'; readonly remaining: number }
+
 /** Promote late callbacks within a bounded grace window (cut short by `signal`) and report the drained metrics. */
 export async function drainPendingOob(
   relay: OobDrainRelay,
@@ -123,9 +129,7 @@ export async function drainPendingOob(
   const started = clock.now()
   const errors = new Map<OobDrainError['phase'], OobDrainError>()
   let promotedLate = 0
-  let remaining = 0
-  let promoteOk = true
-  let pendingOk = true
+  let last: RelayRead = { kind: 'counted', remaining: 0, promoteOk: true }
   /** Runs one relay call: a deleted run rethrows, any other fault is recorded (first per phase). */
   const attempt = (phase: OobDrainError['phase'], call: () => void): boolean => {
     try {
@@ -140,31 +144,33 @@ export async function drainPendingOob(
       return false
     }
   }
-  await pollUntil({
+  const { value: final } = await pollUntil<RelayRead>({
     read: () => {
-      promoteOk = attempt('promote_late', () => {
+      const promoteOk = attempt('promote_late', () => {
         promotedLate += relay.promoteLate({ runId, now: clock.now() }).length
       })
-      pendingOk = attempt('pending_check', () => {
-        remaining = relay.pending(runId).length
+      const counted = attempt('pending_check', () => {
+        last = { kind: 'counted', remaining: relay.pending(runId).length, promoteOk }
       })
+      if (!counted) last = { kind: 'unreadable', remaining: last.remaining }
+      return last
     },
     // An unreadable relay ends the wait: more polling cannot tell what is still pending.
-    done: () => !pendingOk || remaining === 0,
+    done: read => read.kind === 'unreadable' || read.remaining === 0,
     intervalMs: options.pollMs ?? OOB_DRAIN_POLL_MS,
     deadlineMs: started + (options.graceMs ?? OOB_DRAIN_GRACE_MS),
     signal,
     clock,
   })
   const metrics = {
-    ...oobDrainOutcome(remaining),
+    ...oobDrainOutcome(final.remaining),
     oobDrainMs: Math.max(0, clock.now() - started),
     promotedLate,
-    remaining,
+    remaining: final.remaining,
   }
   if (errors.size === 0) return metrics
   const recorded = [...errors.values()]
-  const degraded = !promoteOk || !pendingOk || remaining > 0
+  const degraded = final.kind === 'unreadable' || !final.promoteOk || final.remaining > 0
   return {
     ...metrics,
     errors: recorded,

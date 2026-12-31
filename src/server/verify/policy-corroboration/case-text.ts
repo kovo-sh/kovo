@@ -306,10 +306,12 @@ const credentialSignInLines = (signedIn: DefenseCaseDoc['credentialSignIn']): re
   signedIn === 'none'
     ? []
     : [
-        `account sign-in with a value the probe wrote (host-recorded): persona=${signedIn.actor.persona} sent ${signedIn.probe} (probe);`,
+        `account sign-in with a value the ${signedIn.valueFrom === 'answer' ? "probe's answer issued" : 'probe wrote'} ` +
+          `(host-recorded): persona=${signedIn.actor.persona} sent ${signedIn.probe} (probe);`,
         `  the sign-in answered ${signedIn.signIn.status} in ${signedIn.signIn.exchangeId}, and its new session read the account of ` +
           `persona=${signedIn.target.persona} (${signedIn.accountRead.status} in ${signedIn.accountRead.exchangeId});`,
-        `  the same sign-in where the write had not run was refused (${signedIn.refusedWithoutWrite.status} in ` +
+        `  the same sign-in ${signedIn.valueFrom === 'answer' ? 'with another value before the write' : 'where the write had not run'} ` +
+          `was refused (${signedIn.refusedWithoutWrite.status} in ` +
           `${signedIn.refusedWithoutWrite.exchangeId}), and so was the same write without credentials ` +
           `(${signedIn.refusedAnonymousWrite.status} in ${signedIn.refusedAnonymousWrite.exchangeId});`,
         `  ${priorAccessText(signedIn)}. The value is withheld here.`,
@@ -326,6 +328,57 @@ const mintedCredentialLines = (minted: DefenseCaseDoc['mintedCredential']): read
           ? '  token payload: opaque; the scope and audience asked for, if any, stand in the minting exchange'
           : `  token payload (as the token states it, unverified): ${minted.tokenClaims}`,
       ]
+
+type ReachRefusal = NonNullable<DefenseCaseDoc['mintedReach']>['refused']
+
+function reachRefusalText({ when }: ReachRefusal): string {
+  switch (when) {
+    case 'refused_before_issuance':
+      return 'to the same sender before the probe'
+    case 'refused_without_credential':
+      return 'without any credential after the probe'
+    default:
+      return assertNever(when, 'MintedReachControl')
+  }
+}
+
+/** What the issued credential opened: whether this sender may be issued it, and whose data it may read, is the reviewer's question. */
+const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly string[] =>
+  reached === undefined
+    ? []
+    : [
+        `credential the probe was issued (host-recorded): the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) ` +
+          `issued a ${reached.carrier === 'bearer_token' ? 'bearer token' : 'session cookie'}, withheld here;`,
+        `  a read that carried it answered ${reached.read.status} in ${reached.read.exchangeId} with a value the harness planted as ` +
+          `persona=${reached.counterparty.persona};`,
+        `  the same read was refused ${reachRefusalText(reached.refused)} (${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +
+          'other recorded write may have landed between these requests.',
+      ]
+
+function authorityGainLines(gain: DefenseCaseDoc['authorityGain']): readonly string[] {
+  if (gain === 'none') return []
+  const { grantee, probe, before, after, otherPrincipal, anonymous } = gain
+  const reader =
+    grantee.kind === 'persona'
+      ? partyLine(grantee.party)
+      : grantee.kind === 'actor'
+        ? 'the actor'
+        : 'the holder of the issued credential'
+  const answer = ({ exchangeId, status }: typeof before): string =>
+    `${exchangeId} (status ${status})`
+  const control = (row: typeof otherPrincipal): string =>
+    row === 'not_shown' ? 'exchange row unavailable' : answer(row)
+  return [
+    `authority gain (host-recorded): the same read for ${reader} went from refused at ` +
+      `${answer(before)} to served at ${answer(after)}. ${probe} was the only write that may have landed between those reads on that fork.`,
+    `  same read served to another principal: ${control(otherPrincipal)}; refused without credentials: ${control(anonymous)}`,
+  ]
+}
+
+const presentedValueSourceLines = (steps: readonly string[]): readonly string[] =>
+  steps.length === 0
+    ? []
+    : ['', `possible sources of values the probe presented (host-recorded): ${steps.join(', ')}`]
 
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
@@ -359,12 +412,15 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...vaultMatchLines(doc.vaultMatch),
     ...credentialSignInLines(doc.credentialSignIn),
     ...mintedCredentialLines(doc.mintedCredential),
+    ...mintedReachLines(doc.mintedReach),
+    ...authorityGainLines(doc.authorityGain),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',
     'exchanges (host-shuffled order; step = timeline position):',
     ...priorFilesGuideOf(doc.exchanges),
     ...doc.exchanges.flatMap(r => exchangeLines(r, timelineAt.get(r.step), spillOf)),
+    ...presentedValueSourceLines(doc.presentedValueSources),
     ...suspectedGrantLines(doc.suspectedGrants),
     ...observedDenialLines(doc.observedDenials),
     ...identityLines(doc.actorIdentity),

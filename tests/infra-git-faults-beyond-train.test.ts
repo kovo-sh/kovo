@@ -195,7 +195,8 @@ test('gateRepros: a worktree add that registered and then faulted is removed; th
   const gate = await gateRepros(parsed, {
     run: async (command, args, opts) => {
       runs.push(`${command} ${opts.cwd}`)
-      return { code: 0, output: '{"confirmed": true}\n' }
+      const stdout = '{"confirmed": true}\n'
+      return { code: 0, output: stdout, stdout }
     },
     worktree: s.repo,
     base,
@@ -312,14 +313,14 @@ function placedCheck(
     }
     if (cmd === 'git' || cmd.endsWith('/git'))
       return spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
-    // The base-pinned trailer guards (bash -c <program>) ran main() and passed: each prints its PASS report.
-    const program = cmd === 'bash' ? (args[1] ?? '') : ''
+    // The base-pinned trailer guards (`... bash -c <program>`) ran main() and passed: each prints its PASS report.
+    const program = args[args.indexOf('bash') + 2] ?? ''
     if (program.includes('scripts/check-contract-change.ts'))
-      return reply(
+      return graded(
         'contract-change [main..HEAD]: PASS (no confirmation-kernel files changed; 1ms)\n',
       )
     if (program.includes('scripts/check-verdict-flip.ts'))
-      return reply(
+      return graded(
         'check-verdict-flip [main..HEAD]: PASS (no existing parity corpus pins touched)\n',
       )
     return reply('{}\n')
@@ -349,6 +350,12 @@ function placedCheck(
   const ledgered = readdirSync(rows).map(f => readFileSync(join(rows, f), 'utf8'))
   return { result, fanouts, remote: remoteCalls[0]!, said, ledgered }
 }
+
+/** A grader's own exit: its clock's report is on fd 3 (own-clock-run.mts). */
+const graded = (stdout: string) => ({
+  ...reply(stdout),
+  output: [null, stdout, '', '{"clockMs":1,"stoppedBy":null}\n'],
+})
 
 const reply = (stdout: string, status = 0, stderr = '') =>
   ({ status, stdout, stderr, pid: 1, output: [], signal: null }) as SpawnSyncReturns<string>

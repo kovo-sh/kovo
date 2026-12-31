@@ -120,8 +120,8 @@ test(
     assert.equal(ready.kind, 'ready', JSON.stringify(ready, null, 1))
     assert.match(ready.origin, /^http:\/\/web\.app-[0-9a-f]{8}-[0-9a-f]{8}\.localhost:3000$/)
     assert.deepEqual(ready.warnings, [])
-    const { tried } = ready.credentialChecks[2]
-    assert.equal(tried, 'a sign-in with an address that is not confirmed')
+    const unconfirmed = 'a sign-in with an address that is not confirmed'
+    assert.ok(ready.credentialChecks.some(({ tried }: any) => tried === unconfirmed))
     const visit = async (...leaves: string[]): Promise<Visit[]> => {
       const seen = await did('exec', lab.server, 'node', `/app/${VISITS}`, ready.origin, ...leaves)
       return (JSON.parse(seen) as Visit[]).sort((a, b) => (a.notes < b.notes ? -1 : 1))

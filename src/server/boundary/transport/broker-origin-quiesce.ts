@@ -61,6 +61,8 @@ export interface QuiesceHopInput extends QuiesceLaneHop {
 export interface QuiesceHopGrant {
   readonly stamp: OriginQuiesceStamp
   readonly release: () => void
+  /** The hop runs on when its caller ends (`BrokerHttpRequest.askedBy`): {@link OriginQuiesceHop.outliveLease}. */
+  readonly outliveLease: () => void
 }
 
 export class BrokerOriginQuiesce {
@@ -154,7 +156,7 @@ export class BrokerOriginQuiesce {
       hop.release()
       if (ownLease) releaseHopLease(barrier, leaseToken)
     }
-    return { stamp, release }
+    return { stamp, release, outliveLease: () => hop.outliveLease() }
   }
 
   disposeRun(runKey: string): void {

@@ -112,6 +112,12 @@ const swap = (script: string, from: string, to: string): string => {
   return script.replace(from, () => to)
 }
 
+/** The queued job recipe whose `arm` block runs `body`. */
+const polledIn = (arm: 'control' | 'probe', body: string): string => {
+  const create = arm === 'control' ? 'create(m.benign)' : 'create(m.expr)'
+  return swap(JOB, `kovo.${arm}(() => ${create}`, `kovo.${arm}(async () => { ${body} }`)
+}
+
 function assertBrowserGuidance(text: string): void {
   assert.match(text, /writer sends the write that carries browserExecNonce in kovo\.probe/)
   assert.match(text, /\{ observe: async \(\) => \{ const page = await viewer\.newPage\(\)/)
@@ -193,24 +199,19 @@ describe('1. cross-user stored browser execution', () => {
 })
 
 describe('2. queued compute_expr job', () => {
-  it('the multi-write and trailing-read refusals name the pattern', () => {
-    assertQueuedJobGuidance(
-      causalSlotRefusalMessage('control', { kind: 'trailing_after_write', trailing: 2 }),
-    )
+  it('the multi-write refusal names the pattern', () => {
     assertQueuedJobGuidance(
       causalSlotRefusalMessage('probe', { kind: 'ambiguous_writes', sent: 2, writes: 2 }),
     )
   })
 
-  it('polling inside the probe, or observe beside after, is refused and names the pattern', async t => {
-    const polledProbe = swap(
-      JOB,
-      'kovo.probe(() => create(m.expr)',
-      'kovo.probe(async () => { const res = await create(m.expr); await poll(); return res }',
-    )
+  it('returning a poll from the probe or the control, or observe beside after, is refused and names the pattern', async t => {
+    const polledProbe = polledIn('probe', 'await create(m.expr); return poll()')
+    const polledControl = polledIn('control', 'await create(m.benign); return poll()')
     const both = swap(JOB, '{ observe: poll }', '{ observe: poll, after: poll }')
     for (const [script, code] of [
-      [polledProbe, /probe sent \d+ request\(s\) after its state-changing request/],
+      [polledProbe, /probe returned a response but sent 1 state-changing request\(s\)/],
+      [polledControl, /control returned a response but sent 1 state-changing request\(s\)/],
       [both, /observe and before \/ after both mark the owner readbacks/],
     ] as const) {
       const out = await proveJob(t, 'vulnerable', script)
@@ -221,22 +222,19 @@ describe('2. queued compute_expr job', () => {
     }
   })
 
-  // THE unnamed control alone may poll after its write, whatever it returns.
-  for (const [name, body] of [
-    ['its create', 'const res = await create(m.benign); await poll(); return res'],
-    ['nothing', 'await create(m.benign); await poll()'],
-    ['its last poll', 'await create(m.benign); return poll()'],
+  // A control or probe may poll after its write; returning a poll instead of the write is refused above.
+  for (const [arm, name, body] of [
+    ['control', 'its create', 'const res = await create(m.benign); await poll(); return res'],
+    ['control', 'nothing', 'await create(m.benign); await poll()'],
+    ['probe', 'its create', 'const res = await create(m.expr); await poll(); return res'],
+    ['probe', 'nothing', 'await create(m.expr); await poll()'],
   ] as const) {
-    const polled = swap(
-      JOB,
-      'kovo.control(() => create(m.benign))',
-      `kovo.control(async () => { ${body} })`,
-    )
-    it(`TP twin: a control that polls and returns ${name} confirms on the vulnerable build`, async t => {
+    const polled = polledIn(arm, body)
+    it(`TP twin: a ${arm} that polls and returns ${name} confirms on the vulnerable build`, async t => {
       const out = await proveJob(t, 'vulnerable', polled)
       assert.equal(out.confirmed, true, JSON.stringify(out))
     })
-    it(`clean twin: a control that polls and returns ${name} rejects`, async t => {
+    it(`clean twin: a ${arm} that polls and returns ${name} rejects`, async t => {
       const out = await proveJob(t, 'clean', polled)
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))

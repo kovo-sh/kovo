@@ -62,7 +62,14 @@ const cookieEntry = (key: string, value: string): JarCookieEntry => ({
     partition: { kind: 'none' },
     lifetime: { kind: 'session' },
   },
-  ...{ liveSeeded: false, setAt: 0, rotatedFromResponse: true, writeCount: 1 },
+  ...{
+    liveSeeded: false,
+    setAt: 0,
+    heldSince: 0,
+    rotatedFromResponse: true,
+    vaultWrite: { kind: 'none' },
+    writeCount: 1,
+  },
 })
 
 describe('broker-jar-seed', () => {

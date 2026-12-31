@@ -14,17 +14,19 @@ import { browserLoginSession, originsOfBearer } from './browser-login-session.ts
 import type { UnreadStoragePlane } from './context-storage-state.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import type { SignInCustodyGate } from './form-login-write-guard.ts'
-import { attestIssuedSameSite } from './issued-same-site.ts'
+import { attestIssuedSameSite, cookiesIssuedBy } from './issued-same-site.ts'
 import {
   captureCustodyManifest,
   deriveExpRefreshSchedule,
   type SettledExchanges,
 } from './observed-custody-manifest.ts'
+import { OpenPageIssuedCookies } from './open-page-issued-cookies.ts'
 import { storageByOriginInScope } from './persona-auth-cookies.ts'
 import type { SettledSessionHeaders } from './session-header-settlement.ts'
 import { selectLoginWireTruthBearers, type StorageTokenCandidate } from './session-liveness.ts'
 import { withCredentialUses } from './session-wire-truth.ts'
 import type { SignInHoldings } from './sign-in-holdings.ts'
+import type { SignInResponse } from './sign-in-page-activity.ts'
 
 /** The browser of a sign-in, and what of it belongs to the account. */
 export interface SignedInBrowser {
@@ -137,7 +139,7 @@ export function heldAfter(
   const { exchanges } = capture
   return {
     ...{ settled, stored, bearers, exchanges },
-    cookies: attestIssuedSameSite(cookies, exchanges, []),
+    cookies: attestIssuedSameSite(cookies, cookiesIssuedBy(exchanges), []),
     custodyManifest: withCredentialUses(
       captureCustodyManifest(capture),
       exchanges,
@@ -199,6 +201,8 @@ export class SignedInSession {
   readonly #from: SignedInBrowser
   /** The last reading. */
   #held: HeldSession
+  /** What the answers since the last reading issued. */
+  readonly #issued: OpenPageIssuedCookies
   /** The cookie or storage entry that held the token the page sends to an origin, by that origin. */
   readonly #keptAt = new Map<string, string>()
   /** The origins that a sign-in's one bearer is for, although the page did not send it there. */
@@ -210,6 +214,7 @@ export class SignedInSession {
     const { primary } = bearers
     this.#bearerIsFor =
       primary === null ? [] : originsOfBearer(primary, from.allowlist, exchanges, from.gateway)
+    this.#issued = new OpenPageIssuedCookies(exchanges)
     // From here on the answers of the sign-in are not needed any more.
     this.#held = { ...held, exchanges: [] }
     this.#noteWhereKept(bearers.byOrigin, this.#places(held.cookies, held.stored.tokens))
@@ -224,17 +229,21 @@ export class SignedInSession {
     ]
   }
 
-  /**
-   * The browser as it is now; null when it did not show all that the sign-in could read, as while its page goes elsewhere.
-   * `answers`: what the app answered since the last reading, as far as somebody recorded it.
-   */
-  async read(answers: readonly CapturedExchange[]): Promise<SessionReading | null> {
+  /** The browser got an answer: it may renew a cookie of the session. */
+  onResponse(response: SignInResponse): void {
+    this.#issued.onResponse(response)
+  }
+
+  /** The browser as it is now; null when it did not show all that the sign-in could read, as while its page goes elsewhere. */
+  async read(): Promise<SessionReading | null> {
     const { holdings, observer, targetOrigin } = this.#from
     const { settled, custodyManifest, cookies: prior, stored: before } = this.#held
-    const cookies = attestIssuedSameSite(await holdings.cookies(), answers, prior)
+    const mark = this.#issued.mark()
+    const jar = await holdings.cookies()
     const stored = await holdings.storage()
     const lost = stored.unread.some(({ plane }) => !before.unread.some(had => had.plane === plane))
     if (lost) return null
+    const cookies = attestIssuedSameSite(jar, await this.#issued.take(mark), prior)
     const sent = this.#newestSent(cookies, stored.tokens, observer.snapshot().wireBearers)
     const picked = selectLoginWireTruthBearers(targetOrigin, sent, stored.tokens)
     const { primary } = picked

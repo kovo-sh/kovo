@@ -2,7 +2,8 @@
 // (`docker exec`, `packages/cli/src/lab-sign-in-checks.mjs`), so no password, cookie or token leaves it. Each question goes the way
 // the app's do: through the lab's gate, to the host in `DATABASE_URL` or `NEON_AUTH_BASE_URL`, over the lab's certificate.
 //
-// The database driver: one query each way with the login of the lab's database, and the same with a wrong password. Then Neon Auth,
+// The database: one query with the login of the lab's database over each of the two ways of Neon's driver and at the port of every other
+// client, and the same with a wrong password. Then Neon Auth,
 // when the lab has it: first what must work, for two accounts of Kovo's own and an organization of the first: else a refusal proves
 // nothing. Then what must be refused. Neon has no call that deletes an account, so Kovo's go by the database, at the end, and at the
 // start those that a stopped check left.
@@ -10,10 +11,11 @@
 // `Report` (`lab-sign-in/boot-check.mjs`) as JSON.
 import { createPublicKey, randomBytes, verify } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
+import net from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { bootCheck, connectThroughGate, NotWorking, throughGate } from '../lab-sign-in/boot-check.mjs'
 import { readJwt } from '../lab-sign-in/jwt.mjs'
-import { CHECK_ACCOUNTS, CHECK_ORGANIZATION, DATABASE_HOST, readSettings, SQL_HOST } from './settings.mjs'
+import { CHECK_ACCOUNTS, CHECK_ORGANIZATION, DATABASE_HOST, POSTGRES_PORT, readSettings, SQL_HOST } from './settings.mjs'
 
 /** The path of `BASE_PATH` in `auth.mjs`, which needs the packages. */
 const BASE_PATH = '/neondb/auth'
@@ -21,7 +23,7 @@ const SESSION_COOKIE = '__Secure-neon-auth.session_token='
 /** A cookie that is worth nothing gets 200 and this text (Better Auth `src/api/routes/session.ts`). */
 const NO_SESSION = 'null'
 
-/** Text, so that both ways of the driver answer the same. */
+/** Text, so that every way answers the same. */
 const QUERY = "select 'kovo'"
 
 /** The word an answer says no with, never more of it. @param {import('../lab-sign-in/boot-check.mjs').Reply} reply */
@@ -112,13 +114,15 @@ export async function checkService({ settings, ask, confirm, remove }) {
   return report(askAll, remove)
 }
 
+/** @typedef {(password: string) => Promise<import('../lab-sign-in/boot-check.mjs').Reply>} AskDatabase an answer as over HTTPS */
+
 /**
  * @param {{ database: import('./settings.mjs').Database, ask: import('../lab-sign-in/boot-check.mjs').Ask,
- *   askSocket: (password: string) => Promise<import('../lab-sign-in/boot-check.mjs').Reply> }} lab `askSocket`: one query over the
- *   WebSocket, as an answer of the other way
+ *   askSocket: AskDatabase, askPort: AskDatabase }} lab `askSocket`: one query over the driver's WebSocket; `askPort`: one as every
+ *   other client sends it
  * @returns {Promise<import('../lab-sign-in/boot-check.mjs').Report>}
  */
-export async function checkDriver({ database, ask, askSocket }) {
+export async function checkDatabase({ database, ask, askSocket, askPort }) {
   const { must, refuses, report } = bootCheck(codeOf)
   const askHttps = password => {
     const [user, secret, name] = [database.user, password, database.database].map(encodeURIComponent)
@@ -128,7 +132,9 @@ export async function checkDriver({ database, ask, askSocket }) {
   }
   const wrong = randomBytes(24).toString('base64url')
   const askAll = async () => {
-    for (const [way, asked] of /** @type {const} */ ([['HTTPS', askHttps], ['a WebSocket', askSocket]])) {
+    for (const [way, asked] of /** @type {const} */ ([
+      ['HTTPS', askHttps], ['a WebSocket', askSocket], [`port ${POSTGRES_PORT}`, askPort],
+    ])) {
       const { rows } = await must(`a query to the database over ${way}`, asked(database.password))
       if (rows?.[0]?.[0] !== 'kovo') throw new NotWorking(`a query to the database over ${way}`, 'got another answer')
       await refuses(`a wrong database password over ${way}`, asked(wrong), 400, '28P01')
@@ -157,34 +163,64 @@ const byDatabase = ({ database }, tried, queries) => async () => {
   }
 }
 
+/** @typedef {import('../lab-sign-in/boot-check.mjs').Way} Way */
+
 /**
- * One query over the driver's WebSocket, with `pg` at the end of it.
- * @param {Parameters<typeof connectThroughGate>[0]} way @param {import('./settings.mjs').Database} database
- * @returns {Parameters<typeof checkDriver>[0]['askSocket']}
+ * One query with `pg`.
+ * @param {import('pg').ClientConfig} config @param {Way} way @returns {ReturnType<AskDatabase>}
  */
-const databaseThroughGate = (way, { user, database }) => {
+async function askWithPg(config, { timeoutMs }) {
+  const { default: pg } = await import('pg')
+  const client = new pg.Client({ ...config, connectionTimeoutMillis: timeoutMs, query_timeout: timeoutMs })
+  // Without a listener a connection that breaks would end the process.
+  client.on('error', () => {})
+  const answer = (status, body) => ({ status, headers: {}, text: JSON.stringify(body), body })
+  try {
+    await client.connect()
+    const { rows } = await client.query({ text: QUERY, rowMode: 'array' })
+    return answer(200, { rows })
+  } catch (error) {
+    // Only what Postgres said has a severity.
+    return error?.severity === undefined ? answer(0, null) : answer(400, { code: error.code })
+  }
+}
+
+/**
+ * Over the driver's WebSocket.
+ * @param {Way} way @param {import('./settings.mjs').Database} database @returns {AskDatabase}
+ */
+const overSocket = (way, { user, database }) => {
   const connect = connectThroughGate(way)
   return async password => {
-    const [{ default: pg }, { WebSocket, createWebSocketStream }] = await Promise.all([import('pg'), import('ws')])
+    const { WebSocket, createWebSocketStream } = await import('ws')
     const createConnection = (_, done) => void connect(DATABASE_HOST).then(opened => done(null, opened), done)
     const socket = new WebSocket(`wss://${DATABASE_HOST}/v2`, /** @type {any} */ ({ createConnection }))
     // What `pg` asks of a stream beside that.
     const asStream = { setNoDelay() {}, connect: () => void socket.once('open', () => stream.emit('connect')) }
     const stream = Object.assign(createWebSocketStream(socket), asStream)
-    const limits = { connectionTimeoutMillis: way.timeoutMs, query_timeout: way.timeoutMs }
-    const client = new pg.Client(/** @type {any} */ ({ user, database, password, stream, ...limits }))
-    // Without a listener a connection that breaks would end the process.
-    client.on('error', () => {})
-    const answer = (status, body) => ({ status, headers: {}, text: JSON.stringify(body), body })
     try {
-      await client.connect()
-      const { rows } = await client.query({ text: QUERY, rowMode: 'array' })
-      return answer(200, { rows })
-    } catch (error) {
-      // Only what Postgres said has a severity.
-      return error?.severity === undefined ? answer(0, null) : answer(400, { code: error.code })
+      return await askWithPg(/** @type {any} */ ({ user, database, password, stream }), way)
     } finally {
       socket.terminate()
+    }
+  }
+}
+
+/**
+ * As every other client of Postgres with `sslmode=require`. The host leads the lab's own services to the gate, and this container has
+ * another name server, so it goes to the gate by name.
+ * @param {Way} way @param {import('./settings.mjs').Database} database @returns {AskDatabase}
+ */
+const atPort = (way, { user, database }) => {
+  const ssl = { ca: readFileSync(way.caFile, 'utf8') }
+  return async password => {
+    const stream = new net.Socket()
+    const toGate = { connect: port => net.Socket.prototype.connect.call(stream, port, way.gate.host) }
+    const address = { host: DATABASE_HOST, port: POSTGRES_PORT, user, database, password, ssl }
+    try {
+      return await askWithPg({ ...address, stream: Object.assign(stream, toGate) }, way)
+    } finally {
+      stream.destroy()
     }
   }
 }
@@ -196,9 +232,10 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLTo
   const way = JSON.parse(readFileSync(0, 'utf8'))
   const settings = readSettings(process.argv[2])
   const ask = throughGate(way)
-  const driver = await checkDriver({ database: settings.database, ask, askSocket: databaseThroughGate(way, settings.database) })
-  let report = driver
-  if (isGood(driver) && settings.origin !== null) {
+  const { database } = settings
+  const asked = await checkDatabase({ database, ask, askSocket: overSocket(way, database), askPort: atPort(way, database) })
+  let report = asked
+  if (isGood(asked) && settings.origin !== null) {
     const accounts = [[...CHECK_ACCOUNTS]]
     const confirm = byDatabase(settings, "the confirming of the addresses of Kovo's own accounts", [
       ['update neon_auth."user" set "emailVerified" = true where email = any($1)', accounts],
@@ -209,7 +246,7 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLTo
       ['delete from neon_auth."user" where email = any($1)', accounts],
     ])
     const auth = await checkService({ settings, ask, confirm, remove })
-    report = auth.kind === 'asked' ? { kind: 'asked', checks: [...driver.checks, ...auth.checks] } : auth
+    report = auth.kind === 'asked' ? { kind: 'asked', checks: [...asked.checks, ...auth.checks] } : auth
   }
   console.log(JSON.stringify(report))
 }

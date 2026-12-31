@@ -15,6 +15,7 @@ import {
 } from './dag-parallelism-lint.mts'
 import { applyGeminiOptIns, GEMINI_OPT_IN_KEYS, isLocalCliModel } from './dispatch-agy.mts'
 import { ATTACH_FLAG } from './dispatch-attachments.mts'
+import { separateFlagValue } from './dispatch-flag-value.mts'
 import { autofixOwnedLeaseRefusal } from './dispatch-lease-rules.mts'
 import { opsFlagConflict } from './dispatch-ops-mode.mjs'
 import { ALLOW_PROACTIVE_CYBER_FLAG, opusCyber56SeatRefusal } from './dispatch-proactive-cyber.mts'
@@ -182,8 +183,7 @@ export function parseDispatchArgs(
     }
     const take = () => {
       if (inline !== undefined) return inline
-      if (i + 1 >= argv.length) throw new KovoDispatchUsageError(`${flag} requires a value`)
-      return argv[++i]
+      return separateFlagValue(flag, argv[++i], KovoDispatchUsageError)
     }
     if (flag === '-h' || flag === '--help') opts.help = true
     else if (BOOL_FLAGS[flag]) Object.assign(opts, { [BOOL_FLAGS[flag]]: true })

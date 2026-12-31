@@ -102,6 +102,8 @@ interface LegacyHop {
   readonly origin: string
   readonly startedAtMs: number
   readonly endedAtMs: number
+  /** Host-attested role of the hop's sender (the legacy shape never recorded one: absent = unattested). */
+  readonly actorPrivilege?: string | null
 }
 
 /** One legacy `oobBoundaryPins[].input` (the retired K4 oracle input, as JSON). */
@@ -347,7 +349,7 @@ export function oobBoundaryPinCausalRequest(input: OobBoundaryPinInput): OobCust
       method: 'GET',
       pathAndQuery: path,
       actor: TRIGGERER,
-      role: null,
+      role: h.actorPrivilege ?? null,
       startedAtMs: h.startedAtMs,
       endedAtMs: h.endedAtMs,
       status: 200,
@@ -503,16 +505,16 @@ export function oobBoundaryPinCode(input: OobBoundaryPinInput): string {
  * The causal contract a legacy TP shape predates, read off the pin input alone (`null`: none, the TP must confirm):
  *  - `control_twin_unordered`: the legacy control twin was sent at/after the probe's first arm, and the causal kernel
  *    credits only a control-first twin (`TWIN_FIRST`, P2-2B-Pre-5k5);
- *  - `oob_internal_control_overlap`: a stored-trigger internal sentinel receipt inside the control-first twin's watch,
- *    which the causal tier never attributes to the probe alone (no stored control-first exemption in
- *    `deriveOobBoundaryTier`; a recall gap only, never an FP).
+ *  - `oob_internal_writer_unattested`: a stored-trigger internal sentinel whose legacy trigger hop recorded no sender
+ *    role; the causal writer gate reads that hop's standing too (a round with an attested unprivileged hop confirms).
  */
 export function oobBoundaryPinCausalDelta(input: OobBoundaryPinInput): string | null {
   const ctrl = input.inertControl ?? null
   if (ctrl !== null && ctrl.startedAtMs >= input.probe.startedAtMs)
     return 'causal_boundary_uncontrolled:control_twin_unordered'
   const internal = (input.boundary?.imdsReceipts ?? []).some(r => r.receiptKind === 'internal_hit')
-  if (input.trigger?.kind === 'stored_trigger' && internal)
-    return 'causal_effect_unwitnessed:oob_internal_control_overlap'
+  const hop = input.trigger?.kind === 'stored_trigger' ? input.trigger.probeTrigger : undefined
+  if (hop !== undefined && (hop.actorPrivilege ?? null) === null && internal)
+    return 'causal_effect_unwitnessed:oob_internal_writer_unattested'
   return null
 }

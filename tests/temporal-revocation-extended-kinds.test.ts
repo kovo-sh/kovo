@@ -14,6 +14,7 @@
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
@@ -611,6 +612,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
       bindings: newProveRoundBindings({ revocationKind }),
       seq: 100,
       deltaMints: new Map(),
+      fork: newSharedRoundForkLedger(),
     } as unknown as RoundState
     return settleTemporalSameSurface(core, state, {
       oracle: 'temporal_revocation',

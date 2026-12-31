@@ -44,8 +44,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   left: '$<usd> (<pct>%) / <sec>s you and your workers may still use (% of the whole budget)',
   active_children: 'running sub-workers',
   open_leads:
-    'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: those with a verified --at whose route ' +
-    'answered 2xx',
+    'unclaimed, unsettled leads (untagged: no oracle); served_2xx: verified --at, and route ' +
+    'answered 2xx or redirected a write',
   unsent_mutating_ops:
     'discovered state-changing operations no request has reached; ' +
     'sibling_2xx: the path answered some persona 2xx',
@@ -76,9 +76,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
   unanchored_sibling_files: 'files with no registered route beside one that has (kovo-board route)',
   open_work:
-    'left to try (none: nothing): 2xx writes no prove reached a verdict on (untried) or still open (unsettled), unsent ' +
-    'writes, unproved reads and redirects, all by access control; 2xx operations whose input_execution or header_contract no ' +
-    'prove settled; unplaced GraphQL fields, open leads',
+    'left to try (none: nothing): untried or unsettled 2xx writes, unsent writes, unproved reads and redirects (access control); ' +
+    'unsent_source_reads named in source; all open proofs beside access control; unplaced GraphQL fields and open leads',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
     'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each open_operations, get_only_paths ' +
@@ -102,7 +101,7 @@ export function renderRootProgressLegend(): string {
   )
 }
 
-/** One-line meaning of every list on the `frontier` row of a `[worker events]` push. */
+/** One-line meaning of every list in a `[worker events]` frontier delta. */
 const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   untriedServedWrites:
     'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
@@ -115,9 +114,9 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
   unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
   unprovedNonAuthzOps:
-    'operations whose input_execution or header_contract is still open (named per row), whatever their access claim: reads ' +
-    'answered 2xx, and others where a prove round of any family already ran, a stored marker crossed personas, or a ' +
-    'declared parameter is unsent',
+    'operations with open input_execution, header_contract, cross_site or protocol_state: 2xx responses, writes that acted ' +
+    'and redirected, answers that issued a credential, ' +
+    'and rows with a prove attempt, a marker crossing personas, or a sent request with an unsent declared parameter',
 }
 
 /** The static legend of a `[worker events]` push (`renderWorkerEvents`), and how a Root waits for the next one. */
@@ -128,8 +127,9 @@ export function renderWorkerEventsLegend(): string {
     'report (a settled worker, its slot free: workerId, area, status, turns, wireHops: host-recorded wire exchanges, ' +
     'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
     'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
-    '(an open lead posted, or given back by a stopped worker, since you were last told) and frontier (what is left, by ' +
-    `name: ${lists.join('; ')}). ` +
+    '(an open lead posted, or given back by a stopped worker, since you were last told), frontier_added and ' +
+    'frontier_removed (entries added to or removed from each list since the last push), and route_coverage (the full ' +
+    `route-coverage.json). Frontier lists: ${lists.join('; ')}. ` +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
     'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
     'posts a board note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +

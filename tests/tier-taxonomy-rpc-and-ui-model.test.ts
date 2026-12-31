@@ -1,7 +1,7 @@
 /**
  * Tier 3 redesign S4 (Rung 1, `<2s`, `$0`, zero internal mocks): the operator leads RPC and the browser run model keep
  * the reviewed tiers apart from Tier 1 and from the internal investigation leads. A real `Store` holds a
- * runtime-confirmed finding (Tier 1), a corroborated lead (Tier 2 Live Verified), two settled `SourceEvidencedVerdict` rows
+ * runtime-confirmed finding (Tier 1), a corroborated lead (Tier 2 Live Verified), two stored rows
  * (Tier 3: one from a `board_lead`, one promoting a stored kernel-rejected lead) and unreviewed leads / drafts:
  *   - by default the RPC returns only the redacted reviewed tiers plus an internal count, never `internalLeads`;
  *   - `includeInternal: true` adds the unreviewed rows; a promoted lead never reappears among them;
@@ -32,7 +32,7 @@ import {
   type JudgedAssessment,
 } from '../src/server/verify/policy-corroboration/verdict.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
+import { insertSourceEvidencedRow } from './helpers/source-evidenced-row.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
@@ -91,6 +91,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
     premise: {
       operation: { kind: 'decoded', effect: 'read' },
       effectPlane: 'state',
+      authorityRaised: false,
       conflictingDenials: [],
     },
     intakeCommitSha: 'c'.repeat(40),
@@ -135,11 +136,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
   return verdict as JudgedAssessment
 }
 
-const sourceEvidence = (intake: Parameters<typeof mintSourceEvidence>[0]) =>
-  mintSourceEvidence(
-    intake,
-    `The handler trusts req.body.accountId; bearer ${SECRET} is never checked.`,
-  )
+const ARGUED = `The handler trusts req.body.accountId; bearer ${SECRET} is never checked.`
 
 function confirmedSpec(): DeclarativeReplaySpec {
   return {
@@ -275,19 +272,13 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
     },
   )
 
-  const boardT3 = storage.recordSourceEvidencedFinding(
-    runId,
-    {
-      sourceLeadRef: 'board-1',
-      origin: ORIGIN,
-      method: 'POST',
-      pathTemplate: '/api/webhooks/billing',
-      operationKey: 'POST /api/webhooks/billing',
-    },
-    sourceEvidence({ intakeSource: 'board_lead', wireWitness: null }),
-    'test-model',
-    () => false,
-  )
+  const boardT3 = insertSourceEvidencedRow(storage, runId, {
+    sourceLeadRef: 'board-1',
+    origin: ORIGIN,
+    method: 'POST',
+    pathTemplate: '/api/webhooks/billing',
+    vulnerabilityCase: ARGUED,
+  })
 
   const ctx = createActionContext({ store: () => storage })
   const res = leadsRpc.listVerificationLeads(ctx, { runId })
@@ -420,21 +411,16 @@ test('leads RPC + run model: reviewed tiers by default, internal leads opt-in, T
   })
 
   // A stored lead Tier 3 promotes moves out of the internal leads, and stays out once dismissed.
-  const promoted = storage.recordSourceEvidencedFinding(
-    runId,
-    { ...stored.sealed, sourceLeadRef: stored.sealed.id },
-    sourceEvidence({
-      intakeSource: 'kernel_reject_unreviewed',
-      wireWitness: {
-        leadId: stored.sealed.id,
-        kisSnapshotId: sealedLead!.kisSnapshotId!,
-        admitClass: 'safety_blocked_destructive',
-        rejectCode: sealedLead!.reasonCode!,
-      },
-    }),
-    'test-model',
-    () => false,
-  )
+  const { origin, method, pathTemplate, operationKey } = stored.sealed
+  const promoted = insertSourceEvidencedRow(storage, runId, {
+    ...{ sourceLeadRef: stored.sealed.id, origin, method, pathTemplate, operationKey },
+    vulnerabilityCase: ARGUED,
+    wireWitness: {
+      kisSnapshotId: sealedLead!.kisSnapshotId!,
+      admitClass: 'safety_blocked_destructive',
+      rejectCode: sealedLead!.reasonCode!,
+    },
+  })
   const list = () => leadsRpc.listVerificationLeads(ctx, { runId, includeInternal: true })
   const internalIds = () => list().internalLeads?.map(l => l.leadId)
   assert.deepEqual(internalIds(), [stored.explore.id])

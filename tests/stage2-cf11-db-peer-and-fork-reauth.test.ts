@@ -333,6 +333,12 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
 const loginsOf = (seen: readonly Seen[]) => seen.filter(s => s.line === 'POST /api/login').length
 
 describe('a session that expires inside a lab fork', () => {
+  /** The `sid`s of the host's identity baseline (`broker-identity-baseline.ts`): each persona, a visitor, and again. */
+  const identityReads = (liveSid: (who: 'alice' | 'bob') => string | null) => {
+    const round = [liveSid('alice'), liveSid('bob'), null]
+    return [...round, ...round]
+  }
+
   it('re-logs in on the fork alone and leaves the live session byte-identical', async t => {
     const { live, fork, dial, send, liveSid, custody } = await forkedRun(t)
     const [sid, before] = [liveSid('alice'), custody('alice')]
@@ -356,12 +362,13 @@ describe('a session that expires inside a lab fork', () => {
     assert.deepEqual(live.writes, [])
     assert.deepEqual(custody('alice'), before)
 
-    // The same round's live hop: the live credential, no re-login, and no cookie the fork issued.
+    // The same round's live hop: the live credential, no re-login, and no cookie the fork issued. Before the run's first
+    // persona hop on the live target the host reads the verify page as every caller, twice.
     const back = await send('alice', 'GET', '/api/notes/alice')
     assert.equal(back.status, 200, back.body)
     assert.deepEqual(
       live.seen.map(s => [s.line, s.sid]),
-      [['GET /api/notes/alice', sid]],
+      [...identityReads(liveSid).map(s => ['GET /api/me', s]), ['GET /api/notes/alice', sid]],
     )
   })
 
@@ -407,7 +414,7 @@ describe('a session that expires inside a lab fork', () => {
     assert.equal((await send('alice', 'GET', '/api/me')).status, 200)
     assert.deepEqual(
       live.seen.map(s => s.sid),
-      [sid],
+      [...identityReads(liveSid), sid],
     )
   })
 

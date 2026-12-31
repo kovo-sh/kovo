@@ -395,6 +395,7 @@ describe('page hops with no round exchange', () => {
   const clean = {
     ...{ url: new URL('/poll?t=1&t=2', ORIGIN), persona: 'viewer', method: 'POST', headers },
     body: { kind: 'text', text: '{"seen":true}' } as const,
+    resourceType: 'fetch',
   }
   test('a clean uncommittable, unanswered or static hop never unseals', async () => {
     const r = openRound()
@@ -436,6 +437,7 @@ describe('page hops with no round exchange', () => {
 
 describe('when, and by whose page, a breach was sent', () => {
   const none = { headers: asRawCallerHeaders({}), body: { kind: 'none' } } as const
+  const LOST = { persona: 'viewer', method: 'GET', resourceType: 'fetch' } as const
   /** `persona`'s page is answered a top-level document the run recorder filed as `ref`. */
   const show = (r: ReturnType<typeof openRound>, persona: string, ref: string) => {
     const url = new URL(`/posts/${ref}`, ORIGIN)
@@ -495,7 +497,7 @@ describe('when, and by whose page, a breach was sent', () => {
   test('only a static resource is exempt: another send of the judged page still unseals', async () => {
     const lost = await planted()
     const sentAtMs = Date.now()
-    show(lost.r, 'viewer', 'judged').onUnrecorded({ ...lost.avatar, sentAtMs })
+    show(lost.r, 'viewer', 'judged').onUnrecorded({ ...LOST, ...lost.avatar, sentAtMs })
     assert.deepEqual(egressIn(lost.r, lost.write), uncommitted)
     const socket = await planted()
     show(socket.r, 'viewer', 'judged').onExposedSocketFrame([socket.r.mint.nonce])
@@ -505,7 +507,7 @@ describe('when, and by whose page, a breach was sent', () => {
   test('a request sent before the execution and lost after it unseals; one sent after it does not', async () => {
     const { r, write, avatar } = await planted()
     const sentAtMs = Date.now() - 1_000
-    show(r, 'admin', 'other').onUnrecorded({ ...avatar, sentAtMs })
+    show(r, 'admin', 'other').onUnrecorded({ ...LOST, ...avatar, sentAtMs })
     assert.deepEqual(egressIn(r, write, sentAtMs), uncommitted, 'the very same millisecond counts')
     assert.equal(egressIn(r, write, sentAtMs - 1).kind, 'sealed')
   })

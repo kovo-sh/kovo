@@ -10,6 +10,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   readSignInRequest,
   type SignInDestination,
@@ -39,6 +40,7 @@ import {
   tokenMisusesOf,
   type Misuse,
 } from './helpers/firebase-sign-in-misuse.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const API = 'https://identitytoolkit.googleapis.com/v1/'
 const OLD = 'https://www.googleapis.com/identitytoolkit/v3/relyingparty/'
@@ -80,7 +82,7 @@ function browserOf(
   }
 }
 const signInBrowser = (lab: FirebaseLab, typed: () => TypedFirebaseAccount | null) =>
-  browserOf(lab, { kind: 'sign_in', typed })
+  browserOf(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed })
 const callsOf = (lab: FirebaseLab) =>
   lab.arrived.map(({ path, status }) => `${path.split('?')[0]?.split(/[/:]/).at(-1)} ${status}`)
 
@@ -212,7 +214,11 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     // A run knows the passwords and tokens of all its accounts.
     const passwords = [ADA.password, BOB.password]
     const secrets = [...passwords, tokens.idToken, tokens.refreshToken]
-    const send = browserOf(lab, { kind: 'scan', passwords: () => passwords }, secrets)
+    const send = browserOf(
+      lab,
+      scanBrowser(() => passwords),
+      secrets,
+    )
     const lookup = await send(post(`${API}accounts:lookup`, { idToken: tokens.idToken }))
     assert.equal(JSON.parse(lookup.text).users[0].localId, ADA.localId)
     assert.equal((await send(read(`${API}projects`))).status, 200)
@@ -295,7 +301,7 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     )
     const passwords = () => [ADA.password]
     const secrets = [ADA.password, idToken, refreshToken]
-    await refusesAll(lab, browserOf(lab, { kind: 'scan', passwords }, secrets), [itself('scan')])
+    await refusesAll(lab, browserOf(lab, scanBrowser(passwords), secrets), [itself('scan')])
     await refusesAll(lab, browserOf(lab, { kind: 'no_account' }, secrets), [itself('nobody')])
     for (const asked of signed) assert.equal((await send(asked)).status, 200)
     assert.equal(lab.arrived.at(-1)?.headers.authorization, undefined)
@@ -327,7 +333,7 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     const token = { authorization: `Bearer ${body.idToken}` }
     for (const browser of [
       { kind: 'no_account' },
-      { kind: 'scan', passwords: () => [ADA.password] },
+      scanBrowser(() => [ADA.password]),
     ] satisfies FirebaseBrowser[])
       for (const one of asked)
         for (const headers of [one.headers, { ...one.headers, ...token }]) {

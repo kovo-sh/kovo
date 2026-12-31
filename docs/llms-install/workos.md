@@ -32,8 +32,8 @@ WorkOS's cookies, so a page that is loaded anew may ask for the sign-in again.
 ```
 
 - `redirectUris` are the callback addresses of the app. A path is one on the app's address in the lab; a whole address stays as it is.
-  WorkOS compares them to the letter, and so does the lab. An address of a second app service has the name the lab file gives it:
-  `http://${KOVO_HOST_API}:4000/callback` for service `api`. That fits every folder.
+  WorkOS compares them to the letter, and so does the lab. An address of another service of the lab has the variable of that service for its host, as in
+  `http://${KOVO_HOST_ADMIN}:4000` for service `admin`: that fits every folder, and a boot refuses any other variable there.
 - `signOutUris` are the addresses a sign-out may lead to (`returnTo` in the app's code), written the same way. The first one is for a
   sign-out that names none. Without `signOutUris` that is the app's front page.
 - `webOrigins` is WorkOS's list under "Configure CORS": whose pages may call it from the browser. Leave it out when only the app's own

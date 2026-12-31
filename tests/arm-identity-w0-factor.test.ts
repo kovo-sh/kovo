@@ -34,6 +34,7 @@ import {
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import {
+  PLAIN_CARRIER,
   requestFactors,
   substituteVaultPlaceholders,
   type SecretPlaceholderCustody,
@@ -237,7 +238,7 @@ test('a factors_only substitution refuses vault and disposable secrets itself, b
   }
   const substitute = (plane: 'factors_only' | 'substitute_vault', text: string) =>
     substituteVaultPlaceholders(
-      ...([plane, [custody], text, 'http://127.0.0.1:9'] as const),
+      ...([plane, [custody], PLAIN_CARRIER, text, 'http://127.0.0.1:9'] as const),
       requestFactors('draw', OWNER_SENDER),
     )
   for (const text of ['__PASSWORD__', 'otp=__FACTOR__&p=__PASSWORD__'])

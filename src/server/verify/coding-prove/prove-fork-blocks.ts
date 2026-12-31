@@ -566,7 +566,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
         : ({
             kind: 'exchange',
             exchange: await withRateLimitControlSlot(slot, () =>
-              runDiffPhaseAlone(diff, slot === 'afterRead' ? slot : 'control', fn, receipt),
+              runDiffPhaseAlone(diff, slot === 'afterRead' ? slot : 'control', fn, receipt, slot),
             ),
           } as const)
     const after = await readAround(observe)
@@ -612,7 +612,7 @@ export function createKovoPhaseBlocks({ prove }: KovoPhaseBlocksDeps): KovoPhase
               ran.recorded.length === 1 && !p.controls.has(DEFAULT_CONTROL)
                 ? ran.recorded[0]!
                 : null
-            return unboxRealmValue(ran.value)
+            return ran.value
           }),
         )
       }),

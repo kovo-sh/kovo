@@ -286,7 +286,7 @@ test('code from before this record, which gets it among the others, reads the sa
     findOrphanedReviews(later, Date.now(), () => null),
     [],
   )
-  const ledger = { openP0: [], reviewErrors: [], pending: [], malformed: 0 }
+  const ledger = { openP0: [], backlogP0: [], reviewErrors: [], pending: [], malformed: 0 }
   // The proof's release is no reviewed head.
   const blockers = releaseBlockers({ main: s.release, ledger, records: later })
   assert.deepEqual(blockers, [{ kind: 'unreviewed_head', sha: s.release }])

@@ -11,6 +11,7 @@
  * leg is re-judged by the run's bound kernel (`evaluateResourceScopedRbac`). A slot the round does not carry fails closed with a classified code.
  */
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'
 import {
   PREMISE_GAP_KEPT_OPEN_COUNTER,
@@ -47,7 +48,7 @@ import {
   authzRoundFacts,
   type ProofRoundEnvelope,
 } from './prove-round-envelope.ts'
-import { isJudgeableDenial, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
+import { isJudgeableDenial, rbacDeletionOf, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 import {
   carriedMarkerOf,
@@ -529,6 +530,15 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   if (tenantGlobalAsymmetric(i.tenantGlobalWitnesses, probe.actorPersona, sup.actorPersona, r2))
     return { kind: 'not_applicable', reason: 'tenant_global_asymmetric' }
   i.onCounter(RESOURCE_RBAC_SCOPED_DOMINANCE_BOUND)
+  if (rbacDeletionOf(i.envelope, probe, 'resource_scoped_rbac') !== null) {
+    const quiesceReject = quiesceWindowReject(
+      i.quiesce(i.exchanges),
+      isWrite(probe) ? 'write' : 'read',
+    )
+    if (quiesceReject !== null) return reject('origin_quiesce_unproven', 'origin_not_quiesced')
+    i.onCounter('coding_prove.resource_rbac.attested_deletion')
+    return reject(EFFECT_POLICY_OPEN, EFFECT_POLICY_OPEN)
+  }
   const slots = selectSlots(i, sup, r2)
   if (typeof slots === 'string')
     return slots === 'resource_custody_unbound' || slots === 'readback_unbound'

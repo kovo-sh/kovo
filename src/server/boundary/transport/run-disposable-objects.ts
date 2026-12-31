@@ -9,7 +9,8 @@
  * - tainted collections: a read whose IDs the host could not see (a cut or undecodable body, a rounded big-integer ID)
  *   may have shown any row of its path, so a `200` / `202` there may name an existing row (find-or-create) and binds only
  *   an echoed round mint;
- * - created objects: `<collectionPath>/<resourceId>` bound only from a host-recorded create exchange.
+ * - created objects: `<collectionPath>/<resourceId>` bound only from a host-recorded create exchange. One row may answer
+ *   under several names (a row number, a public ID, its `Location`): they bind together or, if one was known, not at all.
  *
  * `lookup` fails closed (`not_disposable`) on any ambiguity: non-canonical paths, worker globs, nested concrete IDs
  * below the created object, and any baseline-tainted target ID.
@@ -76,10 +77,36 @@ interface CreatedObject {
   readonly collectionPath: string
   readonly resourceId: string
   readonly createdByExchangeId: string
+  /** Every name bound for the same row, `resourceId` included: a baseline hit on one refuses them all. */
+  readonly names: readonly string[]
+}
+
+interface ObjectAddress {
+  readonly collection: readonly string[]
+  readonly resourceId: string
+}
+
+/** One row a create answer may have created. All its names are judged together, never one by one. */
+interface CreateClaim {
+  /** What the row is called, verbatim (also a name no path can carry). */
+  readonly names: readonly string[]
+  /** Where the row can be written to. */
+  readonly addresses: readonly ObjectAddress[]
+  /** Every self-ID shown beside those names: perhaps another name of the row, perhaps its owner's. */
+  readonly shown: readonly string[]
+  /** A self-ID beside those names was rounded, so the host cannot tell which row it names. */
+  readonly rounded: boolean
 }
 
 interface OriginCustody {
   readonly baselineIds: Set<string>
+  /**
+   * Every segment of a path that was read, of any shape (monotone): the last may be a row's ID, or only a word. Not the
+   * ID of an object the run had created: tables count alike, so the next collection may hand out the same number.
+   */
+  readonly readSegments: Set<string>
+  /** Every path that was read, and each path above it (monotone): what stood there before a create is not the run's. */
+  readonly readPaths: Set<string>
   /** Collection paths read without seeing every ID (monotone). */
   readonly taintedCollections: Set<string>
   /** Keyed by `<collectionPath>/<resourceId>`. */
@@ -104,14 +131,13 @@ function isSelfIdKey(key: string): boolean {
   }
 }
 
-function idValue(value: unknown): string | null {
-  if (typeof value === 'string') return isConcreteApprovalIdSegment(value) ? value : null
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value)
-  return null
-}
-
-function isJsonRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+/**
+ * An ID under a self-ID key needs no familiar shape (`eb47467206` and a slug name an object as a UUID does), only to be
+ * one path segment as it stands: anything else could name another path.
+ */
+function isOnePathSegment(id: string): boolean {
+  const segments = pathnameSegments(`/${id}`)
+  return segments?.length === 1 && segments[0] === id
 }
 
 /** Whatever `obj` holds under its own self-ID keys. */
@@ -120,9 +146,15 @@ const ownSelfIdFields = (obj: Record<string, unknown>): unknown[] =>
     .filter(isSelfIdKey)
     .map(key => obj[key])
 
-/** Self-ID values held directly by `obj` (own properties). */
+/**
+ * Self-IDs held directly by `obj`, verbatim and of any shape (a slug is an ID too). A number the decode may have rounded
+ * names no object.
+ */
 const ownSelfIds = (obj: Record<string, unknown>): string[] =>
-  ownSelfIdFields(obj).flatMap(value => idValue(value) ?? [])
+  ownSelfIdFields(obj).flatMap(value => {
+    if (typeof value === 'string') return value === '' ? [] : [value]
+    return Number.isSafeInteger(value) ? [String(value)] : []
+  })
 
 /** Breadth-first walk over every JSON object in `root`, one object depth at a time (arrays are transparent). */
 function objectLayers(root: unknown): Record<string, unknown>[][] {
@@ -149,21 +181,9 @@ function objectLayers(root: unknown): Record<string, unknown>[][] {
   return layers
 }
 
-/** Every self-ID value at any object depth (read taint). */
-function allSelfIds(root: unknown): string[] {
-  return objectLayers(root).flatMap(layer => layer.flatMap(ownSelfIds))
-}
-
-/**
- * Every object ID a decoded response served, verbatim and of any shape (a slug is an ID too): for exact comparison only.
- * A number the decode may have rounded names no object.
- */
+/** Every object ID a decoded response served, at any depth and verbatim: for exact comparison only. */
 export function servedObjectIdsOf(json: unknown): string[] {
-  const fields = objectLayers(json).flatMap(layer => layer.flatMap(ownSelfIdFields))
-  return fields.flatMap(value => {
-    if (typeof value === 'string') return value === '' ? [] : [value]
-    return Number.isSafeInteger(value) ? [String(value)] : []
-  })
+  return objectLayers(json).flatMap(layer => layer.flatMap(ownSelfIds))
 }
 
 /** Does `obj` itself hold a self-ID number the JSON decode may have rounded? */
@@ -184,7 +204,7 @@ export function decodedIdReading(json: unknown): ResponseIdReading {
 function observedIds(response: ResponseIdReading): { ids: string[]; complete: boolean } {
   switch (response.kind) {
     case 'decoded':
-      return { ids: allSelfIds(response.json), complete: !response.inexactIds }
+      return { ids: servedObjectIdsOf(response.json), complete: !response.inexactIds }
     case 'empty':
     case 'opaque_binary':
       return { ids: [], complete: true }
@@ -196,18 +216,41 @@ function observedIds(response: ResponseIdReading): { ids: string[]; complete: bo
 }
 
 /**
- * The created object's ID: the self-IDs at the SHALLOWEST object depth holding any; the walk stops there. Fails closed
- * (`null`) unless that depth holds exactly one distinct ID (`{ item: {id}, owner: {id} }` is ambiguous). A rounded ID
- * counts as an ID the host cannot name: it stops the walk at its depth, and says nothing about a shallower one.
+ * Every name `obj` gives itself: one object may hold a row number and a public ID side by side. `uid` is often the
+ * owner's user ID, so it names the object only when no other key does.
  */
-function shallowestSelfId(root: unknown): string | null {
+function ownNames(obj: Record<string, unknown>): string[] {
+  const { uid, ...rest } = obj
+  const names = ownSelfIds(rest)
+  return names.length > 0 ? names : ownSelfIds({ uid })
+}
+
+interface AnsweredObject extends Pick<CreateClaim, 'names' | 'shown' | 'rounded'> {
+  /** The one JSON object holding the names, when there is only one. */
+  readonly holder: Record<string, unknown> | null
+}
+
+const NO_ANSWERED_OBJECT: AnsweredObject = { names: [], shown: [], rounded: false, holder: null }
+
+/**
+ * The created object: the self-IDs at the SHALLOWEST object depth holding any; the walk stops there. It has no names
+ * when several objects at that depth hold different IDs (`{ item: {id}, owner: {id} }` is ambiguous). A rounded ID counts
+ * as an ID the host cannot name: it stops the walk at its depth, and says nothing about a shallower one.
+ */
+function answeredObject(root: unknown): AnsweredObject {
   for (const layer of objectLayers(root)) {
-    if (layer.some(holdsInexactSelfId)) return null
-    const ids = new Set(layer.flatMap(ownSelfIds))
-    if (ids.size === 0) continue
-    return ids.size === 1 ? [...ids][0]! : null
+    const shown = layer.flatMap(ownSelfIds)
+    if (layer.some(holdsInexactSelfId)) return { names: [], shown, rounded: true, holder: null }
+    if (shown.length === 0) continue
+    const holders = layer.filter(obj => ownSelfIds(obj).length > 0)
+    if (holders.length === 1) {
+      const holder = holders[0]!
+      return { names: ownNames(holder), shown, rounded: false, holder }
+    }
+    const ids = [...new Set(shown)]
+    return { names: ids.length === 1 ? ids : [], shown, rounded: false, holder: null }
   }
-  return null
+  return NO_ANSWERED_OBJECT
 }
 
 function pathnameSegments(pathAndQuery: string): string[] | null {
@@ -240,6 +283,9 @@ function isRedirectCreateStatus(status: number): boolean {
   return status === 302 || status === 303
 }
 
+const createdIdsOf = (custody: OriginCustody): ReadonlySet<string> =>
+  new Set([...custody.created.values()].map(c => c.resourceId))
+
 /** Run-scoped ledger of host-attested, run-created disposable objects; disposed with the run. */
 export class RunDisposableObjectLedger {
   readonly #origins = new Map<string, OriginCustody>()
@@ -248,7 +294,10 @@ export class RunDisposableObjectLedger {
     const key = normalizeOriginKey(origin)
     let custody = this.#origins.get(key)
     if (!custody) {
-      custody = { baselineIds: new Set(), taintedCollections: new Set(), created: new Map() }
+      custody = {
+        ...{ baselineIds: new Set(), readSegments: new Set(), readPaths: new Set() },
+        ...{ taintedCollections: new Set(), created: new Map() },
+      }
       this.#origins.set(key, custody)
     }
     return custody
@@ -271,19 +320,23 @@ export class RunDisposableObjectLedger {
   recordReadExchange(exchange: DisposableReadExchange): void {
     if (!isSuccessfulRead(exchange.method, exchange.status)) return
     const custody = this.#custody(exchange.origin)
-    const createdIds = new Set([...custody.created.values()].map(c => c.resourceId))
+    const createdIds = createdIdsOf(custody)
     const segments = pathnameSegments(exchange.pathAndQuery) ?? []
     const observed = observedIds(exchange.response)
     if (!observed.complete) custody.taintedCollections.add(joinPath(segments))
     for (const id of [...segments.filter(isConcreteApprovalIdSegment), ...observed.ids]) {
       if (!createdIds.has(id)) custody.baselineIds.add(id)
     }
+    segments.forEach((segment, i) => {
+      if (!createdIds.has(segment)) custody.readSegments.add(segment)
+      custody.readPaths.add(joinPath(segments.slice(0, i + 1)))
+    })
   }
 
   /**
    * Binds the object a `POST` created: a same-origin `Location` `<collection>/<id>` under the `POST` path, the
-   * shallowest unambiguous response self-ID, and any round mint echoed as a response self-ID. Never binds a
-   * baseline-tainted ID, nor (round mints aside) a `200` / `202` answer in a tainted collection.
+   * shallowest unambiguous response self-IDs, and any round mint echoed as a response self-ID. The `Location` and the
+   * body name one row, so they make one claim (see {@link RunDisposableObjectLedger.#settle}).
    */
   recordCreateExchange(exchange: DisposableCreateExchange): void {
     if (exchange.method.toUpperCase() !== 'POST') return
@@ -291,37 +344,79 @@ export class RunDisposableObjectLedger {
     if (!jsonStatus && !isRedirectCreateStatus(exchange.status)) return
     const postSegments = pathnameSegments(exchange.pathAndQuery)
     if (postSegments === null) return
-    const custody = this.#custody(exchange.origin)
-    const bind = (collectionSegments: readonly string[], resourceId: string) => {
-      // A parent ID named by the POST route itself (`POST /api/items/7/archive`) is never the created object.
-      if (custody.baselineIds.has(resourceId) || postSegments.includes(resourceId)) return
-      const collectionPath = joinPath(collectionSegments)
-      const unseen =
-        mayNameExistingRow(exchange.status) && custody.taintedCollections.has(collectionPath)
-      if (unseen && !exchange.roundMints.includes(resourceId)) return
-      custody.created.set(`${collectionPath}/${resourceId}`, {
-        collectionPath,
-        resourceId,
-        createdByExchangeId: exchange.exchangeId,
+    const json = exchange.response.kind === 'decoded' ? exchange.response.json : undefined
+    const answer = answeredObject(json)
+    const { holder, ...claim } = answer
+    const underPost = (ids: readonly string[]): ObjectAddress[] =>
+      ids.filter(isOnePathSegment).map(resourceId => ({ collection: postSegments, resourceId }))
+    const target = this.#locatedObject(exchange, postSegments)
+    // `Location: /items/9/edit` beside `{ id: 9 }` is a page of the object, not another name of it.
+    const located = target && !answer.names.some(n => target.collection.includes(n)) ? [target] : []
+    const locatedNames = located.map(at => at.resourceId)
+    this.#settle(exchange, postSegments, {
+      ...claim,
+      names: [...answer.names, ...locatedNames],
+      addresses: [...located, ...(jsonStatus ? underPost(answer.names) : [])],
+    })
+    const mints = exchange.roundMints.filter(isConcreteApprovalIdSegment)
+    if (!jsonStatus || mints.length === 0) return
+    for (const obj of objectLayers(json).flat()) {
+      const shown = ownSelfIds(obj)
+      const echoed = mints.filter(mint => shown.includes(mint))
+      this.#settle(exchange, postSegments, {
+        names: [...ownNames(obj), ...echoed, ...(obj === holder ? locatedNames : [])],
+        addresses: underPost(echoed),
+        ...{ shown, rounded: holdsInexactSelfId(obj) },
       })
     }
-    const located = this.#locatedObject(exchange, postSegments)
-    if (located) bind(located.collection, located.resourceId)
-    if (!jsonStatus || exchange.response.kind !== 'decoded') return
-    const { json } = exchange.response
-    const selfId = shallowestSelfId(json)
-    if (selfId !== null) bind(postSegments, selfId)
-    if (exchange.roundMints.length === 0) return
-    const echoed = new Set(allSelfIds(json))
-    for (const mint of exchange.roundMints) {
-      if (echoed.has(mint) && isConcreteApprovalIdSegment(mint)) bind(postSegments, mint)
+  }
+
+  /**
+   * Binds every address of one claimed row, or none. A name the host knew before, or one the POST route itself holds
+   * (`POST /api/items/7/archive`), means the row stood there already: its other names are then baseline too, so a later
+   * answer showing only those cannot bind it either. Only a `201` or an echoed round mint says the row is new; without
+   * one, any known or rounded ID shown beside the names refuses the row as well (`uid` may be its public ID). A `200` /
+   * `202` in a tainted collection binds round mints only.
+   */
+  #settle(
+    exchange: DisposableCreateExchange,
+    postSegments: readonly string[],
+    claim: CreateClaim,
+  ): void {
+    const { names, addresses } = claim
+    if (addresses.length === 0) return
+    const custody = this.#custody(exchange.origin)
+    const isMint = (id: string) => exchange.roundMints.includes(id)
+    const saysNew = exchange.status === 201 || names.some(isMint)
+    const known = (id: string) => custody.baselineIds.has(id) || custody.readSegments.has(id)
+    const stoodBefore =
+      names.some(id => known(id) || postSegments.includes(id)) ||
+      addresses.some(at => custody.readPaths.has(joinPath([...at.collection, at.resourceId]))) ||
+      (!saysNew && (claim.rounded || claim.shown.some(known)))
+    if (stoodBefore) {
+      const createdIds = createdIdsOf(custody)
+      for (const id of names) {
+        if (!createdIds.has(id) && !postSegments.includes(id)) custody.baselineIds.add(id)
+      }
+      return
+    }
+    const unseen =
+      mayNameExistingRow(exchange.status) &&
+      addresses.some(at => custody.taintedCollections.has(joinPath(at.collection)))
+    const bound = addresses.filter(at => !unseen || isMint(at.resourceId))
+    const boundNames = bound.map(at => at.resourceId)
+    for (const { collection, resourceId } of bound) {
+      custody.created.set(joinPath([...collection, resourceId]), {
+        ...{ collectionPath: joinPath(collection), resourceId },
+        ...{ createdByExchangeId: exchange.exchangeId, names: boundNames },
+      })
     }
   }
 
   #locatedObject(
     exchange: DisposableCreateExchange,
     postSegments: readonly string[],
-  ): { collection: string[]; resourceId: string } | null {
+  ): ObjectAddress | null {
     if (exchange.locationHeader === null) return null
     let url: URL
     try {
@@ -333,7 +428,8 @@ export class RunDisposableObjectLedger {
     const segments = pathnameSegments(`${url.pathname}${url.search}`)
     if (segments === null || segments.length <= postSegments.length) return null
     const resourceId = segments.at(-1)!
-    if (!isConcreteApprovalIdSegment(resourceId)) return null
+    // A `201` names what it created; a redirect may lead to any page.
+    if (exchange.status !== 201 && !isConcreteApprovalIdSegment(resourceId)) return null
     const collection = segments.slice(0, -1)
     if (!postSegments.every((seg, i) => collection[i] === seg)) return null
     return { collection, resourceId }
@@ -341,7 +437,7 @@ export class RunDisposableObjectLedger {
 
   /**
    * Attests `pathAndQuery` targets a run-created object: `<collectionPath>/<resourceId>` followed only by non-ID
-   * action segments, with the resource ID not baseline-tainted. Anything else is {@link NOT_DISPOSABLE_TARGET}.
+   * action segments, with no name of the object baseline-tainted. Anything else is {@link NOT_DISPOSABLE_TARGET}.
    */
   lookup(origin: string, pathAndQuery: string): DisposableTargetAttestation {
     const segments = pathnameSegments(pathAndQuery)
@@ -352,9 +448,11 @@ export class RunDisposableObjectLedger {
       const created = custody.created.get(joinPath(segments.slice(0, end)))
       if (!created) continue
       const trailing = segments.slice(end)
-      if (custody.baselineIds.has(created.resourceId)) return NOT_DISPOSABLE_TARGET
-      if (trailing.some(isConcreteApprovalIdSegment)) return NOT_DISPOSABLE_TARGET
-      return { kind: 'disposable_run_created', ...created }
+      const { names, ...target } = created
+      if (names.some(name => custody.baselineIds.has(name))) return NOT_DISPOSABLE_TARGET
+      if (trailing.some(seg => isConcreteApprovalIdSegment(seg) || custody.baselineIds.has(seg)))
+        return NOT_DISPOSABLE_TARGET
+      return { kind: 'disposable_run_created', ...target }
     }
     return NOT_DISPOSABLE_TARGET
   }

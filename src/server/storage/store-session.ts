@@ -532,13 +532,21 @@ export class StoreSession extends StoreSessionArtifacts implements DbSession {
 
   protected applyDeadLetterAccounting(item: PendingExchangeWrite, error: string): void {
     const { runId, assignmentId } = item.row
-    this.client.prepare('UPDATE runs SET spent_requests = spent_requests + 1 WHERE id = ?').run(runId)
-    this.client.prepare('UPDATE assignments SET requests_used = requests_used + 1 WHERE id = ?').run(assignmentId)
+    this.bumpRequests(runId, assignmentId)
     this.runEvents.append(runId, 'broker.exchange_dead_letter', redact(item.eventMessage), {
       ...item.eventDetail,
       exchangeId: item.row.id,
       error: redact(error),
     })
+  }
+
+  private bumpRequests(runId: string, assignmentId: string): void {
+    this.client.prepare('UPDATE runs SET spent_requests = spent_requests + 1 WHERE id = ?').run(runId)
+    this.client.prepare('UPDATE assignments SET requests_used = requests_used + 1 WHERE id = ?').run(assignmentId)
+  }
+
+  chargeRequest(runId: string, assignmentId: string): void {
+    this.dbContext.write(() => this.bumpRequests(runId, assignmentId))
   }
 
   operate<Result extends { id: string }>(input: { requestId: string }, apply: () => Result): Result {

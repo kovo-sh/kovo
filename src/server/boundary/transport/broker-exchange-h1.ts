@@ -57,6 +57,7 @@ import {
   isDocumentNavigation,
 } from './broker-document-navigation.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
+import { carriedJarCookieCount, carriedLoginHeaders, loginRideOf } from './broker-token-alone.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
 import { redeemedHeaderNamesOf } from './broker-redeemed-admission.ts'
@@ -122,7 +123,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const req = withoutOmittedQuery(asked)
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
-      discardResponseCookies: req.discardResponseCookies === true,
+      discardResponseCookies: req.discardResponseCookies === true || req.hostTokenAlone === true,
+      crossSite: req.hostCrossSite ?? null,
+      identityBaseline: options.identityBaseline === true,
+      renewalProofOnlyCookies: options.renewalProofOnlyCookies ?? null,
+      companionProof: options.companionProof ?? null,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
@@ -297,7 +302,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       },
       'session-binding': async ctx => {
         const { prepared } = s
-        s.signal = boundSignal(ctx)
+        const bound = boundSignal(ctx)
+        s.signal = req.askedBy ? AbortSignal.any([bound, req.askedBy]) : bound
         s.ks = ctx.deps.killSwitch
         ;({
           initialOrigin: s.initialOrigin,
@@ -320,12 +326,20 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           prepared.resolvedPersonaHeaders,
           options.refreshedPersonaHeaders,
           s.extraSecrets,
+          s.signal,
           options.raceBurst,
         )
-        const held = s.effectivePersona.personaHeaders
+        const persona = grant.personas?.get(s.personaHandle ?? '')
+        const login = s.effectivePersona.personaHeaders
+        const held = carriedLoginHeaders(req, login, persona, s.effectivePersona)
         s.personaHeaders = hopPersonaHeaders(req, held)
         s.url = new URL(prepared.url.href)
-        s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
+        const isHostRead = options.renewalProof || options.identityBaseline || options.raceBurst
+        if (!isHostRead) await this.ensureIdentityBaseline(s, req, grant)
+        if (!req.hostTokenAlone)
+          s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
+        else if (req.pinnedJarSnapshot) deny('A hop that carries no cookie pins no jar snapshot.')
+        if (!isHostRead) await this.proveHopRenewal(s, req, grant)
 
         // Its own answer is the evidence: the page a redirect leads to is another request.
         if (req.hostOmitCredentialAtoms !== undefined) s.followRedirects = false
@@ -335,7 +349,18 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         s.activeMethod = req.method
         s.activeBody = prepared.preparedBody
         s.activeHeaders = { ...s.cleanHeaders }
-        s.includePersona = hopSpeaksForPersona(held, s.personaHeaders, s.jar?.cookies.size ?? 0)
+        const jarred = carriedJarCookieCount(req, s.jar?.cookies.values(), s.url)
+        // A cross-site request may present the persona's jar though none of its vault cookies rides.
+        const signedIn = req.hostCrossSite ? login : held
+        s.loginRide = loginRideOf(req, login, held, persona, jarred.leavesOut)
+        s.includePersona = hopSpeaksForPersona(signedIn, s.personaHeaders, jarred.carried)
+        const personaCookieRaw = headerCI(login ?? {}, 'cookie')
+        s.replaceableLogin =
+          s.includePersona || req.hostCrossSite
+            ? { personaCookieRaw, persona, login: s.effectivePersona }
+            : null
+        const partial = req.hostTokenAlone ?? req.hostCrossSite
+        if (partial !== undefined && !s.includePersona) s.personaHandle = undefined
       },
       'hop-preflight': ctx => {
         s.redirect = ctx.hop.index
@@ -346,6 +371,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         // Hard invariant: NEVER forward persona credentials across cross-origin redirects.
         if (s.isCrossOriginHop) {
           s.includePersona = false
+          s.replaceableLogin = null
           s.stripSensitiveHeaders = true
         }
       },
@@ -366,11 +392,14 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const atom = req.hostOnlyVaultAtom
         s.credentialPlace = this.credentialPlaceOf(s, req, grant, options)
         const place = s.credentialPlace?.place ?? 'both'
+        const onlyCookies = s.renewalProofOnlyCookies
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
           personaHeaders: Object.fromEntries(
             Object.entries(s.personaHeaders ?? {}).filter(([k]) =>
-              atom ? stagedWithVaultAtom(atom, k) : ridesAt(place, k),
+              atom
+                ? stagedWithVaultAtom(atom, k)
+                : ridesAt(place, k) && (onlyCookies === null || k.toLowerCase() === 'cookie'),
             ),
           ),
           outboundHeaders,
@@ -385,7 +414,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const personaCookieRaw = injected.personaCookieRaw
         s.vaultHeaderNames = injected.vaultHeaderNames
         // A companion may itself be a gate the anonymous replay lacks, so a lone vault atom rides without any.
-        const companionsRide = s.includePersona && atom === undefined && !isDocumentNavigation(req)
+        // Nor does any ride a proof hop: its cookie is the one credential the app may answer to.
+        const isLone = atom !== undefined || onlyCookies !== null
+        const companionsRide = s.includePersona && !isLone && !isDocumentNavigation(req)
         const persona = companionsRide ? grant.personas?.get(s.personaHandle ?? '') : undefined
         const sent = Object.keys(outboundHeaders)
         const companions = new Map<string, string>()
@@ -394,11 +425,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           companions.set(key.toLowerCase(), value)
         }
         s.companionHeaders = companions
-        if (s.prepared.syntheticAuthHeader && !s.stripSensitiveHeaders) {
+        const { syntheticAuthHeader } = s.prepared
+        if (syntheticAuthHeader && !s.stripSensitiveHeaders && onlyCookies === null) {
           this.setOutboundHeader(
             outboundHeaders,
-            s.prepared.syntheticAuthHeader.name,
-            s.prepared.syntheticAuthHeader.value,
+            syntheticAuthHeader.name,
+            syntheticAuthHeader.value,
           )
         }
 
@@ -409,6 +441,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           tokenAlone: place === 'token',
           isCrossSiteHop: s.isCrossSiteHop,
           activeMethod: s.activeMethod,
+          onlyCookies,
           deny,
         })
       },
@@ -448,6 +481,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const persona = grant.personas?.get(personaHandle ?? '')
     const asks = sent !== null && mayAskAfter(sent) && options.credentialPlace === undefined
     if (!asks || s.response.status !== 401 || !persona || !personaHeaders) return false
+    if (signal.aborted) return false
     if (
       options.raceBurst ||
       req.forkDial ||
@@ -513,7 +547,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       s.deadline,
       () => learnPlace(refused, read).catch(goneOr),
     )
-    return learned.kind === 'learned' && learned.place !== sent.place
+    return learned.kind === 'learned' && learned.place !== sent.place && !signal.aborted
   }
 
   /** What a `method` request of `persona` to `url` carries now, for a host check that sends none itself (outside any run). */
@@ -727,6 +761,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           plane: s.redirect === 0 ? req.egress.plane : 'broker_redirect',
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
+        // On the wire the app may act on it, whoever still waits for the answer.
+        if (req.askedBy) s.deadline = s.wireDeadline.arm(boundSignal(ctx), s.timeoutMs)
         const hopRawPath = s.redirect === 0 ? rawWirePathOf(s.prepared.target) : undefined
         ctx.hop.method = s.activeMethod
         if (s.redirect === 0) s.wireRequestBody = s.hopBody ?? null
@@ -763,7 +799,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         // Before the session is blamed: the app may only refuse a credential it does not expect there.
         if (await this.askCredentialPlace(s, req, grant, options)) {
           const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }
-          ctx.result = await this.executePreparedHttp(again, req, grant, s.signal, options)
+          ctx.result = await this.executePreparedHttp(again, req, grant, boundSignal(ctx), options)
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'the app takes other credentials there; exchange retried once',
@@ -779,7 +815,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           grant,
           options.reauthAttempted,
         )
-        if (refreshed?.kind === 'recovered') {
+        if (refreshed?.kind === 'recovered' && !s.signal.aborted) {
           const refreshedPrepared = {
             ...s.prepared,
             secrets: this.collectRequestSecrets(req, grant),
@@ -787,11 +823,17 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
               ? { servedGeneration: this.servedGenerationOf(grant, s.personaHandle) }
               : {}),
           }
-          ctx.result = await this.executePreparedHttp(refreshedPrepared, req, grant, s.signal, {
-            ...options,
-            reauthAttempted: true,
-            ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
-          })
+          ctx.result = await this.executePreparedHttp(
+            refreshedPrepared,
+            req,
+            grant,
+            boundSignal(ctx),
+            {
+              ...options,
+              reauthAttempted: true,
+              ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
+            },
+          )
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'persona re-authenticated; exchange retried once',

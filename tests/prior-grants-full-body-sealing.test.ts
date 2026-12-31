@@ -84,6 +84,7 @@ const dir = {
 function priorRunGrantsOf(hop: BrokerExchangeResult): readonly TenancyCanaryExchange[] {
   const factLog = new HostFactLog()
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: { personas: new Map() },
     count: () => undefined,
     factLog,

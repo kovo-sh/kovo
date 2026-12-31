@@ -27,7 +27,7 @@ import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
-import { FORK_MEMBER } from './sdk-fork-spec.ts'
+import { COLD_RESTART_MEMBER, FORK_MEMBER } from './sdk-fork-spec.ts'
 import { PHASE_BLOCK_MEMBERS } from './sdk-prove-spec.ts'
 import { renderSupportDeclarations } from './sdk-support-declarations.ts'
 import {
@@ -416,6 +416,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "from `kovo.mint('mutationCanary', { format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
   ),
   fork: FORK_MEMBER,
+  coldRestart: COLD_RESTART_MEMBER,
   crossSite: CROSS_SITE_MEMBER,
   targetLogs: TARGET_LOGS_MEMBER,
   ...PHASE_BLOCK_MEMBERS,

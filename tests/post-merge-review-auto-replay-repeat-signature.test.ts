@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync, type spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -88,11 +88,15 @@ test('same signature twice: one terminal line + row, no third replay, listed as 
   assert.equal(f.rows('review_replay_stopped').length, 1)
   assert.equal(f.rows('review_started').length, 3, 'no replay claim was ledgered')
 
+  writeFileSync(join(f.dir, 'coord-backlog.jsonl'), '')
   const cli = (...a: string[]) =>
     spawnSync(
       process.execPath,
       ['scripts/check-post-merge-review.mts', ...a, '--state-dir', f.dir],
-      { encoding: 'utf8', env: { ...process.env, KOVO_GATE_STATE_DIR: f.dir } },
+      {
+        encoding: 'utf8',
+        env: { ...process.env, KOVO_STATE_DIR: f.dir, KOVO_GATE_STATE_DIR: f.dir },
+      },
     )
   const list = cli('--list-open')
   assert.equal(list.status, 0, list.stderr)

@@ -10,17 +10,20 @@
  *    completion order still stands.
  * 3. A browser hop aborted before broker admission settles in `queued` with no trace; one aborted after admission
  *    stays an abandoned overlap span.
+ * 4. A retest hears the requests its run sends meanwhile (`scan-dispatch-feed.ts`), and of no other run.
  *
  * Defensive QA verification only: in-memory host facts, no network.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 
 import {
   openBrowserHopDispatch,
   type BrowserHopDispatch,
 } from '../src/server/boundary/browser/wire-tap-dispatch-span.ts'
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
+import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
+import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import type { SeamCounter } from '../src/server/core/ports/run-graph.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
@@ -35,8 +38,11 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { retestFactLogOf } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { hearScanDispatches, shareScanDispatches } from '../src/server/verify/scan-dispatch-feed.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -83,6 +89,7 @@ const windowOf = (log: HostFactLog) =>
   proofOf(
     proveOriginQuiesceWindow(recorded(log), ROUND, judgedQuiesceSpan(ROUND), {
       inScopeOrigins: new Set(),
+      signInCredit: NO_SIGN_IN_CREDIT,
       leaseWindowOf: HOP_LEASE,
     }),
   )
@@ -119,6 +126,7 @@ function browserRun() {
   const counters: SeamCounter[] = []
   let n = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: { personas: new Map(), scopePolicy },
     count: name => counters.push(name),
     factLog: log,
@@ -193,6 +201,91 @@ describe('browser pre-send dispatch spans on the run ledger', () => {
     asset.settle()
     assert.deepEqual(originDispatchLedgerOf(run.log).unrecorded(), [])
     assert.deepEqual(run.counters, [])
+  })
+})
+
+describe('a finding tried again while the run goes on', () => {
+  /** The retest's own list, joined to its run as `retestPersistedProveArtifact` joins it. */
+  const retestOf = (t: TestContext, runId: string): HostFactLog => {
+    const again = retestFactLogOf({ personas: new Map() })
+    t.after(hearScanDispatches(runId, again))
+    return again
+  }
+  const verdictOf = (log: HostFactLog) => originQuiesceReject(windowOf(log), 'write')
+
+  it('hears of the write that a page of the run makes meanwhile', t => {
+    const run = browserRun()
+    t.after(shareScanDispatches('ep-w0-run', run.log))
+    const again = retestOf(t, 'ep-w0-run')
+    probeHop(again, 'a1', 'POST', '/api/items')
+    const hop = run.openHop()
+    hop.onQuiesceAdmitted()
+    probeHop(again, 'a2', 'GET', '/api/items/it-1')
+    hop.settle()
+    assert.equal(originDispatchLedgerOf(run.log).unrecorded().length, 1, 'the run knows of it')
+    assert.equal(originQuiesceReject(windowOf(again), 'write'), 'foreign_mutations_in_window')
+  })
+
+  it('hears of a write the app answered, of a worker whose scan joined after the retest', t => {
+    const again = retestOf(t, 'ep-w0-late')
+    const scan = new HostFactLog()
+    t.after(shareScanDispatches('ep-w0-late', scan))
+    probeHop(again, 'a1', 'POST', '/api/items')
+    probeHop(scan, 's1', 'POST', '/api/reset')
+    probeHop(again, 'a2', 'GET', '/api/items/it-1')
+    assert.deepEqual(originDispatchLedgerOf(scan).unrecorded(), [], 'the run has its fact')
+    assert.equal(verdictOf(again), 'foreign_mutations_in_window')
+  })
+
+  it('hears of a write already on the wire when it begins, and of one no barrier admitted', t => {
+    for (const isAdmitted of [true, false]) {
+      const runId = `ep-w0-wire-${isAdmitted}`
+      const scan = new HostFactLog()
+      t.after(shareScanDispatches(runId, scan))
+      const write = originDispatchLedgerOf(scan).dispatch(ORIGIN, 'POST', { kind: 'canonical' })
+      if (isAdmitted) write.admitted()
+      const again = retestOf(t, runId)
+      probeHop(again, 'a1', 'POST', '/api/items')
+      probeHop(again, 'a2', 'GET', '/api/items/it-1')
+      const [exchangeId, pathAndQuery] = ['s1', '/api/reset']
+      const hop = { exchangeId, pathAndQuery, method: 'POST', origin: ORIGIN, status: 200 }
+      write.recorded(scan.recordExchange(hop))
+      write.settle()
+      assert.equal(verdictOf(again), 'foreign_mutations_in_window', runId)
+    }
+  })
+
+  it('clean twins: a write before or after it, a read, a refused hop, a fork, another run', t => {
+    const scan = new HostFactLog()
+    t.after(shareScanDispatches('ep-w0-quiet', scan))
+    const other = new HostFactLog()
+    t.after(shareScanDispatches('ep-w0-other', other))
+    const again = retestOf(t, 'ep-w0-quiet')
+    const ledger = originDispatchLedgerOf(scan)
+    probeHop(scan, 's1', 'POST', '/api/reset')
+    probeHop(again, 'a1', 'POST', '/api/items')
+    probeHop(scan, 's2', 'GET', '/api/items')
+    ledger.dispatch(ORIGIN, 'POST', { kind: 'canonical' }).settle() // refused at the barrier
+    const dial = { forkId: 'kovo_fork_1' } as RuntimeForkDial
+    const onFork = ledger.dispatch(ORIGIN, 'POST', egressUniverseOf(dial))
+    onFork.admitted()
+    onFork.settle()
+    probeHop(other, 'o1', 'POST', '/api/reset')
+    probeHop(again, 'a2', 'GET', '/api/items/it-1')
+    probeHop(scan, 's3', 'POST', '/api/reset')
+    assert.equal(verdictOf(again), null)
+  })
+
+  it('a retest with no active scan, or whose scan has ended, has only its own requests', t => {
+    const scan = new HostFactLog()
+    shareScanDispatches('ep-w0-ended', scan)()
+    const again = retestOf(t, 'ep-w0-ended')
+    probeHop(again, 'a1', 'POST', '/api/items')
+    probeHop(scan, 's1', 'POST', '/api/reset')
+    probeHop(again, 'a2', 'GET', '/api/items/it-1')
+    assert.deepEqual(originDispatchLedgerOf(again).unrecorded(), [])
+    assert.equal(originDispatchLedgerOf(again).mode, 'serial_retest')
+    assert.equal(verdictOf(again), null)
   })
 })
 

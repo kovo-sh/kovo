@@ -916,6 +916,9 @@ test('every call of the Management API wants a good token and the right', t => {
       ...(['DELETE', 'organizations/org_1/invitations/uinv_1'] as const),
       'any of: delete:organization_invitations',
     ],
+    ['GET', 'guardian/factors', 'any of: read:guardian_factors'],
+    ['GET', 'users/auth0%7Cbob/authentication-methods', 'any of: read:authentication_methods'],
+    ['GET', 'organizations/org_1/enabled_connections', 'any of: read:organization_connections'],
   ]
   const before = lab.issued().length
   const good: string = parse(serverAnswer(lab))['access_token']
@@ -1189,6 +1192,7 @@ const ORGANIZATION_RIGHTS = [
   ...['member', 'member_role', 'invitation'].flatMap(what =>
     ['read', 'create', 'delete'].map(verb => `${verb}:organization_${what}s`),
   ),
+  ...['read:organization_connections', 'read:guardian_factors', 'read:authentication_methods'],
 ]
 /** Ada is an admin of the first organization, Bob a viewer of the second, and Cleo is in none. */
 const B2B = {
@@ -1323,6 +1327,48 @@ test('the calls of an app with pages for the members and settings of an organiza
   })
 })
 
+test('second factors and company sign-in: an app may ask, and the lab has none', t => {
+  const { api, first, ada } = b2bLab(t)
+  const factors = api('GET', 'guardian/factors')
+  assert.equal(factors.status, 200)
+  assert.equal(factors.said.length, 9)
+  assert.ok(factors.said.every((factor: Tokens) => factor['enabled'] === false && factor['name']))
+
+  const methods = `users/${encodeURIComponent(ada)}/authentication-methods`
+  const connections = (id: string) => `organizations/${id}/enabled_connections`
+  // As Auth0's library asks.
+  const page = 'page=0&per_page=50&include_totals=true'
+  assert.deepEqual(api('GET', methods), { status: 200, said: [] })
+  assert.deepEqual(api('GET', `${methods}?${page}`).said, {
+    ...{ start: 0, limit: 50, total: 0, authenticators: [] },
+  })
+  assert.equal(api('GET', `${methods}?per_page=0`).status, 200)
+
+  const userStore = {
+    connection_id: 'con_KovoLabUserStore',
+    assign_membership_on_login: false,
+    is_signup_enabled: false,
+    connection: { name: 'Username-Password-Authentication', strategy: 'auth0' },
+  }
+  const made = api('POST', 'organizations', { name: 'acme' }).said
+  for (const { id } of [first, made])
+    assert.deepEqual(api('GET', connections(id)), { status: 200, said: [userStore] })
+  assert.deepEqual(api('GET', `${connections(first.id)}?${page}`).said, {
+    ...{ start: 0, limit: 50, total: 1, enabled_connections: [userStore] },
+  })
+  assert.deepEqual(api('GET', `${connections(first.id)}?page=1`).said, [])
+
+  const noUser = api('GET', 'users/auth0%7Cnobody/authentication-methods')
+  assert.deepEqual(refusal(noUser), [404, 'inexistent_user'])
+  const noOrganization = [404, 'The organization does not exist.']
+  assert.deepEqual(refusal(api('GET', connections('org_0'))), noOrganization)
+  for (const path of [
+    ...['guardian/factors?page=0', `${methods}?type=phone`],
+    ...[`${connections(first.id)}?per_page=0`, `${connections(first.id)}?from=x`],
+  ])
+    assert.deepEqual(refusal(api('GET', path)), [400, 'invalid_query_string'], path)
+})
+
 test('organizations and members through the Management API', async t => {
   const { lab, api, first, second, admin, viewer, ada } = b2bLab(t)
   const bob = 'auth0|bob'
@@ -1451,11 +1497,15 @@ test('organizations and members through the Management API', async t => {
     lab.log.length = 0
     for (const [method, path] of [
       ['DELETE', own],
-      ['GET', `${own}/enabled_connections`],
       ['POST', `${own}/enabled_connections`],
+      ['PATCH', `${own}/enabled_connections/con_KovoLabUserStore`],
+      ['DELETE', `${own}/enabled_connections/con_KovoLabUserStore`],
       ['GET', `${own}/invitations/uinv_0`],
       ['GET', 'connections/con_0/scim-configuration'],
-      ['GET', 'users/auth0%7Cada/authentication-methods'],
+      ...['POST', 'PUT', 'DELETE'].map(
+        method => [method, 'users/auth0%7Cada/authentication-methods'] as const,
+      ),
+      ['PUT', 'guardian/factors/sms'],
       ['POST', 'guardian/enrollments/ticket'],
     ] as const) {
       assert.equal(api(method, path).status, 404, path)
@@ -1636,6 +1686,44 @@ test('changes stay over a restart, and a clone has its own', async t => {
   })
 })
 
+test('the boot check passes after the app removed the first user, then every one, also over a restart', async t => {
+  const { lab, api } = b2bLab(t)
+  /** The probe's questions, asked of the tenant itself instead of through the lab's gate. */
+  const docker = async (_args: string[], { input }: { input: Buffer }) => {
+    const send = ({ method, path, headers, body }: any) =>
+      lab.send(method, path, Object.entries<string>(headers), body ?? '')
+    const answers = JSON.parse(String(input)).checks.map((check: any) => {
+      const { token, leadsTo, headers } = check
+      let own = headers
+      if (token !== undefined) {
+        const got: string = parse(send(token))['access_token']
+        const altered = got.replace(/[^.]*$/, s => (s[0] === 'A' ? 'B' : 'A') + s.slice(1))
+        own = { ...headers, authorization: `Bearer ${token.alter ? altered : got}` }
+      }
+      const reply = send({ ...check, headers: own })
+      const location = reply.headers.find(([name]) => name === 'location')?.[1] ?? ''
+      return leadsTo === undefined ? reply.status : [reply.status, location]
+    })
+    return { code: 0, stdout: JSON.stringify(answers), stderr: '' }
+  }
+  const where = { kovoId: 'kovo', gateAddress: '127.0.0.1', caPem: null, timeoutMs: 1_000 }
+  const passes = async () => {
+    const proof = await labIdpCli.probeLabIdp({ docker }, { ...where, config: lab.config })
+    assert.equal(proof.kind, 'refuses_bogus', JSON.stringify(proof))
+    assert.ok(proof.checks.some((c: Tokens) => c['tried'].startsWith('a server token without')))
+  }
+  await passes()
+  // The tenant has no call that removes a client, a role or an organization; the members of one go with the users.
+  const users = (): string[] => api('GET', 'users').said.map((user: Tokens) => user['user_id'])
+  while (users().length > 0) {
+    assert.equal(api('DELETE', `users/${encodeURIComponent(users()[0]!)}`).status, 204)
+    await passes()
+  }
+  lab.restart()
+  await passes()
+  assert.deepEqual(users(), [])
+})
+
 test('the lab file: `management` numbers the roles, and a server needs no return address', t => {
   const read = (signIn: object) => {
     const repo = labRepo(t, { signIn })
@@ -1781,7 +1869,7 @@ test("a page of the app's own address may read the tenant's answers, and one of 
     forPage(lab.send('GET', '/.well-known/jwks.json', [['Origin', origin]]))
   for (const origin of [APP, elsewhere])
     assert.deepEqual(keys(listed, origin), { ...mayRead, 'access-control-allow-origin': origin })
-  assert.deepEqual(keys(withOrigins([]), APP), {}, 'nobody, so the answer is the same for all')
+  assert.deepEqual(keys(withOrigins([]), APP), mayRead, 'the address of its callback')
 
   // A lab booted before the setting existed: its state has none, and then no page reads.
   lab.restart(lab.config, state => {
@@ -1790,6 +1878,31 @@ test("a page of the app's own address may read the tenant's answers, and one of 
     return old
   })
   assert.deepEqual(keys(lab, APP), mayRead, 'the boot brings it')
+  const older = structuredClone(lab.config)
+  for (const provider of older.providers)
+    if (provider.kind === 'auth0') for (const client of provider.clients) delete client.webOrigins
+  lab.restart(older)
+  assert.deepEqual(keys(lab, APP), {}, 'nobody, so the answer is the same for all')
+
+  // A callback's address counts without a line in `webOrigins`, and only that address.
+  const vite = { ...spa, redirectUris: [`${elsewhere}/callback`] }
+  const byCallback = auth0Lab(t, { ...SIGN_IN, auth0: { ...TENANT, clients: [web, vite] } })
+  assert.deepEqual(byCallback.tenant.clients[1]?.webOrigins, [APP, elsewhere])
+  assert.deepEqual(keys(byCallback, elsewhere), {
+    ...mayRead,
+    'access-control-allow-origin': elsewhere,
+  })
+  for (const third of ['http://localhost:5174', 'https://localhost:5173', 'null'])
+    assert.deepEqual(keys(byCallback, third), { vary: 'Origin' }, third)
+
+  // A callback in an app's own scheme has no such address.
+  const repo = labRepo(t, { signIn: SIGN_IN })
+  const file = labIdpCli.readLabSignIn(repo)
+  labIdpCli.mintSignInClients(repo, file)
+  file.providers[0].clients[1].redirectUris = ['com.app-a://callback']
+  assert.deepEqual(labIdpCli.planLabIdp(repo, file, [APP]).providers[0].clients[1].webOrigins, [
+    APP,
+  ])
 })
 
 test('a malformed signIn.auth0 is refused, naming the field', t => {
@@ -1824,6 +1937,16 @@ test('a malformed signIn.auth0 is refused, naming the field', t => {
     refused(tenant({ clients: [{ ...clients[0], webOrigins }] }), /clients\[0\]\.webOrigins must/)
   for (const loginUri of ['', 'login', '//elsewhere.test', ['/login'], 'https://*.app-a.test/'])
     refused(tenant({ clients: [{ ...clients[0], loginUri }] }), /clients\[0\]\.loginUri must/)
+  const url = '${KOVO_APP_URL}/x'
+  for (const list of ['redirectUris', 'logoutUris', 'webOrigins'])
+    refused(
+      tenant({ clients: [{ ...clients[0], [list]: ['/', url] }] }),
+      new RegExp(`signIn\\.auth0\\.clients\\[0\\]\\.${list}\\[1\\] has \\$\\{KOVO_APP_URL\\}`),
+    )
+  refused(
+    tenant({ clients: [{ ...clients[0], loginUri: url }] }),
+    /clients\[0\]\.loginUri has \$\{KOVO_APP_URL\}, .*Only \$\{KOVO_HOST_<SERVICE>\} may/,
+  )
   refused(tenant({ clients: [{ name: 'web' }] }), /clients\[0\]\.redirectUris/)
   refused(tenant({ apis: [{ audience: MANAGEMENT }] }), /Management API are its `management`/)
   const [first] = clients

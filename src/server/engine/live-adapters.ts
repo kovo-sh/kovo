@@ -3,7 +3,7 @@
  * `providerPool`, `RequestBroker` (`live-egress.ts`), the pure `shell_exec` `WorkerShellPool` (no `/kovo-rpc`),
  * the coding prove host's custody ports, and native `Store` persistence + `FindingSink` + terminal run closure.
  */
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { runSettleGraceMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
@@ -65,6 +65,9 @@ import { LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED } from './live-role-denia
 import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
 import { llmConcurrencyGovernorTotals } from '../runtime/llm/llm-concurrency-governor.ts'
 import { bindBrokerOobCustody } from '../verify/coding-prove/oob/carrier-mint.ts'
+import { shareScanDispatches } from '../verify/scan-dispatch-feed.ts'
+import { listSignIns } from '../verify/scan-sign-in-marks.ts'
+import { deferRunCleanup } from '../run-disposers.ts'
 import type { HostExchangeCustodyMeta } from './exchange-custody-helpers.ts'
 import type { HostPassiveIntrospectBinding, V9Option7ExecutionSeam, V9SeamLlm } from './index.ts'
 import {
@@ -307,6 +310,8 @@ export function buildV9LiveSeam(
   })
   // PGI M3 (E2): the same vault custody per persona, bound beside the log as its prober identity port.
   bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
+  deferRunCleanup(run.id, `sign_in_marks:${randomUUID()}`, listSignIns(run.id, grant, factLog))
+  deferRunCleanup(run.id, `scan_dispatches:${randomUUID()}`, shareScanDispatches(run.id, factLog))
   const breaker = host.originBudgetBreaker
   const principalTiers = new Map<string, GridPrincipal['privilegeTier']>(
     principals.map(p => [p.id.trim().toLowerCase(), p.privilegeTier]),
@@ -364,6 +369,7 @@ export function buildV9LiveSeam(
         secrets,
         attribution: { workerId: assignment.id, ...(forkId !== undefined ? { forkId } : {}) },
       }).id,
+    chargeUnrecorded: () => host.storage.chargeRequest(run.id, assignment.id),
   })
 
   const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {

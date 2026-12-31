@@ -13,8 +13,8 @@ import type {
 } from './launch.ts'
 import type { BrowserInputFile, PlaywrightFilePayload } from './scoped-browser-types.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { tappedBodyOf } from './wire-tap-resource-types.ts'
+import { isSentBack, withoutMarkers } from './browser-credentials-mode.ts'
 import type {
   CapturedLiveRequestCustody,
   LiveContinueOverrides,
@@ -149,7 +149,7 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
   const view: ScopedLiveRequest = Object.freeze({
     url: () => g.scrub(request.url()),
     method: () => request.method(),
-    headers: () => scrubHeaders(g, request.headers()),
+    headers: () => scrubHeaders(g, withoutMarkers(request.headers())),
     postData: () => scrubNullable(g, request.postData()),
     postDataBuffer: () => {
       const bytes = request.postDataBuffer()
@@ -159,7 +159,7 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
   })
   if (g.requestCustody.kind === 'custodied') {
     const method = request.method().toUpperCase()
-    const rawHeaders = asRawCallerHeaders(request.headers())
+    const rawHeaders = withoutMarkers(request.headers())
     LIVE_REQUEST_CUSTODY.set(
       view,
       Object.freeze({
@@ -173,6 +173,30 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
     )
   }
   return view
+}
+
+/**
+ * Playwright `page.waitForResponse` for the answers of apps: the host's own one, by which it has Chromium show a request
+ * once more (`CredentialMarkers.sendBack`), stands for the answer to the request that follows it.
+ */
+export async function waitForAppResponse(
+  page: Pick<Page, 'waitForResponse'>,
+  matcher: Parameters<Page['waitForResponse']>[0],
+  options: LiveTimeoutOptions | undefined,
+): Promise<Response> {
+  let response = await page.waitForResponse(matcher, options)
+  while (isSentBack(response.request())) {
+    const asked = response.request()
+    const next = page.waitForResponse(r => r.request().redirectedFrom() === asked, options)
+    // It may have been answered before anybody waited for it.
+    const answered =
+      asked
+        .redirectedTo()
+        ?.response()
+        .then(r => r ?? next) ?? next
+    response = await Promise.race([next, answered])
+  }
+  return response
 }
 
 /** Playwright `page.waitForRequest` over a live page: every request a matcher or the script sees is a scrubbed view. */

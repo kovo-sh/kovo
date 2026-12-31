@@ -60,9 +60,17 @@ export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
 /** What a tapped hop's answer showed beside its status and `Location` template. */
 export function answerFactsOf(
   hop: RouteHop | undefined,
-): Pick<SurfaceAnswer, 'locationCarriesValue' | 'redirectTarget' | 'graphqlErrors'> {
+): Pick<
+  SurfaceAnswer,
+  'locationCarriesValue' | 'redirectTarget' | 'credentialIssued' | 'graphqlErrors'
+> {
   const graphqlErrors = graphqlErrorsOf(hop)
-  return { ...redirectFactsOf(hop), ...(graphqlErrors === null ? {} : { graphqlErrors }) }
+  const credentialIssued = hop?.credentialIssued ?? 'none'
+  return {
+    ...redirectFactsOf(hop),
+    ...(credentialIssued === 'none' ? {} : { credentialIssued }),
+    ...(graphqlErrors === null ? {} : { graphqlErrors }),
+  }
 }
 
 /** What its `Location` showed beside its template. */
@@ -74,7 +82,7 @@ function redirectFactsOf(
   return {
     ...(to.carriesValue ? { locationCarriesValue: true } : {}),
     ...(to.kind === 'route'
-      ? { redirectTarget: { relation: to.relation, bounce: to.bounce } }
+      ? { redirectTarget: { relation: to.relation, effect: to.effect } }
       : {}),
   }
 }

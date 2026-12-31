@@ -31,7 +31,7 @@ Never use internal shorthand: `egress`, `taint`, `abstain`, `R3-05`, `close drai
 ## Evergreen and generated
 
 - No `src/...:line` anchors and no commit SHAs.
-- Generate anything that changes often straight from the TypeScript source with `npm run docs:build` (`scripts/build-docs.mts`): SDK methods, mints and guides, reviewer prompts, supported languages, offline mock coverage, and vulnerability variants.
+- Generate anything that changes often from its source with `npm run docs:build` (`scripts/build-docs.mts`): SDK methods, mints and guides, reviewer prompts, supported languages, offline mock coverage (from `docs/emulate-compat.md`), vulnerability variants, the tenets and Harness Laws (from `AGENTS.md` and `.agents/rules/harness-design-laws.md`), and what the setup pages say about the CLI (`scripts/lib/docs-cli-facts.mts`).
 - Edit `docs/guide/content/*.md`, never the generated pages or `data/generated.json` in `docs/guide/`; rebuild and commit both together.
 - Keep no separate `.md` copy unless that Markdown compiles into the HTML.
 

@@ -32,6 +32,10 @@ import {
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
+
+// A clean twin's silent drop dir is listed for the host's whole late-write window: keep it short here.
+PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 const WEB_ROOT = '/app/public'
 const disposers: Array<() => unknown> = []

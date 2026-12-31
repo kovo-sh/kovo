@@ -48,7 +48,8 @@ export interface LiveVerifiedWriteUp {
   readonly title: ShownText
   /** `null`: the class is not known. */
   readonly className: string | null
-  readonly cwe: string | null
+  /** The CWE every export of the row gives (`verify/judged-lead-class.ts`), known class or not. */
+  readonly cwe: string
   /** Why the reviewer judged it a fault; `null`: not on record. */
   readonly reason: ShownText | null
   readonly fix: string

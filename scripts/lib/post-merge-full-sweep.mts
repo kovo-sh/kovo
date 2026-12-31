@@ -300,7 +300,8 @@ async function planFastImpactOnPool(
   const label = `fast-impact admission ${req.tipSha.slice(0, 12)}`
   // The ports read no stream env (the local path sets none): the base commit stands in for the stream base.
   const at = { repo: req.repo, tipSha: req.tipSha, baseSha: req.baseSha, baseRef: req.baseSha }
-  const p = await planOnPoolTip({ ...at, cmd, label, dropped: req.dropped ?? null })
+  const dropped = req.dropped ?? null
+  const p = await planOnPoolTip({ ...at, cmd, label, dropped, priorityLane: 'landing' })
   if (p.kind === 'failed')
     return { kind: 'full_sync', reason: `admission on a pool node failed: ${p.reason}` }
   const ports = portsOf(p.value, changedFiles)
@@ -515,7 +516,7 @@ async function runSweep(
     case 'pool': {
       // The local run's env: KOVO_GATE_BASE_REF = the swept sha itself, KOVO_MERGE_STREAM_BASE = the base branch.
       const at = { repo, tipSha: sha, baseSha: sha, baseRef: base, cmd, logPath, label }
-      const r = await rsg.runOnPoolTip({ ...at, timeoutMs: null })
+      const r = await rsg.runOnPoolTip({ ...at, timeoutMs: null, priorityLane: 'advisory' })
       return r.kind === 'unplaced' ? r : gateVerdict(r.status, `${label} on ${r.node}`, parse)
     }
     case 'local':

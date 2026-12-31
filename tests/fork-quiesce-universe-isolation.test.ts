@@ -166,6 +166,7 @@ async function harness(t: TestContext) {
   }
   const persistedForks: (string | undefined)[] = []
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant,
     factLog,
     liveRoleDenial: { ledger },

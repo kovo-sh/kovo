@@ -25,6 +25,7 @@ export const unexpectedHandleLivePage: BrowserHandle['openLivePage'] = async () 
 export const PLAIN_LIVE_PAGE = {
   emulation: DEFAULT_LIVE_EMULATION,
   capture: { kind: 'none' },
+  onHeldBack: () => undefined,
 } as const
 
 const unused = async (): Promise<never> => {

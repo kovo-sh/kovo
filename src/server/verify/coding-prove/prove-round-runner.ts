@@ -27,7 +27,12 @@ import { armSettlementClock } from './prove-settlement-clock.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 import { PROOF_ROUND_IO } from './prove-explore.ts'
 import { type VmRejectionScope } from './vm-rejection-scope.ts'
-import { recordProveNote, type ProveScriptNote } from './prove-sandbox-api.ts'
+import {
+  ProveSandboxApiMisuseError,
+  recordProveNote,
+  type ProveScriptNote,
+} from './prove-sandbox-api.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { releaseRoundQuiesce, roundSettlementHoldsOf } from './prove-round-origin-lease.ts'
 import {
@@ -64,7 +69,7 @@ import {
   type CheckedOutForkEntropy,
   type ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
-import { pinCanonicalRound } from './prove-auto-fork.ts'
+import { pinCanonicalRound, proveAutoForkDialOf } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
 import type { SecondOriginHops } from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
@@ -178,6 +183,8 @@ export interface ProveRoundOut {
   preProbeObserve: PreProbeObserve
   /** Whether the round's DB write bracket left its peer replay out (`prove-db-peer-deferral.ts`). */
   bracketPeer: BracketPeerCustody
+  /** The control hold the round ran with, or the longer one its settlement asked for (`RoundState`). */
+  asyncFsControlHoldMs: number
   /** The settled round's firstSight summary (`prove-auto-infer.ts`); `null`: the round never reached settlement. */
   firstSight: RoundFirstSight | null
 }
@@ -213,6 +220,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   probeAdjudication: null,
   preProbeObserve: 'unsent',
   bracketPeer: 'deferrable',
+  asyncFsControlHoldMs: 0,
   firstSight: null,
   scrub: () => {
     throw new Error('prove round scrub read before its round opened')
@@ -266,29 +274,88 @@ function applyUniversePlan({ hops, boot }: RoundUniversePlan, fork: RoundState['
  */
 const replayPlanOf = (hops: RoundUniversePlan['hops'], out: ProveRoundOut): RoundUniversePlan => ({
   hops,
-  boot: out.forkNeed.kind === 'independent_boot' ? 'independent_only' : 'by_need',
+  boot: replayBootOf(out.forkNeed),
 })
 
-/** Whether the round came to need an independent boot after it was served a template clone. */
+function replayBootOf(need: ForkNeed): RoundUniversePlan['boot'] {
+  switch (need.kind) {
+    case 'fresh_state':
+      return 'by_need'
+    case 'independent_boot':
+      return 'independent_only'
+    case 'cold_restart_container':
+      return 'restartable_container'
+    default:
+      return assertNever(need, 'ForkNeed')
+  }
+}
+
+/** Whether the round came to need more of its fork than one it was served can give (a boot, or a container, of its own). */
 const outgrewClone = ({ served, forkNeed }: ProveRoundOut): boolean =>
   served.some(entropy => !entropyServes(entropy, forkNeed))
 
 /**
  * How a round opens: free to send its pre-probe `observe`, or without it for the rest of the proof; and with a DB bracket
- * peer replay it may defer, or one it must send.
+ * peer replay it may defer, or one it must send; and with the drop-dir hold its controls need.
  */
 interface RoundOpening {
   readonly observe: Exclude<PreProbeObserve, 'sent'>
   readonly bracketPeer: Extract<BracketPeerCustody, 'deferrable' | 'required'>
+  /** Above `0`: the round runs on its own fork and holds each control this long (`prove-fs-snapshot-poll.ts`). */
+  readonly asyncFsControlHoldMs: number
 }
 
-const FIRST_OPENING: RoundOpening = { observe: 'unsent', bracketPeer: 'deferrable' }
+const FIRST_OPENING: RoundOpening = {
+  observe: 'unsent',
+  bracketPeer: 'deferrable',
+  asyncFsControlHoldMs: 0,
+}
 
-/** The opening of whatever runs after `attempt` in the same proof: neither replay plan is ever lifted. */
+/** The opening of whatever runs after `attempt` in the same proof: no replay plan is ever lifted. */
 const openingAfter = ({ out }: ProveRoundAttempt): RoundOpening => ({
   observe: out.preProbeObserve === 'ablated' ? 'ablated' : 'unsent',
   bracketPeer: out.bracketPeer === 'required' ? 'required' : 'deferrable',
+  asyncFsControlHoldMs: out.asyncFsControlHoldMs,
 })
+
+/**
+ * A round that holds its controls runs its whole wire, listings included, on its own fork, checked out before the script
+ * starts (a listing taken before the first hop would pin the round live). No fork: refused before anything is sent.
+ */
+async function heldForkRefusal(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult | null> {
+  if (state.asyncFsControlHoldMs === 0) return null
+  let why = 'the target serves no fork'
+  try {
+    const dial = await proveAutoForkDialOf(core, state, new URL(core.targetOrigin).origin)
+    if (dial !== null) return null
+  } catch (err) {
+    if (!(err instanceof ProveSandboxApiMisuseError)) throw err
+    why = err.message
+  }
+  core.onCounter?.('coding_prove.file_boundary.async_control_hold.no_fork')
+  return rejectedSettlement(
+    inferPathTemplate(input, state),
+    'fs_async_control_watch_short',
+    `The write landed after the response, and the control could not be watched as long on a fresh fork: ${why}.`,
+    'file_boundary',
+  )
+}
+
+/** Whether a settled round asked for a longer control hold than it ran with, and the lab can fork it a replay. */
+function replaysWithFsControlHold(
+  core: ProveHostCore,
+  { result, out }: ProveRoundAttempt,
+  ranWithMs: number,
+): boolean {
+  if (result.confirmed || out.asyncFsControlHoldMs <= ranWithMs) return false
+  if (core.forkUniverse.kind !== 'bound') return false
+  core.onCounter?.('coding_prove.file_boundary.async_control_hold.replay')
+  return true
+}
 
 /** One isolated proof round: sandbox, script phase, host settlement, refused-then-done scan, cleanups, quiesce release. */
 async function runIsolatedRound(
@@ -321,6 +388,7 @@ async function runIsolatedRound(
   applyUniversePlan(universe, state.fork)
   state.preProbeObserve = opening.observe
   state.bracketPeer = opening.bracketPeer
+  state.asyncFsControlHoldMs = opening.asyncFsControlHoldMs
   state.earlierRounds = earlier
   state.vaultAtomReads = runner.vaultAtomReads
   // Restore custody re-probes run after the script's `afterEach` restores, before the sandbox's own jar releases.
@@ -331,12 +399,14 @@ async function runIsolatedRound(
   // SC-4: the settlement kernel records its tenancy / causal evaluations (verdicts untouched) for the race dry check.
   const settlementTap = openSettlementTap()
   try {
-    const scriptFailure = await runner.scriptPhase(core, round, input, state, vmContext, scope, {
-      roundAbort,
-      timeoutMs,
-      cancel,
-      clearTimers: sandbox.timers.clearAll,
-    })
+    const scriptFailure =
+      (await heldForkRefusal(core, state, input)) ??
+      (await runner.scriptPhase(core, round, input, state, vmContext, scope, {
+        roundAbort,
+        timeoutMs,
+        cancel,
+        clearTimers: sandbox.timers.clearAll,
+      }))
     // The script phase halted the script (`roundAbort`): any straggling continuation now parks, while host
     // settlement (anonymous controls, settlement replays) runs under its own phase signal.
     if (scriptFailure) return { result: scriptFailure, hostGap: null }
@@ -414,6 +484,7 @@ async function runIsolatedRound(
     roundOut.probeAdjudication = state.probeAdjudication
     roundOut.preProbeObserve = state.preProbeObserve
     roundOut.bracketPeer = state.bracketPeer
+    roundOut.asyncFsControlHoldMs = state.asyncFsControlHoldMs
     roundOut.lines = state.console.snapshot()
     roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
     roundOut.victimHandles = [...state.mints].flatMap(([handle, m]) =>
@@ -430,6 +501,8 @@ async function runIsolatedRound(
  * replay's kernel verdict is the round's. An upstream-cancelled run never replays, nor does a round the SC-4 dry check
  * proves would still reject on a quiet wire (`dry_quiesce_ineligible`: the replay could not change the verdict).
  * A round rejected over its own non-read pre-probe `observe` is replayed once without it (`prove-read-observe.ts`).
+ * A round whose out-of-root write landed later than its control was watched is replayed once on a fresh fork that holds
+ * the control as long (`prove-fs-snapshot-poll.ts`); every later round of the proof opens with that hold.
  * A judged round that did not confirm, its creditable DB bracket lacking only its peer, is replayed once with it, and that
  * replay counts only when it confirms (`prove-db-peer-deferral.ts`).
  * A Round 2 after a confirmed Round 1 that ended on a transient timeout is retried once ({@link retryRound2OnTimeout}).
@@ -453,9 +526,8 @@ export async function runRoundInQuietWindow(
       opening,
       earlier,
     )
-  const first = await (turn.round === 1
-    ? run(FIRST_OPENING, [])
-    : run(openingAfter(turn.priorRound1), turn.priorRound1.out.attempts))
+  const opening = turn.round === 1 ? FIRST_OPENING : openingAfter(turn.priorRound1)
+  const first = await run(opening, turn.round === 1 ? [] : turn.priorRound1.out.attempts)
   const observed =
     !cancel?.aborted && replaysWithoutObserve(runner.core, first)
       ? supersedeAttempt(
@@ -463,13 +535,18 @@ export async function runRoundInQuietWindow(
           await run({ ...openingAfter(first), observe: 'ablated' }, first.out.attempts),
         )
       : first
-  const settled =
-    !cancel?.aborted && replaysWithBracketPeer(runner.core, observed)
-      ? confirmedOr(
-          observed,
-          await run({ ...openingAfter(observed), bracketPeer: 'required' }, observed.out.attempts),
-        )
+  const held =
+    !cancel?.aborted &&
+    replaysWithFsControlHold(runner.core, observed, opening.asyncFsControlHoldMs)
+      ? supersedeAttempt(observed, await run(openingAfter(observed), observed.out.attempts))
       : observed
+  const settled =
+    !cancel?.aborted && replaysWithBracketPeer(runner.core, held)
+      ? confirmedOr(
+          held,
+          await run({ ...openingAfter(held), bracketPeer: 'required' }, held.out.attempts),
+        )
+      : held
   if (turn.round === 1) return settled
   const { priorRound1 } = turn
   const attempt = await retryRound2OnTimeout(
@@ -485,7 +562,8 @@ export async function runRoundInQuietWindow(
 
 /**
  * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on an independent boot when
- * its mints need a host-bound sensor that never reached the template clone it ran on, unless it already demanded the live
+ * its mints need a host-bound sensor that never reached the template clone it ran on, or it restarts its fork and that one
+ * has no container of its own, unless it already demanded the live
  * target; one on the live target when the auto-forked round needed a plane no fork serves (its writes went with the
  * fork); one on fresh forks, one per race twin, when it met a race only those can run; and one quiet-window replay,
  * under an `exclusive_burst` hold when another worker's traffic voided a burst window the first attempt held no such lease for.
@@ -501,7 +579,9 @@ async function quietWindowAttempt(
   earlier: readonly EarlierRound[],
 ): Promise<ProveRoundAttempt> {
   const { core } = runner
-  let universe: RoundUniversePlan = { hops: 'auto_fork', boot: 'by_need' }
+  // A held round checks its fork out before its script mints the sentinel, which no template clone can carry.
+  const boot = opening.asyncFsControlHoldMs > 0 ? 'independent_only' : 'by_need'
+  let universe: RoundUniversePlan = { hops: 'auto_fork', boot }
   const attempt = async (
     before: readonly EarlierRound[],
     hold: RoundHoldPlan = 'by_claim',

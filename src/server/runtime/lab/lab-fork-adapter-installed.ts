@@ -348,9 +348,10 @@ class FrozenLab {
     const [first = '/'] = reads
     // The gate starts the containers of a copy once, for this copy alone, and none of them is ever started again.
     const boot = { containerId: `${forkId}-app`, startedAt: 'once' }
-    const entropy = independentBootOf({ engine: { kind: 'host' }, ...boot })
+    const entropy = independentBootOf({ engine: { kind: 'host' }, ...boot }, 'boot_only')
     const universe: LaunchedForkUniverse = {
       ...{ forkId, backend: 'gate_copy', origin: `http://${app.host}:${app.port}` },
+      coldRestart: async () => Object.freeze({ kind: 'unsupported', reason: 'installed_copy' }),
       containerName: `${forkId}-app`,
       oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
       fsSentinel: { kind: 'not_armed' },
@@ -500,6 +501,11 @@ class RunLabCopies {
   }
 
   async fork<N extends ForkNeed>(signal: AbortSignal, need: N): Promise<LabForkOutcome<N>> {
+    if (need.kind === 'cold_restart_container')
+      return forkRefusal(
+        'fork_engine_locality_unattested',
+        'The installed-copy gate owns the app container lifecycle.',
+      )
     const at = this.#current()
     const out = await at.pool.fork(this.#runId, signal, need)
     return out.kind === 'unavailable' ? this.#explained(at, out) : out

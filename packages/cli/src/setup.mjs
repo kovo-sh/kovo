@@ -90,6 +90,8 @@ import {
   WAIT_FIX,
 } from './setup-recovery.mjs'
 import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
+import { olderFiles } from './lab-standing.mjs'
+import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-job-report.mjs'
 import {
   bootSource,
@@ -761,9 +763,9 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
           break
         }
         const repo = state.app.path
-        await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
-        let task = await setupLabTask(local, home, state, repo, deps)
-        if (task.kind === 'stopped' && (await mayStart(task))) task = await setupLabTask(local, home, state, repo, deps)
+        const left = await dropReadyOfDownLab(local, home, state, repo, deps, deadline)
+        let task = await setupLabTask(local, home, state, repo, deps, left)
+        if (task.kind === 'stopped' && (await mayStart(task))) task = await setupLabTask(local, home, state, repo, deps, left)
         const isJob = task.kind === 'lab_boot' || task.kind === 'lab_restore'
         const saidYes = task.kind === 'ask' && (await mayBoot(task))
         const poll = saidYes ? await bootForPerson(repo) : isJob ? await pollLabTask(local, home, task, deps, deadline, reader) : null
@@ -796,6 +798,9 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         if (result.kind === 'ready') {
           learned = databaseNote(result.database) + buildHostsNote(result.buildHosts)
           tellLabWarnings(labWarnings(result))
+          const older = task.kind === 'lab_boot' ? olderFiles(local, home, repo) : null
+          const again = `\`${namedLabBoot(local, repo, labFileOf(home, repo))}\` starts it with the changes.`
+          if (older !== null) tellLabWarnings([{ code: 'lab_runs_older_files', message: `${older} ${again}` }])
         }
         break
       }

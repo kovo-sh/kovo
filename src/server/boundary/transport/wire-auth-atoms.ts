@@ -49,8 +49,10 @@ import {
 import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 
 import type {
+  CompanionRenewal,
   HostPersonaBinding,
   HostWireAuthCustody,
+  RefusalProof,
   SetCookieTransition,
   WireBindingHmac,
   WireCredentialAtom,
@@ -74,6 +76,9 @@ export interface RenewedPersonaCustody {
   readonly rootHmacs: readonly WireBindingHmac[]
   readonly jarId: WireBindingHmac
   readonly cookieScopes: readonly string[]
+  readonly refusalProofs: readonly RefusalProof[]
+  /** The app signs the persona in by these cookies alone and not by the vault cookies beside them. */
+  readonly companionProven: boolean
 }
 
 /**
@@ -349,7 +354,8 @@ export type WireAuthJar =
       readonly status: number
       /** The hop answered, or was reached by, a followed redirect. */
       readonly inRedirectChain: boolean
-      readonly setCookieTruncated: boolean
+      /** Every cookie name the persona's vault or the jar held when the hop was sent, whatever its path. */
+      readonly heldCookieNames: ReadonlySet<string>
     }
   | { readonly kind: 'visitor' }
   | { readonly kind: 'other' }
@@ -394,16 +400,16 @@ function personaStoreHopOf(
     ),
     vaultCookieScopes: jar.vaultCookieScopes,
     jarCookieNames: new Set(jar.jarCookieNames),
+    heldCookieNames: jar.heldCookieNames,
   }
 }
 
 /** Every cookie the response minted, with the slot a browser stores it in (`null`: a browser drops the line). */
 function scopedMints(
-  custody: BrokerWireAuthCustody,
-  runKey: string,
+  { cookies }: ReturnType<typeof setCookiesOf>,
   input: WireAuthCustodyInput,
 ): ScopedCookieMint[] {
-  return setCookiesOf(custody, runKey, input).flatMap(({ line, transition }) => {
+  return cookies.flatMap(({ line, transition }) => {
     if (transition.kind !== 'minted') return []
     const { name, valueHmac } = transition
     const slot = cookieCodec.parseSetCookieRecord(line, input.url)
@@ -435,7 +441,8 @@ export function noteRenewedCookies(
   readonly renewedPersona: RenewedPersonaCustody | null
 } {
   const ledger = custody.renewed(runKey)
-  const transitions = cookieTransitions(custody, runKey, input)
+  const issued = setCookiesOf(custody, runKey, input)
+  const transitions = issued.cookies.map(({ transition }) => transition)
   const hop = personaStoreHopOf(custody, runKey, input, isAlteredHop(input))
   if (hop === null || input.jar.kind !== 'persona_store') {
     const isVisitor =
@@ -453,22 +460,37 @@ export function noteRenewedCookies(
     request: input.jar.request,
     status: input.jar.status,
     inRedirectChain: input.jar.inRedirectChain,
-    setCookieTruncated: input.jar.setCookieTruncated,
-    cleared: transitions.some(t => t.kind === 'cleared'),
-    mints: scopedMints(custody, runKey, input),
+    setCookieUnparseable: issued.unparseable,
+    clearedNames: transitions.flatMap(t => (t.kind === 'cleared' ? [t.name] : [])),
+    mints: scopedMints(issued, input),
   })
   if (renewed.size === 0) return { atoms: [...atoms], renewedPersona: null }
   const links = [...renewed]
+  const steady = atoms.filter(a => a.vaultOrigin === 'pre_run_vault').map(a => a.valueHmac)
+  const roots = links.map(([, link]) => link.root)
+  const { personaHandle, origin } = hop
+  const standing = ledger.companionStanding({ personaHandle, origin, steady, roots })
   return {
     atoms: atoms.map(a => (renewed.has(a) ? { ...a, vaultOrigin: 'renewed_persona_jar' } : a)),
     renewedPersona: {
-      personaHandle: hop.personaHandle,
+      personaHandle,
+      companionProven: steady.length > 0 && standing === 'proven',
       atomHmacs: links.map(([atom]) => atom.valueHmac),
       rootHmacs: [...new Set(links.map(([, link]) => link.root))].sort(),
       jarId: custody.bind(runKey, JSON.stringify(['jar_id', hop.jarId])),
       cookieScopes: links
         .map(([atom, { scope }]) => JSON.stringify([atom.name, scope.path, scope.domain]))
         .sort(),
+      refusalProofs: links.flatMap(([{ name, valueHmac }, { proof }]) =>
+        proof === null
+          ? []
+          : [
+              {
+                ...{ name, valueHmac, mintedHmac: proof.mintedHmac },
+                ...(proof.exchangeId === null ? {} : { proofExchangeId: proof.exchangeId }),
+              },
+            ],
+      ),
     },
   }
 }
@@ -529,20 +551,33 @@ export function wireCredentialAtomsOf(
 }
 
 const cookieTransitions = (...args: Parameters<typeof setCookiesOf>): SetCookieTransition[] =>
-  setCookiesOf(...args).map(({ transition }) => transition)
+  setCookiesOf(...args).cookies.map(({ transition }) => transition)
 
-/** Every readable `Set-Cookie` line of the response and what it did. */
+/**
+ * Every readable `Set-Cookie` line of the response and what it did. The lines are the raw ones, at any length: the
+ * display clip of the recorded headers never reaches them. `unparseable`: some line names no cookie.
+ */
 function setCookiesOf(
   custody: BrokerWireAuthCustody,
   runKey: string,
   input: WireAuthCustodyInput,
-): { readonly line: string; readonly transition: SetCookieTransition }[] {
-  const raw = input.rawResponseHeaders['set-cookie']
-  const lines = raw === undefined ? [] : (Array.isArray(raw) ? raw : [raw]).flatMap(setCookieLines)
+): {
+  readonly cookies: readonly { readonly line: string; readonly transition: SetCookieTransition }[]
+  readonly unparseable: boolean
+} {
+  const raw = input.rawResponseHeaders['set-cookie'] ?? []
+  const lines = (Array.isArray(raw) ? raw : [raw]).flatMap(header => {
+    const split = setCookieLines(header)
+    return split.length > 0 ? split : [header]
+  })
+  let unparseable = false
   const out: { readonly line: string; readonly transition: SetCookieTransition }[] = []
   for (const line of lines) {
     const cookie = setCookieAttributes(line)
-    if (!cookie) continue
+    if (!cookie) {
+      unparseable = true
+      continue
+    }
     const expiresAt = setCookieExpiresAt(cookie, input.nowMs)
     const transition: SetCookieTransition =
       cookie.value === '' || (expiresAt !== undefined && expiresAt <= input.nowMs)
@@ -550,7 +585,7 @@ function setCookiesOf(
         : { kind: 'minted', name: cookie.name, valueHmac: custody.bind(runKey, cookie.value) }
     out.push({ line, transition })
   }
-  return out
+  return { cookies: out, unparseable }
 }
 
 /**
@@ -637,11 +672,44 @@ export function projectWireAuthCustody(
   }
 }
 
+/** A session no refused read touched keeps the record it always had: `refusalProofs` is written only when non-empty. */
+function renewalOf({
+  refusalProofs,
+  personaHandle: _handle,
+  companionProven: _proven,
+  ...renewed
+}: RenewedPersonaCustody): CompanionRenewal {
+  return { ...renewed, ...(refusalProofs.length > 0 ? { refusalProofs } : {}) }
+}
+
+/**
+ * The renewal proven beside the steady vault cookies `steady`. None on a liveness-ablated hop, beside a vault credential
+ * on another carrier, where one value is both steady and a renewed cookie's root, or where more than one cookie was
+ * renewed: no answer tells a preference among them from the session cookie (the kernel leaves out such a record).
+ */
+function companionRenewalOf(
+  { renewedPersona, livenessAblatedAtomHmac, wireCredentialAtoms }: WireAuthCustody,
+  steady: ReadonlySet<WireBindingHmac>,
+): { readonly companionRenewal?: CompanionRenewal } {
+  if (renewedPersona?.companionProven !== true || livenessAblatedAtomHmac) return {}
+  const companionRenewal = renewalOf(renewedPersona)
+  if (companionRenewal.atomHmacs.length !== 1) return {}
+  const renewed = new Set(companionRenewal.atomHmacs)
+  const areCookies = wireCredentialAtoms.every(
+    a =>
+      a.carrier === 'cookie' ||
+      (a.vaultOrigin !== 'pre_run_vault' && !steady.has(a.valueHmac) && !renewed.has(a.valueHmac)),
+  )
+  const overlaps = [...renewed, ...companionRenewal.rootHmacs].some(h => steady.has(h))
+  return areCookies && !overlaps ? { companionRenewal } : {}
+}
+
 /**
  * C104a W0-A2 (Edge E1): the host fact-log form of one exchange's broker wire-auth custody. `hostPersonaBinding` binds
  * a persona hop to exactly its `pre_run_vault` atoms (PGI M2: the broker's per-atom vault stamp) on the carriers the
  * broker's wire-credential provenance names as vault-contributed; no provenance, or no such atom: `unbound`,
- * unless the hop carried an attested renewed session cookie (`renewed_persona`, never on a liveness-ablated hop). The
+ * unless the hop carried an attested renewed session cookie (`renewed_persona`, never on a liveness-ablated hop). Beside
+ * vault cookies such a cookie joins the `persona` binding as its `companionRenewal` once the app was asked. The
  * kernel-typed atoms drop the stamp (`HostWireAuthCustody` shape only). `livenessAblatedAtomHmac` names the one
  * credential the host left out of the hop (`hostOmitCredentialAtoms`).
  */
@@ -670,9 +738,15 @@ export function hostWireAuthCustodyOf(
   const personaHandle = provenance?.personaHandle ?? null
   const hostPersonaBinding: HostPersonaBinding =
     personaHandle !== null && atomHmacs.length > 0
-      ? { kind: 'persona', personaHandle, atomHmacs }
+      ? {
+          ...{ kind: 'persona', personaHandle, atomHmacs },
+          ...companionRenewalOf(wireAuth, personaAtoms),
+        }
       : wireAuth.renewedPersona !== undefined && !wireAuth.livenessAblatedAtomHmac
-        ? { kind: 'renewed_persona', ...wireAuth.renewedPersona }
+        ? {
+            ...{ kind: 'renewed_persona', personaHandle: wireAuth.renewedPersona.personaHandle },
+            ...renewalOf(wireAuth.renewedPersona),
+          }
         : { kind: 'unbound' }
   return {
     wireCredentialAtoms: wireAuth.wireCredentialAtoms.map(({ carrier, name, valueHmac }) => ({

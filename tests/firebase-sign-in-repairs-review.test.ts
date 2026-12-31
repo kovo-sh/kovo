@@ -10,6 +10,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   readSignInRequest,
   type SignInDestination,
@@ -34,19 +35,22 @@ import {
   type ReviewLab,
 } from './helpers/firebase-sign-in-review-lab.ts'
 import { openSlowWire } from './helpers/firebase-sign-in-slow-wire.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const TYPED = { password: ADA.password, account: ADA.email }
 const RIGHT = JSON.stringify({ email: ADA.email, password: ADA.password, returnSecureToken: true })
 const OAUTH2 = 'https://oauth2.googleapis.com/token'
 const SECRET: SignInStepIntent = { kind: 'secret', typed: ADA.password, account: ADA.email }
 const signInBrowser = (lab: Pick<ReviewLab, 'routes'>, password = ADA.password) =>
-  vendorBrowser(lab, { kind: 'sign_in', typed: () => ({ password, account: ADA.email }) }, [
-    password,
-  ])
+  vendorBrowser(
+    lab,
+    { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => ({ password, account: ADA.email }) },
+    [password],
+  )
 
 /** The production route with its signal and its session in the hands of the test. */
 function sending({ routes }: Pick<ReviewLab, 'routes'>, body: string) {
-  const session = new LabVendorSession({ kind: 'sign_in', typed: () => TYPED })
+  const session = new LabVendorSession({ kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => TYPED })
   const over = new AbortController()
   const url = new URL(SIGN_IN_URL)
   const match = matchLabVendorHost(routes, url)
@@ -99,7 +103,11 @@ describe('the moment a request leaves', () => {
     const match = matchLabVendorHost(lab.routes, url)
     assert.ok(match.kind === 'vendor')
     const headers = asRawCallerHeaders({})
-    const session = new LabVendorSession({ kind: 'sign_in', typed: () => gate.typedPassword() })
+    const session = new LabVendorSession({
+      kind: 'sign_in',
+      turns: OUTSIDE_SCAN,
+      typed: () => gate.typedPassword(),
+    })
     let stepOver = false
     const { outcome } = await gate.withSubmit(SECRET, 5, async () => {
       const request = await readSignInRequest({
@@ -131,10 +139,11 @@ const claimsFor = (project: string) => ({
 
 describe("the read's token field in a scan's browser", () => {
   const scan = (lab: Pick<ReviewLab, 'routes'>, more: readonly string[] = []) =>
-    vendorBrowser(lab, { kind: 'scan', passwords: () => [ADA.password] }, [
-      ...[ADA.password, ID_TOKEN, RENEWAL],
-      ...more,
-    ])
+    vendorBrowser(
+      lab,
+      scanBrowser(() => [ADA.password]),
+      [...[ADA.password, ID_TOKEN, RENEWAL], ...more],
+    )
 
   test('is one field with one text: no second one, no list, no other letter case', async t => {
     const lab = await startReviewLab(t)

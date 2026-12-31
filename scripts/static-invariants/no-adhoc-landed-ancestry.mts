@@ -220,6 +220,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('sweep scope: which of local / origin base contains the other'),
   ],
   [
+    'scripts/lib/post-merge-review-backlog-p0.mts#filedFinding',
+    not('range check: the base a filed finding names must lie before its head'),
+  ],
+  [
     'scripts/lib/post-merge-review-own-reverts.mts#grewFromBase',
     not('reviewed range: its head must descend from its base before a revert in it is ignored'),
   ],
@@ -320,6 +324,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
   [
     'scripts/sync-warm-farm.sh#<top-level>',
     not('fast-forward guards: incremental bundle vs REMOTE_AHEAD, remote FF-only'),
+  ],
+  [
+    'scripts/worker-self-check.sh#<top-level>',
+    not('diff base: a main merged mid-session is newer than, or diverged from, the landing base'),
   ],
 ])
 

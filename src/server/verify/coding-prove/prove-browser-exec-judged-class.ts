@@ -216,7 +216,7 @@ export function nonceEgressHint(reason: NonceEgressGap): string {
         )
       case 'uncommitted_hop_carried_nonce':
         return (
-          'a page sent a request that may have carried the browserExecNonce and that the host could not record (binary ' +
+          'a page sent a request that may have carried the browserExecNonce and that no recorded exchange shows as text (binary ' +
           'body, repeated query key, no answer or a static file)'
         )
       default:

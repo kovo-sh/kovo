@@ -8,7 +8,7 @@
 import { requireCanonicalOrigin, toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
-  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabVendorRoutes,
+  type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabGateway, type LabVendorRoutes,
 } from '../../../domain.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -31,7 +31,7 @@ import type {
   OriginQuiesceLeaseSnapshot,
   QuiesceHoldKind,
 } from './origin-quiesce-barrier.ts'
-import type { PersonaAuthCounters, QuiesceHopGrant } from './broker-origin-quiesce.ts'
+import { type PersonaAuthCounters, type QuiesceHopGrant, quiesceLaneOf } from './broker-origin-quiesce.ts'
 import { type NamedSecret } from '../../redact.ts'
 import {
   type AggregateBucketKind, classifyTargetClass, EXTERNAL_APEX_MAX_RPS_CAP,
@@ -66,6 +66,7 @@ import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
 import type { WireBindingHmac } from './wire-auth-atoms.ts'
 import type { RedeemedTokenRegistration, RedeemedTokenScope } from './broker-redeemed-tokens.ts'
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
+import type { CompanionProofHop } from './broker-renewal-proof.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
@@ -151,6 +152,11 @@ export type Grant = {
    * hosts keep their ordinary (out-of-scope) verdict.
    */
   labVendorRoutes?: LabVendorRoutes
+  /**
+   * Local-lab only: where a scan asks for what the app keeps at a service that its pages call elsewhere (`domain/lab-gateway.ts`).
+   * Absent = nowhere: no page of the scan changes anything there.
+   */
+  labGateway?: LabGateway
   /**
    * Durable, route-scoped operator lease (Run approval_leases). A match authorizes the normalized
    * route across probe iterations and replays; it never widens origin scope.
@@ -353,8 +359,9 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   ): Promise<QuiesceHopGrant> {
     const admitted = await super.enterOriginQuiesceHop(req, grant, hop, method, signal)
     if (admitted.stamp.leaseMode !== 'exclusive') return admitted
-    const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), hop.url.origin)
-    return { stamp: admitted.stamp, release: () => (drop(), admitted.release()) }
+    const lane = quiesceLaneOf({ origin: hop.url.origin, forkDial: req.forkDial ?? null })
+    const drop = this.trackExclusiveHolderHop(this.resolveScopeRunKey(req, grant), lane)
+    return { ...admitted, release: () => (drop(), admitted.release()) }
   }
 
   /** The single exchange chokepoint (H1 / WS): a hop's lab fork dial rewrites only its own wire request. */
@@ -395,8 +402,11 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       admissionBudgetMs?: number
       /** Rate-limit probe hop (`BrokerHttpRequest.rawRateLimitProbe`): admitted without waiting out a Retry-After. */
       rawRateLimitProbe?: boolean
+      /** Whose pacing and breaker state admits the hop (`ForkAdmissionLanes`): a fork's own lane, else the origin. */
+      lane?: string
     },
   ): Promise<() => void> {
+    const lane = slotOptions?.lane ?? origin
     const targetClassOverride = slotOptions?.targetClassOverride ?? this.options.targetClassOverride
     const targetClass = classifyTargetClass(origin, {
       allowLocalLab: localLab,
@@ -425,15 +435,15 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const readIpInFlightCap = () => resolveExternalIpConcurrencyCap(process.env, this.options.externalIpMaxInFlight)
     const telemetryRunId = runKey && runKey !== 'default' ? runKey : null
     const groupRunKey = normalizeRunKey(runKey)
-    const state = this.health(origin, readConfiguredRps())
+    const state = this.health(lane, readConfiguredRps())
     this.assertOriginAdmissible(origin, state)
     if (!state.openReason) state.openUntil = undefined
-    if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
+    if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
 
     for (;;) {
       signal.throwIfAborted()
       this.assertOriginAdmissible(origin, state)
-      if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate)
+      if (routeTemplate) this.assertRouteCircuit(origin, routeTemplate, lane)
       const now = this.now()
       const configuredRps = readConfiguredRps()
       const rps = Math.max(1, Math.min(configuredRps, state.adaptiveRps ?? configuredRps))
@@ -446,7 +456,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const ipBucket = ipKey ? this.acquireAggregateBucket('ip', ipKey, ipRps, now, runKey) : undefined
 
       const retryAfterWait =
-        slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(origin, state, routeTemplate, now)
+        slotOptions?.rawRateLimitProbe === true ? 0 : this.retryAfterWaitMs(lane, state, routeTemplate, now)
       if (slotOptions?.admissionBudgetMs !== undefined && retryAfterWait > slotOptions.admissionBudgetMs) throw new BrokerThrottled(origin, retryAfterWait, 'Retry-After exceeds the admission budget')
       const concurrencyOk = bypassConcurrency || state.inFlight < inFlightCap
       const apexTokensOk = !apexBucket || apexBucket.tokens >= 1
@@ -454,7 +464,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       const ipConcurrencyOk = bypassConcurrency || !ipBucket || ipBucket.inFlight < ipInFlightCap
       const admissible = retryAfterWait <= 0 && concurrencyOk && apexTokensOk && ipTokensOk && ipConcurrencyOk
       // A live exclusive-holder burst rides token debt (still debited) so its arms reach the wire together, not 1/rps apart.
-      if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, origin, state.tokens, inFlightCap))) {
+      if (admissible && (state.tokens >= 1 || this.claimHolderBurstDebt(groupRunKey, lane, state.tokens, inFlightCap))) {
         const emitBudget = this.originBudgetEmitter(origin, telemetryRunId, slotOptions?.storage, targetClass)
         const wire = acquireOriginWirePermit(
           telemetryRunId, requireCanonicalOrigin(origin), this.options.originBudgetBreaker, emitBudget, this.runtime,
@@ -528,7 +538,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
         const timer = this.runtime.schedule(waitMs, () => (settle(), resolve()), 'ref')
         const onAbort = () => (settle(), reject(signal.reason))
         // A holder burst forming on this origin wakes the waiter at once (its first arm may have arrived alone).
-        const unpark = this.parkForHolderBurst(groupRunKey, origin, () => (settle(), resolve()))
+        const unpark = this.parkForHolderBurst(groupRunKey, lane, () => (settle(), resolve()))
         signal.addEventListener('abort', onAbort, { once: true })
       })
     }
@@ -649,6 +659,14 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       /** Host read that asks what the app takes (`credential-place.ts`): send exactly these credentials. */
       credentialPlace?: CredentialPlace
       raceBurst?: boolean
+      /** The host's own identity read (`broker-renewal-proof.ts`): it rides the unproven cookie it asks about. */
+      renewalProof?: boolean
+      /** The cookies that read asks about: it carries them, by exact value, and no other credential. */
+      renewalProofOnlyCookies?: readonly { readonly name: string; readonly valueHmac: string }[]
+      /** That read asks which of the persona's cookies sign it in (`settleCompanionRenewal`). */
+      companionProof?: CompanionProofHop
+      /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
+      identityBaseline?: boolean
     },
   ): Promise<BrokerExchangeResult> {
     // W2-A: EXCHANGE_PIPELINE -> HOP_PIPELINE (once per redirect hop) -> h1 Transport -> PROJECTORS.

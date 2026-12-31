@@ -10,9 +10,9 @@
  *  SPA   a noisy page (polling reads) fails closed without an explicit return; `return res` (the realm copy of the page
  *        response) attributes the phase to the response's request, collapsed to its redirect-chain head.
  *  ORD   Hook 1: a state-changing hop of a probe phase runs the round's pre-probe arms before its send tick
- *        (`beforeRead < anon < probe`); reads, other phases, raw-bytes bodies and pages outside a diff never do.
+ *        (`beforeRead < anon < probe`), a raw-bytes one included; reads, other phases and pages outside a diff never do.
  *  MW    multi-write ambiguity fails closed: two writes, a 307 write continuation, an explicit return beside another
- *        write, an unrecorded page hop (raw-bytes body, no broker answer), a returned response of another phase or
+ *        write, an unrecorded page write (no broker answer), a returned response of another phase or
  *        with no ledger row.
  *  FP    clean twin: a page opened OUTSIDE the diff that writes during the probe phase is never the probe's exchange.
  */
@@ -338,21 +338,9 @@ describe('a differential: multi-write ambiguity fails closed', () => {
     )
   })
 
-  test('an unrecorded raw-bytes page hop, a foreign or ledger-less returned response fail closed', async () => {
+  test('an unanswered page write, a foreign or ledger-less returned response fail closed', async () => {
     const { state, tap, counters } = roundOf()
-    await assert.rejects(
-      diffOf(state).diff({
-        control: control(tap),
-        probe: async () => {
-          const page = openLease(tap, 'outsider')
-          await page.hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' })
-          await page.hop({ path: '/notes/9' })
-        },
-      }),
-      isMisuse(/no lossless ledger row/),
-    )
-    assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
-    // A destructive hop the broker never answered (a timeout after send) is just as unrecorded.
+    // A destructive hop the broker never answered (a timeout after send) may have changed state.
     await assert.rejects(
       diffOf(state).diff({
         control: control(tap),
@@ -362,6 +350,9 @@ describe('a differential: multi-write ambiguity fails closed', () => {
             inOpener(() =>
               tap.onUnrecorded({
                 url: new URL('/notes/9', 'http://127.0.0.1:9'),
+                persona: 'outsider',
+                method: 'DELETE',
+                resourceType: 'fetch',
                 headers: H({}),
                 body: { kind: 'none' },
                 sentAtMs: Date.now(),
@@ -415,10 +406,6 @@ describe('Hook 1: pre-probe arms before a destructive probe-phase page hop', () 
           const page = openLease(tap, 'outsider')
           await page.hop({ path: '/notes/9' })
           assert.equal(hooks(), 0, 'a probe-phase read never runs the hook')
-          await page
-            .hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' })
-            .catch(() => null)
-          assert.equal(hooks(), 0, 'a raw-bytes hop is never a probe')
         },
       })
       .catch(() => undefined)
@@ -428,6 +415,17 @@ describe('Hook 1: pre-probe arms before a destructive probe-phase page hop', () 
       0,
       'a control-phase DELETE of the same claim plans no anonymous control',
     )
+    // A raw-bytes write is recorded like any other, so it is the phase's probe and gets the same hook.
+    const upload = roundOf(true)
+    const uploaded = await diffOf(upload.state).diff({
+      control: async () => openLease(upload.tap, 'owner').hop({ path: '/notes/9' }),
+      probe: async () =>
+        openLease(upload.tap, 'outsider').hop({
+          ...{ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' },
+        }),
+    })
+    assert.equal(uploaded.probe, 'POST /upload 200')
+    assert.ok(upload.counters.includes('coding_prove.live_round.pre_probe_hook'))
     // The destructive click: the hook runs (in the probe phase's context) before the hop's send tick.
     let probeId = ''
     let ticksAtHook = -1

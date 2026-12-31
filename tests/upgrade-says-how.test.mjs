@@ -64,6 +64,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
     if (args[0] === 'compose' && args.includes('version')) return ok('v2.40.0\n')
+    if (args[0] === 'ps') return ok(docker.serverUp ? 'kovoid\n' : '')
     if (args.includes('ps')) return ok('kovoid\n')
     if (args[0] === 'inspect') {
       // An image says the version of its tag, and the container the one of the image the stack files name.
@@ -91,7 +92,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       ...{ now: () => Date.now() + waited, sleep: async ms => void (waited += ms) },
       request: async url => {
         assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
-        if (!docker.serverUp) throw new TypeError('fetch failed')
+        if (!docker.serverUp) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
         return { status: 200, headers: {}, text: 'ok' }
       },
       readTextFile: path => {

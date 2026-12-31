@@ -3,7 +3,8 @@
  *   - `kovo scan` stops waiting with `needs_human` (exit 3) the moment the run holds on a step approval or a spent
  *     budget, relaying the approval text and naming the exact `kovo runs …` command for each answer;
  *   - `kovo runs approvals|approve|deny` drive `commandRun` decide_approval, approving `once` unless the user asked for
- *     `--scope route` (the relayed question offers it);
+ *     `--scope route` (the relayed question offers it), and only the steps that the user saw: a step that came later stays pending;
+ *   - `kovo scan` answers at its next look about a run that was stopped, failed or paused before its scope was approved;
  *   - `kovo runs stop|pause|resume|budget` drive the lifecycle and `raise_budget` commands;
  *   - the first scan of a project names its budget: an agent that gives none gets a question, and nothing starts;
  *   - every answer about a scan at work says that only `kovo runs stop` ends it, also the one of a wait that is cut off;
@@ -64,6 +65,10 @@ type State = {
   makesLinks?: boolean
   /** The runs the project has had. */
   before?: unknown[]
+  /** How the run is before its scope is approved, one look after the other; the last one stays. */
+  unscoped?: { phase: string; status: string }[]
+  /** Runs when a command arrives; what it throws is the server's answer. */
+  onCommand?: (data: any) => void
 }
 
 /** A fake Kovo whose run is `state` once scope is approved (discovery lands in review first). */
@@ -80,7 +85,9 @@ async function fakeKovo(t: T, state: State) {
       runs: state.before ?? [],
     }),
     createRun: () => ({ id: RUN_ID }),
+    exportSarifAction: () => ({ filename: 'a.sarif', content: '{"version":"2.1.0","runs":[]}' }),
     commandRun: (data: { action: string }) => {
+      state.onCommand?.(data)
       if (data.action === 'scope') scoped = true
       if (data.action === 'stop' && !state.endsLate) state.run = { ...state.run, status: 'stopped' }
       return { id: RUN_ID }
@@ -98,6 +105,7 @@ async function fakeKovo(t: T, state: State) {
               phase: 'review',
               status: 'waiting',
               candidates: [{ id: ASSET_ID, origin: ORIGIN }],
+              ...(state.unscoped?.length === 1 ? state.unscoped[0] : state.unscoped?.shift()),
             },
             approvals: [],
           },
@@ -124,8 +132,14 @@ async function fakeKovo(t: T, state: State) {
           : Buffer.concat(chunks).toString('utf8')
       const data = wire.decodePayload(JSON.parse(raw ?? 'null')).data
       calls.push({ name: name as string, data })
+      let answer: object
+      try {
+        answer = { result: handler(data) }
+      } catch (error) {
+        answer = { error: { message: (error as Error).message } }
+      }
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(wire.encodePayload({ result: handler(data) }).t))
+      res.end(JSON.stringify(wire.encodePayload(answer).t))
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -156,7 +170,12 @@ function labHome(t: T) {
   return { repo, home }
 }
 
-async function cli(argv: string[], cwd: string, env: Record<string, string> = {}) {
+async function cli(
+  argv: string[],
+  cwd: string,
+  env: Record<string, string> = {},
+  overrides: object = {},
+) {
   let stdout = ''
   let stderr = ''
   const code = await runCli(argv, {
@@ -168,6 +187,7 @@ async function cli(argv: string[], cwd: string, env: Record<string, string> = {}
     now: () => NOW,
     stdout: (s: string) => (stdout += s),
     stderr: (s: string) => (stderr += s),
+    ...overrides,
   })
   return { code, stdout, stderr }
 }
@@ -182,7 +202,9 @@ async function runs(t: T, state: State) {
     assert.equal(r.stdout.trim().split('\n').length, 1, 'exactly one envelope on stdout')
     return { code: r.code, env: JSON.parse(r.stdout) }
   }
-  return { fake, call }
+  const inTerminal = (argv: string[], overrides: object) =>
+    cli(['runs', ...argv, ...conn], repo, {}, overrides)
+  return { fake, call, inTerminal }
 }
 
 const commandsOf = (env: { remediation: { command: string }[] }) =>
@@ -381,7 +403,12 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
   const list = await call('approvals', RUN_ID)
   assert.equal(list.code, 0)
   assert.equal(list.env.data.pendingApprovals.length, 2)
-  assert.ok(commandsOf(list.env).includes(`kovo runs approve ${RUN_ID} --all --json`))
+  for (const verb of ['approve', 'deny'])
+    assert.ok(
+      commandsOf(list.env).includes(
+        `kovo runs ${verb} ${RUN_ID} ${APPROVAL_A} ${APPROVAL_B} --json`,
+      ),
+    )
 
   const one = await call('approve', RUN_ID, APPROVAL_A, '--scope', 'route')
   assert.equal(one.code, 0)
@@ -401,8 +428,8 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
   assert.equal(fake.commands().at(-1).scope, 'once', 'an approval without --scope is sent as once')
 
   const before = fake.commands().length
-  const all = await call('approve', RUN_ID, '--all')
-  assert.equal(all.code, 0)
+  const both = await call('approve', RUN_ID, APPROVAL_A, APPROVAL_B, APPROVAL_A)
+  assert.equal(both.code, 0)
   assert.deepEqual(
     fake
       .commands()
@@ -412,7 +439,7 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
       ['decide_approval', APPROVAL_A, 'approved', 'once'],
       ['decide_approval', APPROVAL_B, 'approved', 'once'],
     ],
-    '--all approves each step once, never a route lease',
+    'several ids approve each step once, never a route lease',
   )
 
   const deny = await call('deny', RUN_ID, APPROVAL_B)
@@ -423,6 +450,89 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
     deny.env.data.decided.map((d: { id: string }) => d.id),
     [APPROVAL_B],
   )
+})
+
+test('only the steps that the user saw are decided: one that came later stays pending', async t => {
+  const state: State = { run: AT_WORK, approvals: [approval(APPROVAL_A)] }
+  const { fake, call, inTerminal } = await runs(t, state)
+  const seen = commandsOf((await call('approvals', RUN_ID)).env)[0]!
+  assert.equal(seen, `kovo runs approve ${RUN_ID} ${APPROVAL_A} --json`)
+  state.approvals = [approval(APPROVAL_A), approval(APPROVAL_B)]
+  const decided = () => fake.commands().map(c => [c.approvalId, c.decision])
+
+  // `--all` is for a person who reads the list: an agent, and a script without a terminal, get the steps and their command.
+  for (const verb of ['approve', 'deny']) {
+    const { code, env } = await call(verb, RUN_ID, '--all')
+    assert.deepEqual([code, env.status, env.data.decided], [3, 'needs_human', []])
+    assert.match(env.data.message, /^Kovo decided nothing: .*Ask the user word for word/)
+    assert.equal(env.data.pendingApprovals.length, 2)
+    const both = `kovo runs ${verb} ${RUN_ID} ${APPROVAL_A} ${APPROVAL_B} --json`
+    assert.ok(commandsOf(env).includes(both))
+    const script = await inTerminal([verb, RUN_ID, '--all'], { interactive: false })
+    assert.equal(script.code, 3)
+    assert.ok(script.stderr.includes(both.replace(' --json', '')), script.stderr)
+  }
+  assert.deepEqual(decided(), [])
+
+  // A person sees the list and is asked; a step that comes while they read is not theirs.
+  state.approvals = [approval(APPROVAL_A)]
+  const answers = (answer: string) => ({
+    interactive: true,
+    ask: async (question: string) => {
+      assert.match(question, /^Approve this step\? \[y\/N\]/)
+      state.approvals = [approval(APPROVAL_A), approval(APPROVAL_B)]
+      return answer
+    },
+  })
+  const no = await inTerminal(['approve', RUN_ID, '--all'], answers(''))
+  assert.deepEqual([no.code, no.stdout, decided()], [0, 'Kovo decided nothing.\n', []])
+  state.approvals = [approval(APPROVAL_A)]
+  const yes = await inTerminal(['approve', RUN_ID, '--all'], answers('y'))
+  assert.equal(yes.code, 0, yes.stderr)
+  assert.match(yes.stderr, new RegExp(`${APPROVAL_A} +high +DELETE http://app\\.test/api/items/7`))
+  assert.deepEqual(decided(), [[APPROVAL_A, 'approved']])
+
+  // One that is no longer pending is said, also when it goes between the look and the decision; the others go on.
+  const GONE = '77777777-7777-4777-8777-777777777777'
+  state.onCommand = ({ approvalId }) => {
+    if (approvalId !== APPROVAL_A) return
+    state.approvals = [approval(APPROVAL_A, { status: 'expired' }), approval(APPROVAL_B)]
+    throw new Error('Approval request is already expired.')
+  }
+  const { code, env } = await call('approve', RUN_ID, GONE, APPROVAL_A, APPROVAL_B)
+  assert.equal(code, 0)
+  assert.deepEqual(env.data.notPending, [GONE, APPROVAL_A])
+  assert.deepEqual(
+    env.data.decided.map((d: { id: string }) => d.id),
+    [APPROVAL_B],
+  )
+  const said = `Approved 1 step(s). No longer pending, so nothing was decided about ${GONE}, ${APPROVAL_A}.`
+  assert.ok(env.data.message.startsWith(said), env.data.message)
+})
+
+test('kovo scan answers at its next look about a run that ended or was paused before its scope was approved', async t => {
+  const { repo, home } = labHome(t)
+  const ENDS = {
+    stopped: [1, 'error', /did not complete \(status stopped\)/],
+    failed: [1, 'error', /did not complete \(status failed\)/],
+    paused: [3, 'needs_human', /is paused\. Ask the user whether to resume or stop it\./],
+  } as const
+  for (const [status, [code, answer, says]] of Object.entries(ENDS))
+    for (const more of [[], ['--no-wait']]) {
+      const unscoped = [
+        { phase: 'discovery', status: 'running' },
+        { phase: 'review', status },
+      ]
+      const fake = await fakeKovo(t, { run: AT_WORK, approvals: [], unscoped })
+      const at = ['--dir', home, '--url', fake.url, '--token', TOKEN, '--json']
+      let waits = 0
+      const sleep = async () => assert.ok(++waits < 5, 'it goes on waiting')
+      const r = await cli([...SCAN, '--budget', 'standard', ...more, ...at], repo, {}, { sleep })
+      const env = JSON.parse(r.stdout)
+      assert.deepEqual([r.code, env.status, waits], [code, answer, 1], r.stdout)
+      assert.match(env.data.message, says)
+      assert.deepEqual(fake.commands(), [], 'nothing was approved')
+    }
 })
 
 test('kovo runs approve / deny reject ambiguous or unknown input before calling the server', async t => {
@@ -436,6 +546,7 @@ test('kovo runs approve / deny reject ambiguous or unknown input before calling 
     [['approve', RUN_ID, APPROVAL_A, '--all'], list],
     [['approve', RUN_ID, 'not-an-id'], list],
     [['approve', RUN_ID, '--all', '--scope', 'route'], list],
+    [['approve', RUN_ID, APPROVAL_A, APPROVAL_B, '--scope', 'route'], list],
     [
       ['approve', RUN_ID, APPROVAL_A, '--scope', 'everything'],
       `kovo runs approve ${RUN_ID} ${APPROVAL_A} --json`,

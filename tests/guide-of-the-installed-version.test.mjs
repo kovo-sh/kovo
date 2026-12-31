@@ -187,7 +187,7 @@ test('both installers print the command, and for an older Kovo the address of it
   // No PowerShell runs here: install.sh is run for real in cli-installer.test.ts, and install.ps1 has to take the same pages.
   assert.ok(
     win.includes(
-      `if ($rest -match '^docs/llms-install/([^/]+\\.md)$' -and $Matches[1] -ne 'INVENTORY.md') { $rel = "guide/$($Matches[1])" }`,
+      `if ($rest -match '^docs/llms-install/([^/]+\\.md)$') { $rel = "guide/$($Matches[1])" }`,
     ),
   )
   for (const text of [posix, win]) {

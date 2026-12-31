@@ -40,6 +40,7 @@ import {
   submitVerdictTool,
   type VerdictOffer,
 } from '../../../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { thinWireEffectOf } from '../../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { reviewedOperationOf } from '../../../src/server/verify/policy-corroboration/wire-facts.ts'
 import {
   type G4Case,
@@ -144,8 +145,12 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
   })
   const offer: VerdictOffer = {
     labels: labelsOf(draw),
-    operation: reviewedOperationOf(snapshot),
+    operation: reviewedOperationOf(
+      snapshot,
+      thinWireEffectOf(snapshot, { runId: `flash-${item.app}`, port: { kind: 'wire_only' } }),
+    ),
     effectPlane: 'state',
+    authorityRaised: false,
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }
   const open = item.expected === 'open'

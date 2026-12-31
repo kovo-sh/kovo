@@ -74,6 +74,9 @@ Microsoft, with roles and groups:
 }
 ```
 
+An address of another service of the lab has the variable of that service for its host, as in
+`http://${KOVO_HOST_ADMIN}:4000` for service `admin`: that fits every folder, and a boot refuses any other variable there.
+
 Auth0 has a page of its own, because the app keeps its tenant's address: read `kovo guide auth0`.
 
 For any other OpenID Connect provider (Okta, Keycloak), use `"oidc"` the same way and set the app's issuer to
@@ -452,7 +455,8 @@ Upstash's other services (QStash, Vector, Workflow) are other APIs, which it doe
 emulator out.
 
 **Firestore**, when only the app's pages ask it, or its server (`firebase-admin`, `google-cloud-firestore`, `firebase/firestore` or REST):
-Kovo runs it, see "Firestore" in `kovo guide firebase`.
+Kovo supports it and runs it in the lab. A scan tests the app's security rules; a finding about a rule is seen live and judged against the
+source, not proven. How to turn it on and what is not covered: "Firestore" in `kovo guide firebase`.
 
 **Firestore in any other way, the Realtime Database, Storage and Functions:** Kovo has nothing for them yet. Run Google's [Firebase
 Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs
@@ -477,8 +481,8 @@ Point the app at the emulators with the settings it already has. The Admin SDKs 
 never `localhost`. Never set `FIREBASE_AUTH_EMULATOR_HOST`: the `auth` emulator accepts tokens that nobody issued, so a test with one
 proves nothing about the real app, and Kovo refuses a lab that has it beside the `firebase` block.
 
-**What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs Firestore or the Realtime Database. `kovo guide
-firebase` says what to tell the user then.
+**What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs the Realtime Database, or a Firestore that is
+not Kovo's. `kovo guide firebase` says what to tell the user then.
 
 ## WorkOS
 

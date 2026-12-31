@@ -55,6 +55,19 @@ export function openParsePool(): ParsePool {
 }
 
 /**
+ * What the builder knows of one live thread. `death` is separate from the phase: after a busy spell the `error` event can
+ * be handled before messages the thread had already sent, so those still count.
+ */
+type ParserThread = { readonly settled: number } & (
+  | {
+      readonly phase: 'starting' | 'parsing'
+      readonly death: { readonly by: 'exit' } | { readonly by: 'error'; readonly reason: string }
+    }
+  | { readonly phase: 'file_failed' }
+  | { readonly phase: 'fatal'; readonly error: Error }
+)
+
+/**
  * Parse a prefix of `shard` in one worker and resolve with how many files it settled (always >= 1). A file that throws,
  * or that was in flight when the thread died (memory limit, WASM abort), settles as a `parse_failed` skip. Only a worker
  * that dies before `ready` rejects: that is the parser install, not the repository. So does one whose runtime contract
@@ -64,57 +77,58 @@ export function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise
   return new Promise((res, rej) => {
     const w = new Worker(resolveAppAsset(WORKER_ENTRY, import.meta.url), { workerData: { shard } })
     pool.live.add(w)
-    let phase: 'starting' | 'parsing' | 'file_failed' = 'starting'
-    let settled = 0
-    let fatal: Error | null = null
-    let crash: string | null = null
+    let thread: ParserThread = { phase: 'starting', settled: 0, death: { by: 'exit' } }
+    const settle = (): void => void (thread = { ...thread, settled: thread.settled + 1 })
     const skipInFlight = (detail: string): void => {
-      pool.skipped.push({ path: shard[settled]!.rel, reason: 'parse_failed', detail })
-      settled++
+      pool.skipped.push({ path: shard[thread.settled]!.rel, reason: 'parse_failed', detail })
+      settle()
+    }
+    const fail = (error: Error): void => {
+      if (thread.phase !== 'fatal') thread = { phase: 'fatal', settled: thread.settled, error }
     }
     w.on('message', (raw: unknown) => {
       const breach = recordRelayedViolation(raw, pool.scope)
       if (breach !== null) {
-        if (breach.severity !== 'diagnostic') fatal ??= new ContractViolationError(breach)
+        if (breach.severity !== 'diagnostic') fail(new ContractViolationError(breach))
         return
       }
       const msg = raw as ShardMessage
       switch (msg.kind) {
         case 'ready':
-          phase = 'parsing'
+          if (thread.phase === 'starting') thread = { ...thread, phase: 'parsing' }
           return
         case 'file':
           pool.files.push(msg.file)
-          settled++
+          settle()
           return
         case 'file_failed':
-          phase = 'file_failed'
           skipInFlight(msg.reason)
+          if (thread.phase !== 'fatal') thread = { phase: 'file_failed', settled: thread.settled }
           return
         case 'worker_failed':
-          fatal ??= new Error(`code-graph parser worker failed: ${msg.reason}`, {
-            cause: msg.stack,
-          })
+          fail(new Error(`code-graph parser worker failed: ${msg.reason}`, { cause: msg.stack }))
           return
         default:
           assertNever(msg, 'code-graph shard message')
       }
     })
     w.once('error', err => {
-      crash = codeGraphFailureReason(err)
+      if (thread.phase === 'starting' || thread.phase === 'parsing')
+        thread = { ...thread, death: { by: 'error', reason: codeGraphFailureReason(err) } }
     })
     // `exit` follows every message and the `error` event, so the shard is accounted for once, here.
     w.once('exit', code => {
       pool.live.delete(w)
-      const cause = crash ?? `parser worker exited with code ${code}`
-      if (pool.stopped) rej(new Error('code-graph parse stopped'))
-      else if (fatal) rej(fatal)
-      else if (phase === 'starting') rej(new Error(`code-graph parser worker failed: ${cause}`))
-      else {
-        if (phase === 'parsing' && settled < shard.length) skipInFlight(cause)
-        pool.conserved++
-        res(settled)
+      if (pool.stopped) return rej(new Error('code-graph parse stopped'))
+      if (thread.phase === 'fatal') return rej(thread.error)
+      if (thread.phase !== 'file_failed') {
+        const { phase, settled, death } = thread
+        const cause = death.by === 'error' ? death.reason : `parser worker exited with code ${code}`
+        if (phase === 'starting') return rej(new Error(`code-graph parser worker failed: ${cause}`))
+        if (settled < shard.length) skipInFlight(cause)
       }
+      pool.conserved++
+      res(thread.settled)
     })
   })
 }

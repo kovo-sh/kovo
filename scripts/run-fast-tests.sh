@@ -285,14 +285,8 @@ EXCLUDE_SPECS=(
   # docker-live: Live-LLM / Docker-daemon / real kovo-worker:v4 container suites
   "docker-live|tests/boundaries-docker.test.ts|real kovo-worker:local Docker containers + real Playwright Chromium"
   "docker-live|tests/v2-upgrades.test.ts|spawns real Docker worker container for source audit"
-  "docker-live|tests/v3-boundaries.test.ts|spawns real Docker worker & LabRunner containers"
-  "docker-live|tests/v4-boundaries.test.ts|spawns real Docker worker & multi-service LabRunner"
-  "docker-live|tests/v4-e2e-tiers.test.ts|322-test full Docker + Playwright E2E matrix (>60s)"
-  "docker-live|tests/v4-m1-schema-verify-routing.test.ts|M1.7 runs real Docker LinuxWorkerBackend"
-  "docker-live|tests/v4-m3-worker-sast-templates.test.ts|runs real kovo-worker:v4 SAST container tests"
-  "docker-live|tests/v4-m5-lab-iast-ui.test.ts|M5-4 runs real Docker multi-service LabRunner"
+  "docker-live|tests/v4-m5-lab-iast-ui.test.ts|real Chromium: a browser WebSocket through the broker"
   "docker-live|tests/v5-gate-worker-lifecycle.test.ts|Docker-gated container lifecycle/reclaim tests"
-  "docker-live|tests/v5-m4-sast-templates-patch.test.ts|Docker-gated kovo-worker:v4 SAST template tests"
   "docker-live|tests/v6-verify.test.ts|Docker-gated kovo-worker:v4 verification tests"
   "docker-live|tests/container-db-contracts-docker.test.ts|real Docker/Podman + postgres:16-alpine contracts (CI docker-smoke, KOVO_REQUIRE_DOCKER_TESTS=1)"
 
@@ -1508,6 +1502,7 @@ function evaluateFileExecution(file, execRes) {
     fail: unlistedFailures.length,
     quarantinedFail: quarantinedFailures.length,
     skipped: skippedCases.length,
+    todo: skippedCases.filter(c => c.status === 'todo').length,
     unlistedFailures,
     quarantinedFailures,
     nowPassingQuarantined,
@@ -1958,7 +1953,7 @@ const toolchain = toolchainMod.attestRunnerToolchain(repoRoot)
 
 // limitMs (stuck limit; UI: wall cap), loadPerCore (host load at the file's end): read by lib/pre-enqueue-slow-tests.mts.
 const fileRows = results.map(r => ({
-  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, ok: r.ok,
+  file: r.file, ms: r.ms, cpuMs: r.cpuMs ?? null, tests: r.tests, pass: r.pass, skipped: r.skipped, todo: r.todo ?? 0, ok: r.ok,
   mode: r.mode || 'isolated',
   limitMs: isUiTierFile(r.file) ? FILE_WALL_MS : FILE_STUCK_MS,
   loadPerCore: (r.host?.load1 ?? r.load1 ?? NaN) / availableParallelism(),

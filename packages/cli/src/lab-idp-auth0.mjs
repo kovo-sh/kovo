@@ -11,14 +11,14 @@
 // `"loginUri": "/auth/login"` is where the link of an invitation to an organization leads.
 // What the fake says and refuses is `src/server/runtime/lab/lab-idp-auth0.ts`. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
-import { isHostName, isWebOrigin, WEB_ORIGINS_RULE } from './lab-repo-config.mjs'
+import { isHostName, isWebOrigin, WEB_ORIGINS_RULE, wrongVariable } from './lab-repo-config.mjs'
 
 /**
  * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], webOrigins: string[], loginUri: string | null, public: boolean,
  *   clientId: string | null, organizationUsage: 'allow' | 'require' | 'deny', management: string[] | null }} Auth0Client `redirectUris`:
  *   empty for a server that signs nobody in; `logoutUris`: where a browser may go after signing out; `webOrigins`: whose pages may read
- *   the tenant's answers (Auth0's "Allowed Web Origins"), `/` for the app's own address; `loginUri`: where the link of an
- *   invitation leads; null: nobody can be invited to it; `clientId`: the one in the app's code; null: Kovo makes one up; `management`:
+ *   the tenant's answers (Auth0's "Allowed Origins (CORS)" and "Allowed Web Origins"), beside those at the address of a callback, which
+ *   need no line; `/` for the app's own address; `loginUri`: where the link of an invitation leads; null: nobody can be invited to it; `clientId`: the one in the app's code; null: Kovo makes one up; `management`:
  *   its rights at the Management API; null: it gets no token for it
  * @typedef {{ audience: string, permissions: string[], rbac: boolean }} Auth0Api
  * @typedef {{ id: string, name: string, tenant: string }} Auth0Organization `tenant`: its members are the accounts with this
@@ -130,6 +130,12 @@ function parseOrganizations(raw, tenants) {
   return { kind: 'organizations', organizations }
 }
 
+/** The addresses of a client by their place, for `wrongVariable`. @param {Record<string, any>} client @param {number} i */
+const clientAddresses = (client, i) =>
+  Object.fromEntries(['redirectUris', 'logoutUris', 'webOrigins', 'loginUri'].map(key => [`.auth0.clients[${i}].${key}`, client[key]]))
+/** Those of every client. @param {Auth0Provider} provider @returns {Record<string, unknown>} */
+export const auth0Addresses = ({ clients }) => Object.assign({}, ...clients.map(clientAddresses))
+
 /**
  * @param {any} raw `signIn.auth0`, not checked yet @param {any} claimNames `signIn.claimNames` as the file has it
  * @param {{ isRedirect: (v: unknown) => boolean, isScope: (v: unknown) => boolean, takenHosts: string[], tenants: string[],
@@ -163,6 +169,8 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
       return wrong(`${at} needs a \`name\` of lower-case letters, digits and "-", which starts with a letter (such as web)`)
     const unknown = unknownKey(client, CLIENT_KEYS)
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; a client takes ${CLIENT_KEYS.join(', ')}`)
+    const variable = wrongVariable(clientAddresses(client, i), null)
+    if (variable !== null) return wrong(variable)
     const { name, logoutUris = [], loginUri = null, public: isPublic = false, clientId = null } = client
     const { webOrigins = ['/'], organizationUsage = 'allow', management = null } = client
     if (management !== null && !(Array.isArray(management) && management.length > 0 && management.every(isScope)))

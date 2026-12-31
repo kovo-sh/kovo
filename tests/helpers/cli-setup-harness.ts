@@ -90,6 +90,11 @@ export function harness(t: TestContext, platform = 'linux') {
         return process.pid
       },
     labLive: async (): Promise<Record<string, unknown>> => ({ kind: 'live' }),
+    // The server has no scan at work. Whether one runs has tests of its own (`running-scans-all-counted.test.ts`).
+    sandboxUse: async (): Promise<Record<string, unknown>> => ({
+      project: 'kovo',
+      scans: { kind: 'none' },
+    }),
     // The engine of the test's `runner`, on which no lab has left anything. A test about what is there brings an engine of its own.
     labEngine: (ctx: unknown, home: string): Record<string, unknown> => {
       const engine = labEngine(ctx, home)

@@ -97,7 +97,13 @@ const loginRequest = sentRequest.extend({
 })
 export type LoginRequest = z.infer<typeof loginRequest>
 /** Why a probe ended early; it says nothing about whether the origin is alive. */
-const probeStopReason = z.enum(['aborted', 'circuit_open', 'broker_denied', 'request_ceiling'])
+const probeStopReason = z.enum([
+  'aborted',
+  'circuit_open',
+  'throttled',
+  'broker_denied',
+  'request_ceiling',
+])
 /** A surface-mapping step either ran, with its counts and warning text, or was skipped for a stated reason. */
 const surfaceStep = <K extends string, Counts extends z.ZodRawShape>(kind: K, counts: Counts) =>
   z.strictObject({

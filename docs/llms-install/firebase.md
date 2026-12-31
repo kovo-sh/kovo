@@ -12,11 +12,15 @@ them all with `kovo persona add --all-lab-accounts --json`, or one by one as any
 An account that signs in with a mailed link or with Google cannot be a test account yet. If the app offers nothing else, tell the user
 that the scan covers only what a visitor without an account reaches.
 
-**An app whose page needs Firestore or the Realtime Database cannot be signed in to yet.** That is a page that reads or writes one of them
-from the browser (`firebase/firestore` or `firebase/database` in the page's code) while it signs somebody in or right after. The app's
-server may use them. Do not change the app for it, and do not add its accounts as tokens (`--kind bearer`). Tell the user: "Kovo cannot
-sign in to this app yet, because its pages talk to Firestore (or the Realtime Database) directly. The scan covers only what a visitor
-without an account reaches. Whether one user can reach the data of another stays untested."
+**A page that needs Firestore while it signs somebody in works, when the lab has Firestore** ("Firestore" below). It may read and listen
+there, and write the account's own record: a document with the account's user id in its path, such as `users/<user id>`. Any other record
+that the page has to write to get on must be there before: let the lab's seed make it.
+
+**An app whose page needs the Realtime Database cannot be signed in to yet.** That is a page that reads or writes it from the browser
+(`firebase/database` in the page's code) while it signs somebody in or right after. The app's server may use it. Do not change the app for
+it, and do not add its accounts as tokens (`--kind bearer`). Tell the user: "Kovo cannot sign in to this app yet, because its pages talk to
+the Realtime Database directly. The scan covers only what a visitor without an account reaches. Whether one user can reach the data of
+another stays untested."
 
 ## Turn it on in `.kovo/lab.json`
 
@@ -60,20 +64,18 @@ without an account reaches. Whether one user can reach the data of another stays
 
 ## Firestore
 
-An app that keeps its data in Firestore may get that in the lab too: Google's own emulator, which judges the app's security rules as
+**Kovo supports Firestore**: the lab has it, and a scan tests the app's security rules. It is Google's own emulator, which judges the app's security rules as
 production does, behind a strict server of Kovo's that takes only the lab's own tokens. **Turn it on only when all that asks Firestore is
 one of these**: the app's server, with Google's libraries (`firebase-admin`, `@google-cloud/firestore`, Python's `google-cloud-firestore`),
 with `firebase/firestore` or `firebase/firestore/lite`, or by REST; or the app's pages (`firebase/firestore`). Listening (`onSnapshot`)
-works in a browser and on a server, and so do pages that the server builds, such as those of Next.js. Kovo's own browser is another
-matter: see the list. These do not work with it yet:
+works in a browser and on a server, and so do pages that the server builds, such as those of Next.js. These do not work with it yet:
 
 - `BulkWriter`, `recursiveDelete`, `getPartitions`, pipelines, `explain`, `findNearest` and reads at an earlier time (`readTime`): the lab
   refuses them with `UNIMPLEMENTED`;
-- a query whose index is missing: the lab answers it, and production refuses it;
-- Kovo's own browser, which is refused every call there, so Kovo cannot sign in to an app whose page needs Firestore (above).
+- a query whose index is missing: the lab answers it, and production refuses it.
 
-For such an app leave the block out and run the emulator yourself ("Firebase" in `kovo guide external-services`), or tell the user what
-stays untested.
+For an app that needs one of the two leave the block out and run the emulator yourself ("Firebase" in `kovo guide
+external-services`), or tell the user what stays untested.
 
 ```json
 {
@@ -132,6 +134,19 @@ never part of the project.
 - A boot without `firestore` takes the address out of the project again (`old_gateway_removed`). Accounts that still name it go on
   working at the app's address.
 - A finding there comes with a command that asks the lab, and names the address that the app's pages use in production.
+
+**A finding about a rule is seen live and judged against the source.** Kovo sent the request as a test account and the lab answered it,
+such as a member of one organization who reads a task of another. That the app did not mean to allow it is a judgment: Kovo's reviewer
+reads the rules file and the rest of the app's code, such as a server that gives the same tasks to members only. So these findings are in
+`data.liveVerified` and not among the proven ones. Tell the user both halves: what was seen, and which lines it was judged by.
+
+What a scan does not find there, or not surely:
+
+- **Data that nothing in the app says is private.** If the rules let everybody who is signed in read a collection, and no other rule, no
+  server code and no page treats it as private, there is nothing to judge by. Ask the user which collections are private.
+- **A session that has ended.** After signing out, and when an account is switched off or deleted, a token opens Firestore until its hour is
+  over. The real service does the same, so that alone is no finding.
+- What the list above names as not working yet.
 
 ## The app's own server
 
@@ -200,11 +215,25 @@ every visit stays signed in, but the call to its server that waits for that toke
 After the sign-in the page may hand its token over to the app: apps swap it for a cookie that way, or make the person in their own
 database. That request has to carry the token of this sign-in, as `Authorization` (`Bearer ...`) or as a value in the body or the query
 (`?token=...`), never as a part of its path. Once the app has answered it without an error, the page may send it again, also with a fresh
-token, but only to the same address with the same method. Every other write is refused.
+token, but only to the same address with the same method. Every other write to the app is refused.
+
+At the lab's Firestore the page may read and listen the whole time. From the moment the account has its token until the sign-in is over,
+it may also **write the account's own record**, as often as it likes: every document it names must have the account's user id as the id of
+a document in its path (`users/<user id>`, `users/<user id>/visits/1`), and a field of that record may be deleted too (`deleteField()`).
+Kovo waits until each such change is made. Still held back are a change of any other document, a batch with one such document in it, every
+delete of a document, transactions, and whatever the page wants to change before the account has signed in or after the sign-in is over.
+
+**The pages that the scan itself opens read, listen and save there.** A page asks as the account it was opened for, a page without one as
+a visitor, so each shows and saves what the app's rules let it. A change waits while a test of the scan holds the data, so a button may
+take a moment. Kovo still holds back a change in a visit that may only read, one of the record of an account that the scan's tests sign in
+with, and one at a place that the scan leaves out. The scan is told of each: a button that does nothing then is no fault of the app. What a page saves
+is no proof by itself: a finding about a rule always comes from a request of the scan's own.
 
 If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its reason in
-`data.check.signIn.blockedRequests`: a page that saves something else before it goes on cannot be signed in to yet. Do not change the
-app for it: tell the user. A session made by hand (`--storage-state`) does not help: outside the lab a browser asks the real Google.
+`data.check.signIn.blockedRequests`. For Firestore it names the place of the document that the page wanted to change, without its id, if its names are plain ones: let
+the lab's seed make that record, boot with `--force` and test again. A page that saves something else before it goes on cannot be signed in
+to yet. Do not change the app for it: tell the user. A session made by hand (`--storage-state`) does not help: outside the lab a browser
+asks the real Google.
 
 **An account may sign in although Kovo held back a request of its page**, such as a write to another address.
 `kovo persona test` then says that the app may lack what this request would have made, and `data.check.heldBack` lists each one with its

@@ -3,7 +3,11 @@
  * facts; importers read it through `wire-facts.ts`.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { mayTargetAction } from '../../core/http/action-method.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import type { MintCarrier } from '../../core/ports/sealed-effect-witness.ts'
 import {
   canonicalLeadOperationKey,
   leadOperationKeyCovers,
@@ -12,7 +16,11 @@ import {
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import { decodeProtocolRequest, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
-import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
+import type {
+  DecodedRequest,
+  ProtocolRequestInput,
+  RequestStateEffect,
+} from '../../protocol/operation-types.ts'
 import { readRequestArgs } from '../../protocol/request-args-reading.ts'
 import { exactObjectArgs } from './exact-object-args.ts'
 import { perFact } from './per-fact-memo.ts'
@@ -24,6 +32,7 @@ import {
   kisLosslessPathOf,
   kisQueryPairsOf,
 } from '../replay/kis-capsule-arms.ts'
+import type { ThinWireSettlement } from './thin-wire-effect.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
 
 /**
@@ -54,11 +63,65 @@ export const decodedRequestOf: (f: KisFact) => DecodedRequest = perFact(f =>
   decodeProtocolRequest(protocolInputOf(f)),
 )
 
-/** The probe's host-decoded operation (a protocol read, never a verb: a GraphQL query over `POST` is a read). */
-export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOperation {
+/** Whether the probe's own answer disclosed the data; otherwise the disclosure rests on what the probe wrote or sent. */
+function isOwnAnswer(carrier: MintCarrier): boolean {
+  switch (carrier.kind) {
+    case 'decoded_leaves':
+    case 'opaque_bytes':
+      return true
+    case 'later_read_leaves':
+    case 'sealed_delivery':
+      return false
+    default:
+      return assertNever(carrier, 'MintCarrier')
+  }
+}
+
+/**
+ * What the recorded request itself says it does. A write is only ever read off a stated write: a `PUT`, `PATCH` or `DELETE`,
+ * or a GraphQL operation whose own document parsed as a `mutation`. Every other request that is no decoded read stays
+ * `unknown`: a `POST` or RPC call may be a search, a persisted GraphQL operation names a document nobody read (however
+ * exactly its id did decode), and a `subscription` only fetches.
+ */
+function statedEffectOf(probe: KisFact): RequestStateEffect {
+  const { isReadOperation, transport } = decodedRequestOf(probe)
+  if (isReadOperation) return 'read'
+  const statesWrite =
+    transport === 'graphql'
+      ? (inspectGraphqlRequestSlots(protocolInputOf(probe)) ?? []).some(
+          slot => slot.type === 'mutation' && !slot.truncated,
+        )
+      : !isSafeMethod(probe.method) && !mayTargetAction(probe.method)
+  return statesWrite ? 'write' : 'unknown'
+}
+
+/** Whether all the probe is shown to have done is disclose data in its own answer. */
+const onlyDisclosed = (settled: ThinWireSettlement): boolean =>
+  settled.kind === 'live_effect' &&
+  settled.effect.kind === 'disclosure' &&
+  isOwnAnswer(settled.effect.carrier)
+
+/**
+ * The operation a review of `settled` is opened on: what the probe's request states (a GraphQL query over `POST` is a read).
+ * One that does not say whether it writes (a `POST` search, a persisted operation) is a read where its only live effect is
+ * what its own answer disclosed: an attested change would have settled as a `state_delta` instead.
+ */
+export function reviewedOperationOf(
+  snapshot: KernelInputSnapshotV1,
+  settled: ThinWireSettlement,
+): ReviewedOperation {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined) return { kind: 'unstated' }
-  return { kind: 'decoded', effect: decodedRequestOf(probe).isReadOperation ? 'read' : 'write' }
+  const stated = statedEffectOf(probe)
+  switch (stated) {
+    case 'read':
+    case 'write':
+      return { kind: 'decoded', effect: stated }
+    case 'unknown':
+      return { kind: 'decoded', effect: onlyDisclosed(settled) ? 'read' : 'write' }
+    default:
+      return assertNever(stated, 'RequestStateEffect')
+  }
 }
 
 /** The canonical keys of one fact, by the operation id each was read under. */

@@ -25,8 +25,6 @@
  * KOVO_MERGE_LOCK_WAIT_SEC deadline) / precheck error, 2 usage, 3 precheck conflict.
  */
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { installGeneratedJsonMergeDriver } from './merge-driver-generated-json.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { splitTrainOwned } from './merge-train-owned-paths.mts'
@@ -269,7 +267,7 @@ async function main(argv: readonly string[]): Promise<number> {
   return r.exit
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+if (import.meta.main) {
   main(process.argv.slice(2)).then(
     code => {
       process.exitCode = code

@@ -795,7 +795,10 @@ test('persona test: an accepted password is never said to be refused, and the la
   )
   assert.doesNotMatch(r.stdout, /refused these credentials|persona remove/)
   assert.match(env.remediation[0].message, /^Firebase accepted the password, so do not change/)
-  assert.match(env.remediation[1].message, /Firebase Emulator Suite/)
+  assert.match(
+    env.remediation[1].message,
+    /firestore\.googleapis\.com is the app's database: turn it on in the lab, as "Firestore" in `kovo guide firebase` says/,
+  )
   assert.ok(asked.some(args => args.includes('logs --since 2026-12-01T00:00:00.000Z gate-1')))
 
   // Without the gate's log the verdict stands, and says what is missing.

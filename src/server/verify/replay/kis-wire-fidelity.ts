@@ -439,8 +439,10 @@ export function syncDeclaredLength(
       contentLength === null || !named(k, 'content-length')
         ? v
         : Array.isArray(v)
-          ? v.map(() => contentLength)
-          : contentLength,
+          ? v.map(x => (typeof x === 'string' ? contentLength : x))
+          : typeof v === 'string'
+            ? contentLength
+            : v,
     ]),
   )
   return markCut ? { ...out, [BROKER_CUT_MARK_HEADER]: 'kis-sanitized' } : out

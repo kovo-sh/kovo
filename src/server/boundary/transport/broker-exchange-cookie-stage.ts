@@ -30,6 +30,7 @@ import {
   type SessionJar,
   type StoredCsrfToken,
 } from './broker-jar.ts'
+import type { JarVaultWrite } from './broker-jar-types.ts'
 import { formActionCsrfKey } from './broker-jar-csrf.ts'
 import type { BrowserRequestInitiator, RawHttpResponse } from './broker-types.ts'
 import {
@@ -118,12 +119,15 @@ function noteClearedSlot(jar: SessionJar, { key, cookie }: JarCookieEntry, opts:
   )
 }
 
+const vaultValueOf = (write: JarVaultWrite): string | null =>
+  write.kind === 'none' ? null : write.vaultValue
+
 /**
  * Settle a response's `Set-Cookie` writes and CSRF carriers into `jar` (retired / transient values land in `opts`). A
  * `frozen_jar` session (`roundReadbackJarSessionKey`) absorbs nothing: its sends keep presenting their first-use
  * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation unless the whole
  * response is an `allSetCookiesToleratedForJar` re-issue; a cut raw `Set-Cookie` line (unparsed) moves it too (DJ-RCP S2).
- * `vaultCookiesAtPath`: the vault cookies the persona presents to a cookie path of `url`'s origin (empty: none ride there).
+ * `vaultWriteOf`: what a write does to the vault cookie of its name (`vaultWritesOf`).
  */
 export function captureJarCookiesAndCsrf(
   host: JarCaptureHost,
@@ -132,7 +136,7 @@ export function captureJarCookiesAndCsrf(
   response: RawHttpResponse,
   body: { readonly mediaType: string; readonly text: string },
   vaultCookiesAtRequest: ReadonlyMap<string, string> | undefined,
-  vaultCookiesAtPath: (cookiePath: string) => ReadonlyMap<string, string>,
+  vaultWriteOf: (cookie: CustodyCookie) => JarVaultWrite,
   opts: JarCaptureOpts,
 ): void {
   if (sessionScopeOf(jar.session)?.kind === 'frozen_jar') return
@@ -161,11 +165,16 @@ export function captureJarCookiesAndCsrf(
     if (!host.bindSlot(jar, cookieSlot, label, item.entry.cookie.value, opts)) continue
     item.entry.writeCount = (existing?.writeCount ?? 0) + 1
     item.entry.rotatedFromResponse = true
-    // The vault value this write replaces is the one riding its own `Path`: a `Path=/api` rotation answered by
-    // `/auth/refresh` supersedes the `/api` vault cookie that request never carried.
-    const { name, path } = item.entry.cookie
-    item.entry.vaultValueAtWrite =
-      vaultCookiesAtPath(path).get(name) ?? vaultCookiesAtRequest?.get(name)
+    const { value } = item.entry.cookie
+    const vaultWrite = vaultWriteOf(item.entry.cookie)
+    const repeated = existing?.cookie.value === value ? existing : null
+    // The same value again is the same cookie: whose it is does not change.
+    item.entry.vaultWrite =
+      repeated !== null && vaultValueOf(repeated.vaultWrite) === vaultValueOf(vaultWrite)
+        ? repeated.vaultWrite
+        : vaultWrite
+    if (repeated !== null) item.entry.heldSince = repeated.heldSince
+    else if (vaultValueOf(vaultWrite) === value) item.entry.heldSince = null
     const write = { kind: 'set', key: item.entry.key, entry: item.entry } as const
     writeJarCookies(host.lineage, jar, [write], tolerated ? 'tolerated_rotation' : 'bump')
     const token = doubleSubmitTokenOf(jar, url, item.entry.cookie, host.decodeToken)

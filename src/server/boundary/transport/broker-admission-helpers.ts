@@ -15,6 +15,7 @@ import {
   normalizeIpBucketKey,
   TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
+  throttleBackoffMs,
 } from '../../target-load-policy.ts'
 import { type OriginBudgetEvent, recordOriginWireFailure } from './origin-budget-breaker.ts'
 import { BrokerJarBase } from './broker-jar.ts'
@@ -532,12 +533,12 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       base,
       this.options.circuitBackoffMaxMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffMaxMs,
     )
-    const exponent = Math.min(16, Math.max(0, consecutiveOpens - 1))
-    return Math.min(max, Math.round(base * 2 ** exponent))
+    return throttleBackoffMs(consecutiveOpens, base, max)
   }
 
-  protected assertRouteCircuit(origin: string, route: RouteScope): void {
-    if (!this.isRouteCircuitOpen(origin, route)) return
+  /** `lane` holds the route's breaker state; `origin` is what the refusal names. */
+  protected assertRouteCircuit(origin: string, route: RouteScope, lane: string): void {
+    if (!this.isRouteCircuitOpen(lane, route)) return
     throw new BrokerCircuitOpen(
       origin,
       `Route ${routeScopeLabel(route)} tripped its 5xx circuit; half-open retry pending.`,
@@ -661,9 +662,10 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       runId?: string | null
       targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
-    } = {},
+      lane: string
+    },
   ) {
-    const key = routeCircuitKey(requireCanonicalOrigin(origin), scope)
+    const key = routeCircuitKey(requireCanonicalOrigin(meta.lane), scope)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold =
@@ -704,6 +706,8 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       targetClass?: TargetClass
       storage?: SecondOrderStore | undefined
       err?: unknown
+      /** The admission lane that failed (`ForkAdmissionLanes`): a fork hop's own, else the origin itself. */
+      lane?: string
     } = {},
   ) {
     recordOriginWireFailure(
@@ -712,7 +716,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       meta.err,
       this.originBudgetEmitter(origin, meta.runId ?? null, meta.storage, meta.targetClass),
     )
-    const state = this.health(origin)
+    const state = this.health(meta.lane ?? origin)
     const now = this.now()
     const windowMs = this.options.circuitWindowMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitWindowMs
     const threshold =

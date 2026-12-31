@@ -24,6 +24,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveTimelineRow } from '../../core/text/prove-timeline-text.ts'
 import type {
   CredentialTakeoverWitness,
+  MintedCredentialReachWitness,
   SealedDeliveryFact,
 } from '../../core/ports/sealed-effect-witness.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
@@ -39,6 +40,7 @@ import {
   reviewerIdentityReadsOf,
   type CaseBody,
   type CaseSlot,
+  type MintedReachRefs,
   type PriorAccountAccess,
   type ReviewerFact,
   type ReviewerFacts,
@@ -122,6 +124,9 @@ export interface DefenseCaseDoc {
   readonly actorOrder: CaseActorOrder
   /** The case file's own tokens (`x<n>`) of the grants only the round's window ties to the probe. */
   readonly suspectedGrants: readonly string[]
+  /** Case-file tokens for exchanges whose answers may have supplied a value the probe presented. */
+  readonly presentedValueSources: readonly string[]
+  readonly authorityGain: CaseAuthorityGain | 'none'
   /** `none`: the host witnessed no stored script running in a browser. */
   readonly storedExecution: CaseStoredExecution | 'none'
   /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
@@ -134,10 +139,25 @@ export interface DefenseCaseDoc {
   readonly credentialSignIn: CaseCredentialSignIn | 'none'
   /** `none`: the host attests no recorded mint of a token the probe carried. */
   readonly mintedCredential: CaseMintedCredential
+  /** Present only where the effect under review is a read that a credential issued by the probe opened. */
+  readonly mintedReach?: CaseMintedReach
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
   readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
   readonly siblingSpans: SymmetricSiblingSpanPool
+}
+
+/** The same refusal and later served read, with the controls that establish the access change. */
+export interface CaseAuthorityGain {
+  readonly probe: string
+  readonly grantee:
+    | { readonly kind: 'actor' | 'issued_credential' }
+    | { readonly kind: 'persona'; readonly party: CaseParty }
+  readonly before: CaseReadAnswer
+  readonly after: CaseReadAnswer
+  /** The run recorded these controls, but the capsule may not carry their exchange rows. */
+  readonly otherPrincipal: CaseReadAnswer | 'not_shown'
+  readonly anonymous: CaseReadAnswer | 'not_shown'
 }
 
 /** Input one party stored that ran as script in another's browser: a host-witnessed fact, in the case file's own tokens. */
@@ -194,6 +214,8 @@ export interface CaseCredentialSignIn {
   /** The same write without credentials. */
   readonly refusedAnonymousWrite: CaseReadAnswer
   readonly priorAccess: PriorAccountAccess
+  /** Present only where the write's own answer issued the value: the refused sign-in then sent another one. */
+  readonly valueFrom?: 'answer'
 }
 
 /** Where the bearer token the probe rode was minted, as the host attests it, in the case file's own tokens. */
@@ -208,6 +230,18 @@ export type CaseMintedCredential =
       /** The JSON payload the token itself states (its scope and audience, when it has them), unverified; or an opaque token. */
       readonly tokenClaims: string | 'opaque'
     }
+
+/** A read that the credential issued by the probe opened, in the case file's own tokens; the credential is never shown. */
+export interface CaseMintedReach {
+  readonly probe: string
+  readonly actor: CaseParty
+  readonly carrier: MintedReachRefs['carrier']
+  readonly read: CaseReadAnswer
+  /** The same read without that credential. */
+  readonly refused: CaseReadAnswer & { readonly when: MintedReachRefs['control']['kind'] }
+  /** The persona whose planted value the read served. */
+  readonly counterparty: CaseParty
+}
 
 export interface CasePreWriteOwner {
   /** The case file's own token of the exchange that stated it (`x<n>`). */
@@ -312,18 +346,22 @@ const requestTargetOf = (f: Pick<ReviewerFact, 'path' | 'query' | 'queryPairs'>)
 /**
  * Build the blinded case document from one lead's sealed snapshot (pure over the host draw). `shown`: what
  * `shownSiblingsOf` selects from the same input, which the intake computes once for the document and its acquittal key.
- * `suspectedGrants`: exchange ids of `snapshot` the intake admitted the witness beside. `takeover`: the witness the intake
- * settled on this probe, whose sign-in value is withheld from the whole document.
+ * `suspectedGrants`: exchange ids of `snapshot` the intake admitted the witness beside. `credential`: the sign-in or
+ * issued credential the intake settled on this probe; a sign-in value is withheld from the whole document.
  */
 export const defenseCaseDocOf = (
   { snapshot, ...context }: DefenseCaseInput,
   shown: ShownSiblings = shownSiblingsOf({ snapshot, ...context }),
   suspectedGrants: readonly string[] = [],
   delivery: SealedDeliveryFact | 'none' = 'none',
-  takeover: CredentialTakeoverWitness | 'none' = 'none',
+  credential: CredentialTakeoverWitness | MintedCredentialReachWitness | 'none' = 'none',
+  accessFacts: Pick<ReviewerFacts, 'authorityGain' | 'presentedValueSources'> = {
+    authorityGain: 'none',
+    presentedValueSources: [],
+  },
 ): DefenseCaseDoc =>
   caseDocOf(
-    reviewerFactsOf(snapshot, suspectedGrants, takeover),
+    reviewerFactsOf(snapshot, suspectedGrants, credential, accessFacts),
     context,
     blindedSiblingsOf(snapshot, shown, vaultCredentialOwnersOf(snapshot, context.secrets)),
     delivery,
@@ -381,6 +419,7 @@ function caseDocOf(
     slots,
     credentialSignIn: signedIn,
     mintedCredential: minted,
+    mintedReach: reached,
   } = reviewed
   const secrets: readonly NamedSecret[] = [
     ...runSecrets,
@@ -406,6 +445,7 @@ function caseDocOf(
     ...credentialOwners,
     ...(signedIn === null ? [] : [signedIn.target]),
     ...(minted === null || minted.mintActor === null ? [] : [minted.mintActor]),
+    ...(reached === null ? [] : [reached.counterparty]),
   ]
   const personaTokens = tokensFor(
     [
@@ -518,6 +558,26 @@ function caseDocOf(
     if (at < 0) throw new Error('A witnessed state change names an exchange its case file lacks.')
     return { exchangeId: `x${at + 1}`, status: facts[at]!.status, party: partyOf(facts[at]!) }
   }
+  const answerOf = (id: string): CaseReadAnswer => {
+    const { exchangeId, status } = readAnswerOf(id)
+    return { exchangeId, status }
+  }
+  const authorityGainOf = (): DefenseCaseDoc['authorityGain'] => {
+    const { authorityGain: gain } = reviewed
+    if (gain === 'none') return 'none'
+    const controlOf = (id: string): CaseReadAnswer | 'not_shown' =>
+      byId.has(id) ? answerOf(id) : 'not_shown'
+    const { party, ...after } = readAnswerOf(gain.afterServedExchangeId)
+    return {
+      probe: readAnswerOf(gain.causeExchangeId).exchangeId,
+      grantee:
+        gain.grantee.kind === 'persona' ? { kind: 'persona', party } : { kind: gain.grantee.kind },
+      before: answerOf(gain.beforeRefusedExchangeId),
+      after,
+      otherPrincipal: controlOf(gain.superiorServedExchangeId),
+      anonymous: controlOf(gain.anonRefusedExchangeId),
+    }
+  }
   const anonymousWriteOf = (): DefenseCaseDoc['anonymousWrite'] => {
     const { anonymousWrite: wrote } = reviewed
     if (wrote === null) return 'none'
@@ -527,10 +587,6 @@ function caseDocOf(
   }
   const credentialSignInOf = (): DefenseCaseDoc['credentialSignIn'] => {
     if (signedIn === null) return 'none'
-    const answerOf = (id: string): CaseReadAnswer => {
-      const { exchangeId, status } = readAnswerOf(id)
-      return { exchangeId, status }
-    }
     const { exchangeId, party } = readAnswerOf(signedIn.probe)
     return {
       probe: exchangeId,
@@ -541,6 +597,7 @@ function caseDocOf(
       accountRead: answerOf(signedIn.accountRead),
       refusedAnonymousWrite: answerOf(signedIn.refusedAnonymousWrite),
       priorAccess: signedIn.priorAccess,
+      ...(signedIn.valueFrom === 'answer' ? { valueFrom: 'answer' as const } : {}),
     }
   }
   const mintedCredentialOf = (): CaseMintedCredential => {
@@ -554,9 +611,26 @@ function caseDocOf(
       tokenClaims: minted.tokenClaims === null ? 'opaque' : redact(minted.tokenClaims, secrets),
     }
   }
+  const mintedReachOf = ({
+    probe: issuer,
+    carrier,
+    read,
+    control,
+    counterparty: owner,
+  }: MintedReachRefs): CaseMintedReach => {
+    const { exchangeId, party } = readAnswerOf(issuer)
+    return {
+      ...{ probe: exchangeId, actor: party, carrier, read: answerOf(read) },
+      refused: { ...answerOf(control.exchangeId), when: control.kind },
+      counterparty: partyOfPersona(owner),
+    }
+  }
   const { storedExecution: ran } = reviewed
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
-  const suspected = new Set(reviewed.suspectedGrants)
+  const tokensOf = (ids: readonly string[]): readonly string[] => {
+    const included = new Set(ids)
+    return facts.flatMap((f, i) => (included.has(f.exchangeId) ? [`x${i + 1}`] : []))
+  }
   // A multiplexed lead's route already ends in its `#<opId>`.
   const named = splitOperationSuffix(lead.pathTemplate).opId === reviewed.opId
   const opId = reviewed.opId === null || named ? '' : `#${reviewed.opId}`
@@ -600,7 +674,9 @@ function caseDocOf(
       above: shuffled(rank.above.map(partyOfPersona), draw),
       below: shuffled(rank.below.map(partyOfPersona), draw),
     },
-    suspectedGrants: facts.flatMap((f, i) => (suspected.has(f.exchangeId) ? [`x${i + 1}`] : [])),
+    suspectedGrants: tokensOf(reviewed.suspectedGrants),
+    presentedValueSources: tokensOf(reviewed.presentedValueSources),
+    authorityGain: authorityGainOf(),
     storedExecution:
       ran === null
         ? 'none'
@@ -627,6 +703,7 @@ function caseDocOf(
           },
     credentialSignIn: credentialSignInOf(),
     mintedCredential: mintedCredentialOf(),
+    ...(reached === null ? {} : { mintedReach: mintedReachOf(reached) }),
     hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,
   }

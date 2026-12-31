@@ -218,6 +218,19 @@ export interface BrokerHttpRequest {
   rawRateLimitProbe?: true
   /** Host-only: the hop's session jar absorbs no `Set-Cookie` and no anti-forgery token of its response. */
   readonly discardResponseCookies?: true
+  /**
+   * Host-only (the browser wire tap; never on the caller plane): the exchange carries the persona's token and no cookie, on
+   * every hop and retry (`broker-token-alone.ts`). It rides the login its scope names, and neither reads nor writes a jar.
+   * With no token to send it speaks for nobody.
+   */
+  readonly hostTokenAlone?: true
+  /**
+   * Host-only (the browser wire tap; never on the caller plane): Chromium sends the request from another site, as the
+   * `navigation` of a window that reads, as one that posts a form (`post_navigation`), or as a `subresource`. It carries
+   * only the cookies whose `SameSite` allows that; the answer to a window's navigation sets every cookie, the one to a
+   * subresource only those the like request would carry (`broker-token-alone.ts`).
+   */
+  readonly hostCrossSite?: 'navigation' | 'post_navigation' | 'subresource'
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string
@@ -226,14 +239,23 @@ export interface BrokerHttpRequest {
    * (never self-deadlock); omitted = a short per-hop `PASSIVE_READ` / `EXPLORE_MUTATION` lease.
    */
   leaseToken?: string
-  /** Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire). */
-  onQuiesceAdmitted?: () => void
+  /**
+   * Host-only, must not throw: fired once per exchange when the quiesce barrier admits its first hop (pre-wire), with the
+   * persona that hop speaks for (`null`: nobody).
+   */
+  onQuiesceAdmitted?: (speaker: string | null) => void
   /**
    * Host-only place in a queue of concurrent requests: the first hop asks for its rate slot once `before` settles and
    * calls `taken` when it holds one, so a paced queue reaches the wire in order. The queue's owner also calls `taken` when
    * the request settles, whatever its outcome.
    */
   slotTurn?: { readonly before: Promise<void>; readonly taken: () => void }
+  /**
+   * Host-only (a page's write, `open-page-writes.ts`): aborts once nobody waits for the answer any more. Up to the wire
+   * that cancels the exchange. A request the app may have received runs to its own end (the caller's signal and
+   * `timeoutMs` still end it): its answer is recorded, nothing more is sent for it, and no quiesce lease's end retires it.
+   */
+  readonly askedBy?: AbortSignal
   runId?: string
   assignmentId?: string
   scopeRevision?: number
@@ -437,8 +459,9 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   /** Present when the returned hop is an expiry sent under a superseded persona credential generation (never retried). */
   evidenceInvalid?: 'stale_generation'
   /**
-   * `true` only: a fork refused the persona after a redirected write, and nothing shows it was signed in there. The
-   * answer stands, but it is session loss, never a role denial (`sessionExpiredOf`).
+   * `true` only: a fork refused the persona after a write that may have ended its session, or the app refused a request
+   * from another site that left out a cookie of the login; nothing shows the persona was signed in. The answer stands, but
+   * it is session loss, never a role denial (`sessionExpiredOf`).
    */
   readonly sessionDoubt?: true
   /**

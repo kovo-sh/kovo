@@ -17,6 +17,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { isFactResponseBinary } from '../src/server/verify/fact-response-custody.ts'
@@ -151,6 +152,7 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -169,6 +171,7 @@ describe('kovo.ws facts advance the dispatch-order high-water mark', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )

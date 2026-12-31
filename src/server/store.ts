@@ -28,7 +28,7 @@ import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.t
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
 import { listStoredBoardLeads, writeBoardLeadRoute, type StoredBoardLead } from './storage/repos/runs-board.ts'
-import { recordSourceEvidencedFinding, SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
+import { SourceEvidencedFindingsRepository } from './storage/repos/source-evidenced-findings.ts'
 import { registerDefaultStoreAccessor } from './core/ports/storage-boundary-ports.ts'
 // Loads the durable OOB relay, which registers the canary broker's relay factory port.
 import './storage/oob-relay.ts'
@@ -408,6 +408,7 @@ export class Store {
   onRunEvent(...args: Parameters<DbSession['onRunEvent']>) { return this.session.onRunEvent(...args) }
   onWake(...args: Parameters<DbSession['onWake']>) { return this.session.onWake(...args) }
   emitWake() { return this.session.emitWake() }
+  chargeRequest(...args: Parameters<DbSession['chargeRequest']>) { return this.session.chargeRequest(...args) }
   event(...args: Parameters<DbSession['event']>) { return this.session.event(...args) }
   message(...args: Parameters<DbSession['message']>) { return this.session.message(...args) }
   writeBlob(...args: Parameters<DbSession['writeBlob']>) { return this.session.writeBlob(...args) }
@@ -538,9 +539,6 @@ export class Store {
   }
 
   // --- Tier 3 Source-Evidenced Facade (reviewed source spans, never wire-proven, CI exit 0, never `findings`) ---
-  recordSourceEvidencedFinding(...args: Parameters<typeof recordSourceEvidencedFinding> extends [unknown, ...infer Rest] ? Rest : never) {
-    return recordSourceEvidencedFinding(this, ...args)
-  }
   listSourceEvidencedFindingsForRun(
     ...args: Parameters<SourceEvidencedFindingsRepository['listSourceEvidencedFindingsForRun']>
   ) {

@@ -1,18 +1,21 @@
 // The settings of the lab's Neon, from one JSON file. A name that is not known, or a value of the wrong kind, stops the start.
 //   { "origin": "https://ep-app-a.neonauth.app-a.test",
 //     "listen": { "host": "0.0.0.0", "port": 443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" },
+//     "postgresPort": 5432,
 //     "database": { "host": "kovo-neon-db", "port": 5432, "database": "neondb", "user": "neondb_owner", "password": "..." },
 //     "smtp": { "host": "mock-smtp", "port": 2525 },
 //     "appOrigins": ["https://app-a.test"], "trustedOrigins": ["https://*.preview.app-a.test"], "confirmAddress": false,
 //     "accounts": [{ "email": "ada@app-a.test", "name": "Ada", "password": "...", "emailVerified": true, "role": "admin" }],
 //     "organizations": [{ "name": "North", "slug": "north", "members": [{ "email": "ada@app-a.test", "role": "owner" }] }] }
+// `postgresPort`: where ordinary Postgres clients are led on to `database` (`postgres-port.mjs`), on the host of `listen`.
 // `origin`: the address the app calls, without its path, which is always `/neondb/auth`. `appOrigins`: where the lab opens the app;
 // `trustedOrigins`: the domains the app's owner added at Neon. Both may be empty, and so may the last two. An account and an
 // organization may have an `id`; without one it follows from the address or the name, so every lab has the same ones. An organization
 // needs no owner: at Neon too it stays when the owner's account goes.
 // `confirmAddress`: a password signs in only with a confirmed address. The accounts here then have one, but for those with
 // `"emailVerified": false`; without it none has one that does not say so, as after a sign-up at Neon.
-// Without Neon Auth, for an app that has Neon's database driver alone, `origin` is null and only `listen` and `database` stand beside it.
+// Without Neon Auth, for an app that has Neon's database driver alone, `origin` is null and only `listen`, `postgresPort` and
+// `database` stand beside it.
 // The key that signs cookies is no setting: it comes from a variable (`server.mjs`).
 // This file needs no package, so the CLI can check settings before it has fetched any.
 import { createHash } from 'node:crypto'
@@ -25,7 +28,7 @@ import { isObject } from '../lab-sign-in/jwt.mjs'
  * @typedef {{ email: string, role: 'owner' | 'admin' | 'member' }} Member
  * @typedef {{ id: string, name: string, slug: string, members: Member[] }} Organization
  * @typedef {Address & { database: string, user: string, password: string }} Database
- * @typedef {{ listen: Address & { certFile: string, keyFile: string }, database: Database }} Common
+ * @typedef {{ listen: Address & { certFile: string, keyFile: string }, postgresPort: number, database: Database }} Common
  * @typedef {Common & { origin: null }} DriverSettings
  * @typedef {Common & { origin: string, smtp: Address, appOrigins: string[], trustedOrigins: string[],
  *   confirmAddress: boolean, accounts: Account[], organizations: Organization[] }} AuthSettings
@@ -36,6 +39,9 @@ import { isObject } from '../lab-sign-in/jwt.mjs'
 export const DATABASE_HOST = 'ep-kovo-lab.us-east-1.aws.neon.tech'
 /** Where the driver sends single queries: it puts `api` for the first word of that host (DR `src/shims/net/index.ts`). */
 export const SQL_HOST = 'api.us-east-1.aws.neon.tech'
+
+/** The port in an address that names none, as Neon's do. */
+export const POSTGRES_PORT = 5432
 
 /** What Kovo makes for its check at every boot (`check.mjs`, a program, which the CLI must not load); no lab file may name it. */
 export const CHECK_ACCOUNTS = Object.freeze(['check@kovo-lab.invalid', 'other-check@kovo-lab.invalid'])
@@ -77,6 +83,7 @@ const shape = names => (value, at) => {
 
 const COMMON = {
   listen: shape({ host: is(text), port: is(port), certFile: is(text), keyFile: is(text) }),
+  postgresPort: is(port),
   database: shape({ host: is(text), port: is(port), database: is(text), user: is(text), password: is(text) }),
 }
 const checkDriverSettings = shape({ origin: is(value => value === null), ...COMMON })
@@ -124,7 +131,7 @@ export function readAddress(address) {
   if ([hostname, name, username, password].includes('')) return null
   try {
     const [database, user, secret] = [name, username, password].map(decodeURIComponent)
-    return { host: hostname, port: Number(given || 5432), database, user, password: secret }
+    return { host: hostname, port: Number(given || POSTGRES_PORT), database, user, password: secret }
   } catch {
     return null // a `%` that starts no escape
   }

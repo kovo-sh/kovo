@@ -195,26 +195,42 @@ function sealCredentialHeader(name: string, v: string, seal: CredentialSlotSeal)
 }
 
 /**
+ * One recorded header value, each string of it through `one`. A list keeps its shape and an unrecorded (non-string) value
+ * stays verbatim: the kernel reads it as a partly recorded header plane, so its text spelling would fake a full one.
+ */
+function sealHeaderValue<V extends WireHeadersLike[string]>(
+  v: V,
+  one: (text: string) => string,
+): V {
+  const each = (x: unknown): unknown => (typeof x === 'string' ? one(x) : x)
+  return (Array.isArray(v) ? v.map(each) : each(v)) as V
+}
+
+/** `h` with every value sealed. An own-property copy, like `sanitizeValue`: a header named `__proto__` survives. */
+const sealHeaderValues = (
+  h: WireHeadersLike,
+  one: (name: string, text: string) => string,
+): WireHeadersLike =>
+  Object.fromEntries(Object.entries(h).map(([k, v]) => [k, sealHeaderValue(v, x => one(k, x))]))
+
+/**
  * Credential headers -> fingerprints (masked placeholders verbatim), everything else -> {@link sanitizePlainHeader}. A
  * header is a credential when it is one on this exchange ({@link isCredentialHeader}), so replay keys principals
  * identically, OR its value is a credential elsewhere in the capsule (`isCredentialLine`), so equality survives. A
  * `Cookie` keeps its pair names: the kernel's guest-jar custody check reads them against the sealed wire atoms.
  */
-function sanitizeHeaders(
-  h: WireHeadersLike,
+function principalHeaderSealOf(
   attestedAuthHeaders: readonly string[],
   shield: CapsuleShield,
-): Record<string, string> {
+): (name: string, text: string) => string {
   const { masked: kernelMaskedCredential } = shield
   const isPrincipalCredential = exchangeAuthHeaderPredicate({ attestedAuthHeaders })
-  const one = (k: string, v: string): string =>
+  return (k, v) =>
     !shield.isCredentialLine(v, isCredentialHeader(k, isPrincipalCredential))
       ? sanitizePlainHeader(k, v, shield)
       : kernelMaskedCredential(v)
         ? v
         : sealCredentialHeader(k, v, shield.sealSlot)
-  // Own-property copy, like `sanitizeValue`: a header named `__proto__` survives.
-  return Object.fromEntries(Object.entries(h).map(([k, raw]) => [k, one(k, String(raw))]))
 }
 
 /**
@@ -227,22 +243,12 @@ function sanitizeCredentialFingerprint(v: string): string {
   return norm ? fingerprintOf(norm) : v
 }
 
-function sanitizeWireHeaders(h: WireHeadersLike, shield: CapsuleValueSeal): WireHeadersLike {
-  const one = (k: string, v: string) =>
+const sanitizeWireHeaders = (h: WireHeadersLike, shield: CapsuleValueSeal): WireHeadersLike =>
+  sealHeaderValues(h, (k, v) =>
     isSensitiveHttpHeaderName(k)
       ? sealCredentialHeader(k, v, shield.sealSlot)
-      : sanitizePlainHeader(k, v, shield)
-  return Object.fromEntries(
-    Object.entries(h).map(([k, v]) => [
-      k,
-      typeof v === 'string'
-        ? one(k, v)
-        : Array.isArray(v)
-          ? v.map(x => (typeof x === 'string' ? one(k, x) : x))
-          : v,
-    ]),
+      : sanitizePlainHeader(k, v, shield),
   )
-}
 
 /** The recorded planes of one exchange, whichever arm shape carries them (`KisArm`); an absent plane stays absent. */
 interface ExchangePlanes {
@@ -300,7 +306,8 @@ const ownFieldsOf = (arm: ExchangePlanes): object =>
 function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
   const { bindingLedger, policyPremise: _p, verdict: _v, runGrantCustody: _c, ...rest } = s
   // A takeover's ids and handle are already kept by the arms and personas they name; its tags are no wire value.
-  const { jarTakeovers: _t, ...kept } = rest
+  // A `POST` read's custody holds ids and database digests, no wire value either: it is persisted verbatim.
+  const { jarTakeovers: _t, zeroMutationPostReads: _z, ...kept } = rest
   const core = authzCoreOf(s)
   const arms = kisArmsOf(s).map(({ arm }) => arm)
   const out = new Set<string>()
@@ -596,7 +603,7 @@ function armSealsOf(shield: CapsuleShield) {
   return {
     byPrincipal: <E extends ExchangePlanes & AttestedPlane>(e: E): E =>
       sanitizeExchangePlanes(e, shield, h =>
-        sanitizeHeaders(h, e.attestedAuthHeaders ?? [], shield),
+        sealHeaderValues(h, principalHeaderSealOf(e.attestedAuthHeaders ?? [], shield)),
       ),
     // A host-witnessed wire arm is compared per cookie / scheme credential, never by whole-value principal key.
     wire: <E extends ExchangePlanes>(e: E): E =>
@@ -716,8 +723,8 @@ export function sanitizeKernelInputSnapshotWith(
     principals: ledger.principals.map(p => ({
       ...p,
       wireHeaders: p.wireHeaders.map(({ name, value }) => {
-        const attested = authOf.get(p.span.exchangeId) ?? []
-        return { name, value: sanitizeHeaders({ [name]: value }, attested, shield)[name]! }
+        const one = principalHeaderSealOf(authOf.get(p.span.exchangeId) ?? [], shield)
+        return { name, value: sealHeaderValue(value, x => one(name, x)) }
       }),
       credentialFingerprint:
         p.credentialFingerprint === null

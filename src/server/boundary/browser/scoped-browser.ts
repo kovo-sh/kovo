@@ -266,7 +266,10 @@ export class ScopedBrowser {
     const { grant, tier, allowLocalLab, assetScope, getBlockedOrigins } = params
     return await EgressGateway.createLoopbackProxy({
       virtualUpstreams: browserRoutesIn(params.universe, labVendorUpstreams),
-      admitForward: hop => admitVisitHop(params.requestGuard, params.wsPermits, hop),
+      admitForward: async hop => {
+        params.wsPermits.markers.admitForward(hop)
+        await admitVisitHop(params.requestGuard, params.wsPermits, hop)
+      },
       allowLocalLab,
       // Same exact-origin loopback rule the WireTap classifier admits (no local-lab needed for a granted port).
       allowLoopbackOrigin: origin => isGrantedLoopbackOrigin(origin, o => grant.canRead(o)),

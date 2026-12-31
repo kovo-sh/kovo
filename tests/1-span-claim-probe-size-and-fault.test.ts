@@ -79,11 +79,13 @@ const listed = ({
   hostMints: _own,
   credentialSignIn,
   mintedCredential,
+  authorityGain,
   ...rest
 }: SpanClaimProbe) => ({
   ...rest,
   ...(credentialSignIn === 'none' ? {} : { credentialSignIn }),
   ...(mintedCredential === 'none' ? {} : { mintedCredential }),
+  ...(authorityGain === 'none' ? {} : { authorityGain }),
 })
 
 /** The check's prompt, what the model reads as its probe, and its size inside a JSON request. */

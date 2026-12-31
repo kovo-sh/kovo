@@ -140,8 +140,8 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
         stops.push({ origin, reason })
         switch (reason) {
           case 'broker_denied': excludedOrigins.add(origin); break
-          // A spent budget, an open circuit or an abort says nothing about the origin: it stays live.
-          case 'request_ceiling': case 'circuit_open': case 'aborted': break
+          // A spent budget, an open circuit, a rate-limit deferral or an abort says nothing about the origin: it stays live.
+          case 'request_ceiling': case 'circuit_open': case 'throttled': case 'aborted': break
           default: assertNever(reason, 'Phase0ProbeStopReason')
         }
       } else {

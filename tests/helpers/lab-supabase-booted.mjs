@@ -6,7 +6,12 @@ import { join } from 'node:path'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../../packages/cli/src/lab-boot.mjs'
 import { labRestore } from '../../packages/cli/src/lab-restore.mjs'
 import { noProjects, withEgressFakes } from './lab-egress-engine.ts'
-import { databaseAnswer, gatewayStdout, keyPairSigning } from './lab-supabase-gateway.ts'
+import {
+  checkAccountDatabase,
+  databaseAnswer,
+  gatewayStdout,
+  keyPairSigning,
+} from './lab-supabase-gateway.ts'
 
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada' }
 export const MANIFEST = { supabase: { accounts: [ADA] } }
@@ -15,7 +20,7 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 /**
  * A lab booted on a stub engine; `state.tamper(answer, n)` may change the n-th gateway answer since `state.asked` was 0.
  * `boot(tamper)` boots it again from the start. `sourceOf(repo)` answers each `labSource` call of the boot and of a restore; `has(image)`: the engine has it before the boot;
- * `files`: the repo's other files, by path. A download takes `state.pullMs`; the app answers `state.startsIn` ms after `compose up`.
+ * `files`: the repo's other files, by path; `state.appAccounts`: those of the app that can sign in. A download takes `state.pullMs`; the app answers `state.startsIn` ms after `compose up`.
  */
 export async function booted(
   t,
@@ -54,6 +59,8 @@ export async function booted(
     pullMs: 0,
     startsIn: 0,
     upAt: 0,
+    appAccounts: [{ ...ADA, id: '11111111-1111-4111-8111-111111111111' }],
+    checkAccount: checkAccountDatabase(),
   }
   let now = 0
   const own = {
@@ -74,7 +81,8 @@ export async function booted(
         return { code: 1, stdout: '', stderr: 'No such image' }
       if (cmd.startsWith('ps -q --filter'))
         return ok(cmd.endsWith('=supabase-db') ? 'db0001\n' : 'kovo0001\n')
-      if (args[0] === 'exec' && args.includes('db0001')) return databaseAnswer(args)
+      if (args[0] === 'exec' && args.includes('db0001'))
+        return state.checkAccount.answer(args, options?.input) ?? databaseAnswer(args)
       if (args[1] === '-i' && options?.input?.includes('"requests"')) {
         const lab = {
           jwtSecret: secret('JWT_SECRET'),
@@ -82,7 +90,7 @@ export async function booted(
           now,
           s3AccessKeyId: secret('S3_ACCESS_KEY_ID'),
           s3SecretAccessKey: secret('S3_SECRET_ACCESS_KEY'),
-          account: { ...ADA, id: '11111111-1111-4111-8111-111111111111' },
+          accounts: [...state.appAccounts, ...state.checkAccount.accounts],
           emailSignIn: true,
         }
         const answers = JSON.parse(gatewayStdout(lab, options.input))

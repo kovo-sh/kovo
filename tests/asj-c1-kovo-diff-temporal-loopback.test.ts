@@ -46,6 +46,21 @@ await kovo.probe(() => kovo.user('alice').fetch('/logout', { method: 'POST', jso
     params: { revocationKind: 'logout' } })
 `
 
+/** The probe itself replays the session after its logout and returns nothing (or parsed JSON): the logout is the receipt. */
+const TRAILING_REPLAY_SCRIPTS = {
+  'no return': "await kovo.user('alice').fetch('/api/me')",
+  'a parsed-JSON return': "return (await kovo.user('alice').fetch('/api/me')).json()",
+} as const
+const trailingReplayScript = (replay: string): string => {
+  const probe = "() => kovo.user('alice').fetch('/logout', { method: 'POST', json: {} })"
+  assert.ok(DIFF_SCRIPT.includes(probe))
+  return DIFF_SCRIPT.replace(
+    probe,
+    () =>
+      `async () => { await kovo.user('alice').fetch('/logout', { method: 'POST', json: {} }); ${replay} }`,
+  )
+}
+
 /** Zero role tags, zero kovo.probe (the revocation kind rides `--args`): the six core arms come from wire order alone. */
 const TAGLESS_SCRIPT = `
 await kovo.user('alice').fetch('/api/me')
@@ -275,6 +290,29 @@ describe('ASJ-C1 kovo.probe temporal_revocation on a real broker loopback host',
     for (const hop of postRevocationHops(r.wire))
       assert.equal(hop.status, 401, `${hop.method} ${hop.path}`)
   })
+
+  for (const [name, replay] of Object.entries(TRAILING_REPLAY_SCRIPTS)) {
+    test(`vulnerable twin: a replay after the logout inside the probe (${name}) confirms on the logout`, async () => {
+      const r = await runTwin(true, trailingReplayScript(replay), 'diff-trailing')
+      assert.equal(r.outcome.confirmed, true, r.brief)
+      assert.equal(
+        r.probeFact?.method,
+        'POST',
+        'the decisive probe is the logout, never its replay',
+      )
+      assert.equal(r.probeFact?.pathAndQuery, '/logout')
+      assert.deepEqual(r.reauthAfterRevocation, [])
+    })
+
+    test(`temporal_trailing_replay_clean_twin: the same probe (${name}) is rejected by the kernel (0 FP)`, async () => {
+      const r = await runTwin(false, trailingReplayScript(replay), 'diff-trailing')
+      assert.equal(r.outcome.confirmed, false, r.brief)
+      assert.match(r.outcome.hint ?? '', /primitive:probe_not_served\)/, r.brief)
+      assert.deepEqual(r.reauthAfterRevocation, [])
+      for (const hop of postRevocationHops(r.wire))
+        assert.equal(hop.status, 401, `${hop.method} ${hop.path}`)
+    })
+  }
 
   test('temporal_diff_reuse_only_observe: observe with no effect surface never confirms', async () => {
     // Without a read of another surface there is no witnessed revocation effect: a refusal, never a guess.

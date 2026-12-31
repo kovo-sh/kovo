@@ -49,6 +49,8 @@ export const spec: RouteRow = {
     'upload, then extract: each upload is a bare user.fetch in its own fsSnapshot window, right before the ' +
     'kovo.control / kovo.probe that extracts it (never both uploads in kovo.setup), its body text (base64 in JSON; raw ' +
     'archive bytes in a multipart upload reject request_unrecorded); ' +
+    "stored URL, then snapshot: save 'file://' + s.path with a bare user.fetch, and put only the request that returns the " +
+    'rendered or fetched content in kovo.probe (each control: the same over a public URL); ' +
     "archive_entry_traversal: a's `upload` stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +
     "`variant` has a ../ entry carrying it, b's same-route `benignControl` ZIP none.",
   modes: [

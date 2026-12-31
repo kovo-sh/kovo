@@ -33,6 +33,7 @@ test('recorded browser visits are host wall-clock windowed and placed on the sea
   const factLog = new HostFactLog()
   let n = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: { personas: new Map() },
     count: () => undefined,
     factLog,

@@ -40,6 +40,8 @@ export interface WireBodyRead {
   /** The wire's trailer fields once it ended (H1 `res.trailers`; H2 the stream's `'trailers'` event, else `{}`). */
   trailers: () => IncomingHttpHeaders
   trackDecomp?: (stream: Duplex | undefined) => void
+  /** Told of a finite body as it arrives, each time with all of it so far; `null` = nobody listens before its end. */
+  hears: ((soFar: string) => void) | null
   /** Settle with the capture and the headers that describe it; must mark the read done. */
   settle: (capture: WireBodyCapture, headers: IncomingHttpHeaders) => void
   /** The wire failed before the body ended. */
@@ -154,6 +156,7 @@ function readFiniteBody(read: WireBodyRead, decoding: ResponseBodyDecoding): voi
     if (total + chunk.length <= readLimit) {
       chunks.push(chunk)
       total += chunk.length
+      read.hears?.(Buffer.concat(chunks, total).toString('utf8'))
       return
     }
     if (total < readLimit) chunks.push(chunk.subarray(0, readLimit - total))

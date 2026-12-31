@@ -105,7 +105,7 @@ function rulesMistake(logTail, { again, retry }) {
 }
 
 const FIRESTORE = Object.freeze({
-  what: 'the Firestore it runs', turnOn: '`firebase.firestore` in .kovo/lab.json if the app needs Firestore',
+  ports: [], what: 'the Firestore it runs', turnOn: '`firebase.firestore` in .kovo/lab.json if the app needs Firestore',
 })
 /** What {@link beside} may add. */
 const MORE = Object.freeze({
@@ -189,6 +189,7 @@ export const FIREBASE = Object.freeze({
   // Its own are in its volume, and the web key is the app's.
   makeKeys: () => {},
   service: FIREBASE_SERVICE,
+  ports: [],
   volume: FIREBASE_VOLUME,
   download: ({ firestore }) => (firestore.kind === 'on' ? { what: "Google's Firestore emulator", get: getFirestoreEmulator } : null),
   container: () => ({ before: [], service: {}, volumes: {} }),

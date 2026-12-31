@@ -43,6 +43,7 @@ import {
   livePageLocators,
   liveResponse,
   liveWaitForRequest,
+  waitForAppResponse,
   runScriptRoute,
   type LivePageGuards,
 } from './scoped-browser-live-locator.ts'
@@ -116,6 +117,7 @@ import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { LiveSubframeReads } from './live-subframe-reads.ts'
+import { type CredentialMarkers, redirectSourceOf } from './browser-credentials-mode.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
 import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
@@ -214,14 +216,21 @@ function tapContextOf(
   entry: LiveEntryCustody,
   subresourceGate: SubresourceGatePolicy,
   subframeReads: LiveSubframeReads,
+  markers: CredentialMarkers,
+  pageOrigin: () => string | null,
 ): WireTapContext {
   return {
     route: async (url, handler) => {
       const gated = behindSubresourceGate(subresourceGate, handler)
-      await routeEveryHop(context, url, route =>
-        hopRequestStore.run(route.request(), () =>
-          subframeReads.track(route, () => entry.route(route, gated)),
-        ),
+      await routeEveryHop(
+        context,
+        url,
+        route =>
+          hopRequestStore.run(route.request(), () =>
+            subframeReads.track(route, () => entry.route(route, gated)),
+          ),
+        markers,
+        pageOrigin,
       )
     },
     addCookies: cookies => context.addCookies(cookies),
@@ -282,7 +291,20 @@ export async function openIsolatedLivePage(
   const blockedOrigins = new Set<string>()
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
-    session: new LabVendorSession(scanFirebaseBrowser(grant.personas)),
+    session: new LabVendorSession(
+      scanFirebaseBrowser({
+        visit: {
+          ...{ broker: host.broker, grant, persona: req.persona ?? undefined, secrets },
+          ...{ runId: jarScope.runId, assignmentId: jarScope.assignmentId },
+          // The round's own admission: a change at the lab's Firestore is no hop of the page, and never the round's probe.
+          ...{ requestGuard: req.requestGuard, quiesceOf: req.quiesceOf },
+          onLeaving: change => {
+            if (round !== null) inOpener(() => round.onUnrecorded(change))
+          },
+        },
+        onHeldBack: req.onHeldBack,
+      }),
+    ),
     secrets: () => secrets.map(s => s.value),
   }
   const wsPermits = new WsConnectPermits()
@@ -404,7 +426,9 @@ export async function openIsolatedLivePage(
       unsubscribeRound()
       await tearDownLivePage({
         seal: () => witness.sealBeforeClose(),
-        settleReads: () => subframeReads.settle(signal),
+        settleReads: async () => {
+          await Promise.all([subframeReads.settle(signal), labVendor.session.endChanges(signal)])
+        },
         abortLifetime: () => lifetime.abort(new DOMException('live page closed', 'AbortError')),
         flushState: () => {
           wsTap.flush()
@@ -518,7 +542,9 @@ export async function openIsolatedLivePage(
           if (exchange === null) {
             // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
             if (round !== null && sent !== undefined && !isStatic) {
-              const hop = { url: event.url, headers, body, sentAtMs: sent.atMs }
+              const { method, resourceType } = event.hop
+              const request = { url: event.url, method, headers, body, resourceType }
+              const hop = { ...request, persona: req.persona, sentAtMs: sent.atMs }
               inOpener(() => round.onUnrecorded(hop))
             }
             return
@@ -534,7 +560,7 @@ export async function openIsolatedLivePage(
           if (round !== null && !isStatic && sent !== undefined) {
             const { method, resourceType } = event.hop
             const request = { method, resourceType, headers, body }
-            const from = chromium?.redirectedFrom() ?? null
+            const from = chromium === undefined ? null : redirectSourceOf(chromium)
             const hop = {
               url: event.url,
               request,
@@ -575,7 +601,12 @@ export async function openIsolatedLivePage(
             )
         },
       })
-    const tapContext = tapContextOf(leaseContext, entry, subresourceGate, subframeReads)
+    const { markers } = wsPermits
+    const pageOrigin = (): string | null => navigation?.origin ?? null
+    const tapContext = tapContextOf(
+      ...([leaseContext, entry, subresourceGate, subframeReads, markers, pageOrigin] as const),
+    )
+    await markers.mark(tapContext, grant)
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
       if (navigation !== null) return site(navigation)
@@ -702,7 +733,7 @@ export async function openIsolatedLivePage(
             typeof matcher === 'function'
               ? (r: Parameters<typeof liveResponse>[0]) => matcher(liveResponse(r, g))
               : matcher
-          return attributed(await latch.run(() => page.waitForResponse(native, options)))
+          return attributed(await latch.run(() => waitForAppResponse(page, native, options)))
         },
         waitForRequest: (matcher, options) => liveWaitForRequest(page, matcher, options, g),
         waitForEvent: async (event, options) => {

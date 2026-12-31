@@ -261,19 +261,20 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       status,
       exchangeId: `ex-${n}`,
       redirectTarget: null,
+      credentialIssued: 'none',
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],
       // The answer executed every root field the opId names.
       graphqlEnvelope: {
-        ...{
-          kind: 'graphql_envelope',
-          hasData: true,
-          hasErrors: false,
-          failedFields: [],
-          errorReading: null,
-        },
-        dataKeys: path.split(':').at(-1)!.split(','),
+        kind: 'graphql_envelope',
+        servedOperations: path
+          .split(':')
+          .at(-1)!
+          .split(',')
+          .map(field => `gql:query:${field}`),
+        failedOperations: [],
+        errorReading: null,
       },
       fork: { kind: 'canonical' },
     } as Parameters<RunSurfaceAdapter['recordHop']>[0])
@@ -355,7 +356,8 @@ describe('declared GraphQL operations wait for the path the wire shows', () => {
     assert.equal(b.adapter.tally().declaredSpecOps, 5)
     b.answer('/admin/gql#gql:query:audit,me', 200)
     assert.deepEqual(b.unplaced(), [])
-    assert.ok(b.ops().includes('POST /admin/gql#gql:query:audit unsent declared_spec'))
+    assert.ok(b.ops().includes('POST /admin/gql#gql:query:audit sent declared_spec'))
+    assert.ok(b.ops().includes('POST /admin/gql#gql:query:me sent declared_spec'))
   })
 
   test('an emitted schema beside its modules binds once a second field singles it out', async t => {

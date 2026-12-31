@@ -29,17 +29,17 @@ import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import {
   namedOpenRowsOf,
+  openActedOf,
   type OpenOperationRow,
   openRedirectedOf,
-  openServedOf,
   opNamesOf,
   unprovedServedOf,
   untriedWritesOf,
 } from './unproved-operations.ts'
 
 /**
- * What is left to try, by name: the lists every `[worker events]` push closes with. Their counts, and every other raw
- * fact, are on the `[host progress]` line. Facts, never a hold.
+ * What is left to try, by name: the lists whose changes each `[worker events]` push carries. Their counts, and other
+ * facts, are on the `[host progress]` line. Facts, never a hold.
  */
 export interface RootFrontier {
   /** Every write answered `2xx`, or only by a `302` / `303`, whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
@@ -64,9 +64,9 @@ export interface RootFrontier {
   /** `<kind> <field> (<file>:<line>)` of every declared GraphQL root field no answered request has shown a path for. */
   readonly unplacedGraphqlOps: readonly string[]
   /**
-   * Every operation with an open family beside access control that is a read answered `2xx`, or where a prove round ran and
-   * left it open, a marker crossed personas or a declared parameter is unsent, and those families. A row stays while its
-   * access claim is settled: `GET /a (input_execution,header_contract)`.
+   * Every operation with an open family beside access control that acted on a request or issued a credential, or where a
+   * prove round ran and left it open, a marker crossed personas or a declared parameter is unsent, and those families.
+   * A row stays while its access claim is settled: `GET /a (input_execution,header_contract)`.
    */
   readonly unprovedNonAuthzOps: readonly string[]
 }
@@ -103,7 +103,7 @@ export interface RootSurfaceHost {
   liveSourceDirs(): LiveSourceDirs
   /** Raw operation, send, spec and route-file counts of the run's surface ledger. */
   surfaceTally(): RouteLedgerTally
-  /** The `open` leads that name a verified source line and an operation answered `2xx` (`servedLeadRowsOf`). */
+  /** The `open` leads that name a verified source line and an operation that served or carried out a request (`servedLeadRowsOf`). */
   servedLeads(open: readonly BoardLeadRow[]): readonly ServedLeadRow[]
   /** Every raw operation row, mount sighting, anchored directory and spec / sibling-file fact (`route-coverage.json`). */
   routeCoverage(): RouteCoverageFacts
@@ -170,16 +170,20 @@ function unprovedNonAuthzOf({
   open,
   tracedSinks,
 }: Pick<RouteLedgerTally, 'open' | 'tracedSinks'>): string[] {
-  const servedReads = new Set(openServedOf(open).filter(r => !isStateChangingMethod(r.method)))
+  const acted = new Set(openActedOf(open))
   const isTraced = (r: OpenOperationRow): boolean => {
     const named = openOperationOf(r)
     return named !== null && tracedSinksOn(named.op, tracedSinks).length > 0
   }
+  // Only an answer that issued a credential asks either family.
+  const hasIssued = (r: OpenOperationRow): boolean =>
+    r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
   const isSent = (r: OpenOperationRow): boolean => Object.keys(r.answeringPersonas).length > 0
   const rows = open.filter(
     r =>
       nonAuthzFamiliesOf(r).length > 0 &&
-      (servedReads.has(r) ||
+      (acted.has(r) ||
+        hasIssued(r) ||
         r.proveAttempts > 0 ||
         isTraced(r) ||
         (isSent(r) && r.unsentParams.names.length > 0)),

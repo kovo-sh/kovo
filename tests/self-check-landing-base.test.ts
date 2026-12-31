@@ -70,7 +70,8 @@ const gate = resolveGateBaseEnv(process.cwd(), process.env, (cwd, a) => {
   return r.status === 0 ? r.stdout.trim() : null
 })
 console.log('GATE_ENV ' + JSON.stringify(gate))
-if (process.env.FIXTURE_MERGE) git('merge', '-q', '--no-edit', process.env.KOVO_LANDING_BASE)
+const merge = process.env.FIXTURE_MERGE
+if (merge) git('merge', '-q', '--no-edit', merge === '1' ? process.env.KOVO_LANDING_BASE : merge)
 writeFileSync('session.txt', String(process.pid))
 git('add', 'session.txt')
 git('commit', '-qm', 'session')
@@ -246,6 +247,26 @@ test('target-branch job: the base is the target, so its unpromoted commits are n
   assert.equal(r.status, 0, r.out)
   assert.deepEqual(r.changed, ['a.txt', 'b.txt', 'c.test.ts', 'session.txt'])
   assert.deepEqual(r.gate, pair(target))
+})
+
+test("a target-branch job that merges a newer main checks the target's files, never main's", t => {
+  const f = fixture(t)
+  f.git('switch', '-qc', 'agents/target')
+  const target = f.commit({ 'target.test.ts': PASSING })
+  f.git('switch', '-q', 'main')
+  const main = f.commit({ 'landed.test.ts': PASSING })
+  const node = join(f.repo, '..', 'node-repo')
+  execFileSync('git', ['fetch', '-q', 'origin', 'main'], { cwd: node, env: f.env })
+  execFileSync('git', ['update-ref', 'refs/heads/main', main], { cwd: node, env: f.env })
+  f.git('branch', BRANCH, target)
+  const argv = ['--target-branch', 'agents/target']
+  const job = f.plan({ argv, ctx: c => dispatch.targetContext(c, 'agents/target') })
+  const r = f.run({ ...job, cmd: `export FIXTURE_MERGE=${main}\n${job.cmd}` })
+  assert.equal(r.status, 0, r.out)
+  assert.deepEqual(r.changed, ['session.txt', 'target.test.ts'])
+  assert.match(r.out, new RegExp(`^RATCHETS --root \\S+ --base ${main}$`, 'm'))
+  assert.match(r.out, new RegExp(`^PARITY --base ${main}$`, 'm'))
+  assert.match(r.out, new RegExp(`^STALE_REVERT --repo \\S+ --target ${target}$`, 'm'))
 })
 
 test('early-started job: the base is main plus the unlanded upstream heads', async t => {

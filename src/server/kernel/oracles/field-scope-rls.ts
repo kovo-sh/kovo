@@ -45,12 +45,18 @@ import {
   operationRequirement,
 } from '../support/evidence-binding.ts'
 import {
+  type RenewalBasis,
   renewedWithin,
   sealedPersonaSession,
   sharesSealedLineage,
 } from '../support/evidence-binding-types.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { exchangeIsPostRedirectGet, foldSealedOutcome } from '../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldSealedOutcome,
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+} from '../support/typed-outcome.ts'
 import {
   credentialAtomContrast,
   credentialHeaderEntries,
@@ -139,8 +145,6 @@ export interface FieldScopeRlsVerdict {
 }
 
 const MIN_CANARY_LEN = 12,
-  MAX_WALK_DEPTH = 8,
-  MAX_ARRAY_ITEMS = 64,
   MAX_FIELD_SEGMENTS = 8
 const PRIMARY_ID_KEYS: ReadonlySet<string> = new Set([
   'id',
@@ -378,20 +382,40 @@ const primaryIdMatches = (node: Rec, objectId: string): boolean => {
 }
 const hasForeignPrimaryId = (node: Rec, objectId: string): boolean =>
   primaryIds(node).some(id => id !== objectId)
-/** Every object node (bounded walk) whose primary id equals `objectId`, with its response slot (key path, list indexes dropped). */
+/** A response slot as a link to the slot above it (list indexes dropped as `[]`). */
+interface WalkPlace {
+  readonly step: string
+  readonly up: WalkPlace | null
+}
+function slotOf(place: WalkPlace | null): string {
+  const steps: string[] = []
+  for (let p = place; p; p = p.up) steps.push(p.step)
+  return JSON.stringify(steps.reverse())
+}
+/**
+ * Every object node whose primary id equals `objectId`, in document order, with its response slot. Walks the whole
+ * document: the transport and parse ceilings bound its size, and a cut body is already read as unobserved.
+ */
 function findObjectNodes(json: unknown, objectId: string): ReadonlyMap<Rec, string> {
   const out = new Map<Rec, string>()
-  const walk = (node: unknown, depth: number, path: readonly string[]): void => {
-    if (depth > MAX_WALK_DEPTH || node === null || typeof node !== 'object') return
+  const seen = new Set<object>()
+  const stack: { readonly node: unknown; readonly place: WalkPlace | null }[] = [
+    { node: json, place: null },
+  ]
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const { node, place } = at
+    if (node === null || typeof node !== 'object' || seen.has(node)) continue
+    seen.add(node)
     if (Array.isArray(node)) {
-      for (const x of node.slice(0, MAX_ARRAY_ITEMS)) walk(x, depth + 1, [...path, '[]'])
-      return
+      const item: WalkPlace = { step: '[]', up: place }
+      for (let i = node.length - 1; i >= 0; i -= 1) stack.push({ node: node[i], place: item })
+      continue
     }
     const rec = node as Rec
-    if (primaryIdMatches(rec, objectId)) out.set(rec, JSON.stringify(path))
-    for (const [k, v] of Object.entries(rec)) walk(v, depth + 1, [...path, k])
+    if (primaryIdMatches(rec, objectId)) out.set(rec, slotOf(place))
+    for (const [k, v] of Object.entries(rec).reverse())
+      stack.push({ node: v, place: { step: k, up: place } })
   }
-  walk(json, 0, [])
   return out
 }
 const objectNodes = (json: unknown, objectId: string): Rec[] => [
@@ -481,47 +505,64 @@ function masksServedField(
   })
 }
 /** `c` inside the object's OWN scope: never descends into nested nodes carrying a different primary id. */
-function ownScopeContains(node: unknown, c: string, objectId: string, depth: number): boolean {
-  if (depth > MAX_WALK_DEPTH || node === null || node === undefined) return false
-  if (typeof node === 'string') return boundedContains(node, c)
-  if (typeof node !== 'object') return false
-  if (Array.isArray(node))
-    return node.slice(0, MAX_ARRAY_ITEMS).some(x => ownScopeContains(x, c, objectId, depth + 1))
-  const rec = node as Rec
-  if (depth > 0 && hasForeignPrimaryId(rec, objectId)) return false
-  return Object.values(rec).some(v => ownScopeContains(v, c, objectId, depth + 1))
+function ownScopeContains(root: unknown, c: string, objectId: string): boolean {
+  const seen = new Set<object>()
+  const stack: { readonly node: unknown; readonly isRoot: boolean }[] = [
+    { node: root, isRoot: true },
+  ]
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const { node, isRoot } = at
+    if (typeof node === 'string') {
+      if (boundedContains(node, c)) return true
+      continue
+    }
+    if (!node || typeof node !== 'object') continue
+    if (!Array.isArray(node) && !isRoot && hasForeignPrimaryId(node as Rec, objectId)) continue
+    if (seen.has(node)) continue
+    seen.add(node)
+    for (const x of Array.isArray(node) ? node : Object.values(node))
+      stack.push({ node: x, isRoot: false })
+  }
+  return false
 }
 /**
  * W3B-1 projection attribution: every JSON key / string leaf carrying `c` lies outside any node naming a primary id (an
  * aggregate, stats, audit string or suggestion list); `c` under an identified node belongs to that node (a foreign
- * object, a foreign child, or a same-id node of another type is never objectId's leak). A walk past the depth / item
- * ceilings or no JSON leaf carrying `c` fails closed. A non-JSON body (HTML, text) has no node to attribute `c` to; a
- * JSON-typed body that never decoded is never read as text.
+ * object, a foreign child, or a same-id node of another type is never objectId's leak). The whole document is walked, and
+ * no JSON leaf carrying `c` fails closed. A non-JSON body (HTML, text) has no node to attribute `c` to; a JSON-typed body
+ * that never decoded is never read as text.
  */
 function unattributedProjection(low: FactExchange, media: string | null, c: string): boolean {
   if (low.responseJson === undefined)
     return media !== null && !media.endsWith('/json') && !media.endsWith('+json')
-  let hits = 0,
-    clean = true
-  const walk = (node: unknown, depth: number, identified: boolean): void => {
+  let hits = 0
+  // Per node, the readings already walked: 1 = outside any identified node, 2 = under one (a shared node may be both).
+  const seen = new Map<object, number>()
+  const stack: { readonly node: unknown; readonly identified: boolean }[] = [
+    { node: low.responseJson, identified: false },
+  ]
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const { node, identified } = at
     if (typeof node === 'string') {
-      if (node.includes(c)) [hits, clean] = [hits + 1, clean && !identified]
-      return
+      if (!node.includes(c)) continue
+      if (identified) return false
+      hits += 1
+      continue
     }
-    if (!clean || node === null || typeof node !== 'object') return
-    if (depth > MAX_WALK_DEPTH || (Array.isArray(node) && node.length > MAX_ARRAY_ITEMS)) {
-      clean = false
-      return
+    if (!node || typeof node !== 'object') continue
+    const bit = identified ? 2 : 1,
+      prev = seen.get(node) ?? 0
+    if ((prev & bit) !== 0) continue
+    seen.set(node, prev | bit)
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i -= 1) stack.push({ node: node[i], identified })
+      continue
     }
-    if (Array.isArray(node)) return node.forEach(x => walk(x, depth + 1, identified))
     const here = identified || primaryIds(node as Rec).length > 0
-    for (const [k, v] of Object.entries(node as Rec)) {
-      walk(k, depth + 1, here)
-      walk(v, depth + 1, here)
-    }
+    for (const [k, v] of Object.entries(node).reverse())
+      stack.push({ node: v, identified: here }, { node: k, identified: here })
   }
-  walk(low.responseJson, 0, false)
-  return clean && hits > 0
+  return hits > 0
 }
 /**
  * Any shared credential atom (persona aliasing: one token labelled as two principals). c60-f31d4393fd: compared per
@@ -539,10 +580,20 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   if (ea.length === 0 || eb.length === 0) return false
   return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
 }
+/** A `2xx` renews the session cookie. A safe read's `403` / `404` may hand out a visitor's; a `401` ended the session. */
+export function renewalBasisOf({
+  method,
+  status,
+}: Pick<FactExchange, 'method' | 'status'>): RenewalBasis {
+  if (isHttp2xx(status)) return 'renewed'
+  const outcome = foldStatus(status)
+  const refused = outcomeIsDeniedOrNotFound(outcome) && outcome.kind !== 'unauthenticated'
+  return refused && (method === 'GET' || method === 'HEAD') ? 'needs_proof' : 'none'
+}
 /**
  * A mask replays under `low`'s principal: its header-plane credential fingerprint, or (both sides headerless under
  * sealed persona custody) the sealed actor over one identical custody atom set, or over the cookies the earlier read's
- * own 2xx response renewed directly in one jar and slot (`renewedWithin`); any other atom set is unobserved.
+ * own response renewed directly in one jar and slot (`renewedWithin`); any other atom set is unobserved.
  */
 function maskPrincipal(v: EvidenceView | null, low: FactExchange, m: FactExchange) {
   const sealed = [low, m].every(
@@ -551,7 +602,7 @@ function maskPrincipal(v: EvidenceView | null, low: FactExchange, m: FactExchang
   )
   if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
   const renewed = (a: FactExchange, b: FactExchange): boolean =>
-    isHttp2xx(a.status) && placedBefore(v, a, b) && renewedWithin(a, b)
+    placedBefore(v, a, b) && renewedWithin(a, b, renewalBasisOf(a))
   const same = principalCredParity(low, m) === 'same' || renewed(low, m) || renewed(m, low)
   return actorIdRequirement(low.canonicalActor, same ? m.canonicalActor : null)
 }
@@ -949,7 +1000,7 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
     const r = resolveField(n, segments)
     return r.found && typeof r.value === 'string' && boundedContains(r.value, c)
   }
-  const objectLeak = witnessNodes.some(n => exactLeak(n) || ownScopeContains(n, c, objectId, 0))
+  const objectLeak = witnessNodes.some(n => exactLeak(n) || ownScopeContains(n, c, objectId))
   const projection =
     lowKey === 'unique' &&
     !objectLeak &&

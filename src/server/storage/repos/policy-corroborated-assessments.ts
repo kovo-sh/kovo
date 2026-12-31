@@ -2,7 +2,7 @@
  * c111 Tier 2 **Judged** store: one advisory row per `(runId, leadId)` for an open Tier 3 lead the single blind
  * Defense-Attorney corroborated over host-attested source spans. Rows are written ONLY from a `judged` assessment the
  * Tier 2 host gate minted (the input is the branded `PolicyCorroboratedVerdict`, so a structural `{ tier: 'judged' }`
- * literal or a Tier 3 `SourceEvidencedVerdict` is a `tsc` error), never touch `findings` or `verification_leads`, never
+ * literal or a stored Tier 3 row is a `tsc` error), never touch `findings` or `verification_leads`, never
  * count as confirmed, and never change a CI exit code. Exposed on the `Store` facade.
  */
 import { randomUUID } from 'node:crypto'
@@ -43,6 +43,8 @@ interface JudgedAssessmentRecordFacts {
   readonly steelmanDefense: string
   readonly citedSpans: NonEmptyCitedSpans
   readonly packetSha256: string
+  /** The defect class verified against the cited source (absent: none was). */
+  readonly verifiedCitedDefectClass?: string
 }
 
 /** The judged assessment the Tier 2 host gate minted: only its brand (`tier: 'judged'`, CI exit `0`) is accepted. */
@@ -104,6 +106,8 @@ export interface StoredPolicyCorroboratedAssessment {
   readonly packetSha256: string
   /** `null`: its class has no calibrated profile, or the row was recorded before grades were. */
   readonly grade: StoredAssessmentGrade | null
+  /** The defect class its cited source was verified to show; `null`: none was, or the row predates it, so the lead's class stands. */
+  readonly verifiedCitedDefectClass: string | null
   readonly createdAt: number
   readonly standing: AssessmentStanding
 }
@@ -188,6 +192,16 @@ function gradeOf(id: string, lazy: LazyColumns): StoredAssessmentGrade | null {
   )
 }
 
+/** The row's verified defect class (`null`: none recorded); anything but a name fails closed. */
+function citedDefectClassOf(id: string, lazy: LazyColumns): string | null {
+  const recorded = lazy.verified_cited_defect_class
+  if (recorded === null || (typeof recorded === 'string' && recorded !== '')) return recorded
+  throw new InvariantError(
+    'invariant.policy_corroborated_defect_class',
+    `policy_corroborated_assessments row ${id} records no defect class name: ${JSON.stringify(recorded)}`,
+  )
+}
+
 /** The row's cited spans; unparsable JSON, an empty list or an incomplete span fails closed. */
 function citedSpansOf(row: AssessmentRow): NonEmptyCitedSpans {
   let parsed: unknown
@@ -235,6 +249,7 @@ function fromRow(
     citedSpans: citedSpansOf(row),
     packetSha256: row.packetSha256,
     grade: gradeOf(row.id, lazy),
+    verifiedCitedDefectClass: citedDefectClassOf(row.id, lazy),
     createdAt: row.createdAt,
     standing: standingOf(lead),
   }
@@ -287,7 +302,8 @@ export class PolicyCorroboratedAssessmentsRepository {
         this.source.db.run(
           sql`UPDATE policy_corroborated_assessments SET exported_tier = ${LIVE_VERIFIED_EXPORTED_TIER},
             effect_data_class = ${grade?.effectDataClass ?? null}, cvss_score = ${grade?.score ?? null},
-            cvss_vector = ${grade?.vector ?? null}, calibrated_severity = ${grade?.severity ?? null}
+            cvss_vector = ${grade?.vector ?? null}, calibrated_severity = ${grade?.severity ?? null},
+            verified_cited_defect_class = ${assessment.verifiedCitedDefectClass ?? null}
             WHERE id = ${id}`,
         )
         const [stored] = this.assessmentsWhere(runId, eq(t.leadId, lead.id))

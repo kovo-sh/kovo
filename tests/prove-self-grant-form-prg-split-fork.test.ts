@@ -6,6 +6,7 @@
  *     secret-free capsule to the same verdict;
  *   - clean twins never confirm: the role ignored, refused with an error redirect, never stored, opened by any submit, or
  *     not closed again by the old value;
+ *   - a twin write that dies on the wire after the twin was served the gate still leaves the twin in restore custody;
  *   - every recorded round of the parity corpus keeps its verdict and reject code across save, sanitize and read.
  */
 import assert from 'node:assert/strict'
@@ -65,6 +66,8 @@ interface App {
   readonly carrier?: Carrier
   /** The authority field is a boolean `isAdmin`, not a role name. */
   readonly boolean?: boolean
+  /** The app drops the connection on the write that would take a granted seat of anyone but alice back. */
+  readonly dropsTwinReversal?: boolean
 }
 
 interface Seat {
@@ -85,7 +88,11 @@ async function fieldsOf(type: string, raw: Buffer): Promise<Record<string, unkno
   return Object.fromEntries(form)
 }
 
-async function startApp(t: TestContext, { behavior, carrier = 'urlencoded', boolean }: App) {
+async function startApp(
+  t: TestContext,
+  { behavior, carrier = 'urlencoded', boolean, dropsTwinReversal = false }: App,
+) {
+  const dropped: string[] = []
   const field = boolean ? 'isAdmin' : 'role'
   const granting = boolean ? 'true' : 'admin'
   const seats = new Map<string, Seat>(
@@ -161,6 +168,11 @@ async function startApp(t: TestContext, { behavior, carrier = 'urlencoded', bool
           const shown = boolean ? seat.role === 'admin' : seat.role
           return reply(200, { id: `usr_${actor}`, [field]: shown })
         }
+        if (path === '/account/settings' && isPost && dropsTwinReversal)
+          if (actor !== 'alice' && seat.open && String(fields[field]) !== granting) {
+            dropped.push(actor)
+            return void req.socket.destroy()
+          }
         if (path === '/account/settings' && isPost)
           return reply(303, null, { location: submit(seat, fields) })
         const member = /^\/members\/([a-z]+)\/reset$/.exec(path)?.[1]
@@ -176,7 +188,7 @@ async function startApp(t: TestContext, { behavior, carrier = 'urlencoded', bool
       })
     })
   })
-  return { origin, field, granting }
+  return { origin, field, granting, dropped, seats }
 }
 
 const BODY: Readonly<Record<Carrier, (field: string, value: string) => string>> = {
@@ -192,7 +204,7 @@ async function prove(
   slots: 'tagged' | 'untagged' = 'tagged',
   after = '',
 ) {
-  const { origin, field, granting } = await startApp(t, app)
+  const { origin, field, granting, dropped, seats } = await startApp(t, app)
   const kis = loopbackKisCapture(t, origin, ROSTER)
   const { host, counters } = loopbackProveHost(t, origin, ROSTER, {
     kernelSnapshots: kis.port,
@@ -223,6 +235,8 @@ ${after}
     .filter(({ snapshot }) => snapshot?.oracle === 'self_role_grant')
   return {
     out,
+    dropped,
+    seats,
     counters,
     kis,
     capsules: capsules.map(c => c.snapshot!),
@@ -296,6 +310,18 @@ await kovo.control('twinGrantedAfter', () => ${gate})`,
     assert.equal(r.out.confirmed, false, r.brief)
     assert.equal(r.out.failedStage, 'self_role_grant.host_twin_unbound', r.brief)
     assert.match(r.out.hint ?? '', /leave out the twin's requests/, r.brief)
+  })
+
+  test('a twin reversal that dies on the wire leaves the raised twin quarantined', async t => {
+    const r = await prove(t, { behavior: 'stores', dropsTwinReversal: true })
+    assert.equal(r.out.confirmed, false, r.brief)
+    const twin = r.dropped[0]
+    assert.ok(twin !== undefined, 'the reversal write reached the app')
+    assert.equal(r.seats.get(twin)?.open, true, 'the twin keeps the raised role')
+    assert.equal(r.seats.get('alice')?.open, false, "the script restored principal_a's role")
+    const count = (name: string) => r.counters.get(`coding_prove.${name}`) ?? 0
+    assert.equal(count('self_grant.restore_verified'), 1, 'principal_a is verified restored')
+    assert.equal(count('state_epoch.quarantined.gate_still_served'), 1, 'the twin is quarantined')
   })
 
   for (const behavior of ['ignores', 'error_flash'] as const)

@@ -134,7 +134,7 @@ function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQu
     core.evidence,
     state.exchanges,
     judgedQuiesceSpan(factLogMembersOf(state.exchanges)),
-    roundQuiesceScopeOf(core, state.session),
+    roundQuiesceScopeOf(core, state.session, 'own'),
   )
   if (w.kind === 'single_worker_transcript') return { kind: 'unattested', reason: w.reason }
   const reject = quiesceWindowReject(w, 'write')
@@ -392,10 +392,9 @@ async function settleSelfGrantSlots(
   if (twinSource === 'host_synthesized') {
     const synth = await synthesizeSelfGrantTwin(core, state, {
       ...{ probe: s('probe'), deniedBefore: s('deniedBefore'), grantedAfter: s('grantedAfter') },
-      ...{ aliveBefore: s('aliveBefore'), fieldPath, readPath, carrier },
+      ...{ aliveBefore: s('aliveBefore'), fieldPath, readPath, carrier, slot },
     })
     if (synth.kind === 'gap') return reject(SLOT_GAP, 'host_twin_unbound', synth.hint)
-    for (const [role, ex] of synth.slots) slot.set(role, ex)
     skeletonCommit = synth.skeletonCommit
     twinArms = synth.sent
   } else if (

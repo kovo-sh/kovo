@@ -1,41 +1,35 @@
 /**
- * Kovo v3 boundary suite (SPEC-v3 §2 invariants, §7 threat model, §9 exit gates).
+ * Boundary suite that needs no Docker, no browser and no built app: what the host refuses, on real stores and loopback servers.
  *
- * Part A — subsystems that do not depend on RequestBroker v3:
- *   A1 hardened air-gapped worker (real Docker): flags, UID, offline scripts, static AST re-verification
- *   A2 local-lab gating (domain origins + LabRunner) and live --internal lab isolation
+ *   A2 local-lab gating of origins, and the compose / service sanitizer in front of Docker
  *   A3 submission-time dedupe
  *   A4 air-gapped patch author + host static gates (Gate 4 caller compatibility never certified offline)
  *   A5 OASIS SARIF 2.1.0 export (structural validation + zero secret leaks)
- *   A6 headless CLI exit codes 0/1/2
+ *   A6 headless CLI: exit codes 0/1/2 and flags
+ *   B  request broker tiers, WebSocket probe, DNS + HTTP canary, SQLite store
+ *
+ * The parts on real containers are in `lab-boundary-docker.test.ts` and `v5-gate-worker-lifecycle.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { Resolver } from 'node:dns/promises'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
-import { promisify } from 'node:util'
 import type { Finding } from '../src/domain.ts'
 import { assetOriginForEnvironment, labAssetOrigin, publicAssetOrigin, scopedAssetOrigin } from '../src/domain.ts'
 import { BrokerApprovalRequired, BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { computeFindingFingerprint, normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
-import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
+import { LabRunner, assertLocalLabAllowed, parseAndSanitizeComposeYaml } from '../src/server/lab-runner.ts'
 import { generateAndReviewPatch } from '../src/server/remediation/patch-workflow.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
 import type { SarifFindingInput } from '../src/server/sarif-export.ts'
-import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { Store } from '../src/server/store.ts'
-import { MOUNTS } from '../src/server/runtime/sandbox/mount-manifest.ts'
-import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { parseCliArgs } from '../scripts/lib/cli-args.ts'
 import { determineExitCode } from '../scripts/lib/cli-exit-code.ts'
 import { loadPersonaFile } from '../scripts/lib/cli-persona-file.ts'
@@ -44,35 +38,10 @@ import { createSuiteBLab, LAB_PERSONA_A_TOKEN } from './v3-fullstack-lab/lab-ser
 import { createSuiteBMockRepo } from './v3-fullstack-lab/mock-repo.ts'
 import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import { REQUEST_BODY_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 
-const exec = promisify(execFile)
 const repoRootDir = new URL('..', import.meta.url).pathname
-
-// LabRunner starts lab targets with `--pull=never`, so the A2 live legs need the base image pre-pulled on this
-// Docker host. Absent image => skip with the reason; KOVO_REQUIRE_DOCKER_TESTS=1 fails closed instead.
-const LAB_BASE_IMAGE = 'node:24-bookworm-slim'
-const labImageGap = await exec('docker', ['image', 'inspect', LAB_BASE_IMAGE], { timeout: 5_000 }).then(
-  () => null,
-  () => `docker image ${LAB_BASE_IMAGE} absent (pre-pull it: docker pull ${LAB_BASE_IMAGE})`,
-)
-const labImageSkip = labImageGap !== null && process.env.KOVO_REQUIRE_DOCKER_TESTS !== '1' ? labImageGap : false
-// C58 zero-inference boot contract: the lab never guesses a start command from repo file names, so the A2 fixture
-// declares the process that serves `labRepo`'s `server.js` (staged at `/app`).
-const LAB_START_COMMAND = 'node /app/server.js'
-
-async function hostFixture(host = '0.0.0.0') {
-  const server = createServer((_req, res) => res.end('HOST-SERVICE-REACHED')).listen(0, host)
-  await once(server, 'listening')
-  const addr = server.address()
-  if (!addr || typeof addr === 'string') throw new Error('no address')
-  return {
-    port: addr.port,
-    close: () => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) }),
-  }
-}
 
 function baseFinding(overrides: Partial<Finding> = {}): Finding {
   return {
@@ -90,86 +59,6 @@ function baseFinding(overrides: Partial<Finding> = {}): Finding {
     ...overrides,
   }
 }
-
-// ============================================================================
-// A1. Hardened air-gapped worker (kovo-worker:local v3) — real Docker
-// ============================================================================
-
-test('A1 worker v3: --network none/read-only/cap-drop ALL/no-new-privileges/UID 10001, v3 limits, air-gapped shell_exec', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-v3-worker-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const reposDir = join(root, 'repos')
-  mkdirSync(reposDir, { recursive: true })
-  createSuiteBMockRepo(reposDir)
-  const wsDir = join(root, 'ws')
-  mkdirSync(wsDir)
-
-  const backend = new LinuxWorkerBackend({ workspace: { id: 'v3-worker-ws', directory: wsDir } })
-  const assignmentId = randomUUID()
-  const abort = new AbortController()
-  const session = await backend.openSession(assignmentId, abort.signal, { reposDir })
-  t.after(() => session.close())
-
-  let containerId = ''
-  for (let i = 0; i < 60 && !containerId; i++) {
-    containerId = (await exec('docker', ['ps', '-q', '--filter', `label=dev.kovo.assignment=${assignmentId}`])).stdout.trim()
-    if (!containerId) await delay(50)
-  }
-  assert.ok(containerId, 'session container must be running')
-  const inspect = JSON.parse((await exec('docker', ['inspect', containerId])).stdout)[0]
-  const hc = inspect.HostConfig
-  assert.equal(hc.NetworkMode, 'none')
-  assert.equal(hc.ReadonlyRootfs, true)
-  assert.equal(hc.Privileged, false)
-  assert.deepEqual(hc.CapDrop, ['ALL'])
-  assert.ok((hc.SecurityOpt ?? []).some((o: string) => /no-new-privileges/.test(o)))
-  assert.equal(inspect.Config.User, '10001:10001')
-  assert.equal(hc.Memory, 1536 * 1024 * 1024)
-  assert.equal(hc.MemorySwap, 1536 * 1024 * 1024)
-  assert.equal(hc.NanoCpus, 2_000_000_000)
-  assert.equal(hc.PidsLimit, 256)
-  assert.match(hc.Tmpfs['/tmp'], /noexec/)
-  assert.match(hc.Tmpfs['/tmp'], /size=128m/)
-  const reposMount = (inspect.Mounts as Array<{ Destination: string; RW: boolean }>).find(m => m.Destination === '/repos')
-  assert.ok(reposMount, '/repos must be mounted')
-  assert.equal(reposMount.RW, false, '/repos must be read-only')
-  // Session mounts = repos + host-owned IPC plumbing, each with the manifest's RW policy (no extra host paths).
-  const sessionMounts = [MOUNTS.repos, MOUNTS.ipc].map(m => [m.target, !m.readonly]).sort()
-  const actualMounts = (inspect.Mounts as Array<{ Destination: string; RW: boolean }>).map(m => [m.Destination, m.RW]).sort()
-  assert.deepEqual(actualMounts, sessionMounts, 'only manifest session mounts may be bind-mounted')
-
-  // Native shell_exec (python3 / node): no sockets, UID 10001, /repos read-only, timeout enforced.
-  const pyScript = [
-    'import os, socket',
-    'print("uid", os.getuid())',
-    's = socket.socket(); s.settimeout(1)',
-    'try:',
-    '    s.connect(("1.1.1.1", 80)); print("NET-REACHED")',
-    'except Exception as e:',
-    '    print("net-blocked", type(e).__name__)',
-    'try:',
-    '    open("/repos/northstar-app/pwned.txt", "w").write("x"); print("REPOS-WRITABLE")',
-    'except Exception as e:',
-    '    print("repos-readonly", type(e).__name__)',
-  ].join('\n')
-  const shell = session.shellExec.bind(session)
-  const decoded = (src: string) => `"$(printf %s ${Buffer.from(src).toString('base64')} | base64 -d)"`
-  const py = await shell({ command: `python3 -c ${decoded(pyScript)}`, timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
-  assert.equal(py.truncated, false)
-  assert.match(py.stdout, /uid 10001/)
-  assert.match(py.stdout, /net-blocked/)
-  assert.ok(!py.stdout.includes('NET-REACHED'))
-  assert.match(py.stdout, /repos-readonly/)
-
-  const nodeProbe =
-    "fetch('http://1.1.1.1', { signal: AbortSignal.timeout(1500) })" +
-    ".then(() => console.log('NET-REACHED'), () => console.log('net-blocked'))"
-  const node = await shell({ command: `node -e ${decoded(nodeProbe)}`, timeoutMs: 30_000 }, AbortSignal.timeout(60_000))
-  assert.match(node.truncated ? node.head : node.stdout, /net-blocked/)
-
-  const spin = await shell({ command: 'python3 -c "while True: pass"', timeoutMs: 2_000 }, AbortSignal.timeout(60_000))
-  assert.equal(spin.timedOut, true)
-})
 
 // ============================================================================
 // A2. local-lab gating + live --internal lab isolation (Invariant #7)
@@ -198,120 +87,70 @@ test('A2 local-lab origin gating: public projects never relax; lab origins need 
   })
 })
 
-function labRepo(root: string): string {
-  const dir = join(root, 'lab-app')
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'server.js'), [
-    "const http = require('http')",
-    "const VERSION = 'v1-vulnerable'",
-    "http.createServer((req, res) => {",
-    "  if (req.url === '/health') return res.end('ok')",
-    "  res.end(VERSION)",
-    "}).listen(Number(process.env.PORT || 8080), '0.0.0.0')",
-    '',
+
+test('M5-1 compose & service sanitizer rejects unsafe directives, >6 services, and dangerous env keys before touching Docker', async t => {
+  assert.throws(
+    () => parseAndSanitizeComposeYaml('services:\n  app:\n    image: node:24-bookworm-slim\n    privileged: true\n'),
+    /privileged|forbidden|unsafe/i,
+  )
+  assert.throws(
+    () => parseAndSanitizeComposeYaml('services:\n  app:\n    image: node:24-bookworm-slim\n    network_mode: host\n'),
+    /network_mode|forbidden|unsafe/i,
+  )
+  assert.throws(
+    () => parseAndSanitizeComposeYaml('services:\n  app:\n    image: node:24-bookworm-slim\n    cap_add:\n      - SYS_ADMIN\n'),
+    /cap_add|forbidden|unsafe/i,
+  )
+  assert.throws(
+    () => parseAndSanitizeComposeYaml('services:\n  app:\n    image: node:24-bookworm-slim\n    ports:\n      - "8080:8080"\n'),
+    /ports|forbidden|unsafe/i,
+  )
+  assert.throws(
+    () => parseAndSanitizeComposeYaml('services:\n  app:\n    image: node:24-bookworm-slim\n    volumes:\n      - /etc:/host-etc\n'),
+    /volume|bind|forbidden|unsafe/i,
+  )
+
+  const parsedOk = parseAndSanitizeComposeYaml([
+    'services:',
+    '  app:',
+    '    image: node:24-bookworm-slim',
+    '    command: node /app/app.js',
+    '  sidecar:',
+    '    image: node:24-bookworm-slim',
+    '    command: ["node", "/app/sidecar.js"]',
   ].join('\n'))
-  writeFileSync(join(dir, '.env'), 'PRODUCTION_DB_PASSWORD=real-prod-secret-should-never-copy\n')
-  writeFileSync(join(dir, 'deploy.pem'), '-----BEGIN PRIVATE KEY-----\nnope\n-----END PRIVATE KEY-----\n')
-  return dir
-}
+  assert.equal(parsedOk.length, 2)
+  assert.equal(parsedOk[0].name, 'app')
+  assert.deepEqual(parsedOk[1].command, ['node', '/app/sidecar.js'])
 
-test(
-  'A2 LabRunner: hard-blocked on public / without env; live --internal target is cap-dropped, sanitized, ' +
-    'egress-blocked, patchable, and leaves no orphans',
-  { skip: labImageSkip },
-  async t => {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-v3-lab-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const repoDir = labRepo(root)
-  const runner = new LabRunner()
-  const runId = randomUUID()
-  t.after(() => runner.stopAll())
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    await assert.rejects(runner.startLabTarget({ runId, environment: 'public', repoDir }), /forbidden/)
-  })
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, async () => {
-    await assert.rejects(runner.startLabTarget({ runId, environment: 'local-lab', repoDir }), /KOVO_ALLOW_LOCAL_LAB/)
-  })
-  assert.equal((await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${runId}`])).stdout.trim(), '', 'blocked starts must create nothing')
-
-  await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const handle = await runner.startLabTarget({
-      runId, environment: 'local-lab', repoDir,
-      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE, startCommand: LAB_START_COMMAND },
-      signal: AbortSignal.timeout(90_000),
-    })
-    assert.match(handle.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
-    assert.equal(await (await fetch(handle.origin + '/')).text(), 'v1-vulnerable')
-
-    const net = JSON.parse((await exec('docker', ['network', 'inspect', handle.networkName])).stdout)[0]
-    assert.equal(net.Internal, true, 'lab network must be --internal')
-    const c = JSON.parse((await exec('docker', ['inspect', handle.containerName])).stdout)[0]
-    assert.deepEqual(c.HostConfig.CapDrop, ['ALL'])
-    assert.ok((c.HostConfig.SecurityOpt ?? []).some((o: string) => /no-new-privileges/.test(o)))
-    assert.ok(c.HostConfig.Memory > 0 && c.HostConfig.PidsLimit > 0 && c.HostConfig.NanoCpus > 0)
-    assert.equal(c.HostConfig.Privileged, false)
-    assert.deepEqual(Object.keys(c.NetworkSettings.Networks), [handle.networkName], 'lab app must only join its internal network')
-    assert.equal(Object.keys(c.HostConfig.PortBindings ?? {}).length, 0, 'no published host ports')
-
-    // Sanitized copy: no .env / keys; and not visible inside the container.
-    assert.equal(existsSync(join(handle.sanitizedRepoDir, '.env')), false)
-    assert.equal(existsSync(join(handle.sanitizedRepoDir, 'deploy.pem')), false)
-    const envProbe = await exec('docker', ['exec', handle.containerName, 'node', '-e',
-      "console.log(require('fs').existsSync('/app/.env') ? 'ENV-PRESENT' : 'env-absent', JSON.stringify(process.env).includes('real-prod-secret') ? 'SECRET-IN-ENV' : 'env-clean')"])
-    assert.match(envProbe.stdout, /env-absent env-clean/)
-
-    // Zero internet egress from the lab app.
-    const egress = await exec('docker', ['exec', handle.containerName, 'node', '-e',
-      "fetch('http://1.1.1.1',{signal:AbortSignal.timeout(2000)}).then(()=>console.log('INTERNET-REACHED'),e=>console.log('internet-blocked',e.cause?.code||e.name))"])
-    assert.match(egress.stdout, /internet-blocked/)
-
-    // Patch rebuild keeps the same loopback origin and serves patched code.
-    const diff = [
-      '--- a/server.js', '+++ b/server.js', '@@ -1,3 +1,3 @@',
-      " const http = require('http')", "-const VERSION = 'v1-vulnerable'", "+const VERSION = 'v2-patched'", ' http.createServer((req, res) => {', '',
-    ].join('\n')
-    const rebuilt = await runner.rebuildWithPatch(runId, diff, AbortSignal.timeout(90_000))
-    assert.equal(rebuilt.origin, handle.origin)
-    assert.equal(await (await fetch(rebuilt.origin + '/')).text(), 'v2-patched')
-    assert.match(readFileSync(join(repoDir, 'server.js'), 'utf8'), /v1-vulnerable/, 'original repo must never be mutated')
-    await assert.rejects(runner.rebuildWithPatch(runId, '--- a/../../etc/passwd\n+++ b/../../etc/passwd\n@@ -1 +1 @@\n-x\n+y\n'), /Unsafe|escapes/)
-
-    await runner.stopAll()
-    assert.equal((await exec('docker', ['ps', '-aq', '--filter', `label=dev.kovo.run=${runId}`])).stdout.trim(), '')
-    assert.equal((await exec('docker', ['network', 'ls', '-q', '--filter', `name=${handle.networkName}`])).stdout.trim(), '')
-  })
-})
-
-test(
-  'A2 LabRunner Invariant #7: lab app container has zero access to host services (bridge gateway)',
-  { skip: labImageSkip },
-  async t => {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-v3-lab-host-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const repoDir = labRepo(root)
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-san-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const runner = new LabRunner()
   t.after(() => runner.stopAll())
-  const host = await hostFixture('0.0.0.0')
-  t.after(() => host.close())
 
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
-    const handle = await runner.startLabTarget({
-      runId: randomUUID(), environment: 'local-lab', repoDir,
-      labConfig: { internalPort: 8080, healthPath: '/health', image: LAB_BASE_IMAGE, startCommand: LAB_START_COMMAND },
-      signal: AbortSignal.timeout(90_000),
-    })
-    const targets = new Set<string>(['host.docker.internal'])
-    try {
-      const net = JSON.parse((await exec('docker', ['network', 'inspect', handle.networkName])).stdout)[0]
-      for (const cfg of net.IPAM?.Config ?? []) if (cfg.Gateway) targets.add(cfg.Gateway)
-    } catch { /* --network none style runners have no network to inspect */ }
-    targets.add('172.17.0.1')
-    for (const target of targets) {
-      const probe = await exec('docker', ['exec', handle.containerName, 'node', '-e',
-        `fetch('http://${target}:${host.port}/',{signal:AbortSignal.timeout(1500)}).then(r=>r.text()).then(t=>console.log(t),e=>console.log('host-blocked',e.cause?.code||e.name))`])
-      assert.ok(!probe.stdout.includes('HOST-SERVICE-REACHED'), `lab app reached host service via ${target}:${host.port}`)
+    const tooMany = Array.from({ length: 13 }, (_, i) => ({ name: `svc_${i}`, image: 'node:24-bookworm-slim' }))
+    await assert.rejects(
+      runner.startLabTarget({
+        runId: randomUUID(), environment: 'local-lab', repoDir: dir, labConfig: { enabled: true, services: tooMany },
+      }),
+      /6|limit|max|container/i,
+    )
+    const badEnvs: Array<Record<string, string>> = [{ LD_PRELOAD: '/tmp/x.so' }, { PATH: '/tmp' }, { 'bad-key': '1' }]
+    for (const badEnv of badEnvs) {
+      await assert.rejects(
+        runner.startLabTarget({
+          runId: randomUUID(), environment: 'local-lab', repoDir: dir,
+          // C58: declare the boot process explicitly so the env-key sanitizer (not boot intake) is what rejects.
+          labConfig: { enabled: true, startCommand: 'node /app/app.js', env: badEnv },
+        }),
+        /env|key|forbidden|unsafe/i,
+      )
     }
+  })
+
+  await withEnv({ KOVO_ALLOW_LOCAL_LAB: undefined }, () => {
+    assert.throws(() => assertLocalLabAllowed('local-lab'), /KOVO_ALLOW_LOCAL_LAB/)
   })
 })
 
@@ -523,6 +362,20 @@ test('A6 CLI: exit codes 0/1/2, --help, flag validation, local-lab gate, 0600 pe
   }
 })
 
+test('M5-5 cli.ts parses v4 local-lab flags cleanly', () => {
+  const opts = parseCliArgs([
+    'scan', '--local-lab', '--repo', '/tmp/demo', '--compose', 'docker-compose.yml',
+    '--lab-port', '3000', '--lab-health', '/healthz', '--iast',
+    '--sarif', '/tmp/out.sarif', '--tier', '2',
+  ])
+  assert.equal(opts.localLab, true)
+  assert.equal(opts.composeFile, 'docker-compose.yml')
+  assert.equal(opts.labPort, 3000)
+  assert.equal(opts.labHealthPath, '/healthz')
+  assert.equal(opts.iast, true)
+  assert.equal(opts.sarifPath, '/tmp/out.sarif')
+})
+
 
 // ============================================================================
 // Part B — RequestBroker v3, Surface/Template Engines, Browser, WS, DNS Canary,
@@ -655,7 +508,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
   })
 })
 
-test('B3 probeWebsocket & interactive ScopedBrowser: 100% broker-proxied, origin/scope enforced, sink hook active, secrets redacted', async t => {
+test('B3 probeWebsocket: broker-proxied, origin/scope enforced, persona auth on the handshake, secrets redacted', async t => {
   const lab = await createSuiteBLab()
   t.after(() => lab.close())
 
@@ -698,68 +551,9 @@ test('B3 probeWebsocket & interactive ScopedBrowser: 100% broker-proxied, origin
     assert.ok(wsRes.receivedFrames >= 1, 'should receive initial account frame')
     assert.ok(wsRes.frames.some(f => f.data.includes('user_a')), 'persona auth must reach WS handshake')
     assert.ok(!JSON.stringify(wsRes).includes(LAB_PERSONA_A_TOKEN), 'persona token must never leak in WS result')
-
-    // Interactive ScopedBrowser: 100% broker-proxied page with external third-party script blocked + fill/click/sink hook
-    let thirdPartyHit = false
-    const thirdParty = createServer((_req, res) => {
-      thirdPartyHit = true
-      res.writeHead(200, { 'Content-Type': 'application/javascript' }).end('window.__thirdParty = 1;')
-    }).listen(0, '127.0.0.1')
-    await once(thirdParty, 'listening')
-    t.after(() => { thirdParty.closeAllConnections(); return new Promise<void>(r => thirdParty.close(() => r())) })
-    const tpAddr = thirdParty.address()
-    if (!tpAddr || typeof tpAddr === 'string') throw new Error('no address')
-    const tpOrigin = `http://127.0.0.1:${tpAddr.port}`
-
-    const interactiveApp = createServer((req, res) => {
-      if (req.url === '/api/ping') {
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ pong: true }))
-        return
-      }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><html><body>
-        <script src="${tpOrigin}/evil.js"></script>
-        <input id="q" />
-        <button id="go">Go</button>
-        <div id="sink"></div>
-        <script>
-          document.getElementById('go').addEventListener('click', () => {
-            const v = document.getElementById('q').value;
-            document.getElementById('sink').innerHTML = '<span>' + v + '</span>';
-            fetch('/api/ping');
-          });
-        </script>
-      </body></html>`)
-    }).listen(0, '127.0.0.1')
-    await once(interactiveApp, 'listening')
-    t.after(() => { interactiveApp.closeAllConnections(); return new Promise<void>(r => interactiveApp.close(() => r())) })
-    const iaAddr = interactiveApp.address()
-    if (!iaAddr || typeof iaAddr === 'string') throw new Error('no address')
-    const iaOrigin = `http://127.0.0.1:${iaAddr.port}`
-
-    const browser = new ScopedBrowser(broker)
-    t.after(() => browser.close()) // the warm pooled Chromium lives until close()
-    const canary = 'kovoSinkMarker9876'
-    const visit = await browser.visitPage({
-      requestGuard: UNGUARDED_REQUESTS,
-      origin: iaOrigin,
-      pathAndQuery: '/',
-      canaryToken: canary,
-      enableSinkHook: true,
-      actions: [
-        { type: 'fill', selector: '#q', value: canary },
-        { type: 'click', selector: '#go' },
-        { type: 'wait_for_xhr', urlPattern: '/api/ping', timeoutMs: 4_000 },
-      ],
-      timeoutMs: 20_000,
-    }, makeLabGrant(iaOrigin, { tier: 2 }), sig)
-
-    assert.equal(thirdPartyHit, false, 'unapproved third-party origin must NEVER be dialed directly')
-    assert.ok(visit.blockedOrigins.includes(tpOrigin), 'unapproved third-party origin must appear in blockedOrigins')
-    assert.ok(visit.exchanges.length >= 2, 'document and XHR must be fulfilled through RequestBroker')
-    assert.ok(visit.domSinkTraces.some(tr => tr.sink === 'innerHTML' && tr.containsCanary), 'dom_xss_sink_hook must capture innerHTML canary trace')
-    assert.ok(visit.actionResults?.every(r => r.ok), `all safe browser actions must succeed: ${JSON.stringify(visit.actionResults)}`)
   })
 })
+
 
 test('B4 dual HTTP + authoritative UDP DNS CanaryBroker receives both protocols and shuts down cleanly', async t => {
   const canaryBroker = new CanaryBroker({ dnsDomain: 'canary.local.invalid' })
@@ -832,4 +626,34 @@ test('B6 v2->v3 SQLite auto-migration & Store 3-state closure persistence', asyn
   const gaps = store.listOpenProofGaps(runId)
   assert.equal(gaps.length, 1)
   assert.equal(gaps[0].proofGapReason, 'Requires Tier 3 multipart HITL approval')
+})
+
+test('M5-3 Store rejects public iastEnabled and persists sandboxWriteAllowlist cleanly', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-m5-store-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+
+  const { id: pubId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'Public Project',
+    seeds: ['https://northstar.example'],
+    environment: 'public',
+  })
+  assert.throws(
+    () => storage.updateProjectLabConfig({
+      requestId: randomUUID(),
+      projectId: pubId,
+      labConfig: { enabled: false, healthPath: '/', iastEnabled: true },
+    }),
+    /forbidden|public|local-lab/i,
+  )
+
+  const updated = storage.updateProjectSandboxWriteAllowlist({
+    requestId: randomUUID(),
+    projectId: pubId,
+    change: { kind: 'add', rule: { origin: 'https://northstar.example', method: 'POST', pathPattern: '/api/orders' } },
+  })
+  assert.equal(updated.sandboxWriteAllowlist.length, 1)
+  assert.equal(storage.project(pubId).sandboxWriteAllowlist[0]?.pathPattern, '/api/orders')
 })

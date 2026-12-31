@@ -215,6 +215,7 @@ async function prove(t: TestContext, guard: Guard, script: string) {
     return id
   }
   const visits = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     ...{ grant, factLog, persist: nextId, count: () => undefined },
     liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
   })

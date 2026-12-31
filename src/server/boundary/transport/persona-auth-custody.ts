@@ -2,7 +2,9 @@
  * Always-on shared-persona auth custody (Council #46 S1): the run-scoped liveness sentinel, in-band rotation escrow,
  * self-brick quarantine and `[auth_degraded]` health the broker keeps for every shared persona session, re-auth or not.
  *
- * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Death is CONFIRMED only when the
+ * - Liveness: an ordinary 401 on a restricted route never declares a session dead. Every recovery of a shared session, the
+ *   broker-wide re-auth included, first asks the page the account's sign-in is checked on ({@link sessionLives},
+ *   `persona-session-standing.ts`). Without such an answer death is CONFIRMED only when the
  *   persona's known-2xx liveness template (its first `2xx` GET) now answers 401 / 419 / 440. A GET template that answered
  *   `2xx` earlier in the run and now answers 401 / 419 / 440 is promoted to the liveness template. Every witness must
  *   answer non-`2xx` to ONE anonymous GET first (`persona-liveness-gate.ts`): a public route never proves a session.
@@ -64,7 +66,9 @@ import {
   PersonaPrincipalTargets,
   type PersonaDegradeSource,
 } from './persona-auth-lifecycle.ts'
+import { PersonaIdentityReads } from './persona-identity-reads.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
+import { PersonaSessionStanding } from './persona-session-standing.ts'
 import {
   credentialDependentResponse,
   PersonaDeathAttribution,
@@ -134,6 +138,8 @@ export class PersonaAuthCustody {
   readonly bindings = new Map<string, RunPersonaCustodyBinding>()
   /** Differentially attested own principal ids of each shared persona (self-credential rotation shield). */
   readonly selfPrincipals = new PersonaSelfPrincipalLedger()
+  /** What identity paths answer each persona on an attested session (`broker-renewal-proof.ts`). */
+  readonly identityReads = new PersonaIdentityReads()
   /** Own principal ids attested on round-isolated login generations, never mixed into the shared ledger. */
   readonly isolatedPrincipals = new IsolatedSelfPrincipalLedger()
   /** The run's live egress judges: which hop may reach its live target (`live-egress-judge.ts`). */
@@ -159,6 +165,7 @@ export class PersonaAuthCustody {
   readonly witnesses = new PersonaWitnessStore()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
+  private readonly standing = new PersonaSessionStanding(this.gate)
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
   private witnessesOmitted = 0
@@ -192,6 +199,11 @@ export class PersonaAuthCustody {
   ): CustodyDenial | null {
     const degraded = (handle: string) => this.degradedDenial(hop.runKey, handle, req, now)
     return custodyDenialOf(this, this.attribution, hop, req, degraded)
+  }
+
+  /** What refuses `hop` for its address alone. The account's fence is not asked: its one try is for the call that leaves. */
+  addressDenial(hop: CustodyPreWireHop, req: CustodyPreWireRequest): CustodyDenial | null {
+    return custodyDenialOf(this, this.attribution, hop, req, () => null)
   }
 
   /**
@@ -243,9 +255,11 @@ export class PersonaAuthCustody {
 
   /**
    * An isolated session's re-login settled. Success lifts the account's fence and heals a degrade a failed isolated
-   * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it.
+   * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it. A
+   * throttled one judged nothing: it changes no state.
    */
   isolatedRelogin(x: CustodyExchange, result: PersonaRecoveryOutcome, host: CustodyHost): void {
+    if (result.kind === 'throttled') return
     const shared = { ...x, personaKey: personaSessionKeeperKey(x.runKey, x.handle, null) }
     const error = result.kind === 'failed' ? result.errorClass : null
     if (error !== null)
@@ -288,6 +302,7 @@ export class PersonaAuthCustody {
     if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (evidence) this.lifecycle.noteAuthenticated(x)
     if (evidence) this.witnesses.clearWalk(pk)
+    if (ok) this.standing.noteServed(x)
     this.principalTargets.noteObserved(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
@@ -323,6 +338,12 @@ export class PersonaAuthCustody {
     if (!ok || !carrier) return
     const candidates = carrierRotationCandidates(carrier, response)
     if (candidates.length > 0) this.escrow.set(pk, candidates)
+  }
+
+  /** The account's check page still serves the session `x` rode: its refusal is the address's own (a degraded one is over). */
+  async sessionLives(x: CustodyExchange, host: CustodyHost): Promise<boolean> {
+    const { kind, generation } = this.lifecycle.state(x.personaKey)
+    return kind === 'authenticated' && (await this.standing.lives(x, generation, host))
   }
 
   /**
@@ -730,6 +751,7 @@ export class PersonaAuthCustody {
   disposeRun(runKey: string): void {
     this.bindings.delete(runKey)
     this.selfPrincipals.disposeRun(runKey)
+    this.identityReads.disposeRun(runKey)
     this.isolatedPrincipals.disposeRun(runKey)
     this.leases.disposeRun(runKey)
     this.liveEgress.disposeRun(runKey)
@@ -737,6 +759,7 @@ export class PersonaAuthCustody {
     this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)
     this.gate.disposeRun(runKey)
+    this.standing.disposeRun(runKey)
     this.witnesses.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [

@@ -112,6 +112,18 @@ export function provenSignIn(
 /** The account gave its proof, and the app then asked again or left no session: by itself that says nothing of the proof. */
 export class NoSessionError extends PersonaAuthError {}
 
+/** The page changed the account's own record in the lab's Firestore, and nobody knows whether that is still to be made. */
+export class UnansweredChangeError extends PersonaAuthError {
+  constructor() {
+    super(
+      'AUTH_FAILED',
+      "The page changed the account's own record in the lab's Firestore, and the answer to that never came. The change may still be " +
+        'made, so Kovo does not count the account as signed in: test it again. `kovo lab logs kovo-firestore --json` shows what the ' +
+        'lab answered.',
+    )
+  }
+}
+
 /** Whether a sign-in that left no session may be a refusal of the account's password. */
 export function refusalCode({ kind }: SignInProof): PersonaAuthErrorCode {
   return kind === 'password' || kind === 'one_time_code' ? 'INVALID_CREDENTIALS' : 'AUTH_FAILED'

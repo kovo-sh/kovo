@@ -628,6 +628,24 @@ test('kovo persona add --create-in-clerk removes the persona again when Clerk re
   const usage = await cli(repo, home, argv('ada@app-a.test'), { personaIo: refusing })
   assert.equal(usage.code, 8)
   assert.match(JSON.parse(usage.stdout).data.message, /Clerk refuses ada@app-a\.test.*example\.com/)
+
+  // A live key put into `.kovo/.env` while the lab ran: the same words as a boot, and no call to Clerk or Kovo's server.
+  const live = `sk_${'live'}_${'A1b2'.repeat(6)}`
+  writeFileSync(join(repo, '.kovo', '.env'), `CLERK_SECRET_KEY=${live}\n`)
+  const before = fake.calls.length
+  const refused = await cli(repo, home, argv('ada@example.com'), {
+    personaIo: { ...refusing, fetch: async () => assert.fail('Clerk is not asked') },
+  })
+  assert.equal(refused.code, 1)
+  assert.match(
+    JSON.parse(refused.stdout).data.message,
+    /^\.kovo\/\.env:1 sets CLERK_SECRET_KEY to a live key\. A scan changes data/,
+  )
+  assert.ok(!(refused.stdout + refused.stderr).includes(live))
+  assert.deepEqual(
+    fake.calls.slice(before).filter(c => c.name !== 'projectData'),
+    [],
+  )
 })
 
 test('kovo lab down --purge deletes the stored Clerk keys; a plain down keeps them for the next boot', async t => {

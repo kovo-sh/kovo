@@ -187,13 +187,16 @@ describe('reviewer contract', () => {
   // re-measured on held-out decoys. The data class a conviction may state, in `system` and the tool, had one live run over
   // 14 held-out decoys: no false positive, but too few to settle the rate. The policy text an acquittal may rest on, in
   // `system` and the tool alone, has had no live run yet: it is held for one before it merges. So is the minted credential, in
-  // `system` and the claim check alone: whose request minted the probe's token and what limits it. The inherited and unfiltered-option checks are now
-  // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
+  // `system` and the claim check alone: whose request minted the probe's token and what limits it. The privilege ceiling an
+  // acquittal may state as its grant, in the tool alone, has no live decoy run recorded either. The inherited and
+  // unfiltered-option checks are now only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
+  // The class of the cited defect a conviction may name, in `system` and the tool, had 12 live decoy reviews: no false positive,
+  // but too few to settle the rate.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '0b6424522eb6b3e4c1e939f6e88184cc9ccc0fcdb923d3cef4f6f9ebfdd171bd',
-      'fffba784d7a4cd6842e64722f8e355c6c89ad09c04e7d2e3cfb574caa9770419',
+      'b46dd74bb04719b6e83cf881aed0254c0af5907565aebec50d2aaa79ad496269',
+      'b2b661056501c96cfc7da1229110a7da843d4dab749903c08cfd1064c15ca9a3',
       'f2964ffca2037e23f30bbd9904de0f88c0e15cbf366ccee953bcd603b2335cf1',
     ])
   })
