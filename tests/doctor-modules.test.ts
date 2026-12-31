@@ -68,6 +68,17 @@ test('an engine with no local Unix socket is refused with its reason, and nothin
   ])
 })
 
+test('SELinux is named only for a running proxy that has its label on an engine with SELinux', () => {
+  const profiled = (enabled: boolean) => ({ status: 'profiled', profile: { selinux: { enabled } } })
+  const proxy = (SecurityOpt: string[] | null) => ({ HostConfig: { SecurityOpt } })
+  const holds = engine.selinuxHoldsProxy
+  assert.equal(holds(profiled(true), proxy(null)), true)
+  assert.equal(holds(profiled(true), proxy(['label=disable'])), false)
+  assert.equal(holds(profiled(false), proxy(null)), false)
+  assert.equal(holds(profiled(true), null), false)
+  assert.equal(holds({ status: 'timeout' }, proxy(null)), false)
+})
+
 test('the stack files are missing, whole, or edited', t => {
   const home = homeOf(t)
   const paths = stack.stackPaths(home)

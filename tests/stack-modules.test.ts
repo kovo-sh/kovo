@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { load } from 'js-yaml'
 
 interface Result {
   code: number
@@ -121,6 +122,18 @@ test('stack.mjs re-exports the very members of its modules, so each cache has on
   for (const module of [files, engine, preflight]) {
     for (const [name, member] of Object.entries(module)) assert.equal(entry[name], member, name)
   }
+})
+
+test('SELinux labels stay on for every service of the stack but docker-proxy, which opens the socket of the engine', () => {
+  const { services } = load(readFileSync(files.BUNDLED_COMPOSE, 'utf8')) as {
+    services: Record<string, { security_opt?: string[] }>
+  }
+  const label = (service: string) =>
+    (services[service].security_opt ?? []).filter(option => option.startsWith('label'))
+  assert.deepEqual(Object.fromEntries(Object.keys(services).map(name => [name, label(name)])), {
+    'docker-proxy': ['label=disable'],
+    kovo: [],
+  })
 })
 
 test('stack-files: bundled assets are the package assets; files and modes land in the home', t => {

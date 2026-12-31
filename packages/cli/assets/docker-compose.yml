@@ -19,6 +19,10 @@ services:
     # KOVO_DOCKER_SOCK to the active engine socket (rootless: $XDG_RUNTIME_DIR/docker.sock / DOCKER_HOST).
     volumes:
       - ${KOVO_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    # SELinux refuses the socket to a labelled container. Whoever may use this socket has more power than the label takes away,
+    # and this proxy is what makes that power small. An engine without SELinux ignores the option.
+    security_opt:
+      - label=disable
     environment:
       # Quiet HAProxy connection chatter so Kovo's bootstrap banner stays visible in `docker compose up`.
       LOG_LEVEL: warning
