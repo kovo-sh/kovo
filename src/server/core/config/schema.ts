@@ -130,6 +130,11 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
     summary:
       'Operator opt-in for http / loopback / private local-lab targets (exactly "1"; fail-closed).',
   },
+  allowLoopbackSlackWebhook: {
+    env: 'KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK',
+    kind: 'safety',
+    summary: 'Test servers only: accept an http loopback Slack webhook (exactly "1"; fail-closed).',
+  },
   allowedPorts: {
     env: 'KOVO_ALLOWED_PORTS',
     kind: 'safety',
@@ -224,6 +229,8 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
 
 export interface SafetyConfig {
   readonly allowLocalLab: boolean
+  /** Test servers only: an `http://127.0.0.1` / `http://localhost` Slack webhook is accepted. */
+  readonly allowLoopbackSlackWebhook: boolean
   readonly allowedPorts: readonly number[]
   /** Absolute data dir (`KOVO_DATA_DIR`, else the `kovo-paths.ts` profile default). */
   readonly dataDir: string
@@ -390,10 +397,11 @@ export function buildEngineRunConfig(env: ConfigEnv): Readonly<EngineRunConfig> 
   })
 }
 
-/** Parse only the safety slice (hot-path friendly: touches four keys). */
+/** Parse only the safety slice (hot-path friendly: touches five keys). */
 export function buildSafetyConfig(env: ConfigEnv): Readonly<SafetyConfig> {
   return Object.freeze({
     allowLocalLab: parseSafetyFlag(env[KOVO_CONFIG_KEYS.allowLocalLab.env]),
+    allowLoopbackSlackWebhook: parseSafetyFlag(env[KOVO_CONFIG_KEYS.allowLoopbackSlackWebhook.env]),
     allowedPorts: Object.freeze(parsePortList(env[KOVO_CONFIG_KEYS.allowedPorts.env])),
     dataDir: resolveKovoDataDir(env),
     dockerHost: env[KOVO_CONFIG_KEYS.dockerHost.env]?.trim() || null,

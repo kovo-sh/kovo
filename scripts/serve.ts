@@ -701,10 +701,14 @@ async function main() {
   const hostPort = parseOptionalPort(process.env.KOVO_PORT)
   const listenHost = resolveListenHost(process.env.KOVO_LISTEN_HOST)
   const killSwitchFilePath = servePaths.killSwitchFile
+  const externalPort = hostPort ?? port
+  const configuredPublicOrigin = process.env.KOVO_PUBLIC_ORIGIN || undefined
+  const localOrigin = `http://127.0.0.1:${externalPort}`
   const runtime = getAppRuntime({
     dataDir: directory,
     killSwitchFilePath,
     autoRecoverStore: false,
+    dashboardOrigin: () => configuredPublicOrigin || readPinnedOrigin(directory) || localOrigin,
   })
   const { default: app, initialize } = await importBuildServer(fileURLToPath(new URL('../build', import.meta.url))) as {
     default: LocalApp
@@ -719,9 +723,6 @@ async function main() {
     filePath: killSwitchFilePath,
   })
 
-  const externalPort = hostPort ?? port
-  const configuredPublicOrigin = process.env.KOVO_PUBLIC_ORIGIN || undefined
-  const localOrigin = `http://127.0.0.1:${externalPort}`
   let bannerRef: (() => string) | undefined
 
   const local = createKovoLocalServer({
