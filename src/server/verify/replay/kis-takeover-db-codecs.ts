@@ -30,24 +30,6 @@ export interface SealedJarTakeoverFact {
   readonly incumbencyKind: 'incumbent_revoked' | 'victim_canary_readback' | 'none'
 }
 
-type TagKey = 'authMechanism' | 'incumbencyKind'
-type ExchangeKey = Exclude<keyof SealedJarTakeoverFact, TagKey | 'targetPersona'>
-
-const EXCHANGE_KEYS: ClosedTags<ExchangeKey> = {
-  probeExchangeId: true,
-  ownerMeExchangeId: true,
-  actorMeExchangeId: true,
-  preLoginDeniedExchangeId: true,
-  postLoginExchangeId: true,
-  enrolledMeExchangeId: true,
-  unauthWriteDeniedExchangeId: true,
-}
-const FACT_KEYS: ClosedTags<keyof SealedJarTakeoverFact> = {
-  ...EXCHANGE_KEYS,
-  targetPersona: true,
-  authMechanism: true,
-  incumbencyKind: true,
-}
 const AUTH_MECHANISMS: ClosedTags<SealedJarTakeoverFact['authMechanism']> = {
   cookie: true,
   bearer: true,
@@ -72,14 +54,15 @@ export interface KisJarTakeoverPlane {
 const malformed = (reason: string): KisJarTakeoversRead => ({ kind: 'malformed', reason })
 const nonBlank = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 
-const citedIdsOf = (f: SealedJarTakeoverFact): readonly string[] =>
-  (Object.keys(EXCHANGE_KEYS) as ExchangeKey[]).map(k => f[k])
+/** Every member but the handle and the tags is an exchange id: one added to the fact is cited without a list to extend. */
+const citedIdsOf = (f: SealedJarTakeoverFact): readonly string[] => {
+  const { targetPersona: _handle, authMechanism: _how, incumbencyKind: _held, ...ids } = f
+  return Object.values(ids)
+}
 
 /** One record rebuilt member by member; a string names why it is no takeover fact (never a recorded value). */
 function decodeFact(raw: unknown): SealedJarTakeoverFact | string {
   if (!isRec(raw)) return 'jar_takeover_not_object'
-  if (Object.keys(raw).some(k => closedTagOf(FACT_KEYS, k) === 'unrecognized'))
-    return 'jar_takeover_member_unknown'
   const { probeExchangeId, targetPersona, ownerMeExchangeId, actorMeExchangeId } = raw
   const { preLoginDeniedExchangeId, postLoginExchangeId, enrolledMeExchangeId } = raw
   const { unauthWriteDeniedExchangeId } = raw
@@ -110,6 +93,8 @@ function decodeFact(raw: unknown): SealedJarTakeoverFact | string {
     authMechanism,
     incumbencyKind,
   }
+  // Every member above was read off `raw`, so any further one it holds is no part of a fact.
+  if (Object.keys(raw).length !== Object.keys(fact).length) return 'jar_takeover_member_unknown'
   // Each id is a different hop of the ceremony: one exchange never stands as its own control.
   const ids = citedIdsOf(fact)
   return new Set(ids).size === ids.length ? fact : 'jar_takeover_arm_repeated'
