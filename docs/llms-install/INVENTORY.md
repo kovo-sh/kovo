@@ -351,6 +351,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «**Signing out at Auth0**» «`kovo lab logs kovo-ext --json` shows each request that was refused»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»
+- AU-11 [ref:auth0] Organizations: one for each tenant, or the list with the ids of the app's seed; who is a member, and what a client without one does. «**When the app's seed has ids already, give the list**» «each account is a member of its own» «ask the user what production has»
 
 ## Better Auth
 
