@@ -45,12 +45,18 @@ import {
   operationRequirement,
 } from '../support/evidence-binding.ts'
 import {
+  type RenewalBasis,
   renewedWithin,
   sealedPersonaSession,
   sharesSealedLineage,
 } from '../support/evidence-binding-types.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { exchangeIsPostRedirectGet, foldSealedOutcome } from '../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldSealedOutcome,
+  foldStatus,
+  outcomeIsDeniedOrNotFound,
+} from '../support/typed-outcome.ts'
 import {
   credentialAtomContrast,
   credentialHeaderEntries,
@@ -539,6 +545,16 @@ const sharesCredential = (a: FactExchange, b: FactExchange): boolean => {
   if (ea.length === 0 || eb.length === 0) return false
   return credentialAtomContrast(credentialValueAtoms(ea), credentialValueAtoms(eb)) !== 'disjoint'
 }
+/** A `2xx` renews the session cookie. A safe read's `403` / `404` may hand out a visitor's; a `401` ended the session. */
+export function renewalBasisOf({
+  method,
+  status,
+}: Pick<FactExchange, 'method' | 'status'>): RenewalBasis {
+  if (isHttp2xx(status)) return 'renewed'
+  const outcome = foldStatus(status)
+  const refused = outcomeIsDeniedOrNotFound(outcome) && outcome.kind !== 'unauthenticated'
+  return refused && (method === 'GET' || method === 'HEAD') ? 'needs_proof' : 'none'
+}
 /**
  * A mask replays under `low`'s principal: its header-plane credential fingerprint, or (both sides headerless under
  * sealed persona custody) the sealed actor over one identical custody atom set, or over the cookies the earlier read's
@@ -551,7 +567,7 @@ function maskPrincipal(v: EvidenceView | null, low: FactExchange, m: FactExchang
   )
   if (!sealed) return { dimension: 'principal' as const, claim: low, citation: m }
   const renewed = (a: FactExchange, b: FactExchange): boolean =>
-    placedBefore(v, a, b) && renewedWithin(a, b)
+    placedBefore(v, a, b) && renewedWithin(a, b, renewalBasisOf(a))
   const same = principalCredParity(low, m) === 'same' || renewed(low, m) || renewed(m, low)
   return actorIdRequirement(low.canonicalActor, same ? m.canonicalActor : null)
 }

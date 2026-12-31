@@ -30,11 +30,12 @@ import {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import {
-  renewedWithin,
+  renewedWithin as linksRenewal,
   sealedPersonaSession,
   sealWireAuthCustody,
   sharesSealedLineage,
 } from '../src/server/kernel/support/evidence-binding-types.ts'
+import { renewalBasisOf } from '../src/server/kernel/oracles/field-scope-rls.ts'
 import { personaRequestOf } from '../src/server/boundary/transport/renewed-cookie-lineage.ts'
 import type { CookieSlotScope } from '../src/server/boundary/transport/broker-hop-cookies.ts'
 import { attestedActorStateOf } from '../src/server/kernel/support/attested-actor.ts'
@@ -1351,6 +1352,8 @@ describe('the kernel reads a renewed session through one helper', () => {
         },
       }),
     })
+    const renewedWithin = (first: ReturnType<typeof hop>, last: ReturnType<typeof hop>) =>
+      linksRenewal(first, last, renewalBasisOf(first))
     const minted = (value: string) =>
       [{ kind: 'minted', name: 'sid', valueHmac: h(value) }] as const
     const proof = (value: string, mintedHmac: string, name = 'sid') => [

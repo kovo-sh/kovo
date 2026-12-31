@@ -1,6 +1,6 @@
 /**
  * C60 S3a: the pure evidence-binding vocabulary (dimensions, unbound reasons, results, reject suffixes) and the one
- * shared fold from per-dimension reasons to a binding result. No runtime import but the pure wire fold, so both `evidence-binding.ts`
+ * shared fold from per-dimension reasons to a binding result. Type-only imports, so both `evidence-binding.ts`
  * (requirement matching over host transcripts) and `kernel/evidence-view/` (`view.bind()` over sealed exchanges)
  * depend on it without either importing the other: the evidence-view tree never reaches `evidence-binding.ts` or the
  * `composite-terminal.ts` cycle behind it. C104a W0-A1: also the one fail-closed kernel seal of the host's broker
@@ -14,7 +14,6 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../../core/ports/kernel-host-ports.ts'
-import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 
 export type EvidenceBindingDimension =
   | 'object'
@@ -242,10 +241,11 @@ export function sharesSealedLineage(a: SealedWireAuthCustody, b: SealedWireAuthC
 interface CustodyHop {
   readonly wireAuthCustody: SealedWireAuthCustody
 }
-interface RenewingHop extends CustodyHop {
-  readonly method: string
-  readonly status: number | null
-}
+/**
+ * What an answer says of the session cookie it minted. `renewed`: it continues the session. `needs_proof`: it may be a
+ * visitor's, so only the host's identity read (`refusalProofs`) links it. `none`: it links nothing.
+ */
+export type RenewalBasis = 'renewed' | 'needs_proof' | 'none'
 /** Whether custody `c` cleared a cookie its hop is seen to hold: one it carried, minted or bound to a slot. */
 function clearsHeldCookie(c: NonNullable<SealedWireAuthCustody>): boolean {
   const { hostPersonaBinding: b, setCookieTransitions: sets } = c
@@ -263,27 +263,18 @@ function clearsHeldCookie(c: NonNullable<SealedWireAuthCustody>): boolean {
 /**
  * Whether `last` rides the session `first` rode, renewed directly by `first`'s own response: every bound cookie of
  * `last` is the one `first` carried, or was minted for it by the sole `Set-Cookie` for that name on `first` (which cleared
- * no cookie it held), in the same persona, vault values, jar, cookie slots and other wire atoms. A `2xx` `first` renews by
- * itself. A safe read refused with a `403` / `404` may have handed out a visitor cookie, so what it minted counts only
- * through the host's own identity read of that very cookie (`refusalProofs`). Any other hop between `first` and `last`
- * that re-mints the session cookie (e.g. a step-up or scope-switch `GET`) is never bridged here. The caller admits only a
- * `first` strictly ordered before `last`.
+ * no cookie it held), in the same persona, vault values, jar, cookie slots and other wire atoms. `basis` is the caller's
+ * reading of `first`'s answer. Any other hop between `first` and `last` that re-mints the session cookie (e.g. a step-up
+ * or scope-switch `GET`) is never bridged here. The caller admits only a `first` strictly ordered before `last`.
  */
-export function renewedWithin(first: RenewingHop, last: CustodyHop): boolean {
+export function renewedWithin(first: CustodyHop, last: CustodyHop, basis: RenewalBasis): boolean {
   const from = sealedPersonaSession(first.wireAuthCustody),
     to = sealedPersonaSession(last.wireAuthCustody)
   if (!from || !to || to.renewedIn === null || first.wireAuthCustody === null) return false
   if (from.session !== to.session || from.others !== to.others) return false
   if (from.renewedIn !== null && from.renewedIn !== to.renewedIn) return false
   if (clearsHeldCookie(first.wireAuthCustody)) return false
-  const outcome = foldStatus(first.status)
-  const renews = outcomeIsOk(outcome)
-  // A `401` ended the session, so it is the one denial that never renews.
-  const refuses =
-    (first.method === 'GET' || first.method === 'HEAD') &&
-    outcomeIsDeniedOrNotFound(outcome) &&
-    outcome.kind !== 'unauthenticated'
-  if (!renews && !refuses) return false
+  if (basis === 'none') return false
   const b = last.wireAuthCustody?.hostPersonaBinding
   const proofs = b?.kind === 'renewed_persona' ? (b.refusalProofs ?? []) : []
   const key = (name: string, valueHmac: string) => JSON.stringify([name, valueHmac])
@@ -291,9 +282,9 @@ export function renewedWithin(first: RenewingHop, last: CustodyHop): boolean {
   for (const { name } of from.bound) {
     const [only, ...more] = first.wireAuthCustody.setCookieTransitions.filter(t => t.name === name)
     if (only?.kind !== 'minted' || more.length > 0) continue
-    if (renews) reached.add(key(name, only.valueHmac))
+    if (basis === 'renewed') reached.add(key(name, only.valueHmac))
     for (const p of proofs)
-      if (refuses && p.name === name && p.mintedHmac === only.valueHmac)
+      if (basis === 'needs_proof' && p.name === name && p.mintedHmac === only.valueHmac)
         reached.add(key(name, p.valueHmac))
   }
   return to.bound.every(a => reached.has(key(a.name, a.valueHmac)))
