@@ -42,7 +42,8 @@ export type FindingDelta = {
   readonly baseline: 'first_completed_run' | 'previous_completed_run'
   readonly newConfirmed: readonly Finding[]
   readonly stillOpen: readonly Finding[]
-  readonly verifiedFixed: readonly Finding[]
+  /** Confirmed in the previous run, absent from this one. Not a fix: only a retest verdict proves that. */
+  readonly notReobserved: readonly Finding[]
 }
 
 /** The persisted `computeFindingFingerprint` hash; baseline checks and old rows have none and key by host and class. */
@@ -68,7 +69,7 @@ export function computeFindingDelta(
     baseline: previous === null ? 'first_completed_run' : 'previous_completed_run',
     newConfirmed: pick(now, fingerprint => !before.has(fingerprint)),
     stillOpen: pick(now, fingerprint => before.has(fingerprint)),
-    verifiedFixed: pick(before, fingerprint => !now.has(fingerprint)),
+    notReobserved: pick(before, fingerprint => !now.has(fingerprint)),
   }
 }
 
@@ -136,7 +137,7 @@ export function buildDeltaMessage(input: {
   const counts = [
     ['New confirmed', delta.newConfirmed.length],
     ['Still open', delta.stillOpen.length],
-    ['Verified fixed', delta.verifiedFixed.length],
+    ['Not re-observed', delta.notReobserved.length],
   ] as const
   return {
     text: mrkdwn(
@@ -168,7 +169,8 @@ export function buildDeltaMessage(input: {
             text:
               delta.baseline === 'first_completed_run'
                 ? 'First completed run of this project: nothing to compare with yet.'
-                : 'Compared with the previous completed run. Verified fixed: confirmed then, not confirmed in this run.',
+                : 'Compared with the previous completed run. Not re-observed: confirmed then, not in this run. ' +
+                  'This does not prove a fix; use Verify Fix on the finding.',
           },
         ],
       },
@@ -192,7 +194,7 @@ function buildTestMessage(name: string, projectUrl: string): SlackMessage {
         type: 'section',
         text: {
           type: 'mrkdwn',
-          text: 'Slack alerts work. Scheduled scans will report new, still open and fixed findings here.',
+          text: 'Slack alerts work. Scheduled scans will report new, still open and not re-observed findings here.',
         },
       },
       {
