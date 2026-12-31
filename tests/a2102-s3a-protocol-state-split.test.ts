@@ -136,7 +136,7 @@ after(async () => {
   await new Promise<void>(r => server.close(() => r()))
 })
 
-/** One forged-token round no kernel settles (its `tamperKind` is no known label), as Tier 2 intake reads its capsule. */
+/** One forged-token round the kernel cannot settle (no control sends an invalid token), as Tier 2 intake reads its capsule. */
 async function intakeOf(app: App) {
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host },
@@ -155,7 +155,6 @@ async function intakeOf(app: App) {
         const me = (who, headers = {}) => kovo.user(who).fetch(kovo.args.path, { headers })
         await kovo.user('member').fetch(kovo.args.path, { method: 'PUT', json: { note: kovo.mint('victimCanary') } })
         await kovo.control('baseline', () => me('member'))
-        await kovo.control(() => me('anonymous', { 'x-auth-token': 'junk' }))
         await kovo.control('unauthControl', () => me('anonymous'))
         await kovo.probe(() => me('anonymous', { 'x-auth-token': kovo.args.forged }))`,
     })
