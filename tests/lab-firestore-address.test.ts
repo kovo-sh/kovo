@@ -27,8 +27,7 @@ const { PersonaAuthManager } = await import('../src/server/boundary/auth/persona
 const { CANONICAL_LOGIN, mintedSessionToIsolatedResult } =
   await import('../src/server/broker-session-isolation.ts')
 const { requireCanonicalOrigin } = await import('../src/server/core/ports/floor-and-load.ts')
-const { loadRequests } =
-  await import('../src/server/app/export/reproduction/recorded-requests.ts')
+const { loadRequests } = await import('../src/server/app/export/reproduction/recorded-requests.ts')
 const cli = (name: string) =>
   import(pathToFileURL(join(resolve(import.meta.dirname, '../packages/cli/src'), name)).href)
 const { registerLabProject }: any = await cli('lab-register.mjs')

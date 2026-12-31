@@ -77,8 +77,9 @@ async function signIn(
   commitPersonaSessionSnapshot(path, session)
   const held = heldSessionOf(path)
   // As `buildPersonaHeader` does for every request.
-  const frame = (origin: string) => {
-    const own = frameForSessionOrigin(held, [app, api], requireCanonicalOrigin(origin))
+  const frame = (at: string) => {
+    const origin = requireCanonicalOrigin(at)
+    const own = frameForSessionOrigin(held, [app, api], origin)
     return own === null ? null : frameForGateway(own, gateway, origin)
   }
   const get = async (route: string) =>

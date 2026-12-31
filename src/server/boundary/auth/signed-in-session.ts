@@ -196,9 +196,7 @@ export class SignedInSession {
     const { bearers, exchanges } = held
     const { primary } = bearers
     this.#bearerIsFor =
-      primary === null
-        ? []
-        : originsOfBearer(primary, from.allowlist, exchanges, from.gateway)
+      primary === null ? [] : originsOfBearer(primary, from.allowlist, exchanges, from.gateway)
     // From here on the answers of the sign-in are not needed any more.
     this.#held = { ...held, exchanges: [] }
     this.#noteWhereKept(bearers.byOrigin, this.#places(held.cookies, held.stored.tokens))
@@ -232,7 +230,10 @@ export class SignedInSession {
       for (const origin of this.#bearerIsFor)
         if (!byOrigin.has(origin)) byOrigin.set(origin, primary)
     const bearers = withGatewayBearer(this.#from, { primary, byOrigin }, stored)
-    const ends = endOf([...bearers.byOrigin.values(), ...cookies.map(({ value }) => value)], Date.now())
+    const ends = endOf(
+      [...bearers.byOrigin.values(), ...cookies.map(({ value }) => value)],
+      Date.now(),
+    )
     const { expRefresh: _over, ...manifest } = custodyManifest
     this.#held = {
       ...{ settled, stored, bearers, cookies, exchanges: [] },

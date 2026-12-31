@@ -816,7 +816,13 @@ test(
     writeFileSync(rulesFile, RULES)
     const listen = { host: '127.0.0.1', port: 0, ...writeTlsFiles(dir) }
     const plain = { host: '127.0.0.1', port: 0 }
-    const more = { rulesFile, rulesName: 'firestore.rules', emulator: emulator.address, listen, plain }
+    const more = {
+      rulesFile,
+      rulesName: 'firestore.rules',
+      emulator: emulator.address,
+      listen,
+      plain,
+    }
     writeFileSync(settings, JSON.stringify({ project: PROJECT, keysDir: rig.dir, ...more }))
     const program = fileURLToPath(
       new URL('../packages/cli/assets/lab-firestore/server.mjs', import.meta.url),

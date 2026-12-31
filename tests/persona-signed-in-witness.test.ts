@@ -497,14 +497,16 @@ test("an app without a server: the check proposes the account's own document at 
       ...{ method, url, resourceType: 'fetch', responseHeaders: {} },
       requestHeaders: {
         authorization: `Bearer ${token}`,
-        'content-type':
-          url === channel ? 'application/x-www-form-urlencoded' : 'application/json',
+        'content-type': url === channel ? 'application/x-www-form-urlencoded' : 'application/json',
       },
       requestBody: sent === null ? { kind: 'empty' } : { kind: 'text', text: sent },
     }) as unknown as CapturedExchange
   const signIn = asked('POST', `${APP}/login`, JSON.stringify({ email: EMAIL, password: PASSWORD }))
   const listen = (...documents: string[]) =>
-    new URLSearchParams({ count: '1', req0___data__: JSON.stringify({ addTarget: { documents: { documents } } }) })
+    new URLSearchParams({
+      count: '1',
+      req0___data__: JSON.stringify({ addTarget: { documents: { documents } } }),
+    })
   const named = 'projects/app-a/databases/(default)/documents'
   const proposed = (exchange: CapturedExchange, of: LabGateway = gateway) => {
     const answers = accountAnswers([signIn, exchange], {

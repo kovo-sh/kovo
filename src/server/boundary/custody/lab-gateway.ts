@@ -13,6 +13,7 @@ import type {
   registerLabGatewaySchema,
 } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import type { PersonaCredentialFrame } from './vault-bundle.ts'
@@ -60,7 +61,7 @@ export function labPublicHeadersOf(gateway: LabGateway): LabPublicHeader[] {
 }
 
 /** What the gateway says of an account's tokens at `origin`; `as_sent` wherever it says nothing. */
-export function tokensAt(gateway: LabGateway, origin: string): LabGatewayTokens {
+export function tokensAt(gateway: LabGateway, origin: CanonicalOrigin): LabGatewayTokens {
   return gateway.kind === 'gateway' && gateway.origin === origin
     ? gateway.tokens
     : { kind: 'as_sent' }
@@ -103,7 +104,7 @@ export function gatewayTokenOf(
 export function frameForGateway(
   frame: PersonaCredentialFrame,
   gateway: LabGateway,
-  origin: string,
+  origin: CanonicalOrigin,
 ): PersonaCredentialFrame | null {
   const tokens = tokensAt(gateway, origin)
   if (tokens.kind === 'as_sent') return frame

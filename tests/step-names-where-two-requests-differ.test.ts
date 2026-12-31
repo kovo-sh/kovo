@@ -154,7 +154,9 @@ test('a request to the gateway of a lab names the address of production beside t
     ...{ origin: 'http://app-a-firestore:8080', productionOrigin: 'https://data.example.test' },
   }
   const [step] = stepsOf([read])
-  assert.ok(step?.text.includes(`to \`https://data.example.test${path}\`; the command asks the lab.`))
+  assert.ok(
+    step?.text.includes(`to \`https://data.example.test${path}\`; the command asks the lab.`),
+  )
   assert.match(step?.command ?? '', /http:\/\/app-a-firestore:8080\/v1/)
   assert.ok(!step?.command?.includes('data.example.test'))
   assert.doesNotMatch(stepsOf([{ ...read, productionOrigin: null }])[0]!.text, /production/)

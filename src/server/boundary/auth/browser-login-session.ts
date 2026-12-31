@@ -2,7 +2,11 @@
  * The session a completed browser sign-in leaves: its cookies, settled token headers, bearers and storage in one bundle,
  * or a plain bearer when that is all there is (no storage either), and when to sign in again.
  */
-import { toCanonicalOrigin, whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import {
+  type CanonicalOrigin,
+  toCanonicalOrigin,
+  whenCanonicalOrigin,
+} from '../../core/ports/floor-and-load.ts'
 import type { LabGateway, PersonaLoginConfig } from '../../../domain.ts'
 import { isIssuedFor, tokensAt } from '../custody/lab-gateway.ts'
 import {
@@ -41,6 +45,9 @@ export interface SecondSignInNeeded {
   } | null
 }
 
+const canonicalOriginsOf = (allowlist: readonly string[]): CanonicalOrigin[] =>
+  allowlistOrigins(allowlist).flatMap(origin => toCanonicalOrigin(origin) ?? [])
+
 /**
  * Whether a sign-in's one bearer is for `origin` too, though the page did not send it there yet. A token that names no
  * audience is the account's on every allowlisted origin. One that does (RFC 7519 §4.1.3 `aud`) is only for an origin it
@@ -49,7 +56,7 @@ export interface SecondSignInNeeded {
  */
 function bearerServesOrigin(
   bearer: string,
-  origin: string,
+  origin: CanonicalOrigin,
   exchanges: readonly CapturedExchange[],
   gateway: LabGateway,
 ): boolean {
@@ -75,7 +82,7 @@ export const originsOfBearer = (
   exchanges: readonly CapturedExchange[],
   gateway: LabGateway,
 ): string[] =>
-  allowlistOrigins(allowlist).filter(origin =>
+  canonicalOriginsOf(allowlist).filter(origin =>
     bearerServesOrigin(bearer, origin, exchanges, gateway),
   )
 
@@ -120,7 +127,7 @@ export function browserLoginSession(input: {
     whenCanonicalOrigin(origin => isExactAllowlistedOrigin(origin, allowlist)),
   )
   // A gateway for the tokens of one audience has a bearer of its own or none, and only a bundle tells it from the other origins.
-  const gatewayOrigin = allowlistOrigins(allowlist).find(
+  const gatewayOrigin = canonicalOriginsOf(allowlist).find(
     origin => tokensAt(gateway, origin).kind === 'audience',
   )
   const gatewayBearer =
