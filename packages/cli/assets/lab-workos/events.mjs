@@ -4,7 +4,7 @@
 //   which     every change of what the service keeps is one, whoever made it: it is read off the data before and after (`store.mjs`). A
 //             sign-in only notes its time in the account, which is no `user.updated` (E `core/store.ts`, `updateWithSignIn`)
 //   content   `{ id, event, data, created_at }`, and `data` is what the API answers for the object. A membership comes without the user
-//             and the organization's name, and a user who is gone as they last were (S `EventSchema`; L `organization-membership.interface.ts`)
+//             and the organization's name (S `EventSchema`; L `organization-membership.interface.ts`), and what is gone as it last was
 //   signature `WorkOS-Signature: t=<milliseconds>, v1=<hex HMAC-SHA256 of "<t>.<body>">` (L `signature-provider.ts`)
 //   tries     WorkOS makes up to 6 more over 3 days, in a staging environment for several minutes (workos.com/docs/events/data-syncing/
 //             webhooks); the lab has those of Kovo's Stripe stand-in (`lab-sign-in/events.mjs`). As at WorkOS, one that fails may arrive
@@ -98,7 +98,10 @@ function eventsBetween(before, after, at) {
   ]
 }
 
-/** What the lab has of its file's accounts, in the order to tell it. @param {Data} data @param {import('./settings.mjs').Settings} settings */
+/**
+ * What the lab has of its file's accounts, in the order to tell it.
+ * @param {Data} data @param {import('./settings.mjs').Settings} settings
+ */
 function ofLabFile({ organizations, accounts, memberships }, settings) {
   const named = settings.organizations.map(({ id }) => id)
   const people = settings.accounts.map(({ id }) => id)

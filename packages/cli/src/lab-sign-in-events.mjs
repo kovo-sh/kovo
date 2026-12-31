@@ -51,8 +51,8 @@ export async function eventsNotTaken(ctx, engine, { entry, on }, { project, repo
   return warn(
     `The app did not take ${all} that the lab's ${label} service sent it about the accounts of .kovo/lab.json, so it may not know them: ` +
       `${[...new Set(missing.map(deliveryLine))].join('. ')}. Common causes: ${receiver.url} is not the address (port and path) of the ` +
-      `app's webhook handler; the app checks with another secret than ${receiver.secretEnv} (the lab file has to pass that variable to the ` +
-      'app under the name its code reads); or the handler itself fails, which the logs of the app show. ' +
+      `app's webhook handler; the app checks with another secret than ${receiver.secretEnv} (the lab file has to pass that variable to ` +
+      'the app under the name its code reads); or the handler itself fails, which the logs of the app show. ' +
       `\`${logs}\` shows each try. Fix the cause, then boot again: Kovo then sends these events once more.`,
   )
 }

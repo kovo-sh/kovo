@@ -37,8 +37,8 @@ import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
  *   of one change into it, `wake` is called once it is on disk
  * @typedef {{ createdAt: number, signingKey: string, sealKey: string, accounts: Account[], organizations: Organization[],
  *   memberships: Membership[], sessions: Session[], codes: Code[], answeredRequests: string[], steps: Step[],
- *   mailedCodes: MailedCode[], passwordResets: PasswordReset[], events: KeptEvent[] }} Data `answeredRequests`: the sign-ins that got their code. Accounts,
- *   organizations, memberships and sessions stand in the order they were made in
+ *   mailedCodes: MailedCode[], passwordResets: PasswordReset[], events: KeptEvent[] }} Data `answeredRequests`: the sign-ins that got
+ *   their code. Accounts, organizations, memberships and sessions stand in the order they were made in
  */
 
 const DIGITS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'

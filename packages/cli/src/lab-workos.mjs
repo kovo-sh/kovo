@@ -21,9 +21,9 @@
 //   forms      an app with sign-in forms of its own says `"signInPage": "app"`: Kovo then signs the accounts in there. The service does
 //              the same either way. Its mail goes to the lab's mail catcher, and `passwordResetUrl` is the app's page for a new password.
 //              With `"emailVerified": false` nobody confirmed the address of an account yet, so only the app's form can sign it in
-//   events     the service tells the app what it does, signed as WorkOS signs (`assets/lab-workos/events.mjs`), and a boot says what the app
-//              did not take (`lab-sign-in-events.mjs`). `url` is a service of the lab, so an event never leaves it. Kovo makes the secret
-//              into `.kovo/.env` once, under the name in `secretEnv`, where the app's service gets it from
+//   events     the service tells the app what it does, signed as WorkOS signs (`assets/lab-workos/events.mjs`), and a boot says what the
+//              app did not take (`lab-sign-in-events.mjs`). `url` is a service of the lab, so an event never leaves it. Kovo makes the
+//              secret into `.kovo/.env` once, under the name in `secretEnv`, where the app's service gets it from
 //
 // No message repeats a password or a key.
 import { CHECK_EMAIL, CHECK_ID } from '../assets/lab-workos/users.mjs'
@@ -45,8 +45,8 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  *   emailVerified?: boolean, memberships: { organization: string, role: string }[] }} Account as the service gets it
  * @typedef {{ url: string, types: string[], secretEnv: string }} Events
  * @typedef {{ clientId: string | null, apiHostname: string, redirectUris: string[], signOutUris: string[],
- *   passwordResetUrl?: string, events?: Events, roles: Role[], organizations: Organization[], accounts: Account[] }} Block what the service is started
- *   from; `clientId`: null when Kovo makes one
+ *   passwordResetUrl?: string, events?: Events, roles: Role[], organizations: Organization[],
+ *   accounts: Account[] }} Block what the service is started from; `clientId`: null when Kovo makes one
  * @typedef {'app' | 'workos'} SignInPage
  * @typedef {{ kind: 'on', repo: string, block: Block, signInPage: SignInPage }} WorkosOn `repo`: its folder on this computer, where
  *   the lab's key is; `signInPage`: whose page the accounts sign in on, which only Kovo's own browser has to know
@@ -155,7 +155,8 @@ function readUris(value, at) {
   const wrong = uris.findIndex(uri => !isUri(uri))
   if (wrong !== -1 || uris.length === 0)
     throw new Wrong(
-      `${at}${wrong === -1 ? '' : `[${wrong}]`} must have a path of the app, such as /callback, or a whole address, with \${KOVO_HOST_<SERVICE>} for the name of a service`,
+      `${at}${wrong === -1 ? '' : `[${wrong}]`} must have a path of the app, such as /callback, or a whole address, ` +
+        'with ${KOVO_HOST_<SERVICE>} for the name of a service',
     )
   return uris
 }
@@ -413,7 +414,8 @@ function unknownService(block, services) {
   // A name that two services would have is none.
   const other = named.find(name => variables.filter(own => own === name).length !== 1)
   if (other === undefined) return null
-  return `workos has an address with \${${other}}, which names no one service of the lab file. It has ${variables.map(name => `\${${name}}`).join(', ')}`
+  const known = variables.map(name => `\${${name}}`).join(', ')
+  return `workos has an address with \${${other}}, which names no one service of the lab file. It has ${known}`
 }
 
 /**
