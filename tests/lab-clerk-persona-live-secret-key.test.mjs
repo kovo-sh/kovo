@@ -112,7 +112,12 @@ test('a live key in .kovo/.env stops a boot and a restore before any container s
     for (const [name, value] of Object.entries(LIVE)) {
       env(`# keys\nexport ${name}="${value}"\n`)
       const result = await start()
-      assertRefused(lab, result, new RegExp(`^\\.kovo/\\.env:2 sets ${name} to a live key\\.`), value)
+      assertRefused(
+        lab,
+        result,
+        new RegExp(`^\\.kovo/\\.env:2 sets ${name} to a live key\\.`),
+        value,
+      )
       const isMaybeClerk = name !== 'STRIPE_PUBLISHABLE_KEY'
       assert.equal(result.hint.includes('makes a Clerk development app by itself'), isMaybeClerk)
     }
