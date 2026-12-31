@@ -5,6 +5,7 @@
  * sandboxing, DNS pinning, WebRTC/QUIC hardening, and Playwright resolution error handling
  * never drift across browser entrypoints.
  */
+import { runtimeConfigEnv } from '../../core/config/index.ts'
 import {
   httpEquivalentOf,
   isTappablePageWebSocketRoute,
@@ -42,6 +43,8 @@ export interface PlaywrightChromiumLaunchOptions {
    */
   chromiumSandbox: boolean
   args: string[]
+  /** The browser's whole environment; Playwright's default is this process's. */
+  env?: NodeJS.ProcessEnv
 }
 
 export interface ChromiumPlaywrightLauncher<TBrowser> {
@@ -280,6 +283,15 @@ export async function loadPlaywrightChromium<TBrowser>(deps?: {
 }
 
 /**
+ * Linux: with a session bus, Chromium asks systemd for a scope of its own and leaves the cgroup of the scan, whose
+ * memory limit and CPU weight then no longer cover it.
+ */
+function withoutSessionBus(options: PlaywrightChromiumLaunchOptions): PlaywrightChromiumLaunchOptions {
+  if (process.platform !== 'linux') return options
+  return { ...options, env: { ...runtimeConfigEnv(), ...options.env, DBUS_SESSION_BUS_ADDRESS: 'disabled:' } }
+}
+
+/**
  * Shared Playwright Chromium launcher with fail-closed sandbox enforcement.
  * Never silently retries without the sandbox when `chromiumSandbox: true` fails to start.
  */
@@ -302,7 +314,7 @@ export async function launchPlaywrightChromium<TBrowser>(
     launchFn = opts => chromium.launch(opts)
   }
   try {
-    return await launchFn(launchOptions)
+    return await launchFn(withoutSessionBus(launchOptions))
   } catch (err) {
     if (launchOptions.chromiumSandbox && isChromiumSandboxFailure(err)) {
       throw formatChromiumSandboxError(err)

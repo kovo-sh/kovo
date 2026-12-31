@@ -77,3 +77,4 @@ export declare function splitCodexRemotePlan<P extends { readonly jobs: readonly
   plan: P,
   splitRest: typeof splitLocalCliPlan,
 ): P[]
+export declare function codexLocalEnv(env: Env): Record<string, string | undefined>

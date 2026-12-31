@@ -11,8 +11,8 @@
  * - adding a provider checks its key: a rejected key is saved but the row shows "Key rejected" after reload;
  * - "Create a key with OpenRouter" makes and saves a key from the add dialog and the model sheet, against a stand-in for
  *   openrouter.ai: said no, closed tab, came back twice; the key is in no answer to the browser and no log;
- * - DeepInfra and Fireworks, against a stand-in for both, take a name and a key and nothing else; the sheet shows the price
- *   of the place the model runs in, and offers the United States at Fireworks only;
+ * - DeepInfra, Fireworks and Together, against a stand-in for all, take a name and a key and nothing else; the sheet shows
+ *   the price of the place the model runs in, offers the United States where the provider has it, and says who is not tested;
  * - the model sheet says how many hosts the choices of prompt storage and region leave, and the table shows them;
  * - key inputs are not password fields, so browsers do not offer to save the key as a site password;
  * - no key is ever echoed into the DOM.
@@ -556,8 +556,11 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       'OpenRouter',
       'DeepInfra',
       'Fireworks',
+      'Together',
       'Another address…',
     ])
+    const untested = add.getByTestId('known-provider-untested')
+    assert.equal(await untested.count(), 0, 'OpenRouter is tested')
     assert.equal(await add.locator('input[name="endpoint"]').count(), 0, 'no address to type')
     await capture(page, 'add-openrouter')
 
@@ -665,7 +668,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await row.waitFor({ state: 'detached' })
   })
 
-  it('DeepInfra and Fireworks: a name and a key, the price of the place, the United States', async t => {
+  it('DeepInfra, Fireworks and Together: a name and a key, the price of the place, the United States', async t => {
     if (skipReason || !page || !booted || !namedProviders)
       return t.skip(skipReason ?? 'browser setup unavailable')
     const { calls } = namedProviders
@@ -695,6 +698,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     ] as const
     for (const [name, keysUrl, price] of [
       ['Fireworks', 'https://app.fireworks.ai/settings/users/api-keys', '$0.30 in, $0.006 cached'],
+      ['Together', 'https://api.together.ai/settings/api-keys', '$0.30 in, $0.006 cached'],
       [
         'DeepInfra',
         'https://deepinfra.com/dash/api_keys',
@@ -707,6 +711,13 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       assert.equal(await keys.getAttribute('href'), keysUrl)
       await add.getByRole('link', { name: `${name} on prompt storage` }).waitFor()
       assert.equal(await add.locator('input').count(), 1, 'only the key is asked for')
+      const untested = add.getByTestId('known-provider-untested')
+      assert.equal(
+        await untested.textContent(),
+        'Not fully tested with this provider yet. If something does not work, please report it.',
+      )
+      const report = untested.getByRole('link', { name: 'report it' })
+      assert.equal(await report.getAttribute('href'), 'https://github.com/kovo-sh/kovo/issues')
       for (const [width, height, size] of sizes) {
         await page.setViewportSize({ width, height })
         await fits(add, width, height)
@@ -733,6 +744,12 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await known.selectOption({ label: 'DeepInfra' })
     await sheet.getByTestId('model-provider-summary').waitFor()
     assert.equal(await region.count(), 0, 'DeepInfra has no choice of region, so none is shown')
+    await known.selectOption({ label: 'Together' })
+    await region.selectOption({ label: 'United States' })
+    await sheet.getByText('us-api.together.ai/v1').waitFor()
+    await sheet.getByTestId('known-provider-price').filter({ hasText: '$0.375 in' }).waitFor()
+    await sheet.getByTestId('known-provider-untested').waitFor()
+    await capture(page, 'sheet-together-us')
     await known.selectOption({ label: 'Fireworks' })
     assert.deepEqual(await region.locator('option').allTextContents(), [
       'Anywhere',

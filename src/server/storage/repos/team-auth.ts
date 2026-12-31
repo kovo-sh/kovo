@@ -212,6 +212,13 @@ export class TeamAuthRepository {
     this.client.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(hashToken(token))
   }
 
+  /** Sign out every browser except the one holding `keep`. */
+  deleteOtherSessions(keep: string | null): void {
+    this.client
+      .prepare('DELETE FROM user_sessions WHERE token_hash IS NOT ?')
+      .run(keep === null ? null : hashToken(keep))
+  }
+
   createInvite(input: {
     githubLogin: string
     role: WorkspaceRole

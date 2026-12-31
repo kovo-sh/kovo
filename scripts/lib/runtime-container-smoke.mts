@@ -56,6 +56,7 @@ import {
   foldInfraVerdict,
 } from './merge-infra-verdict.mts'
 import { shellQuote, sshConnectArgs } from './pool-remote-run.mts'
+import { withSessionBus } from './session-bus-env.mts'
 
 export type SmokeRuntime = 'podman' | 'docker'
 export type SmokeRuntimeRequest = 'auto' | SmokeRuntime
@@ -190,7 +191,7 @@ function withStderr(detail: string, stderr: string): string {
 
 /** The probe CLI: `auto` / `docker` drive the Docker CLI on the validated worker endpoint, `podman` its own CLI. */
 function probeCli(runtime: SmokeRuntimeRequest, env: NodeJS.ProcessEnv): EngineCli {
-  if (runtime === 'podman') return { binary: 'podman', env }
+  if (runtime === 'podman') return { binary: 'podman', env: withSessionBus(env) }
   return { binary: 'docker', env: workerDockerCliEnv(env, resolveWorkerDockerHost(env)) }
 }
 

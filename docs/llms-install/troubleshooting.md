@@ -363,20 +363,27 @@ instead. A host that stays blocked even then has a private address, or is a vend
   `model_key` as `skipped` with the command that finishes it (`kovo setup --json --model-key`). The user can also add
   the key in the dashboard.
 
-## DeepInfra or Fireworks instead of OpenRouter
+## DeepInfra, Fireworks or Together instead of OpenRouter
 
-Setup itself only signs in at OpenRouter. A user who wants DeepInfra or Fireworks skips that step
+Setup itself only signs in at OpenRouter. A user who wants DeepInfra, Fireworks or Together skips that step
 (`kovo setup --json --skip-model-key`) and adds the key in the dashboard: Settings, Models, "Add model profile", then the
 provider's name. Only the key is pasted there; Kovo knows the address, the model's name and the price. Never ask for the key
 in the chat.
 
-- Keys are made at https://deepinfra.com/dash/api_keys and https://app.fireworks.ai/settings/users/api-keys.
-- Fireworks offers "United States" under "Where the model runs"; it costs more. DeepInfra has no such choice.
+- Nobody has tested these three with a real account yet, and the dashboard says so. If something does not work, ask the user to
+  report it at https://github.com/kovo-sh/kovo/issues.
+- Keys are made at https://deepinfra.com/dash/api_keys, https://app.fireworks.ai/settings/users/api-keys and
+  https://api.together.ai/settings/api-keys.
+- Fireworks and Together offer "United States" under "Where the model runs"; it costs more, and the same key works for it.
+  DeepInfra has no such choice.
+- Together takes a first payment of at least 15 dollars; before that no call works. An organization there that is not new may
+  store prompts: its admin can switch "Prompt storage" off in the organization's settings.
 - "The key was saved, but the account has no credit": add money at the provider, then press "Test" on the model. Fireworks says
   the same of an account it suspended, for example at its monthly spending limit.
 - "This DeepInfra key may not run models": the key lacks the `inference` scope. Change its scopes at DeepInfra or make a new key.
-- "has no model with this ID that your account may use": check the model ID of the profile, and at the provider whether the
-  account may use that model.
+- "has no model with this ID": check the model ID of the profile, and at the provider whether the account may use that model.
+  It says nothing about the key: Fireworks looks up the model before the key.
+- "does not let your account use this model" (Together): the user looks in their account there for a limit or a missing card.
 
 ## The dashboard in a remote (SSH) session
 

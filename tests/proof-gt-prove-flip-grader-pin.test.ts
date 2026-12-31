@@ -24,6 +24,7 @@ const GRADER_FILES = [
   'scripts/lib/kovo-paths.mts',
   'scripts/lib/pool-registry.mts',
   'scripts/lib/pool-profiles.mjs',
+  'scripts/lib/session-bus-env.mts',
   'scripts/lib/proof-gt-pair-accounting.mts',
 ]
 const KERNEL_FILE = 'src/server/kernel/verdict.json'

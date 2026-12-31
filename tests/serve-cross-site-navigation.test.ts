@@ -126,7 +126,7 @@ test('a team member who follows a link is reloaded from Kovo before being asked 
   const nowSec = Math.floor(now / 1000)
   activateLicense(store, mintLicense(nowSec), { publicKeys: licensePublicKeys, nowSec })
 
-  // The browser withholds the SameSite=Strict member cookie from the click itself.
+  // The browser withholds a member cookie issued as SameSite=Strict from the click itself.
   const click = await send('GET', RUN_PAGE, { ...LINK_CLICK, cookie })
   assert.equal(click.status, 200)
   assert.ok(click.text.includes(`content="0;url=${origin}${RUN_PAGE}"`), click.text)
@@ -136,4 +136,22 @@ test('a team member who follows a link is reloaded from Kovo before being asked 
   const signedOut = await send('GET', RUN_PAGE, { ...reload, cookie })
   assert.equal(signedOut.status, 401)
   assert.match(signedOut.text, /Sign in with GitHub/)
+
+  // The team session alone opens the link too, and nothing else another site starts.
+  const teamOnly = { ...LINK_CLICK, cookie: member.split('; ')[1]! }
+  assert.equal((await send('GET', RUN_PAGE, teamOnly)).text, 'page')
+  const refused: [string, string, Record<string, string>][] = [
+    ['GET', '/api/ops/kill-switch', {}],
+    ['GET', '/_serverFn/abc?payload=1', {}],
+    ['GET', RUN_PAGE, { 'sec-fetch-dest': 'iframe' }],
+    ['POST', '/_serverFn/abc', { origin }],
+    ['POST', '/_kovo/auth/team/start', { origin }],
+    [
+      'POST',
+      '/_kovo/auth/team/start',
+      { origin: 'https://slack.example', 'sec-fetch-site': 'same-origin' },
+    ],
+  ]
+  for (const [method, path, headers] of refused)
+    assert.equal((await send(method, path, { ...teamOnly, ...headers })).status, 403, path)
 })

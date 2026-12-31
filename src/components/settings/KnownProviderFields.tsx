@@ -18,6 +18,10 @@ import {
 /** Choice of a provider Kovo does not know by name. */
 export const OTHER_ADDRESS = 'other'
 
+/** Where the user guide and the CLI send problems too. */
+const PROBLEMS_URL = 'https://github.com/kovo-sh/kovo/issues'
+
+const LINK_CLASS = 'font-medium text-accent-text no-underline hover:underline'
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
 const SELECT_CLASS = 'w-full bg-panel font-normal text-fg'
 
@@ -83,7 +87,7 @@ export function KnownProviderSummary({
       <span className="text-[11.5px] leading-4 text-fg-subtle">
         {known.promptStorage.says}{' '}
         <a
-          className="font-medium text-accent-text no-underline hover:underline"
+          className={LINK_CLASS}
           href={known.promptStorage.source}
           target="_blank"
           rel="noopener noreferrer"
@@ -97,6 +101,18 @@ export function KnownProviderSummary({
       >
         {DEFAULT_MODEL_LABEL}: {knownPriceSentence(known, region)}
       </span>
+      {known.testedWithAccount === null && (
+        <span
+          className="text-[11.5px] leading-4 text-fg-subtle"
+          data-testid="known-provider-untested"
+        >
+          Not fully tested with this provider yet. If something does not work, please{' '}
+          <a className={LINK_CLASS} href={PROBLEMS_URL} target="_blank" rel="noopener noreferrer">
+            report it
+          </a>
+          .
+        </span>
+      )}
     </div>
   )
 }

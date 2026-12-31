@@ -149,9 +149,14 @@ function convictedOnReadScope(preWriteOwner: PreWrite): string {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
-        ...{ addressedDenials: [], acquittalGrant: { kind: 'unstated' }, citations },
+        ...{
+          addressedDenials: [],
+          acquittalGrant: { kind: 'unstated' },
+          primaryEntity: { kind: 'unstated' },
+          citations,
+        },
       },
-      checks: citations.map(() => ({ kind: 'verified', span })),
+      checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),
       spanClaim: { kind: 'consistent' },
     },
   })

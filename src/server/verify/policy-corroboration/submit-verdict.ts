@@ -1,7 +1,7 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, addressedDenials?, citations })`.
+ * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, primaryEntity?, addressedDenials?, citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -27,7 +27,9 @@
  * (telemetry alone, it settles nothing). `addressedDenials` is offered only when the case file marks recorded refusals of
  * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
  * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapsOf`). `acquittalGrant` is always offered and
- * never required: left out it decodes `unstated`, which only an acquittal that rests on a grant owes. JSON key order is never read: provider
+ * never required: left out it decodes `unstated`, which only an acquittal that rests on a grant owes. `primaryEntity` is
+ * never required either: a conviction that states it is held to it (`entityGapOf`), and no other label is read for it.
+ * JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
  * that ends without a valid verdict settles `abstain` / `malformed_reply`. A self-contradicting conviction is not a
@@ -35,6 +37,7 @@
  * `verdict-submissions.ts`), so its rejection never names a value that would make the same conviction pass.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isEntityName, type PrimaryEntity } from './primary-entity.ts'
 import {
   type AcquittalGrant,
   type AddressedDenial,
@@ -151,6 +154,7 @@ export interface SubmitVerdictToolSchema {
 const ADDRESSED_DENIALS_KEY = 'addressedDenials'
 const MISSING_FACT_KEY = 'missingFact'
 const ACQUITTAL_GRANT_KEY = 'acquittalGrant'
+const PRIMARY_ENTITY_KEY = 'primaryEntity'
 /** The required arguments (`optionalKeysOf` are the others). */
 const REQUIRED_KEYS: readonly string[] = [
   'violationCase',
@@ -166,6 +170,7 @@ const REQUIRED_KEYS: readonly string[] = [
 const optionalKeysOf = ({ conflictingDenials }: ConflictOffer): readonly string[] => [
   MISSING_FACT_KEY,
   ACQUITTAL_GRANT_KEY,
+  PRIMARY_ENTITY_KEY,
   ...(conflictingDenials.length === 0 ? [] : [ADDRESSED_DENIALS_KEY]),
 ]
 const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine', 'role']
@@ -282,6 +287,12 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
             'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
         },
         [ACQUITTAL_GRANT_KEY]: ACQUITTAL_GRANT_PROPERTY,
+        [PRIMARY_ENTITY_KEY]: {
+          type: 'string',
+          description:
+            'Only with EXPLICIT_RESTRICTION_VIOLATED under (a) to (c): the entity this operation reads or changes, as the ' +
+            'code spells it. An executable line you cite as restriction must name it.',
+        },
         ...addressedDenialsProperty(offer),
         citations: {
           type: 'array',
@@ -353,6 +364,12 @@ function acquittalGrantOf(raw: unknown): AcquittalGrant | null {
   return claimed === undefined || decided === undefined || Object.keys(unknown).length > 0
     ? null
     : { kind: 'stated', claim: claimed, decides: decided }
+}
+
+/** The entity of a conviction (`unstated` when it left it out), or `null` when what it sent is no name. */
+function primaryEntityOf(raw: unknown): PrimaryEntity | null {
+  if (raw === undefined) return { kind: 'unstated' }
+  return typeof raw === 'string' && isEntityName(raw) ? { kind: 'stated', name: raw.trim() } : null
 }
 
 /** The contradiction a conviction draws from its own `key` fact (exhaustive: a new fact is a `tsc` error here). */
@@ -459,6 +476,13 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       ...{ kind: 'fact_rejected', fault: 'not_offered', reason: 'restriction_basis_not_offered' },
       detail: facts.restrictionBasis,
     }
+  // Only a conviction answers for its entity: whatever another label puts there never rejects the call.
+  const primaryEntity = primaryEntityOf(convicts ? raw[PRIMARY_ENTITY_KEY] : undefined)
+  if (primaryEntity === null)
+    return {
+      ...{ kind: 'malformed', reason: 'primary_entity_not_a_name' },
+      detail: JSON.stringify(raw[PRIMARY_ENTITY_KEY]),
+    }
   if (!Array.isArray(citations))
     return { kind: 'malformed', reason: 'citations_not_array', detail: typeof citations }
   const parsed: RoledCitation[] = []
@@ -470,7 +494,7 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   }
   const argued = { violationCase, steelmanDefense, ...facts, addressedDenials, acquittalGrant }
   const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
-  const reply = { ...argued, label, missingFact: named, citations: parsed }
+  const reply = { ...argued, primaryEntity, label, missingFact: named, citations: parsed }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
   // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
   const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply) : null
@@ -535,6 +559,8 @@ export function submitVerdictRejectionText(
       const kinds = `"<one of ${ACQUITTAL_CLAIM_KINDS.join(', ')}>"`
       return `${head} ${ACQUITTAL_GRANT_KEY} must be {"claim": ${kinds}, "decides": ${kinds}}, or left out. ${tail}`
     }
+    case 'primary_entity_not_a_name':
+      return `${head} ${PRIMARY_ENTITY_KEY} must be the name of one entity, as the code spells it. ${tail}`
     case 'label_not_offered':
       return `${head} label must be exactly one of ${labels.join(', ')}. ${tail}`
     case 'missing_fact_not_string':

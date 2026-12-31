@@ -5,6 +5,19 @@ export interface AppSays {
   readonly facts: readonly AppFact[]
   /** The page lists several people or things and names the account nowhere, so it does not tell who is signed in. */
   readonly listsOthers: boolean
+  /** The tables and lists of the page that hold either several people or values of the account; their other entries are no facts. */
+  readonly unclear: readonly UnclearList[]
+}
+
+/**
+ * A table or list that names the account, where one page does not tell whether the other entries are about it too. Several accounts
+ * do: they all see one list of people, but each sees its own values.
+ */
+export interface UnclearList {
+  /** Equal for lists with the same texts. */
+  readonly list: string
+  /** Equal where the entries that do not name the account have the same texts. */
+  readonly others: string
 }
 
 /** One thing the check page of an account says. */

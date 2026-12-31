@@ -52,6 +52,7 @@ import { pathToFileURL } from 'node:url'
 import { DEFAULT_POOL, KOVO_SLICE_MEMORY_HIGH_RATIO, nodeRole as placementRole, RESERVES } from './pool-profiles.mjs'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { loadPoolConfig } from './pool-registry.mts'
+import { SCOPE_WITHOUT_BUS_ARG, withSessionBus } from './session-bus-env.mts'
 import {
   checkCpusetDelegation,
   checkSliceDelegation,
@@ -208,9 +209,9 @@ export function resolveMemCapConfig({ memTier } = {}, env = process.env, { regis
   return { ...base, enabled: true, reason: null }
 }
 
-/** `run(cmd, args)` default: spawnSync with the dispatch env (so PATH-resolved fakes work in tests). */
+/** `run(cmd, args)` default: spawnSync with the dispatch env (so PATH-resolved fakes work in tests) and its real bus. */
 export function makeSystemRunner(env = process.env) {
-  return (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', env, timeout: 10_000 })
+  return (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', env: withSessionBus(env), timeout: 10_000 })
 }
 
 /** Parse `systemctl show` `Key=Value` lines. */
@@ -474,7 +475,7 @@ export function buildUnitName({ branch, worktree, now = Date.now(), pid = proces
   return `${UNIT_PREFIX}${slug}-${compactTs(now)}-${pid}${role ? `-${role}` : ''}`
 }
 
-/** argv for `systemd-run --user --scope` around `command args...` (pure). */
+/** argv for `systemd-run --user --scope` around `command args...`, which runs without the session bus (pure). */
 export function buildScopeArgs({ unit, config, command, args = [] }) {
   return [
     '--user', '--scope', '-q',
@@ -482,13 +483,16 @@ export function buildScopeArgs({ unit, config, command, args = [] }) {
     `--slice=${config.slice}`,
     '-p', `MemoryMax=${config.memMaxBytes}`,
     '-p', 'MemorySwapMax=0',
+    SCOPE_WITHOUT_BUS_ARG,
     '--', command, ...args,
   ]
 }
 
-/** Wrap an invocation `{ command, args, ... }` into its capped scope (pure). */
+/** Wrap an invocation `{ command, args, env, ... }` into its capped scope; systemd-run gets the real bus (pure). */
 export function wrapInvocation(inv, { unit, config, systemdRunBin = 'systemd-run' }) {
-  return { ...inv, command: systemdRunBin, args: buildScopeArgs({ unit, config, command: inv.command, args: inv.args }), unit, inner: { command: inv.command, args: inv.args } }
+  const args = buildScopeArgs({ unit, config, command: inv.command, args: inv.args })
+  const inner = { command: inv.command, args: inv.args }
+  return { ...inv, env: inv.env && withSessionBus(inv.env), command: systemdRunBin, args, unit, inner }
 }
 
 /**

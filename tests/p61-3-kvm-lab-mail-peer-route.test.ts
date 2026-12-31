@@ -32,6 +32,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { LAB_EXT_DIR } from '../packages/cli/src/lab-ext.mjs'
+import { withSessionBus } from '../scripts/lib/session-bus-env.mts'
 import { FARM_OOB_RELAY_SOCKET } from '../scripts/lib/upper-bound-oob-relay.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { RunScope } from '../src/server/core/fx/run-scope.ts'
@@ -524,9 +525,11 @@ const IMAGE = 'docker.io/library/python:3.12-alpine'
 /** Why this host cannot run a container on its own rootless Podman without pulling, or null when it can. */
 async function rootlessPodmanLack(): Promise<string | null> {
   try {
-    const { stdout } = await exec('podman', ['info', '--format', '{{.Host.Security.Rootless}}'])
+    const { stdout } = await exec('podman', ['info', '--format', '{{.Host.Security.Rootless}}'], {
+      env: withSessionBus(process.env),
+    })
     if (stdout.trim() !== 'true') return 'podman is not rootless'
-    await exec('podman', ['image', 'exists', IMAGE])
+    await exec('podman', ['image', 'exists', IMAGE], { env: withSessionBus(process.env) })
     return null
   } catch (err) {
     return `no rootless podman with ${IMAGE}: ${String(err)}`
@@ -546,7 +549,8 @@ const askSocket = (path: string): Promise<string> =>
 it('a relay dials a container on a real internal rootless Podman network, from its bridge', async t => {
   const lack = await rootlessPodmanLack()
   if (lack !== null) return REQUIRE_KVM ? assert.fail(lack) : t.skip(lack)
-  const podman = async (...args: string[]) => (await exec('podman', args)).stdout.trim()
+  const podman = async (...args: string[]) =>
+    (await exec('podman', args, { env: withSessionBus(process.env) })).stdout.trim()
   const id = `p613i-${process.pid}-${Date.now().toString(36)}`
   const [net, bare, peer, barePeer] = [`${id}-net`, `${id}-bare`, `${id}-peer`, `${id}-bare-peer`]
   const teardown = new RunScope()
@@ -601,7 +605,8 @@ const REACHED =
 for (const oobState of ['idle', 'active'] as const)
   it(`${REACHED}: ${oobState} sidecar-oob`, KVM, async t => {
     await provisionedCloningHost(t.signal)
-    const podman = async (...args: string[]) => (await exec('podman', args)).stdout.trim()
+    const podman = async (...args: string[]) =>
+      (await exec('podman', args, { env: withSessionBus(process.env) })).stdout.trim()
     const cold = published(t, 'lab.fork.snapshot_cold_docker_only')
     const captured = published(t, 'lab.fork.vm_template_captured')
     const served = published(t, 'lab.fork.vm_clone_served')
@@ -627,6 +632,7 @@ for (const oobState of ['idle', 'active'] as const)
     // An engine endpoint of its own: the suite needs no user unit.
     const socket = join(sockets, 'podman.sock')
     spawnOnHost(teardown, 'podman', ['system', 'service', '--time', '0', `unix://${socket}`], {
+      env: withSessionBus(process.env),
       stdio: 'ignore',
     })
     // What a fork reads of the operator's environment is this process's own.

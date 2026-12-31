@@ -17,6 +17,8 @@ export interface JobProfile {
   readonly burstCores: number
   readonly ramGb: number
   readonly requiresClaude: boolean
+  readonly requiresKvm: boolean
+  readonly sandbox: 'none' | 'trusted_rootful' | 'untrusted_target'
   readonly yieldsGateNodes: boolean
   readonly cpuFloor?: boolean
   readonly workloadClass?: WorkloadClass

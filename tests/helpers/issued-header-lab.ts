@@ -43,7 +43,7 @@ export interface IssuedHeaderApp {
   /** What the signed-in page requests, `GET` unless it says `POST /path`; `/api/me` alone by default. */
   readonly pages?: readonly string[]
   /** What the browser holds and sends once signed in. */
-  readonly cookies?: PageScript['cookies']
+  readonly cookies?: ReadonlyArray<{ name: string; value: string }>
   /** Another answer for the `n`th sign-in in all; undefined signs in. */
   readonly refuse?: (n: number) => LabAnswer | undefined
   readonly login?: Partial<PersonaLoginConfig>

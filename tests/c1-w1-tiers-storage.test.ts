@@ -85,6 +85,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         requirementBasis: 'executable_production_code',
         addressedDenials: [],
         acquittalGrant: { kind: 'unstated' },
+        primaryEntity: { kind: 'unstated' },
         missingFact: null,
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations: CITATION_ROLES.map(role => ({
@@ -106,6 +107,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
           spanSha256: 'e'.repeat(64),
           text: 'if (note.tenantId !== user.tenantId) throw forbidden()',
         },
+        executableText: 'if (note.tenantId !== user.tenantId) throw forbidden()',
       })),
       spanClaim: { kind: 'consistent' },
     },

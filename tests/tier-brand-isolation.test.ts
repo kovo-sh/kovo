@@ -339,7 +339,11 @@ const span = (path: string, commitSha = COMMIT): CitedSpan => ({
   spanSha256: 'e'.repeat(64),
   text: 'router.post(path, handler)',
 })
-const verified = (s: CitedSpan): SpanVerification => ({ kind: 'verified', span: s })
+const verified = (s: CitedSpan): SpanVerification => ({
+  kind: 'verified',
+  span: s,
+  executableText: s.text,
+})
 const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply => ({
   violationCase:
     'The handler mutates account state from the request body without a signature check.',
@@ -352,6 +356,7 @@ const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply =
   requirementBasis: 'executable_production_code',
   addressedDenials: [],
   acquittalGrant: { kind: 'unstated' },
+  primaryEntity: { kind: 'unstated' },
   missingFact: null,
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [

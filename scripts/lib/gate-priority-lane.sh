@@ -27,6 +27,8 @@
 # `gate-priority-lane.sh --attest <lane>` (run INSIDE a probe scope) reads its own cgroup's cpu.weight / io.weight.
 
 GATE_PRIORITY_HELPER_PATH="${BASH_SOURCE[0]}"
+# shellcheck source=session-bus-env.sh
+source "${BASH_SOURCE[0]%/*}/session-bus-env.sh"
 
 # The lane table (rc 2: unknown lane).
 gate_priority_lane_spec() {
@@ -152,10 +154,15 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   gate_priority_apply "$lane" "$$" || { echo "$GATE_PRIORITY_LINE" >&2; exit 2; }
   echo "$GATE_PRIORITY_LINE" >&2
   export KOVO_GATE_PRIORITY_SET=1
+  # systemd-run needs the session bus; <cmd> runs without it, so a browser it starts stays in this scope.
+  session_bus_on
   if gate_priority_scope_probe "$lane"; then
     echo "$GATE_PRIORITY_CGROUP_LINE" >&2
-    exec systemd-run --user --scope --quiet --collect "${GATE_PRIORITY_SCOPE_ARGV[@]}" -- "$@"
+    export KOVO_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}"
+    exec systemd-run --user --scope --quiet --collect "${GATE_PRIORITY_SCOPE_ARGV[@]}" \
+      --setenv=DBUS_SESSION_BUS_ADDRESS=disabled: -- "$@"
   fi
   echo "$GATE_PRIORITY_CGROUP_LINE" >&2
+  session_bus_off
   exec "$@"
 fi

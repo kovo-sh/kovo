@@ -273,6 +273,11 @@ export class SignInPageActivity {
     return !(await left())
   }
 
+  /** The sign-in is over and its page stays open: what it sends from now on carries no typed password, and is not kept. */
+  signInOver(): void {
+    this.#password = null
+  }
+
   /** The page sent anything at all since the step started. */
   sentAnything(): boolean {
     return this.#sent
