@@ -1,8 +1,9 @@
 /** A recorded request as a cURL command without secrets, and what belongs where one was taken out. */
+import { createHash } from 'node:crypto'
 import type { ShownText } from '../../../../shared/brands.ts'
 import { REDACTED } from '../../../../secret-redaction.ts'
 import { forPlaces } from '../../../core/json/json-walk.ts'
-import { secureLabAppOf } from '../../../core/ports/floor-and-load.ts'
+import { labAppsOf } from '../../../core/ports/floor-and-load.ts'
 import { nameText } from './answer-clue.ts'
 import type { RecordedRequest, SentValue } from './recorded-requests.ts'
 import { code, curlOf, holdsKovoCheck, joined, type Redactor, say } from './shown-text.ts'
@@ -14,20 +15,55 @@ const isCut = (text: ShownText): boolean => text.includes(REDACTED)
 
 const HIDDEN_FIELD = say`in the body: a field that Kovo took out with its name. Copy the hidden fields of the app's own form.`
 
+/** How a lab's address is reached from outside the lab: its port, published on the computer that runs the lab. */
+interface WayToLab {
+  readonly hostAndPort: ShownText
+  readonly port: ShownText
+  readonly published: number
+}
+
 /**
- * What a reader has to know of an address that only the lab's network leads to its app: at a lab's secure name, every other
- * program asks the reader's own computer. Empty for any other address, which leads to the app or nowhere.
+ * Null for an address that is no lab's, which leads to the app by itself. The published port is another one than the app's own, which
+ * Kovo or another program can have on that computer. It is made from the address, so every command of a report has the same one, and two
+ * services with one port have two. It lies below those that systems hand out by themselves (from 32768 on).
  */
-export function ownComputerNote(origin: string, clean: Redactor): ShownText {
+function wayToLabOf(origin: string, clean: Redactor): WayToLab | null {
   const url = URL.parse(origin)
-  if (url === null || secureLabAppOf(url.hostname) === null) return say``
-  const port = clean.text(url.port || '80')
-  const published = code(say`127.0.0.1:${port}:${port}`)
+  if (url === null || labAppsOf(url.hostname).length === 0) return null
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80')
+  const hostAndPort = `${url.hostname}:${port}`
+  const number = createHash('sha256').update(hostAndPort).digest().readUInt32BE(0)
+  return {
+    hostAndPort: clean.text(hostAndPort),
+    port: clean.text(port),
+    published: 20_000 + (number % 10_000),
+  }
+}
+
+/** What a reader does first for an address that only the lab's network leads to its app. Empty for any other address. */
+export function ownComputerNote(origin: string, clean: Redactor): ShownText {
+  const way = wayToLabOf(origin, clean)
+  if (way === null) return say``
   return joined(
     [
-      say`The address ${code(clean.text(origin))} leads to your own computer, with \`curl\` always.`,
-      say`So do this on the computer that runs the lab, and publish port ${port} there first:`,
-      say`${published} under \`ports\` of that service in the lab file.`,
+      say`Only inside the lab does the address ${code(clean.text(origin))} lead to the app.`,
+      say`So do this on the computer that runs the lab, and publish port ${way.port} there first:`,
+      say`${code(say`127.0.0.1:${way.published}:${way.port}`)} under \`ports\` of that service in the lab file, then boot the lab again.`,
+      say`If something else has port ${way.published}, take another one, there and below.`,
+    ],
+    ' ',
+  )
+}
+
+/** How a browser gets to such an address through the published port. Empty for any other address. */
+export function browserWayNote(origin: string, clean: Redactor): ShownText {
+  const way = wayToLabOf(origin, clean)
+  if (way === null) return say``
+  const rule = say`--host-resolver-rules="MAP ${way.hostAndPort} 127.0.0.1:${way.published}"`
+  return joined(
+    [
+      say`For this, start Chrome or Chromium with a new folder as \`--user-data-dir\` and with ${code(rule)},`,
+      say`which leads it to the published port.`,
     ],
     ' ',
   )
@@ -78,12 +114,14 @@ export function redactedCommandOf(
   )
   const address = clean.address(r.pathAndQuery)
   const body = clean.body(r)
+  const way = wayToLabOf(r.origin, clean)
   const command = curlOf({
     method: clean.text(r.method),
     origin: clean.text(r.origin),
     pathAndQuery: address,
     headers,
     body,
+    connectTo: way === null ? null : say`${way.hostAndPort}:127.0.0.1:${way.published}`,
   })
   const hidden = headers.filter(([, value]) => isCut(value)).map(([name]) => name)
   const headerFill = (name: ShownText): ShownText => {

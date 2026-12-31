@@ -82,6 +82,8 @@ export interface ShownRequest {
   readonly pathAndQuery: ShownText
   readonly headers: readonly (readonly [name: ShownText, value: ShownText])[]
   readonly body: ShownText | null
+  /** Where the connection goes when the address itself does not lead there. */
+  readonly connectTo: ShownText | null
 }
 
 export const curlOf = ({ headers, ...request }: ShownRequest): ShownText =>
