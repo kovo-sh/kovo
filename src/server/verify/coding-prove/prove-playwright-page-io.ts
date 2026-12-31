@@ -27,6 +27,7 @@ import { FactorStepSpentError } from './prove-hop-vault-secrets.ts'
 import type { HostMatcherText, NonceRecipient } from './prove-handle-subst.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
+  PLAIN_CARRIER,
   holdsSecretPlaceholder,
   labelSecretPlaceholders,
   requestFactors,
@@ -203,7 +204,7 @@ export function pageIoOf(
     const origin = originOf(target.url())
     // The page's form names the account the code is checked for, so the code counts as its owner's.
     const factors = requestFactors('draw', OWNER_SENDER)
-    const resolved = resolveSecretPlaceholders(deps.secrets, s, origin, factors)
+    const resolved = resolveSecretPlaceholders(deps.secrets, PLAIN_CARRIER, s, origin, factors)
     if (resolved.kind === 'refused' && resolved.reason === 'factor_step_spent') {
       deps.emitCounter(`${SECRET_REFUSED_COUNTER}.factor_step_spent`)
       throw new FactorStepSpentError('live page', resolved.retryAfterMs)

@@ -65,9 +65,11 @@ import {
   parseAuthHandshakeSpec,
 } from './prove-auth-handshake-spec.ts'
 import {
+  PLAIN_CARRIER,
   holdsSecretPlaceholder,
   requestFactors,
   resolveSecretPlaceholders,
+  type SecretCarrier,
   type SecretPlaceholderEntry,
   type SecretRefusal,
 } from './prove-secret-placeholders.ts'
@@ -414,21 +416,24 @@ function substituteSecrets(session: AuthHandshakeSession, req: RoundlessHttpRequ
   // A sign-in signs the factor's own persona in, so its code is that persona's.
   const factors = requestFactors('draw', OWNER_SENDER)
   if (holdsSecretPlaceholder(session, req.url)) return { kind: 'refused', reason: 'secret_in_url' }
-  const replace = (text: string): string | { readonly refused: SecretRefusal } => {
-    const resolved = resolveSecretPlaceholders(session, text, origin, factors)
+  const replace = (
+    carrier: SecretCarrier,
+    text: string,
+  ): string | { readonly refused: SecretRefusal } => {
+    const resolved = resolveSecretPlaceholders(session, carrier, text, origin, factors)
     if (resolved.kind === 'refused') return { refused: resolved.reason }
     used.push(...resolved.used)
     return resolved.text
   }
   const headers = wireKeyRecord<string>()
   for (const [name, value] of Object.entries(req.headers ?? {})) {
-    const next = replace(value)
+    const next = replace(PLAIN_CARRIER, value)
     if (typeof next !== 'string') return { kind: 'refused', reason: next.refused }
     headers[name] = next
   }
   let body = req.body
   if (body !== undefined) {
-    const next = replace(body)
+    const next = replace({ kind: 'body', headers: req.headers }, body)
     if (typeof next !== 'string') return { kind: 'refused', reason: next.refused }
     body = next
   }
