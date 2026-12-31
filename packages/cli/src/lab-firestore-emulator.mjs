@@ -5,8 +5,9 @@
 //            size and its SHA-256 at every boot and restart (`assets/lab-firestore/fetch-emulator.mjs`). Size and hash are those that
 //            Google publishes for its own tools (`src/emulator/downloadableEmulatorInfo.json` of `firebase-tools`)
 //   java     a pinned image of Eclipse Temurin, which holds nothing of Kovo's or of the app's
-//   apart    it shares the network space of `kovo-firestore`, listens on 127.0.0.1 there, and on none of that server's ports. {@link proveEmulatorHidden} proves from
-//            each lab network, at every boot and restart, that nothing but that server answers under the name
+//   apart    it shares the network space of `kovo-firestore`, listens on 127.0.0.1 there, and on none of that server's ports.
+//            {@link proveEmulatorHidden} proves from each lab network, at every boot and restart, that nothing but that server
+//            answers under the name
 //
 // It keeps its data in memory, so what starts it also saves that data when the lab stops (`lab-firestore-save.mjs`).
 import { readFileSync } from 'node:fs'

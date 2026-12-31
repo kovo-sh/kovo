@@ -712,8 +712,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const unsaved = firestore.kind === 'on' ? await saveFirestore(engine, project, firestore.projectId, EMULATOR_ADDRESS) : []
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
-    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...ofGateway, ...lost, ...emptied,
-    ...unsaved, ...noCopies, ...clerkWarnings, ...forgotten.warnings, ...(await oldBetterAuthWarnings(repoDir, git)),
+    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...ofGateway, ...lost,
+    ...emptied, ...unsaved, ...noCopies, ...clerkWarnings, ...forgotten.warnings, ...(await oldBetterAuthWarnings(repoDir, git)),
     ...unusedOwnNames(repoDir, file.names),
   ]
   return {
@@ -721,7 +721,8 @@ async function bootLab(ctx, input, secrets, egress) {
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
       ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
-      ...serviceReports(signInServices, signInRoutes(signInFile), supabase.kind === 'on' ? 'supabase' : 'none'), ...notCoveredReports(prepared.notCovered),
+      ...serviceReports(signInServices, signInRoutes(signInFile), supabase.kind === 'on' ? 'supabase' : 'none'),
+      ...notCoveredReports(prepared.notCovered),
     ],
     database,
     buildHosts: { kind: 'not_built' },

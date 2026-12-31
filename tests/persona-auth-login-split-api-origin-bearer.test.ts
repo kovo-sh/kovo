@@ -141,8 +141,11 @@ const SESSION_COOKIE = [{ name: 'sid', value: 'Tk7qVx7Lm2Rz9Wb4Yc' }]
 test('each account asks the gateway with its own token, and nobody signed in with none', async t => {
   const apps = await split(t, () => issuedTo('ada'))
   const [ada, bob] = [issuedTo('ada'), issuedTo('bob')]
-  for (const token of [ada, bob]) {
-    const { frame } = await signIn(t, apps, { stored: token, audience: AUDIENCE })
+  const signedIn = await Promise.all(
+    [ada, bob].map(stored => signIn(t, apps, { stored, audience: AUDIENCE })),
+  )
+  for (const [at, token] of [ada, bob].entries()) {
+    const { frame } = signedIn[at]!
     assert.deepEqual(frame(apps.api), {
       ...{ headers: { Authorization: `Bearer ${token}` }, cookies: [], storage: null },
     })
@@ -157,8 +160,10 @@ test('an account with cookies has its token at the gateway, and at the app what 
   const token = issuedTo('ada')
   const apps = await split(t, () => token)
   const account = { stored: token, cookies: SESSION_COOKIE }
-  const { frame, get } = await signIn(t, apps, { ...account, audience: AUDIENCE })
-  const without = await signIn(t, apps, account)
+  const [{ frame, get }, without] = await Promise.all([
+    signIn(t, apps, { ...account, audience: AUDIENCE }),
+    signIn(t, apps, account),
+  ])
   assert.equal(await get('/orders/1'), 200)
   assert.deepEqual(frame(apps.api)?.headers, { Authorization: `Bearer ${token}` })
   assert.deepEqual(frame(apps.app), without.frame(apps.app))
@@ -179,15 +184,18 @@ for (const [name, token] of [
       await to('GET', '/me', { authorization })
       await to('GET', `${apps.api}/orders/1`, { authorization })
     }
-    for (const cookies of [[], SESSION_COOKIE]) {
+    const signIns = [[], SESSION_COOKIE].map(async cookies => {
       const options = { stored: token, signedIn: send, cookies }
-      const gated = await signIn(t, apps, { ...options, audience: AUDIENCE })
+      const [gated, open] = await Promise.all([
+        signIn(t, apps, { ...options, audience: AUDIENCE }),
+        signIn(t, apps, options),
+      ])
       assert.equal(gated.frame(apps.api), null)
       assert.ok(gated.frame(apps.app), 'the account is still signed in at the app')
       // The same token, where the API has no such rule.
-      const open = await signIn(t, apps, options)
       assert.equal(open.frame(apps.api)?.headers.Authorization, `Bearer ${token}`)
-    }
+    })
+    await Promise.all(signIns)
   })
 
 test('beside a token for another service, the gateway gets the one issued for it', async t => {

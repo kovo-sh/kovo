@@ -31,8 +31,8 @@ export function accountReadText(read) {
 }
 
 /**
- * The fixes of a check that cannot tell: the page's own `GET`, or the document it asked for, as the path to use, with its address, else `others`, for the address
- * the page asked (null when it is not known).
+ * The fixes of a check that cannot tell: the page's own `GET`, or the document it asked for, as the path to use, with its address,
+ * else `others`, for the address the page asked (null when it is not known).
  * @template {{ text: string, command: string | null }} F
  * @param {AccountRead | null} read @param {{ platform: string }} ctx @param {string[]} again the arguments of the same test
  * @param {import('./persona-scan.mjs').PersonaView} persona

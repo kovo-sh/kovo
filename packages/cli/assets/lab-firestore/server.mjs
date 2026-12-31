@@ -13,8 +13,8 @@
 //   { "project": "app-a", "keysDir": "/keys", "rulesFile": "/etc/app.rules", "rulesName": "firestore.rules",
 //     "emulator": { "host": "127.0.0.1", "port": 8082 }, "plain": { "host": "0.0.0.0", "port": 8080 },
 //     "listen": { "host": "0.0.0.0", "port": 9443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" } }
-// The ports open only when the rules are in force, the one for Google's address last. A server that crashes starts again by itself ({@link keepRunning}). The log names calls
-// and answers, never a token, a document or an account.
+// The ports open only when the rules are in force, the one for Google's address last. A server that crashes starts again by itself
+// ({@link keepRunning}). The log names calls and answers, never a token, a document or an account.
 import { fork } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import http from 'node:http'

@@ -48,7 +48,10 @@ export async function gatewayWarnings(ctx, rpc, { repo, projectId, origin, gatew
   const adds = [
     ...(without.some(isListed) ? [command(['persona', 'add', '--all-lab-accounts', '--project', projectId, '--json'])] : []),
     ...without.filter(p => !isListed(p))
-      .map(persona => command([...storedAdd({ persona, login: logins.get(persona.id) }, projectId, persona.tenantRef ?? undefined), '--json'])),
+      .map(persona => {
+        const again = storedAdd({ persona, login: logins.get(persona.id) }, projectId, persona.tenantRef ?? undefined)
+        return command([...again, '--json'])
+      }),
   ]
   const one = without.length === 1
   warnings.push({
