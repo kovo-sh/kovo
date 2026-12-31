@@ -344,7 +344,9 @@ export function planLabIdp(repo, signIn, origins) {
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
         redirectUris: atOrigins(at.redirectUris, origins),
         ...(at.logoutUris.length > 0 && { logoutUris: atOrigins(at.logoutUris, origins) }),
-        webOrigins: webOriginsAt(at.webOrigins, origins),
+        // A callback's address counts by itself (https://auth0.com/docs/get-started/applications/set-up-cors, read on 2026-12-31). One in
+        // an app's own scheme (com.app-a://) has none: its origin is the text "null", which every sandboxed page sends.
+        webOrigins: webOriginsAt([...at.webOrigins, ...at.redirectUris.filter(isRedirect)], origins),
         ...(at.loginUri !== null && { loginUri: atOrigins([at.loginUri], origins)[0] }),
         ...(management !== null && { management }),
       }))

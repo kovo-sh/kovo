@@ -17,8 +17,8 @@ import { isHostName, isWebOrigin, WEB_ORIGINS_RULE } from './lab-repo-config.mjs
  * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], webOrigins: string[], loginUri: string | null, public: boolean,
  *   clientId: string | null, organizationUsage: 'allow' | 'require' | 'deny', management: string[] | null }} Auth0Client `redirectUris`:
  *   empty for a server that signs nobody in; `logoutUris`: where a browser may go after signing out; `webOrigins`: whose pages may read
- *   the tenant's answers (Auth0's "Allowed Web Origins"), `/` for the app's own address; `loginUri`: where the link of an
- *   invitation leads; null: nobody can be invited to it; `clientId`: the one in the app's code; null: Kovo makes one up; `management`:
+ *   the tenant's answers (Auth0's "Allowed Origins (CORS)" and "Allowed Web Origins"), beside those at the address of a callback, which
+ *   need no line; `/` for the app's own address; `loginUri`: where the link of an invitation leads; null: nobody can be invited to it; `clientId`: the one in the app's code; null: Kovo makes one up; `management`:
  *   its rights at the Management API; null: it gets no token for it
  * @typedef {{ audience: string, permissions: string[], rbac: boolean }} Auth0Api
  * @typedef {{ id: string, name: string, tenant: string }} Auth0Organization `tenant`: its members are the accounts with this
