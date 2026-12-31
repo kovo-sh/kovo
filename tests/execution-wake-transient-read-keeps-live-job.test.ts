@@ -201,9 +201,8 @@ test('a transient SQLITE_BUSY on the authorize read never revokes the live worke
     'the transient fault is reported as a job_revoke wake-step failure',
   )
   assert.equal(
-    events.filter(
-      e => e.kind === 'run.wake_step_failed' && e.detail?.step === 'coordinator_revoke',
-    ).length,
+    events.filter(e => e.kind === 'run.wake_step_failed' && e.detail?.step === 'coordinator_revoke')
+      .length,
     2,
     'the coordinator and session checks report the fault instead of letting it escape the wake',
   )
