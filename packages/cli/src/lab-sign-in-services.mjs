@@ -1,0 +1,237 @@
+// The sign-in services Kovo runs in a lab in place of the vendor an app signs its users in with: one entry per service in
+// {@link SIGN_IN_SERVICES}, and what a boot, a restart and the reading of `.kovo/lab.json` do with each of them. The app stays as it
+// is: it goes on calling the vendor's host names, and the lab leads them to the service.
+//
+//   service   a strict copy of the vendor's on Kovo's own Node image, without root and without a port on this computer. Its program is
+//             `assets/lab-<name>/` (`server.mjs`, and `check.mjs` for the check). The engine may not see the files of this computer, so
+//             program, settings and certificate come read-only over `kovo-trust` (`lab-egress.mjs`). Its data is in a volume of the lab
+//   hosts     each leads to one service. An entry takes a host from the lab's own sign-in provider (`lab-idp.mjs`) when both have it.
+//             Two entries that share one cannot be in the same lab, and Kovo refuses that before anything is written or started
+//   change    a label on the service holds a hash of the block: a restart runs what the boot recorded, so a changed block needs a boot
+//   check     `lab-sign-in-checks.mjs`, at every boot and restart
+//
+// A lab without such a block gets nothing of all this, and Docker is asked nothing more.
+import { createHash } from 'node:crypto'
+import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
+import { HARDENED, listensOn } from './lab-ext.mjs'
+import { FIREBASE } from './lab-firebase.mjs'
+import { programFiles } from './lab-program-files.mjs'
+
+/**
+ * @typedef {import('./lab-vendors.mjs').FakeRoute} FakeRoute
+ * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
+ * @typedef {{ path: string, content: string }} ServiceFile
+ * @typedef {{ kind: 'fine' } | { kind: 'refused', services: import('./lab-boot-result.mjs').FailedLabService[], hint: string }} LabFit
+ * @typedef {{ appHosts: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app under, to which a
+ *   mailed link may lead back; `signIn`: whether the lab has a sign-in provider of its own too
+ * @typedef {LabAround & { home: string, listen: { host: string, port: number, certFile: string, keyFile: string } }} ServicePlace
+ *   `home`: where the volume is in the service
+ * @typedef {{ service: string, files: (leaf: { cert: string, key: string }) => ServiceFile[],
+ *   waitedFor: Record<string, { condition: string }>,
+ *   compose: (labels: Record<string, string>) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
+ *   another service with a host of its own: its files, what the app waits for, and what compose gets for it
+ */
+
+/**
+ * @template On
+ * @typedef {{
+ *   name: string,
+ *   label: string,
+ *   read: (repo: string) => { kind: 'off' } | { kind: 'invalid', reason: string } | On,
+ *   alsoReads: (on: On) => { what: string, text: string }[],
+ *   service: string,
+ *   volume: string,
+ *   program: string[],
+ *   settings: (on: On, place: ServicePlace) => object,
+ *   routes: (on: On, signInRoutes: FakeRoute[]) => FakeRoute[],
+ *   appFolders: { folder: string, at: string }[],
+ *   beside: (on: On) => Beside[],
+ *   refuses: (on: On, model: any) => LabFit,
+ *   report: (on: On) => { untested: string[], note: string },
+ * }} SignInService
+ *   `name`: of the block in `.kovo/lab.json`, and of the vendor in routes and reports;
+ *   `label`: what the messages call it, before the word "service";
+ *   `read`: the block, checked. `on.block` is what of it the service is started from;
+ *   `alsoReads`: files of the repo that count as a part of the block;
+ *   `program`: what the service runs and imports, from `assets/`;
+ *   `routes`: every host it answers for. It gets those of the lab's sign-in provider, and answers for the ones it takes from them;
+ *   `appFolders`: folders of its volume that every service of the lab file finds read-only `at` a path;
+ *   `refuses`: a lab file that turns on what the vendor does not do
+ */
+/** @typedef {{ entry: SignInService<any>, on: any }} ServiceOn a service that `.kovo/lab.json` turns on, and its block as read */
+
+/** @type {SignInService<any>[]} */
+export const SIGN_IN_SERVICES = [FIREBASE]
+
+/** In the image this folder belongs to the user `node`, and a new volume there takes that over: the service needs no root. */
+const HOME = '/home/node'
+const HEALTHY = Object.freeze({ condition: 'service_healthy' })
+
+const sha256 = text => createHash('sha256').update(text).digest('hex')
+/** @param {ServiceOn} service */
+const blockHash = ({ entry, on }) => {
+  const texts = entry.alsoReads(on).map(({ text }) => text)
+  return sha256(JSON.stringify(texts.length > 0 ? [on.block, ...texts] : on.block))
+}
+/** On the service: a hash of the block, and one of its files, so that compose replaces the container when they change. */
+const blockLabel = ({ name }) => `sh.kovo.lab-${name}-block`
+const filesLabel = ({ name }) => `sh.kovo.lab-${name}-files`
+const settingsFile = ({ name }) => `${name}/settings.json`
+/** A module of the service's program, with its settings. @param {SignInService<any>} entry @param {string} module */
+const run = (entry, module) =>
+  ['node', `${TRUST_DIR}/${entry.name}/lab-${entry.name}/${module}`, `${TRUST_DIR}/${settingsFile(entry)}`]
+/** The check of the running service, as its container starts it. @param {SignInService<any>} entry */
+export const checkCommand = entry => run(entry, 'check.mjs')
+
+/**
+ * The services `.kovo/lab.json` turns on, each block checked.
+ * @param {string} repo host path @returns {{ kind: 'read', services: ServiceOn[] } | { kind: 'invalid', reason: string }}
+ */
+export function readSignInServices(repo) {
+  /** @type {ServiceOn[]} */
+  const services = []
+  /** @type {Map<string, string>} */
+  const answers = new Map()
+  for (const entry of SIGN_IN_SERVICES) {
+    const on = entry.read(repo)
+    if (on.kind === 'invalid') return on
+    if (on.kind === 'off') continue
+    const hosts = entry.routes(on, []).map(({ host }) => host)
+    const shared = hosts.find(host => answers.has(host))
+    if (shared !== undefined) {
+      const reason = `.kovo/lab.json has \`${answers.get(shared)}\` and \`${entry.name}\`, which both answer for ${shared}, and in a lab ` +
+        'a host leads to one service. Change or remove one of the two, then retry.'
+      return { kind: 'invalid', reason }
+    }
+    for (const host of hosts) answers.set(host, entry.name)
+    services.push({ entry, on })
+  }
+  return { kind: 'read', services }
+}
+
+/**
+ * Where the lab's sign-in hosts lead: the routes of its sign-in provider, and those of the services, which take a host both have.
+ * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @returns {FakeRoute[]}
+ */
+export function withServiceRoutes(services, signInRoutes) {
+  const own = services.flatMap(({ entry, on }) => entry.routes(on, signInRoutes))
+  return [...signInRoutes.filter(({ host }) => !own.some(route => route.host === host)), ...own]
+}
+
+/**
+ * Hand each service its program, settings and certificate, beside the files every service gets.
+ * @param {TransparentPlan} transparent @param {ServiceOn[]} services @param {LabAround} lab @returns {TransparentPlan}
+ */
+export function withServiceFiles(transparent, services, lab) {
+  if (services.length === 0) return transparent
+  if (transparent.kind !== 'on') throw new Error(`the lab's ${services[0].entry.label} service has no address`)
+  /** @type {Map<string, Beside['files']>} */
+  const filesOf = new Map(services.flatMap(({ entry, on }) => {
+    const { name } = entry
+    const [certFile, keyFile] = [`${name}/tls-cert.pem`, `${name}/tls-key.pem`]
+    const listen = { host: '0.0.0.0', port: FAKE_TLS_PORT, certFile: `${TRUST_DIR}/${certFile}`, keyFile: `${TRUST_DIR}/${keyFile}` }
+    const settings = JSON.stringify(entry.settings(on, { ...lab, home: HOME, listen }))
+    const own = ({ cert, key }) => [
+      ...programFiles(name, entry.program),
+      { path: settingsFile(entry), content: settings },
+      { path: certFile, content: cert },
+      { path: keyFile, content: key },
+    ]
+    return [[entry.service, own], ...entry.beside(on).map(({ service, files }) => [service, files])]
+  }))
+  const leaves = transparent.leaves.map(leaf => {
+    const files = filesOf.get(leaf.composeService)
+    return files === undefined ? leaf : { ...leaf, files: files(leaf) }
+  })
+  return { ...transparent, leaves }
+}
+
+/**
+ * Add the services to the `compose up` override. Every service of the lab file waits for them and finds what they have for the app.
+ * `egressOverride` puts them on the lab networks and mounts their files.
+ * @param {string} aliases the override's services so far, JSON @param {any} model the lab file's normalized model
+ * @param {ServiceOn[]} services @param {TransparentPlan} transparent {@link withServiceFiles} @returns {string}
+ */
+export function withSignInServices(aliases, model, services, transparent) {
+  if (services.length === 0) return aliases
+  if (transparent.kind !== 'on') throw new Error('the sign-in services of the lab have no files')
+  const parsed = JSON.parse(aliases)
+  const composed = (parsed.services ??= {})
+  parsed.volumes = { ...parsed.volumes }
+  for (const service of services) {
+    const { entry, on } = service
+    const beside = entry.beside(on)
+    const waitedFor = Object.assign({ [entry.service]: HEALTHY }, ...beside.map(other => other.waitedFor))
+    const folders = entry.appFolders.map(({ folder, at }) => ({
+      type: 'volume', source: entry.volume, target: at, read_only: true, volume: { subpath: folder, nocopy: true },
+    }))
+    for (const name of Object.keys(model.services)) {
+      const own = (composed[name] ??= {})
+      own.depends_on = { ...own.depends_on, ...waitedFor }
+      own.volumes = [...(own.volumes ?? []), ...folders]
+    }
+    /** What a service of Kovo's runs from: its container is made anew when that changes. @param {string} name */
+    const labelsOf = name => {
+      const files = transparent.leaves.find(leaf => leaf.composeService === name)?.files
+      return { [blockLabel(entry)]: blockHash(service), [filesLabel(entry)]: sha256(JSON.stringify(files)) }
+    }
+    composed[entry.service] = {
+      ...HARDENED,
+      image: GATE_IMAGE,
+      user: 'node',
+      entrypoint: run(entry, 'server.mjs'),
+      labels: labelsOf(entry.service),
+      volumes: [{ type: 'volume', source: entry.volume, target: HOME }],
+      healthcheck: listensOn(FAKE_TLS_PORT),
+    }
+    parsed.volumes[entry.volume] = {}
+    for (const other of beside) {
+      const more = other.compose(labelsOf(other.service))
+      Object.assign(composed, more.services)
+      Object.assign(parsed.volumes, more.volumes)
+    }
+  }
+  return JSON.stringify(parsed)
+}
+
+/**
+ * Whether a recorded override runs the services that `.kovo/lab.json` asks for now: a restart runs the recorded ones.
+ * @param {string} override the lab record's @param {ServiceOn[]} services
+ * @returns {{ kind: 'same' } | { kind: 'changed', what: string }} `what`: a sentence
+ */
+export function recordsSignInServices(override, services) {
+  const recorded = readOverride(override).services
+  // Every entry is asked, for a block may have been taken out.
+  for (const entry of SIGN_IN_SERVICES) {
+    const now = services.find(service => service.entry === entry)
+    if (recorded?.[entry.service]?.labels?.[blockLabel(entry)] === (now && blockHash(now))) continue
+    const orFiles = now === undefined ? '' : entry.alsoReads(now.on).map(({ what }) => `, or ${what},`).join('')
+    return { kind: 'changed', what: `\`${entry.name}\` in .kovo/lab.json${orFiles} changed since this lab was booted.` }
+  }
+  return { kind: 'same' }
+}
+
+/**
+ * The services of the lab file that turn on what a vendor does not do, and why the lab does not start with them.
+ * @param {ServiceOn[]} services @param {any} model the lab file's normalized model @returns {LabFit}
+ */
+export function checkServicesLab(services, model) {
+  for (const { entry, on } of services) {
+    const fit = entry.refuses(on, model)
+    if (fit.kind === 'refused') return fit
+  }
+  return { kind: 'fine' }
+}
+
+/**
+ * The ready message's entries. A host that the lab's own sign-in provider also answers for stands in the entry of that one.
+ * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @returns {import('./lab-vendors.mjs').VendorReport[]}
+ */
+export function serviceReports(services, signInRoutes) {
+  return services.map(({ entry, on }) => {
+    const { untested, note } = entry.report(on)
+    const own = entry.routes(on, []).filter(({ host }) => !signInRoutes.some(route => route.host === host))
+    const routes = own.map(({ host, label }) => `${host} -> Kovo's ${label}`)
+    return { vendor: entry.name, use: 'fake', decidedBy: 'kovo', untested, note, routes }
+  })
+}

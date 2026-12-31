@@ -15,7 +15,8 @@ const load = file => import(pathToFileURL(join(SRC, file)).href)
 const { JOB_SCHEMA, publishJob } = await load('background-job.mjs')
 const { labClerkWiring } = await load('lab-clerk.mjs')
 const { LAB_MAIL_REPORT } = await load('lab-ext.mjs')
-const { firebaseReports } = await load('lab-firebase.mjs')
+const { FIREBASE } = await load('lab-firebase.mjs')
+const { serviceReports } = await load('lab-sign-in-services.mjs')
 const { signInReports } = await load('lab-idp.mjs')
 const { notCoveredReports } = await load('lab-repo-config.mjs')
 const { supabaseReports } = await load('lab-supabase.mjs')
@@ -153,13 +154,11 @@ test('each service the lab leaves out is named as untested, with why, and is no 
 })
 
 test('the closing message of setup says what the lab does not cover in the words of the ready message, also in a later call', async t => {
-  const firebase = firebaseReports(
-    {
-      ...{ kind: 'on', projectId: 'demo-app', authDomain: 'demo-app.firebaseapp.com' },
-      firestore: { kind: 'off' },
-    },
-    [],
-  )
+  const on = {
+    ...{ kind: 'on', projectId: 'demo-app', authDomain: 'demo-app.firebaseapp.com' },
+    firestore: { kind: 'off' },
+  }
+  const firebase = serviceReports([{ entry: FIREBASE, on }], [])
   const clerkReport = {
     vendor: 'clerk',
     use: 'test',

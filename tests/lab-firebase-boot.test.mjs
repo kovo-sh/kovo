@@ -1,10 +1,10 @@
 /**
  * `kovo lab boot` and a restart of a lab with a `firebase` block: the check of the service decides, a service on Google's emulator
  * is refused, and a changed block needs a boot. With `firestore` in the block the emulator's file, its place in the network and its rules
- * decide too. Real boots on a fake engine and temp dirs (no Docker, no network).
+ * decide too. A made-up second sign-in service goes through the same table (`lab-sign-in-services.mjs`). Real boots on a fake engine and temp dirs (no Docker, no network).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -13,6 +13,7 @@ import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/l
 import { readOverride } from '../packages/cli/src/lab-egress.mjs'
 import { firestoreEmptied } from '../packages/cli/src/lab-firestore.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { SIGN_IN_SERVICES } from '../packages/cli/src/lab-sign-in-services.mjs'
 import { leftRunning } from '../packages/cli/src/lab-up-failure.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { startRig } from './helpers/lab-firebase-rig.mjs'
@@ -40,8 +41,9 @@ function firebaseLab(t, block = BLOCK) {
   const repo = join(base, 'app-a')
   mkdirSync(join(repo, '.kovo'), { recursive: true })
   writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services:\n  web:\n    image: app-a\n')
-  const write = firebase =>
-    writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify({ firebase }))
+  const writeLab = manifest =>
+    writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(manifest))
+  const write = firebase => writeLab({ firebase })
   write(block)
   const project = labProjectName(repo)
   const web = { image: 'app-a', expose: ['3000'], networks: { default: null }, environment: {} }
@@ -54,6 +56,7 @@ function firebaseLab(t, block = BLOCK) {
     ...{
       reports: [PASSES],
       checks: [],
+      progress: [],
       verbs: [],
       overrides: [],
       rpc: {},
@@ -120,7 +123,7 @@ function firebaseLab(t, block = BLOCK) {
         return ok(JSON.stringify(typeof report === 'function' ? await report() : report))
       }
       if (cmd.startsWith('ps -q --filter'))
-        return ok(/=kovo-fire(base|store)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n')
+        return ok(/=kovo-(firebase|firestore|mimic)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n')
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
@@ -140,9 +143,9 @@ function firebaseLab(t, block = BLOCK) {
       if (name === 'createProject') return { id: '00000000-0000-4000-8000-0000000000ef' }
       return name === 'workspaceData' ? { projects: [] } : { hosts: [] }
     },
-    onProgress: () => {},
+    onProgress: ({ label, step, total }) => state.progress.push({ label, step, total }),
   }
-  const anew = () => Object.assign(state, { checks: [], verbs: [], overrides: [] })
+  const anew = () => Object.assign(state, { checks: [], progress: [], verbs: [], overrides: [] })
   const boot = () => {
     anew()
     return labBoot(
@@ -155,7 +158,7 @@ function firebaseLab(t, block = BLOCK) {
     return labRestore(clock, input)
   }
   const writeRules = text => writeFileSync(join(repo, 'firestore.rules'), text)
-  return { state, web, write, writeRules, boot, restore }
+  return { state, web, write, writeLab, writeRules, boot, restore }
 }
 
 test("a boot and a restart check the service, and Kovo's browsers get its hosts", async t => {
@@ -314,7 +317,142 @@ test('a wrong block stops a boot, and a changed one a restart', async t => {
   assert.equal((await boot()).kind, 'ready')
 })
 
+/** A sign-in service Kovo does not have: the least an entry of the table can be. */
+const MIMIC = {
+  name: 'mimic',
+  label: 'Mimic sign-in',
+  read: repo => {
+    const { mimic } = JSON.parse(readFileSync(join(repo, '.kovo', 'lab.json'), 'utf8'))
+    return mimic === undefined ? { kind: 'off' } : { kind: 'on', block: mimic, host: mimic.host }
+  },
+  alsoReads: () => [],
+  service: 'kovo-mimic',
+  volume: 'kovo-mimic-data',
+  program: ['lab-sign-in'],
+  settings: ({ host }, { listen }) => ({ host, listen }),
+  routes: ({ host }) => [
+    { vendor: 'mimic', label: 'Mimic sign-in', host, composeService: 'kovo-mimic' },
+  ],
+  appFolders: [],
+  beside: () => [],
+  refuses: (_, { services }) =>
+    services.web.environment.MIMIC_OPEN === undefined
+      ? { kind: 'fine' }
+      : { kind: 'refused', services: [], hint: 'web sets MIMIC_OPEN.' },
+  report: ({ host }) => ({ untested: ['the rest'], note: `Mimic sign-in at ${host}` }),
+}
+
+test('a second sign-in service boots and restarts beside Firebase or alone, unless both answer for one host', async t => {
+  SIGN_IN_SERVICES.push(MIMIC)
+  t.after(() => SIGN_IN_SERVICES.pop())
+  const { state, web, writeLab, boot, restore } = firebaseLab(t)
+  const mimic = { host: 'api.mimic.test' }
+  const both = { firebase: BLOCK, mimic }
+  for (const [manifest, names] of [
+    [both, ['firebase', 'mimic']],
+    [{ mimic }, ['mimic']],
+  ]) {
+    writeLab(manifest)
+    for (const start of [boot, restore]) {
+      const ready = await start()
+      assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+      const vendors = ready.vendors.map(({ vendor }) => vendor)
+      assert.deepEqual(vendors.slice(-names.length), names)
+      const [report] = ready.vendors.slice(-1)
+      assert.deepEqual(report.routes, ["api.mimic.test -> Kovo's Mimic sign-in"])
+      assert.deepEqual(
+        state.checks.map(({ args }) => args.slice(3)),
+        names.map(name => [
+          'node',
+          `/etc/kovo/${name}/lab-${name}/check.mjs`,
+          `/etc/kovo/${name}/settings.json`,
+        ]),
+      )
+      assert.equal(ready.credentialChecks.at(-1).service, 'Mimic sign-in')
+      const steps = state.progress.filter(({ label }) => /refuses forged/.test(label))
+      assert.equal(new Set(steps.map(({ label }) => label)).size, names.length)
+      const { step, total } = state.progress.at(-1)
+      assert.equal(step, total, 'the steps told are the steps taken')
+
+      const { services, volumes, configs } = readOverride(state.overrides.at(-1))
+      const own = services['kovo-mimic']
+      assert.deepEqual(own.networks, { default: { aliases: [] } })
+      assert.deepEqual(
+        own.volumes.map(({ source }) => source),
+        ['kovo-mimic-data', 'kovo-trust-kovo-mimic'],
+      )
+      assert.ok('kovo-mimic-data' in volumes)
+      assert.ok('kovo-mimic-mimic-tls-key.pem' in configs)
+      assert.equal('kovo-firebase' in services, names.includes('firebase'))
+      for (const name of names)
+        assert.deepEqual(services.web.depends_on[`kovo-${name}`], { condition: 'service_healthy' })
+      const gate = JSON.parse(services['kovo-egress'].environment.KOVO_EGRESS_GATE)
+      const { host } = gate.fakes.find(({ name }) => name === 'api.mimic.test')
+      assert.equal(host, 'kovo-mimic')
+    }
+    writeLab({ ...manifest, mimic: { host: 'other.mimic.test' } })
+    assert.match((await restore()).hint, /^`mimic` in .kovo\/lab.json changed since.*kovo lab boot/)
+  }
+
+  // Taken out since the boot.
+  writeLab({})
+  assert.match((await restore()).hint, /^`mimic` in .kovo\/lab.json changed since/)
+
+  writeLab({ mimic })
+  web.environment = { MIMIC_OPEN: '1' }
+  for (const start of [boot, restore]) {
+    const refused = await start()
+    assert.deepEqual([refused.kind, refused.stage], ['failed', 'validate'])
+    assert.match(refused.hint, /^web sets MIMIC_OPEN/)
+  }
+  web.environment = {}
+
+  writeLab({ firebase: BLOCK, mimic: { host: 'oauth2.googleapis.com' } })
+  for (const start of [boot, restore]) {
+    const shared = await start()
+    assert.deepEqual([shared.kind, shared.fixBy], ['failed', 'compose_file'])
+    assert.match(shared.hint, /`firebase` and `mimic`, which both answer for oauth2\.googleapis\.com/)
+    assert.ok(!state.verbs.includes('up'))
+    assert.ok(!shared.hint.includes(WEB_KEY))
+  }
+})
+
 const WITH_FIRESTORE = { ...BLOCK, firestore: { rules: 'firestore.rules' } }
+
+/**
+ * An override without what it holds of Kovo's own programs, of certificates and of the place of this lab, its keys in their order.
+ * @param {string} override
+ */
+function withoutPrograms(override) {
+  const { services, volumes, networks, configs } = readOverride(override)
+  // It only copies the files, and lists each module.
+  delete services['kovo-trust']
+  const written = Object.entries(configs).filter(([name]) => /\.(json|rules)$/.test(name))
+  const kept = { services, volumes, networks, configs: Object.fromEntries(written) }
+  const short = (_, value) =>
+    typeof value !== 'string'
+      ? value
+      : value.includes('\n')
+        ? '<text>'
+        : value.replace(/@sha256:[0-9a-f]{64}/, '@<digest>')
+  return JSON.stringify(kept, short, 2)
+    .replaceAll(/(lab-firebase-files": ")[0-9a-f]{64}/g, '$1<files>')
+    .replaceAll(/app-a-[0-9a-f]{8}/g, 'app-a-<id>')
+    .replaceAll(/\b10\.\d+\.\d+\./g, '10.0.0.')
+    .replaceAll(WEB_KEY, '<web key>')
+}
+
+test('what a Firebase lab starts is what it was before the table of sign-in services, byte for byte', async t => {
+  const { state, write, writeRules, boot } = firebaseLab(t)
+  writeRules('rules one')
+  write(WITH_FIRESTORE)
+  assert.equal((await boot()).kind, 'ready')
+  const recorded = new URL('fixtures/lab-firebase-override.json', import.meta.url)
+  assert.equal(
+    withoutPrograms(state.overrides.at(-1)),
+    JSON.stringify(JSON.parse(readFileSync(recorded, 'utf8')), null, 2),
+  )
+})
 
 test('a lab with Firestore starts once the emulator is there and hidden, and saves once a boot is done, and says when a start has no data', async t => {
   const { state, web, write, writeRules, boot, restore } = firebaseLab(t)

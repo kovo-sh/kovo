@@ -40,7 +40,7 @@ import { UNGUARDED_REQUESTS } from './unguarded-requests.ts'
 const cli = (file: string) =>
   import(pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src', file)).href)
 const labCa: any = await cli('lab-ca.mjs')
-const { withFirebaseRoutes }: any = await cli('lab-firebase.mjs')
+const { FIREBASE }: any = await cli('lab-firebase.mjs')
 const { listening, startRig }: any = await import('./lab-firebase-rig.mjs' as string)
 
 export const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
@@ -71,7 +71,7 @@ export async function startFirebaseLab(t: TestContext) {
   }))
   const rig = await startRig(t, { webKey: WEB_KEY, accounts })
   const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com', firestore: { kind: 'on' } }
-  const firebase = withFirebaseRoutes(block, []) as {
+  const firebase = FIREBASE.routes(block, []) as {
     host: string
     vendor: string
     label: string

@@ -1,6 +1,6 @@
 /**
  * The `firebase` block of `.kovo/lab.json` (`packages/cli/src/lab-firebase-config.mjs`), and where a lab with it leads Google's
- * hosts (`packages/cli/src/lab-firebase.mjs`): with Kovo's stand-in for Google's own sign-in and without. Temp dirs, no engine.
+ * hosts (`packages/cli/src/lab-firebase.mjs`, an entry of `lab-sign-in-services.mjs`): with Kovo's stand-in for Google's own sign-in and without. Temp dirs, no engine.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -10,16 +10,17 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { planTransparentMode } from '../packages/cli/src/lab-ca.mjs'
 import { egressOverride, egressViolations, readOverride } from '../packages/cli/src/lab-egress.mjs'
-import {
-  checkFirebaseLab,
-  firebaseReports,
-  recordsFirebase,
-  withFirebaseFiles,
-  withFirebaseRoutes,
-  withLabFirebase,
-} from '../packages/cli/src/lab-firebase.mjs'
+import { FIREBASE } from '../packages/cli/src/lab-firebase.mjs'
 import { readLabFirebase } from '../packages/cli/src/lab-firebase-config.mjs'
 import { signInReports, signInRoutes } from '../packages/cli/src/lab-idp.mjs'
+import {
+  checkServicesLab,
+  recordsSignInServices,
+  serviceReports,
+  withServiceFiles,
+  withServiceRoutes,
+  withSignInServices,
+} from '../packages/cli/src/lab-sign-in-services.mjs'
 
 const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
 const ADA = { email: 'Ada@app-a.test', password: 'lab-$ada', id: 'ada', claims: { role: 'admin' } }
@@ -28,6 +29,8 @@ const DOUBLED = 'lab-$$ada'
 const BLOCK = { projectId: 'app-a', webKey: WEB_KEY, accounts: [ADA] }
 const GOOGLE = { kind: 'on', providers: [{ kind: 'google' }], accounts: [] }
 const NO_SIGN_IN = { kind: 'off' }
+/** The lab's services with this block. */
+const servicesOf = firebase => (firebase.kind === 'on' ? [{ entry: FIREBASE, on: firebase }] : [])
 
 function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-firebase-block-'))
@@ -182,13 +185,14 @@ const MODEL = {
 }
 /** What a boot starts for this block. */
 function started(t, firebase, signIn) {
-  const routes = withFirebaseRoutes(firebase, signInRoutes(signIn))
+  const on = servicesOf(firebase)
+  const routes = withServiceRoutes(on, signInRoutes(signIn))
   const plan = planTransparentMode(tempDir(t), 'kovo-lab-app-a', routes, Date.now())
-  const transparent = withFirebaseFiles(plan, firebase, { appHosts: ['app-a-web'], signIn })
-  const aliases = withLabFirebase(
+  const transparent = withServiceFiles(plan, on, { appHosts: ['app-a-web'], signIn })
+  const aliases = withSignInServices(
     '{"services":{"kovo-ext":{"image":"x"}}}',
     MODEL,
-    firebase,
+    on,
     transparent,
   )
   const text = egressOverride(aliases, MODEL, [], { default: NET }, transparent)
@@ -242,14 +246,14 @@ test('with it the Firebase service takes the shared hosts and knows whom to hand
 
 test('a lab without the block stays as it is', t => {
   const off = { kind: 'off' }
-  assert.deepEqual(withFirebaseRoutes(off, signInRoutes(GOOGLE)), signInRoutes(GOOGLE))
-  assert.equal(withLabFirebase('{"a":1}', MODEL, off, { kind: 'off' }), '{"a":1}')
-  assert.deepEqual(firebaseReports(off, []), [])
+  assert.deepEqual(withServiceRoutes([], signInRoutes(GOOGLE)), signInRoutes(GOOGLE))
+  assert.equal(withSignInServices('{"a":1}', MODEL, [], { kind: 'off' }), '{"a":1}')
+  assert.deepEqual(serviceReports([], []), [])
   const { services, volumes } = started(t, off, GOOGLE)
   assert.equal(services['kovo-firebase'], undefined)
   assert.ok(!Object.keys(volumes).some(name => name.includes('firebase')))
   const model = { services: { web: { environment: { FIREBASE_AUTH_EMULATOR_HOST: 'auth:9099' } } } }
-  assert.deepEqual(checkFirebaseLab(off, model), { kind: 'fine' })
+  assert.deepEqual(checkServicesLab([], model), { kind: 'fine' })
 })
 
 test('the service has no rights and no port, and only it gets its files; the app gets the service account key', t => {
@@ -364,8 +368,8 @@ test('a restart knows a block that changed since the boot, was added or was take
   const firebase = read(t, { firebase: BLOCK })
   const { text } = started(t, firebase, NO_SIGN_IN)
   const without = started(t, { kind: 'off' }, NO_SIGN_IN).text
-  assert.deepEqual(recordsFirebase(text, firebase), { kind: 'same' })
-  assert.deepEqual(recordsFirebase(without, { kind: 'off' }), { kind: 'same' })
+  assert.deepEqual(recordsSignInServices(text, servicesOf(firebase)), { kind: 'same' })
+  assert.deepEqual(recordsSignInServices(without, []), { kind: 'same' })
   const other = read(t, { firebase: { ...BLOCK, hideAddresses: false } })
   for (const [recorded, now] of [
     [text, other],
@@ -373,10 +377,13 @@ test('a restart knows a block that changed since the boot, was added or was take
     [without, firebase],
     [text, withFirestore(t)],
   ])
-    assert.equal(recordsFirebase(recorded, now).kind, 'changed')
+    assert.equal(recordsSignInServices(recorded, servicesOf(now)).kind, 'changed')
   const data = started(t, withFirestore(t), NO_SIGN_IN).text
-  assert.deepEqual(recordsFirebase(data, withFirestore(t)), { kind: 'same' })
-  const edited = recordsFirebase(data, withFirestore(t, `${RULES}// a new line`))
+  assert.deepEqual(recordsSignInServices(data, servicesOf(withFirestore(t))), { kind: 'same' })
+  const edited = recordsSignInServices(
+    data,
+    servicesOf(withFirestore(t, `${RULES}// a new line`)),
+  )
   assert.match(edited.what, /or its rules file config\/firestore\.rules, changed since/)
 })
 
@@ -401,24 +408,24 @@ test("a service that points Google's library at an emulator is refused, an empty
   const lab = value => ({
     services: { api: { environment: { FIREBASE_AUTH_EMULATOR_HOST: value } }, web: {} },
   })
-  const refused = checkFirebaseLab(firebase, lab('kovo-firebase:9443'))
+  const refused = FIREBASE.refuses(firebase, lab('kovo-firebase:9443'))
   assert.equal(refused.kind, 'refused')
   assert.deepEqual(refused.services, [{ name: 'api', healthy: false, logTail: [] }])
   assert.match(refused.hint, /api sets FIREBASE_AUTH_EMULATOR_HOST.* nobody signed/)
   for (const value of ['', null])
-    assert.deepEqual(checkFirebaseLab(firebase, lab(value)), { kind: 'fine' })
+    assert.deepEqual(FIREBASE.refuses(firebase, lab(value)), { kind: 'fine' })
 
   const data = { services: { api: { environment: { FIRESTORE_EMULATOR_HOST: 'db:8080' } } } }
-  const wrong = checkFirebaseLab(withFirestore(t), data)
+  const wrong = FIREBASE.refuses(withFirestore(t), data)
   assert.deepEqual(wrong.services, [{ name: 'api', healthy: false, logTail: [] }])
   assert.match(wrong.hint, /api sets FIRESTORE_EMULATOR_HOST.* sends the word `owner`/)
   // Without Kovo's Firestore the lab file may run an emulator of its own.
-  assert.deepEqual(checkFirebaseLab(firebase, data), { kind: 'fine' })
+  assert.deepEqual(FIREBASE.refuses(firebase, data), { kind: 'fine' })
 })
 
 test('the ready message names the hosts, the path of the key and what is not covered, and no key', t => {
   const firebase = read(t, { firebase: BLOCK })
-  const [report] = firebaseReports(firebase, signInRoutes(NO_SIGN_IN))
+  const [report] = serviceReports(servicesOf(firebase), signInRoutes(NO_SIGN_IN))
   assert.equal(report.vendor, 'firebase')
   assert.ok(report.note.includes('/etc/kovo-firebase/service-account.json'))
   assert.deepEqual(report.untested, [
@@ -434,13 +441,13 @@ test('the ready message names the hosts, the path of the key and what is not cov
   ])
   assert.equal(report.routes.length, 8)
   // Beside the stand-in for Google, whose own entry names its hosts, no host is named twice.
-  const both = [...signInReports(GOOGLE), ...firebaseReports(firebase, signInRoutes(GOOGLE))]
+  const both = [...signInReports(GOOGLE), ...serviceReports(servicesOf(firebase), signInRoutes(GOOGLE))]
   const hosts = both.flatMap(({ routes }) => routes.map(route => route.split(' ')[0]))
   assert.deepEqual(hosts, [...new Set(hosts)])
   assert.equal(hosts.length, 10)
   assert.ok(!JSON.stringify(report).includes(WEB_KEY))
 
-  const [data] = firebaseReports(withFirestore(t), signInRoutes(NO_SIGN_IN))
+  const [data] = serviceReports(servicesOf(withFirestore(t)), signInRoutes(NO_SIGN_IN))
   assert.ok(!data.untested.includes('Firestore'))
   assert.ok(data.untested.includes('Realtime Database'))
   for (const says of [/BulkWriter on a server/, /indexes/, /Kovo's own browser/])
