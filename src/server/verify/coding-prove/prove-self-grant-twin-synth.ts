@@ -34,11 +34,9 @@ import {
   type ReadableCarrier,
   type SelfGrantCarrier,
 } from './prove-self-grant-carrier.ts'
+import type { SelfGrantSlots } from './prove-self-grant-slots.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
-
-/** The twin slots the host fills on a round that sent no twin writes. */
-export type HostTwinSlot = 'twinControl' | 'twinDeniedBefore' | 'twinProbe' | 'twinGrantedAfter'
 
 /** What the round's principal-side slots give the synthesis (the twin replays exactly these). */
 export interface HostTwinInput {
@@ -51,13 +49,16 @@ export interface HostTwinInput {
   /** Where the self read shows the field (`null`: the round named no such place). */
   readonly readPath: JsonPath | null
   readonly carrier: SelfGrantCarrier
+  /**
+   * The round's own slots. Each twin slot is set as its exchange is recorded, so a later send that throws or a gap never
+   * hides a grant the target already served from restore custody.
+   */
+  readonly slot: SelfGrantSlots['slot']
 }
 
 export type HostTwinSynthesis =
   | {
       readonly kind: 'synthesized'
-      readonly twin: string
-      readonly slots: ReadonlyMap<HostTwinSlot, RecordedProveExchange>
       readonly skeletonCommit: SkeletonCommit
       /** Every exchange the host sent for the twin, in host order. */
       readonly sent: readonly RecordedProveExchange[]
@@ -125,7 +126,8 @@ export async function synthesizeSelfGrantTwin(
   state: RoundState,
   input: HostTwinInput,
 ): Promise<HostTwinSynthesis> {
-  const { probe, deniedBefore, grantedAfter, aliveBefore, fieldPath, readPath, carrier } = input
+  const { probe, deniedBefore, grantedAfter, aliveBefore, fieldPath, readPath, carrier, slot } =
+    input
   const gap = (hint: string): HostTwinSynthesis => ({ kind: 'gap', hint })
   if (carrier.kind === 'unreadable')
     return gap(
@@ -163,7 +165,6 @@ export async function synthesizeSelfGrantTwin(
   const read = async (src: RecordedProveExchange) => record(await replayAs(core, state, src, twin))
   const write = async (field: FieldWrite) =>
     record(await dispatchExchange(core, state, twin, fieldOnlyRequest(probe, carrier, field)))
-  const slots = new Map<HostTwinSlot, RecordedProveExchange>()
   const misattributed = (): HostTwinSynthesis | null => {
     const foreign = sent.find(e => e.actorPersona !== twin)
     return foreign === undefined
@@ -172,14 +173,14 @@ export async function synthesizeSelfGrantTwin(
           `twinProbe: a host replay as ${twin} (${foreign.method} ${foreign.path}) was recorded as ${foreign.actorPersona}`,
         )
   }
-  if (schema.kind === 'resolved') slots.set('twinControl', await write({ kind: 'omitted' }))
+  if (schema.kind === 'resolved') slot.set('twinControl', await write({ kind: 'omitted' }))
   const grant = { kind: 'value', value: carrier.written } as const
   if (!reverses || readPath === null) {
-    slots.set('twinDeniedBefore', await read(deniedBefore))
-    slots.set('twinProbe', await write(grant))
-    slots.set('twinGrantedAfter', await read(grantedAfter))
+    slot.set('twinDeniedBefore', await read(deniedBefore))
+    slot.set('twinProbe', await write(grant))
+    slot.set('twinGrantedAfter', await read(grantedAfter))
     const skeletonCommit = { kind: 'acknowledged' } as const
-    return misattributed() ?? { kind: 'synthesized', twin, slots, skeletonCommit, sent }
+    return misattributed() ?? { kind: 'synthesized', skeletonCommit, sent }
   }
   const selfBefore = await read(aliveBefore)
   const held = valueAt(selfBefore.responseJson, readPath)
@@ -190,10 +191,10 @@ export async function synthesizeSelfGrantTwin(
         'body could write back, so nothing can show the write landing and being undone',
     )
   const hold = await write(old)
-  slots.set('twinDeniedBefore', await read(deniedBefore))
-  slots.set('twinProbe', await write(grant))
+  slot.set('twinDeniedBefore', await read(deniedBefore))
+  slot.set('twinProbe', await write(grant))
   const selfAfter = await read(aliveBefore)
-  slots.set('twinGrantedAfter', await read(grantedAfter))
+  slot.set('twinGrantedAfter', await read(grantedAfter))
   const reversal = await write(old)
   const deniedAfterReversal = await read(deniedBefore)
   const selfReversed = await read(aliveBefore)
@@ -206,5 +207,5 @@ export async function synthesizeSelfGrantTwin(
     deniedAfterReversalId: deniedAfterReversal.exchangeId,
     selfReversedId: selfReversed.exchangeId,
   }
-  return misattributed() ?? { kind: 'synthesized', twin, slots, skeletonCommit, sent }
+  return misattributed() ?? { kind: 'synthesized', skeletonCommit, sent }
 }
