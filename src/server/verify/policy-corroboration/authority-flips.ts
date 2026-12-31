@@ -22,6 +22,7 @@ export type AuthorityRow = Pick<
   | 'pathAndQuery'
   | 'personaHandle'
   | 'isAnonymous'
+  | 'anonymousHeadersKey'
   | 'status'
   | 'forkId'
   | 'opId'
@@ -81,9 +82,11 @@ export function inFlippedFamily(flipped: string, path: string): boolean {
  * (either order) with a served write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc`
  * endpoint are two requests). A persona's `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
  * opens nor closes a flip. A caller without a credential has no session to lapse, so its `401 -> 2xx` across a write is the
- * gate itself being lifted, unless the served answer is that of a sign-in, which turns on the credentials sent. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks
- * only for that persona on that target; `2xx -> 404` is an ordinary delete. A flip of an unsafe method speaks for its own
- * target alone too: one refused `POST` says nothing of the reads beside it.
+ * gate itself being lifted, unless the served answer is that of a sign-in, which turns on the credentials sent. That
+ * caller's requests are the same only with the same `anonymousHeadersKey`: a forged header may have opened the gate, not
+ * the write. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks only for
+ * that persona on that target; `2xx -> 404` is an ordinary delete. A flip of an unsafe method speaks for its own target
+ * alone too: one refused `POST` says nothing of the reads beside it.
  *
  * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
  * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
@@ -168,7 +171,7 @@ class AuthorityTimeline {
     if (answer === null) return
     // Of a caller recorded under no handle, only the lifted `401` gate is read.
     if (!personaHandle && answer !== 'anonymous_401' && answer !== 'served') return
-    const request = concreteRequestKeyOf({
+    const concrete = concreteRequestKeyOf({
       personaHandle: persona ?? '',
       origin,
       method,
@@ -176,6 +179,7 @@ class AuthorityTimeline {
       opId,
       objectKey,
     })
+    const request = JSON.stringify([concrete, row.anonymousHeadersKey])
     const asked = JSON.stringify([request, document])
     // An in-band refusal speaks for the document it answered alone; a status speaks for the whole request.
     const scopes = inBand ? [asked] : [request, asked]
