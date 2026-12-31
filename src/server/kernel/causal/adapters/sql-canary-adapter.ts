@@ -14,19 +14,20 @@ import {
   type SqlCanaryCell,
 } from '../../../core/ports/guest-witness-ports.ts'
 import { hostSpanOf, type HostOrderArm } from '../../support/host-order.ts'
+import { isMaskedWireValue, repeatsHeaderName } from '../../support/request-credentials.ts'
 import { before } from '../db-row-frame.ts'
 import type { HostOperands } from '../effects/algebraic-eval-effect.ts'
 import type {
   OrderSpan,
   QuotientCanary,
   QuotientRequest,
-  QuotientResponse,
 } from '../effects/observational-quotient-effect.ts'
 import {
   evaluateSqlCanaryBoundary,
   type SqlCanaryActorBoundary,
   type SqlCanaryInput,
   type SqlCanaryRejectCode,
+  type SqlCanaryResponse,
   type SqlCanarySnapshot,
 } from '../effects/sql-canary-boundary-effect.ts'
 
@@ -86,7 +87,7 @@ export interface SealedCanaryArm {
   readonly exchangeId: string
   readonly span: OrderSpan | null
   readonly request: QuotientRequest
-  readonly response: QuotientResponse
+  readonly response: SqlCanaryResponse
 }
 /** Every reason a round is refused: the effect's, or this adapter's own custody. */
 export type SqlCanaryRoundRejectCode =
@@ -152,8 +153,23 @@ const snapshotPlace = ({ span }: SqlCanarySnapshot): HostOrderArm => ({
 })
 const tick = (at: number): HostOrderArm => ({ span: hostSpanOf(at, at) })
 
+/** The recorded members of an exchange this adapter reads itself. */
+interface CanaryExchange {
+  readonly exchangeId: string
+  readonly requestHeaders?: Readonly<Record<string, string>> | null | undefined
+}
+/**
+ * Why the effect may not compare an exchange's headers, else `null`: a name sent twice has two readings, and a masked
+ * value was never read.
+ */
+function unreadHeaders(e: CanaryExchange): QuotientRequest | null {
+  const requestHeaders = e.requestHeaders ?? {}
+  if (repeatsHeaderName({ requestHeaders })) return { kind: 'contradicted' }
+  return Object.values(requestHeaders).some(isMaskedWireValue) ? { kind: 'truncated' } : null
+}
+
 /** Seals, orders and settles one canary round (module doc); pure. */
-export function settleSqlCanaryRound<E extends { readonly exchangeId: string }>(
+export function settleSqlCanaryRound<E extends CanaryExchange>(
   round: SqlCanaryRound<E>,
   seal: (e: E) => SealedCanaryArm | null,
 ): SqlCanarySettlement {
@@ -161,7 +177,11 @@ export function settleSqlCanaryRound<E extends { readonly exchangeId: string }>(
   if (table === null) return refuse('causal_spec_malformed', 'sql_canary_table_malformed')
   const arms: SealedCanaryArm[] = []
   const sealed = (e: E): SealedCanaryArm => {
-    const arm = seal(e) ?? { ...UNSEALED, exchangeId: e.exchangeId }
+    const whole = seal(e)
+    const arm =
+      whole === null
+        ? { ...UNSEALED, exchangeId: e.exchangeId }
+        : { ...whole, request: unreadHeaders(e) ?? whole.request }
     arms.push(arm)
     return arm
   }

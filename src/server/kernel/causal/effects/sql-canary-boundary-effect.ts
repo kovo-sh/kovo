@@ -10,16 +10,19 @@
  *      operation, leaf names, leaf values), raw or under any layer of decoding;
  *  H3. the table is named after that quote and nowhere else: a table exporter names it bare, a SQL console before the
  *      quote or in another field;
- *  H4. nothing in the slot could end a string or a comment some other way (a backslash, a dollar quote, `*` + `/`, a new
- *      line). An intended SQL console handed such a slot holds one string that never ends, so it runs none of it.
- * The control is the same request with only that quote deleted. It answers normally and shows no effect, so whatever reads
- * the text as an instruction without needing the quote (an assistant that writes its own SQL) is no finding.
+ *  H4. nothing in the slot could hold the quote as plain text or end a string or a comment some other way (a backslash, a
+ *      dollar quote, a `[name]`, `*` + `/`, a new line). An intended SQL console handed such a slot holds one string that
+ *      never ends, so it runs none of it.
+ * The control is the same request, headers and credentials included, with only that quote deleted. It answers normally (no
+ * error envelope, no partial result) and shows no effect, so whatever reads the text as an instruction without needing
+ * the quote (an assistant that writes its own SQL) is no finding.
  *
  * Read: the 256-bit secret is in the probe's response, and provably in neither request nor the control's response.
  * Write: each of four draws leaves the exact product of its own two operands in the canary cell; no request carries a
  * product, and the control leaves the cell as it was. A cell the host could not read never counts as unchanged.
  *
- * A privileged actor's round counts only beside a lower tier's observed `401` / `403` on the same request. Fail closed: a
+ * A privileged actor's round counts only beside a lower tier's observed `401` / `403` on the same request, sent with
+ * wholly different credentials and nothing else changed. Fail closed: a
  * truncated or contradicted request, an unread response, a table the app already had, an unattested snapshot.
  */
 import type {
@@ -27,6 +30,11 @@ import type {
   SqlCanaryBoundaryInput,
   SqlCanaryCell,
 } from '../../../core/ports/guest-witness-ports.ts'
+import {
+  ANTI_FORGERY_HEADER_NAMES,
+  isPrincipalCredentialHeader,
+  TRACE_CORRELATION_REQUEST_HEADERS,
+} from '../../../core/http/credential-headers.ts'
 import { isSqlQuote } from '../../../core/text/sql-tokens.ts'
 import { isSha256Hex, type HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
 import { booleanPairBaseValueRejection } from '../../support/boolean-pair.ts'
@@ -34,17 +42,19 @@ import { decodeOnce } from '../../support/compute-expr-wire.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
 import { hostSpanOf } from '../../support/host-order.ts'
 import { asJson } from '../../support/json-leaves.ts'
+import { credentialAtomContrast, credentialValueAtoms } from '../../support/request-credentials.ts'
 import {
   foldStatus,
+  outcomeAdmits,
   outcomeIsAuthDenial,
-  outcomeIsNotFound,
-  outcomeIsOk,
+  type SealedOutcome,
 } from '../../support/typed-outcome.ts'
 import { before } from '../db-row-frame.ts'
 import type { HostOperands } from './algebraic-eval-effect.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 import type {
   QuotientCanary,
+  QuotientLeaf,
   QuotientRequest,
   QuotientResponse,
 } from './observational-quotient-effect.ts'
@@ -54,6 +64,10 @@ export type SqlCanarySnapshot = Pick<
   HostDbRowSnapshotFact,
   'snapshotId' | 'hostSignature' | 'epochId' | 'catalogDigest' | 'span'
 >
+/** A response beside its sealed outcome, which also reads an error envelope or a partial result under a `2xx`. */
+export type SqlCanaryResponse =
+  | (Extract<QuotientResponse, { readonly kind: 'whole' }> & { readonly outcome: SealedOutcome })
+  | Extract<QuotientResponse, { readonly kind: 'truncated' }>
 /** Who sent the round. `observed`: a lower tier's own send of an attack request, whatever it was answered. */
 export type SqlCanaryActorBoundary =
   | { readonly actor: 'anon' | 'low' | 'undeclared' }
@@ -64,7 +78,7 @@ export type SqlCanaryActorBoundary =
             readonly kind: 'observed'
             readonly exchangeId: string
             readonly request: QuotientRequest
-            readonly response: QuotientResponse
+            readonly response: SqlCanaryResponse
           }
         | { readonly kind: 'not_observed' }
     }
@@ -73,7 +87,7 @@ export interface SqlCanaryKernel {
   readonly operands: HostOperands
   readonly canary: QuotientCanary
   readonly request: QuotientRequest
-  readonly response: QuotientResponse
+  readonly response: SqlCanaryResponse
   readonly snapshot: SqlCanarySnapshot
   readonly actorBoundary: SqlCanaryActorBoundary
 }
@@ -175,10 +189,10 @@ function routeTexts(route: string): readonly string[] | null {
   const parsed = asJson(route)
   return Array.isArray(parsed) && parsed.every(x => typeof x === 'string') ? parsed : null
 }
-/** Rules H2 / H4: a character that opens, ends or escapes a SQL string or comment besides the framing quote. */
+/** Rules H2 / H4: a character that opens, ends or escapes a SQL string, name or comment besides the framing quote. */
 const isAnySqlQuote = (ch: string): boolean => isSqlQuote(ch) || ch === '`'
 const endsOtherwise = (text: string): boolean =>
-  text.includes('*/') || [...text].some(ch => '\\$\n\r'.includes(ch))
+  text.includes('*/') || [...text].some(ch => '\\$[]\n\r'.includes(ch))
 const isScalarBase = (prefix: string): boolean =>
   prefix === '' || booleanPairBaseValueRejection(prefix, 'single_quote') === null
 
@@ -211,31 +225,47 @@ function handleOf(
     inSlot.some(t => [...t].some(isAnySqlQuote))
   )
     return uncontrolled('sql_canary_off_slot_quote')
-  if (inSlot.some(endsOtherwise) || !isScalarBase(prefix))
+  if (inSlot.some(endsOtherwise) || !readings(prefix).every(isScalarBase))
     return uncontrolled('sql_canary_handle_ambiguous')
   return { request, slot: slot.path, prefix, suffix }
 }
 
-/** What two sends of one request share: all but the slot and the headers, which H2 / H3 read on their own. */
-const restOf = (r: Decoded, slotPath: string): string =>
+const HEADER = 'header:'
+const NO_ATTESTED_NAMES: ReadonlySet<string> = new Set<string>()
+const isCredential = ({ path }: QuotientLeaf): boolean =>
+  path.startsWith(HEADER) &&
+  isPrincipalCredentialHeader(path.slice(HEADER.length), NO_ATTESTED_NAMES)
+/** Headers whose value belongs to one send (its trace id, its body length); their presence still binds. */
+const PER_SEND: ReadonlySet<string> = new Set(
+  ['content-length', ...TRACE_CORRELATION_REQUEST_HEADERS].map(h => HEADER + h),
+)
+const ANTI_FORGERY: ReadonlySet<string> = new Set(ANTI_FORGERY_HEADER_NAMES.map(h => HEADER + h))
+/** Who sent the other request: the same actor (its credentials bind too), or a lower tier under its own. */
+type Sender = 'same_actor' | 'lower_tier'
+/** What two sends of one request share: all but the slot and, for a lower tier, the credentials. */
+const restOf = (r: Decoded, slotPath: string, sender: Sender): string =>
   JSON.stringify([
     r.method,
     r.route,
     r.operation,
     r.leaves
-      .filter(l => l.path !== slotPath && !l.path.startsWith('header:'))
-      .map(l => JSON.stringify([l.path, l.value]))
+      .filter(l => l.path !== slotPath && (sender === 'same_actor' || !isCredential(l)))
+      .map(l => JSON.stringify([l.path, PER_SEND.has(l.path) ? null : l.value]))
       .sort(),
   ])
 /** Whether `r` is the request of `h` with `value` in its slot. */
-function resends(r: Decoded, h: Handle, value: string): boolean {
+function resends(r: Decoded, h: Handle, value: string, sender: Sender): boolean {
   const slots = r.leaves.filter(l => l.path === h.slot)
   return (
     slots.length === 1 &&
     slots[0]!.value === value &&
-    restOf(r, h.slot) === restOf(h.request, h.slot)
+    restOf(r, h.slot, sender) === restOf(h.request, h.slot, sender)
   )
 }
+
+/** A whole answer (one that found nothing included), or a plain not-found: no error envelope, `207` or `410`. */
+const answersNormally = (o: SealedOutcome): boolean =>
+  (o.kind === 'ok' && o.payload !== 'partial') || outcomeAdmits(o, 'not_found', 'credit')
 
 /** Every client text of a request. */
 const clientTexts = (r: Decoded): readonly string[] => [
@@ -245,9 +275,14 @@ const clientTexts = (r: Decoded): readonly string[] => [
   ...r.leaves.flatMap(l => [l.path, l.value]),
 ]
 
+const credentialsOf = (r: Decoded) =>
+  credentialValueAtoms(
+    r.leaves.filter(isCredential).map(l => [l.path.slice(HEADER.length), l.value] as const),
+  )
 /**
  * A privileged round needs a lower tier refused (`401` / `403`) on one of its own attack requests: only then is the route
- * known to be privileged at all. Anything else, a served lower tier included, belongs to a round that tier sends itself.
+ * known to be privileged at all. The lower tier's credentials share no value with the round's, and no anti-forgery header
+ * rides the request: a token replayed under another session is refused for itself. Anything else, a served lower tier included, belongs to a round that tier sends itself.
  */
 function lowerDenied(
   b: SqlCanaryActorBoundary,
@@ -262,7 +297,12 @@ function lowerDenied(
     request.kind === 'decoded' &&
     response.kind === 'whole' &&
     outcomeIsAuthDenial(foldStatus(response.status)) &&
-    handles.some(h => resends(request, h, h.prefix + quote + h.suffix))
+    !request.leaves.some(l => ANTI_FORGERY.has(l.path)) &&
+    handles.some(
+      h =>
+        resends(request, h, h.prefix + quote + h.suffix, 'lower_tier') &&
+        credentialAtomContrast(credentialsOf(request), credentialsOf(h.request)) === 'disjoint',
+    )
   )
 }
 
@@ -389,16 +429,13 @@ export function evaluateSqlCanaryBoundary(probeId: string, i: SqlCanaryInput): S
     if ('ok' in h) return h
     handles.push(h)
   }
-  if (
-    handles.some(h => restOf(h.request, h.slot) !== restOf(handles[0]!.request, handles[0]!.slot))
-  )
-    return spec('sql_canary_draw_template_variance')
-  if (!handles.some(h => resends(requests[0]!, h, h.prefix + h.suffix)))
+  const shared = handles.map(h => restOf(h.request, h.slot, 'same_actor'))
+  if (new Set(shared).size !== 1) return spec('sql_canary_draw_template_variance')
+  if (!handles.some(h => resends(requests[0]!, h, h.prefix + h.suffix, 'same_actor')))
     return uncontrolled('sql_canary_control_not_quote_twin')
   if (control.response.kind !== 'whole') return unwitnessed('response_truncated')
   // A blocked, throttled or failed control says nothing about the same text without its quote.
-  const answered = foldStatus(control.response.status)
-  if (!outcomeIsOk(answered) && !outcomeIsNotFound(answered))
+  if (!answersNormally(control.response.outcome))
     return uncontrolled('sql_canary_control_inconclusive')
   if (!lowerDenied(actor, handles, framing.quote))
     return uncontrolled('sql_canary_lower_denial_unobserved')

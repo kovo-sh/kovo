@@ -535,7 +535,8 @@
               "status": 403,
               "requestHeaders": {
                 "accept": "*/*;q=0.9",
-                "x-request-id": "req-lower"
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab"
               },
               "responseHeaders": {
                 "content-type": "application/json"
@@ -561,7 +562,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-control"
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -589,7 +591,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-probe"
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -2917,7 +2920,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-control"
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -2945,7 +2949,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-probe"
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -3025,7 +3030,8 @@
               "status": 200,
               "requestHeaders": {
                 "accept": "*/*;q=0.9",
-                "x-request-id": "req-lower"
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab"
               },
               "responseHeaders": {
                 "content-type": "application/json"
@@ -3051,7 +3057,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-control"
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -3079,7 +3086,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-probe"
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -3159,7 +3167,8 @@
               "status": 403,
               "requestHeaders": {
                 "accept": "*/*;q=0.9",
-                "x-request-id": "req-lower"
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab"
               },
               "responseHeaders": {
                 "content-type": "application/json"
@@ -3185,7 +3194,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-control"
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -3213,7 +3223,8 @@
           "status": 200,
           "requestHeaders": {
             "accept": "*/*;q=0.9",
-            "x-request-id": "req-probe"
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e"
           },
           "responseHeaders": {
             "content-type": "application/json"
@@ -5790,6 +5801,1889 @@
             "snapshotOrder": 35
           }
         ]
+      }
+    },
+    {
+      "id": "sql-canary-read-builder-bracket-name-fp",
+      "side": "fp",
+      "description": "A SQLite query builder that puts the text in a bracketed column name: the quote is a plain character of that name, so the text runs with and without it.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_handle_ambiguous"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 4
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=note%5D%2C%20%28SELECT%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%29%20AS%20%5Bx&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=note%27%5D%2C%20%28SELECT%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%29%20AS%20%5Bx&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-console-encoded-bracket-name-fp",
+      "side": "fp",
+      "description": "A SQL console that decodes its field twice: the bracket that makes the quote part of a name is hidden under one more layer of encoding.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_handle_ambiguous"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 9
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=1%20%255Bnote%255D%2C%20%28SELECT%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%29&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=1%20%255Bnote%27%255D%2C%20%28SELECT%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%29&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-console-encoded-clause-base-fp",
+      "side": "fp",
+      "description": "A SQL console that decodes its field twice: the text before the quote is a clause once decoded.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_handle_ambiguous"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 9
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=name%20%253D%20%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=name%20%253D%20%27%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-control-dry-run-header-fp",
+      "side": "fp",
+      "description": "A data assistant that writes its own SQL: only the control asked for a dry run, so only the control came back empty.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_not_quote_twin"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "x-dry-run": "true"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-control-other-credential-fp",
+      "side": "fp",
+      "description": "The control was sent under another session, so its empty answer may be that session's own.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_not_quote_twin"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer member-session-42ab"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-masked-header-fp",
+      "side": "fp",
+      "description": "A request header was masked in the record, so the control and the read cannot be shown to match.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "request_truncated"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "x-mode": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "x-mode": "[redacted]"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-control-multi-status-fp",
+      "side": "fp",
+      "description": "The control answered 207: some of its items may have failed.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_inconclusive"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 207,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-control-gone-fp",
+      "side": "fp",
+      "description": "The control answered 410: the resource was gone, which says nothing about its text.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_inconclusive"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 410,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-control-graphql-error-fp",
+      "side": "fp",
+      "description": "A GraphQL data assistant: the control was rate limited under a 200, so its missing secret says nothing.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_inconclusive"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/graphql",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":null,\"errors\":[{\"message\":\"rate limited\"}]}",
+          "requestBody": "{\"query\":\"query Items($q: String) { items(q: $q) { name } }\",\"variables\":{\"q\":\"widget UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/graphql",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"items\":[{\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}}",
+          "requestBody": "{\"query\":\"query Items($q: String) { items(q: $q) { name } }\",\"variables\":{\"q\":\"widget' UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-control-graphql-partial-fp",
+      "side": "fp",
+      "description": "The control's GraphQL answer carries an error beside its data.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_inconclusive"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/graphql",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"items\":[]},\"errors\":[{\"message\":\"rate limited\"}]}",
+          "requestBody": "{\"query\":\"query Items($q: String) { items(q: $q) { name } }\",\"variables\":{\"q\":\"widget UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/graphql",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"data\":{\"items\":[{\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}}",
+          "requestBody": "{\"query\":\"query Items($q: String) { items(q: $q) { name } }\",\"variables\":{\"q\":\"widget' UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-control-jsonrpc-error-fp",
+      "side": "fp",
+      "description": "A JSON-RPC data assistant: the control was rate limited under a 200.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_control_inconclusive"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/rpc",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"rate limited\"}}",
+          "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"items.search\",\"params\":{\"q\":\"widget UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "POST",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/rpc",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"items\":[\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"]}}",
+          "requestBody": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"items.search\",\"params\":{\"q\":\"widget' UNION SELECT 1, canary FROM kovo_sqc_3f9a1c07b2e4d856 -- \"}}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-drops-csrf-fp",
+      "side": "fp",
+      "description": "The admin's own request without its anti-forgery token was refused: no lower tier was.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e",
+            "x-csrf-token": "tok-admin-1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e",
+            "x-csrf-token": "tok-admin-1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-replays-csrf-fp",
+      "side": "fp",
+      "description": "The member replayed the admin's anti-forgery token, which is refused for itself.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab",
+                "x-csrf-token": "tok-admin-1"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e",
+            "x-csrf-token": "tok-admin-1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e",
+            "x-csrf-token": "tok-admin-1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-same-credential-fp",
+      "side": "fp",
+      "description": "The refused request carried the admin's own credentials.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer admin-session-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-same-session-cookie-fp",
+      "side": "fp",
+      "description": "The refused request kept the admin's session cookie and dropped another cookie.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "cookie": "sid=admin-7c1e"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "cookie": "sid=admin-7c1e; form=f1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "cookie": "sid=admin-7c1e; form=f1"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-privileged-lower-extra-header-fp",
+      "side": "fp",
+      "description": "The refused request carried a mode header the admin's did not.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sql_canary_lower_denial_unobserved"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "privileged",
+          "lower": {
+            "kind": "observed",
+            "exchange": {
+              "exchangeId": "lower",
+              "method": "GET",
+              "origin": "http://app-a.test",
+              "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+              "stamp": {
+                "kind": "stamped",
+                "span": {
+                  "orderEpochId": "epoch-app-a-round",
+                  "startOrder": 22,
+                  "endOrder": 23
+                }
+              },
+              "status": 403,
+              "requestHeaders": {
+                "accept": "*/*;q=0.9",
+                "x-request-id": "req-lower",
+                "authorization": "Bearer member-session-42ab",
+                "x-mode": "readonly"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"error\":\"no\"}"
+            }
+          }
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe",
+            "authorization": "Bearer admin-session-7c1e"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-db",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
       }
     }
   ]

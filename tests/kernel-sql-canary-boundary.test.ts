@@ -136,6 +136,29 @@ describe('SQL canary boundary: one edit away from a confirming round', () => {
     header.probe.requestHeaders = { cookie: "name=O'Brien" }
     assert.equal(codeOf(header), 'sql_canary_off_slot_quote')
   })
+  it('a header the control or a draw changes breaks the twin; a trace id does not', () => {
+    for (const side of ['control', 'probe'] as const) {
+      const r = readRound()
+      r[side].requestHeaders = { ...r[side].requestHeaders, 'x-dry-run': 'true' }
+      assert.equal(codeOf(r), 'sql_canary_control_not_quote_twin', side)
+      const untraced = readRound()
+      untraced[side].requestHeaders = { accept: '*/*;q=0.9' }
+      assert.equal(codeOf(untraced), 'sql_canary_control_not_quote_twin', side)
+    }
+    const twice = readRound()
+    twice.probe.requestHeaders = { ...twice.probe.requestHeaders, Accept: 'text/html' }
+    assert.equal(codeOf(twice), 'request_contradicted')
+    const draw = writeRound()
+    draw.draws[2].exchange.requestHeaders = { accept: '*/*;q=0.9', 'x-mode': 'live' }
+    assert.equal(codeOf(draw), 'sql_canary_draw_template_variance')
+  })
+  it('TP twin: a GraphQL control that answered with no error confirms', () => {
+    for (const id of ['graphql-error', 'graphql-partial']) {
+      const r = pinned(`sql-canary-read-control-${id}-fp`) as Mutable<ReadRound>
+      r.control.responseBody = '{"data":{"items":[]}}'
+      assert.equal(codeOf(r), 'confirmed')
+    }
+  })
   it('the table named in another spelling or plane is outside the handle', () => {
     const r = readRound()
     r.probe.requestHeaders = { 'x-table': r.table.toUpperCase() }
@@ -188,6 +211,7 @@ const HANDLERS = {
   escaped: (db, q) =>
     rows(db, `SELECT id, name FROM items WHERE name = '${q.replaceAll("'", "''")}'`),
   console: (db, q) => rows(db, q),
+  bracket_name: (db, q) => rows(db, `SELECT id, name AS [${q}] FROM items`),
   where_console: (db, q) => rows(db, `SELECT id, name FROM items WHERE ${q}`),
   table_exporter: (db, q) => rows(db, `SELECT * FROM "${q.replaceAll('"', '""')}"`),
 } as const satisfies Record<string, Handler>

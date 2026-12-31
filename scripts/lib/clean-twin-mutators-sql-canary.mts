@@ -9,7 +9,10 @@
  *   - `table_in_app`: the app already had the table before the plant;
  *   - `value_sent`: the client sent the secret, or a product, itself;
  *   - `quoteless_control`: the same text without its quote has the same effect (a tool that writes its own SQL);
- *   - `privileged_actor`: an admin sent the round and no lower tier was seen refused.
+ *   - `control_header` / `control_multi_status`: the control asked for something else, or was only partly answered;
+ *   - `bracket_name`: the text sits in a `[name]`, where the quote is a plain character;
+ *   - `privileged_actor`: an admin sent the round and no lower tier was seen refused;
+ *   - `lower_is_same_actor`: the refused request carried the admin's own credentials.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'sql_canary', input: <SqlCanaryRound> }`, seeded by
  * `clean-twin-corpus-sql-containment-seeds.mts` and replayed in the scoped `sql-canary` lane.
@@ -39,7 +42,11 @@ const SQL_CANARY_VARIANTS = {
     'table_in_app',
     'value_sent',
     'quoteless_control',
+    'control_header',
+    'control_multi_status',
+    'bracket_name',
     'privileged_actor',
+    'lower_is_same_actor',
   ],
 } as const
 type MutatorName = keyof typeof SQL_CANARY_VARIANTS
@@ -111,6 +118,38 @@ function rewritten(round: Rec, variant: Variant): Rec | string {
       if (!read) return { ...round, postControlCanaryCell: recs(draws)[0]?.postCanaryCell }
       if (!isRec(probe) || !isRec(control)) return 'no probe or control'
       return { ...round, control: { ...control, responseBody: probe.responseBody } }
+    case 'control_header':
+      if (!isRec(control)) return 'no control'
+      return {
+        ...round,
+        control: {
+          ...control,
+          requestHeaders: {
+            ...(isRec(control.requestHeaders) ? control.requestHeaders : {}),
+            'x-dry-run': 'true',
+          },
+        },
+      }
+    case 'control_multi_status':
+      return isRec(control) ? { ...round, control: { ...control, status: 207 } } : 'no control'
+    case 'bracket_name':
+      // The slot closes a `[name]` its builder opened.
+      return withExchanges(round, e => {
+        const closed = (v: unknown): unknown =>
+          typeof v === 'string' ? v.replace(String(table), `${String(table)}]`) : v
+        return {
+          ...e,
+          pathAndQuery: closed(e.pathAndQuery),
+          ...(e.requestBody === undefined ? {} : { requestBody: closed(e.requestBody) }),
+        }
+      })
+    case 'lower_is_same_actor': {
+      const { actor } = round
+      if (!isRec(actor) || !isRec(actor.lower) || !isRec(actor.lower.exchange) || !isRec(control))
+        return 'no lower tier send'
+      const exchange = { ...actor.lower.exchange, requestHeaders: control.requestHeaders }
+      return { ...round, actor: { ...actor, lower: { ...actor.lower, exchange } } }
+    }
     case 'privileged_actor':
       return { ...round, actor: { actor: 'privileged', lower: { kind: 'not_observed' } } }
     default:

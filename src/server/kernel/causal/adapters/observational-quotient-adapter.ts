@@ -69,6 +69,7 @@ import type { EvidenceView } from '../../evidence-view/types.ts'
 import {
   exchangeNamesCreatedLocation,
   foldOutcome,
+  foldSealedOutcome,
   outcomeIsOk,
   type OutcomeExchange,
 } from '../../support/typed-outcome.ts'
@@ -78,6 +79,7 @@ import {
   settleSqlCanaryRound,
   sqlCanaryProbeOf,
   sqlCanaryProofText,
+  type SealedCanaryArm,
   type SqlCanaryRound,
 } from './sql-canary-adapter.ts'
 
@@ -614,19 +616,29 @@ function settleSqlContainmentRound(input: SqlContainmentRound): QueryDiffVerdict
   )
 }
 
-/** Settles one out-of-scope SQL canary round (`sql-canary-adapter.ts`), each exchange sealed as a containment probe is. */
+/** One canary exchange's response beside its sealed outcome; one with two readings is credited with neither. */
+function sealedCanaryResponse(
+  view: EvidenceView,
+  e: QueryDiffExchange,
+): SealedCanaryArm['response'] {
+  const response = sealedQuotientResponse(view, e)
+  const ref = view.ref(e.exchangeId)
+  return response === 'contradicted' || response.kind === 'truncated' || 'kind' in ref
+    ? { kind: 'truncated' }
+    : { ...response, outcome: foldSealedOutcome(view, ref) }
+}
+
+/** Settles one out-of-scope SQL canary round (`sql-canary-adapter.ts`), each exchange sealed on its own. */
 function settleCanary(input: SqlCanaryRound<QueryDiffExchange>): QueryDiffVerdict {
   const { verdict, reject } = verdictsOf(input.vulnClass, sqlCanaryProbeOf(input).exchangeId)
   const r = settleSqlCanaryRound(input, e => {
     const view = viewOf([e])
     if (view === null) return null
-    const response = sealedQuotientResponse(view, e)
     return {
       exchangeId: e.exchangeId,
       span: spanOf(e),
       request: sealedQuotientRequest(view, e, NO_UNSLOTTED_HEADERS),
-      // A response with two readings is credited with neither: `response_truncated`.
-      response: response === 'contradicted' ? UNREAD_RESPONSE : response,
+      response: sealedCanaryResponse(view, e),
     }
   })
   if (!r.ok) return reject(r)
