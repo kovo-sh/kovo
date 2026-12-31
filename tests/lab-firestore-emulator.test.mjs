@@ -231,7 +231,12 @@ test('the download of another lab is removed only when nobody starts it any more
   })
   for (const [what, looks, options, removed] of [
     ['its Kovo is there and slow to start it', slow, {}, []],
-    ['its Kovo was stopped before it started it', slow, { maker: own => ({ ...own, pid: gone }) }, ['a1']],
+    [
+      'its Kovo was stopped before it started it',
+      slow,
+      { maker: own => ({ ...own, pid: gone }) },
+      ['a1'],
+    ],
     ['another process has the number of its Kovo', slow, { maker: recycled }, ['a1']],
     ['nobody knows who made it', slow, { maker: () => null }, []],
     [

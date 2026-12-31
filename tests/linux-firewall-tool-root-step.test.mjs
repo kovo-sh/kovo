@@ -126,7 +126,8 @@ for (const [manager, install] of [
 
     const script = contents.get(p.enableScript)
     assert.ok(script.includes(`${install.join('\n')}\n`), script)
-    if (manager === 'apt-get') assert.match(script, /^kovo_hint='.*could not install package nftables/m)
+    if (manager === 'apt-get')
+      assert.match(script, /^kovo_hint='.*could not install package nftables/m)
     assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
 
     assert.equal(contents.get(p.rootLedger), '', 'an offer records nothing')

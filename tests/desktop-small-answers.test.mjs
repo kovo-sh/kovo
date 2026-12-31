@@ -94,7 +94,9 @@ async function runScript(t, script, { busy = 0, install }) {
   const res = await spawnAsync(t, '/bin/sh', ['-c', script.replaceAll('/fake-home', dir)], {
     ...{ cwd: dir, env: { PATH: `${bin}:/usr/bin:/bin` }, signal: t.signal },
   })
-  const [ran, ended, ledger] = [log, enableEnded, rootLedger].map(file => readFileSync(file, 'utf8'))
+  const [ran, ended, ledger] = [log, enableEnded, rootLedger].map(file =>
+    readFileSync(file, 'utf8'),
+  )
   return { ...res, ran: ran.trim().split('\n'), ended, ledger }
 }
 

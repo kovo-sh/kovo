@@ -217,7 +217,8 @@ function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | nul
     const texts = entries.map(textsOf)
     const named = texts.map(entry => entry.some(({ text }) => names(text)))
     const people = texts.map(
-      (entry, at) => !named[at] && entry.some(({ text }) => oneLine(text).split(' ').some(isAddress)),
+      (entry, at) =>
+        !named[at] && entry.some(({ text }) => oneLine(text).split(' ').some(isAddress)),
     )
     const onlyNamesIt = texts.every((entry, at) => {
       if (!named[at]) return true
