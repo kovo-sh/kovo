@@ -201,7 +201,7 @@ function executedFieldKeysOf(opId: string, basis: GraphqlAnswerBasis): readonly 
   return selected.filter(key => executed.has(`gql:${key}`))
 }
 
-/** Credit each served root of a compound request without attributing whole-response canaries or inputs to it. */
+/** Credit served roots without attributing whole-response canaries or inputs to them. */
 function recordGraphqlMemberAnswers(
   ledger: RunSurfaceLedger,
   sighting: SurfaceExchange,
@@ -210,13 +210,19 @@ function recordGraphqlMemberAnswers(
   const { path, opId } = splitOperationSuffix(sighting.path)
   for (const member of members) {
     if (member === opId) continue
-    ledger.recordExchange({
+    const answer = {
       ...sighting,
       path: withOperationSuffix(path, member),
       graphqlErrors: undefined,
       attestedOwners: [],
       wireObservedServedIdParams: [],
-    })
+    }
+    // The compound row already records a partial answer. Update a root only if it has its own row.
+    if (sighting.graphqlErrors?.kind === 'partial') {
+      const root = ledger.identityOf(answer)
+      if (root.kind === 'rejected' || ledger.operation(root.identity.key) === null) continue
+    }
+    ledger.recordExchange(answer)
   }
 }
 
