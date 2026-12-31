@@ -977,3 +977,43 @@ test('scan in a lab repo defaults to the lab project and lists its personas for 
   assert.match(env.data.message, /--persona <handle>/)
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.approvedPersonaIds, undefined)
 })
+
+test('persona test names the calls of the Auth0 tenant that the lab does not have', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  mkdirSync(join(repo, '.kovo'))
+  const auth0 = {
+    domain: 'app-a.eu.auth0.com',
+    clients: [{ name: 'web', redirectUris: ['/auth/callback'] }],
+  }
+  const accounts = [{ email: 'alice@app-a.test', password: 'lab-alice' }]
+  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify({ signIn: { auth0, accounts } }))
+  const at = 'kovo-ext: Auth0 stand-in: '
+  const log = [
+    `${at}GET /api/v2/users/auth0%7Calice/organizations is not in the lab (404)`,
+    `${at}GET /api/v2/users/auth0%7Cbob/organizations is not in the lab (404)`,
+    `${at}GET /authorize refused (302 login_required)`,
+  ]
+  let answer = { code: 0, stdout: `${log.join('\n')}\n`, stderr: '' }
+  const asked: string[] = []
+  const runner = async (_cmd: string, args: string[]) => {
+    if (args.includes('logs')) {
+      asked.push(args.join(' '))
+      return answer
+    }
+    return { code: 0, stdout: args.includes('ps') ? 'c-ext\n' : '', stderr: '' }
+  }
+  const test = async () =>
+    JSON.parse(
+      (await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)], { runner })).stdout,
+    )
+  const named = await test()
+  assert.equal(named.status, 'ok')
+  assert.deepEqual(named.data.missingTenantCalls, ['GET /api/v2/users/<id>/organizations'])
+  assert.match(named.data.message, /does not have: GET \/api\/v2\/users\/<id>\/organizations\. /)
+  assert.match(asked[0] ?? '', /logs --since 2026-12-01T00:00:00\.000Z c-ext$/)
+
+  answer = { code: 1, stdout: '', stderr: 'Cannot connect to the Docker daemon' }
+  const unread = await test()
+  assert.match(unread.data.message, /could not read which calls .* \(Cannot connect to the Docker/)
+})

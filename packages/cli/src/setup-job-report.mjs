@@ -435,7 +435,8 @@ export function labData(result) {
     case 'failed': {
       const health = {
         healthy: result.kind === 'ready',
-        services: result.services.map(({ name, healthy }) => ({ name, healthy })),
+        services: result.services.map((/** @type {import('./lab-boot-result.mjs').FailedLabService} */ { name, healthy, check }) =>
+          ({ name, healthy, ...(check === undefined ? {} : { check }) })),
       }
       if (result.kind === 'ready')
         return {

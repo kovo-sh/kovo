@@ -35,9 +35,13 @@ const HEALTHY = { db: { condition: 'service_healthy' } }
 
 /**
  * Diagnose a failed start. `logs`: per service, lines as `[time, text]`; `states`: per service, what differs from a database
- * that runs and is healthy and an app that exited; `started`: when each container last started.
+ * that runs and is healthy and an app that exited; `started`: when each container last started; `checks`: per service, what Docker
+ * keeps of its health check.
  */
-async function failedStart(t, { services, logs, states = {}, started = {}, since = SINCE }) {
+async function failedStart(
+  t,
+  { services, logs, states = {}, started = {}, since = SINCE, checks = {}, secrets = [] },
+) {
   const home = mkdtempSync(join(tmpdir(), 'kovo-start-cause-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const names = Object.keys(services)
@@ -65,6 +69,8 @@ async function failedStart(t, { services, logs, states = {}, started = {}, since
           .map(r => [r.Service, r.State, r.ExitCode, started[r.Service] ?? NOW, NOW].join(' '))
           .join('\n'),
       )
+    if (cmd.includes('.State.Health'))
+      return ok(JSON.stringify(checks[names[Number(args.at(-1).slice(2))]] ?? null))
     if (cmd.includes('.Config.ExposedPorts')) {
       const at = Number(args.at(-1).slice(2))
       const networks = { [`${PROJECT}_default`]: { IPAddress: `10.9.8.${at + 2}` } }
@@ -77,7 +83,7 @@ async function failedStart(t, { services, logs, states = {}, started = {}, since
     ...{
       override: '{"services":{}}',
       lab: compose,
-      secrets: { lab: [], clerk: [], clerkFrom: '' },
+      secrets: { lab: secrets, clerk: [], clerkFrom: '' },
     },
     up: {
       ...{ code: 1, stdout: '', refused: { kind: 'none', port: null } },
@@ -97,6 +103,45 @@ async function failedStart(t, { services, logs, states = {}, started = {}, since
 
 const web = (more = {}) => ({ image: 'app-a', depends_on: HEALTHY, ...more })
 const says = (...lines) => ({ web: lines.map(line => [NOW, line]) })
+
+// ---- 0. A health check that fails beside an app that runs well ----
+
+test('a failed health check says itself why, without a secret, a mail address or half a secret', async t => {
+  const secret = 'made-up-value-0123456789'
+  const answer = async (Output, ExitCode = 1) => {
+    const { result } = await failedStart(t, {
+      services: { web: web() },
+      logs: says('ready on http://0.0.0.0:3000'),
+      states: { web: { State: 'running', Health: 'unhealthy', ExitCode: 0 } },
+      checks: {
+        web: { Status: 'unhealthy', Log: [{ ExitCode: 1, Output: 'older' }, { ExitCode, Output }] },
+      },
+      secrets: [{ name: 'APP_KEY', value: secret }],
+    })
+    const data = labData({ ...result, kind: 'failed', blockedHosts: [] })
+    return { hint: result.hint, health: data.health, all: JSON.stringify(data) + result.hint }
+  }
+  const round = await answer('/bin/sh: hostname: command not found\n', 127)
+  assert.deepEqual(round.health.services, [
+    {
+      name: 'web',
+      healthy: false,
+      check: { exitCode: 127, output: ['/bin/sh: hostname: command not found'] },
+    },
+  ])
+  assert.match(
+    round.hint,
+    /The health check of web failed \(exit code 127\) and said "\/bin\/sh: hostname: command not found"\. Fix .* using that and the log tails/,
+  )
+
+  const told = await answer(`GET /health?k=${secret} for ada%40app-a.test and bob@app-b.test`)
+  assert.match(told.hint, /\[APP_KEY from \.kovo\/\.env\] for \[mail address\] and \[mail address\]/)
+  assert.ok(!told.all.includes(secret) && !told.all.includes('app-a.test'), told.all)
+
+  // Docker cuts the output inside the secret.
+  const cut = await answer(`${'x '.repeat(2043)}${secret.slice(0, 10)}...`)
+  assert.ok(!cut.all.includes(secret.slice(0, 10)), cut.all.slice(-300))
+})
 
 // ---- 1. A database that is called ready too early ----
 

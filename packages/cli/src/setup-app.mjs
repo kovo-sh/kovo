@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
+import { appFolderHere } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { currentPlace, folderPlace, placeRefusal } from './folder-place.mjs'
 import { httpRequest } from './http.mjs'
@@ -169,8 +170,8 @@ async function matches(ctx, choice, app, gitTopLevel, known) {
     case 'folder':
       return app.kind !== 'url' && app.path === known(resolve(/** @type {any} */ (ctx).cwd, choice.path))
     case 'current': {
-      const top = await gitTopLevel(ctx)
-      return app.kind !== 'url' && top !== null && app.path === known(top)
+      const here = await appFolderHere(/** @type {any} */ (ctx), gitTopLevel)
+      return app.kind !== 'url' && here !== null && app.path === known(here)
     }
     default:
       throw new CliError('Unexpected app option.')

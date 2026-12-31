@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { gitTopLevel } from '../packages/cli/src/app-pick.mjs'
 import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
 import { rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
 import { labForCwd, resolveProject } from '../packages/cli/src/project-resolve.mjs'
@@ -176,4 +177,22 @@ test('clean twin: another folder of the same name is another app, also where the
     h.calls.filter(call => call.startsWith('stop_lab')),
     [`stop_lab:${labProjectName(h.repo)}`],
   )
+})
+
+test('one app of a big repository: --app-current and the lab commands take its folder once it has a lab file', async t => {
+  const h = computer(t)
+  const shop = join(h.repo, 'examples', 'shop')
+  mkdirSync(join(shop, '.kovo'), { recursive: true })
+  const taken = async () => {
+    const said = await h.cli(['lab', 'boot', '--plan', '--service', 'web', '--port', '3000', '--json'], {
+      cwd: shop,
+      setup: { gitTopLevel },
+    })
+    await h.cli([...SETUP, '--app-current'], { cwd: shop, setup: { gitTopLevel } })
+    return [said.data.labRepo.path, h.state().app]
+  }
+  assert.deepEqual(await taken(), [h.repo, { kind: 'repo', path: h.repo }])
+  // The root is the chosen app now: the same option means the folder from here on.
+  writeFileSync(join(shop, '.kovo', 'lab.compose.yml'), 'services: {}\n')
+  assert.deepEqual(await taken(), [shop, { kind: 'folder', path: shop }])
 })
