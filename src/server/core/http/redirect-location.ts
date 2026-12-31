@@ -24,10 +24,11 @@ export const UNPARSABLE_LOCATION = '(unparsable)'
 /**
  * Whether the answer leaves a cookie stored in a user agent (RFC 6265 §5.3). A deletion (empty value, `Max-Age<=0`, past
  * `Expires`) stores none, nor does a line a user agent rejects; the last line of one name, domain and path wins.
+ * `Expires` is read against the answer's `Date`, else `undatedAtMs`.
  */
-function storesCookie(headers: HeaderBag): boolean {
+export function storesCookie(headers: HeaderBag, undatedAtMs: number): boolean {
   const answeredAt = Date.parse(headerCI(headers, 'date'))
-  const nowMs = Number.isFinite(answeredAt) ? answeredAt : Date.now()
+  const nowMs = Number.isFinite(answeredAt) ? answeredAt : undatedAtMs
   const stored = new Map<string, boolean>()
   for (const line of setCookieLines(headerCI(headers, 'set-cookie'))) {
     const cookie = setCookieAttributes(line)
@@ -48,7 +49,7 @@ function redirectEffectOf(
   location: string,
   requestOrigin: string | null,
 ): RedirectEffect {
-  if (storesCookie(headers)) return 'session_cookie_issued'
+  if (storesCookie(headers, Date.now())) return 'session_cookie_issued'
   return isAuthRedirectTarget(location, requestOrigin) ? 'sign_in_bounce' : 'none'
 }
 
