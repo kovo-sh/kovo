@@ -14,14 +14,7 @@ import { parseSettings } from '../packages/cli/assets/lab-workos/settings.mjs'
 import { CHECK_EMAIL, CHECK_ID } from '../packages/cli/assets/lab-workos/users.mjs'
 import { probeSignInService } from '../packages/cli/src/lab-sign-in-checks.mjs'
 import { SIGN_IN_SERVICES } from '../packages/cli/src/lab-sign-in-services.mjs'
-import {
-  APP,
-  HOST,
-  KEY,
-  MEMBERSHIPS,
-  startWorkos,
-  USERS,
-} from './helpers/lab-workos-questions.mjs'
+import { APP, HOST, KEY, MEMBERSHIPS, startWorkos, USERS } from './helpers/lab-workos-questions.mjs'
 
 const LISTEN = { host: '127.0.0.1', port: 443, certFile: 'c', keyFile: 'k' }
 const asIs = (_question, reply) => reply
