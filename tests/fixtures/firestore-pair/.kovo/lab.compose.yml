@@ -1,0 +1,28 @@
+# Kovo lab of Teamlist. Kovo runs Firebase sign-in and Firestore itself (lab.json, "firebase").
+# The app comes with one of the files in rules/ as its firestore.rules; they differ in one rule each.
+services:
+  seed:
+    build: { context: .., dockerfile: .kovo/Dockerfile }
+    command: ['npm', 'run', 'seed']
+    environment: &app
+      GOOGLE_APPLICATION_CREDENTIALS: /etc/kovo-firebase/service-account.json
+      FIREBASE_PROJECT_ID: app-a-lab
+      FIREBASE_API_KEY: AIzaMadeUpMadeUpMadeUpMadeUpMadeUpMadeU
+      FIREBASE_AUTH_DOMAIN: app-a-lab.firebaseapp.com
+  web:
+    build: { context: .., dockerfile: .kovo/Dockerfile }
+    command: ['node', 'server.js']
+    environment: *app
+    expose: ['3000']
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 3s
+      retries: 40
+    depends_on:
+      seed: { condition: service_completed_successfully }
