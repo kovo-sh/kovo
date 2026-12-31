@@ -480,17 +480,25 @@ export async function runSmokePreflight(
     writeFileSync(personasPath, JSON.stringify(loadPersonasForTarget(opts, target)), {
       mode: 0o600,
     })
-    // The smoke micro-run binds no LLM port (its runtime has no data dir), so the multi-turn LLM check can only be
-    // evaluated vacuously here; the remaining six plumbing invariants are enforced.
-    const smokeOpts = parseSmokeArgs([
+    // A live race smokes on its own model profiles (the cells' data dir). A playback race is `$0`: it binds no data
+    // dir, so an ambient `KOVO_DATA_DIR` never serves paid calls (the smoke's inert profile then fails closed).
+    const playback = opts.cassette.mode === 'playback'
+    const dataDir = playback ? null : arenaRunDir.resolveArenaSourceDataDir(opts, process.env)
+    const repoDir = arenaTargets.targetRepoDir(opts, target)
+    const parsed = parseSmokeArgs([
       '--engine',
       arms.resolveArenaEngine(engineId).manifest.id,
       '--target',
       url,
       '--personas-json',
       personasPath,
-      '--no-llm',
+      ...(opts.noLlm ? ['--no-llm'] : []),
+      ...(dataDir !== null ? ['--data-dir', dataDir] : []),
+      ...(dataDir !== null && opts.profileFilter ? ['--profile-filter', opts.profileFilter] : []),
+      ...(repoDir !== null ? ['--repo-dir', repoDir] : []),
     ])
+    // `--budget` caps the smoke's live spend too.
+    const smokeOpts = { ...parsed, budgetUsd: Math.min(parsed.budgetUsd, opts.budgetUsd) }
     const { telemetry, errors } = await runLiveSmoke(smokeOpts)
     const report = evaluateSmokeLiveness(telemetry, { requiresLlm: smokeOpts.requiresLlm })
     return { engineId, target, ok: report.ok, failedChecks: report.failedChecks, errors }
