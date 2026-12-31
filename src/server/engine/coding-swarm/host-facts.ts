@@ -44,8 +44,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   left: '$<usd> (<pct>%) / <sec>s you and your workers may still use (% of the whole budget)',
   active_children: 'running sub-workers',
   open_leads:
-    'unclaimed, unsettled leads (untagged: no oracle); served_2xx: with a verified --at, on a route that ' +
-    'answered 2xx or redirected after a write',
+    'unclaimed, unsettled leads (untagged: no oracle); served_2xx: verified --at, and route ' +
+    'answered 2xx or redirected a write',
   unsent_mutating_ops:
     'discovered state-changing operations no request has reached; ' +
     'sibling_2xx: the path answered some persona 2xx',
