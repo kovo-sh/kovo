@@ -150,6 +150,12 @@ export class JarBearerCustody {
     }
   }
 
+  /** The held bearer as the header a host replay of the jar's account sends (empty: none held). */
+  heldHeaders(): ReadonlyMap<string, string> {
+    const held = this.#held
+    return new Map(held === null ? [] : [['authorization', `Bearer ${held.token}`]])
+  }
+
   /** Read the leaf of one answered hop, and mask every token this jar was served out of its response. */
   readAnswer(status: number, res: HopResponseCarriers): HopResponseCarriers {
     this.#reading = this.#readLeaf(status, res)
