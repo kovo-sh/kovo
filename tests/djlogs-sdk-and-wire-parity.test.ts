@@ -37,6 +37,7 @@ import {
   proveHostTestPorts,
   testCredentialFingerprint,
 } from './helpers/prove-host-test-ports.ts'
+import { putUp } from './helpers/lab-states.ts'
 
 const ALICE_PASSWORD = 'Pa55-w0rd-alice-7731xq'
 const PRINCIPAL_B_CANARY = 'kovo_tc_b71c4d8e9f3a'
@@ -592,7 +593,7 @@ describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => 
     // The boot's (never-listening) host forwarder; stopRun closes it, the explicit teardown drops any socket.
     const forwarder = createServer()
     t.after(() => forwarder.closeAllConnections())
-    runner.supervisor.registerActiveRun('boot-1', {
+    putUp(runner.supervisor, 'boot-1', {
       handle: {
         targetId: 'boot-1:web-1',
         runId: 'boot-1',

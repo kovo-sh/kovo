@@ -176,10 +176,9 @@ describe('lab env keys', () => {
 
 /** Exposes the protected launch so the real wiring (provision → run → inspect → diagnose → remove) runs end to end. */
 class LaunchProbe extends LabRunner {
-  launch(params: LaunchLabServiceParams): Promise<LaunchedLabService> {
+  launch(params: Omit<LaunchLabServiceParams, 'profile'>): Promise<LaunchedLabService> {
     const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins: new Map() })
-    this.launchProfiles.set(params.runId, profile)
-    return this.launchServiceContainer(params)
+    return this.launchServiceContainer({ ...params, profile })
   }
 }
 

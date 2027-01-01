@@ -16,6 +16,7 @@ import { LabRunner } from '../../src/server/lab-runner.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { newLabLaunchProfile } from '../../src/server/runtime/lab/lab-launch-profile.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
+import { markBooting } from './lab-states.ts'
 import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 /** The container the attached run booted with (the first patch swap retires it). */
@@ -75,18 +76,6 @@ export interface ScriptedPatchLabOptions {
   readonly files: Readonly<Record<string, string>>
   /** Engine fault injection: the error the `n`-th (1-based) launch attempt fails with, else `undefined`. */
   readonly failLaunch?: (attempt: number) => Error | undefined
-}
-
-/** A runner that holds the launch profile a real boot records before it registers the run active. */
-class AttachableLabRunner extends LabRunner {
-  recordBoot(runId: string, origin: string): void {
-    const bootOrigins = new Map([
-      ['web', origin],
-      ['primary', origin],
-    ])
-    const profile = newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins })
-    this.launchProfiles.set(runId, profile)
-  }
 }
 
 type Cleanup = { after: (fn: () => void | Promise<void>) => void }
@@ -168,7 +157,7 @@ export async function startScriptedPatchLab(
     if (argv.includes('{{json .Config.OnBuild}}')) return 'null\n'
     return ''
   }
-  const runner = new AttachableLabRunner({
+  const runner = new LabRunner({
     listSqliteFiles: noSqliteSearch,
     docker,
     stateDir: join(workspace, 'state'),
@@ -188,8 +177,13 @@ export async function startScriptedPatchLab(
   const attach = (runId: string): LabRunner => {
     if (attached !== undefined) throw new Error(`scripted lab already attached to ${attached}`)
     attached = runId
-    runner.recordBoot(runId, origin)
+    const bootOrigins = new Map([
+      ['web', origin],
+      ['primary', origin],
+    ])
+    markBooting(runner.supervisor, runId)
     runner.supervisor.registerActiveRun(runId, {
+      profile: newLabLaunchProfile({ fsSentinelMount: undefined, bootOrigins }),
       handle: {
         targetId: `${runId}:${BOOT_CONTAINER}`,
         runId,
