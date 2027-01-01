@@ -184,7 +184,7 @@ test('PMR: the host keeps an R8 P0 only inside the over-veto scope', () => {
   assert.equal(severity('R1', 'src/server/engine/x.ts'), 'P0')
 })
 
-test('PMR: diluting an existing test assertion is a universal R6 P0 with two verified exemptions', () => {
+test('PMR: diluting an existing test assertion is a universal R6 P0 with three verified exemptions', () => {
   const rule = unwrap(TEST_ASSERTION_DILUTION_RULE_TEXT)
   assert.ok(PMR.includes(rule), 'the rendered prompt omits the assertion-dilution rule')
   includesAll(rule, [
@@ -199,6 +199,15 @@ test('PMR: diluting an existing test assertion is a universal R6 P0 with two ver
     'explicitly deletes or retires the tested feature/contract itself',
     'verify the corresponding production code removal in the diff',
     'explicit sign-off (a concrete "Review-override: R6 <reason>" commit trailer',
+    // Third exemption: a tests-only PR that deletes a passing test with a proof the reviewer confirms.
+    'or the PR changes only tests/** and deletes a passing test that its commit message names with one of these proofs',
+    'which you check against the code',
+    'the test cannot fail (it still passes after the behavior it names is broken)',
+    'it checks only its own mock or fixture, never our code',
+    'a named remaining test goes red on the same break, for each deleted assertion',
+    'A claimed proof you cannot confirm from the code stays a P0',
+    'This case never covers a failing, flaky or skipped test',
+    'or a test that guards a confirmation verdict or false positives (clean twins, decoys, parity pins)',
   ])
   // Universal: no source path, test file, code identifier (camelCase / snake_case) or subsystem name.
   assert.doesNotMatch(rule, /\b(?:src|worker|scripts)\/|tests\/(?!\*\*)|\.(?:ts|mts|mjs)\b/)
