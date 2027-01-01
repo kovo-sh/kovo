@@ -86,6 +86,7 @@ export const dockerIn = world => args => {
  * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
  * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
  * `world.lists`: what WSL answers instead of the list of the distros that run.
+ * `world.healthy`: Kovo's server answers every request as a healthy one answers the look at its health.
  * `world.noWsl`: WSL was removed from Windows, which still has the distro in its registry; its `wsl` only says how to install WSL.
  * `world.setup`: setup's ports that a test replaces.
  */
@@ -124,6 +125,7 @@ export function computer(t, platform, system) {
         throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
       },
       request: async () => {
+        if (world.healthy) return { status: 200, text: '{"status":"ok"}' }
         throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
       },
       runner: world.runner,
