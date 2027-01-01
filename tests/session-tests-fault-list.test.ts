@@ -194,7 +194,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 test('takes its time', () => delay(3_000))\n`,
     )
     // As if 49.5 s had gone since each process started.
-    const late = 'const now = performance.now.bind(performance); performance.now = () => now() + 49_500'
+    const late =
+      'const now = performance.now.bind(performance); performance.now = () => now() + 49_500'
     rig.env.NODE_OPTIONS = `--import=data:text/javascript,${encodeURIComponent(late)}`
     const r = await rig.list([[adds('docs', 'x'), [A]]])
     assert.equal(r.status, 0, r.stdout + r.stderr)
