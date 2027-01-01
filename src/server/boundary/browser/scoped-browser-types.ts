@@ -500,7 +500,7 @@ export interface PlaywrightPage {
 }
 
 export interface PlaywrightContext {
-  addInitScript(script: string | (() => void)): Promise<void>
+  addInitScript(script: string | (() => void)): Promise<unknown>
   addCookies?(
     cookies: Array<{
       name: string
@@ -513,7 +513,7 @@ export interface PlaywrightContext {
       expires?: number
     }>,
   ): Promise<void>
-  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<void>
+  route(url: string, handler: (route: PlaywrightRoute) => Promise<void> | void): Promise<unknown>
   routeWebSocket?(
     url: string,
     handler: (ws: PlaywrightWebSocketRoute) => Promise<void> | void,
@@ -543,7 +543,7 @@ export interface ScopedBrowserOptions {
 export interface PlaywrightWebSocketRoute {
   url(): string
   close(options?: { code?: number; reason?: string }): Promise<void> | void
-  connectToServer?(): Promise<void> | void
+  connectToServer?(): unknown
 }
 
 export interface HostExecutionAttestor {
