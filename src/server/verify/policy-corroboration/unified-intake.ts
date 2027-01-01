@@ -176,7 +176,7 @@ export type ReviewIntake =
 /** What a review's acquittal key covers (`acquittal-cache.ts`). */
 export type SealedReviewRef = Pick<
   Extract<ReviewIntake, { readonly kind: 'review' }>,
-  'lead' | 'question' | 'shownDenials' | 'acquittalObligation'
+  'lead' | 'question' | 'shownDenials' | 'acquittalObligation' | 'storedSink'
 >
 
 /** One `kovo-board lead` post, redacted at persistence. */
@@ -641,9 +641,9 @@ function chooseWitness(
 
 const reviewRefOf = (
   lead: StoredVerificationLead,
-  { witness, observedDenials, shown, settled }: ArguedChoice,
+  { witness, observedDenials, shown, settled, storedSink }: ArguedChoice,
 ): SealedReviewRef => ({
-  lead,
+  ...{ lead, storedSink },
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
   acquittalObligation: acquittalObligationOf(settled.effect),
   shownDenials: shownDenialKeysOf(
@@ -692,7 +692,6 @@ function decideLead(
   return {
     kind: 'review',
     ...review,
-    storedSink: choice.storedSink,
     shownIdentityKeys: shownIdentityKeysOf(shown),
     suspectedGrantIds,
     claims,
@@ -744,7 +743,7 @@ function standsBefore(a: ArguedLead, b: ArguedLead): boolean {
  * persona's request) never folds the lead that argues that exchange. Only leads the intake would argue are folded (one
  * it settles at `$0`, or an earlier close acquitted, neither folds nor replaces another), and only within one
  * normalized origin and operation (a batched exchange carries several) and one effect kind; stored scripts fold by the
- * write and declared page route they share (`storedSinkRouteOf`). A lead to re-verify stands first, then one convicted, then
+ * write, input and declared page route they share (`storedSinkRouteOf`). A lead to re-verify stands first, then one convicted, then
  * the better witness (`isArguedBefore`), then the earlier lead. Kept leads stay in order, each with its settled choice.
  */
 export function oneReviewPerProbeExchange(

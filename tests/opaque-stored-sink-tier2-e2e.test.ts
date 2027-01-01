@@ -6,7 +6,8 @@
  *             script still opens one Tier 2 lead;
  *   REFUSE    a confirmed round, a fired twin, another method or origin, the writer's own view, a writer who outranks the
  *             viewer, and a privileged or undeclared writer's page opened without an account;
- *   FOLD      uploads through one write, served under one declared route, buy one review; any other pair keeps two;
+ *   FOLD      uploads through one input of one write, served under one declared route, buy one review; any other pair
+ *             keeps two;
  *   SETTLE    an inline upload convicts, an intended HTML or SVG preview on the same wire acquits.
  */
 import assert from 'node:assert/strict'
@@ -173,8 +174,8 @@ describe('admission: a script whose silent twin is another page', () => {
 const ROUTE = { method: 'GET', pathTemplate: '/files/{folder}/{name}', provenance: 'declared' }
 
 /** The `n`-th upload of a run, its exchanges named apart from every other round's. */
-async function uploadUnder(folder: string, n: number, field = 'text'): Promise<Capsule> {
-  const s = await roundOf({ ...UPLOAD, servedUnder: `/files/${folder}`, field })
+async function uploadUnder(folder: string, n: number, inputField = 'text'): Promise<Capsule> {
+  const s = await roundOf({ ...UPLOAD, servedUnder: `/files/${folder}`, inputField })
   return JSON.parse(JSON.stringify(s).replaceAll('"wire:', `"r${n}-wire:`)) as Capsule
 }
 
@@ -182,6 +183,18 @@ async function uploadUnder(folder: string, n: number, field = 'text'): Promise<C
 const writtenAt = (s: Capsule, path: string): Capsule => ({
   ...s,
   facts: s.facts.map(f => (f.method === 'POST' ? { ...f, path } : f)),
+})
+
+/** `s` with the value its write sent as `text` sent in the body `bodyOf` makes of it. */
+const plantedIn = (s: Capsule, bodyOf: (script: string) => object): Capsule => ({
+  ...s,
+  facts: s.facts.map(f => {
+    if (f.method !== 'POST') return f
+    const sent = typeof f.requestBody === 'string' ? JSON.parse(f.requestBody) : f.requestBody
+    const { text } = sent as { readonly text?: unknown }
+    assert.ok(typeof text === 'string')
+    return { ...f, requestBody: JSON.stringify(bodyOf(text)) }
+  }),
 })
 
 function intakeOver(
@@ -225,7 +238,7 @@ function intakeOver(
 }
 
 describe('one review per upload handler', () => {
-  test('uploads through one write under one declared route fold into one review', async () => {
+  test('uploads through one write under one declared route fold, and share an acquittal', async () => {
     const two = [await uploadUnder('alpha', 1), await uploadUnder('beta', 2)]
     const { folded, reviews } = intakeOver(two, [ROUTE.pathTemplate])
     assert.deepEqual(
@@ -236,34 +249,12 @@ describe('one review per upload handler', () => {
       folded.duplicates.map(d => [d.lead.id, d.reviewedAs.id]),
       [['lead-1', 'lead-0']],
     )
+    assert.equal(new Set(reviews.map(r => sealedAcquittalKeyOf('head', r))).size, 1)
     assert.notEqual(
       sealedAcquittalKeyOf('head', reviews[0]!),
       sealedAcquittalKeyOf('next', reviews[0]!),
       'a new commit asks again',
     )
-  })
-
-  test('TP twin: an acquittal never covers a script planted through another field of the same write', async () => {
-    const intended = await uploadUnder('alpha', 1, 'html')
-    const before = intakeOver([intended], [ROUTE.pathTemplate]).reviews
-    const acquitted = new Set(before.map(r => sealedAcquittalKeyOf('head', r)))
-    // The resumed run: the same intended markup, and a plain field of the same write on the same declared route.
-    const resumed = [intended, await uploadUnder('beta', 2, 'title')]
-    const { folded, reviews } = intakeOver(resumed, [ROUTE.pathTemplate], acquitted)
-    assert.deepEqual(folded.duplicates, [], 'the acquitted lead stands for no other')
-    assert.deepEqual(
-      withoutAcquitted(reviews, 'head', { acquitted }).map(r =>
-        r.kind === 'excluded' ? r.reason : r.kind,
-      ),
-      ['already_acquitted', 'review'],
-      'the unchanged witness is not argued again, the new one is',
-    )
-    // The same lead on a later capsule, as when both pages share one operation.
-    const [first] = before
-    assert.ok(first)
-    const later = { ...first, lead: { ...first.lead, kisSnapshotId: 'kis-later' } }
-    assert.equal(acquittedReviewIn('head', acquitted)(first), true)
-    assert.equal(acquittedReviewIn('head', acquitted)(later), false)
   })
 
   test('TP twins: no declared route, a tie, another route or another write keeps both reviews', async () => {
@@ -279,6 +270,49 @@ describe('one review per upload handler', () => {
       assert.equal(folded.leads.length, 2, name)
       assert.equal(new Set(reviews.map(r => sealedAcquittalKeyOf('head', r))).size, 2, name)
     }
+  })
+
+  test('TP twins: another input of the same write keeps both reviews, and its own acquittal key', async () => {
+    const [a, b] = [await uploadUnder('alpha', 1), await uploadUnder('beta', 2)]
+    const packed = (s: Capsule, field: string) =>
+      plantedIn(s, script => ({ data: JSON.stringify({ [field]: script }) }))
+    const pairs: Readonly<Record<string, readonly [Capsule, Capsule]>> = {
+      'another field': [a, await uploadUnder('beta', 2, 'title')],
+      'one field, then both': [a, plantedIn(b, text => ({ title: text, text }))],
+      'a nested field': [a, plantedIn(b, text => ({ meta: { text } }))],
+      'fields of a JSON document sent as text': [packed(a, 'text'), packed(b, 'title')],
+    }
+    for (const [name, pair] of Object.entries(pairs)) {
+      const { folded, reviews } = intakeOver(pair, [ROUTE.pathTemplate])
+      assert.equal(folded.leads.length, 2, name)
+      assert.equal(new Set(reviews.map(r => sealedAcquittalKeyOf('head', r))).size, 2, name)
+    }
+    const titles = [await uploadUnder('alpha', 1, 'title'), await uploadUnder('beta', 2, 'title')]
+    const same = intakeOver(titles, [ROUTE.pathTemplate])
+    assert.equal(same.folded.leads.length, 1, 'the same other field still folds')
+  })
+
+  test('TP twin: on a resumed run an acquitted field never settles another field of the same write', async () => {
+    const markup = await uploadUnder('alpha', 1, 'html')
+    const { reviews: earlier } = intakeOver([markup], [ROUTE.pathTemplate])
+    const acquitted = new Set(earlier.map(r => sealedAcquittalKeyOf('head', r)))
+    const decisionsOn = (capsules: readonly Capsule[]) => {
+      const { folded, reviews } = intakeOver(capsules, [ROUTE.pathTemplate], acquitted)
+      assert.deepEqual(folded.duplicates, [], 'an acquitted lead stands for no other')
+      return withoutAcquitted(reviews, 'head', { acquitted }).map(r =>
+        r.kind === 'excluded' ? r.reason : r.kind,
+      )
+    }
+    assert.deepEqual(
+      decisionsOn([markup, await uploadUnder('beta', 2, 'title')]),
+      ['already_acquitted', 'review'],
+      'a new lead on another page',
+    )
+    assert.deepEqual(
+      decisionsOn([await uploadUnder('alpha', 2, 'title')]),
+      ['review'],
+      'the same operation on a later capsule',
+    )
   })
 
   test('the case file names both pages and the writer in neutral tokens', async () => {
@@ -313,10 +347,10 @@ const INTENDED_PREVIEW = verdict({
   requirementBasis: 'executable_production_code',
 })
 
-/** A run that streams its reviews; every one is answered with `reply`. */
-async function streamed(t: TestContext, reply: AttorneyInvocation) {
+/** A run that streams its reviews; every one is answered with `reply`. `laterField` carries the later script. */
+async function streamed(t: TestContext, reply: AttorneyInvocation, laterField = 'text') {
   const s = await closeScan(t)
-  const capsules = [await uploadUnder('alpha', 1), await uploadUnder('beta', 2)]
+  const capsules = [await uploadUnder('alpha', 1), await uploadUnder('beta', 2, laterField)]
   const { origin } = capsules[0]!.facts[0]!
   const routeKey = `${ROUTE.method} ${ROUTE.pathTemplate}`
   const session = Object.assign(
@@ -380,5 +414,12 @@ describe('a real run: two uploads through one handler', () => {
     assert.equal(argued.length, 1)
     assert.equal(folded.length, 1)
     assert.equal(rows.length, 0)
+  })
+
+  test('TP twin: an acquitted markup field leaves another field of the same write its own review', async t => {
+    const { argued, leads, folded } = await streamed(t, INTENDED_PREVIEW, 'title')
+    assert.deepEqual(argued.toSorted(), leads.map(l => l.id).toSorted())
+    assert.equal(argued.length, 2)
+    assert.equal(folded.length, 0)
   })
 })

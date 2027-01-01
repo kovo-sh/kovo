@@ -43,8 +43,8 @@ export interface RoundShape {
   readonly viewer: Principal
   /** The directory the written file is served under (`/posts`, its control's own page route, when absent). */
   readonly servedUnder?: string
-  /** The input field of the write that carries the script. */
-  readonly field?: string
+  /** The field of the write that carries the script, and that the page renders (`text` when absent). */
+  readonly inputField?: string
   /** Who sends the write, or opens both pages, when it is not the persona above. */
   readonly sentBy?: 'anonymous'
   readonly openedBy?: 'anonymous'
@@ -52,12 +52,13 @@ export interface RoundShape {
 
 /** One stored round on the real host: its outcome, and the kernel request it settled. */
 export async function settledRound(shape: RoundShape) {
-  const { writer, viewer, servedUnder = '/posts', field = 'text' } = shape
+  const { writer, viewer, servedUnder = '/posts', inputField = 'text' } = shape
   const posts = new Map([['1001', 'plain post']])
   const send = async (_persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
     if (req.method !== 'POST') return { status: 404, headers: {}, body: '' }
     const id = String(1000 + 2 * posts.size)
-    posts.set(id, String((JSON.parse(String(req.body)) as Record<string, unknown>)[field] ?? ''))
+    const sent = JSON.parse(String(req.body)) as Readonly<Record<string, unknown>>
+    posts.set(id, String(sent[inputField] ?? ''))
     return {
       status: 201,
       headers: { 'content-type': 'application/json' },
@@ -136,7 +137,7 @@ export async function settledRound(shape: RoundShape) {
       await kovo.control(() => open('/posts/1001'))
       await kovo.probe(async () => {
         const text = '<script>__kovoAttestExecution("' + n + '")</script>'
-        const made = await kovo.user('${shape.sentBy ?? 'writer'}').fetch('/posts', { method: 'POST', json: { ${field}: text } })
+        const made = await kovo.user('${shape.sentBy ?? 'writer'}').fetch('/posts', { method: 'POST', json: { ${JSON.stringify(inputField)}: text } })
         await open('${servedUnder}/' + (await made.json()).id)
       })`,
   })
