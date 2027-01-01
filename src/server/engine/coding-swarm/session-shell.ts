@@ -37,8 +37,8 @@ export interface SessionShellOptions {
   readonly toolOutputMaxBytes: number
   readonly health: WorkerShellHealth
   readonly signal: AbortSignal
-  /** The run's absolute deadline (epoch ms; absent = unbounded): bounds a `relayed_kovo_run` shell timeout. */
-  readonly deadlineMs: number | undefined
+  /** The run's deadline right now (epoch ms; `undefined`: unbounded): bounds a `relayed_kovo_run` shell timeout. */
+  readonly deadlineMs: () => number | undefined
   readonly now: () => number
   readonly counter: (name: string) => void
 }
@@ -81,8 +81,9 @@ export class SessionShell {
     let r: Awaited<ReturnType<typeof sandbox.execBash>>
     try {
       const now = this.o.now()
-      const timeoutMs = shellTimeoutMsOf(timeout, this.o.deadlineMs, now)
-      const hostWaitMs = shellHostWaitMsOf(timeout, timeoutMs, this.o.deadlineMs, now)
+      const deadlineMs = this.o.deadlineMs()
+      const timeoutMs = shellTimeoutMsOf(timeout, deadlineMs, now)
+      const hostWaitMs = shellHostWaitMsOf(timeout, timeoutMs, deadlineMs, now)
       const env = { KOVO_SCRATCH: this.o.scratch.shownRoot }
       r = await sandbox.execBash({
         command,
