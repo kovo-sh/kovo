@@ -45,11 +45,20 @@ On Windows it may name files of the user's own containers that stay in Kovo's sa
 
 ## Setting up on a remote machine (SSH)
 
-Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
-not on the computer running the browser. Kovo detects this, starts no browser sign-in, and returns `needs_human` with
-`data.remote: true` and `data.signInUrl: null`. Its `message` holds the steps for the user (create a key, run one line
-in their own terminal) and `remediation[0].command` holds that line, already shaped for the
-user's shell. Relay them in full. The general fallback for that line:
+Over SSH (a dev VM, a cloud box), the normal sign-in link cannot finish: it returns to `localhost` on the Kovo machine,
+not on the computer running the browser. Kovo detects this and gives a link whose page shows a code. The user opens it on any
+device, approves Kovo and pastes the code into the chat; you run `kovo setup --json --signin-code <code>`.
+
+- The code works once and ends 10 minutes after the page showed it; the link itself ends after 15 minutes. A code that has ended, was
+  used or is from an earlier link is refused, and the answer has a new link.
+- The code may go through the chat: without a secret that only Kovo's process on this computer has, nobody can use it. After a
+  restart of the computer that secret is gone, and the next `kovo setup --json` gives a new link.
+- In a container or a remote desktop Kovo cannot tell: `kovo setup --json --signin-code` without a code gives such a link anywhere.
+  A user who forwards the sign-in port themselves gets the other link over SSH with `kovo setup --json --browser-signin`.
+- What looks like a key is not used and not sent: Kovo says so, and the user should delete that key, because others may have read it.
+
+The second way is a key that the user makes and types into one line in their own terminal. `message` has that line, already shaped for
+the user's shell. The general fallback for it:
 
 - macOS or Linux: `~/.kovo/bin/kovo setup --key-prompt`
 - Windows (PowerShell): `& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`

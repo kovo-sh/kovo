@@ -1,9 +1,9 @@
 // @ts-check
-// The line `kovo setup --key-prompt`, which the user types in their own terminal, was given to them: over SSH, for example, where no
-// sign-in link works. The setup step does not always say so: it can have passed already (the key was skipped, or has no credit), or not
-// be next yet. So `kovo wait` reads it here (`keyTurn` in `model-key-state.mjs`). It goes once a key or a sign-in link takes its place, or
-// the user skips the key. A key that was refused takes its place as well, and is the news then, until the setup state has recorded it: with
-// the step passed, or another setup at work, it never does.
+// The line `kovo setup --key-prompt`, which the user types in their own terminal, was given to them: for a provider without a sign-in,
+// or because an agent ran that line itself. The setup step does not always say so: it can have passed already (the key was skipped, or
+// has no credit), or not be next yet. So `kovo wait` reads it here (`keyTurn` in `model-key-state.mjs`). It goes once a key or a sign-in
+// link takes its place, or the user skips the key. A key that was refused takes its place as well, and is the news then, until the setup
+// state has recorded it: with the step passed, or another setup at work, it never does.
 import { mkdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'

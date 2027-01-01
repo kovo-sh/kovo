@@ -69,7 +69,7 @@ const jobs = {
   },
   async signin() {
     const { exchangeCode } = await import(${JSON.stringify(src('openrouter-auth.mjs'))})
-    return exchangeCode(createContext(), { code: 'c', verifier: 'v', apiOrigin: 'https://openrouter.ai' })
+    return exchangeCode(createContext(), { code: 'code-1', verifier: 'verifier-1', apiOrigin: 'https://openrouter.ai' })
   },
   async local() {
     const { httpRequest } = await import(${JSON.stringify(src('http.mjs'))})

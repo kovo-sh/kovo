@@ -10,7 +10,7 @@ import { detectActiveScans } from '../packages/cli/src/active-scans.mjs'
 import { labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { createMcpServer } from '../packages/cli/src/mcp.mjs'
-import { browserSignIn, waitingResult } from '../packages/cli/src/openrouter-signin.mjs'
+import { waitingResult } from '../packages/cli/src/openrouter-signin.mjs'
 import { resolveConnection } from '../packages/cli/src/rpc.mjs'
 import { VM_ENGINE } from '../packages/cli/src/runtime/linux-vm-runtime.mjs'
 import { KOVO_ENGINE_SOURCE } from '../packages/cli/src/runtime/macos-host.mjs'
@@ -179,17 +179,11 @@ for (const [system, { make, machine, skip }] of Object.entries(SYSTEMS)) {
   )
 }
 
-test('over ssh, the key step says what the key pays for, in the sentence of the browser sign-in', async t => {
-  const { homedir, home } = SYSTEMS.macOS.make(t)
+test('over ssh, the key step says what the key pays for, in the sentence of the browser sign-in', t => {
+  const { homedir } = SYSTEMS.macOS.make(t)
   const ctx = createContext({ env: { SSH_TTY: '/dev/pts/1' }, homedir, platform: 'linux' })
-  const options = { sink: 'staged', conn: null, forceBrowser: false, inChat: false }
-  const { kind, reason } = await browserSignIn(ctx, home, options)
-  assert.equal(kind, 'remote')
+  const reasonOf = way => waitingResult(ctx, { url: 'https://openrouter.test', way }, true).reason
   const why = /Kovo needs access to an AI model.*?only a scan does\./
-  assert.match(reason, /bills your own OpenRouter account: setting up needs no credit/)
-  assert.equal(
-    why.exec(reason)?.[0],
-    why.exec(waitingResult('https://openrouter.test', true).reason)?.[0],
-  )
-  assert.ok(reason.indexOf('Kovo needs access') < reason.indexOf('Create a key at'))
+  assert.match(reasonOf('code'), /bills your own OpenRouter account: setting up needs no credit/)
+  assert.equal(why.exec(reasonOf('code'))?.[0], why.exec(reasonOf('callback'))?.[0])
 })

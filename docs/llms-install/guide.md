@@ -115,16 +115,22 @@ case not listed here.
   `remediation[0].command` in full, then wait (next point). The key never goes into the chat. After a change, tell the user the
   sentence that says which model stays in Kovo, switched off. Details: "Another provider than OpenRouter" in
   `kovo guide troubleshooting`.
-- **Waiting for the key.** The user needs the link (or the line of a remote session) in full in your reply: with a wait in the
+- **Waiting for the key.** The user needs the link (or the line for a typed key) in full in your reply: with a wait in the
   background, start it first and write the text with the link last, as the end of your turn; else write the text first and then wait.
   `kovo wait --json` ends by itself when the key is there, was refused, or the link has ended, and when Kovo's own work is
   over, whichever is first. If the same answer also asks the user about the app or a restart, do not wait: they reply in
   the chat anyway. Every answer of wait, setup and status says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as
   soon as it runs) or `saved`, tell the user at once, and only once, that their key arrived.
-- **Remote session (`data.remote` is `true`).** The user creates a key and runs one line in their own terminal: relay
-  `data.message` and `remediation[0].command` in full, then wait as above. Never run `--key-prompt` yourself, never ask the user to paste
-  the key into the chat, and never pipe a key the user pasted. Details: "Setting up on a remote machine (SSH)" in
-  `kovo guide troubleshooting`.
+- **A sign-in link that shows a code (`remediation[0].command` has `--signin-code <code>`).** Kovo gives one in a remote session. Relay
+  `data.message` in full and end your turn: do not wait, the user answers in the chat. Once they have pasted the code, run
+  `kovo setup --json --signin-code <code>` with it at once; the code works once, for 10 minutes. The answer says that the key is there,
+  or why not, with a new link. When the user says that a normal link leads nowhere (a container, a remote desktop), run
+  `kovo setup --json --signin-code` without a code for such a link.
+- **The code may go into the chat; a key never.** A code is worth nothing without a secret that stays on this computer. A key works for
+  everybody who has it: never ask for one in the chat, and never pipe a key the user pasted. When the user pastes a key, do not use or
+  repeat it: tell them to delete it at https://openrouter.ai/settings/keys.
+- **The line for a typed key (`kovo setup … --key-prompt`).** The user runs it in their own terminal. Never run `--key-prompt` yourself.
+  Details: "Setting up on a remote machine (SSH)" in `kovo guide troubleshooting`.
 - **Low credit (a `model_credit_low` or `model_credit_below_cap` warning).** It comes right after the key step, in the
   first envelope once the key is saved, and stays in later ones. Tell the user its text and link then, once; do not
   wait for the end of setup. Setup goes on; only a scan needs credit.
