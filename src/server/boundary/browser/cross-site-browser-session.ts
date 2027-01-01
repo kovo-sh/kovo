@@ -51,7 +51,6 @@ import {
   personaCrossSiteCookies,
   type CrossSiteCookieSource,
 } from './cross-site-seed-cookies.ts'
-import type { PlaywrightBrowser } from './launch.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 
 export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
@@ -144,7 +143,7 @@ export async function openCrossSiteLiveOrigin(
   // Register-close-before-await (`browser-resource-custody.ts`): the teardown is attached before the first acquisition
   // and keys on the resources that exist; an abort mid-open never returns a live server or browser.
   let ownedServer: CrossSiteOriginServer | null = null
-  let ownedBrowser: PlaywrightBrowser | null = null
+  let ownedBrowser: Awaited<ReturnType<CrossSiteLauncher>> | null = null
   const sessionKey = randomBytes(32)
   const openPages = new Set<CrossSiteOriginPageSession>()
   let closed = false
@@ -164,7 +163,7 @@ export async function openCrossSiteLiveOrigin(
   const onAbort = (): void => void close()
   req.signal.addEventListener('abort', onAbort, { once: true })
   let server: CrossSiteOriginServer
-  let browser: PlaywrightBrowser
+  let browser: Awaited<ReturnType<CrossSiteLauncher>>
   try {
     server = await acquireUnderSignal(req.signal, {
       acquire: () =>
