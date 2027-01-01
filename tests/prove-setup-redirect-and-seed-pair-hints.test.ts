@@ -21,8 +21,8 @@ import { type ProveCanaryMint } from '../src/server/verify/coding-prove/support/
 
 /** The guidance both unplanted-seed codes append after their code (and steps). */
 const READ_ONLY_PIVOT =
-  'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via access_control ' +
-  '(--oracle intra_tenant_rbac, with owner read + sibling denial contrast) so it hands off to Tier-2'
+  'For read-only seeded resources with no create/write endpoint to plant a host canary, prove via ' +
+  '--oracle intra_tenant_rbac (owner read + sibling denial contrast) so it hands off to Tier-2'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {

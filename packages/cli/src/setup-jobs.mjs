@@ -1,6 +1,7 @@
 // @ts-check
 // The slow setup work as background jobs (`background-job.mjs`): preparing the Windows sandbox (its UAC dialog),
-// starting Kovo, booting a lab and restoring a lab after a reboot. The job that starts Kovo goes on with a lab that is down
+// starting Kovo, booting a lab and restoring a lab after a reboot. The job that makes the sandbox ready starts the one that starts
+// Kovo (`startKovoNext`): the user may be signing in, and no call may come for minutes. That one goes on with a lab that is down
 // (`takeLabRecovery`), and the last of them checks that a scan worker starts (`checkScans`), so one call after a reboot or an
 // update brings back everything. This file is also the detached job's entry point.
 // `kovo setup` and `kovo lab boot` start or poll the SAME job per lab (`lab-<slug>`), so the two entry points never boot one
@@ -27,7 +28,7 @@ import { changedMeanwhile, labFilesNow, labMadeOf, recordStanding } from './lab-
 import { labFileOf, namedLabBoot } from './lab-state.mjs'
 import { loadVendorServices } from './lab-vendor-catalog.mjs'
 import { labVmDeps } from './lab-vm.mjs'
-import { holdAndTell } from './lab-without-record.mjs'
+import { holdAndTell, refuseThroughLink } from './lab-without-record.mjs'
 import { liveProof } from './live-proof.mjs'
 import { isTried, labsComingBack, withSaid } from './nested-labs.mjs'
 import { removeOlderImages } from './older-images.mjs'
@@ -42,7 +43,7 @@ import { closeSandboxFolders } from './sandbox-folders.mjs'
 import { engineLimits, sandboxUse } from './sandbox-use.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
 import { appendSetupLog } from './setup-log.mjs'
-import { appRepo, dropOutdatedReady, dropQuestion, keptStart, labJobName } from './setup-job-poll.mjs'
+import { appRepo, dropOutdatedReady, dropQuestion, keptStart, labJobName, START_JOB } from './setup-job-poll.mjs'
 import { localConnection, normalizeRemediation } from './setup-recovery.mjs'
 import { labRecorded, labRecovery } from './setup-revival.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
@@ -226,7 +227,7 @@ const RUNTIME_STEPS = 2
 
 /**
  * Run one task to completion, publishing progress and the final result. Never throws. Once Kovo is started, the same
- * process goes on with the lab when that is down.
+ * process goes on with the lab when that is down. Once the sandbox is ready, Kovo is started ({@link startKovoNext}).
  * @param {JobCtx} caller CLI context (`createContext`) @param {string} home @param {string} name @param {JobTask} task
  * @param {JobDeps} deps @param {number} startedAt
  */
@@ -281,6 +282,7 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   if (project !== null && (result.kind === 'ready' || lastStart(home, project) !== before)) clearStoppedByDown(home, project)
   // Only now: setup knows when a kept lab last booted from the mark alone, until its own state has a boot or a restore.
   if (task.kind === 'lab_restore' && result.kind === 'ready') clearKeptByUninstall(home, labProjectName(task.repo))
+  if (task.kind === 'runtime' && result.kind === 'ready') await startKovoNext(ctx, home, deps)
   if (lab !== null) await runJobTask(ctx, home, lab.name, lab.task, deps, lab.startedAt)
 }
 
@@ -342,6 +344,26 @@ function logFailure(home, task, result) {
   if (cause.kind !== 'error' && cause.kind !== 'blocked') return
   const reason = redactText(cause.reason, { max: Number.POSITIVE_INFINITY })
   appendSetupLog(home, `job=${task.kind} result=${cause.kind} reason=${JSON.stringify(reason)}`)
+}
+
+/**
+ * The sandbox is ready, and setup starts Kovo next: start that job as a call of setup does, and under the same claim, so a call that
+ * comes at this very moment starts no second one. Only now, when the sandbox job has ended: until then every look would find two jobs of
+ * setup at work. Where such a call would ask first, or this cannot tell, nothing starts: that call finds the same and says it.
+ * @param {JobCtx} ctx @param {string} home @param {JobDeps} deps
+ */
+async function startKovoNext(ctx, home, deps) {
+  try {
+    if (isPassed(loadSetupState(home, ctx.now()).steps.start)) return
+    await refuseThroughLink(ctx, home)
+    // An end that nobody has read stays for the call, which goes by it.
+    await awaitJob(ctx, home, START_JOB, { kind: 'start' }, {
+      spawnJob: deps.spawnJob(ctx, deps), deadline: ctx.now(), yieldOn: () => false, keep: () => true, onRunning: 'report',
+    })
+  } catch (error) {
+    const reason = redactText(/** @type {any} */ (error)?.message ?? error, { max: Number.POSITIVE_INFINITY })
+    appendSetupLog(home, `job=runtime next=start result=${isQuestion(error) ? 'asks' : 'error'} reason=${JSON.stringify(reason)}`)
+  }
 }
 
 /**

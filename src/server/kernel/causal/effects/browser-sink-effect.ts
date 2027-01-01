@@ -665,8 +665,6 @@ function evaluateBrowserSinkEffect(
   // only be a wire `2xx`. Every other twin is a served page.
   if (!(messageDelivery ? wire2xx(twin) : served(p, twin)))
     return miss('causal_boundary_uncontrolled', 'clean_twin_unserved')
-  if (!samePageRoute(probe, twin))
-    return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
   const sealedWrite =
     write === null
       ? null
@@ -679,7 +677,11 @@ function evaluateBrowserSinkEffect(
   if (requestMayCarry(p, twin, nonce))
     return miss('causal_boundary_uncontrolled', 'clean_twin_load_carries_payload')
   const delivery = deliveryGate(p, probe, twin, write, c)
-  return delivery ?? Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
+  if (delivery !== null) return delivery
+  // Judged last, so this reason names a round whose every other seal held: only the twin's page is unproven.
+  if (!samePageRoute(probe, twin))
+    return miss('causal_boundary_uncontrolled', 'clean_twin_not_same_page')
+  return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
 }
 
 /** The sealed write a delivery cites (`unsealed`: a stored delivery naming no fresh sealed arm, or an unknown tag). */

@@ -19,7 +19,13 @@ import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
 import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
+import {
+  ownDocumentOrPathSibling,
+  sameWireDocument,
+  withoutFragment,
+} from './prove-browser-wire-document.ts'
 import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
+import { findHandlePlantingWrites } from './prove-browser-planting-write.ts'
 import {
   appendOnlyTwinStep,
   type StoredPrewriteTwinBlocker,
@@ -341,19 +347,10 @@ export interface RoundPrewriteTwins {
   readonly twins: PrewriteTwinSet
 }
 
-const withoutFragment = (href: string): string => {
-  const u = new URL(href)
-  u.hash = ''
-  return u.href
-}
-
-/** Both navigations loaded the same WireTap document (fragment dropped); an unrecorded load never matches. */
-export function sameWireDocument(
-  a: Pick<BrowserAttestationRecord, 'documentLoad'>,
-  b: Pick<BrowserAttestationRecord, 'documentLoad'>,
-): boolean {
-  if (a.documentLoad == null || b.documentLoad == null) return false
-  return withoutFragment(a.documentLoad.finalUrl) === withoutFragment(b.documentLoad.finalUrl)
+/** The twins a settlement pairs from: the round's own captures, and the harmless pass's renders they ran over. */
+export interface SettlementPrewriteTwins extends RoundPrewriteTwins {
+  /** The `harmless_sibling` fork capture of a `nonce_probe` round under this nonce (`null`: any other round). */
+  readonly harmlessSibling: PrewriteTwinSet | null
 }
 
 /** A page seen settled without one binding call that answered no `2xx`: an error page, silent about the real one. */
@@ -370,13 +367,14 @@ const silentErrorPage = (rec: BrowserAttestationRecord): boolean =>
  * probe's viewer at full B3 parity (`storedTwinParityDrift`). An own document that was a silent error page (a `404` before
  * the upload) also yields to such a stand-in, when that one was served `2xx` or called the binding. Among those stand-ins a fired one always wins, so a silent sibling never
  * masks a page that attests without the plant; next one whose silence proves nothing (rejected binding calls, or
- * never observed settled), which then fails closed. `null` = none.
+ * never observed settled), which then fails closed. With none at parity, a harmless-sibling replay pairs its record's
+ * page on another route (`crossPageSiblingOf`), which the kernel judges. `null` = none.
  */
 export function prewriteTwinForProbe(
   state: RoundState,
   probe: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord | undefined,
-  prewrite: RoundPrewriteTwins | null,
+  prewrite: SettlementPrewriteTwins | null,
 ): BrowserAttestationRecord | null {
   const load = probe.documentLoad
   if (mint === undefined || prewrite === null || prewrite.nonce !== mint.nonce || load == null)
@@ -410,13 +408,38 @@ export function prewriteTwinForProbe(
     standIns.find(t => !silentErrorPage(t)) ??
     exact ??
     standIns[0] ??
-    null
+    crossPageSiblingOf(state, probe, write.actorPersona, prewrite)
   )
+}
+
+/** A page the host watched settle without one binding call: the only twin whose silence says anything. */
+export const settledSilent = (rec: BrowserAttestationRecord): boolean =>
+  rec.callbackCount === 0 && rec.rejectedAttempts === 0 && !silenceUnobserved(rec)
+
+/**
+ * The harmless record's served page as the probe's viewer, when only its route differs from the probe's (an app whose
+ * record URLs fold to no common template). Renders of several pages do not say which one is the record's: none pairs.
+ */
+function crossPageSiblingOf(
+  state: RoundState,
+  probe: BrowserAttestationRecord,
+  writer: string,
+  { nonce, harmlessSibling }: SettlementPrewriteTwins,
+): BrowserAttestationRecord | null {
+  if (harmlessSibling === null || harmlessSibling.writer !== writer) return null
+  const pages = harmlessSibling
+    .standInsOf(probe.persona)
+    .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
+    .filter(t => settledSilent(t) && !silentErrorPage(t) && onlyRouteDrifts(probe, t, nonce))
+  const [first, ...others] = pages
+  if (first === undefined) return null
+  return others.every(t => storedTwinParityDrift(first, t, nonce) === null) ? first : null
 }
 
 /**
  * The host's pre-write render of the document a live `control` page loaded, as the same viewer under the same armed
- * nonce: the page the host itself watched settle, where the script's own page closed unobserved. `null` = none.
+ * nonce: the page the host itself watched settle, where the script's own page closed unobserved. Every planting write of
+ * that nonce must have followed the capture. `null` = none.
  */
 export function prewriteTwinOfControl(
   state: RoundState,
@@ -424,6 +447,13 @@ export function prewriteTwinOfControl(
   prewrite: RoundPrewriteTwins | null,
 ): BrowserAttestationRecord | null {
   if (prewrite === null || prewrite.nonce !== control.attestationNonce) return null
+  const mint = state.browserExecNonces.find(m => m.nonce === prewrite.nonce)
+  if (mint === undefined) return null
+  const { exchanges } = state
+  const writes = findHandlePlantingWrites(exchanges, exchanges.length, mint.handle)
+  const writeIndex = exchanges.findIndex(e => e.exchangeId === writes[0]?.exchange.exchangeId)
+  // No write at all is `-1`: nothing for the capture to precede.
+  if (writeIndex < prewrite.twins.ledgerLength) return null
   const renders = [...prewrite.twins.of(control.persona).values()]
   const own = renders.find(t => sameWireDocument(control, t.attestation))
   return own === undefined ? null : sweptRecordOf(state, own, CLEAN_TWIN_TAG)
@@ -434,7 +464,9 @@ export function prewriteTwinOfControl(
  * always holds the slot, and one at parity drift yields to the host twin. Of two twins at parity, a silent error page (a
  * `404` before the upload) yields to one that was served or called the binding; else `holder` keeps the slot: `host` when
  * a live probe's own document was rendered before the write, `control` otherwise. A fired host twin displaces every
- * silent control but one: a served control of a `control`-held slot whose host twin rendered the probe's own document.
+ * silent control but one: a served control of a `control`-held slot whose host twin rendered the probe's own document,
+ * unless that control is the probe's path under another query string (`ownDocumentOrPathSibling`).
+ * A host twin of another route (`crossPageSiblingOf`) never displaces a control at parity.
  */
 export function cleanTwinOf(
   probe: BrowserAttestationRecord,
@@ -445,9 +477,15 @@ export function cleanTwinOf(
   if (control === null || host === null) return control ?? host
   if (control.callbackCount > 0) return control
   if (storedTwinParityDrift(probe, control, probe.attestationNonce) !== null) return host
+  if (onlyRouteDrifts(probe, host, probe.attestationNonce)) return control
   const controlServed = !silentErrorPage(control)
   if (host.callbackCount > 0)
-    return holder === 'control' && controlServed && sameWireDocument(probe, host) ? control : host
+    return holder === 'control' &&
+      controlServed &&
+      sameWireDocument(probe, host) &&
+      ownDocumentOrPathSibling(probe, control)
+      ? control
+      : host
   if (holder === 'control') return controlServed || silentErrorPage(host) ? control : host
   return silentErrorPage(host) && controlServed && control.documentLoad != null ? control : host
 }
@@ -481,17 +519,20 @@ const fingerprintOf = (rec: FingerprintedNavigation, nonce: string): TwinRequest
   queryKeys: queryKeysOf(rec, nonce),
 })
 
-/** The first dimension two fingerprints disagree on; an unattributable page or unparsable query never matches. */
+/**
+ * The first dimension two fingerprints disagree on; an unattributable page or unparsable query never matches. The route
+ * comes last, so `route_template` always means the route alone differs.
+ */
 function driftDimension(
   probe: TwinRequestFingerprint,
   twin: TwinRequestFingerprint,
 ): StoredTwinParityDrift['dimension'] | null {
   if (probe.persona !== twin.persona) return 'persona'
-  if (probe.page === null || twin.page === null) return 'route_template'
+  if (probe.page === null || twin.page === null) return 'unattributable_page'
   if (probe.page.origin !== twin.page.origin) return 'origin'
-  if (probe.page.pathTemplate !== twin.page.pathTemplate) return 'route_template'
   if (probe.queryKeys === null || twin.queryKeys === null) return 'query_shape'
-  return JSON.stringify(probe.queryKeys) === JSON.stringify(twin.queryKeys) ? null : 'query_shape'
+  if (JSON.stringify(probe.queryKeys) !== JSON.stringify(twin.queryKeys)) return 'query_shape'
+  return probe.page.pathTemplate === twin.page.pathTemplate ? null : 'route_template'
 }
 
 /**
@@ -509,8 +550,20 @@ export function storedTwinParityDrift(
   return dimension === null ? null : { kind: 'stored_twin_parity_drift', dimension, ...sides }
 }
 
-/** Host next step for a B3 parity drift (fails closed as `browser_exec_twin_parity_drift`). */
+/** The two navigations issue the same request fingerprint but for their route template. */
+export const onlyRouteDrifts = (
+  probe: FingerprintedNavigation,
+  twin: FingerprintedNavigation,
+  nonce: string,
+): boolean => storedTwinParityDrift(probe, twin, nonce)?.dimension === 'route_template'
+
+/** Host next step for a B3 parity drift (`browser_exec_twin_parity_drift`, or the kernel's `clean_twin_not_same_page`). */
 export function storedTwinParityHint(drift: StoredTwinParityDrift): string {
+  if (drift.dimension === 'unattributable_page')
+    return (
+      "The stored clean twin (role 'control') or the probe navigation names no single page (unattributable_page), so the " +
+      "twin's silence is not attributable to the probe page. Open each with one page.goto(<url>) that stays on its page."
+    )
   return (
     `The stored clean twin (role 'control') and the probe navigation differ in ${drift.dimension}, so the twin's silence is ` +
     'not attributable to the probe page. Visit the SAME route template with the same query keys as the same viewer ' +

@@ -14,6 +14,7 @@ import type {
   ProofScriptOutcome,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { proofSettlementStateOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LabCopyState } from '../../core/ports/lab-copy-state.ts'
 import type { MainPartMoney } from '../../core/ports/llm-spend.ts'
 import {
@@ -108,6 +109,8 @@ export interface RejectClassCount {
 
 /** Settled non-confirmed proves by disposition (`proveDispositionOf`): the footer's `reject_split(...)`. */
 export interface RejectSplit {
+  /** Live effects the host attests sealed for the policy review (`proofSettlementStateOf`), never a failed `kernelOpen`. */
+  readonly policySealed: number
   readonly notApplicable: number
   readonly noRound: number
   readonly hostUnarmed: number
@@ -122,6 +125,7 @@ export interface RejectSplit {
 export class ProveRejectTally {
   private readonly counts = new Map<string, number>()
   private readonly split = {
+    policySealed: 0,
     notApplicable: 0,
     noRound: 0,
     hostUnarmed: 0,
@@ -148,7 +152,9 @@ export class ProveRejectTally {
         this.split.hostUnarmed += 1
         break
       case 'kernel_open':
-        this.split.kernelOpen += 1
+        // `effect_policy_open` alone attests no seal: an unsealed round stays `kernel_open`
+        if (proofSettlementStateOf(outcome).kind === 'policy_sealed') this.split.policySealed += 1
+        else this.split.kernelOpen += 1
         break
       case 'transient':
         this.split.transient += 1
@@ -305,7 +311,8 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
-  const rejects = r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
+  const rejects =
+    r.policySealed + r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
   return [
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
@@ -326,7 +333,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
           {
             key: 'reject_split' as const,
             text:
-              `reject_split(not_applicable=${r.notApplicable} no_round=${r.noRound} ` +
+              `reject_split(policy_sealed=${r.policySealed} not_applicable=${r.notApplicable} no_round=${r.noRound} ` +
               `host_unarmed=${r.hostUnarmed} kernel_open=${r.kernelOpen} transient=${r.transient})`,
           },
         ]),

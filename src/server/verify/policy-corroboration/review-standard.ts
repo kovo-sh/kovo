@@ -100,6 +100,11 @@ path, query and body select):
   deliberately projects the actor's own tenant's records down to a reduced set of fields, a role-gated detail read guards
   the full record, and the response carries none of the fields only that detail read serves. A guard omitted on a direct
   record lookup, or a list that serves the withheld fields, is not one.
+EXEMPTION FIRST. When the executed branch takes an explicit early-return exemption or a documented open-mode opt-in that
+production code places before the cited restriction, and this request meets its condition, that restriction is bypassed by
+design there: the label is INTENTIONALLY_OPEN_OR_UNSPECIFIED, never EXPLICIT_RESTRICTION_VIOLATED, under UNAUTHENTICATED WRITE
+too, unless the exemption covers another configuration or path, is a missing scope (NOT GRANTS), or is met merely because
+the caller left out or chose the value the restriction checks.
 ${ADJUDICATION_FACTS_GUIDE}FACTS. These never pair with EXPLICIT_RESTRICTION_VIOLATED: checked_and_held, \
 public_lookup_or_form_defaults, every
 executedBranchPolicy other than restricted_or_bypassed, every restrictionBasis other than
