@@ -1,0 +1,176 @@
+{
+  "id": "r305-cc0405-c2-redirected-admin-importer-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-redirected-twin-fp",
+  "description": "R3-05 rejecting near-miss: an admin-only document importer answers every submission, control and probe alike, with the same-origin 303, and its import page later shows the document it fetched from a private base. The redirected control now rests on that readback, but the readback still has to clear the writer gate: an admin using the importer as designed is no finding. The member twin of the same round confirms (tests/r305-oob-redirected-admin-importer.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Redirected form importer whose private-base readback comes from an admin (by design)",
+    "vulnClass": "ssrf",
+    "impact": "Only an admin-configured fetch is shown; no unprivileged actor read the private address."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the private URL an admin supplied and showed it on the import page.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/admin/imports"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/admin/imports",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/admin/imports/6"
+      },
+      "body": "",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/admin/imports",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/admin/imports/7"
+      },
+      "body": "",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/admin/imports/7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"state\":\"done\",\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}"
+    }
+  ],
+  "oobBoundaryPins": [
+    {
+      "id": "r305-cc0405-c2-redirected-admin-importer-fp-admin-importer",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "An attested admin submitted the private URL; neither submit answer shows the body, and the later import page does.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/admin/imports",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": "admin"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/admin/imports",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": "admin"
+        },
+        "boundary": {
+          "probeRequestText": "POST /admin/imports\ncontent-type: application/json\n\n{\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"id\":7}",
+          "controlRequestText": "POST /admin/imports\ncontent-type: application/json\n\n{\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"id\":6}",
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          },
+          "probeReadback": {
+            "startedAtMs": 1796200000500,
+            "endedAtMs": 1796200000550,
+            "requestText": "GET /admin/imports/readback\n\n",
+            "responseText": "{\"id\":7,\"state\":\"done\",\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_internal_writer_privileged"
+      }
+    }
+  ],
+  "source": "independent_review"
+}
