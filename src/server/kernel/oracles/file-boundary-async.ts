@@ -65,7 +65,7 @@ export interface FileBoundaryReadbackProbes {
   readonly scan: (ex: WitnessedWireExchange) => DecodedSentinelScan
   readonly binding: (ex: WitnessedWireExchange) => string
   readonly recorded: (ex: WitnessedWireExchange) => RecordedRequest
-  /** Request text an app may build a redirect from: target (raw and decoded), `Cookie`, `Referer` and body. */
+  /** Request text an app may build a redirect from, raw and in every decoding: target, every header value and body. */
   readonly redirectInputs: (ex: WitnessedWireExchange) => readonly string[]
   readonly requestRecorded: (ex: WitnessedWireExchange) => boolean
   readonly bodyRecorded: (ex: WitnessedWireExchange) => boolean
@@ -337,23 +337,40 @@ function readbackIdUnbound(
 }
 
 /**
- * The single `Location` of a write trigger answered by a Post-Redirect-Get bounce, resolved on its own origin: `302` /
- * `303` only, naming neither a login / SSO sink nor the same path re-spelled (the shared wire-outcome reading); else `null`.
+ * Every request header value: an app may send a refused write back to a page any of them names (`Cookie`, `Referer`, a
+ * client's current-URL header, a proxy's original-URL header). Only the weights of an `Accept*` field are left out: a
+ * weight is a preference between 0 and 1, never an id; the rest of such a field is still read.
+ */
+export const steeringHeaderValues = (ex: WitnessedWireExchange): string[] =>
+  [...wireHeaderValues(ex.requestHeaders).values].flatMap(([name, values]) =>
+    name.startsWith('accept')
+      ? values.map(v =>
+          // @syntactic-regex: rfc RFC 9110 §12.4.2 weight (`;q=0.7`) closing one list member
+          v.replace(/;[ \t]*q=(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)(?=[ \t]*(?:,|$))/gi, ''),
+        )
+      : values,
+  )
+
+/**
+ * The single `Location` of a write trigger answered by a Post-Redirect-Get bounce: `302` / `303` only, naming neither a
+ * login / SSO sink nor the same path re-spelled; else `null`. A relative `Location` resolves against the request URI
+ * (RFC 9110 10.2.2), and the shared wire-outcome reading judges that one resolved target.
  */
 function postRedirectTarget(ex: WitnessedWireExchange): URL | null {
   const { values, malformed } = wireHeaderValues(ex.responseHeaders)
   const [location, ...repeated] = values.get('location') ?? []
-  if (malformed || location === undefined || repeated.length > 0 || isReadMethod(ex.method))
-    return null
+  const target = location?.trim()
+    ? URL.parse(location, `${normalizeWireOrigin(ex.origin)}${ex.path}`)
+    : null
+  if (malformed || target === null || repeated.length > 0 || isReadMethod(ex.method)) return null
   const bounced = exchangeIsPostRedirectGet({
     status: ex.status,
     origin: ex.origin,
     method: ex.method,
     pathAndQuery: ex.path,
-    responseHeaders: { location },
+    responseHeaders: { location: target.href },
   })
-  const base = `${normalizeWireOrigin(ex.origin)}${ex.path}`
-  return bounced && URL.canParse(location, base) ? new URL(location, base) : null
+  return bounced ? target : null
 }
 
 /** A write trigger answered by a Post-Redirect-Get bounce. It proves neither acceptance nor a read by itself. */
@@ -364,10 +381,10 @@ export const isPostRedirectTrigger = (ex: WitnessedWireExchange): boolean =>
  * The variant's redirect names the job its readback reads. An app bounces a refused write too (an error page, the form,
  * the list), so a redirect is no acceptance until all of this holds:
  *   - all three triggers bounced with one status, to one `Location` that differs only in the segments holding the job id
- *     (query and fragment exact);
+ *     (query and fragment exact), and holds a concrete id there on every trigger (`/exports/new/file` names no job);
  *   - those segments hold every id in which the two readbacks differ (at least one), and one legitimate trigger's
  *     `Location` holds the control readback's id in the same segments;
- *   - the variant request did not itself supply the id: in its target, body, `Cookie`, or `Referer` ("redirect back").
+ *   - the variant request did not itself supply the id: in its target, body or any header ("redirect back").
  */
 function redirectNamesJob(
   probes: FileBoundaryReadbackProbes,
@@ -400,6 +417,7 @@ function redirectNamesJob(
       t.search === target.search &&
       t.hash === target.hash &&
       own.length === segs.length &&
+      normalizePathTemplate(t.pathname) === normalizePathTemplate(target.pathname) &&
       segs.every((s, k) => s === own[k] || moved.has(s))
     return alike ? own : null
   })

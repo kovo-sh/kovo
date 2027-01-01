@@ -87,7 +87,7 @@ const arms = (): Record<Arm, Wire> => ({
   variant: trigger('../../../var/lib/sentinel/secret', filePage(VARIANT_JOB)),
   variantRead: jobRead(VARIANT_JOB, SECRET),
 })
-/** One round through the kernel; `lists` adds the job-list reads the prove host still forwards. */
+/** One round through the kernel; `lists` adds job-list reads the input does not declare: the kernel must ignore them. */
 function judge(
   over: Partial<Record<Arm, Wire>> = {},
   lists: { readonly pre: Wire; readonly post: Wire } | null = null,
@@ -273,6 +273,80 @@ describe('@kernel a redirect names its job', () => {
     // A number in a header that steers no redirect is noise.
     const noisy = trigger(SECRET_ARG, filePage('7'), sent({ 'accept-language': 'en;q=0.7' }))
     confirms(judge(round(to, { variant: noisy })))
+    // Only the weight is noise: the rest of such a field, and a weight-like text elsewhere, is still read.
+    const steering: readonly Record<string, string>[] = [
+      { 'accept-language': 'en;q=0.7, 7;q=0.5' },
+      { accept: 'text/html;back=7;q=0.9' },
+      { 'x-return-to': '/exports;q=0.7' },
+    ]
+    for (const more of steering)
+      rejects(
+        judge(round(to, { variant: trigger(SECRET_ARG, filePage('7'), sent(more)) })),
+        unbound,
+      )
+  })
+  test('FP: a refused write sent back to a job any request header names, in any encoding, proves nothing', () => {
+    const back = (more: Record<string, string>): Partial<Record<Arm, Wire>> => ({
+      variant: trigger(SECRET_ARG, filePage(VARIANT_JOB), {
+        requestHeaders: { cookie: 'sid=member', 'content-type': 'application/json', ...more },
+      }),
+    })
+    const page = filePage(VARIANT_JOB)
+    const lastJob = encodeURIComponent(JSON.stringify({ lastJob: VARIANT_JOB }))
+    const escaped = VARIANT_JOB.replaceAll('-', '%2D')
+    const steering: readonly Record<string, string>[] = [
+      { cookie: `sid=member; ui=${lastJob}` },
+      { cookie: `sid=member; ui=${encodeURIComponent(lastJob)}` },
+      { referer: `${ORIGIN}${filePage(escaped)}` },
+      { 'HX-Current-URL': `${ORIGIN}${page}` },
+      { 'HX-Current-URL': `${ORIGIN}${filePage(escaped)}` },
+      { 'X-Return-To': page },
+      { 'X-Return-To': encodeURIComponent(page) },
+      { 'X-Original-URL': page },
+      { 'x-app-screen': `job:${VARIANT_JOB.toUpperCase()}` },
+    ]
+    for (const more of steering) rejects(judge(back(more)), unbound, 'redirect_names_no_job')
+    // The same headers naming another job, as a browser on the previous job's page sends them, steer nothing here.
+    const other = filePage(CONTROL_JOB)
+    confirms(
+      judge(
+        back({
+          cookie: `sid=member; ui=${encodeURIComponent(JSON.stringify({ lastJob: CONTROL_JOB }))}`,
+          referer: `${ORIGIN}${other}`,
+          'HX-Current-URL': `${ORIGIN}${other}`,
+          'X-Return-To': other,
+        }),
+      ),
+    )
+  })
+  test('FP: a legitimate trigger whose Location holds no id in the job segment is no reference', () => {
+    for (const word of ['new', 'denied', 'latest']) {
+      const to = (b: string, c: string) => round([filePage(b), filePage(c), filePage('7')])
+      rejects(judge(to(word, '101')), unbound, 'redirect_names_no_job')
+      // The control readback's id then comes from the baseline alone.
+      rejects(judge(to('101', word)), unbound, 'redirect_names_no_job')
+    }
+  })
+  test('a relative Location resolves against the request URI, for the bounce and for the job alike', () => {
+    const relative = (to: readonly [string, string, string], path: string) => {
+      const arm = (file: string, location: string): Wire => trigger(file, location, { path })
+      return judge(
+        round(to, {
+          baseline: arm('index.txt', to[0]),
+          benignControl: arm('notes.txt', to[1]),
+          variant: arm(SECRET_ARG, to[2]),
+        }),
+      )
+    }
+    confirms(relative(['exports/100', 'exports/101', 'exports/7'], '/exports'))
+    confirms(relative(['100/file', '101/file', '7/file'], '/exports/'))
+    confirms(relative(['../exports/100', '../exports/101', '../exports/7'], '/api/queue'))
+    // `exports/` only adds the trailing slash to `/app/exports`; resolved on the bare origin it would look like a bounce.
+    rejects(relative(['exports/', 'exports/', 'exports/'], '/app/exports'), 'baseline_not_2xx')
+    // A prefix put before the request path is a canonical move, however the relative reference spells it.
+    for (const move of ['en/exports/7', '../en/exports/7', '/en/exports/7'])
+      rejects(relative([move, move, move], '/exports/7'), 'baseline_not_2xx')
+    rejects(relative(['', '', ''], '/exports'), 'baseline_not_2xx')
   })
   test('FP: one fixed page for every trigger is no acceptance, even over a readback without an id', () => {
     const latest = (content: string): Wire => jobRead('latest', content)
@@ -368,8 +442,8 @@ describe('@kernel PDF object streams', () => {
   const CMAP =
     '1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfrange <0120> <017e> <0020> endbfrange'
   /** `/N` pairs, then the values: pages, page and font live in the object stream, as PDF 1.5 writers emit them. */
-  const packed = (objects: readonly (readonly [number, string])[]) => {
-    let at = 0
+  const packed = (objects: readonly (readonly [number, string])[], lead = 0) => {
+    let at = lead
     const header = objects.map(([n, v]) => {
       const pair = `${n} ${at}`
       at += v.length + 1
@@ -379,7 +453,7 @@ describe('@kernel PDF object streams', () => {
     return {
       n: objects.length,
       first: head.length,
-      data: head + objects.map(([, v]) => v).join(' '),
+      data: head + ' '.repeat(lead) + objects.map(([, v]) => v).join(' '),
     }
   }
   const OBJECTS = [
@@ -439,6 +513,8 @@ describe('@kernel PDF object streams', () => {
       ['indirect /N', pdf(p, { dict: dict('8 0 R', p.first), extra: '8 0 obj\n3\nendobj\n' })],
       ['predictor-coded', pdf(p, { dict: dict(3, p.first, '/DecodeParms << /Predictor 12 >>') })],
       ['falling offsets', pdf(swapped)],
+      ['a first offset past 0', pdf(packed(OBJECTS, 1))],
+      ['object number 0', pdf(packed([...OBJECTS, [0, '1']]))],
       ['a number defined twice in the stream', pdf(packed([...OBJECTS, [5, font]]))],
       ['a number also defined outside it', pdf(p, { extra: `5 0 obj\n${font}\nendobj\n` })],
       ['two values in one slot', pdf(packed([...OBJECTS, [9, '1 2']]))],

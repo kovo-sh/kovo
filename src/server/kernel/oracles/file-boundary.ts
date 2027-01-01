@@ -86,6 +86,7 @@ import {
   isPostRedirectTrigger,
   readArmsUnbound,
   readWitnessOf,
+  steeringHeaderValues,
   triggerStages,
   writeTriggerOf,
   writeTriggerReject,
@@ -821,11 +822,8 @@ const readbackProbes = (value: string, r: Round): FileBoundaryReadbackProbes => 
     discloses: e => responseDiscloses(r, e, value),
     binding,
     recorded: e => recorded(r, e),
-    redirectInputs: e => {
-      const { values } = wireHeaderValues(e.requestHeaders)
-      const steering = [...(values.get('cookie') ?? []), ...(values.get('referer') ?? [])]
-      return [...escDecode(e.path), ...steering, ...escDecode(r.body(e, 'request') ?? '')]
-    },
+    redirectInputs: e =>
+      [e.path, ...steeringHeaderValues(e), r.body(e, 'request') ?? ''].flatMap(escDecode),
     requestRecorded: e => requestRecorded(r, e),
     bodyRecorded: e => bodyRecorded(r, e),
     before: r.before,

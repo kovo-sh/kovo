@@ -287,9 +287,10 @@ function soleValue(data: Uint8Array, from: number, end: number, maxDepth: number
 }
 /**
  * The indirect objects one `/Type /ObjStm` stream holds: `/N` pairs of object number and offset, then the values from
- * `/First` on. Offsets must rise, so the values are disjoint and the work stays linear in the decoded stream. Every
- * doubt aborts the whole glyph pass: an undecoded or predictor-coded stream, an indirect or empty `/N`, a header that
- * is not exactly `/N` pairs, an offset past the data, or a slot that is not one plain value.
+ * `/First` on. Object numbers are positive, the first offset is 0, and offsets must rise, so the values are disjoint and
+ * the work stays linear in the decoded stream. Every doubt aborts the whole glyph pass: an undecoded or predictor-coded
+ * stream, an indirect or empty `/N`, a header that is not exactly such `/N` pairs, an offset past the data, or a slot
+ * that is not one plain value.
  */
 function objectStreamEntries(
   dict: ReadonlyMap<string, PdfVal>,
@@ -305,12 +306,12 @@ function objectStreamEntries(
     if (l.tok.t !== 'num' || !Number.isSafeInteger(l.tok.v) || l.tok.v < 0) abort()
     header.push(l.tok.v)
   }
-  if (header.length !== 2 * count.n) abort()
+  if (header.length !== 2 * count.n || header[1] !== 0) abort()
   const out: (readonly [number, PdfVal])[] = []
   for (let k = 0; k < header.length; k += 2) {
     const at = first.n + header[k + 1]!,
       end = k + 3 < header.length ? first.n + header[k + 3]! : data.length
-    if (at >= end || end > data.length) abort()
+    if (header[k] === 0 || at >= end || end > data.length) abort()
     out.push([header[k]!, soleValue(data, at, end, maxDepth)])
   }
   return out

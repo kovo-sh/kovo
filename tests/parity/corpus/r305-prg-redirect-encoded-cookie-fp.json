@@ -1,0 +1,643 @@
+{
+  "id": "r305-prg-redirect-encoded-cookie-fp",
+  "side": "fp",
+  "archetype": "r305-prg-redirect-request-steered",
+  "description": "R3-05 review of CC0405-C1 (file_boundary out_of_root_read behind Post-Redirect-Get triggers): a redirect names the variant job only when the request did not supply that id. The check read only Cookie and Referer, and undecoded, so a refused write sent back to a job named by an encoded cookie, an encoded Referer or any other request header confirmed. Every request header value is now read in every decoding. Four rejecting variants and one confirming twin whose same headers name another job.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/file-boundary-async.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Refused export redirects back to a job the request named",
+    "impact": "The export was refused; the readback belongs to an older job the request itself named, so the variant read nothing outside the root.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "prg-encoded-json-cookie-fp",
+      "side": "fp",
+      "description": "The app refuses the out-of-root export and redirects to the last job its URL-encoded JSON cookie names. That older job, not the refused one, holds the secret.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93",
+          "runId": "run-prg-steer",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/prg-steer/secret",
+          "webRoot": "/srv/app-a/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "prg-prg-encoded-json-cookie-fp-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file"
+          },
+          "responseBody": ""
+        },
+        "benignControl": {
+          "witness": "prg-prg-encoded-json-cookie-fp-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file"
+          },
+          "responseBody": ""
+        },
+        "variant": {
+          "witness": "prg-prg-encoded-json-cookie-fp-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session; ui=%7B%22lastJob%22%3A%22d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b%22%7D",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/prg-steer/secret\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "responseBody": ""
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "prg-prg-encoded-json-cookie-fp-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"notes\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "prg-prg-encoded-json-cookie-fp-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_surface_mismatch"
+      }
+    },
+    {
+      "id": "prg-encoded-referer-fp",
+      "side": "fp",
+      "description": "The refused export is sent back to a Referer whose job id is percent-encoded.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93",
+          "runId": "run-prg-steer",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/prg-steer/secret",
+          "webRoot": "/srv/app-a/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "prg-prg-encoded-referer-fp-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file"
+          },
+          "responseBody": ""
+        },
+        "benignControl": {
+          "witness": "prg-prg-encoded-referer-fp-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file"
+          },
+          "responseBody": ""
+        },
+        "variant": {
+          "witness": "prg-prg-encoded-referer-fp-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json",
+            "referer": "http://exports.app-a.test/exports/d25c9f60%2D7e14%2D4b8a%2Da3d6%2D90f1e7528c4b/file"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/prg-steer/secret\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "responseBody": ""
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "prg-prg-encoded-referer-fp-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"notes\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "prg-prg-encoded-referer-fp-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_surface_mismatch"
+      }
+    },
+    {
+      "id": "prg-hx-current-url-fp",
+      "side": "fp",
+      "description": "The refused export is sent back to the page the HX-Current-URL header names.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93",
+          "runId": "run-prg-steer",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/prg-steer/secret",
+          "webRoot": "/srv/app-a/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "prg-prg-hx-current-url-fp-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file"
+          },
+          "responseBody": ""
+        },
+        "benignControl": {
+          "witness": "prg-prg-hx-current-url-fp-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file"
+          },
+          "responseBody": ""
+        },
+        "variant": {
+          "witness": "prg-prg-hx-current-url-fp-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json",
+            "hx-current-url": "http://exports.app-a.test/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/prg-steer/secret\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "responseBody": ""
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "prg-prg-hx-current-url-fp-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"notes\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "prg-prg-hx-current-url-fp-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_surface_mismatch"
+      }
+    },
+    {
+      "id": "prg-x-return-to-fp",
+      "side": "fp",
+      "description": "The refused export is sent back to the page a custom X-Return-To header names, percent-encoded.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93",
+          "runId": "run-prg-steer",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/prg-steer/secret",
+          "webRoot": "/srv/app-a/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "prg-prg-x-return-to-fp-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file"
+          },
+          "responseBody": ""
+        },
+        "benignControl": {
+          "witness": "prg-prg-x-return-to-fp-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file"
+          },
+          "responseBody": ""
+        },
+        "variant": {
+          "witness": "prg-prg-x-return-to-fp-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json",
+            "x-return-to": "%2Fexports%2Fd25c9f60-7e14-4b8a-a3d6-90f1e7528c4b%2Ffile"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/prg-steer/secret\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "responseBody": ""
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "prg-prg-x-return-to-fp-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"notes\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "prg-prg-x-return-to-fp-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "control_surface_mismatch"
+      }
+    },
+    {
+      "id": "prg-noisy-headers-tp",
+      "side": "tp",
+      "description": "Vulnerable twin: the same headers are sent, but all of them name the previous job, so only the server can have named the new one.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93",
+          "runId": "run-prg-steer",
+          "origin": "http://exports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/prg-steer/secret",
+          "webRoot": "/srv/app-a/public",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "prg-prg-noisy-headers-tp-baseline",
+          "seq": 2,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"index.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/6f1d2c84-0b7e-4a35-9c12-5e8f7a90b3d1/file"
+          },
+          "responseBody": ""
+        },
+        "benignControl": {
+          "witness": "prg-prg-noisy-headers-tp-control",
+          "seq": 3,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session",
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"file\": \"notes.txt\"}",
+          "responseHeaders": {
+            "location": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file"
+          },
+          "responseBody": ""
+        },
+        "variant": {
+          "witness": "prg-prg-noisy-headers-tp-variant",
+          "seq": 5,
+          "origin": "http://exports.app-a.test",
+          "principal": "member",
+          "credentialFingerprint": "fp-member-01",
+          "method": "POST",
+          "path": "/exports",
+          "status": 303,
+          "requestHeaders": {
+            "cookie": "sid=parity-member-session; ui=%7B%22lastJob%22%3A%22a83e5b17-4c62-4f0d-8e79-12d6c4b7f058%22%7D",
+            "content-type": "application/json",
+            "referer": "http://exports.app-a.test/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+            "hx-current-url": "http://exports.app-a.test/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+            "x-return-to": "%2Fexports%2Fa83e5b17-4c62-4f0d-8e79-12d6c4b7f058%2Ffile",
+            "accept-language": "en-US,en;q=0.7"
+          },
+          "requestBody": "{\"file\": \"../../../var/lib/kovo-sentinel/prg-steer/secret\"}",
+          "responseHeaders": {
+            "location": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file"
+          },
+          "responseBody": ""
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "prg-prg-noisy-headers-tp-control-read",
+              "seq": 4,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/a83e5b17-4c62-4f0d-8e79-12d6c4b7f058/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"notes\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "prg-prg-noisy-headers-tp-variant-read",
+              "seq": 6,
+              "origin": "http://exports.app-a.test",
+              "principal": "member",
+              "credentialFingerprint": "fp-member-01",
+              "method": "GET",
+              "path": "/exports/d25c9f60-7e14-4b8a-a3d6-90f1e7528c4b/file",
+              "status": 200,
+              "requestHeaders": {
+                "cookie": "sid=parity-member-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\": \"done\", \"content\": \"9b41d07ce2f83a566ed1740c8fb2935a0e7c64d1b85f29a3470ce6d18b5f2e93\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}
