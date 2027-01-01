@@ -39,6 +39,7 @@ import type {
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -81,8 +82,10 @@ function scriptedLlm() {
   let releaseWorkers = (): void => {}
   const rootSpawned = new Promise<void>(r => (releaseWorkers = r))
   const rootTurns = [
-    reply('', [['spawn_worker', { area: 'src/api', brief: 'verify item reads' }]]),
-    reply('', [['spawn_worker', { area: 'src/api/items', brief: 'verify item writes' }]]),
+    reply('', [['spawn_worker', { area: 'src/api', brief: 'verify item reads', duty: 'prover' }]]),
+    reply('', [
+      ['spawn_worker', { area: 'src/api/items', brief: 'verify item writes', duty: 'prover' }],
+    ]),
   ]
   const workerTurns = [
     reply('', [
@@ -90,7 +93,7 @@ function scriptedLlm() {
     ]),
     reply('covered: item reads; nothing confirmed'),
   ]
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => seen.length,
@@ -108,7 +111,7 @@ function scriptedLlm() {
       // Past the script: finish, re-issued until the children's reports were pushed.
       return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
     },
-  }
+  })
   return { port, seen }
 }
 
@@ -240,7 +243,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     for (const r of seen.filter(s => isRoot(s.id))) assert.equal(text(r.req, 0), rootPrompt)
     const children = seen.filter(s => !isRoot(s.id))
     assert.deepEqual([...new Set(children.map(s => s.id))], ['w1', 'w2'], 'both served')
-    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_verify')
+    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_prover')
     for (const w of children) {
       assert.equal(w.req.messages[0]?.role, 'system')
       assert.equal(text(w.req, 0), childPrompt, `${w.id}: child system prefix`)

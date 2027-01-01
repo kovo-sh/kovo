@@ -94,4 +94,12 @@ export class AgentBurnMeter {
       return { kind: 'unmeasured' }
     return { kind: 'measured', usdPerAgentSec: spent / agentSec }
   }
+
+  /** Raw realized-burn fact for a burn-rate-sized refusal. */
+  burnFact(): string {
+    const burn = this.burn()
+    return burn.kind === 'measured'
+      ? `usd_per_agent_sec=${burn.usdPerAgentSec.toPrecision(3)}`
+      : 'usd_per_agent_sec=unmeasured'
+  }
 }

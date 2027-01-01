@@ -29,6 +29,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 
@@ -84,7 +85,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 function scriptedLlm(script: Script) {
   const calls: Call[] = []
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => calls.length,
@@ -100,7 +101,7 @@ function scriptedLlm(script: Script) {
       await new Promise(r => setImmediate(r))
       return script(id, turn, req)
     },
-  }
+  })
   return { port, calls }
 }
 

@@ -58,6 +58,7 @@ import { tapExchanges } from './helpers/route-hops.ts'
 import { FINISHED, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 useAuthzLoopbackHost()
 
@@ -97,7 +98,7 @@ async function harness(t: TestContext) {
   sourceRoutes.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
   const run = (workerId: string, ...argv: string[]) => {
-    const role = { kind: 'subworker', brief: 'verify leads' } as const
+    const role = { kind: 'subworker', duty: 'prover', brief: 'verify leads' } as const
     const emitter =
       emitters.get(workerId) ??
       new SourceLeadEmitter({
@@ -287,7 +288,7 @@ describe('2. reader -> Root -> prover -> reader, through the production engine',
     }
     const { rt, c } = chaosRuntime({
       ...{ runId: 'dj-ssa-w0-spine', target: TARGET },
-      llm: {
+      llm: endsByTask({
         ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
         complete: async req => {
           const { id, turn } = req.conversation!
@@ -307,7 +308,7 @@ describe('2. reader -> Root -> prover -> reader, through the production engine',
             ? reply('', ['finish_scan', { disposition: 'inconclusive', summary: 'done' }])
             : reply('done')
         },
-      },
+      }),
       kernel: {
         runExploreScript: async () => ({
           ...{ ok: true, exitCode: 0, consoleLines: [], notes: [], browserExchanges: 0 },
@@ -441,7 +442,11 @@ describe('board state written once is read back whole', () => {
     const wakes = async (): Promise<boolean> => {
       const giveUp = new AbortController()
       let woke = false
-      const park = events.parkUntilEvent(giveUp.signal).then(() => void (woke = true))
+      const park = events
+        .parkUntilEvent(giveUp.signal, () => ({
+          ...{ activeProvers: 1, liveMaxProvers: 2, activeForkParents: new Set<string>() },
+        }))
+        .then(() => void (woke = true))
       await new Promise(r => setImmediate(r))
       const atOnce = woke
       giveUp.abort()

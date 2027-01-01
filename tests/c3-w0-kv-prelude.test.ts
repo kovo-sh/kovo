@@ -30,6 +30,7 @@ import {
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -48,7 +49,7 @@ function poolHarness(scratchRoot: string) {
   const counters = new Map<string, number>()
   const count = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'fixture',
     calls: () => 0,
     spendUsd: () => 0,
@@ -58,7 +59,7 @@ function poolHarness(scratchRoot: string) {
       const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
       return { text: 'done', toolCalls: [], finishReason: 'stop', model: 'fixture', usage }
     },
-  }
+  })
   const rt = {
     allowedOrigins: ['http://127.0.0.1:9'],
     hostRuntime: liveHostRuntime,
@@ -104,7 +105,9 @@ function poolHarness(scratchRoot: string) {
         area,
         brief: `verify ${id}`,
         lead: UNANCHORED_LEAD,
+        duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
+        context: { kind: 'fresh' },
       })
     }
     await pool.drain()

@@ -100,14 +100,13 @@ describe('spawn_worker launches one worker kind', () => {
     const spawn = async (extra: Readonly<Record<string, unknown>>) =>
       text(await root.dispatch(call('spawn_worker', { ...extra, area: 'src/a', brief: 'b' })))
     assert.match(await spawn({}), /^spawned w1 area='src\/a'; /)
-    assert.match(
-      await spawn({ mode: 'audit' }),
-      /there is no mode: every spawned worker explores its area/,
-    )
+    assert.match(await spawn({ mode: 'audit' }), /there is no mode argument$/)
     assert.equal(launched.length, 1)
     assert.deepEqual(Object.keys(launched[0]!).sort(), [
       'area',
       'brief',
+      'context',
+      'duty',
       'lead',
       'start',
       'workerId',

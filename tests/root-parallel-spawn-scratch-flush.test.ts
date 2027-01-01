@@ -45,7 +45,7 @@ import { resolveRunScratchRoot } from '../src/server/runtime/sandbox/worker-back
 import { spawnDisposable } from './helpers/disposable.ts'
 
 const ROOT: SwarmSessionRole = { kind: 'root', orchestrator: {} as never, brief: '' }
-const CHILD: SwarmSessionRole = { kind: 'subworker', brief: '' }
+const CHILD: SwarmSessionRole = { kind: 'subworker', duty: 'prover', brief: '' }
 const call = (name: string, i: number): SwarmLlmToolCall => ({
   id: `c${i}`,
   type: 'function',
@@ -144,17 +144,17 @@ test('Root prompts own the full loop over the shared plane pointers, with a cond
   // Fan-out comes before solo work, conditional on the raw host facts and with no worker count.
   assert.match(
     root,
-    /while idle_worker_slots > 0 and disjoint unvisited areas remain, hand them out in parallel with spawn_worker/,
+    /spawn deep auditors across every disjoint unvisited area in parallel with spawn_worker/,
   )
-  assert.match(
-    root,
-    /one area each, before you deep-dive an area alone with bash or run a kovo\.probe script/,
-  )
+  assert.match(root, /one cohesive module or directory each, before you deep-dive an area alone/)
   assert.match(
     brief,
     /Fan-out over disjoint unvisited areas comes before your own deep-dives: spawn_worker/,
   )
-  assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas and idle_worker_slots > 0/)
+  assert.match(
+    SESSION_OPENING_TAIL.root,
+    /^If the target has multiple disjoint areas, fan out with parallel spawn_worker calls/,
+  )
   assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
 })
 

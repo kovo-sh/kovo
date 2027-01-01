@@ -429,27 +429,35 @@ function withReviewStanding(
     settled.hint?.includes(READ_ONLY_SEEDED_PIVOT) === true &&
     createdProbedObject(state, gap.claims.probe)
   if (gap.openClaims.length === 0 && !isOwnCreate) return settled
-  const intakes = (gap.openClaims.length === 0 ? [gap.oracle] : gap.openClaims).map(oracle =>
-    liveIntakeOf(() => captureHostGapSnapshot({ ...gap, oracle }, gap.custody), core.runId, {
-      kind: 'deliveries',
-      deliveriesOf: () => gap.deliveries,
-    }),
-  )
+  const intakes = (gap.openClaims.length === 0 ? [gap.oracle] : gap.openClaims).map(oracle => ({
+    oracle,
+    intake: liveIntakeOf(
+      () => captureHostGapSnapshot({ ...gap, oracle }, gap.custody),
+      core.runId,
+      { kind: 'deliveries', deliveriesOf: () => gap.deliveries },
+    ),
+  }))
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
-  const intake = intakes.find(i => i.kind === 'live_effect') ?? intakes[0]!
+  const admitted = intakes.filter(i => i.intake.kind === 'live_effect')
+  const { intake } = admitted[0] ?? intakes[0]!
   const shown = shownIntakeOf(intake, state)
   const moved = withNextMove(settled, shown, isOwnCreate)
   if (moved.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return moved
   const result = withRecordedRefusal(core, moved, shown)
   const { facts } = result
+  const sealedClaims = [...new Set(admitted.map(i => i.oracle))]
   switch (facts?.kind) {
     case 'role_premise_gap':
-      return withRejectFacts(result, { ...facts, wireEffectSealed: true })
+      return withRejectFacts(result, { ...facts, wireEffectSealed: true, sealedClaims })
     case undefined:
     case 'unwitnessed':
     case 'mint_free_write_miss':
     case 'unborn_address_gap':
-      return withRejectFacts(result, { kind: 'policy_effect_sealed', effect: intake.effect.kind })
+      return withRejectFacts(result, {
+        kind: 'policy_effect_sealed',
+        effect: intake.effect.kind,
+        sealedClaims,
+      })
     default:
       return result
   }

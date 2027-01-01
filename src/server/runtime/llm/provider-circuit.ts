@@ -253,6 +253,13 @@ export class ProviderCircuitBreakerRouter {
     return key ? (this.sessionPins.get(key)?.providerId ?? null) : null
   }
 
+  /** A conversation forked from `parent` starts on the provider that holds the parent's warm cache; its own pin wins. */
+  inheritStickyProvider(session: string, parent: string): void {
+    const warm = this.getStickyProvider(parent)
+    if (warm !== null && this.getStickyProvider(session) === null)
+      this.sessionPins.pin(session, warm, this.now())
+  }
+
   /**
    * Order `orderProfiles` candidates: sticky pin first when routable, `OPEN` / probe-busy `HALF_OPEN`
    * candidates shed (counted as avoided retries), and a fail-available earliest-cooldown fallback

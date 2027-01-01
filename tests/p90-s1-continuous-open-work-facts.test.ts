@@ -29,6 +29,7 @@ import {
   type MinimalSwarmRuntime,
   type SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -247,8 +248,8 @@ async function runCommands(h: ReturnType<typeof harness>, commands: readonly str
     },
   }
   await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' },
-    ...{ rt, llm, board: new SwarmBoard(() => {}), ledger: h.run },
+    role: { kind: 'subworker', duty: 'prover', brief: '' },
+    ...{ rt, llm: endsByTask(llm), board: new SwarmBoard(() => {}), ledger: h.run },
     ...{ workerId: 'w1', area: 'src', target: ORIGIN, sessionId: 's-w1' },
     ...hostOnlySession(join(h.dir, 'w1')),
     signal: new AbortController().signal,

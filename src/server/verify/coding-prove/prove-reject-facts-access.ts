@@ -22,7 +22,7 @@ export interface RolePremisePeerPivot {
  * write-side denial witnesses (count + deduplicated `METHOD <path template>` routes), the peer pivot, and the probe's own
  * path template + persona.
  */
-export interface RolePremiseGapFacts {
+interface RolePremiseGapObservation {
   readonly kind: 'role_premise_gap'
   readonly probeMethod: string
   /** The shared protocol decoder's read / write class of the probe (a `POST`-carried GraphQL `query` is a read). */
@@ -39,9 +39,18 @@ export interface RolePremiseGapFacts {
   readonly peerPivot: RolePremisePeerPivot | null
   /** Advisory: another tenant's recorded refusal on the probe's operation, settled by tenancy (`null`: none recorded). */
   readonly crossTenantPivot: TenancyTopologyGapFacts | null
-  /** The round's capsule carries a live effect the Tier 2 policy review admits (set at round close, `prove-host-gap.ts`). */
-  readonly wireEffectSealed: boolean
 }
+
+/** Whether the round's capsule carries a live effect the Tier 2 policy review admits (set at round close, `prove-host-gap.ts`). */
+type WireEffectStanding =
+  | { readonly wireEffectSealed: false }
+  | {
+      readonly wireEffectSealed: true
+      /** The sealed claims the review admits, as `PolicyEffectSealedFacts.sealedClaims`. */
+      readonly sealedClaims: readonly string[]
+    }
+
+export type RolePremiseGapFacts = RolePremiseGapObservation & WireEffectStanding
 
 /** The grant exchange a re-anchored round could cite instead (`none`: the round recorded no eligible grant). */
 type GrantReanchor =

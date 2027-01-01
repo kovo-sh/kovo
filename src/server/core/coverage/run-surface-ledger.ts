@@ -253,6 +253,7 @@ export class RunSurfaceLedger {
   /** The issuing exchange per linked write, which may be told before the write's own round is recorded. */
   private readonly issuers = new Map<string, string>()
   private readonly mounts = new Map<string, ObservedMountFact>()
+  private answerMoves = 0
   /** The operations a spec or schema read this session declares no parameter on. */
   private readonly inputless = new Set<ScopedOperationKey>()
   /** The operations some spec read this session declares an input on that the host could not read. */
@@ -266,6 +267,14 @@ export class RunSurfaceLedger {
     invalid_operation: 0,
     invalid_mount_path: 0,
     unbound_exchange: 0,
+  }
+
+  /**
+   * Moves whenever an answer, a live path, a mount sighting, a source route or its handler is added: what tells where the
+   * app is mounted.
+   */
+  get answerRevision(): number {
+    return this.answerMoves
   }
 
   /** The operation a concrete request names, given every template recorded so far. */
@@ -292,8 +301,10 @@ export class RunSurfaceLedger {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
+    if (discovery.source === 'source_attested' && !entry.sources.has('source_attested'))
+      this.answerMoves += 1
     this.addSource(entry, discovery.source)
-    entry.liveExemplar ??= liveExemplar
+    this.addLiveExemplar(entry, liveExemplar)
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -371,7 +382,9 @@ export class RunSurfaceLedger {
   recordSourceHandler(route: OperationSpelling, at: string): SurfaceRecordResult {
     const result = sourceIdentityOf(route)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    this.entryOf(result.identity).handlers.add(at)
+    const { handlers } = this.entryOf(result.identity)
+    if (!handlers.has(at)) this.answerMoves += 1
+    handlers.add(at)
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -385,13 +398,21 @@ export class RunSurfaceLedger {
     const result = this.identityOf(exchange, formPairs)
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
-    entry.liveExemplar ??= liveExemplar
+    this.addLiveExemplar(entry, liveExemplar)
     const { key, operation } = result.identity
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
     const { slot, fresh } = addAnswer(entry.answers, withSentAction(answer, exchange, operation))
+    if (fresh) this.answerMoves += 1
     this.rowOf.set(sighting.exchangeId, { key, slot })
     this.applyLink(sighting.exchangeId)
     return { kind: 'recorded', key, fresh }
+  }
+
+  /** The first live path of an operation is kept. */
+  private addLiveExemplar(entry: OperationEntry, liveExemplar: string | null): void {
+    if (entry.liveExemplar !== null || liveExemplar === null) return
+    entry.liveExemplar = liveExemplar
+    this.answerMoves += 1
   }
 
   /** A write set the value a later exchange was issued a credential for: its row says so, now or once it is recorded. */
@@ -433,6 +454,7 @@ export class RunSurfaceLedger {
     if (url === null || url.origin !== origin) return this.reject('invalid_mount_path')
     const fact: ObservedMountFact = { kind, origin, path: url.pathname }
     this.mounts.set(JSON.stringify([kind, origin, fact.path]), fact)
+    this.answerMoves += 1
     return { kind: 'recorded', fact }
   }
 
@@ -475,6 +497,7 @@ export class RunSurfaceLedger {
       for (const p of proofs) addProof(entry.proofs, { ...p, phase: restoredPhaseOf(p.phase) })
     }
     for (const m of prior.mounts) this.mounts.set(JSON.stringify([m.kind, m.origin, m.path]), m)
+    this.answerMoves += 1
   }
 
   /** One operation as recorded so far (`null`: nothing named or answered it). */
@@ -508,6 +531,7 @@ export class RunSurfaceLedger {
     this.inputless.clear()
     this.unreadParams.clear()
     this.routeDirs.clear()
+    this.answerMoves += 1
   }
 
   /** Specs and sources write templates; a browser frame or a sign-in is one concrete request. */

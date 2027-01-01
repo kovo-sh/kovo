@@ -45,7 +45,14 @@ describe('an open policy with a sealed wire effect sends its author on', () => {
     })
     assert.equal(out.confirmed, false, why)
     assert.equal(out.reasonCode, 'effect_policy_open', why)
-    assert.deepEqual(factOf(out), { kind: 'policy_effect_sealed', effect: 'disclosure' }, why)
+    assert.deepEqual(
+      factOf(out),
+      {
+        ...{ kind: 'policy_effect_sealed', effect: 'disclosure' },
+        sealedClaims: ['tenancy_canary'],
+      },
+      why,
+    )
     assert.match(diagnosisOf(out), SEALED)
   })
 
@@ -58,6 +65,7 @@ describe('an open policy with a sealed wire effect sends its author on', () => {
     assert.equal(out.reasonCode, 'effect_policy_open', why)
     const fact = factOf(out)
     assert.ok(fact?.kind === 'role_premise_gap' && fact.wireEffectSealed, why)
+    assert.deepEqual(fact.sealedClaims, ['access_control'], why)
     assert.match(diagnosisOf(out), SEALED)
   })
 

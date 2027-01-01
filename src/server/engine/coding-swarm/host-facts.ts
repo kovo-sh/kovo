@@ -52,7 +52,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
-  idle_worker_slots: 'area workers you can still spawn',
+  idle_worker_slots: 'provers you can still spawn (auditors have slots of their own)',
   max_children: 'live sub-worker ceiling',
   lab_copy: 'first lab copy, while being prepared',
   uncollected_reports: 'settled reports not pushed to you yet',
@@ -151,8 +151,11 @@ export function renderWorkerEventsLegend(): string {
     'Sub-worker results come to you by themselves, as a [worker events] message before your next turn. Its rows: ' +
     'report (a settled worker, its slot free: workerId, area, status, turns, wireHops: host-recorded wire exchanges, ' +
     'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
-    'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
-    '(an open lead posted, or given back by a stopped worker, since you were last told), frontier_added and ' +
+    'counters of every running worker; activeForks on an auditor: the running provers forked from it), quiet_worker ' +
+    '(no turn, wire hop, prove or board post for silent_sec), open_lead ' +
+    '(an open lead posted, or given back by a stopped worker, since you were last told), held_lead (a lead a session is ' +
+    'settling now; seq: its number, claimedBy: who holds it), priorAttempts on either (times a worker claimed it, a current ' +
+    'claim included; left out at 0), frontier_added and ' +
     'frontier_removed (entries added to or removed from each list since the last push), and route_coverage (the full ' +
     `route-coverage.json). Frontier lists: ${lists.join('; ')}. ` +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +

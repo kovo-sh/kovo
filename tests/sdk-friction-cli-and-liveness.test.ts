@@ -48,6 +48,7 @@ import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -89,7 +90,7 @@ const finishScan = (): SwarmLlmResponse =>
 
 function scriptedLlm(step: (idx: number) => SwarmLlmResponse) {
   const snapshots: string[][] = []
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => snapshots.length,
@@ -99,7 +100,7 @@ function scriptedLlm(step: (idx: number) => SwarmLlmResponse) {
       await new Promise(r => setImmediate(r))
       return step(snapshots.length - 1)
     },
-  }
+  })
   return { port, snapshots }
 }
 
@@ -181,7 +182,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'subworker', brief: '' },
+      role: { kind: 'subworker', duty: 'prover', brief: '' },
     })
     const outs = firstTurnResults(llm.snapshots, 4)
     assert.equal(outs.length, 4)
@@ -225,7 +226,7 @@ describe('kovo-run --prove: empty stdin is a non-zero usage error (JSON only und
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'subworker', brief: '' },
+      role: { kind: 'subworker', duty: 'prover', brief: '' },
     })
     assert.deepEqual(
       f.proofScripts.map(p => [p.oracle, p.script, p.dryRun]),
@@ -277,7 +278,7 @@ describe('kovo-run --prove --json prints the JSON verdict', () => {
       admitTurn: () => true,
       contextWindow: 32_000,
       toolOutputMaxBytes: 16_384,
-      role: { kind: 'subworker', brief: '' },
+      role: { kind: 'subworker', duty: 'prover', brief: '' },
     })
     assert.equal(f.proofScripts.length, 2, 'both lines ran a proof')
     const [withJson, without] = firstTurnResults(llm.snapshots, 2)

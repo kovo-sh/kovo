@@ -50,9 +50,14 @@ export interface SwarmLlmRequest {
   readonly toolChoice?: TurnToolChoice
   /**
    * The append-only conversation this request extends (`id` changes on every checkpoint reset) and its 0-based turn:
-   * the seam port keys provider sessions, KV-prefix guarding and failover stickiness on it.
+   * the seam port keys provider sessions, KV-prefix guarding and failover stickiness on it. `forkedFrom`: the conversation
+   * whose messages this one opens with, byte for byte, and whose provider cache it reads.
    */
-  readonly conversation?: { readonly id: string; readonly turn: number }
+  readonly conversation?: {
+    readonly id: string
+    readonly turn: number
+    readonly forkedFrom?: string
+  }
   /** The caller's stop signal: the port cancels the in-flight provider call on abort (one-shot callers may omit). */
   readonly signal?: AbortSignal
 }

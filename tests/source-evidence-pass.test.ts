@@ -388,7 +388,7 @@ async function closeScan(
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     ledger: { sourceRoutes },
   })
   input.leads({
