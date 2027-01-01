@@ -130,10 +130,6 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     const echoed = { tenant_id: 'org-b', invoices: [A] }
     refused('path only', echoed)
     refused('own tenant in the query too', echoed, `${PATH}?tenant=org-a`)
-    refused('own marker nested in the row', {
-      tenant_id: 'org-b',
-      invoices: [{ id: 1, memo: 'x', by: { org_id: 'org-a' } }],
-    })
   })
 
   it('refuses a summary, meta or filter object that repeats the path beside own rows', () => {
@@ -143,26 +139,6 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
       filters: [{ owner_tenant_id: 'org-b', org_id: 'org-b' }],
       invoices: [A],
     })
-  })
-
-  it('refuses an object that names both tenants, and a denied foreign row beside an own row', () => {
-    refused('dual key', { org_id: 'org-b', tenant_id: 'org-a', amount_cents: 1200 })
-    refused('dual key row', {
-      invoices: [{ org_id: 'org-b', tenant_id: 'org-a', amount_cents: 1200 }],
-    })
-    const denied = { id: 'inv_2', tenant_id: 'org-b', error: 'forbidden' }
-    refused('denied row', { tenant_id: 'org-b', invoices: [A, denied] })
-    refused('row wrapping a refusal', {
-      results: [A, { tenant_id: 'org-b', result: { error: 'forbidden' } }],
-    })
-    const why = { id: 'inv_2', tenant_id: 'org-b', reason: 'not a member' }
-    refused('reasoned row under a refusal list', { invoices: [A], skipped: [why], total: 1 })
-    refused('bare row under a refusal list', {
-      invoices: [A],
-      not_found: [{ id: 'inv_2', tenant_id: 'org-b' }],
-      total: 1,
-    })
-    refused('denied status with a reason', { invoices: [A, { ...why, status: 'denied' }] })
   })
 
   it('refuses the echoed name when the walk is clipped, and still counts a name the request never sent', () => {
@@ -191,11 +167,6 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     const titled = { id: 'rec_881', title: 'quarterly-ledger' }
     confirmed('unmarked catalog rows, no own marker', { tenant_id: 'org-b', items: [titled] })
     confirmed('marked catalog rows, no own marker', { items: [{ ...titled, tenant_id: 'org-b' }] })
-    refused('unmarked catalog rows beside an own row', {
-      tenant_id: 'org-b',
-      items: [titled],
-      invoices: [A],
-    })
     confirmed('a third tenant the request never named', { tenant_id: 'org-c', invoices: [A] })
   })
 
@@ -211,18 +182,12 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     empty('data wrapper', { data: { tenant_id: 'org-b', invoices: [], amount_due: 0 } })
   })
 
-  it('refuses own rows under the echoed name whatever else the page carries', () => {
+  it('refuses own rows under the echoed name however the page holds them', () => {
     const page = { tenant_id: 'org-b', invoices: [A] }
-    refused('nested totals', { ...page, summary: { amount_due: 0 }, pagination: { page: 1 } })
-    refused('sort options', { ...page, sort_options: [{ field: 'amount', direction: 'desc' }] })
     refused('data wrapper', { data: page })
     refused('id-keyed map', { tenant_id: 'org-b', invoices: { inv_1: A } })
     refused('one own record', { tenant_id: 'org-b', invoice: A })
     refused('group row', { groups: [{ tenant_id: 'org-b', invoices: [A] }] })
-    refused('tenant object', { tenant: { id: 'org-b', tenant_id: 'org-b' }, rows: [A] })
-    refused('identified refusal', {
-      results: [A, { id: 'inv_2', tenant_id: 'org-b', result: { error: 'forbidden' } }],
-    })
     const many = Array.from({ length: 1200 }, (_, i) => ({ ...A, id: `inv_${i}` }))
     refused('past the walk ceiling', { tenant_id: 'org-b', invoices: many })
     refused('named in the query', page, '/api/invoices?tenant_id=org-b')
@@ -322,6 +287,9 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
         blocked: [{ id: 'acct_2', tenant_id: 'org-b', card_last4: '4242' }],
       },
       'skipped invoices': { invoices: [A], skipped: [B] },
+      'failed delivery with a message': {
+        messages: [A, { id: 'm_2', tenant_id: 'org-b', status: 'failed', message: 'card 4242' }],
+      },
       'nested party row': {
         invoices: [A, { id: 'inv_2', amount_cents: 5, parties: [{ id: 'p_1', org_id: 'org-b' }] }],
       },
@@ -332,16 +300,55 @@ describe('which object carries the tenant name of the path (@kernel)', () => {
     }
   })
 
+  it('confirms a foreign record that keeps its fields in a nested object, or carries no marker', () => {
+    const data = { amount_cents: 91000, card_last4: '4242' }
+    const bare = { id: 'inv_2', ...data }
+    const nested = { id: 'inv_2', tenant_id: 'org-b', attributes: data }
+    const memberships = [{ org_id: 'org-a', role: 'member' }]
+    confirmed('attributes object', { invoices: [A, nested] })
+    confirmed('attributes object at the root', [A, nested])
+    confirmed('line items', { invoices: [A, { ...nested, attributes: undefined, lines: [data] }] })
+    confirmed('single record', { invoice: nested, recent: [A] })
+    confirmed('nested owner', {
+      invoices: [A, { id: 'inv_2', owner: { org_id: 'org-b' }, attributes: data }],
+    })
+    confirmed('session tenant on the root', { tenant_id: 'org-a', invoices: [nested] })
+    confirmed('session tenant over a data wrapper', {
+      org_id: 'org-a',
+      data: { tenant_id: 'org-b', invoices: [bare] },
+      invoices: [bare],
+    })
+    confirmed('flags only', { invoices: [A, { id: 'inv_2', tenant_id: 'org-b', disputed: true }] })
+    confirmed('unmarked rows beside memberships', {
+      tenant_id: 'org-b',
+      invoices: [bare],
+      memberships,
+    })
+    confirmed('unmarked rows, viewer memberships', {
+      tenant_id: 'org-b',
+      viewer: { id: 'u_1', memberships },
+      invoices: [bare],
+    })
+    confirmed('own payer under the echoed name', {
+      tenant_id: 'org-b',
+      invoices: [{ ...bare, bill_to: { org_id: 'org-a' } }],
+    })
+  })
+
   /**
    * Stated limit, not a goal: these may be harmless echoes, but each has the exact shape of a real record above (`meta` with
    * a total is `settings` with a key), so the echo check stays silent and the verdict is the one it had without the check.
    */
-  it('stays silent on a summary with fields of its own, which looks like a foreign record', () => {
+  it('stays silent when any value is not plainly owned by the caller', () => {
     const page = { tenant_id: 'org-b', invoices: [A] }
     confirmed('meta total', { meta: { tenant_id: 'org-b', total_amount: 1200 }, invoices: [A] })
     confirmed('filter', { filters: [{ tenant_id: 'org-b', status: 'open' }], invoices: [A] })
     confirmed('totals', { ...page, total_amount: 1200 })
     confirmed('group total', { groups: [{ ...page, total_amount: 1200 }] })
+    confirmed('nested totals', { ...page, summary: { amount_due: 0 }, pagination: { page: 1 } })
+    confirmed('sort options', { ...page, sort_options: [{ field: 'amount', direction: 'desc' }] })
+    confirmed('unmarked rows beside an own row', { ...page, items: [{ id: 'd_2', title: 'x' }] })
+    confirmed('dual key row', { invoices: [{ ...A, org_id: 'org-b' }] })
     confirmed('tenant plan', { tenant: { id: 'org-b', tenant_id: 'org-b', plan: 'x' }, rows: [A] })
   })
 

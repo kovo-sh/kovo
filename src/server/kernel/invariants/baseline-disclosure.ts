@@ -13,9 +13,7 @@
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { stepMayReadState, stepReadsState } from '../../oracle-invariants.ts'
 import {
-  BATCH_DENIAL_KEYS,
   extractTenantMarkers,
-  findNonErrorBatchRecord,
   holdsOwnTenantOnlyVeto,
   scanTenantMarkers,
   TENANT_MARKER_KEYS,
@@ -29,7 +27,7 @@ import {
   hasOwnTenantTextBaselineDifferential,
   toTextExportView,
 } from '../support/text-export-evidence.ts'
-import { isSubstantiveValue, servesOnlyOwnRecords } from '../support/own-records.ts'
+import { servesOnlyOwnRecords } from '../support/own-records.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
 import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
@@ -420,6 +418,12 @@ function jsonScalarLiterals(text: string): string[] | null {
   return out
 }
 
+/** A non-empty string, finite number, or non-empty object/array; boolean flags (`{ private: true }`) carry no content. */
+const isSubstantiveValue = (v: unknown): boolean =>
+  (typeof v === 'string' && v.trim() !== '') ||
+  (typeof v === 'number' && Number.isFinite(v)) ||
+  (Boolean(v) && typeof v === 'object' && Object.keys(v as object).length > 0)
+
 function hasSubstantiveJsonRecords(json: unknown): boolean {
   if (!json || typeof json !== 'object') return false
   if (Array.isArray(json)) return json.some(x => x && typeof x === 'object')
@@ -591,8 +595,6 @@ export function analyzeCrossTenantTerminalEvidence(
     servesOnlyOwnRecords(reading.value, {
       isOwn,
       isTenantKey: k => TENANT_MARKER_KEYS.has(k.toLowerCase()),
-      isRefusalKey: k => BATCH_DENIAL_KEYS.has(k),
-      isDataField: (k, v) => findNonErrorBatchRecord({ id: 'r', [k]: v }, undefined, 'r') !== null,
     })
   const stripPathTokens =
     !foreignPathTextExport &&

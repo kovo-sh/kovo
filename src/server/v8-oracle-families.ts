@@ -10,7 +10,6 @@ export {
   extractIssuedSignedUrl,
   deriveRecordAuthzDimension,
   extractResponseScope,
-  BATCH_DENIAL_KEYS,
   TENANT_MARKER_KEYS,
 } from './kernel/oracles/family-1.ts'
 export type {
