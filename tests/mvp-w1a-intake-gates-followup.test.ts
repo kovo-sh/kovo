@@ -53,11 +53,9 @@ async function creation(t: TestContext) {
   t.after(() => env[Symbol.dispose]())
   const { dir, store } = openStore(t)
   await seedEnabledModelProfile(store)
-  const execution = { storage: store, serverPlace: { kind: 'computer' }, wake: () => undefined }
-  const ctx = createActionContext({
-    store: () => store,
-    execution: () => execution as unknown as Execution,
-  })
+  const execution = new Execution(store, { deterministicOnly: true })
+  t.after(() => execution.stop())
+  const ctx = createActionContext({ store: () => store, execution: () => execution })
   const create = (projectId: string) =>
     runsRpc.createRun(ctx, newRun.parse({ requestId: randomUUID(), projectId, goal: 'g' }))
   const runs = () => store.client.prepare('SELECT count(*) AS n FROM runs').get()!.n

@@ -201,6 +201,9 @@ test('a public http origin on a lab project is refused and the check reports a t
   const check = await testPersonaAuth(storage, broker, { projectId, personaId }, manager)
   assert.equal(check.ok, false)
   assert.equal(check.outcome, 'refused')
-  assert.match(check.authHint, /only an app on this computer or in a local lab, not http:\/\/app-a\.example\./)
+  assert.match(
+    check.authHint,
+    /only an app on this computer or in a local lab, not http:\/\/app-a\.example\./,
+  )
   assert.doesNotMatch(check.authHint, /testPersonaAuthAction/)
 })

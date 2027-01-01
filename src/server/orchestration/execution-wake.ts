@@ -294,12 +294,7 @@ function dispatchPendingRetests(ctx: ExecutionContext, run: Run): void {
   }
 }
 
-function refuseRetest(
-  ctx: ExecutionContext,
-  run: Run,
-  worker: Assignment,
-  refusal: string,
-): void {
+function refuseRetest(ctx: ExecutionContext, run: Run, worker: Assignment, refusal: string): void {
   ctx.storage.transaction(() => {
     ctx.storage.updateWorker(worker.id, { status: 'failed', outcome: refusal })
     ctx.storage.event(run.id, 'retest.failed', `Verify Fix retest failed: ${refusal}`, {
