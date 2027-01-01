@@ -69,7 +69,7 @@ const LAB_RPC_ATTEMPTS = 10
 const RESTARTING = new Set(['ECONNRESET', 'ECONNREFUSED'])
 
 /**
- * Bind {@link rpcCall} to the local Kovo server for a lab boot. Enabling local labs restarts the server, so a call
+ * Bind {@link rpcCall} to the local Kovo server for a lab boot. A lab boot can restart the server first, so a call
  * that hits the restart (connection reset or refused) is retried. A session gate 401 means `session.json` belongs to
  * another server (e.g. after switching engines): `remint` replaces it from the running server and the call is
  * retried once. Every other failure throws as is.

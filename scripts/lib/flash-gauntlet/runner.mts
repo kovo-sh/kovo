@@ -1,6 +1,6 @@
 /**
  * Flash gauntlet runner (`scripts/flash-gauntlet.mts`): case auto-discovery, per-cell repo generation + live serving,
- * the real `kovo scan --local-lab` child per (cell x topology), and the fail-closed gate.
+ * the real `kovo scan` child per (cell x topology), and the fail-closed gate.
  *
  * Every cell (case x variant) writes its noisy repo (`repo-noise.mts`) to a fresh dir, imports that dir's own
  * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. A live cell whose
@@ -639,7 +639,6 @@ async function runLiveCell(
       ...SCAN_NODE_FLAGS,
       opts.kovoCli,
       'scan',
-      '--local-lab',
       ...(workers === null ? [] : ['--worker-concurrency', String(workers)]),
       '--origin',
       served.server.origin,

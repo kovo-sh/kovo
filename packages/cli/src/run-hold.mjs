@@ -1,5 +1,5 @@
 // What holds a run, from its `runData`: pending step approvals, a spent budget or an operator pause. Pure helpers shared
-// by `kovo scan` (waits until a hold), `kovo runs inspect` and the `kovo runs approve|deny|budget|...` controls.
+// by `kovo scan` (waits until a hold), `kovo runs inspect` and the `kovo runs stop|budget|...` controls.
 import { redactText } from './fix-prompt.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { assertNever } from './util.mjs'
@@ -140,10 +140,7 @@ export function holdQuestion(runId, hold) {
     case 'awaiting_approval': {
       const steps = hold.approvals.map((a, i) => `(${i + 1}) [${a.id}] ${approvalLine(a)}`).join(' ')
       return `Run ${runId} is waiting for the user to approve ${hold.approvals.length} step(s) Kovo wants to send to their app. ` +
-        `Ask the user word for word whether to allow or deny each, and wait for their own answer: ${steps} ` +
-        'For a step they allow, they can also say "allow similar requests to the same route" so Kovo does not ask ' +
-        'again for that route for a while.'
-
+        `Show the user each step, and ask them to approve or deny it on the page of this run in the Kovo dashboard: ${steps}`
     }
     case 'budget_paused': {
       const next = suggestedBudgetUsd(hold)
@@ -164,24 +161,8 @@ export function holdQuestion(runId, hold) {
 export function nextCommands(runId, status, hold) {
   const stop = { text: 'Stop the run (keeps its findings)', command: kovoCommand(['runs', 'stop', runId]) }
   switch (hold.kind) {
-    case 'awaiting_approval': {
-      const [first] = hold.approvals
-      const out = [
-        { text: `If the user allows step ${first.id}`, command: kovoCommand(['runs', 'approve', runId, first.id]) },
-        {
-          text: `If the user allows step ${first.id} and similar requests to the same route`,
-          command: kovoCommand(['runs', 'approve', runId, first.id, '--scope', 'route']),
-        },
-        { text: `If the user denies step ${first.id}`, command: kovoCommand(['runs', 'deny', runId, first.id]) },
-      ]
-      if (hold.approvals.length > 1) {
-        // By name: a step that comes later is none that the user saw.
-        const ids = hold.approvals.map(({ id }) => id)
-        out.push({ text: 'If the user allows every listed step', command: kovoCommand(['runs', 'approve', runId, ...ids]) })
-        out.push({ text: 'If the user denies every listed step', command: kovoCommand(['runs', 'deny', runId, ...ids]) })
-      }
-      return out
-    }
+    case 'awaiting_approval':
+      return [{ text: 'Once the user has decided in the dashboard, wait for the rest of the run', command: kovoCommand(['wait', runId]) }, stop]
     case 'budget_paused': {
       const next = suggestedBudgetUsd(hold)
       const raise = {

@@ -45,15 +45,13 @@ interface Config {
 interface FilesModule {
   BUNDLED_COMPOSE: string
   BUNDLED_SECCOMP: string
-  localLabConsent(home: string): { kind: string }
   materializeStack(
     home: string,
     options?: { now: () => number },
   ): { created: string[]; updated: string[]; unchanged: string[]; backups: string[] }
   readDotEnv(file: string): Record<string, string>
-  renderLocalLabFile(): string
   renderPinFile(images: { kovoImage: string; workerImage: string }): string
-  stackPaths(home: string): Record<'compose' | 'seccomp' | 'pin' | 'localLab' | 'state', string>
+  stackPaths(home: string): Record<'compose' | 'seccomp' | 'pin' | 'userOverride' | 'state', string>
   writeAtomic(file: string, content: string, mode?: number): void
 }
 interface EngineModule {
@@ -170,11 +168,11 @@ test('stack-files: pin file text, .env reading, and consent only for the exact o
   assert.deepEqual(files.readDotEnv(env), { A: 'one # kept', B: 'two' })
   assert.deepEqual(files.readDotEnv(join(home, 'missing')), {})
 
-  assert.equal(files.localLabConsent(home).kind, 'not_enabled')
-  files.writeAtomic(paths.localLab, files.renderLocalLabFile())
-  assert.equal(files.localLabConsent(home).kind, 'enabled')
-  files.writeAtomic(paths.localLab, `${files.renderLocalLabFile()}# edited\n`)
-  assert.equal(files.localLabConsent(home).kind, 'not_enabled')
+  // The switch for local labs that an older Kovo wrote goes with the next start.
+  const retired = join(home, 'compose.kovo-local-lab.yml')
+  writeFileSync(retired, '')
+  files.materializeStack(home)
+  assert.equal(existsSync(retired), false)
 })
 
 test('stack-engine: a flag beats the environment, which beats .env; only an IP binds', t => {
@@ -200,7 +198,7 @@ test('stack-engine: compose names the overlay files in order, once they exist', 
   const base = ['--project-name', 'kovo', '--project-directory', home, '-f', paths.compose]
   assert.deepEqual(engine.composeArgs(config), ['compose', ...base])
   files.writeAtomic(paths.pin, '')
-  files.writeAtomic(paths.localLab, '')
+  files.writeAtomic(paths.userOverride, '')
   await engine.compose(ctx, config, ['ps'])
   // First what compose reads goes to the distro it runs in.
   const [gave, composed] = calls
@@ -211,7 +209,7 @@ test('stack-engine: compose names the overlay files in order, once they exist', 
     '-f',
     paths.pin,
     '-f',
-    paths.localLab,
+    paths.userOverride,
     'ps',
   ])
   assert.equal(composed?.options.cwd, home)

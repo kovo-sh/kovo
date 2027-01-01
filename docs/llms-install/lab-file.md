@@ -337,9 +337,7 @@ Kovo checks the file before it starts anything. It stops a lab that still runs w
 Kovo builds and starts the lab in the sandbox and connects the Kovo server to the lab network. It gives the app's
 entry service a lab-unique name (for example `http://shop-0123abcd-web:3000` for service `web`), checks that the app
 answers HTTP from Kovo's network under that name, registers it as a Kovo project and copies the code to Kovo (files
-git tracks, plus untracked files `.gitignore` does not exclude; never `.git` or ignored build output). The first boot
-also enables local-lab targets on the Kovo server (the `KOVO_ALLOW_LOCAL_LAB=1` consent) and restarts it once; later
-boots skip that. Do not edit the lab file while a boot is still running. Only one boot of a lab runs at a time:
+git tracks, plus untracked files `.gitignore` does not exclude; never `.git` or ignored build output). Do not edit the lab file while a boot is still running. Only one boot of a lab runs at a time:
 `kovo setup` and `kovo lab boot` share it, so running either one again only checks on the boot that is already
 running. Once the lab is healthy and nothing it is made of changed, `kovo lab boot --json` only answers that it is healthy;
 add `--force` to start it again anyway, with every service. A boot that ended while no command waited for it is held to the same: when the

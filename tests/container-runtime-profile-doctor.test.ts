@@ -146,7 +146,6 @@ esac
         DOCKER_CONTEXT: 'fixture',
         DOCKER_HOST: 'tcp://127.0.0.1:2375',
         FIXTURE_ENGINE_ENDPOINT: `unix://${socketPath}`,
-        KOVO_ALLOW_LOCAL_LAB: '1',
       },
       timeout: 4_000,
     },
@@ -162,7 +161,6 @@ esac
   assert.equal(code, report.ok ? 0 : 1)
   const { runtimeProfile } = report
   assert.equal(runtimeProfile.status, 'profiled')
-  assert.equal(runtimeProfile.allowLocalLab, true)
   assert.equal(runtimeProfile.socketPath, socketPath)
   const { profile } = runtimeProfile
   assert.equal(profile.engine, 'podman')
@@ -195,7 +193,6 @@ test('Docker keeps inhibit_ipv4 and reports BuildKit, userns and VM backing from
   })
   const { runtimeProfile } = await doctor(t, { DOCKER_HOST: `unix://${socketPath}` })
   assert.equal(runtimeProfile.status, 'profiled')
-  assert.equal(runtimeProfile.allowLocalLab, false)
   const { profile } = runtimeProfile
   assert.equal(profile.engine, 'docker')
   assert.equal(profile.apiVersion, '1.47')
@@ -290,7 +287,6 @@ test('kovo doctor overlaps Docker probes and keeps the report order and duration
       'health',
       'isolation',
       'worker-image',
-      'local-lab',
       'server-image',
       'scan-worker',
       'container-limits',

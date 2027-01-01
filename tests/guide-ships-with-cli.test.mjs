@@ -171,12 +171,12 @@ test('an unknown page is a usage error with the list of the pages', () => {
 })
 
 test('kovo guide --json holds the page and its file in one envelope', () => {
-  const { code, stdout } = kovo('guide', 'live-app', '--json')
+  const { code, stdout } = kovo('guide', 'neon', '--json')
   const { command, status, data } = JSON.parse(stdout)
   assert.deepEqual([code, command, status], [0, 'guide', 'ok'])
-  assert.equal(data.file, join(dir, 'package', 'guide', 'live-app.md'))
+  assert.equal(data.file, join(dir, 'package', 'guide', 'neon.md'))
   assert.deepEqual(data.pages, PAGES.toSorted())
-  assert.match(data.message, /^# Testing a live app, last resort/)
+  assert.match(data.message, /^# An app that uses Neon/)
 })
 
 test('every link in the guide and its pages leads somewhere, and every page is reached', () => {

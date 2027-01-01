@@ -244,7 +244,7 @@ Docker prod smoke plan
   8. Through $DOCKER_PROXY_HOST: docker version + image inspect $WORKER_IMAGE + --rm hardened sibling worker;
        EXEC=0 negative control: docker -H $DOCKER_PROXY_HOST exec (and volume ls / network ls) => HTTP 403.
   9. [e2e] Clean HTTP fixture $FIXTURE (alias $FIXTURE_ALIAS:$FIXTURE_PORT on $NETWORK), then
-       scripts/cli.ts scan --local-lab (0 model profiles)
+       scripts/cli.ts scan (0 model profiles)
        --origin http://$FIXTURE_ALIAS:$FIXTURE_PORT --timeout-sec $SCAN_TIMEOUT_SEC
        --output-dir $SMOKE_OUT_MODEL_REQUIRED => exit 1, run failed, V9_MODEL_REQUIRED event, 0 findings; then
        scripts/cli.ts scan --no-llm => exit 1 (retired flag).
@@ -838,10 +838,23 @@ http.createServer((req, res) => {
   # fallback. This mirrors the Web RPC MODEL_REQUIRED gate above for the CLI surface.
   say "running kovo scan on 0 model profiles (expect V9_MODEL_REQUIRED fail-fast)..."
   MODEL_REQUIRED_LOG="$WORKDIR/scan-model-required.log"
+  # A scan needs source: one file stands in for the fixture's, since no model ever reads it here. The two manifests
+  # are the operator's lists of repos that no scan may open; this repo is on neither.
+  docker exec -e HOME=/data/smoke-home -w /app "$CONTAINER" sh -c '
+    set -e
+    mkdir -p /data/smoke-source
+    echo "export {}" > /data/smoke-source/app.js
+    for dir in "$(node scripts/lib/kovo-state-dir.mts root)" "$(env -u KOVO_STATE_DIR node scripts/lib/kovo-state-dir.mts root)"; do
+      mkdir -p "$dir"
+      echo "{\"targets\":[\"example/sealed-app\"]}" > "$dir/frozen-blind-targets.json"
+      echo "{\"schema\":\"kovo.oss-corpus-manifest/v1\",\"repos\":{}}" > "$dir/oss-corpus-manifest.json"
+    done' \
+    || fail_with_logs "could not write the fixture source for kovo scan."
   set +e
-  timeout $(( SCAN_TIMEOUT_SEC + 60 )) docker exec -e KOVO_ALLOW_LOCAL_LAB=1 -w /app "$CONTAINER" \
-    node "${NODE_HARDENING_FLAGS[@]}" scripts/cli.ts scan --local-lab \
+  timeout $(( SCAN_TIMEOUT_SEC + 60 )) docker exec -e HOME=/data/smoke-home -w /app "$CONTAINER" \
+    node "${NODE_HARDENING_FLAGS[@]}" scripts/cli.ts scan \
       --origin "http://${FIXTURE_ALIAS}:${FIXTURE_PORT}" \
+      --repo /data/smoke-source \
       --timeout-sec "$SCAN_TIMEOUT_SEC" \
       --output-dir "$SMOKE_OUT_MODEL_REQUIRED" >"$MODEL_REQUIRED_LOG" 2>&1
   mr_rc=$?
