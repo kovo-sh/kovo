@@ -62,8 +62,15 @@ export function stopReasonOf(counters: Readonly<Record<string, number>>): string
 }
 
 const SWARM_STOP_REASONS: Readonly<Record<SwarmStopReason, true>> = {
-  ...{ finished: true, usd_budget: true, turn_budget: true, deadline: true, upstream_aborted: true },
-  ...{ origin_liveness_lost: true, root_empty_response: true, worker_failed: true, root_failed: true },
+  finished: true,
+  usd_budget: true,
+  turn_budget: true,
+  deadline: true,
+  upstream_aborted: true,
+  origin_liveness_lost: true,
+  root_empty_response: true,
+  worker_failed: true,
+  root_failed: true,
   engine_error: true,
 }
 
