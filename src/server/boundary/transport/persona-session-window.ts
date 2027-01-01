@@ -82,7 +82,7 @@ function checkAnswerOf({ s, x, isExpired, reads }: CheckHop): CheckAnswer {
   const page = personaVerifyPathOn(x.persona, s.initialOrigin as CanonicalOrigin)
   if (page === null || x.pathAndQuery !== page || x.origin !== s.initialOrigin) return 'silent'
   if (x.method.toUpperCase() !== 'GET' || !vaultCarried(x)) return 'silent'
-  if (s.companionProof?.rides === 'steady') return 'silent'
+  if (s.companionProof !== null && s.companionProof.rides !== 'renewed') return 'silent'
   const whole = readCompleteBrokerBody(s.response)
   const answer = { status: s.response.status, body: whole.kind === 'complete' ? whole.text : null }
   const identity = reads.readOf(x.runKey, x.origin, x.handle)

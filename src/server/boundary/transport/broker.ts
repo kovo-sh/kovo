@@ -664,7 +664,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       renewalProof?: boolean
       /** The cookies that read asks about: it carries them, by exact value, and no other credential. */
       renewalProofOnlyCookies?: readonly { readonly name: string; readonly valueHmac: string }[]
-      /** That read asks which of the persona's cookies sign it in (`settleCompanionRenewal`). */
+      /** That read asks which of the persona's cookies sign it in (`settleHopRenewals`). */
       companionProof?: CompanionProofHop
       /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
       identityBaseline?: boolean

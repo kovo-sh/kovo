@@ -84,17 +84,15 @@ import {
 } from './broker-identity-baseline.ts'
 import {
   type CompanionProofHop,
-  type CompanionProofInput,
-  hasOpenCompanion,
+  type HopRenewalInput,
   identityReadRequest,
+  isHopRenewalOpen,
   isUnnamedAnswer,
   type PlannedHop,
   type ProofCookie,
   RENEWAL_PROOF_FAILED_EVENT,
   ridesOwnSession,
-  type RenewalProofInput,
-  settleCompanionRenewal,
-  settleUnprovenRenewal,
+  settleHopRenewals,
 } from './broker-renewal-proof.ts'
 import { mergeHopCookies, type VaultCookieCredential } from './broker-hop-cookie-merge.ts'
 import { SHARED_LOGIN } from './broker-credential-place.ts'
@@ -319,9 +317,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
   private readonly renewalProofs = new Map<string, Promise<void>>()
 
   /**
-   * Before a persona hop rides a session cookie a refused read minted, ask the app whose it is
-   * (`settleUnprovenRenewal`); before one rides a renewed cookie beside vault cookies that never change, ask it which of
-   * them sign the persona in (`settleCompanionRenewal`). A lab fork, a host probe, a cross-site hop and a frozen jar,
+   * Before a persona hop rides a session cookie a refused read minted, ask the app whose it is; before one rides renewed
+   * cookies beside vault cookies that never change, ask it which of them sign the persona in (`settleHopRenewals`, one
+   * renewing read for both). A lab fork, a host probe, a cross-site hop and a frozen jar,
    * which keeps no cookie the read renews, ask only the first.
    */
   protected async proveHopRenewal(
@@ -389,16 +387,16 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       only: readonly ProofCookie[],
       companionProof?: CompanionProofHop,
     ) => {
-      const isSteady = companionProof?.rides === 'steady'
+      const asksNobody = companionProof !== undefined && companionProof.rides !== 'renewed'
       const read: BrokerHttpRequest = {
         ...identityReadRequest(req, { origin, pathAndQuery }),
-        ...(isSteady ? { discardResponseCookies: true } : {}),
+        ...(asksNobody ? { discardResponseCookies: true } : {}),
       }
       const { res, body } = await this.askAsHost(read, grant, ride.signal, {
         ...{ renewalProof: true, renewalProofOnlyCookies: only, credentialPlace: 'cookie' },
         ...(companionProof ? { companionProof } : {}),
       })
-      const kind = isSteady ? 'host_identity_read' : 'host_renewal_proof'
+      const kind = asksNobody ? 'host_identity_read' : 'host_renewal_proof'
       const exchangeId = this.recordHostExchange(kind, read, grant, res)
       const atoms = res.wireAuth?.wireCredentialAtoms ?? []
       const minted = new Map(
@@ -409,25 +407,20 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       return { status: res.status, body, atoms, exchangeId, minted }
     }
     const reads = this.authCustody.identityReads
-    const wouldSend: RenewalProofInput['wouldSend'] = path =>
-      new Map(plan(path).atoms.map(a => [a.name, a.valueHmac]))
-    const unproven: RenewalProofInput = { runKey, store, ledger, reads, wouldSend, ask, event }
-    const companion: CompanionProofInput = {
-      ...{ runKey, store, ledger, reads, plan, askCompanion: ask, event },
-    }
     // Beside a vault token the renewed cookie may be a mere preference, so such a login is never asked about.
     const cookiesAlone = Object.keys(personaHeaders).every(k => k.toLowerCase() === 'cookie')
-    const mayAskCompanion = asksCompanion && cookiesAlone
-    const isOpen =
-      ledger.unprovenOn(store) !== null ||
-      (mayAskCompanion && hasOpenCompanion(companion, req.pathAndQuery))
-    if (!isOpen) return
+    const companion =
+      asksCompanion && cookiesAlone
+        ? { ledger, reads, plan, askCompanion: ask, pathAndQuery: req.pathAndQuery }
+        : null
+    const x: HopRenewalInput = {
+      ...{ runKey, store, ledger, reads, ask, event, companion },
+      wouldSend: path => new Map(plan(path).atoms.map(a => [a.name, a.valueHmac])),
+    }
+    if (!isHopRenewalOpen(x)) return
     const inFlight = this.renewalProofs.get(jar.jarKey)
     if (inFlight !== undefined) return inFlight
-    const proof = settleUnprovenRenewal(unproven)
-      .then(() =>
-        mayAskCompanion ? settleCompanionRenewal(companion, req.pathAndQuery) : undefined,
-      )
+    const proof = settleHopRenewals(x)
       .catch((err: unknown) => {
         event(
           RENEWAL_PROOF_FAILED_EVENT,
