@@ -110,10 +110,12 @@ function tenantBlind(tenants: Iterable<string>, names: TenantNames): (v: unknown
 /** The decoded, canonical path segments of a request; `null` when a server may resolve the path to another one. */
 function pathSegmentsOf(e: Entry, canon: TenantNames['canon']): string[] | null {
   const segments = entryRawPath(e)
-    .split(/[?#]/, 1)[0]!
+    .split('#', 1)[0]!
+    .split('?', 1)[0]!
     .split('/')
     .map(s => decodePartLenient(s, 'literal').trim().toLowerCase())
-  const moves = (s: string): boolean => s === '.' || s === '..' || /[/\\;]/.test(s)
+  const moves = (s: string): boolean =>
+    s === '.' || s === '..' || s.includes('/') || s.includes('\\') || s.includes(';')
   return segments.some(moves) ? null : segments.map(canon)
 }
 
