@@ -6,7 +6,6 @@
   "description": "The app repeats the path tenant (org-b) on a data wrapper and in a bare meta object, and serves only the caller's own org-a rows, whose fields sit in a nested attributes object. An earlier directory hop also names org-b. Every served value lies in an object that names org-a alone, so the repeated name proves no cross-tenant disclosure.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/invariants/baseline-disclosure.ts",
       "src/server/kernel/support/own-records.ts",
       "src/server/v8-oracle-families.ts"

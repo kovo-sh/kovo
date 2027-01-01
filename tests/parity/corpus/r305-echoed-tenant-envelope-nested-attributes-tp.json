@@ -6,7 +6,6 @@
   "description": "Twin of r305-echoed-tenant-envelope-nested-attributes-fp: beside the same own org-a row the response serves an org-b invoice whose row holds only its id and tenant, with the fields in a nested attributes object (RFC 3339 timestamp, a bare percent sign). It is org-b's own record, so the disclosure confirms.",
   "covers": {
     "files": [
-      "scripts/kernel-manifest.json",
       "src/server/kernel/invariants/baseline-disclosure.ts",
       "src/server/kernel/support/own-records.ts",
       "src/server/v8-oracle-families.ts"
