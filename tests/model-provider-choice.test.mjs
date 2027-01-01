@@ -7,7 +7,11 @@ import { basename, join } from 'node:path'
 import test from 'node:test'
 import { startDetachedNode } from '../packages/cli/src/detached-process.mjs'
 import { refusedCalls } from '../packages/cli/src/model-in-use.mjs'
-import { addressOf, MODEL_PROVIDERS, OTHER_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
+import {
+  addressOf,
+  MODEL_PROVIDERS,
+  OTHER_PROVIDERS,
+} from '../packages/cli/src/model-providers.mjs'
 import { nextRegion, offersRegion } from '../packages/cli/src/model-region.mjs'
 import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
 import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
@@ -1111,7 +1115,9 @@ test('the region of the next model, for each region before, at its provider, off
     const models = [
       { id: 'used', model: 'mine', enabled: true, ...at(used, elsewhere) },
       ...(there === '-' ? [] : [saved]),
-      ...(other === '-' ? [] : [{ id: 'other', model: 'mine', enabled: true, ...at(other, elsewhere) }]),
+      ...(other === '-'
+        ? []
+        : [{ id: 'other', model: 'mine', enabled: true, ...at(other, elsewhere) }]),
     ]
     const next = (region, asked) => {
       const place = { provider, region, ...asked }
@@ -1121,7 +1127,10 @@ test('the region of the next model, for each region before, at its provider, off
     const what = `${used} ${there} ${other} ${provider}`
     const { region, said } = next('any')
     assert.equal(`${region}${said === null ? '' : '!'}`, expected, what)
-    assert.ok(used === 'any' || region === used.toLowerCase() || said !== null, `${what}: wider in silence`)
+    assert.ok(
+      used === 'any' || region === used.toLowerCase() || said !== null,
+      `${what}: wider in silence`,
+    )
     if (provider === NO_REGION) continue
     assert.deepEqual(next('any', { isAsked: true }), { region: 'any', said: null }, what)
     if (provider === US)
