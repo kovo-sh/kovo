@@ -5,8 +5,10 @@
  * the terminal's own request once more. It only ever withdraws credit: an open value is the page's own when the
  * own-tenant page holds a value at its place and
  *  - it is the same one, or the same once every name of the two tenants is written alike (a link that repeats the path), or
- *  - the value does not hold still: the own-tenant reads, or the two terminal reads, disagree (a request id, a clock), or
- *  - a write may have landed between the terminal and that page, so the difference may be the write's, or
+ *  - the value does not hold still: no repeated terminal read returns it again and the own-tenant reads disagree (a request
+ *    id), or it moves one way through the terminal read, the own-tenant page and the repeated terminal read (a clock), or
+ *  - a write may have landed between the terminal and that page, so the difference may be the write's; not when a repeated
+ *    terminal read still differs from an own-tenant page with no write between those two, or
  *  - both are booleans: a flag may speak of the caller ("you are not a member here").
  * A place the own-tenant page lacks, or leaves null or empty, never explains a value. With no answered own-tenant page
  * (refused, missing, not JSON, a terminal that is no read) nothing is withdrawn. No key is read by name. Strictly pure.
@@ -80,22 +82,25 @@ function scalarAt(json: unknown, at: JsonPlace | null): string | number | boolea
   return typeof v === 'number' || typeof v === 'boolean' ? v : null
 }
 
-/** `text` with every `name` replaced by one mark; a name that starts or ends in a digit is none inside a longer number. */
+/** `text` with every `name` replaced by one mark; a name that starts or ends in a digit is none inside a longer number (`2.50`). */
 function markName(text: string, name: string): string {
   const digit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9'
+  const goesOn = (next: string | undefined, beyond: string | undefined): boolean =>
+    digit(next) || ((next === '.' || next === ',' || next === ':') && digit(beyond))
   let out = ''
   let from = 0
   for (let i = text.indexOf(name); i >= 0; i = text.indexOf(name, from)) {
     const end = i + name.length
     const inNumber =
-      (digit(name[0]) && digit(text[i - 1])) || (digit(name.at(-1)) && digit(text[end]))
+      (digit(name[0]) && goesOn(text[i - 1], text[i - 2])) ||
+      (digit(name.at(-1)) && goesOn(text[end], text[end + 1]))
     out += inNumber ? text.slice(from, i + 1) : `${text.slice(from, i)}\u0000`
     from = inNumber ? i + 1 : end
   }
   return out + text.slice(from)
 }
 
-/** A text with every spelling of every given tenant replaced by one mark, longest first. */
+/** A text with every spelling of every given tenant replaced by one mark, longest first; a JSON number is a name only as a whole. */
 function tenantBlind(tenants: Iterable<string>, names: TenantNames): (v: unknown) => string {
   const spelled = new Set<string>()
   for (const t of tenants)
@@ -104,7 +109,10 @@ function tenantBlind(tenants: Iterable<string>, names: TenantNames): (v: unknown
         spelled.add(form).add(encodeURIComponent(form).toLowerCase())
   spelled.delete('')
   const ordered = [...spelled].sort((a, b) => b.length - a.length)
-  return v => ordered.reduce(markName, String(v).toLowerCase())
+  return v => {
+    const text = String(v).toLowerCase()
+    return typeof v === 'number' && !spelled.has(text) ? text : ordered.reduce(markName, text)
+  }
 }
 
 /** The decoded, canonical path segments of a request; `null` when a server may resolve the path to another one. */
@@ -168,47 +176,49 @@ function ownTenantReadMatcher(
   }
 }
 
-/** The caller's own-tenant page after a terminal read. */
-interface OwnBaseline {
-  /** The first own-tenant page, then any later one. */
-  readonly first: unknown
-  readonly later: readonly unknown[]
-  /** The pages the terminal's own request returned afterwards. */
-  readonly again: readonly unknown[]
-  /** A write may have landed between the terminal and the first own-tenant page. */
-  readonly interrupted: boolean
+/** An answered page, with the exchange that returned it. */
+interface Page<E> {
+  readonly e: E
+  readonly json: unknown
 }
 
-/** The own-tenant page the same caller read after `term`; `null` when none was answered with JSON. */
+/** The caller's own-tenant pages after a terminal read. */
+interface OwnBaseline<E> {
+  /** The first own-tenant page, then every one of them. */
+  readonly first: Page<E>
+  readonly own: readonly Page<E>[]
+  /** The pages the terminal's own request returned afterwards. */
+  readonly again: readonly Page<E>[]
+  /** A write may have landed between the two reads. */
+  readonly written: (a: E, b: E) => boolean
+}
+
+/** The own-tenant pages the same caller read after `term`; `null` when none was answered with JSON. */
 function ownBaselineOf<E extends Entry>(
   term: E,
   reads: RecordedReads<E>,
   foreign: ReadonlySet<string>,
   names: TenantNames,
-): OwnBaseline | null {
+): OwnBaseline<E> | null {
+  const { entries, follows, sameCred } = reads
   const matches = isEntryReadOperation(term) ? ownTenantReadMatcher(term, foreign, names) : null
   if (!matches) return null
-  const pages = { own: [] as { e: E; json: unknown }[], again: [] as unknown[] }
-  for (const e of reads.entries) {
+  const pages = { own: [] as Page<E>[], again: [] as Page<E>[] }
+  for (const e of entries) {
     if (e === term || e.step.arm === 'control' || e.step.arm === 'cleanup') continue
-    if (!isHttp2xx(e.step.status) || !reads.follows(e, term) || !reads.sameCred(e, term)) continue
+    if (!isHttp2xx(e.step.status) || !follows(e, term) || !sameCred(e, term)) continue
     const kind = matches(e)
     const reading = kind === null ? null : readBodyJson(e.step)
-    if (reading?.kind !== 'parsed') continue
-    if (kind === 'own') pages.own.push({ e, json: reading.value })
-    else pages.again.push(reading.value)
+    if (kind !== null && reading?.kind === 'parsed') pages[kind].push({ e, json: reading.value })
   }
-  const first = pages.own.find(p => !pages.own.some(o => reads.follows(p.e, o.e)))
+  const first = pages.own.find(p => !pages.own.some(o => follows(p.e, o.e)))
   if (!first) return null
+  const read = new Set([term, ...[...pages.own, ...pages.again].map(p => p.e)])
+  const writes = entries.filter(e => !read.has(e) && isMutationPossiblyLanded(e))
   // A write before both reads, or after both, changes neither page.
-  const between = (e: E): boolean =>
-    e !== term && e !== first.e && !reads.follows(term, e) && !reads.follows(e, first.e)
-  return {
-    first: first.json,
-    later: pages.own.filter(p => p !== first).map(p => p.json),
-    again: pages.again,
-    interrupted: reads.entries.some(e => between(e) && isMutationPossiblyLanded(e)),
-  }
+  const written = (a: E, b: E): boolean =>
+    writes.some(w => !(follows(a, w) && follows(b, w)) && !(follows(w, a) && follows(w, b)))
+  return { first, ...pages, written }
 }
 
 /** Whether the caller's own-tenant page explains every one of the `open` values of `term` (see the file header). */
@@ -221,21 +231,33 @@ export function explainedByOwnPage<E extends Entry>(
 ): boolean {
   const page = ownBaselineOf(term, reads, foreign, names)
   if (!page) return false
+  const { first, own, again, written } = page
   const blind = tenantBlind([...foreign, ...names.own], names)
+  const order = (a: unknown, b: unknown): number =>
+    typeof a === 'number' && typeof b === 'number'
+      ? Math.sign(a - b)
+      : Math.sign(blind(a).localeCompare(blind(b), 'en', { numeric: true }))
   return open.every(({ at, value }) => {
-    const base = scalarAt(page.first, at)
+    const heldBy = (pages: readonly Page<E>[]) =>
+      pages.flatMap(({ e, json }) => {
+        const v = scalarAt(json, at)
+        return v === null ? [] : [{ e, v }]
+      })
+    const base = scalarAt(first.json, at)
     if (base === null) return false
-    const moved = (json: unknown, from: unknown): boolean => {
-      const v = scalarAt(json, at)
-      return v !== null && !Object.is(v, from)
-    }
+    if (typeof base === 'boolean' && typeof value === 'boolean') return true
+    const mine = heldBy(own)
+    const repeated = heldBy(again)
+    if (mine.some(o => blind(o.v) === blind(value))) return true
+    const still = repeated.some(a => Object.is(a.v, value))
+    if (!still && mine.some(o => !Object.is(o.v, base))) return true
+    const ticks = (v: unknown): boolean =>
+      !Object.is(v, value) && order(value, base) * order(base, v) >= 0
+    if (repeated.some(a => ticks(a.v))) return true
+    // Only a write can explain what is left, and none does when the two pages differ with no write between them.
     return (
-      Object.is(base, value) ||
-      (typeof base === 'boolean' && typeof value === 'boolean') ||
-      page.interrupted ||
-      page.later.some(json => moved(json, base)) ||
-      page.again.some(json => moved(json, value)) ||
-      blind(base) === blind(value)
+      written(term, first.e) &&
+      !repeated.some(a => mine.some(o => blind(o.v) !== blind(a.v) && !written(o.e, a.e)))
     )
   })
 }

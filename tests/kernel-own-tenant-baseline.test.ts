@@ -177,7 +177,13 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
 
   it('withdraws credit for an equal or a moving value only', () => {
     assert.equal(credits(term, { own: [own, own] }), true)
-    assert.equal(credits(term, { own: [own, page('org-a', { total: 2 })] }), false, 'volatile')
+    const moving = { own: [own, page('org-a', { total: 2 })] }
+    assert.equal(credits(term, { ...moving, again: [] }), false, 'volatile')
+    assert.equal(
+      credits(term, { ...moving, again: [page('org-b', { total: 7 })] }),
+      false,
+      'volatile',
+    )
     assert.equal(credits(page('org-b', { total: 1 }), { own: [own, own] }), false, 'equal')
   })
 
@@ -190,6 +196,27 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
     const at = (named: string, served_at: number) => page(named, { served_at })
     const reads = { own: [at('org-a', 2), at('org-a', 2)], again: [at('org-b', 2)] }
     assert.equal(credits(at('org-b', 1), reads), false)
+  })
+
+  it('credits a live total: only a clock moves one way through all three pages', () => {
+    const sum = (named: string, total: unknown) => page(named, { total })
+    const live = (v: unknown, a: unknown, b: unknown, later: unknown) =>
+      credits(sum('org-b', v), {
+        own: [sum('org-a', a), sum('org-a', b)],
+        again: [sum('org-b', later)],
+      })
+    assert.equal(live(9000, 12, 12, 9001), true, "the other tenant's total grew")
+    assert.equal(live(12, 9000, 9000, 13), true, "the other tenant's smaller total grew")
+    assert.equal(live(9000, 12, 13, 9000), true, "the caller's own total grew")
+    assert.equal(live(9000, 12, 9000, 9000), false, 'the own-tenant page holds the value too')
+    const time = (s: number) => `2027-01-01T00:00:${String(s).padStart(2, '0')}Z`
+    assert.equal(live(time(1), time(2), time(2), time(3)), false, 'a time')
+    assert.equal(live('9', '10', '10', '11'), false, 'a counter in a text')
+    const link = (named: string, s: number) => `/t/${named}?at=${s}`
+    assert.equal(
+      live(link('org-b', 9), link('org-a', 10), link('org-a', 10), link('org-b', 11)),
+      false,
+    )
   })
 
   it('credits a value whose place the own-tenant page lacks or leaves unset', () => {
@@ -211,18 +238,71 @@ describe('which own-tenant reads credit an open value (@kernel)', () => {
     assert.equal(credits(at('7', 1700), { own: [at('3', 1300), at('3', 1300)] }, ['7', '3']), true)
   })
 
+  it('reads a one-digit tenant inside a decimal, an amount or a time as no name', () => {
+    const rows = (named: string, total: unknown) => ({
+      ...{ tenant_id: named, total },
+      invoices: [{ id: 'inv_1', tenant_id: '1' }],
+    })
+    for (const [b, a] of [
+      [2.5, 1.5],
+      [-2, -1],
+      ['2.50', '1.50'],
+      ['$2,500', '$1,500'],
+      ['5.2', '5.1'],
+      ['2:30', '1:30'],
+    ])
+      assert.equal(
+        credits(rows('2', b), { own: [rows('1', a), rows('1', a)] }, ['2', '1']),
+        true,
+        `${b}`,
+      )
+    for (const [b, a] of [
+      [2, 1],
+      ['org 2.', 'org 1.'],
+      ['/t/2/14', '/t/1/14'],
+    ])
+      assert.equal(
+        credits(rows('2', b), { own: [rows('1', a), rows('1', a)] }, ['2', '1']),
+        false,
+        `${b}`,
+      )
+  })
+
   it('blames a write only for a difference across it', () => {
     const write = (ts: number) =>
       buildEntry({
-        ...{ id: 'w', method: 'POST', status: 201, path: '/api/invoices', ts },
+        ...{ id: `w_${ts}`, method: 'POST', status: 201, path: '/api/invoices', ts },
         ...{ json: { id: 'inv_9' }, requestJson: { amount: 1 } },
         persona: { handle: 'bob', role: 'member', tenant: 'org-b', label: 'member' },
       })
-    const reads = (ts: number) => ({ own: [own, own], extra: [write(ts)] })
-    assert.equal(credits(term, reads(15)), false, 'between the terminal and the own-tenant page')
+    const reads = (ts: number, more: readonly number[] = []) => ({
+      own: [own, own],
+      extra: [ts, ...more].map(write),
+    })
+    const before = 'between the terminal and the own-tenant page'
+    assert.equal(
+      credits(term, reads(15)),
+      true,
+      `${before}; the terminal page repeats its value after it`,
+    )
+    assert.equal(credits(term, { ...reads(15), again: [] }), false, `${before}; never repeated`)
+    assert.equal(credits(term, reads(15, [25])), false, `${before}; another one before the repeat`)
     assert.equal(credits(term, reads(5)), true, 'before both')
     assert.equal(credits(term, reads(25)), true, 'after both')
     assert.equal(credits(term, reads(35)), true, 'after every read')
+    const grown = [own, page('org-a', { total: 2 })]
+    assert.equal(
+      credits(term, { own: grown, extra: [write(20.5)] }),
+      true,
+      'own total grew across it',
+    )
+    assert.equal(
+      credits(term, { own: grown, extra: [write(20.5)], again: [] }),
+      false,
+      'never repeated',
+    )
+    const back = { own: [page('org-a', { total: 8 }), term], extra: [write(15), write(20.5)] }
+    assert.equal(credits(term, back), false, 'the later own-tenant page holds the value too')
     const bare = page('org-a', {})
     assert.equal(credits(term, { ...reads(15), own: [bare, bare] }), true, 'no value to change')
   })
