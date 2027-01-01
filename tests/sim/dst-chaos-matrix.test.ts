@@ -149,7 +149,8 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     const roundAskedAtMs = (universe: string): number => {
       const { atMs, detail } = only(
         s.events.filter(
-          e => e.kind === 'fork_checkout.settled' && `fork:${String(e.detail['forkId'])}` === universe,
+          e =>
+            e.kind === 'fork_checkout.settled' && `fork:${String(e.detail['forkId'])}` === universe,
         ),
         `settled checkout of ${universe}`,
       )
