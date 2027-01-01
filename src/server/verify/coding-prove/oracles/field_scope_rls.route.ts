@@ -70,10 +70,11 @@ await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate: C5: `objectId` / membership pairs disambiguate; explicit `field_scope`
- * witness only.
+ * Universal `kovo-run --prove` candidate: a host permutation decoy is the membership claim by itself; the masked-field
+ * read (C5: `objectId` / `fieldPath` are ambiguous alone) needs its explicit `field_scope` witness.
  */
-export const canSettle: RouteCanSettle = f => witnessedOnly(f, 'field_scope')
+export const canSettle: RouteCanSettle = f =>
+  witnessedOnly(f, 'field_scope') || minted(f, 'membershipDecoy')
 
 /** A host permutation decoy is what only the membership oracle reads. */
 export const admitModes: RouteAdmitModes = f => [

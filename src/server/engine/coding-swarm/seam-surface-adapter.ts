@@ -94,6 +94,7 @@ import {
   hopSpellingOf,
   liveAnswersOf,
   liveExemplarOf,
+  mountPathOf,
   publishedSpecKeyOf,
   servedPathOf,
   spelledOperation,
@@ -726,14 +727,12 @@ export class RunSurfaceAdapter {
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
     const { origin, operation } = identity
     this.sighted.set(s.exchangeId, {
-      at: {
-        ...{ origin, route: operation.key, wireObservedServedIdParams },
-        persona: s.persona,
-      },
+      at: { origin, route: operation.key, wireObservedServedIdParams, persona: s.persona },
       op: `${sighting.method} ${sighting.path}`,
     })
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
     else {
+      this.ledger.recordMountPath(out.key, mountPathOf(hop))
       this.siblings.observe(identity, hop, a => this.ledger.identityOf(a, a.formPairs))
       for (const action of hop.formActions) {
         const named = this.ledger.identityOf(action, action.formPairs)

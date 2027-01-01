@@ -73,10 +73,11 @@ export type VerifiedTraceSinkBuilder = (input: {
   domSinkTraces?: readonly BrowserDomSinkTrace[]
 }) => string[]
 
-/** Canary occurrences counted in the live DOM and in hooked DOM-sink trace previews. */
+/** Canary occurrences in the live DOM and in hooked DOM-sink trace previews, and the sink values no one could read. */
 export interface PostMessageCanaryCounts {
   dom: number
   sinks: number
+  unreadSinks: number
 }
 
 /** Raw in-page observation around one untrusted-origin canary `message` dispatch (counts before / after). */
@@ -103,6 +104,13 @@ export function evaluatePostMessageCanaryEffect(
   const domDelta = observation.after.dom - observation.before.dom
   const sinkDelta = observation.after.sinks - observation.before.sinks
   if (domDelta <= 0 && sinkDelta <= 0) {
+    const unread = observation.after.unreadSinks - observation.before.unreadSinks
+    if (unread > 0) {
+      return {
+        triggered: false,
+        detail: `postMessage canary from ${observation.origin}: effect unknown, ${unread} new sink value(s) could not be read.`,
+      }
+    }
     return {
       triggered: false,
       detail: `postMessage canary from ${observation.origin} produced no observed effect (DOM/sink canary counts unchanged).`,
@@ -143,9 +151,9 @@ export function captureProbeSnapshot(
           handlers: BrowserPostMessageHandlerPreview[]
           hasOnMessage: boolean
           observedEvents: number
-          canaryObserved: boolean
           domCanaryTriggered?: boolean
           sinkTraces?: BrowserDomSinkTrace[]
+          unreadSinks: number
         }
       }
     ).__kovoBrowserProbe
@@ -167,6 +175,7 @@ export function captureProbeSnapshot(
       const observeEffects = () => ({
         dom: countToken(document.documentElement?.outerHTML ?? ''),
         sinks: (probe?.sinkTraces ?? []).filter(t => t.preview.includes(pmToken)).length,
+        unreadSinks: probe?.unreadSinks ?? 0,
       })
       const before = observeEffects()
       let dispatched = true

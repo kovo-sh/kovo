@@ -398,7 +398,8 @@ export function parseSurfaceCheckpoint(
     const named = [...facts.answers, ...facts.proofs]
     if (!named.every(f => isActionCanonical(identity, f.undeclaredAction)))
       return { kind: 'invalid', reason: 'action_not_canonical' }
-    operations.push({ ...{ identity, ...facts }, ...{ paramSlots: [], liveExemplar: null } })
+    const unkept = { paramSlots: [], liveExemplar: null, mountPaths: [] }
+    operations.push({ identity, ...facts, ...unkept })
   }
   if (new Set(operations.map(o => o.identity.key)).size !== operations.length)
     return { kind: 'invalid', reason: 'operation_repeated' }
