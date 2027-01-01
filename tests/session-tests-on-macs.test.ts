@@ -8,12 +8,15 @@ import { once } from 'node:events'
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
+  utimesSync,
   watch,
   writeFileSync,
 } from 'node:fs'
@@ -22,6 +25,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { serveSessionTests } from '../scripts/lib/session-tests-broker.mts'
+import { redOnMachine, runFaultTree } from '../scripts/lib/session-tests-fault.mts'
 import {
   type AnswerLine,
   answerPath,
@@ -31,6 +35,7 @@ import {
   snapshotWorktree,
 } from '../scripts/lib/session-tests-run.mts'
 import { ensureInfoExcludes, SESSION_TESTS_DIR } from '../scripts/lib/worker-inbox.mts'
+import { quoteUntrusted } from '../scripts/lib/tests-only-trust.mts'
 import { holdMachine, NO_POLL, refusals } from './helpers/held-machine.ts'
 import { macGateRig } from './helpers/mac-gate-rig.ts'
 import { IDLE_PROBE } from './helpers/pool-probe-fixture.ts'
@@ -65,8 +70,13 @@ const until = async (what: string, ready: () => boolean, t: TestContext) => {
 }
 
 /** `apart`: the worktree belongs to a clone with objects of its own, as on another node. */
-function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
-  const rig = fanoutRig(t, { files, keepsCalls: true, probes: { local: IDLE_PROBE } })
+function rigOf(
+  t: TestContext,
+  files: readonly string[] = MANY,
+  apart = false,
+  moreMacs: readonly string[] = [],
+) {
+  const rig = fanoutRig(t, { files, keepsCalls: true, probes: { local: IDLE_PROBE }, moreMacs })
   rig.change(Object.fromEntries(files.map(f => [f, body(rig.dir, f)])))
   const wt = join(rig.dir, 'wt')
   if (apart) rig.git('clone', '-q', '--no-local', rig.local, wt)
@@ -129,6 +139,21 @@ function rigOf(t: TestContext, files: readonly string[] = MANY, apart = false) {
         env: { ...env, ...more },
         signal: t.signal,
       }),
+    /** Another worktree of the repository with `faults` planted in it, by path. */
+    faultTree: (name: string, faults: Readonly<Record<string, string>>) => {
+      const tree = join(rig.dir, name)
+      rig.git('worktree', 'add', '-q', '--detach', tree)
+      for (const [rel, text] of Object.entries(faults)) writeFileSync(join(tree, rel), text)
+      return tree
+    },
+    /** The tests of `tree`, asked for from the session's worktree. */
+    fault: (tree: string, asked: readonly string[]) =>
+      spawnAsync(
+        t,
+        process.execPath,
+        [script('session-tests.mts'), '--fault-tree', tree, ...asked],
+        { cwd: wt, env, signal: t.signal },
+      ),
     /** The same command, to be watched while it runs. */
     live: () =>
       startForTest(t, process.execPath, [script('session-tests.mts'), ...files], { cwd: wt, env }),
@@ -575,6 +600,308 @@ describe('a session and its tests on a tests-only machine', { concurrency: 4 }, 
     assert.equal((await run).status, 0)
     assert.deepEqual(rig.here(), files)
     assert.doesNotThrow(stop)
+  })
+})
+
+/** A test file with one failed case. */
+const RED = `import { test } from 'node:test'
+import assert from 'node:assert/strict'
+test('sums', async t => {
+  await t.test('adds', () => assert.equal(1, 2, 'one is not two'))
+})
+`
+/** The row of the real runner for a red file (pinned below). */
+const redRow = (file: string, reason: string) => ({
+  [file]: {
+    ...{ file, ok: false, tests: 1, pass: 0, skipped: 0, todo: 0, skippedNames: null, reason },
+  },
+})
+const lines = (r: { readonly stdout: string }) => r.stdout.trimEnd().split('\n')
+
+describe('a planted fault in another tree', { concurrency: 4 }, () => {
+  const [, A = '', B = '', C = ''] = MANY
+  const files = MANY.slice(0, 4)
+
+  test('the machine names the failed case, and nothing runs here', async t => {
+    const rig = rigOf(t, files)
+    rig.machine({ [MAC]: { rows: redRow(A, 'sums > adds — one is not two') } })
+    const tree = rig.faultTree('fault', { 'README.md': 'the fault\n' })
+    rig.job()
+    rig.serve()
+    const r = await rig.fault(tree, [A, B])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.deepEqual(rig.here(), [])
+    assert.deepEqual(lines(r).slice(-3), [
+      `failed ${A} (${MAC}): sums > adds — one is not two`,
+      `passed ${B} (${MAC})`,
+      'session-tests: fault caught; 2 file(s): 1 passed, 1 failed, 0 without an answer',
+    ])
+    const [asked] = rig.notices
+    assert.ok(asked?.state === 'asked')
+    assert.equal(rig.git('show', `${asked.request.sha}:README.md`), 'the fault')
+    assert.equal(readFileSync(join(rig.wt, 'README.md'), 'utf8'), 'base\n')
+    await rig.gone()
+  })
+
+  test('a fault that no test notices', async t => {
+    const rig = rigOf(t, files)
+    rig.machine({})
+    const tree = rig.faultTree('fault', { 'README.md': 'the fault\n' })
+    rig.job()
+    rig.serve()
+    const r = await rig.fault(tree, [A, join(tree, B)])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(rig.here(), [])
+    assert.match(last(r.stdout) ?? '', /fault NOT caught; 2 file\(s\): 2 passed/)
+  })
+
+  test('a machine lost midway: its answers stand, and the rest runs here in the fault tree', async t => {
+    const rig = rigOf(t)
+    const red = MANY.at(-1) ?? ''
+    rig.machine({ [MAC]: { ...SECOND, dieInSecond: true, fail: [red] } })
+    const tree = rig.faultTree('fault', { [A]: RED })
+    rig.job()
+    rig.serve()
+    const run = rig.fault(tree, MANY)
+    const first = await rig.inSecond()
+    assert.ok(first.includes(red) && !first.includes(A))
+    assert.deepEqual(rig.here(), [])
+    rig.go()
+    rig.release()
+    const r = await run
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    const rest = MANY.filter(f => !first.includes(f) && f !== A)
+    assert.deepEqual([...rig.here()].sort(), rest.sort())
+    assert.ok(lines(r).includes(`failed ${red} (${MAC}): boom on ${MAC}`))
+    const again = lines(r).filter(l => l.startsWith('runs here again: '))
+    assert.ok(again.length > 0 && again.every(l => l.endsWith(` (unrun on ${MAC})`)), again[0])
+    assert.ok(
+      lines(r).includes(`failed ${A} (here): sums > adds — one is not two 1 !== 2`),
+      r.stdout,
+    )
+    await rig.gone()
+  })
+
+  test('a file the machine skipped or stopped is no answer: it runs here', async t => {
+    const rig = rigOf(t, files)
+    const stopped = '<timeout> — TIMEOUT (>600s) killed at the 600s wall cap'
+    rig.machine({ [MAC]: { skip: [B], rows: redRow(A, stopped) } })
+    const tree = rig.faultTree('fault', {})
+    rig.job()
+    rig.serve()
+    const r = await rig.fault(tree, [A, B, C])
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual([...rig.here()].sort(), [A, B])
+    assert.ok(lines(r).includes(`passed ${C} (${MAC})`))
+  })
+
+  test('a tree that does not load is no verdict, on the machine and here', async t => {
+    const rig = rigOf(t, files)
+    const broken = 'const a = ;\n'
+    const tree = rig.faultTree('fault', { [A]: broken, [B]: "import './none.ts'\n" })
+    rig.go()
+    const here = await rig.fault(tree, [A, B, C])
+    assert.equal(here.status, 3, here.stdout + here.stderr)
+    const [a = '', b = '', c, end] = lines(here)
+    assert.equal(a, `no answer ${A} (here): the tree does not load: Expression expected`)
+    assert.match(b, /^no answer .* \(here\): the tree does not load: Cannot find module .*none\.ts/)
+    assert.equal(c, `passed ${C} (here)`)
+    assert.match(
+      end ?? '',
+      /fault no verdict; 3 file\(s\): 1 passed, 0 failed, 2 without an answer/,
+    )
+
+    rig.machine({ [MAC]: { rows: redRow(A, `${A} — Expression expected`) } })
+    rig.job()
+    rig.serve()
+    const there = await rig.fault(tree, [A, C])
+    assert.equal(there.status, 3, there.stdout + there.stderr)
+    assert.ok(
+      lines(there).includes(`no answer ${A} (${MAC}): the tree does not load: Expression expected`),
+    )
+    assert.deepEqual(rig.here(), [C], 'only the run before the machine')
+  })
+
+  test('two trees at once on two machines, each with its own answer', async t => {
+    const other = 'rig-mac-2'
+    const rig = rigOf(t, files, false, [other])
+    const red = { ...redRow(A, 'sums — one'), ...redRow(B, 'sums — two') }
+    // Each ends only once the other has started.
+    rig.machine({
+      [MAC]: { rows: red, holdFor: `${other}:stream` },
+      [other]: { rows: red, holdFor: `${MAC}:stream` },
+    })
+    const trees = ['one', 'two'].map(n => rig.faultTree(n, { 'README.md': `fault ${n}\n` }))
+    rig.job()
+    rig.serve()
+    const [one, two] = await Promise.all([
+      rig.fault(trees[0]!, [A, C]),
+      rig.fault(trees[1]!, [B, C]),
+    ])
+    assert.deepEqual([one.status, two.status], [1, 1], one.stdout + two.stdout)
+    assert.match(one.stdout, new RegExp(`failed ${A} \\(rig-mac(-2)?\\): sums — one`))
+    assert.match(two.stdout, new RegExp(`failed ${B} \\(rig-mac(-2)?\\): sums — two`))
+    assert.ok(!one.stdout.includes(B) && !two.stdout.includes(A))
+    const sent = rig.notices.flatMap(n =>
+      n.state === 'asked'
+        ? [[n.request.files[0], rig.git('show', `${n.request.sha}:README.md`)]]
+        : [],
+    )
+    assert.deepEqual(
+      new Map(sent as [string, string][]),
+      new Map([
+        [A, 'fault one'],
+        [B, 'fault two'],
+      ]),
+    )
+    assert.deepEqual(rig.here(), [])
+    await rig.gone()
+  })
+
+  test('one machine: an ordinary request goes first, then the trees in the order they came', async t => {
+    const rig = rigOf(t, files)
+    rig.machine({})
+    const giveBack = holdMachine(rig.env, MAC)
+    const tree = rig.faultTree('fault', {})
+    rig.job()
+    rig.serve()
+    const served = (n: number) =>
+      until(
+        `request ${n}`,
+        () => rig.said.filter(l => l.includes('SESSION_TESTS job=')).length === n,
+        t,
+      )
+    const one = rig.fault(tree, [A])
+    await served(1)
+    const two = rig.fault(tree, [B])
+    await served(2)
+    const ordinary = rig.session([FIRST, C])
+    await served(3)
+    await until('a look in vain', () => refusals(rig.dir) > 0, t)
+    assert.deepEqual(rig.rows(), [])
+    giveBack()
+    assert.deepEqual([(await one).status, (await two).status], [0, 0])
+    rig.go()
+    assert.equal((await ordinary).status, 0)
+    const started = rig.rows().filter(r => r.node === MAC && r.phase === 'start')
+    assert.deepEqual(
+      started.map(r => r.files),
+      [[C, FIRST], [A], [B]],
+    )
+    assert.deepEqual(rig.here(), [FIRST])
+  })
+
+  test('a request that nobody hears runs here, and is withdrawn', async t => {
+    const rig = rigOf(t, files)
+    const tree = rig.faultTree('fault', { [A]: RED })
+    rig.job()
+    const out: string[] = []
+    const io = { cwd: rig.wt, env: rig.env, out: (l: string) => void out.push(l), unheardMs: 300 }
+    assert.equal(await runFaultTree(tree, [A, B], io), 1, out.join('\n'))
+    assert.deepEqual(rig.here(), [B])
+    assert.ok(out.includes('session-tests: nobody answers; the files run here'))
+    assert.deepEqual(readdirSync(join(rig.wt, SESSION_TESTS_DIR)), [])
+  })
+
+  test('no machine may run the file: the answer ends, and the file runs here', async t => {
+    const rig = rigOf(t, files)
+    const tree = rig.faultTree('fault', { [A]: `// /dev/kvm\n${RED}` })
+    rig.machine({})
+    rig.job()
+    rig.serve()
+    const r = await rig.fault(tree, [A])
+    assert.equal(r.status, 1, r.stdout + r.stderr)
+    assert.ok(!r.stdout.includes('nobody answers'), r.stdout)
+    assert.deepEqual(rig.rows(), [])
+  })
+
+  test('a wrong call is told apart from a verdict', async t => {
+    const rig = rigOf(t, files)
+    const tree = rig.faultTree('fault', {})
+    for (const [dir, ...asked] of [
+      [join(rig.dir, 'none'), A],
+      [tree, 'tests/none.test.ts'],
+      [tree],
+    ])
+      assert.equal((await rig.fault(dir!, asked)).status, 2)
+  })
+
+  test('the snapshot of a worktree, a clone and a bare copy is what its files are now', t => {
+    const rig = rigOf(t, files)
+    const clone = join(rig.dir, 'clone')
+    rig.git('clone', '-q', '--no-local', rig.local, clone)
+    const copy = join(rig.dir, 'copy')
+    cpSync(clone, copy, { recursive: true, filter: f => !f.startsWith(join(clone, '.git')) })
+    for (const tree of [rig.faultTree('fault', {}), clone, copy]) {
+      writeFileSync(join(tree, 'README.md'), 'the fault\n')
+      writeFileSync(join(tree, 'tests/new.test.ts'), '// new\n')
+      const sha = snapshotWorktree(rig.wt, rig.env, tree)
+      const changes = rig.git('-C', rig.wt, 'diff', '--name-status', 'HEAD', sha)
+      assert.deepEqual(changes.split('\n'), ['M\tREADME.md', 'A\ttests/new.test.ts'], tree)
+      assert.equal(rig.git('-C', rig.wt, 'show', `${sha}:README.md`), 'the fault')
+    }
+    assert.equal(rig.git('-C', rig.wt, 'status', '--porcelain'), '')
+  })
+
+  test('a fault of the same size, planted in the second of the checkout, is in the snapshot', t => {
+    const rig = rigOf(t, files)
+    const tree = rig.faultTree('fault', {})
+    const git = (...args: string[]) => rig.git('-C', tree, ...args)
+    git('config', 'core.trustctime', 'false') // the ctime cannot be set; in one second it is the same
+    const [file, second] = [join(tree, 'README.md'), Math.floor(Date.now() / 1000) - 100]
+    const index = git('rev-parse', '--path-format=absolute', '--git-path', 'index')
+    utimesSync(file, second, second)
+    git('update-index', '--refresh')
+    writeFileSync(file, 'bass\n') // it was `base`
+    utimesSync(file, second, second)
+    utimesSync(index, second, second)
+    const sha = snapshotWorktree(rig.wt, rig.env, tree)
+    assert.equal(rig.git('show', `${sha}:README.md`), 'bass')
+  })
+
+  test('the real runner names a file that does not load after the file', async t => {
+    const rig = rigOf(t, files)
+    const repo = join(rig.dir, 'real')
+    mkdirSync(join(repo, 'tests'), { recursive: true })
+    for (const dir of ['scripts', 'src', 'node_modules'])
+      symlinkSync(fileURLToPath(new URL(`../${dir}`, import.meta.url)), join(repo, dir))
+    const put = (rel: string, text: string) => writeFileSync(join(repo, rel), text)
+    const quarantine = { version: 2, maxQuarantinedCases: 0, maxKernelVerdictQuarantinedCases: 0 }
+    put('package.json', '{"type":"module"}')
+    put('tests/QUARANTINE.json', JSON.stringify({ ...quarantine, entries: [] }))
+    const long = `tests/${'long-'.repeat(20)}name.test.ts`
+    const exits = `import { test } from 'node:test'\ntest('x', () => process.exit(3))\n`
+    const texts = { 'tests/a_b.test.ts': 'const a = ;\n', [long]: 'const a = ;\n' }
+    for (const [rel, text] of Object.entries({ ...texts, [A]: RED, [B]: exits })) put(rel, text)
+    rig.git('-C', repo, 'init', '-q')
+    rig.git('-C', repo, 'add', 'tests', 'package.json')
+    rig.git('-C', repo, 'commit', '-qm', 'base')
+    const asked = [...Object.keys(texts), A, B]
+    const args = ['scripts/run-fast-tests.sh', '--suites-only', '--json']
+    const r = await spawnAsync(t, 'bash', [...args, ...asked.flatMap(f => ['--file', f])], {
+      cwd: repo,
+      env: {
+        ...rig.env,
+        KOVO_ALLOW_LOCAL_HEAVY: '1',
+        KOVO_CACHE_DIR: join(rig.dir, 'cache'),
+        KOVO_DATA_DIR: join(rig.dir, 'data'),
+        KOVO_FAST_TEST_COMPILE_CACHE: join(rig.dir, 'compile-cache'),
+        KOVO_FAST_TEST_JOBS: '2',
+        KOVO_FAST_TEST_TIMINGS: '0',
+        KOVO_FLAKE_LEDGER: join(rig.dir, 'flakes.jsonl'),
+      },
+      signal: t.signal,
+    })
+    assert.equal(r.status, 1, r.stderr)
+    const report = JSON.parse(r.stdout) as { failedFiles: { file: string; reason: string }[] }
+    const reds = new Map(
+      report.failedFiles.map(f => [f.file, redOnMachine(f.file, quoteUntrusted(f.reason))]),
+    )
+    const unloaded = { kind: 'unloaded', text: 'Expression expected' }
+    assert.deepEqual(reds.get('tests/a_b.test.ts'), unloaded)
+    assert.deepEqual(reds.get(long), unloaded)
+    assert.deepEqual(reds.get(A), { kind: 'failed', text: 'sums > adds — one is not two 1 !== 2' })
+    assert.equal(reds.get(B), null)
   })
 })
 

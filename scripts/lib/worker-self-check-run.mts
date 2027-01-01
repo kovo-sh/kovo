@@ -109,7 +109,7 @@ async function main(): Promise<number> {
   const budgeted = s.selectedTests.filter(t => s.classByTest[t] === 'budgeted')
   const mustRun = s.selectedTests.filter(t => s.classByTest[t] === 'must-run')
   const ran = await runTestFiles([...mustRun, ...budgeted], {
-    ...{ root: process.cwd(), env: process.env, jobs: s.jobs, showPassed: true },
+    ...{ root: process.cwd(), env: process.env, jobs: s.jobs, showPassed: true, fault: null },
     budget: { files: new Set(budgeted), ms: s.budgetMs },
     out: line => process.stdout.write(`${line}\n`),
   })
