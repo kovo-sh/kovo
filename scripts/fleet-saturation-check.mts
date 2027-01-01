@@ -721,7 +721,9 @@ export async function main(argv: readonly string[], deps: FleetCheckDeps): Promi
       const failed = recordFailedCheck(resolveKovoStateDir(env), message, new Date().toISOString())
       if (reportFile !== null) writeReportFile(reportFile, `**UNKNOWN**: ${failed}`)
     } catch (recordErr) {
-      stderr.write(`fleet-saturation-check: failure not recorded: ${(recordErr as Error).message}\n`)
+      stderr.write(
+        `fleet-saturation-check: failure not recorded: ${(recordErr as Error).message}\n`,
+      )
     }
     return 1
   }

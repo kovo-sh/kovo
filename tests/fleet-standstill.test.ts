@@ -6,8 +6,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -18,7 +16,7 @@ import {
   readDrainerProgress,
 } from '../scripts/lib/coord-backlog-drainer-progress.mts'
 import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
-import { spawnDisposable } from './helpers/disposable.ts'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { compileCacheEnv, runNode } from './helpers/drainer-fixture.ts'
 import { fleetCheck, probeLine } from './helpers/fleet-check-deps.ts'
 import type { ProbeLines } from './helpers/fleet-check-deps.ts'
@@ -95,7 +93,7 @@ function fixture(t: TestContext, tickets: readonly object[]) {
 /** The watchdog's posts to the coordinator's room, over a loopback Pino. */
 async function room(t: TestContext, { dir, env }: { dir: string; env: NodeJS.ProcessEnv }) {
   const posts: string[] = []
-  const server = createServer((req, res) => {
+  const { port } = await listenDisposable(t, (req, res) => {
     let body = ''
     req.on('data', chunk => (body += chunk))
     req.on('end', () => {
@@ -103,9 +101,7 @@ async function room(t: TestContext, { dir, env }: { dir: string; env: NodeJS.Pro
       res.end('{}')
     })
   })
-  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => server.close())
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const url = `http://127.0.0.1:${port}`
   const args = [join(SCRIPTS, 'recall-factory-watchdog.mts'), '--pino-url', url]
   return async () => {
     const run = await runNode(t, [...args, '--runs-dir', join(dir, 'runs')], env)

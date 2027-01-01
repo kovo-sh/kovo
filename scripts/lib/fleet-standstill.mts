@@ -50,26 +50,31 @@ export const NO_TICKS: SaturationTicks = {
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
-const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
-const isText = (v: unknown) => typeof v === 'string'
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
+const isText = (v: unknown): v is string => typeof v === 'string'
 
 /** The document, or why it is not one. A file from before a field existed reads that field as null. */
 export function decodeTicks(raw: Record<string, unknown>): SaturationTicks | string {
-  const doc: Record<string, unknown> = { ...NO_TICKS, ...raw }
-  const { since, waitingSince, standstill, failures } = doc
-  if (raw.schema !== TICKS_SCHEMA) return `schema is not ${TICKS_SCHEMA}`
-  if (!isCount(raw.violatingTicks)) return '`violatingTicks` must be a count'
+  const { schema, violatingTicks } = raw
+  const { since = null, waitingSince = null, standstill = null, failures = null } = raw
+  if (schema !== TICKS_SCHEMA) return `schema is not ${TICKS_SCHEMA}`
+  if (!isCount(violatingTicks)) return '`violatingTicks` must be a count'
   if (since !== null && !isText(since)) return '`since` must be a string or null'
   if (waitingSince !== null && !isText(waitingSince))
     return '`waitingSince` must be a string or null'
-  if (standstill !== null && !(isRecord(standstill) && isText(standstill.text)))
-    return '`standstill` must be null or carry a text'
-  if (
-    failures !== null &&
-    !(isRecord(failures) && isCount(failures.count) && [failures.since, failures.reason].every(isText))
-  )
-    return '`failures` must be null or a counted run'
-  return doc as unknown as SaturationTicks
+  const base = { schema: TICKS_SCHEMA, violatingTicks, since, waitingSince }
+  let stall: Standstill | null = null
+  if (standstill !== null) {
+    if (!isRecord(standstill) || !isText(standstill.since) || !isText(standstill.text))
+      return '`standstill` must be null or carry `since` and `text`'
+    stall = { since: standstill.since, text: standstill.text }
+  }
+  if (failures === null) return { ...base, standstill: stall, failures }
+  if (!isRecord(failures)) return '`failures` must be an object or null'
+  const { count, since: failingSince, reason } = failures
+  if (!isCount(count) || !isText(failingSince) || !isText(reason))
+    return '`failures` must carry `count`, `since` and `reason`'
+  return { ...base, standstill: stall, failures: { count, since: failingSince, reason } }
 }
 
 /** Missing: no earlier check. Unreadable: a hard error, never a reset. */
