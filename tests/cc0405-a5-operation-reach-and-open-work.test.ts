@@ -67,7 +67,10 @@ function harness(t: TestContext) {
       const exchangeId = `x${++n}`
       const sent = { method, persona, status, exchangeId }
       adapter.recordHop(tappedHop({ url: `${APP}${path}`, ...sent, round: 0, ...answer }))
-      const body = { preview: '', bytes: 0, bodyDigest: 'sha256:0', foreignCanaryHits: [] }
+      const body = {
+        ...{ preview: '', bytes: 0, bodyDigest: 'sha256:0', foreignCanaryHits: [] },
+        universe: { kind: 'canonical' as const },
+      }
       adapter.foldExplore({
         ...{ workerId: 'w1', roundId: `r${n}`, personaCount: 3, plane: plane.hostDir },
         exchanges: [{ path, ...sent, ...body, ...facts }],

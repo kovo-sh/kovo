@@ -135,6 +135,7 @@ describe('one ok2xxOps writer', () => {
       bytes: 2,
       preview: '{}',
       bodyDigest: 'sha256:0',
+      universe: { kind: 'canonical' as const },
       foreignCanaryHits: [],
     })
     const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
