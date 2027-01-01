@@ -10,11 +10,12 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { describe, type TestContext } from 'node:test'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
+  BROKER_REAUTH_DEADLINE_MS,
   CANONICAL_LOGIN,
   IsolatedSessionCache,
   type MintIsolatedSessionHandler,
@@ -27,6 +28,8 @@ import {
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
+import type { Store } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { mintedLogin, STATIC_CREDENTIAL } from './helpers/isolated-mint.ts'
 
 const APP_ORIGIN = 'https://app.control-mint-failure.example'
@@ -34,7 +37,9 @@ const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const HANDLE = 'member_a'
 const SHARED_TOKEN = 'shared_tok_rotated_by_probe_arms_aaaa'
 const ISO_TOKEN = 'iso_tok_control_minted_bbbbbbbb'
+const RENEWED_TOKEN = 'iso_tok_control_renewed_cccccccc'
 const MINT_ERROR = 'login 502'
+const BLAME = new Set(['broker.persona_auth.degraded', 'broker.isolated_relogin_mint_failed'])
 
 interface AuditRecord {
   readonly outcome: string
@@ -42,8 +47,16 @@ interface AuditRecord {
   readonly meta: unknown
 }
 
-function harness(mint: MintIsolatedSessionHandler) {
-  const runId = `run-${randomUUID()}`
+interface HarnessOptions {
+  readonly runId?: string
+  readonly storage?: Store
+  readonly statusOf?: (auth: string) => number
+}
+
+function harness(
+  mint: MintIsolatedSessionHandler,
+  { runId = `run-${randomUUID()}`, storage, statusOf = () => 200 }: HarnessOptions = {},
+) {
   const persona: ResolvedPersona = {
     id: `persona-${HANDLE}`,
     handle: HANDLE,
@@ -67,14 +80,20 @@ function harness(mint: MintIsolatedSessionHandler) {
   const wire: Array<{ path: string; auth: string }> = []
   let mintCalls = 0
   const broker = new SealedRunBroker({
+    ...(storage ? { storage } : {}),
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mintCalls += 1
       return mint(input)
     },
     transport: async (url, _address, _signal, options) => {
-      wire.push({ path: url.pathname, auth: options?.headers?.Authorization ?? '' })
-      return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }
+      const auth = options?.headers?.Authorization ?? ''
+      wire.push({ path: url.pathname, auth })
+      return {
+        status: statusOf(auth),
+        headers: { 'content-type': 'application/json' },
+        body: '{"ok":true}',
+      }
     },
   })
   const base = {
@@ -271,3 +290,73 @@ test(
     assert.ok(String(audited.detail.error).includes(MINT_ERROR))
   },
 )
+
+describe('a 401-retry isolated re-login that hangs', () => {
+  /** A control arm whose first login expires at once, and whose second one answers when `release` is called. */
+  function hungRelogin(t: TestContext) {
+    const second = Promise.withResolvers<void>()
+    const asked = Promise.withResolvers<void>()
+    const runId = `run-${randomUUID()}`
+    const { store, events } = realRunStore(t.after.bind(t), { runs: [runId] })
+    let logins = 0
+    const h = harness(
+      async () => {
+        logins += 1
+        if (logins === 1) return mintedLogin({ headers: { Authorization: `Bearer ${ISO_TOKEN}` } })
+        asked.resolve()
+        await second.promise
+        return mintedLogin({ headers: { Authorization: `Bearer ${RENEWED_TOKEN}` } })
+      },
+      { runId, storage: store, statusOf: auth => (auth.includes(ISO_TOKEN) ? 401 : 200) },
+    )
+    t.after(() => {
+      second.resolve()
+      h.broker.disposeRun(h.runId)
+    })
+    const auths = () => h.wire.filter(w => w.path === h.controlReq.pathAndQuery).map(w => w.auth)
+    const blamed = () => events().filter(({ kind }) => BLAME.has(kind))
+    return { h, asked: asked.promise, release: second.resolve, auths, blamed }
+  }
+
+  test(
+    'the re-auth deadline ends only the wait: nobody is blamed, and the next exchange rides the late login',
+    { timeout: 4_000 },
+    async t => {
+      const { h, asked, release, auths, blamed } = hungRelogin(t)
+      const deadline = new AbortController()
+      const timeout = AbortSignal.timeout.bind(AbortSignal)
+      const { signal } = new AbortController()
+      // The shared session of the account has served before, so a failed re-login would degrade it.
+      assert.equal((await h.broker.executeHttp(h.sharedReq, h.grant, signal)).status, 200)
+      t.mock.method(AbortSignal, 'timeout', (ms: number) =>
+        ms === BROKER_REAUTH_DEADLINE_MS ? deadline.signal : timeout(ms),
+      )
+      const pending = h.broker.executeHttp(h.controlReq, h.grant, signal)
+      await asked
+      deadline.abort()
+      assert.equal((await pending).status, 401, 'this exchange gave up waiting')
+      t.mock.restoreAll()
+      assert.deepEqual(blamed(), [], 'a login still running is no failed one')
+
+      release()
+      assert.equal((await h.broker.executeHttp(h.controlReq, h.grant, signal)).status, 200)
+      assert.equal(h.mints(), 2, 'the late login was kept, not run again')
+      assert.deepEqual(auths(), [`Bearer ${ISO_TOKEN}`, `Bearer ${RENEWED_TOKEN}`])
+    },
+  )
+
+  test(
+    'a caller that aborts is let go while the login still hangs',
+    { timeout: 4_000 },
+    async t => {
+      const { h, asked, auths, blamed } = hungRelogin(t)
+      const caller = new AbortController()
+      const pending = settle(h.broker.executeHttp(h.controlReq, h.grant, caller.signal))
+      await asked
+      caller.abort()
+      await pending
+      assert.deepEqual(auths(), [`Bearer ${ISO_TOKEN}`], 'nothing was sent after the abort')
+      assert.deepEqual(blamed(), [])
+    },
+  )
+})

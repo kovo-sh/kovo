@@ -36,6 +36,13 @@ export const live = <T extends object>(part: keyof T & string): Field<T> => {
     },
   }
 }
+/** Milliseconds, or a count. */
+export const number: Field<number> = {
+  read: raw => {
+    if (typeof raw === 'number') return raw
+    throw new Error(`Not a number: ${JSON.stringify(raw)}`)
+  },
+}
 /** What a library threw at us. Only in failures. */
 export const cause: Field<unknown> = { read: raw => raw }
 

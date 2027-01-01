@@ -174,8 +174,24 @@ describe('lab service user precedence', () => {
     assert.equal(user, '2000:2000')
   })
 
+  it('keeps the owner uid of a non-root user in group 0 and drops only the root group', async () => {
+    for (const declared of ['1001:0', '1001:00', '1001:root']) {
+      const fromImage = await launch({
+        service: { name: 'app', image: GITAPP },
+        imageUser: declared,
+      })
+      assert.equal(fromImage.user, '1001:65534', `image Config.User ${declared}`)
+      const [service] = parseAndSanitizeComposeYaml(
+        `services:\n  app:\n    image: ${GITAPP}\n    user: "${declared}"\n`,
+      )
+      assert.ok(service)
+      const fromCompose = await launch({ service, imageUser: '1000:1000' })
+      assert.equal(fromCompose.user, '1001:65534', `compose user ${declared}`)
+    }
+  })
+
   it('falls back to 65534:65534 for root, empty and non-numeric declarations', async () => {
-    for (const imageUser of ['', 'root', '0:0', '0', '1000:0', 'root:root', 'git', 'git:git']) {
+    for (const imageUser of ['', 'root', '0:0', '0', '0:1000', 'root:root', 'git', 'git:git']) {
       const { user } = await launch({ service: { name: 'app', image: GITAPP }, imageUser })
       assert.equal(user, '65534:65534', `image Config.User ${JSON.stringify(imageUser)}`)
     }

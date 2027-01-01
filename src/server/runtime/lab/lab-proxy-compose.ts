@@ -8,6 +8,7 @@
  * `env_file`, forbidden security keys) is rejected with an explicit reason; nothing is silently dropped.
  */
 import type { ComposeServiceSource } from '../../compose-parse.ts'
+import { classifyDeclaredContainerUser } from './lab-container-user.ts'
 import {
   isForbiddenComposeKey,
   LabBootError,
@@ -68,18 +69,10 @@ function rejectForbiddenKeys(source: ComposeServiceSource): void {
 }
 
 function rejectRootUser(name: string, user: string | undefined): void {
-  if (user === undefined) return
-  const userValue = user.trim()
-  const [uidPart = '', gidPart] = userValue.split(':')
-  if (
-    /^0+$/.test(uidPart) ||
-    uidPart.toLowerCase() === 'root' ||
-    (gidPart !== undefined && (/^0+$/.test(gidPart) || gidPart.toLowerCase() === 'root'))
-  ) {
-    throw new Error(
-      `Forbidden root user "${userValue}" rejected on lab service "${name}"; lab containers must run as non-root.`,
-    )
-  }
+  if (classifyDeclaredContainerUser(user).kind !== 'root') return
+  throw new Error(
+    `Forbidden root user "${user?.trim()}" rejected on lab service "${name}"; lab containers must run as non-root.`,
+  )
 }
 
 /** Lower one compose service into a `LabServiceSpec`, rejecting every directive the lab cannot honour. */
