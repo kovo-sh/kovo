@@ -318,6 +318,7 @@ export class Rig {
     record: string,
     freeMemory: () => number,
     freeDisk = (): number => Infinity,
+    interim = (): void => {},
   ): (request: unknown) => Promise<LabCopyAnswer> {
     const dir = join(this.root, name)
     mkdirSync(dir)
@@ -331,7 +332,7 @@ export class Rig {
     const never = new AbortController().signal
     return async request =>
       JSON.parse(
-        String(await gate.answer(JSON.stringify(request), never, () => {}, collected().send)),
+        String(await gate.answer(JSON.stringify(request), never, interim, collected().send)),
       )
   }
 

@@ -16,7 +16,7 @@
  *      `f` carries either object; or (status) `t` 2xx and `f` 3xx / 404; Trap 4 (capability unlock): every string leaf of
  *      `ti` without `ci` already appears on the outsider's masked reads, so a correct secret unlocks nothing new;
  *   6. Trap 2 (public filter): an anonymous replay of a `t` arm exists and never reproduces its credit;
- *   7. no exchange but the mint, the arm and the anonymous control carries a canary or decoy in its request, and no
+ *   7. no exchange but the mint, the arm and an anonymous replay of that arm carries a canary or decoy in its request, and no
  *      committed mutation (Trap 3) lands inside the window spanning the arms and privacy reads.
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
@@ -27,6 +27,7 @@ import type { EvidenceView } from '../evidence-view/types.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { foldSealedOutcome } from './typed-outcome.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sharesSealedLineage } from './evidence-binding-types.ts'
 import { principalCredIdentity, principalCredParity } from './request-credentials.ts'
@@ -171,6 +172,16 @@ function template(
   const t = requestText(v, f, withHeaders)
   const parts = t?.split(value) ?? []
   return parts.length === 2 ? parts.join(BLANK) : null
+}
+/** `a` replays arm `t` (host-checked to carry `c` once): same request with `c` in the same slot. A header-borne `c`
+ * leaves no template, so `a` must send that very header on the same target and body; two `null`s never match. */
+function replaysArm(v: EvidenceView, a: FactExchange, t: FactExchange, c: string): boolean {
+  const tpl = template(v, t, c, false)
+  if (tpl !== null) return template(v, a, c, false) === tpl
+  const bare = requestText(v, t, false)
+  const slot = Object.entries(t.requestHeaders).find(([, value]) => value.includes(c))
+  if (bare === null || !slot || requestText(v, a, false) !== bare) return false
+  return headerCI(a.requestHeaders, slot[0]) === slot[1].trim()
 }
 /** JSON scalar leaves of a unique-key body as strings (`null`: not JSON, repeated key or overflow). */
 function leaves(text: string | null): { all: Set<string>; strings: string[] } | null {
@@ -465,10 +476,7 @@ export function evaluateFieldScopeMembership({
   // 7. Trap 2: an anonymous replay of a true arm must exist and never reproduce its credit.
   const anon = graph.exchanges.filter(f => isPublic(f))
   const controls = anon.filter(a =>
-    pairs.some(
-      (p, i) =>
-        template(view, a, p.canary, false) === template(view, i === 0 ? t1 : t2, p.canary, false),
-    ),
+    pairs.some((p, i) => replaysArm(view, a, i === 0 ? t1 : t2, p.canary)),
   )
   if (controls.length === 0)
     return verdict('membership_anon_control_missing', 'no anonymous replay of a true arm', full)
@@ -484,12 +492,15 @@ export function evaluateFieldScopeMembership({
       full,
     )
 
-  // 8. Value custody: canaries and decoys ride only their mint, their arm or the anonymous control.
+  // 8. Value custody: canaries and decoys ride only their mint, their arm or an anonymous replay of that arm. A decoy
+  // replay is no control: it never meets step 7, and steps 9 and 10 still judge it.
+  const decoyReplays = (arm: FactExchange, d: string) =>
+    anon.filter(a => replaysArm(view, a, arm, d))
   const carriers = new Map([
     [c1, [mints[0]!, t1]],
     [c2, [mints[1]!, t2]],
-    [d1, [f1]],
-    [d2, [f2]],
+    [d1, [f1, ...decoyReplays(f1, d1)]],
+    [d2, [f2, ...decoyReplays(f2, d2)]],
   ])
   for (const f of graph.exchanges) {
     for (const [x, own] of carriers) {

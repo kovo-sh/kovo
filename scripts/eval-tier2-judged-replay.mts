@@ -60,7 +60,7 @@ import {
   g4SnapshotOf,
   type G4Expected,
   loadG4Cases,
-  stageAppRepo,
+  stageAppRepos,
 } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import {
   RECALL_MISS_CASES,
@@ -284,13 +284,7 @@ async function fixtureCorpus(): Promise<{ report: ReplayCorpusReport; truth: G4T
   let decoyJudged: number
   let truth: G4TruthRecall
   try {
-    const repos = new Map(
-      await Promise.all(
-        [...new Set(cases.map(c => c.app))].map(
-          async a => [a, await stageAppRepo(a, scratch)] as const,
-        ),
-      ),
-    )
+    const repos = await stageAppRepos([...new Set(cases.map(c => c.app))], scratch)
     const pass = async (attorney: G4Attorney, sensor: G4PassInput['sensor'] = 'corpus_db_facts') =>
       (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY, sensor }))
         .verdicts

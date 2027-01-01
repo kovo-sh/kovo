@@ -9,12 +9,17 @@
  * (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its original fail-closed position.
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
+import { issuedCredentialLinkOf } from '../../core/http/credential-bearing-links.ts'
+import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
+import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type {
   CredentialRotationInput,
+  FactorMintChainInput,
   StepUpArm,
   StepUpFactorBypassInput,
 } from '../../kernel/oracles/protocol-state.ts'
+import { type DeclaredRoute, spellsCode } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   hostRequestBodyPlaneOf,
@@ -22,6 +27,7 @@ import {
   type ProtocolCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
 import {
+  replacedFactorOf,
   STEP_UP_FACTOR_TWIN_GAP,
   stepUpFactorFields,
   stepUpFactorTwinOf,
@@ -46,9 +52,11 @@ import {
   proveOriginQuiesceBySeqSpan,
   quiesceWindowReject,
   roundQuiesceScopeOf,
+  universeStampOf,
 } from './prove-prior-run-grants.ts'
 import { preProbeJarStandingOf } from './prove-pre-probe-jar-standing.ts'
 import { jarHopCustodyOf, roundJarHopsOf } from './prove-round-sign-in-jar.ts'
+import { preWriteReadsOf } from './prove-schema-run-custody.ts'
 import { wasDenied } from './prove-sealed-round-facts.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import {
@@ -468,6 +476,107 @@ function loginCodeContrastOf(
   return { attestation: { kind: 'host_code_contrast', valid: fact, codes }, hops }
 }
 
+/** The path prefixes an API document mounts its `paths` under (`''`: the server root). */
+function declaredMountsOf(doc: Readonly<Record<string, unknown>>, origin: string): string[] {
+  const servers = Array.isArray(doc['servers']) ? (doc['servers'] as unknown[]) : []
+  const urls = [
+    doc['basePath'],
+    ...servers.map(s => (s as Readonly<Record<string, unknown>> | null)?.['url']),
+  ]
+  const mounts = urls.flatMap(url => {
+    const path = typeof url === 'string' ? URL.parse(url, origin)?.pathname : undefined
+    return path === undefined ? [] : [path.endsWith('/') ? path.slice(0, -1) : path]
+  })
+  return mounts.length > 0 ? mounts : ['']
+}
+
+/**
+ * The route `ex` was sent to, when an API document that the target served before any write of the run declares exactly
+ * that path and method (`null`: none does). A path that only the script spells may hold a secret, such as a mailed link.
+ */
+function declaredRouteOf(
+  core: Pick<ProveHostCore, 'evidence'>,
+  ex: RecordedRoundExchange,
+): DeclaredRoute | null {
+  const isDeclared = preWriteReadsOf(core.evidence, ex).some(read => {
+    const doc = safeJsonParse<unknown>(read.rawResponseBody ?? '', undefined)
+    if (!isOpenApiDocument(doc)) return false
+    const paths = doc['paths'] as Readonly<Record<string, unknown>>
+    return declaredMountsOf(doc, ex.origin).some(mount => {
+      if (!ex.pathAndQuery.startsWith(`${mount}/`)) return false
+      const key = ex.pathAndQuery.slice(mount.length)
+      const item = Object.hasOwn(paths, key) ? paths[key] : null
+      return (
+        typeof item === 'object' && item !== null && Object.hasOwn(item, ex.method.toLowerCase())
+      )
+    })
+  })
+  if (!isDeclared) return null
+  return {
+    hostVerified: attestHostVerifiedPremise('declared_route'),
+    method: ex.method,
+    pathTemplate: ex.pathAndQuery,
+  }
+}
+
+/** What the login probe sent as the second factor: nothing, or a code that an earlier answer of the round issued. */
+type LoginFactor =
+  | {
+      readonly kind: 'omitted'
+      readonly twin: Extract<StepUpFactorTag, { readonly kind: 'invalid' }>['twin']
+      readonly contrastHops: readonly RecordedRoundExchange[]
+    }
+  | {
+      readonly kind: 'minted'
+      readonly twin: Extract<StepUpFactorTag, { readonly kind: 'invalid' }>['twin']
+      readonly contrastHops: readonly RecordedRoundExchange[]
+      readonly mint: RecordedRoundExchange
+      readonly factorPath: readonly string[]
+    }
+  | { readonly kind: 'unattested' }
+
+/** Counter: a login probe's second factor was traced to the answer that issued it. */
+const FACTOR_MINT_CHAIN_COUNTER = 'coding_prove.step_up.factor_mint_chain_attested'
+
+/**
+ * How the probe passed the second factor. A code it did send is no bypass by itself: it counts only when the host's wrong
+ * and valid codes show that its field is the factor gate, and the run's first sight of the code is the answer to a
+ * request of this round. Whether that request proved anything is the kernel's to judge (`factorMintGap`). Login stage
+ * only: a signed-in user's recent sign-in may be why an app hands out a code, which is a correct design.
+ */
+function loginFactorOf(
+  state: RoundState,
+  factLog: HostFactLog,
+  wrong: Readonly<HostExchangeFact>,
+  probe: Readonly<HostExchangeFact>,
+  contrastOf: () => LoginCodeContrast | null,
+): LoginFactor {
+  const named = stepUpFactorTwinOf(wrong, probe)
+  if (named.kind !== 'unattested') return { kind: 'omitted', twin: named, contrastHops: [] }
+  const contrast = contrastOf()
+  if (contrast === null) return { kind: 'unattested' }
+  const contrastHops = contrast.hops
+  const twin = stepUpFactorTwinOf(wrong, probe, contrast.attestation)
+  if (twin.kind !== 'unattested') return { kind: 'omitted', twin, contrastHops }
+  const sent = replacedFactorOf(wrong, probe, contrast.attestation)
+  if (sent === null) return { kind: 'unattested' }
+  const link = issuedCredentialLinkOf(
+    {
+      ordered: () => factLog.orderedExchanges(),
+      universeOf: fact => universeStampOf(factLog, fact).stateUniverse,
+      sentAfterSeq: fact => originDispatchLedgerOf(factLog).dispatchedAfterSeq(fact),
+    },
+    probe.exchangeId,
+    sent.code,
+    spellsCode,
+  )
+  if (link.kind === 'unissued') return { kind: 'unattested' }
+  const mint = state.exchanges.find(ex => ex.exchangeId === link.issuingExchangeId)
+  return mint === undefined
+    ? { kind: 'unattested' }
+    : { kind: 'minted', twin: sent.twin, contrastHops, mint, factorPath: sent.path }
+}
+
 /** Counter: a login round's wrong-factor twin was attested by the host's own valid and wrong codes. */
 const HOST_CODE_CONTRAST_COUNTER = 'coding_prove.step_up.host_code_contrast_attested'
 
@@ -591,14 +700,10 @@ function shapeSessionElevation(
   const probeFact = factLog.getExchange(probe.exchangeId)
   if (!wrongFact) return unsealedTranscriptGap(wrong.exchangeId)
   if (!probeFact) return unsealedTranscriptGap(probe.exchangeId)
-  const named = stepUpFactorTwinOf(wrongFact, probeFact)
-  const contrast =
-    named.kind === 'unattested'
-      ? loginCodeContrastOf(core, state, factLog, identityPath, { enroll, wrong, probe, after })
-      : null
-  const twin =
-    contrast === null ? named : stepUpFactorTwinOf(wrongFact, probeFact, contrast.attestation)
-  if (twin.kind === 'unattested') {
+  const factor = loginFactorOf(state, factLog, wrongFact, probeFact, () =>
+    loginCodeContrastOf(core, state, factLog, identityPath, { enroll, wrong, probe, after }),
+  )
+  if (factor.kind === 'unattested') {
     const subGap = armTargetMismatchOf(contract[0]!, state.exchanges, 'wrongFactor')
     return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
   }
@@ -610,13 +715,15 @@ function shapeSessionElevation(
       subGap: identitySubGap,
     }
   }
-  const cited = [enroll, wrong, wrongRb, unauth, before, probe, after]
+  const mint = factor.kind === 'minted' ? factor.mint : null
+  const cited = [enroll, wrong, wrongRb, unauth, before, probe, after, ...(mint ? [mint] : [])]
   const unsealed = cited.find(ex => !factLog.getExchange(ex.exchangeId))
   if (unsealed) return unsealedTranscriptGap(unsealed.exchangeId)
   // A change by another round between the wrong code and the valid one could explain their different answers.
-  const windowGap = runWindowGap(core, state, factLog, [...cited, ...(contrast?.hops ?? [])])
+  const windowGap = runWindowGap(core, state, factLog, [...cited, ...factor.contrastHops])
   if (windowGap) return windowGap
-  if (contrast !== null) core.onCounter?.(HOST_CODE_CONTRAST_COUNTER)
+  if (factor.contrastHops.length > 0) core.onCounter?.(HOST_CODE_CONTRAST_COUNTER)
+  if (factor.kind === 'minted') core.onCounter?.(FACTOR_MINT_CHAIN_COUNTER)
   const identity = resolveElevatedPrincipal(core, factLog, identityPath, enroll, before, after)
   if (identity.kind === 'unattested') {
     return {
@@ -634,20 +741,34 @@ function shapeSessionElevation(
     factLog.getExchange(ex.exchangeId) ? arm(ex) : null,
   )
   if (transcript.kind === 'unsealed') return unsealedTranscriptGap(transcript.exchangeId)
+  const login: Omit<FactorMintChainInput, 'effect' | 'factorMint'> = {
+    statePath: [...statePath],
+    enrollmentWitness: arm(enroll),
+    wrongFactorControl: arm(wrong, { kind: 'invalid', twin: factor.twin }),
+    wrongFactorReadback: arm(wrongRb),
+    unauthControl: arm(unauth),
+    beforeStateReadback: arm(before),
+    // A minted code is no factor the host holds for the user: that one is omitted here too.
+    factorlessProbe: arm(probe, { kind: 'omitted' }),
+    afterStateReadback: arm(after),
+    transcript: transcript.facts,
+  }
   const request = protocolCustodyRequest({
     oracle: 'step_up_bypass',
-    input: {
-      effect: 'session_elevation',
-      statePath: [...statePath],
-      enrollmentWitness: arm(enroll),
-      wrongFactorControl: arm(wrong, { kind: 'invalid', twin }),
-      wrongFactorReadback: arm(wrongRb),
-      unauthControl: arm(unauth),
-      beforeStateReadback: arm(before),
-      factorlessProbe: arm(probe, { kind: 'omitted' }),
-      afterStateReadback: arm(after),
-      transcript: transcript.facts,
-    },
+    input:
+      factor.kind === 'minted'
+        ? {
+            ...login,
+            effect: 'factor_mint_chain',
+            factorMint: {
+              hostVerified: attestHostVerifiedPremise('factor_mint_chain'),
+              mint: arm(factor.mint),
+              route: declaredRouteOf(core, factor.mint),
+              factorPath: factor.factorPath,
+              identityPath: [...identityPath],
+            },
+          }
+        : { ...login, effect: 'session_elevation' },
   })
   return {
     request,

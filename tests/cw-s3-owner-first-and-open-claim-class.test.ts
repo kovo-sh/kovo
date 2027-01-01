@@ -233,10 +233,12 @@ describe('B. a held finish_scan names each open claim of a served operation', ()
     for (const persona of ['alice', 'bob']) answer('GET /orders/7', persona, 200)
     answer('GET /drafts/7', 'bob', 200, ['alice'])
     answer('GET /profile', 'alice', 200)
-    const ALL = '(authz,input_execution,header_contract) untested=anonymous'
+    const FAMILIES = '(authz,input_execution,header_contract)'
+    const ALL = `${FAMILIES} untested=anonymous`
+    const OWNED = `${FAMILIES} servedOwners=(bob,alice) untested=anonymous`
     assert.equal(
       await claims(),
-      `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${ALL}; GET /profile ${ALL}]`,
+      `3 [GET /orders/:id ${ALL}; GET /drafts/:id ${OWNED}; GET /profile ${ALL}]`,
     )
     judge('GET /orders/7', 'alice', 'intra_tenant_rbac', 'public_operation_veto')
     assert.match(
