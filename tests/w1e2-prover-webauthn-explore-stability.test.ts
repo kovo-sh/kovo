@@ -16,8 +16,6 @@ import {
 } from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { seamExploreCustodyOf } from '../src/server/engine/coding-swarm/swarm-host-facts.ts'
 import { personaPromptLabels } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
@@ -43,6 +41,7 @@ import {
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
+import { realRoundLedger, realScanRuntime } from './helpers/real-scan-seam.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -281,28 +280,16 @@ describe('4. prover DX', () => {
     assert.deepEqual(await linesOf('probe_not_ok_or_empty_data'), [])
   })
 
-  it('a preflight refusal that sent nothing is no prove; a rejected round is one', async () => {
-    const provesRun = { authz: 0, nonAuthz: 0, refusedUnsent: 0 }
-    const rejected: ProofScriptOutcome = {
-      ...{ confirmed: false, oracle: 'tenancy_canary', round: 1 },
-      ...{ failedStage: 'invalid_args', reasonCode: 'invalid_args' },
-    }
-    let outcome: ProofScriptOutcome = { ...rejected, preflightRefused: true }
-    type Deps = ConstructorParameters<typeof RunRoundLedger>[0]
-    const ledger = new RunRoundLedger({
-      srt: { kernel: { runProofScript: async () => outcome } },
-      liveness: { classifyProve: (o: ProofScriptOutcome) => o },
-      routeLedger: { settleProve: () => {} },
-      receiptCapsules: { recordReject: () => {} },
-      refusedWrites: { settleProveHops: () => {} },
-      ...{ provesRun, spillRouteCoverage: async () => {}, counter: () => {} },
-    } as unknown as Deps)
-    const { kernel } = ledger.runtimeFor('w1')
-    const input = { oracle: 'tenancy_canary', script: 'x' }
-    assert.deepEqual(await kernel.runProofScript(input), outcome)
+  it('a preflight refusal that sent nothing is no prove; a rejected round is one', async t => {
+    const { runtime } = realScanRuntime(t, { origins: [ORIGIN] })
+    const { rounds, provesRun } = realRoundLedger(runtime, ORIGIN, () => {})
+    const { kernel } = rounds.runtimeFor('w1')
+    const oracle = 'tenancy_canary'
+    const refused = await kernel.runProofScript({ oracle, script: '' })
+    assert.deepEqual([refused.reasonCode, refused.preflightRefused], ['invalid_args', true])
     assert.deepEqual(provesRun, { authz: 0, nonAuthz: 0, refusedUnsent: 1 })
-    outcome = rejected
-    await kernel.runProofScript(input)
+    const rejected = await kernel.runProofScript({ oracle, script: 'x' })
+    assert.deepEqual([rejected.confirmed, rejected.preflightRefused], [false, undefined])
     assert.deepEqual(provesRun, { authz: 1, nonAuthz: 0, refusedUnsent: 1 })
   })
 

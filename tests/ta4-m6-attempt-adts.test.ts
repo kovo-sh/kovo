@@ -13,13 +13,12 @@ import {
   type AttemptDisposition,
   type ProveOutcomeEvidence,
 } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { REJECT_REASON_CODES } from '../src/server/core/ports/reject-reason-codes.ts'
-import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
-import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { AMBIGUOUS_PROBE_TAG_CODE } from '../src/server/verify/coding-prove/prove-probe-tag.ts'
 import { proveSandboxMisuseOf } from '../src/server/verify/leads/reject-lattice.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realRoundLedger, realScanRuntime } from './helpers/real-scan-seam.ts'
 
 const reject = (e: Omit<ProveOutcomeEvidence, 'confirmed'>): ProveOutcomeEvidence => ({
   confirmed: false,
@@ -142,44 +141,45 @@ describe('AttemptDisposition', () => {
   })
 })
 
-const TARGET = 'http://127.0.0.1:9'
-const adapterOver = (counter: (name: string) => void): RunSurfaceAdapter =>
-  new RunSurfaceAdapter({
-    target: TARGET,
-    ledger: new RunSurfaceLedger(),
-    counter,
-    personas: [],
-    onAnomaly: () => {},
-  })
-
 describe('coding_prove.attempt_disposition', () => {
-  it('counts each live prove once and leaves its verdict untouched; a dry run counts nothing', async () => {
+  it('counts each live prove once and leaves its verdict untouched; a dry run counts nothing', async t => {
     const counters: string[] = []
     const counter = (name: string): void => void counters.push(name)
-    const outcome: ProofScriptOutcome = {
-      confirmed: false,
-      oracle: 'tenancy_canary',
-      round: 1,
-      failedStage: 'setup_rejected_non2xx',
-      reasonCode: 'setup_rejected_non2xx',
-      hint: 'throttled_429',
+    const { origin } = await listenDisposable(t, (_req, res) => res.writeHead(500).end('{}'))
+    const { runtime } = realScanRuntime(t, {
+      origins: [origin],
+      personas: [
+        { handle: 'alice', tenantRef: 'org-a', authKind: 'bearer', secret: 'tokenOfAlice42' },
+        { handle: 'bob', tenantRef: 'org-b', authKind: 'bearer', secret: 'tokenOfBob42' },
+      ],
+    })
+    const settled: ProofScriptOutcome[] = []
+    const srt: typeof runtime = {
+      ...runtime,
+      kernel: {
+        ...runtime.kernel,
+        runProofScript: async proof => {
+          const outcome = await runtime.kernel.runProofScript(proof)
+          settled.push(outcome)
+          return outcome
+        },
+      },
     }
-    type Deps = ConstructorParameters<typeof RunRoundLedger>[0]
-    const ledger = new RunRoundLedger({
-      srt: { kernel: { runProofScript: async () => outcome } },
-      liveness: { classifyProve: (o: ProofScriptOutcome) => o },
-      routeLedger: adapterOver(() => {}),
-      receiptCapsules: { recordReject: () => {} },
-      refusedWrites: { settleProveHops: () => {} },
-      provesRun: { authz: 0, nonAuthz: 0 },
-      spillRouteCoverage: () => {},
-      counter,
-    } as unknown as Deps)
-    const { kernel } = ledger.runtimeFor('w1')
-    const input = { oracle: 'tenancy_canary', script: '' }
+    const { kernel } = realRoundLedger(srt, origin, counter).rounds.runtimeFor('w1')
+    const input = {
+      oracle: 'tenancy_canary',
+      script: `await kovo.setup(async () => {
+          const json = { name: kovo.mint('victimCanary') }
+          await kovo.user('alice').fetch('/api/items', { method: 'POST', json })
+        })
+        await kovo.probe(() => kovo.user('bob').fetch('/api/items/1'))`,
+    }
     await kernel.runProofScript({ ...input, dryRun: true })
     assert.deepEqual(counters, [])
-    assert.deepEqual(await kernel.runProofScript(input), outcome)
+    settled.length = 0
+    const returned = await kernel.runProofScript(input)
+    assert.equal(returned.reasonCode, 'setup_rejected_non2xx')
+    assert.deepEqual([returned], settled)
     assert.deepEqual(counters, ['coding_prove.attempt_disposition.setup_rejected'])
   })
 })

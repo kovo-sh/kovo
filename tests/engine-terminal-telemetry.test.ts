@@ -9,10 +9,7 @@
  */
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { personaAuthHealthFeed } from '../src/server/boundary/transport/persona-auth-custody.ts'
@@ -35,16 +32,9 @@ import type {
   MinimalSwarmRuntime,
   SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
-
-const dirs: string[] = []
-after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
+import { realScanSeam } from './helpers/real-scan-seam.ts'
 
 const liveTimeouts = (): number =>
   process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
@@ -124,45 +114,19 @@ describe('counters checkpoint writer', () => {
 })
 
 describe('seam bridge: checkpoints + structured stop reason', () => {
-  function seamHarness() {
-    const dir = mkdtempSync(join(tmpdir(), 'telemetry-seam-'))
-    dirs.push(dir)
-    const events: { kind: string; detail: Record<string, unknown> }[] = []
-    const seam = {
-      hostRuntime: liveHostRuntime,
-      v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-      frontierStore: NO_FRONTIER_STORE,
-      getMetrics: ZERO_SEAM_METRICS,
-      storage: {
-        event: (
-          _r: string | null,
-          kind: string,
-          _m: string,
-          detail: Record<string, unknown> = {},
-        ) => void events.push({ kind, detail }),
-        run: (id: string) => ({ id, approvedPersonaIds: ['victim'], budgetUsd: 5, spentUsd: 0 }),
-      },
-      v9Transport: async () => ({ status: 200, exchangeId: 'ex-1', headers: {}, bodyText: '' }),
-      allowedOrigins: ['http://app.test:8080'],
-      principals: [
+  const seamHarness = (t: TestContext) =>
+    realScanSeam(t, {
+      ...{ origins: ['http://app.test:8080'], budgetUsd: 5 },
+      personas: [
         {
-          id: 'victim',
-          tenantId: 'tenant-a',
-          role: 'admin',
-          privilegeTier: 'high',
-          authState: 'active',
-          multiTenant: false,
+          handle: 'victim',
+          tenantRef: 'tenant-a',
+          privilege: 'admin',
+          authKind: 'bearer',
+          secret: 'tokenOfVictim42',
         },
       ],
-      swarmRuntime: {
-        persistSwarmLead: () => {},
-        factLog: new HostFactLog(),
-        personas: new Map([['victim', {}]]),
-      },
-      transcript: { directory: dir, sessionId: 'session-1' },
-    }
-    return { events, seam: seam as unknown as V9Option7ExecutionSeam }
-  }
+    })
   const engine = (body: (rt: KovoScanRuntime) => void): KovoEngine => ({
     id: 'telemetry-engine',
     async run(rt, cfg) {
@@ -182,18 +146,19 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     },
   })
 
-  test('completed: stop-gate checkpoint before the terminal event, which carries stopReason', async () => {
-    const { events, seam } = seamHarness()
+  test('completed: stop-gate checkpoint before the terminal event, which carries stopReason', async t => {
+    const { seam, run, stored } = seamHarness(t)
     const before = liveTimeouts()
     const ok = await runCodingSwarmOnSeam(
       seam,
-      { id: 'telemetry-run-ok' } as never,
+      run,
       engine(rt => {
         rt.telemetry.recordCounter('coding_swarm.stop_gate.deadline')
         rt.telemetry.recordCounter('coding_swarm.stop.deadline')
       }),
     )
     assert.equal(ok, true)
+    const events = stored.events()
     const kinds = events.map(e => e.kind)
     const cp = kinds.indexOf(COUNTERS_CHECKPOINT_EVENT)
     assert.ok(cp >= 0 && cp < kinds.indexOf('v9.option7.completed'), kinds.join(','))
@@ -205,17 +170,18 @@ describe('seam bridge: checkpoints + structured stop reason', () => {
     assert.equal(liveTimeouts(), before, 'the bridge leaks no checkpoint timer')
   })
 
-  test('failed: the terminal event carries the measured stopReason', async () => {
-    const { events, seam } = seamHarness()
+  test('failed: the terminal event carries the measured stopReason', async t => {
+    const { seam, run, stored } = seamHarness(t)
     const ok = await runCodingSwarmOnSeam(
       seam,
-      { id: 'telemetry-run-fail' } as never,
+      run,
       engine(rt => {
         rt.telemetry.recordCounter('coding_swarm.stop.engine_error')
         throw new Error('boom')
       }),
     )
     assert.equal(ok, false)
+    const events = stored.events()
     const failed = events.find(e => e.kind === 'v9.option7.failed')!
     assert.equal(failed.detail['stopReason'], 'engine_error')
   })
