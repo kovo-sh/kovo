@@ -8,17 +8,18 @@
  *  - `fs_sentinel_drop` (a `kovo.mint('fsSentinel')` came first): `{a}` / `{b}` slots, two pairs of 96-bit operands in
  *    `[2^96, 2^97)`, products in `[2^192, 2^194)`; the target writes the value into the sentinel's drop dir.
  *  - `host_exec_observer` (no sentinel, the run's lab exec observer is `streaming` at mint, else the mint refuses with
- *    the observer's own status: mountless, read-only roots work): `{a1} {b1} {a2} {b2} {a3} {b3}` slots, three 31-bit x 31-bit pairs per expression (operands in
- *    `[2^30, 2^31)`, each product `< 2^62`: POSIX `$(())`, Python, Node, PHP and Ruby integer arithmetic never
- *    overflow), evaluated value = the three 19-digit products concatenated (the exec'd command path the kernel's eBPF
- *    exec channel witnesses: the path needs a slash, since POSIX shells resolve a slash-less name by a PATH `stat()`
- *    search and a miss never reaches `execve`). Both evaluated values and the literal join the journal's watch list at mint, and the
- *    host stamps the watch start on the shared host order clock right after.
+ *    the observer's own status: mountless, read-only roots work): `{a1} {b1} {a2} {b2} {a3} {b3}` slots, three
+ *    31-bit x 31-bit pairs per expression (operands in `[2^30, 2^31)`, each product `< 2^62`: POSIX `$(())`, Python,
+ *    Node, PHP and Ruby integer arithmetic never overflow), evaluated value = the three 19-digit products concatenated
+ *    (the exec'd command path the kernel's eBPF exec channel witnesses: the path needs a slash, since POSIX shells
+ *    resolve a slash-less name by a PATH `stat()` search and a miss never reaches `execve`). Both evaluated values and
+ *    the literal join the journal's watch list at mint, and the host stamps the watch start on the shared host order
+ *    clock right after.
  */
 import { randomBytes } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import { registerEvaluatedProduct } from '../../boundary/transport/canary-broker-product-witness.ts'
 import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'

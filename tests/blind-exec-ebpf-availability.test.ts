@@ -13,6 +13,12 @@ import { tmpdir } from 'node:os'
 import { dirname, sep } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { MockHttpSink } from '../src/server/runtime/lab/ext-mock-http.ts'
+import { MockSmtpInbox } from '../src/server/runtime/lab/ext-mock-smtp.ts'
+import {
+  EMPTY_ISSUANCE_LEDGER,
+  idpIssuanceLedgerPlane,
+} from '../src/server/runtime/lab/ext-oidc-issuance-ledger.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { LabRunExtServices } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { openRunSensorJournal } from '../src/server/runtime/lab/lab-runner-sensors.ts'
@@ -59,33 +65,33 @@ const DOWN = [
   'disconnected',
   'closed',
 ] as const satisfies readonly TestExecObserverState[]
-const unread = (): never => assert.fail('the exec channel never reads mail, sink or IdP planes')
 
-/** The run's bound planes over `execObserver`, and how many values joined the journal's watch list. */
-function planesOver(execObserver: LabExecObserverPort) {
-  const journal = new LabPhysicalSensorJournal(1 << 20, Date.now, processHostOrderClock())
-  const watched: string[] = []
-  const planeCaptures: ProvePlaneCapturePort = {
-    kind: 'bound',
-    port: {
-      smtp: { list: () => [], get: unread, extractLinks: () => [], telemetry: unread },
-      http: { exchanges: () => [], exchange: unread, telemetry: unread },
-      oidc: { signedSnapshot: unread, read: unread },
-      sensors: {
-        envelopeFor: kind => journal.envelopeFor(kind),
-        envelopeSince: (kind, from) => journal.envelopeSince(kind, from),
-        status: kind => journal.status(kind),
-        telemetry: () => journal.telemetry(),
-        watchSecret: secret => {
-          const digest = journal.watchSecret(secret)
-          watched.push(digest)
-          return digest
-        },
-      },
-      execObserver,
-    },
+/** The real journal, which also remembers what joined its watch list. */
+class RecordingJournal extends LabPhysicalSensorJournal {
+  readonly watched: string[] = []
+  override watchSecret(secret: string): string {
+    const digest = super.watchSecret(secret)
+    this.watched.push(digest)
+    return digest
   }
-  return { planeCaptures, watched }
+}
+
+/** The ext host's real capture planes over one journal. */
+function hostPlanes() {
+  const sensors = new RecordingJournal(1 << 20, Date.now, processHostOrderClock())
+  return {
+    smtp: MockSmtpInbox.create(1 << 20, Date.now, sensors),
+    http: MockHttpSink.create(1 << 20, Date.now, sensors),
+    sensors,
+    oidc: idpIssuanceLedgerPlane({ snapshotIssuanceLedger: () => EMPTY_ISSUANCE_LEDGER }),
+  }
+}
+
+/** The run's bound planes over `execObserver`, and the digests that joined the journal's watch list. */
+function planesOver(execObserver: LabExecObserverPort) {
+  const planes = hostPlanes()
+  const planeCaptures: ProvePlaneCapturePort = { kind: 'bound', port: { ...planes, execObserver } }
+  return { planeCaptures, watched: planes.sensors.watched }
 }
 
 function roundState(t: TestContext): RoundState {
@@ -245,11 +251,6 @@ describe('fs_sentinel_drop proves on a run whose sensor daemon is absent (real r
 describe("the run registry's exec observer status", () => {
   it('reads detached until the attach settles, then streaming, then closed once the run is released', async t => {
     const daemon = await loopbackSensorDaemon(t)
-    const { port } = planesOver(testExecObserver('detached')).planeCaptures as Extract<
-      ProvePlaneCapturePort,
-      { kind: 'bound' }
-    >
-    const { smtp, http, oidc, sensors } = port
     const socket = { socketPath: '/nonexistent.sock', loopback: null }
     const services = new LabRunExtServices()
     t.after(() => services.releaseAll())
@@ -259,7 +260,7 @@ describe("the run registry's exec observer status", () => {
         host: NO_CLONE_HOST,
         endpoints: { oidc: socket, smtp: socket, http: socket },
         canonical: [],
-        planeCaptures: { smtp, http, oidc, sensors },
+        planeCaptures: hostPlanes(),
         sensorJournal: testRunSensorJournal(undefined, daemon.socketPath),
         close: async () => undefined,
       },
