@@ -643,7 +643,7 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
   /** Stops only the containers. A boot is not cancelled: the lab it replaces goes, and it goes on. */
   async stopRun(runId: string): Promise<void> {
     if (this.labs.read(runId).kind === 'Booting') return this.removeReplaced(runId)
-    await this.stopLab(runId, { takeDown: (_, removeContainers) => removeContainers() })
+    await this.stopLab(runId, { takeDown: (_, removeContainers) => [removeContainers] })
   }
 
   /**

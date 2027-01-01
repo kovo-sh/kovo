@@ -14,6 +14,7 @@ import { echoedCredit, requestCredit } from './credit-reading.ts'
 import { hostBefore, refIn, reqJsonOf, reqPlane, sealHost } from './transcript-host-view.ts'
 import { controlIdempotencyKeyOf, formBodyNamesId } from './batch-control-binding.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from './host-order.ts'
+import { partReadings } from './decoded-request-plane.ts'
 import { queryValues } from './resource-identity.ts'
 import { foldStatus, outcomeIsClientRejection, type TypedOutcome } from './typed-outcome.ts'
 import {
@@ -226,8 +227,15 @@ export function hydrateDualTenant(h: HCtx): void {
     // fail-closed request anti-reflection; pre-batch baseline corroboration on mutating deltas.
     const rMap = actor?.rolesByTenant,
       hasEnt = (t: string) => !!rMap && hasOwn(rMap, t) && ROLE_RANK[rMap[t]!] >= ROLE_RANK.member
-    type RecView = { markers: string[]; all: ReadonlySet<string>; vetoed: boolean }
-    const emptyView: RecView = { markers: [], all: new Set(), vetoed: false }
+    // `markers` counts on the strict request reading: a guessed echo that dropped one would make two ambiguous markers
+    // look like one. `unechoed` also drops every guessed echo, and only ever refuses the marker `markers` chose.
+    type RecView = {
+      markers: string[]
+      unechoed: string[]
+      all: ReadonlySet<string>
+      vetoed: boolean
+    }
+    const emptyView: RecView = { markers: [], unechoed: [], all: new Set(), vetoed: false }
     const recView = (e: HEntry | undefined, r: StrRec | null): RecView => {
       if (!e || !r) return emptyView
       const top = Object.fromEntries(Object.entries(r).filter(([, v]) => typeof v === 'string')),
@@ -240,18 +248,23 @@ export function hydrateDualTenant(h: HCtx): void {
         (own && m.has(own)) ||
         (m.size > 1 && [...m].some(hasEnt))
       )
-        return { markers: [], all: m, vetoed: true }
-      const refl = reflectedRequestTokensOf(e)
-      switch (refl.kind) {
-        case 'unreadable':
-          return { markers: [], all: m, vetoed: false }
-        case 'complete': {
-          const v = { ...e, step: { ...e.step, json: tM.size ? top : r, body: '' } }
-          const ms = [...markersOf(v)].filter(t => !refl.tokens.has(t))
-          return { markers: ms, all: m, vetoed: false }
+        return { ...emptyView, all: m, vetoed: true }
+      const shown = [...markersOf({ ...e, step: { ...e.step, json: tM.size ? top : r, body: '' } })]
+      const notIn = (refl: ReflectedRequestTokens): string[] => {
+        switch (refl.kind) {
+          case 'unreadable':
+            return []
+          case 'complete':
+            return shown.filter(t => !refl.tokens.has(t))
+          default:
+            return assertNeverReflection(refl)
         }
-        default:
-          return assertNeverReflection(refl)
+      }
+      return {
+        markers: notIn(reflectedRequestTokensOf(e)),
+        unechoed: notIn(reflectedRequestReadingsOf(e)),
+        all: m,
+        vetoed: false,
       }
     }
     const rbViews = new Map<string, RecView>(),
@@ -266,17 +279,19 @@ export function hydrateDualTenant(h: HCtx): void {
       rbV = preT && bViews.length ? (rbViews.get(preT.rbFp) ?? emptyView) : emptyView,
       mV = recView(bE, matched),
       views = preT && bViews.length ? [mV, rbV, ...bViews] : [mV]
-    const bSets = bViews.map(v => new Set(v.markers)),
-      corrob = (ms: readonly string[]) =>
-        bSets.length ? ms.filter(t => bSets.every(s => s.has(t))) : ms,
-      entSeen = new Set(views.flatMap(v => [...v.all].filter(hasEnt)))
-    const rFor = views.some(v => v.vetoed)
-      ? new Set<string>()
-      : new Set([...corrob(mV.markers), ...(bSets.length ? corrob(rbV.markers) : [])])
+    const entSeen = new Set(views.flatMap(v => [...v.all].filter(hasEnt))),
+      // The markers of the batch or its readback that every baseline also shows.
+      corroborated = (of: (v: RecView) => readonly string[]): ReadonlySet<string> =>
+        new Set(
+          (bViews.length ? [mV, rbV] : [mV])
+            .flatMap(of)
+            .filter(t => bViews.every(b => of(b).includes(t))),
+        )
+    const rFor = views.some(v => v.vetoed) ? new Set<string>() : corroborated(v => v.markers)
     const rawFor = normLow(pickStr(raw, 'foreignTenantId', 128))
     if (entSeen.size === 0 || [...rFor].every(t => entSeen.has(t))) {
-      if (rFor.size === 1) out.foreignTenantId = [...rFor][0]
-      else if (rawFor && rFor.has(rawFor)) out.foreignTenantId = rawFor
+      const chosen = rFor.size === 1 ? [...rFor][0]! : rFor.has(rawFor) ? rawFor : ''
+      if (chosen && corroborated(v => v.unechoed).has(chosen)) out.foreignTenantId = chosen
     }
   }
 }
@@ -895,19 +910,17 @@ function pushJsonStringLiterals(raw: string, out: unknown[]): void {
     i = j
   }
 }
-function pushLooseKvPairs(raw: string, sep: string, out: unknown[]): void {
+/** The decoded spellings a reflected-token walk tries for one request text. */
+type TextDecodes = (s: string) => readonly string[]
+/** One reading, the raw text beside a broken escape. A token found only past that escape is no proof of an echo. */
+const strictDecode: TextDecodes = s => [tryDec(s)]
+/** Every reading a server may give it. `&` is escaped first: here it is text, never a separator to drop. */
+const everyDecode: TextDecodes = s => [s, ...partReadings(s.replaceAll('&', '%26'), 'literal')]
+function pushLooseKvPairs(raw: string, sep: string, out: unknown[], decodes: TextDecodes): void {
   for (const seg of raw.split(sep)) {
-    if (!seg) continue
     const eq = seg.indexOf('=')
-    if (eq < 0) {
-      const dec = tryDec(seg.replaceAll('+', ' ')).trim()
-      if (dec) out.push(dec)
-      continue
-    }
-    const k = tryDec(seg.slice(0, eq).replaceAll('+', ' ')).trim()
-    const v = tryDec(seg.slice(eq + 1).replaceAll('+', ' ')).trim()
-    if (k) out.push(k)
-    if (v) out.push(v)
+    for (const part of eq < 0 ? [seg] : [seg.slice(0, eq), seg.slice(eq + 1)])
+      for (const r of decodes(part.replaceAll('+', ' '))) if (r.trim()) out.push(r.trim())
   }
 }
 /**
@@ -925,7 +938,18 @@ function foldOnlyCut(
   const parsed = asJson(rp.text)
   return parsed !== undefined && !extractWireLeafSet({ json: parsed, headers }).truncated
 }
+/**
+ * Strict: a token this set misses also keeps vetoes up (`collectPossiblyMintedEntityIds` rejects an own create by its
+ * unechoed id; two markers are ambiguous), so a guess past a broken escape never adds one. A check where a missed echo
+ * can only credit reads {@link reflectedRequestReadingsOf}.
+ */
 export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
+  return reflectedTokensUnder(e, strictDecode)
+}
+/** Every reading of the request, past a broken escape too: only ever to refuse a credit, never to narrow a count. */
+const reflectedRequestReadingsOf = (e: HEntry): ReflectedRequestTokens =>
+  reflectedTokensUnder(e, everyDecode)
+function reflectedTokensUnder(e: HEntry, decodes: TextDecodes): ReflectedRequestTokens {
   const rp = reqPlane(e)
   if (rp.recorded && rp.text === null) return { kind: 'unreadable' }
   const ct = headerLookupCIStrict(e.step.requestHeaders, 'content-type')
@@ -958,12 +982,13 @@ export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
       }
     }
     if (wire.bodyFormat === 'opaque' && rp.text) {
-      if (rp.text.includes('=') || rp.text.includes('%')) pushLooseKvPairs(rp.text, '&', inputs)
+      if (rp.text.includes('=') || rp.text.includes('%'))
+        pushLooseKvPairs(rp.text, '&', inputs, decodes)
       if (rp.text.includes('"')) pushJsonStringLiterals(rp.text, inputs)
       pushWordTokens(rp.text, inputs)
     }
   }
-  return { kind: 'complete', tokens: collectReflectedRequestTokens(entryUrl(e).trim(), inputs) }
+  return { kind: 'complete', tokens: collectTokensUnder(entryUrl(e).trim(), inputs, decodes) }
 }
 /**
  * Every token the request carries (URL param keys/values, hash, body keys/values/numbers, `[k]` bracket segments,
@@ -977,8 +1002,16 @@ export function collectReflectedRequestTokens(
   rawUrl: string,
   reqs: readonly unknown[],
 ): Set<string> {
+  return collectTokensUnder(rawUrl, reqs, strictDecode)
+}
+function collectTokensUnder(
+  rawUrl: string,
+  reqs: readonly unknown[],
+  decodes: TextDecodes,
+): Set<string> {
   const out = new Set<string>(),
     seen = new Set<object>(),
+    seenDecoded = new Set<string>(),
     stack: unknown[] = [...reqs]
   const addStr = (raw: string): void => {
     const s = normLow(raw)
@@ -998,8 +1031,11 @@ export function collectReflectedRequestTokens(
       }
     }
     if (raw.includes('%')) {
-      const dec = tryDec(raw)
-      if (dec !== raw && dec.length < raw.length) stack.push(dec)
+      for (const dec of decodes(raw))
+        if (dec.length < raw.length && !seenDecoded.has(dec)) {
+          seenDecoded.add(dec)
+          stack.push(dec)
+        }
     }
     for (let i = 0; (i = s.indexOf('[', i)) >= 0;) {
       const j = s.indexOf(']', i + 1)
@@ -1034,7 +1070,7 @@ export function collectReflectedRequestTokens(
     if (pathPart.includes(';')) {
       for (const seg of pathPart.split('/')) {
         const sc = seg.indexOf(';')
-        if (sc >= 0) pushLooseKvPairs(seg.slice(sc + 1), ';', stack)
+        if (sc >= 0) pushLooseKvPairs(seg.slice(sc + 1), ';', stack, decodes)
       }
     }
     const query =
@@ -1046,7 +1082,7 @@ export function collectReflectedRequestTokens(
           if (k.trim()) addStr(k)
           if (v.trim()) addStr(v)
         }
-    if (hash && !hash.includes('=')) addStr(tryDec(hash))
+    if (hash && !hash.includes('=')) decodes(hash).forEach(addStr)
   }
   while (stack.length) {
     const node = stack.pop()

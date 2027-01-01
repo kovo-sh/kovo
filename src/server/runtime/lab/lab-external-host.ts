@@ -35,6 +35,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { assertNever } from '../../../shared/run-status.ts'
 import { unixSocketPathOverflow } from '../../core/config/unix-socket-path.ts'
+import { isErr } from '../../core/fx/result.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { listenDisposable, listenDisposableStream } from '../disposable-handles.ts'
@@ -45,6 +46,7 @@ import type { LabIdpConfig } from './lab-idp-config.ts'
 import { LabIdp } from './lab-idp.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
 import type { OutgoingMail } from './ext-mock-smtp.ts'
+import { giveAllBack } from './lab-machine.ts'
 import { writePaced } from './lab-paced-socket.ts'
 import type { VmCloneListener } from './lab-proxy-egress-sink.ts'
 import {
@@ -476,23 +478,25 @@ export class LabExternalServicesHost {
 
   /** Closes every listener, removes the sockets, and persists the final state. */
   async close(): Promise<void> {
-    await Promise.all([...this.#cloneScopes].map(scope => scope.close()))
-    const listeners = this.#listeners.splice(0)
-    await Promise.all(
-      listeners.map(
-        listener =>
-          new Promise<void>((resolve, reject) => {
-            if (listener.kind === 'http') listener.server.closeAllConnections()
-            else for (const socket of listener.sockets) socket.destroy()
-            listener.server.close(err => (err === undefined ? resolve() : reject(err)))
-          }),
-      ),
-    )
-    const sockets = this.#socketPaths.splice(0)
-    if (this.#state.kind !== 'disowned')
-      await Promise.all(sockets.map(path => rm(path, { force: true })))
-    await this.#rest({ kind: 'on_request' })
-    await this.persist()
+    const closing = (listener: Listener): Promise<void> =>
+      new Promise((resolve, reject) => {
+        if (listener.kind === 'http') listener.server.closeAllConnections()
+        else for (const socket of listener.sockets) socket.destroy()
+        listener.server.close(err => (err === undefined ? resolve() : reject(err)))
+      })
+    const removeSockets = async (): Promise<void> => {
+      const sockets = this.#socketPaths.splice(0)
+      if (this.#state.kind !== 'disowned')
+        await Promise.all(sockets.map(path => rm(path, { force: true })))
+    }
+    const closed = await giveAllBack([
+      ...[...this.#cloneScopes].map(scope => () => scope.close()),
+      ...this.#listeners.splice(0).map(listener => () => closing(listener)),
+      removeSockets,
+      () => this.#rest({ kind: 'on_request' }),
+      () => this.persist(),
+    ])
+    if (isErr(closed)) throw closed.error.error
   }
 
   #socketPath(service: keyof LabExternalEndpoints): string {
