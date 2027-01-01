@@ -55,8 +55,8 @@ export function changeLinks(
       const topCounts = dataFileRoute(file)?.mode !== 'referrers'
       for (let i = file.lastIndexOf('/'); i > 0; i = file.lastIndexOf('/', i - 1)) {
         const dir = file.slice(0, i)
-        if (topCounts || dir.includes('/'))
-          for (const refs of [graph.dirRefs, graph.preciseDirRefs, graph.runtimeDirRefs])
+        for (const refs of [graph.dirRefs, graph.preciseDirRefs, graph.runtimeDirRefs])
+          if (topCounts || dir.includes('/') || refs === graph.preciseDirRefs)
             out.push(...[...(refs.get(dir) ?? [])].filter(counts))
       }
       if (onlyNamed) out.push(...dataReaders(graph, reverse, file))
