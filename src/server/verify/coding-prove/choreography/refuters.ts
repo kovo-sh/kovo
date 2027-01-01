@@ -310,9 +310,7 @@ function isVictimScopedCollection(
     const held = segments.filter(s => victim.has(s))
     if (held.length === 0) return false
     const told = new Set(
-      exchanges
-        .filter(e => e !== probe && !isOwnerSide(e, probe))
-        .flatMap(e => servedScalarsOf(e)),
+      exchanges.filter(e => e !== probe && !isOwnerSide(e, probe)).flatMap(e => servedScalarsOf(e)),
     )
     return held.some(s => isWireIdentityValue(s) || !told.has(s))
   } catch (err) {

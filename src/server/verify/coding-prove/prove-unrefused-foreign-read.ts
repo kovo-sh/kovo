@@ -45,10 +45,7 @@ function wasViewerRefused(
   const from = (baseline ?? plant).seq
   return exchanges.some(
     e =>
-      e.seq >= from &&
-      e.seq < probe.seq &&
-      isCanonical(e) &&
-      wireAuthDenialOf(e).kind === 'denied',
+      e.seq >= from && e.seq < probe.seq && isCanonical(e) && wireAuthDenialOf(e).kind === 'denied',
   )
 }
 
