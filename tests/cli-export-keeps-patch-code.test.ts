@@ -276,3 +276,172 @@ test('a literal that the cited lines cut off is masked up to where they end', ()
   assert.equal(redactSnippet(`password = "${PASSWORD}\nnext()`), 'password = "[redacted]\nnext()')
   assert.equal(redactSnippet('password = "a\\"b" + c'), 'password = "[redacted]" + c')
 })
+
+/** The cited lines as each output shows them: `findings.json`, `findings.sarif` and the fix brief made from a raw detail. */
+async function shownEverywhere(t: T, cited: { file: string; snippet: string }[]) {
+  const codeLocations = cited.map(c => ({ repo: 'app-a', startLine: 1, endLine: 9, ...c }))
+  const log: any = serverSarif('  owner: await getOwner(req),')
+  const [result] = log.runs[0].results
+  result.locations = cited.map(({ file, snippet }) => {
+    const region = { startLine: 1, snippet: { text: snippet } }
+    return {
+      physicalLocation: { artifactLocation: { uri: file }, region, contextRegion: region },
+    }
+  })
+  const read = await exported(t, JSON.stringify(log), { ...finding, codeLocations })
+  const locations = JSON.parse(read('findings.sarif')).runs[0].results[0].locations
+  const brief: string = formatFixPrompt({ ...finding, codeLocations })
+  return {
+    'findings.json': JSON.parse(read('findings.json')).findings[0].codeLocations.map(
+      (l: any) => l.snippet,
+    ),
+    'findings.sarif': locations.map((l: any) => l.physicalLocation.region.snippet.text),
+    'findings.sarif context': locations.map(
+      (l: any) => l.physicalLocation.contextRegion.snippet.text,
+    ),
+    'fix brief': [...brief.matchAll(/\n```\n([^]*?)\n```/g)].map(m => m[1]),
+  }
+}
+
+const SETTINGS: [file: string, lines: (value: string) => string][] = [
+  ['.env', v => `PORT=3000\nexport DB_PASSWORD=${v} # local\r\n# API_KEY=${v}\nTOKEN=${v}`],
+  ['deploy/.env.local', v => `DB_PASSWORD=${v}`],
+  ['deploy/app.env', v => `DB_PASSWORD=${v}`],
+  ['.env', v => `DB_PASSWORD="${v}" A='b'`],
+  ['config/db.yml', v => `db:\n  user: app\n  password: ${v} # local\n  port: 1`],
+  ['compose.yaml', v => `env:\n  - DB_PASSWORD=${v}\n  - "API_KEY=${v}"\n  - 'TOKEN=${v}'`],
+  ['a.yaml', v => `db: { user: app, password: ${v}, port: 1 }`],
+  ['a.yaml', v => `- password: |\n    ${v}\n  user: app`],
+  ['app.ini', v => `[db]\npassword = ${v} ; local\nuser = app`],
+  ['app.cfg', v => `password: ${v}`],
+  ['app.conf', v => `password = ${v}`],
+  ['app.properties', v => `spring.datasource.password=${v}`],
+  ['app.toml', v => `password = ${v}\nauth = "${v}" # local`],
+  ['Dockerfile', v => `FROM node\nENV PORT=1 DB_PASSWORD="${v}" \\\n  API_KEY='${v}' A=b\nRUN x`],
+  ['api.Dockerfile', v => `ENV DB_PASSWORD ${v}\nENV A b`],
+]
+
+test('a password without quotes in a cited file of settings is masked in every file and the fix brief', async t => {
+  const cited = (value: string) =>
+    SETTINGS.map(([file, lines]) => ({ file, snippet: lines(value) }))
+  // `findings.json` holds the first ten places.
+  for (const [from, to] of [
+    [0, 8],
+    [8, SETTINGS.length],
+  ]) {
+    const masked = cited('[redacted]')
+      .slice(from, to)
+      .map(c => c.snippet)
+    const shown = await shownEverywhere(t, cited('kovo test:p#w;1').slice(from, to))
+    for (const [where, snippets] of Object.entries(shown)) assert.deepEqual(snippets, masked, where)
+  }
+})
+
+test('a value without quotes stays in a program, and where no file is named', async t => {
+  const snippet = 'password = kovoTESTpw\nsession: await getSession(req),\nkey: user.id'
+  for (const file of ['src/a.ts', 'run.sh', 'app.py', 'env.ts', 'src/environment.rb', undefined])
+    assert.equal(redactSnippet(snippet, { file }), snippet)
+  const log: any = serverSarif('  owner: 1,')
+  log.runs[0].results[0].locations = [
+    { physicalLocation: { region: { snippet: { text: snippet } } } },
+  ]
+  const [location] = JSON.parse(await exportedSarif(t, JSON.stringify(log))).runs[0].results[0]
+    .locations
+  assert.equal(location.physicalLocation.region.snippet.text, snippet)
+})
+
+test('a file of settings keeps a reference, an empty value and every other setting', () => {
+  for (const value of [
+    '${DB_PASSWORD}',
+    '$DB_PASSWORD',
+    '${DB_PASSWORD:?set it}',
+    '${DB_PASSWORD:-}',
+    '"${DB_PASSWORD}"',
+    '$(pass show db)',
+    '{{ .Values.db.password }}',
+    '${{ secrets.DB_PASSWORD }}',
+    "<%= ENV['DB_PASSWORD'] %>",
+    '<your password>',
+    '%DB_PASSWORD%',
+    '@db.password@',
+    '/run/secrets/db_password',
+    './secrets/db.txt',
+    '[redacted]',
+    'null',
+    '',
+    "''",
+    ' # none yet',
+  ])
+    for (const [file, line] of [
+      ['a.yml', `password: ${value}`],
+      ['.env', `PASSWORD=${value}`],
+    ])
+      assert.equal(redactSnippet(line, { file }), line)
+  for (const [file, text] of [
+    ['a.yml', 'password: !Ref DbPassword\ntoken: *shared\nsecret:\n  name: db\n  optional: true'],
+    ['a.yml', 'password: !vault |\n  $ANSIBLE_VAULT;1.1\nauth: {\n  user: app }'],
+    ['.env', 'PASSWORD_MIN_LENGTH=12\nDB_PASSWORD_FILE=/x'],
+    ['Dockerfile', 'ENV DB_PASSWORD=$DB_PASSWORD PORT=3\nRUN token=$(get) && key=x make'],
+    ['app.toml', '[auth]\nurl = "x"'],
+  ])
+    assert.equal(redactSnippet(text, { file }), text)
+})
+
+test('the default inside a reference in a file of settings is a written value', () => {
+  for (const [file, text, masked] of [
+    ['a.yml', 'password: ${PW:-kovoTESTpw}', 'password: [redacted]'],
+    ['a.yml', 'password: "${PW:-kovoTESTpw}"', 'password: "[redacted]"'],
+    ['a.yml', "password: 'kovo''TESTpw'", "password: '[redacted]'"],
+    ['a.properties', 'password=${PW:kovoTESTpw}', 'password=[redacted]'],
+    ['a.properties', 'password=kovo #TESTpw', 'password=[redacted]'],
+  ])
+    assert.equal(redactSnippet(text, { file }), masked)
+})
+
+const fallbacks = (value: string): string =>
+  [
+    `const a = process.env.API_KEY || '${value}'`,
+    `const b = { password: options.pw ?? "${value}" }`,
+    `c = os.environ.get("DB_PASSWORD", "${value}")`,
+    `d = ENV.fetch('TOKEN', '${value}')`,
+    `e = System.getenv().getOrDefault("API_KEY", "${value}")`,
+    `const f = process.env['API_KEY'] ?? '${value}'`,
+    `$g = getenv('DB_PASSWORD') ?: '${value}';`,
+    `password = os.getenv("DB_PW", "${value}")`,
+    `const password = process.env["DB_PW"] || fallback || '${value}'`,
+    `'password' => env('DB_PW', '${value}'),`,
+    `config.secret ??= '${value}'`,
+    `const token = process.env.X ||\n  '${value}'`,
+  ].join('\n')
+
+test('the literal a credential falls back to is masked in every file and the fix brief, and a patch keeps it', async t => {
+  const shown = await shownEverywhere(t, [{ file: 'src/a.ts', snippet: fallbacks(PASSWORD) }])
+  for (const [where, snippets] of Object.entries(shown))
+    assert.deepEqual(snippets, [fallbacks('[redacted]')], where)
+  assert.equal(redactCode(fallbacks(PASSWORD)), fallbacks(PASSWORD))
+})
+
+test('a cited line keeps a fallback that is not one of a credential', () => {
+  for (const code of [
+    "const port = process.env.PORT || '3000'",
+    "const host = { key: user.id, name: user.name ?? 'anna' }",
+    'region = os.environ.get("REGION", "eu")',
+    "const token = process.env.TOKEN || ''",
+    "label('password', 'Your password')",
+    "labels.get(key) ?? 'none'",
+    "sessions.map(session => session.name || 'guest')",
+    'const password = read(a), title = b || "Sign in"',
+    "token = a ? b : c || '<your token>'",
+  ])
+    assert.equal(redactSnippet(code), code)
+})
+
+test('a cited snippet masks a private key, a known token, a JWT and a URL password in all outputs', async t => {
+  // No name of a credential stands before them, so only the shape can tell.
+  const lines = (pem: string, token: string, jwt: string, password: string) =>
+    `load(\`${pem}\`)\ncharge('${token}')\nverify('${jwt}')\nconnect('postgres://app:${password}@db/app')`
+  const cited = [{ file: 'src/a.ts', snippet: lines(PEM, STRIPE, JWT, 'kovoTESTpw9') }]
+  const masked = lines('[redacted]', '[redacted]', '[redacted]', '[redacted]')
+  for (const [where, snippets] of Object.entries(await shownEverywhere(t, cited)))
+    assert.deepEqual(snippets, [masked], where)
+})

@@ -3,6 +3,7 @@
 // coding agents. No I/O: every input is plain data from the `runData` Web-RPC projection.
 import { LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
 import { maskNamedLiterals } from './named-literals.mjs'
+import { maskSettings } from './settings-values.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, redactSecrets } from './util.mjs'
 
@@ -216,9 +217,11 @@ export function redactCode(value, { max = Number.POSITIVE_INFINITY } = {}) {
 /**
  * Redact source code that somebody reads: the lines a finding cites. Beside what `redactCode` masks, the quoted literal under the
  * name of a credential goes (`password: '[redacted]'`): a password in the source can be the finding itself, and reports are passed on.
+ * `file` is the path the lines come from: in a file of settings a value without quotes goes too. Without it, those stay.
  */
-export function redactSnippet(value, { max = Number.POSITIVE_INFINITY } = {}) {
-  return cut(maskNamedLiterals(redactCode(value), isSensitiveName, REDACTED), max)
+export function redactSnippet(value, { file, max = Number.POSITIVE_INFINITY } = {}) {
+  const settled = maskSettings(redactCode(value), file, isSensitiveName, REDACTED)
+  return cut(maskNamedLiterals(settled, isSensitiveName, REDACTED), max)
 }
 
 /**
@@ -604,7 +607,7 @@ export function findingDetail(finding, runData, runId, found = null) {
       startLine: loc.startLine,
       endLine: loc.endLine,
       ...(loc.label ? { label: redactText(loc.label, { max: 200 }) } : {}),
-      ...(loc.snippet ? { snippet: redactSnippet(loc.snippet, { max: MAX_SNIPPET }) } : {}),
+      ...(loc.snippet ? { snippet: redactSnippet(loc.snippet, { file: loc.file, max: MAX_SNIPPET }) } : {}),
     })),
     proof: proofFacts(finding, spec),
     retests: retests.slice(0, MAX_RETESTS).map(r => ({
@@ -687,7 +690,7 @@ export function formatFixPrompt(detail) {
     sections.push(`## Source locations\n\n${detail.codeLocations.map(loc => {
       const lines = `${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`
       const head = prose(`- ${code(`${loc.file}:${lines}`)}${loc.repo ? ` (${loc.repo})` : ''}${loc.label ? ` — ${loc.label}` : ''}`)
-      return loc.snippet ? `${head}\n\n\`\`\`\n${redactSnippet(loc.snippet).replace(/```/g, "'''")}\n\`\`\`` : head
+      return loc.snippet ? `${head}\n\n\`\`\`\n${redactSnippet(loc.snippet, { file: loc.file }).replace(/```/g, "'''")}\n\`\`\`` : head
     }).join('\n')}${detail.omitted?.codeLocations ? `\n- … ${detail.omitted.codeLocations} more source location(s) omitted` : ''}`)
   }
 
