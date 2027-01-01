@@ -171,6 +171,29 @@ export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
 }
 
 /**
+ * What a sealed round still says of its claims, by the names their capsules are sealed under. One on access control settles
+ * all of it for the round's persona and carriers. `unnamed`: the host named none (a row saved before it did). `dropped`: the
+ * review dropped the case, so the round settles nothing.
+ */
+export type SealedClaims =
+  | { readonly kind: 'named' | 'dropped'; readonly claims: readonly string[] }
+  | { readonly kind: 'unnamed' }
+
+/** The claims the host sealed, whether or not they still stand (`[]`: it named none). */
+export const claimNamesOf = (sealed: SealedClaims): readonly string[] =>
+  sealed.kind === 'unnamed' ? [] : sealed.claims
+
+/** A sealed case the policy review dropped: the one record of it, which the run's leads and operations both read. */
+export interface DroppedProof {
+  /** The exchange the case rested on: it names the proof. */
+  readonly probeExchangeId: string
+  /** The raw requests that changed the copy it ran on. */
+  readonly changedBy: readonly string[]
+  /** How the board says that it reopened a lead (`seq`: of the line it posts). */
+  readonly announce: (line: string) => { readonly seq: number }
+}
+
+/**
  * How one prove round ended on its operation. `confirmed` carries the host receipt that proves it. `kernel_judged`: a kernel
  * ruled on the claim without confirming it (`open`: it left the claim open). `policy_sealed`: the wire left the policy open
  * and the host sealed the round's live effect for the policy review, which decides it. `host_unarmed`: no kernel judged it, because
@@ -183,14 +206,25 @@ export type ProofSettlementState =
       readonly kind: 'kernel_judged'
       readonly outcome: 'enforced_control' | 'not_applicable' | 'open'
     }
-  | { readonly kind: 'policy_sealed'; readonly outcome: 'open' }
+  | {
+      readonly kind: 'policy_sealed'
+      readonly outcome: 'open'
+      readonly sealed: SealedClaims
+      /** The exchanges of each standing round on the row (an older row names none), by which a dropped case finds its own. */
+      readonly rounds: readonly (readonly string[])[]
+    }
   | {
       readonly kind: 'host_unarmed'
       readonly outcome: 'open' | 'blocked_missing_prereq' | 'transient_error'
     }
 
+/** How a proof settled, without what a sealed one holds of its rounds. */
+export type ShownSettlement =
+  | Exclude<ProofSettlementState, { readonly kind: 'policy_sealed' }>
+  | Pick<Extract<ProofSettlementState, { readonly kind: 'policy_sealed' }>, 'kind' | 'outcome'>
+
 /** The obligation outcome a verdict stands for (an `open` one was judged and left open, or never judged). */
-export const surfaceOutcomeOf = (v: ProofSettlementState): ObligationOutcome =>
+export const surfaceOutcomeOf = (v: ShownSettlement): ObligationOutcome =>
   v.kind === 'confirmed' ? 'confirmed' : v.outcome
 
 /**
@@ -213,11 +247,6 @@ export interface SurfaceProve extends OperationSpelling {
   readonly attestedOwners: readonly string[]
   /** What the decisive probe presented signed out (`SurfaceSighting.anonymousCarriers`): the round settles access with those alone. */
   readonly anonymousCarriers?: AnonymousCarrierFootprint | undefined
-  /**
-   * The claims a `policy_sealed` round sealed, by the names their capsules are sealed under. One on access
-   * control settles all of it for the round's persona and carriers. Left out: any other verdict, or the host named none.
-   */
-  readonly sealedClaims?: readonly string[] | undefined
   /** `SurfaceSighting.wireObservedServedIdParams` of the decisive probe: the round settles that set alone. */
   readonly wireObservedServedIdParams: readonly string[]
   readonly verdict: ProofSettlementState
@@ -324,6 +353,8 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly spelledInSource: boolean
   /** Every `path:line` (repo-relative) a source route was registered at: the host saw the line exists. First-seen order. */
   readonly handlers: readonly string[]
+  /** What workers wrote on the route's guards at those registrations, first-seen order (`[]`: nothing). */
+  readonly guardNotes: readonly string[]
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
   /**

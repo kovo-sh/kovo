@@ -33,11 +33,11 @@ async function runOfOneAccount(t: TestContext) {
   return { arrived, send, store: run.stored.store, stored: () => run.stored.store.run(run.run.id) }
 }
 
-test('a run set to read-only refuses the write it allowed before, and still reads', async t => {
+test('a run lowered to Tier 2 refuses the write it allowed before, and still reads', async t => {
   const { arrived, send, store, stored } = await runOfOneAccount(t)
   await send('POST', '/api/reports')
-  store.setEnvironmentMode(stored(), 'prod_readonly')
-  await assert.rejects(send('POST', '/api/reports'), /readonly/i)
+  store.updateRun(stored().id, { capabilityTier: 2 })
+  await assert.rejects(send('POST', '/api/reports'), /approval required/i)
   await send('GET', '/api/reports')
   assert.deepEqual(arrived, ['POST /api/reports', 'GET /api/reports'])
 })

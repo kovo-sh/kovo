@@ -251,7 +251,6 @@ before(async () => {
       requestId: randomUUID(),
       name: 'surface-e2e',
       seeds: [app.origin, side.origin],
-      environment: 'local-lab',
     }),
   )
   mountSourceRepo(storage.directory, project.id) // declares no route: only the specs fill the ledger

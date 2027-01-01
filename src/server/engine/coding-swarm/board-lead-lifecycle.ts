@@ -260,7 +260,7 @@ export function settleClaimedOracleAgnosticLead(
 export class BoardLeadLifecycle {
   private readonly leads = new RevisionedMap<number, BoardLeadRow>()
   private readonly frontier = new ActiveFrontier()
-  private readonly confirmations: ConfirmedEvent[] = []
+  readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
   /** `<worker>:p<N>` of every proof round whose control the target enforced. */
@@ -279,7 +279,7 @@ export class BoardLeadLifecycle {
   }
 
   /** Every proof sealed for the policy review, in settling order, whether or not it settled a lead. */
-  get sealedFootholds(): readonly SealedProof[] {
+  get sealedFootholds(): SealedProof[] {
     return this.seals.proofs
   }
 
@@ -411,15 +411,20 @@ export class BoardLeadLifecycle {
     }
   }
 
-  /** Each case reopens its lead once: the next proof of that lead is another case. */
+  /** Each case reopens its lead and lists its operation once: the next proof there is another case. */
   observeDroppedCase(dropped: ReportedDrop): void {
     const drop = this.seals.drop(dropped)
     if (drop === 'without_clean_copy') this.count('board.dropped_case_without_clean_copy')
-    if (drop === 'reopenable') this.reopenDropped()
+    if (drop === 'reopenable' && this.routes.ledger.recordDroppedProof(dropped))
+      this.reopenDropped()
   }
 
   private reopenDropped(): void {
-    const reopening = leadsOfDropped(this.rows(), this.seals.proofs, this.seals.reopenable)
+    const reopening = leadsOfDropped(
+      this.rows(),
+      this.seals.proofs,
+      this.routes.ledger.droppedProofs(),
+    )
     for (const { row, roundId, announce } of reopening) {
       this.apply(row, { kind: 'review_dropped', roundId, revision: announce().seq })
       this.count('board.lead_reopened_review_dropped')
@@ -584,9 +589,8 @@ export class BoardLeadLifecycle {
       return { kind: 'reproduced', state: reproduced }
     }
     const { basis } = checked
-    this.apply(row, { kind: 'acquitted', workerId, basis: basis.kind })
-    const scope = 'board_local'
-    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, scope }
+    this.apply(row, { kind: 'acquitted', workerId, basis: basis.kind, reason: basis.summary })
+    const acquittal: LeadAcquittal = { seq, workerId, route, oracle, basis, scope: 'board_local' }
     this.count(`board.lead_acquitted_${basis.kind}`)
     host.recordAcquittal(acquittal)
     return { kind: 'acquitted', acquittal }

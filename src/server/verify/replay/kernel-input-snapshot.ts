@@ -297,6 +297,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly zeroMutationPostReads?: readonly SealedZeroMutationPostRead[]
   /** The prober's parent listing the host left unread (`kis-unfetched-listing-codec.ts`); absent: none, or an older capsule. */
   readonly unfetchedListing?: UnfetchedListing
+  /** Every claim a host-gap capsule seals, when several (`kis-sealed-claims-codec.ts`); absent: its `oracle` alone. */
+  readonly sealedClaims?: readonly string[]
   /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp every capture family writes; absent = a pre-W1 capsule. */
   readonly armIdentitySchemaVersion?: typeof KIS_ARM_IDENTITY_SCHEMA_VERSION
 }
@@ -615,6 +617,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
     const gap = v.oracle === KIS_CAUSAL_ORACLE ? null : parseHostGapCapsule(v)
     return gap !== null && envelopeDecodes(gap) ? gap : null
   }
+  // Only a host-gap capsule seals several claims: a kernel judged every other one under its own oracle.
+  if (v.sealedClaims !== undefined) return null
   // Exactly one version per family: `3` is the causal capsule (a v2 one upcast losslessly), `1` every other.
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null

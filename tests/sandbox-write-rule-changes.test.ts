@@ -23,7 +23,6 @@ function setup(t: TestContext, sandboxWriteAllowlist: ApprovedEndpointPattern[])
     requestId: randomUUID(),
     name: 'Write rules',
     seeds: [origin],
-    environment: 'public',
     sandboxWriteAllowlist,
   })
   return {

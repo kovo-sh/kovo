@@ -4,6 +4,7 @@
  * and helper bodies live in the `persona-auth-*.ts` sub-modules, whose public names are re-exported here.
  */
 
+import { isLabProject } from '../../../domain/project-inputs.ts'
 import type { AuthBrowserDriver } from './auth-browser-driver.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { CLOSE_AFTER_SIGN_IN, PersonaAuthError } from './persona-auth-types.ts'
@@ -38,7 +39,7 @@ import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts
 import { DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT_MS } from '../egress/gateway-headers.ts'
 import { KillSwitchTrippedError, globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
-import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
+import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { egressUniverseOf, type EgressUniverse } from '../../core/ids/exchange-universe.ts'
@@ -430,7 +431,7 @@ export class PersonaAuthManager {
     // Plaintext credentials only for Kovo's own lab: a local-lab project on a lab-enabled server, and then only to
     // exactly allowlisted lab origins (`isLabCredentialOrigin`); every other project stays HTTPS-only.
     const plaintext: CredentialPlaintextGrant =
-      project.environment === 'local-lab' && isLocalLabEnvEnabled() ? 'local_lab' : 'https_only'
+      isLabProject(project) ? 'local_lab' : 'https_only'
     const secretPath = persona.secretPath
     const credentialRequest = (current: ResolvedPersona): CredentialAuthRequest => {
       const { email, password } = this.custody.readLoginCredentials(current.secretPath ?? secretPath)

@@ -109,13 +109,11 @@ async function labRun(t: TestContext, stored: (origin: string) => unknown) {
     requestId: randomUUID(),
     name: 'Retired artifacts',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Read a stored artifact',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,

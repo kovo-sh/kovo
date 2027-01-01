@@ -34,6 +34,7 @@ import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { surveyStack } from './helpers/stack-survey.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const RUN_ID = 'run-pit'
 const LIVE_NET = 'app-a_default'
@@ -97,12 +98,14 @@ async function stack(t: TestContext) {
     fronts: () => [],
     signal: signal(),
   })
-  const s0 = await freezeServerS0(PG_ADAPTER, io, {
-    runId: RUN_ID,
-    spec,
-    identities: [LIVE],
-    signal: signal(),
-  })
+  const s0 = clonedOrThrow(
+    await freezeServerS0(PG_ADAPTER, io, {
+      runId: RUN_ID,
+      spec,
+      identities: [LIVE],
+      signal: signal(),
+    }),
+  )
   const attest = (answer: Answer) => {
     calls.length = 0
     over.answer = answer
@@ -220,13 +223,15 @@ for (const connected of [true, false])
     const proxyDir = mkdtempSync(join(tmpdir(), 'kpid-'))
     t.after(() => rmSync(proxyDir, { recursive: true, force: true }))
     const ledger: ForkLedger = { runId: RUN_ID, created: [] }
-    const iso = await startForkIsolation(
-      s.io,
-      {
-        ...{ runId: RUN_ID, servers: [s.s0], peers: [], resolver: { kind: 'engine_internal' } },
-        ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
-      },
-      ledger,
+    const iso = clonedOrThrow(
+      await startForkIsolation(
+        s.io,
+        {
+          ...{ runId: RUN_ID, servers: [s.s0], peers: [], resolver: { kind: 'engine_internal' } },
+          ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
+        },
+        ledger,
+      ),
     )
     const container = 'kovo-lab-fork-0011aabbccdd'
     await s.io.pod.docker(['run', '-d', '--name', container, '--network', iso.network], signal())

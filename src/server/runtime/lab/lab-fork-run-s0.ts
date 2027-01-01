@@ -123,6 +123,7 @@ export async function freezeOpaqueS0(
       : unsettled('s0_freeze_refused', `${reason}: ${detail}`)
   }
   if (outcome.kind === 'database_refused') return outcome.refusal
+  if (outcome.kind === 'unsettled') return unsettled(outcome.fault, outcome.detail)
   const { siblings, app, observers, sources, digest, pausedMs, held } = outcome.s0
   const { netns } = primary
   const appNetworks = netns.kind === 'segments' ? netns.endpoints.map(({ network }) => network) : []

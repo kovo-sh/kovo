@@ -34,7 +34,6 @@ function approvedRun(t: test.TestContext): { store: Store; runId: string } {
     newProject.parse({
       requestId: randomUUID(),
       name: 'Gap origin',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )

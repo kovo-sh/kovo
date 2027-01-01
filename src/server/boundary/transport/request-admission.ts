@@ -15,7 +15,6 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ApprovalPolicy, ApprovedEndpointPattern, CapabilityTier } from '../../../domain.ts'
 import { containsDestructivePayload } from '../../../replay-spec.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { admitRequest } from './request-admission-admit.ts'
 import type { AdmitInternalOptions } from './request-admission-admit-stages.ts'
@@ -70,7 +69,6 @@ export { classifyRequestMutation, inspectJsonRpcPayload } from './request-admiss
 export {
   admissionTierToCapabilityTier,
   capabilityTierToAdmissionTier,
-  isDurableRouteLeaseEligible,
   isLocalLabEnabled,
   isOriginInGrantScope,
   isPortAllowed,
@@ -102,13 +100,6 @@ export interface AdmissionGrant {
   approvalPolicy?: ApprovalPolicy
   tenantId?: string
   storage?: unknown
-  approvalLeases?: (
-    origin: string,
-    method: string,
-    pathAndQuery: string,
-    personaHandle?: string | null,
-    context?: LeaseMatchContext,
-  ) => boolean
   isStateChangeApproved?: (
     origin: CanonicalOrigin,
     method: string,
@@ -137,7 +128,7 @@ export type StateChangeDecision =
 
 export const STATE_CHANGE_APPROVED: StateChangeDecision = Object.freeze({ kind: 'approved' })
 
-/** Fail-closed Tier-3 denial: the request needs an operator approval (lease, single-use grant, or yolo policy). */
+/** Fail-closed Tier-3 denial: the request needs an operator approval (single-use grant or yolo policy). */
 export function tier3ApprovalRequired(
   origin: CanonicalOrigin,
   method: string,

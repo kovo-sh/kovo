@@ -59,7 +59,7 @@ export function makeRun(t: TestContext, app = 'app-a') {
   const store = new Store(dataDir)
   t.after(() => store.close())
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: app, seeds: [ORIGIN], environment: 'public' },
+    ...{ requestId: randomUUID(), name: app, seeds: [ORIGIN] },
   })
   mountSourceRepo(dataDir, projectId)
   const persona = createProjectPersona(store, {
@@ -67,7 +67,7 @@ export function makeRun(t: TestContext, app = 'app-a') {
     ...{ originAllowlist: [ORIGIN], authKind: 'bearer', secret: LOGIN, canaryMarkers: [] },
   })
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: `Check ${app}`, sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: `Check ${app}` },
     ...{ capabilityTier: 2, approvedPersonaIds: [persona.id], budgetUsd: 1, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

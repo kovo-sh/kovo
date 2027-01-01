@@ -101,7 +101,6 @@ test('cookie-only JSON login returns the scoped bundle and never widens the cook
     requestId: randomUUID(),
     name: 'Cookie scope custody',
     seeds: [APP],
-    environment: 'public',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),

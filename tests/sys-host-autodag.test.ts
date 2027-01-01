@@ -187,19 +187,25 @@ test('Auto-DAG end-to-end: verifyCompositeReceipt confirms host-derived edges (a
 
   // (c) derivedFromCapabilityId end-to-end: omitted derived_crypto_binding is inferred and confirms.
   const keyCap = 'cap:hop_1:sign_key'
-  const sigDigest = sha256Hex('autodag-e2e-derived-sig')
+  const sigDigest = sha256Hex('autodag-e2e-derived-sig') // of the exact `x-signature` value k2 sends
   const k1 = signedEntry('ad-e2e-k1', makeStep({
     id: 'ad-e2e-k1', arm: 'setup', method: 'GET', status: 200, pathAndQuery: '/api/v1/trace',
     json: { signingSalt: 'secret-salt-value-123' },
   }), { timestampMs: 1000, emittedCapabilities: [keyCap] })
+  // The unsigned attempt on the same settlement route is denied before the salt leaks: the boundary the chain crosses.
+  const kCtrl = signedEntry('ad-e2e-kctrl', makeStep({
+    id: 'ad-e2e-kctrl', arm: 'control', method: 'POST', status: 403, pathAndQuery: '/api/v1/settlement/webhook',
+    json: { error: 'invalid_signature' },
+  }), { timestampMs: 900 })
   const k2 = signedEntry('ad-e2e-k2', makeStep({
     id: 'ad-e2e-k2', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/settlement/webhook',
+    requestHeaders: { 'x-signature': 'autodag-e2e-derived-sig' },
     json: { tenantId: 'org_b', settled: true, amount: 5000 },
   }), {
     timestampMs: 1200,
     cryptoAttestations: [{ derivedFromCapabilityId: keyCap, alg: 'sha256', artifactDigest: sigDigest, timestampMs: 1100 }],
   })
-  const cryptoRes = verifyCompositeReceipt(makeReceipt({
+  const verifyCrypto = (controls: readonly (typeof kCtrl)[]) => verifyCompositeReceipt(makeReceipt({
     chainId: 'sys-adag-crypto-e2e', terminalVulnClass: 'forged_settlement',
     hops: [
       { hopId: 'hop_1', method: 'GET', pathAndQuery: '/api/v1/trace', exchangeIds: ['ad-e2e-k1'], claimedDelta: 'Extracted signing salt', producedCapabilities: [keyCap] },
@@ -207,11 +213,17 @@ test('Auto-DAG end-to-end: verifyCompositeReceipt confirms host-derived edges (a
     ],
     causalEdges: [],
     terminalHopId: 'hop_2', terminalExchangeId: 'ad-e2e-k2',
+    preChainControlExchangeIds: controls.map(e => e.exchangeId),
     summary: 'Forged settlement webhook accepted using extracted signing salt.',
-  }), { entries: [k1, k2] }, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  }), { entries: [...controls, k1, k2] }, { attackerPersonas: ['member_a'], signingKey: SIGNING_KEY })
+  const cryptoRes = verifyCrypto([kCtrl])
   assert.equal(cryptoRes.confirmed, true, cryptoRes.reason)
   assert.equal(cryptoRes.evidence?.autoInferredEdgeCount, 1)
   assert.equal(cryptoRes.verifiedEdges[0]!.kind, 'derived_crypto_binding')
+  // The same chain with no denied control proves no boundary: a route open to every caller answers the same way.
+  const uncontrolled = verifyCrypto([])
+  assert.equal(uncontrolled.confirmed, false, 'a derived credential never excuses the denied control')
+  assert.match(uncontrolled.reason, /Missing clean denied control/)
 })
 
 // ============================================================================

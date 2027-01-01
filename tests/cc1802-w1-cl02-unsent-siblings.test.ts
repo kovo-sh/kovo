@@ -41,7 +41,7 @@ function app() {
   const register = (op: string, at: string) => {
     const route = { origin: APP, ...partsOf(op) }
     ledger.recordDiscovery({ source: 'source_attested', ...route })
-    assert.equal(ledger.recordSourceHandler(route, at).kind, 'recorded')
+    assert.equal(ledger.recordSourceHandler(route, at, '').kind, 'recorded')
   }
   for (const [i, op] of [CREATE, LIST, IMPORT, EXPORT].entries()) register(op, `${FILE}:${i + 1}`)
   for (const [i, op] of ELSEWHERE.entries()) register(op, `${OTHER}:${i + 1}`)
@@ -89,7 +89,12 @@ describe('an unsent operation beside an acted one of its handler file', () => {
       for (const op of ELSEWHERE) assert.deepEqual(s.board(op), [], op)
 
       const rows = s.coverage()
-      const raw = { origin: APP, siblingReadOwners: [], handlerFileSiblingsActed: [CREATE] }
+      const raw = {
+        origin: APP,
+        guardNotes: [],
+        siblingReadOwners: [],
+        handlerFileSiblingsActed: [CREATE],
+      }
       assert.deepEqual(rows.unsent_mutating_ops[0], {
         ...{ op: IMPORT, siblingActedPersonas: [], ...raw },
       })

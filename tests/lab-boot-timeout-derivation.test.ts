@@ -73,7 +73,7 @@ test(
     })
     const closes: (() => void)[] = []
     const { store, projectId } = realRunStore(close => void closes.push(close), {
-      project: { environment: 'local-lab', labConfig },
+      project: { labConfig },
       runs: [runId],
     })
     const repo = join(projectReposDir(store.directory, projectId), 'acme', 'api')

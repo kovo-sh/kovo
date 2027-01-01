@@ -233,7 +233,10 @@ describe('an access-control verdict settles what its probe presented and what it
   const BARE: AnonymousCarrierFootprint = { kind: 'bare' }
   const KEYED: AnonymousCarrierFootprint = { kind: 'presented', carrierNames: ['x-app-key'] }
   const REFUTED: ProofSettlementState = { kind: 'kernel_judged', outcome: 'enforced_control' }
-  const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
+  const sealedOn = (...claims: string[]): ProofSettlementState => ({
+    ...{ kind: 'policy_sealed', outcome: 'open' },
+    ...{ sealed: { kind: 'named', claims }, rounds: [] },
+  })
 
   function access() {
     const s = surface()
@@ -253,7 +256,6 @@ describe('an access-control verdict settles what its probe presented and what it
         verdict: ProofSettlementState,
         scope: {
           readonly anonymousCarriers?: AnonymousCarrierFootprint
-          readonly sealedClaims?: readonly string[]
         },
       ) => {
         const sealed = verdict.kind === 'policy_sealed'
@@ -304,11 +306,11 @@ describe('an access-control verdict settles what its probe presented and what it
     const s = access()
     s.get('member', 200)
     s.get('delegated_admin', 200)
-    s.judge('member', 'cross_tenant_read', SEALED, { sealedClaims: ['tenancy_canary'] })
+    s.judge('member', 'cross_tenant_read', sealedOn('tenancy_canary'), {})
     assert.equal(s.owesAuthz(), true)
     const [row] = s.open()
     assert.ok(!row?.untriedProofFamilies.includes('authz'), 'it was tried all the same')
-    s.judge('delegated_admin', 'universal', SEALED, { sealedClaims: ['access_control'] })
+    s.judge('delegated_admin', 'universal', sealedOn('access_control'), {})
     assert.equal(s.owesAuthz(), false)
   })
 
@@ -316,7 +318,7 @@ describe('an access-control verdict settles what its probe presented and what it
     for (const sealedClaims of [[], ['xss_stored']]) {
       const s = access()
       s.get('member', 200)
-      s.judge('member', 'cross_tenant_read', SEALED, { sealedClaims })
+      s.judge('member', 'cross_tenant_read', sealedOn(...sealedClaims), {})
       assert.equal(s.owesAuthz(), true)
       s.judge('member', 'intra_tenant_rbac', REFUTED, {})
       assert.equal(s.owesAuthz(), false)
@@ -341,10 +343,11 @@ describe('an access-control verdict settles what its probe presented and what it
     signedOut.record(outcome(fact), 0)
     const [proof] = signedOut.proofsOf(0)
     assert.deepEqual(proof?.anonymousCarriers, KEYED)
-    assert.deepEqual(proof?.sealedClaims, ['tenancy_canary'])
+    const sealedIn = (p = proof) => (p?.verdict.kind === 'policy_sealed' ? p.verdict.sealed : null)
+    assert.deepEqual(sealedIn(), { kind: 'named', claims: ['tenancy_canary'] })
     const { sealedClaims: _, ...unnamed } = fact
     signedOut.record(outcome(unnamed), 1)
-    assert.equal(signedOut.proofsOf(1)[0]?.sealedClaims, undefined)
+    assert.deepEqual(sealedIn(signedOut.proofsOf(1)[0]), { kind: 'unnamed' })
     const member = verdictRecorder({ origin: A, actor: 'member', n: 1, requestHeaders })
     member.record(outcome(fact), 0)
     assert.equal(member.proofsOf(0)[0]?.anonymousCarriers, undefined)

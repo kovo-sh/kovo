@@ -55,7 +55,6 @@ const makeProject = (store: Store) =>
     requestId: randomUUID(),
     name: 'App A',
     seeds: [ORIGIN],
-    environment: 'public',
   })
 
 const makeRun = (store: Store, projectId: string) =>

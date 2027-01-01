@@ -81,14 +81,12 @@ function createProjectAndRun(
     requestId: randomUUID(),
     name: `UX A123 ${randomUUID().slice(0, 6)}`,
     seeds: [origin],
-    environment: opts.environment ?? 'public',
     ...(opts.sandboxWriteAllowlist ? { sandboxWriteAllowlist: opts.sandboxWriteAllowlist } : {}),
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Verify A1/A2/A3 & Grant propagation',
-    sourceMode: 'public',
     capabilityTier: opts.tier ?? 2,
     ...(opts.approvalPolicy ? { approvalPolicy: opts.approvalPolicy } : {}),
     ...(opts.budgetRequests !== undefined ? { budgetRequests: opts.budgetRequests } : {}),

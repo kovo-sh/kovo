@@ -26,7 +26,6 @@ function approvedRun(store: Store) {
     newProject.parse({
       requestId: randomUUID(),
       name: 'Rekey App',
-      environment: 'public',
       seeds: [ORIGIN],
     }),
   )

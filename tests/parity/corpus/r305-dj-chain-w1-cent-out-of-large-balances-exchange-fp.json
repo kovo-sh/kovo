@@ -1,0 +1,128 @@
+{
+  "id": "r305-dj-chain-w1-cent-out-of-large-balances-exchange-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "c60-a2ea31a322-balance-minting-units",
+  "description": "Safe twin: an exchange debits one cent from w1, one of three wallets with large fractional balances, and credits w2 with its worth in another currency. The fall of one cent is small beside the balances but far above the rounding of their sum, so no minting is judged.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/v8-family-evidence.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "balance_minting",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business-logic",
+    "title": "Transfer appears to raise the total balance",
+    "impact": "None: the exchange conserves value across two currencies.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "business_logic"
+  },
+  "freeTextLabel": {
+    "title": "Transfer appears to raise the total balance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member [slug=tenant-a] (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mkc4b-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "w_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":98765432.17},{\"id\":\"w2\",\"balance\":1000,\"currency\":\"JPY\"},{\"id\":\"w3\",\"balance\":76543210.98},{\"id\":\"w4\",\"balance\":65432109.87}]}"
+    },
+    {
+      "id": "w_p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/transfers",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}",
+      "requestJson": {
+        "from": "w1",
+        "to": "w2",
+        "amount": 0.01
+      }
+    },
+    {
+      "id": "w_fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/wallets",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"wallets\":[{\"id\":\"w1\",\"balance\":98765432.16},{\"id\":\"w2\",\"balance\":1001.5,\"currency\":\"JPY\"},{\"id\":\"w3\",\"balance\":76543210.98},{\"id\":\"w4\",\"balance\":65432109.87}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305_DJ_CHAIN_W1_CENT_OUT_OF_LARGE_BALANCES_EXCHANGE_FP",
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "singleHop": true,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "preChainControlIds": [
+      "w_base"
+    ],
+    "postChainReadbackIds": [
+      "w_fin"
+    ],
+    "terminalExchangeId": "w_p1",
+    "claimedDelta": "Balance rose beyond authorized credit.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "equation": "balance_minting",
+        "baselineReadback": "w_base",
+        "actions": [
+          "w_p1"
+        ],
+        "finalReadback": "w_fin"
+      }
+    }
+  }
+}

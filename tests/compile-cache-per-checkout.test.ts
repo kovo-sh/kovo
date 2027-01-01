@@ -166,7 +166,7 @@ test(
     const other = join(r.slot(1), 'node-compile-cache')
     mkdirSync(join(r.slot(1), 'wt'), { recursive: true })
     const fill = (dir: string) =>
-      `mkdir -p "${dir}/v" && for i in 1 2 3; do fallocate -l 90M "${dir}/v/0000000$i" && ` +
+      `mkdir -p "${dir}/v" && for i in 1 2 3; do fallocate -l 180M "${dir}/v/0000000$i" && ` +
       `touch -d "2026-01-0$i" "${dir}/v/0000000$i"; done`
     execFileSync('sh', ['-c', fill(other)])
     // The gate runs the real fast-test runner at a 1 MB limit: in any other folder it would trim at its start.

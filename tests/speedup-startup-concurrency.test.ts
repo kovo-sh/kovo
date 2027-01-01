@@ -315,7 +315,7 @@ class TimedLoginManager extends PersonaAuthManager {
 
 function setupPersonaRun(t: test.TestContext, count: number) {
   const { store } = tempStore(t, 'kovo-speedup-auth-')
-  const project = store.createProject({ requestId: randomUUID(), name: 'Auth App', seeds: [APP_ORIGIN], environment: 'public' })
+  const project = store.createProject({ requestId: randomUUID(), name: 'Auth App', seeds: [APP_ORIGIN] })
   const handles = new Map<string, string>()
   const personaIds = Array.from({ length: count }, (_, i) => createBrowserSessionPersona(store, {
     requestId: randomUUID(),
@@ -327,7 +327,7 @@ function setupPersonaRun(t: test.TestContext, count: number) {
     verifyPath: '/dashboard',
   })).map(p => { handles.set(p.id, p.handle); return p.id })
   const { id: runId } = store.createRun({
-    requestId: randomUUID(), projectId: project.id, goal: 'Parallel persona login QA', sourceMode: 'public',
+    requestId: randomUUID(), projectId: project.id, goal: 'Parallel persona login QA', 
     capabilityTier: 2, approvedPersonaIds: personaIds, budgetUsd: 5, budgetRequests: 0, maxRpsPerOrigin: 5,
     workerConcurrency: 1, workerMaxTurns: 5,
   })

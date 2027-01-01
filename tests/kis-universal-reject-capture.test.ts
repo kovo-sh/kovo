@@ -443,11 +443,11 @@ test('check-kis-flips counts non-codec rounds apart with zero veto shifts', asyn
   ])
   assert.equal(json.status, 0, json.stderr)
   const { totals } = JSON.parse(json.stdout) as { totals: Record<string, number> }
-  const { snapshots, hostGapSnapshots, kernelDirectSnapshots, vetoShifts, regressions } = totals
-  assert.deepEqual([snapshots, hostGapSnapshots, kernelDirectSnapshots], [3, 1, 1])
-  assert.equal(totals.kernelCapsuleLostSnapshots, 1)
+  const { snapshots, hostGap: hostGaps, kernelDirect, vetoShifts, regressions } = totals
+  assert.deepEqual([snapshots, hostGaps, kernelDirect], [3, 1, 1])
+  assert.equal(totals.capsuleLost, 1)
   assert.deepEqual([vetoShifts, regressions], [0, 0])
-  assert.deepEqual([totals.invalidSnapshots, totals.unsupportedSnapshots], [0, 0])
+  assert.deepEqual([totals.integrityRejected, totals.unsupportedOracle], [0, 0])
   assert.ok(
     text.stdout.includes('Host gaps (no kernel verdict to replay): 1 snapshots.'),
     text.stdout,

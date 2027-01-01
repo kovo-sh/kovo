@@ -332,13 +332,11 @@ function openSession(
     requestId: randomUUID(),
     name: 'unified-tier2-stratified-fp',
     seeds: ['http://127.0.0.1:9'], // never contacted: the reviewer is offline
-    environment: 'local-lab',
   })
   const { id } = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Tier 2 reviewer stratified false-positive screen',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: opts.budgetUsd,
     budgetRequests: 0,

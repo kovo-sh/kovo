@@ -465,7 +465,7 @@ test('a recorded request to the lab names the address of production, and one to 
   const one = lab()
   await one.boot(one.firestore())
   const { id: runId } = store().createRun({
-    ...{ requestId: randomUUID(), projectId: one.id(), goal: 'read', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId: one.id(), goal: 'read' },
     ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

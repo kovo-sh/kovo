@@ -37,16 +37,16 @@ export function settle({ store, runId, ids }: AdvisoryFixture, status: 'complete
   }
   store.writeReport(store.run(runId), false)
   placeRun(store, runId, { phase: 'complete', status })
-  return store.run(runId)
 }
 
-export function scanOf(
-  { store, runId, outDir }: AdvisoryFixture,
-  finalRun: CliScanFinish['finalRun'],
-): Omit<CliScanFinish, 'stopEngine'> {
+export function scanOf({
+  store,
+  runId,
+  outDir,
+}: AdvisoryFixture): Omit<CliScanFinish, 'stopEngine'> {
   mkdirSync(outDir, { recursive: true })
   return {
-    ...{ storage: store, finalRun, diffScopes: [], modelProfiles: null },
+    ...{ storage: store, runId, diffScopes: [], modelProfiles: null },
     opts: { outputDir: outDir, sarifPath: undefined, failOn: 'high' },
     emit: (kind, message, detail) => void store.event(runId, kind, message, detail),
     certifyAdvisories: async () => null,
@@ -140,14 +140,14 @@ export async function assertHungCloseCostsNoFile(
   assert.deepEqual(opened, 'open')
   const [chromium, ...others] = browserPids()
   assert.ok(chromium !== undefined && others.length === 0, 'the pool keeps one warm Chromium')
-  const finalRun = settle(fixture, 'complete')
+  settle(fixture, 'complete')
 
   hang(chromium)
   t.mock.method(console, 'log', () => {})
   t.mock.timers.enable({ apis: ['setTimeout'] })
   let exitCode: number | null = null
   const finished = finishCliScan({
-    ...scanOf(fixture, finalRun),
+    ...scanOf(fixture),
     stopEngine: () => engine.stop(),
   }).then(code => {
     exitCode = code

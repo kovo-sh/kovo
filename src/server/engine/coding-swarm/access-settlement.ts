@@ -10,7 +10,9 @@ import {
 import {
   type AnonymousCarrierFootprint,
   carrierNamesOf,
+  claimNamesOf,
   type ProbedInput,
+  type SealedClaims,
   type SurfaceAnswer,
   type SurfaceOperationRecord,
   type SurfaceProof,
@@ -44,19 +46,28 @@ export function accessSubjectOf({
 }
 
 /** The families a round answers: its oracle's, and those of the claims the host sealed of it. */
-export const answeredFamiliesOf = ({
-  oracle,
-  sealedClaims = [],
-}: SurfaceProof): readonly ProofFamily[] => [
-  ...new Set([oracle, ...sealedClaims].flatMap(proofFamiliesOf)),
-]
+export const answeredFamiliesOf = ({ oracle, verdict }: SurfaceProof): readonly ProofFamily[] => {
+  const sealed = verdict.kind === 'policy_sealed' ? claimNamesOf(verdict.sealed) : []
+  return [...new Set([oracle, ...sealed].flatMap(proofFamiliesOf))]
+}
 
 /**
  * Whether a `policy_sealed` round settles access control for its subject: the host sealed an effect of it on any
- * access-control claim, or named no claim (an older row). The policy review decides that effect, whatever claim names it.
+ * access-control claim, or named no claim (an older row), and the review has not dropped it. The policy review decides that
+ * effect, whatever claim names it.
  */
-export const sealsAccess = ({ sealedClaims }: SurfaceProof): boolean =>
-  sealedClaims === undefined || sealedClaims.flatMap(proofFamiliesOf).includes('authz')
+export function sealsAccess(sealed: SealedClaims): boolean {
+  switch (sealed.kind) {
+    case 'named':
+      return sealed.claims.flatMap(proofFamiliesOf).includes('authz')
+    case 'unnamed':
+      return true
+    case 'dropped':
+      return false
+    default:
+      return assertNever(sealed, 'SealedClaims')
+  }
+}
 
 /**
  * Whether a verdict on a request that presented `judged` speaks for one that presented `asked`: only the same carriers do.

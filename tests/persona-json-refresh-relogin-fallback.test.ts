@@ -42,7 +42,6 @@ async function startJsonPersonaRun(
     requestId: randomUUID(),
     name: 'JSON refresh relogin fallback',
     seeds: [APP],
-    environment: 'public',
   })
   const created = createProjectPersona(storage, {
     requestId: randomUUID(),
@@ -66,7 +65,6 @@ async function startJsonPersonaRun(
     requestId: randomUUID(),
     projectId,
     goal: 'json refresh relogin fallback',
-    sourceMode: 'public',
     capabilityTier: 2,
     approvedPersonaIds: [created.id],
     budgetUsd: 5,

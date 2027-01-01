@@ -17,7 +17,6 @@ export type QuarantineKind =
   | 'worker'
   | 'finding'
   | 'exchange'
-  | 'approval'
   | 'evidence'
   | 'fact'
   | 'step'
@@ -210,7 +209,6 @@ const ROW_LISTS: ReadonlyArray<[keyof Detail & string, QuarantineKind]> = [
   ['assignments', 'worker'],
   ['findings', 'finding'],
   ['exchangesSummary', 'exchange'],
-  ['approvals', 'approval'],
   ['evidence', 'evidence'],
   ['facts', 'fact'],
   ['chainSteps', 'step'],
@@ -267,7 +265,6 @@ const QUARANTINE_NOUN: Record<QuarantineKind, string> = {
   worker: 'worker',
   finding: 'finding',
   exchange: 'exchange',
-  approval: 'approval',
   evidence: 'evidence',
   fact: 'fact',
   step: 'workflow step',

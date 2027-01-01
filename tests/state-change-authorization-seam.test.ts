@@ -70,7 +70,7 @@ describe('the grant of a worker', () => {
   type Asked = Parameters<typeof newRunPostDecision>[1]
   const ask = (t: TestContext, over: Partial<Asked>) =>
     newRunPostDecision(t, {
-      ...{ origin: LAB, environment: 'local-lab', approvalPolicy: 'auto_review', ...over },
+      ...{ origin: LAB, approvalPolicy: 'auto_review', ...over },
     })
 
   test('approves a lab address of a lab project', t => {
@@ -81,10 +81,9 @@ describe('the grant of a worker', () => {
   test('refuses everything else, and no policy answers for the operator', t => {
     for (const over of [
       { approvalPolicy: 'strict' },
-      { environment: 'public' },
+      { otherSite: PUBLIC },
       { origin: PUBLIC },
       { origin: PUBLIC, approvalPolicy: 'yolo' },
-      { origin: PUBLIC, environment: 'public' },
       { origin: requireCanonicalOrigin('http://169.254.169.254') },
       { origin: requireCanonicalOrigin('http://10.1.2.3:3000') },
     ] as const)

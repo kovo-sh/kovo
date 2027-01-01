@@ -26,7 +26,9 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 const LIMIT = 6
 const PATH = '/api/search?q=kovo'
 const BASE_IP = '203.0.113.7'
-const SPOOF_IP = '198.51.100.9'
+const SPOOF_IP = '203.0.113.8'
+/** Fixed public hops to the right of the client address: the lab broker's private socket may be a trusted proxy. */
+const PROXIES = '198.51.100.1, 198.51.100.2, 198.51.100.3'
 /** The live seam's anonymous hop: broker-projected wire-auth custody carrying no credential atom (no provenance). */
 const ANON_CUSTODY: HostWireAuthCustody = {
   wireCredentialAtoms: [],
@@ -109,16 +111,21 @@ function send(origin: string, ip: string): Promise<WireAnswer> {
 /** Drive the arms in order over the real wire, recording each into the fact log exactly as answered. */
 async function liveRound(
   origin: string,
-  opts: { readonly attestEgress: boolean; readonly unstamped?: true },
+  opts: {
+    readonly attestEgress: boolean
+    readonly unstamped?: true
+    readonly singleHop?: true
+  },
 ) {
   const factLog = new HostFactLog()
   const exchanges: RecordedProveExchange[] = []
   for (const [i, arm] of ARMS.entries()) {
     // Host order is strict on the ms clock: hold each arm off until the previous one's window has closed.
     await new Promise(r => setTimeout(r, 3))
-    const wire = await send(origin, arm.ip)
+    const xff = opts.singleHop ? arm.ip : `${arm.ip}, ${PROXIES}`
+    const wire = await send(origin, xff)
     const exchangeId = `xff-ex-${i + 1}`
-    const requestHeaders = { 'x-forwarded-for': arm.ip }
+    const requestHeaders = { 'x-forwarded-for': xff }
     factLog.recordExchange({
       seq: i + 1,
       exchangeId,
@@ -135,6 +142,7 @@ async function liveRound(
       startedAt: wire.startedAt,
       endedAt: wire.endedAt,
       ...(opts.unstamped ? {} : { timestampMs: wire.endedAt }),
+      ...(opts.attestEgress ? { egressIp: wire.egressIp } : {}),
     })
     exchanges.push({
       exchangeId,
@@ -206,6 +214,17 @@ describe('xff_ratelimit_bypass prove route', () => {
     const res = await liveRound(await origin(t, 'client_ip_header'), { attestEgress: true })
     assert.equal(res.confirmed, true, JSON.stringify(res))
     assert.equal(res.receipt?.['oracle'], 'xff_ratelimit_bypass')
+  })
+
+  test('a single rotated hop from the loopback socket is rejected, with the chain to send instead', async t => {
+    const res = await liveRound(await origin(t, 'client_ip_header'), {
+      attestEgress: true,
+      singleHop: true,
+    })
+    assert.equal(res.confirmed, false)
+    const { reasonCode, hint } = res as { reasonCode: string; hint?: string }
+    assert.equal(reasonCode, 'xff_private_egress_untrusted_proxy_chain')
+    assert.match(hint ?? '', /ending in the same three public addresses/)
   })
 
   test('clean twin: a limiter keyed on the peer socket rejects (0 FP)', async t => {

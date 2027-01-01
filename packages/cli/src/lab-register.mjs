@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { redactText } from './fix-prompt.mjs'
 import { isOtherForm } from './lab-engine.mjs'
+import { isLabProject } from './lab-origin.mjs'
 import { kovoCommand } from './user-command.mjs'
 
 /**
@@ -45,10 +46,7 @@ export function seededLabProject(projects, origin) {
   const matches = projects
     .filter(
       p =>
-        p?.environment === 'local-lab' &&
-        isProjectId(p.id) &&
-        Array.isArray(p.seeds) &&
-        p.seeds.includes(origin),
+        isLabProject(p) && isProjectId(p.id) && p.seeds.includes(origin),
     )
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0) || String(a.id).localeCompare(b.id))
   return matches[0]?.id ?? null
@@ -135,12 +133,13 @@ export async function registerLabProject(rpc, knownId, origin, repoName, gateway
       requestId: randomUUID(),
       name: `Lab · ${repoName}`.slice(0, 160),
       seeds: [origin],
+      // For a server from before a project was a lab by its addresses; a newer one ignores it.
       environment: 'local-lab',
     })
     if (!isProjectId(project?.id)) return { kind: 'failed', reason: 'The Kovo server returned no usable project id.' }
     const { taken } = await registerGateway(rpc, own, { projectId: project.id, assets: [], gateway, before: undefined })
     // Without a record of the lab only its old address says that there is one from before.
-    const before = left ?? projects.find(p => p?.environment === 'local-lab' && isProjectId(p.id) && isOfOtherForm(originsOf(p, [])))?.id
+    const before = left ?? projects.find(p => isLabProject(p) && isProjectId(p.id) && isOfOtherForm(originsOf(p, [])))?.id
     return registered(project.id, before ?? null, true, { oldGateway: { kind: 'none' }, taken })
   } catch (error) {
     const line =

@@ -43,15 +43,18 @@ import {
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import {
   copyIntoLabVolumeClone,
-  LabVolumeCloneError,
+  settleCloneSteps,
   settleForkSteps,
+  volumeCloneFault,
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { err, ok } from '../src/server/core/fx/result.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
+import { clonedOrThrow, cloneFaultOf } from './helpers/volume-clone-results.ts'
 
 const execFileAsync = promisify(execFile)
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
@@ -145,7 +148,7 @@ for (const reflink of [true, false])
   test(`a data volume is copied whole by one helper (cp --reflink: ${reflink})`, async t => {
     const b = cloneBench(t, { reflink })
     const before = readdirSync(b.live).sort()
-    await b.clone()
+    clonedOrThrow(await b.clone())
     assert.equal(b.calls.length, 1)
     const [argv = []] = b.calls
     assert.deepEqual(flagValues(argv, '--mount'), [
@@ -166,10 +169,10 @@ const complain = (path: string): string =>
 test('a vanished file or a killed copy is never a clone', async t => {
   for (const path of ['./upload.txt', './app.db-wal']) {
     const partial = cloneBench(t, { reflink: true, then: complain(path) })
-    await assert.rejects(partial.clone(), LabVolumeCloneError)
+    await cloneFaultOf(partial.clone())
   }
   const killed = cloneBench(t, { reflink: true, then: 'status=137' })
-  await assert.rejects(killed.clone(), LabVolumeCloneError)
+  await cloneFaultOf(killed.clone())
 })
 
 /** Resolves every waiter once `count` of them wait: a serial caller never gets past the first. */
@@ -230,7 +233,7 @@ const STACK = {
 test('a stack copies its sources side by side, one /tmp volume per helper, and keeps their order', async t => {
   const h = harness(t, rendezvous(PATHS.length))
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal())
+  const own = clonedOrThrow(await cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal()))
   const helpers = h.calls.filter(isCloneHelper)
   assert.equal(helpers.length, PATHS.length)
   for (const argv of helpers) {
@@ -258,10 +261,8 @@ test('a failed mount copy surfaces only after every sibling copy ended, as the t
       ended++
     })
     const clones: AttachForkVolumeClone[] = []
-    await assert.rejects(
-      cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal()),
-      (err: unknown) => err instanceof LabVolumeCloneError && /disk full/.test(err.message),
-    )
+    const fault = await cloneFaultOf(cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal()))
+    assert.match(fault.detail, /disk full/)
     assert.equal(ended, PATHS.length - failing.length, 'no copy still runs when the caller reaps')
     assert.equal(clones.length, PATHS.length, 'every volume is the caller to reap')
   }
@@ -282,6 +283,27 @@ test('several failures: a caller abort stays that abort, an unremoved helper is 
   // Two steps that waited for the one copy that failed.
   const live = new AbortController().signal
   await assert.rejects(settleForkSteps(rejected(other, other), 'cow', live), other)
+})
+
+test('failed clones alone stay one fault of the moment; beside another failure they are thrown with it', async () => {
+  const live = new AbortController().signal
+  const [full, lost] = ['disk full', 'lost'].map(why => volumeCloneFault('copy', new Error(why)))
+  assert.ok(full !== undefined && lost !== undefined)
+  const settled = (...steps: Parameters<typeof settleCloneSteps>[0]) =>
+    settleCloneSteps(steps, 'cow', live)
+  const made = Promise.resolve(ok('volume'))
+  assert.deepEqual(await settled(made, made), ok(['volume', 'volume']))
+  // Two steps that waited for the one copy that failed.
+  const failed = Promise.resolve(err(full))
+  assert.equal(await cloneFaultOf(settled(failed, made, failed)), full)
+  const both = await cloneFaultOf(settled(failed, Promise.resolve(err(lost))))
+  assert.equal(both.detail, 'cow failed: cow: copy failed: disk full; copy failed: lost')
+  const gone = new Error('no such network')
+  await assert.rejects(settled(failed, Promise.reject(gone)), (thrown: unknown) => {
+    assert.ok(thrown instanceof AggregateError)
+    assert.equal(thrown.message, 'cow: copy failed: disk full; no such network')
+    return thrown.errors.at(-1) === gone
+  })
 })
 
 async function frozenServers(h: ReturnType<typeof harness>) {
@@ -313,7 +335,9 @@ test('cloned servers boot side by side, index-aligned, and are reaped by phase',
     ...noSiblings(NETWORK),
     readyTimeoutMs: 3_000,
   }
-  const isolation = await startForkIsolation(h.io, { ...input, signal: signal() }, ledger)
+  const isolation = clonedOrThrow(
+    await startForkIsolation(h.io, { ...input, signal: signal() }, ledger),
+  )
   assert.deepEqual(
     isolation.clones.map(c => c.live.container),
     h.servers.map(s => s.container),
@@ -351,10 +375,7 @@ test('one failed server clone leaves no sibling still booting, and everything is
     ...noSiblings(NETWORK),
     readyTimeoutMs: 3_000,
   }
-  await assert.rejects(
-    startForkIsolation(h.io, { ...input, signal: signal() }, ledger),
-    LabVolumeCloneError,
-  )
+  await cloneFaultOf(startForkIsolation(h.io, { ...input, signal: signal() }, ledger))
   assert.equal(h.engine.clones.length, 1, 'the sibling finished its boot first')
   await stopForkIsolation(h.io, ledger)
   assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())

@@ -17,7 +17,6 @@ export function seedCompleteRun(
     requestId: randomUUID(),
     projectId,
     goal: 'Full verification pass with runtime-confirmed findings and source-backed static advisories.',
-    sourceMode: 'public',
     capabilityTier: 3,
     approvalPolicy: 'auto_review',
     approvedPersonaIds: [persona1.id, persona2.id],

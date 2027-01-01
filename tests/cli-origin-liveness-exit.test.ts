@@ -39,13 +39,11 @@ function settledScan(
     requestId: randomUUID(),
     name: `CLI Scan (${end})`,
     seeds: ['https://app-a.example'],
-    environment: 'public',
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'origin liveness exit',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 10,

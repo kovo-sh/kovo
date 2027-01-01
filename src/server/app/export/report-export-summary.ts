@@ -31,7 +31,7 @@ export function buildReportHeaderLines(
     `- **Goal** ${inline(body.goal, policy)}`,
     `- **Capability tier** ${inline(capabilityTierLabel(body.capabilityTier), policy)}`,
     `- **Scope revision** ${body.scopeRevision} · **Goal revision** ${body.goalRevision}`,
-    `- **Evidence source** ${inline(reportEvidenceSource(run.sourceMode, body.selectedChecks), policy)}`,
+    `- **Evidence source** ${inline(reportEvidenceSource(body.selectedChecks), policy)}`,
     ...(plan ? ['- ' + inline(plan, policy)] : []),
     ...(body.metrics
       ? [

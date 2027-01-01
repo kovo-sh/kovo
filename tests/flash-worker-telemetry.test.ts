@@ -237,13 +237,11 @@ describe('telemetry summary SQL against the real kovo.sqlite schema', () => {
         requestId: randomUUID(),
         name: 'Telemetry Summary',
         seeds: ['https://app.example.com'],
-        environment: 'public',
       })
       runId = storage.createRun({
         requestId: randomUUID(),
         projectId: project.id,
         goal: 'per-worker telemetry summary',
-        sourceMode: 'public',
         capabilityTier: 2,
         approvedPersonaIds: [],
         budgetUsd: 1,

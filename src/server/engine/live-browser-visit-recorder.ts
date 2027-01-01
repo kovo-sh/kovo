@@ -23,7 +23,10 @@ import {
 } from '../boundary/browser/wire-tap-dispatch-span.ts'
 import type { VisitExchangeSink } from '../boundary/browser/wire-tap-page-response.ts'
 import type { BrokerExchangeResult, Grant } from '../boundary/transport/broker.ts'
-import { octetFaithfulResponseBody } from '../boundary/transport/broker-response-custody.ts'
+import {
+  octetFaithfulResponseBody,
+  responseEgressAttestationOf,
+} from '../boundary/transport/broker-response-custody.ts'
 import { exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
 import type { SeamCounter } from '../core/ports/run-graph.ts'
 import type { ExchangeOriginKind } from '../evidence-provenance.ts'
@@ -128,6 +131,7 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
               durationMs: x.durationMs,
               startedAt: clock.startedAt,
               endedAt: clock.endedAt,
+              ...responseEgressAttestationOf(x),
               timestampMs: clock.startedAt, // hop start, as `live-egress.ts`: rate-limit custody reads it verbatim
             })
       // Close the hop's span on its fact: an admitted span's mark is the attested `dispatchedAfter` (else `0`, n14).

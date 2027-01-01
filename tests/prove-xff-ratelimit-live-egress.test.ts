@@ -5,6 +5,8 @@
  * route seals the arm's credential identity as `sha256(sorted (carrier, name, valueHmac))` over the broker's run-keyed
  * cookie atoms: one jar seals one deterministic identity across arms (vulnerable twin confirms), a jar the app rotates
  * mid-round seals a second identity (rejects), and a socket-keyed limiter never lets the spoofed header open a bucket.
+ * The broker reaches the twin from loopback, where an app that trusts private peers treats it as its own proxy: that
+ * app is safe, and only a rotation to the left of three fixed public hops confirms.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -29,7 +31,9 @@ import { realGrant } from './helpers/real-grant.ts'
 const PATH = '/api/search?q=kovo'
 const LIMIT = 6
 const BASE_IP = '203.0.113.7'
-const SPOOF_IP = '198.51.100.9'
+const SPOOF_IP = '203.0.113.8'
+/** Fixed public hops to the right of the client address: the lab broker's private socket may be a trusted proxy. */
+const PROXIES = '198.51.100.1, 198.51.100.2, 198.51.100.3'
 const ROLES = [
   ['baseline', BASE_IP],
   ['baseline', BASE_IP],
@@ -39,18 +43,36 @@ const ROLES = [
   ['postSpoofControl', BASE_IP],
 ] as const
 
+/** What the arms send: the client address alone, or followed by three fixed public hops. */
+type Chain = 'single_hop' | 'fixed_tail'
+/** `trust_private`: a safe app that skips private addresses from the socket leftwards and keys on the first public one. */
+type Keying = 'leftmost_hop' | 'socket' | 'trust_private'
+
+const isLoopback = (ip: string): boolean => ip === '127.0.0.1' || ip === '::ffff:127.0.0.1'
+
+function bucketKeyOf(keying: Keying, xff: string | undefined, socketIp: string): string {
+  const hops = (xff ?? '').split(',').map(h => h.trim())
+  if (xff === undefined || keying === 'socket') return socketIp
+  if (keying === 'leftmost_hop') return hops[0]!
+  return isLoopback(socketIp) ? hops.at(-1)! : socketIp
+}
+
 /**
- * Limiter (`LIMIT` per bucket) keyed on the client-IP header (`keyOnHeader`, vulnerable) or the socket (clean). A hop
+ * Limiter (`LIMIT` per bucket) keyed on the leftmost client-IP hop (vulnerable), the socket, or trusted proxies. A hop
  * without the anonymous session cookie (or the hop `rotateAt` counts to) is issued a fresh `Set-Cookie`; the
  * round jar attaches it on every later hop.
  */
-function limiter(keyOnHeader: boolean, rotateAt?: number): RequestListener {
+function limiter(keying: Keying, rotateAt?: number): RequestListener {
   const hits = new Map<string, number>()
   let hop = 0
   return (req, res) => {
     hop += 1
     const xff = req.headers['x-forwarded-for']
-    const key = keyOnHeader && typeof xff === 'string' ? xff : (req.socket.remoteAddress ?? '')
+    const key = bucketKeyOf(
+      keying,
+      typeof xff === 'string' ? xff : undefined,
+      req.socket.remoteAddress ?? '',
+    )
     const n = (hits.get(key) ?? 0) + 1
     hits.set(key, n)
     const issue = !(req.headers.cookie ?? '').includes('anon_sid=') || hop === rotateAt
@@ -82,7 +104,11 @@ interface LiveRound {
  * Drive one untagged priming hop (the app issues the anonymous jar) and then the six anonymous arms through the real
  * broker on one round-isolated session jar.
  */
-async function liveRound(t: TestContext, app: RequestListener): Promise<LiveRound> {
+async function liveRound(
+  t: TestContext,
+  app: RequestListener,
+  chain: Chain = 'fixed_tail',
+): Promise<LiveRound> {
   const server = createServer(app)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -110,7 +136,7 @@ async function liveRound(t: TestContext, app: RequestListener): Promise<LiveRoun
         origin,
         method: 'GET',
         path: PATH,
-        headers: { 'x-forwarded-for': ip },
+        headers: { 'x-forwarded-for': chain === 'fixed_tail' ? `${ip}, ${PROXIES}` : ip },
         session,
         rawRateLimitProbe: true,
       })
@@ -178,7 +204,7 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
   })
 
   it('vulnerable twin: every arm carries projected jar cookie atoms + egress, and the kernel confirms', async t => {
-    const { factLog, exchanges, settled } = await liveRound(t, limiter(true))
+    const { factLog, exchanges, settled } = await liveRound(t, limiter('leftmost_hop'))
     for (const e of exchanges) {
       const atoms = factLog.getExchange(e.exchangeId)?.wireAuthCustody?.wireCredentialAtoms ?? []
       assert.deepEqual(atoms.map(a => `${a.carrier}:${a.name}`).sort(), [
@@ -186,20 +212,36 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
         'cookie:lang',
       ])
       assert.ok(e.egressIp, `${e.exchangeId} carries the broker-observed egress address`)
+      assert.equal(factLog.getExchange(e.exchangeId)?.egressIp, e.egressIp)
     }
     assert.equal(settled.confirmed, true, JSON.stringify(settled))
   })
 
   it('a jar the app rotates mid-round seals a second identity and the kernel rejects', async t => {
     // Hop 1 primes; hop 4 (the third baseline) carries the old jar and receives a rotated anon_sid for hop 5 onwards.
-    const { settled } = await liveRound(t, limiter(true, 4))
+    const { settled } = await liveRound(t, limiter('leftmost_hop', 4))
     assert.equal(settled.confirmed, false, JSON.stringify(settled))
     assert.notEqual(settled.reasonCode, 'xff_arm_unattested', JSON.stringify(settled))
   })
 
   it('clean twin: a socket-keyed limiter never confirms', async t => {
-    const { settled } = await liveRound(t, limiter(false))
+    const { settled } = await liveRound(t, limiter('socket'))
     assert.equal(settled.confirmed, false, JSON.stringify(settled))
     assert.notEqual(settled.reasonCode, 'xff_arm_unattested', JSON.stringify(settled))
+  })
+
+  it('clean twin: an app that trusts private peers opens a fresh bucket on one rotated hop and is rejected', async t => {
+    const { exchanges, settled } = await liveRound(t, limiter('trust_private'), 'single_hop')
+    // The wire shows the full differential: the spoofed address starts over where the baseline did.
+    const remaining = exchanges.map(e => Number(e.responseHeaders['ratelimit-remaining']))
+    assert.deepEqual(remaining, [5, 4, 3, 5, 4, 2])
+    assert.equal(settled.confirmed, false, JSON.stringify(settled))
+    assert.equal(settled.reasonCode, 'xff_private_egress_untrusted_proxy_chain')
+  })
+
+  it('clean twin: with three fixed public hops the same app keeps one bucket', async t => {
+    const { settled } = await liveRound(t, limiter('trust_private'))
+    assert.equal(settled.confirmed, false, JSON.stringify(settled))
+    assert.equal(settled.reasonCode, 'xff_quota_not_reset_to_fresh_bucket')
   })
 })

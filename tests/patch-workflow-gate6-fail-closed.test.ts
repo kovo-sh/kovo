@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import { eq } from 'drizzle-orm'
 import type { Finding } from '../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
-import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import { type Grant } from '../src/server/boundary/transport/broker.ts'
 import { PATCH_AUTHOR_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-patch-author.ts'
 import '../src/server/remediation/patch-workflow.ts'
 import {
@@ -102,13 +102,11 @@ function storeRun(t: Cleanup, origin: string) {
     requestId: randomUUID(),
     name: 'Gate-6 fail-closed',
     seeds: [origin],
-    environment: 'local-lab',
   })
   const run = storage.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Gate-6 fail-closed rollback',
-    sourceMode: 'public',
     capabilityTier: 2,
     budgetUsd: 5,
     budgetRequests: 50,

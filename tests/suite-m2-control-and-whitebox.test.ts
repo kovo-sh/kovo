@@ -18,7 +18,6 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { buildPersonaHeader, createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
-import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse } from '../src/server/boundary/transport/broker.ts'
 import { resolveV8OracleFamilyOrDiagnostic } from '../src/server/v8-oracle-hydrate.ts'
 import { sha256Hex, signHostRecord, verifyCompositeReceipt } from '../src/server/composite-receipt.ts'
@@ -66,7 +65,6 @@ describe('RequestBroker isolated control sessions', () => {
       requestId: randomUUID(),
       name: 'Control Session Isolation Project',
       seeds: [targetOrigin],
-      environment: 'public',
     })
 
     const loginPersona = createProjectPersona(storage, {
@@ -135,7 +133,6 @@ describe('RequestBroker isolated control sessions', () => {
         requestId: randomUUID(),
         projectId,
         goal: 'Verify control session isolation',
-        sourceMode: 'public',
         capabilityTier: 2,
         approvedPersonaIds,
         budgetUsd: 10,

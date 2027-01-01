@@ -68,7 +68,7 @@ const v = useVerdict() // B's headline + confidence (also the Findings strip and
   live. `eventsReady` turns true once the replay settles. Thousands of rows: virtualise.
 - `model` (see `model.ts` for types and comments):
   - `findings` (current, non-superseded) / `allFindings`, `findingById`
-  - `workerById`, `stepById`, `exchangeById`, `evidenceById`, `factById`, `approvalById`
+  - `workerById`, `stepById`, `exchangeById`, `evidenceById`, `factById`
   - `factsByWorker`, `evidenceByWorker`, `exchangesByWorker`, `exchangesByOrigin`
   - cross-links: `findingWorkers` (finding → worker ids that recorded its cited evidence or made its cited exchanges;
     chain-fact authors are upstream inputs, not counted),

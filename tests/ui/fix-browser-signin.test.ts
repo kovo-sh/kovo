@@ -408,7 +408,6 @@ describe('live Chromium sign-in flows', { concurrency: true }, () => {
       requestId: randomUUID(),
       name: 'Dyad Redirect + IdP Lab',
       seeds: [apexOrigin],
-      environment: 'local-lab',
     })
 
     const capture = await manager.startCapture({
@@ -675,7 +674,6 @@ fetch(${JSON.stringify(`${idpOrigin}/token`)}, { method: 'POST', credentials: 'i
       requestId: randomUUID(),
       name: 'Academy E2E Project',
       seeds: [landingOrigin],
-      environment: 'local-lab',
     })
     seedStore.addProjectAsset({
       requestId: randomUUID(),

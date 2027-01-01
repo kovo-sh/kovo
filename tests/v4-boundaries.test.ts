@@ -27,8 +27,8 @@ import { test } from 'node:test'
 import { newProject } from '../src/domain.ts'
 import type { ApprovedEndpointPattern, LabConfig as DomainLabConfig } from '../src/domain.ts'
 import { declarativeReplaySpecSchema } from '../src/replay-spec.ts'
-import { BrokerDenied, type RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerExchangeResult, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { LabRunner, assertLocalLabAllowed } from '../src/server/lab-runner.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
@@ -142,13 +142,11 @@ function setupProjectAndRun(dir: string, env: 'public' | 'local-lab', origin: st
     requestId: randomUUID(),
     name: `v4-boundary-${env}`,
     seeds: [origin],
-    environment: env,
   })
   const { id: runId } = storage.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Verify v4 zero-trust boundaries.',
-    sourceMode: 'public',
     capabilityTier: tier,
     budgetUsd: 5,
     budgetRequests: 200,
@@ -1254,7 +1252,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     requestId: randomUUID(),
     name: 'Public IAST Denied',
     seeds: ['https://public-iast.example'],
-    environment: 'public',
   })
   assert.throws(
     () =>

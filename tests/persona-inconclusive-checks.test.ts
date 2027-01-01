@@ -83,7 +83,6 @@ async function app(t: TestContext, api: Api, asks: readonly string[] = []) {
   const newProject = () => {
     const { id: projectId } = storage.createProject({
       ...{ requestId: randomUUID(), name: 'Inconclusive checks', seeds: [origin] },
-      environment: 'local-lab',
     })
     const loginConfig = { adapter: 'browser_session', email: 'ada@app-a.test' } as const
     const { id: personaId } = createProjectPersona(storage, {

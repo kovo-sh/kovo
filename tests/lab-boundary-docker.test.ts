@@ -338,13 +338,11 @@ test(
         requestId: randomUUID(),
         name: 'Lab stack',
         seeds: ['http://127.0.0.1:8080'],
-        environment: 'local-lab',
       })
       const { id: runId } = storage.createRun({
         requestId: randomUUID(),
         projectId,
         goal: 'Boot a lab of several services',
-        sourceMode: 'public',
         capabilityTier: 2,
         budgetUsd: 1,
         budgetRequests: 50,

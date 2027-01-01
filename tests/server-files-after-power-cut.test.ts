@@ -369,7 +369,6 @@ test('an edit that replaces the sign-in of an account removes the old one only a
     requestId: crypto.randomUUID(),
     name: 'App A',
     seeds: [origin],
-    environment: 'public',
   })
   const account = {
     projectId,
@@ -756,7 +755,7 @@ test('no reader takes an empty, cut-off or changed answer for one, and the same 
 /** A run of a store that no test seeded, so it is there after a restart too. */
 function someRun(storage: Store): string {
   const { id: projectId } = storage.createProject({
-    ...{ requestId: crypto.randomUUID(), name: 'App A', seeds: [APP], environment: 'public' },
+    ...{ requestId: crypto.randomUUID(), name: 'App A', seeds: [APP] },
   })
   return storage.createRun({
     ...{ requestId: crypto.randomUUID(), projectId, goal: 'Look for broken access rules.' },
@@ -849,7 +848,7 @@ test('a call that changes something is answered once all it did is on the disk',
   await saveModelProfile(MODEL, storage, { skipConnectionCheck: true })
   const origin = 'https://app.power-cut.example'
   const { id: projectId } = storage.createProject({
-    ...{ requestId: crypto.randomUUID(), name: 'App A', seeds: [origin], environment: 'public' },
+    ...{ requestId: crypto.randomUUID(), name: 'App A', seeds: [origin] },
   })
   const { id: runId } = storage.createRun({
     ...{ requestId: crypto.randomUUID(), projectId, goal: 'Look for broken access rules.' },

@@ -33,13 +33,11 @@ test(
       requestId: randomUUID(),
       name: 'Newest window',
       seeds: ['https://app.example.test'],
-      environment: 'public',
     })
     const run = db.createRun({
       requestId: randomUUID(),
       projectId: project.id,
       goal: 'Pin newest-N projection windows',
-      sourceMode: 'public',
       capabilityTier: 1,
       budgetUsd: 5,
       budgetRequests: 100,

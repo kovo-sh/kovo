@@ -15,7 +15,6 @@ import type { ApprovalPolicy } from '../src/domain.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import {
   classifyRequestMutation,
-  isDurableRouteLeaseEligible,
   RequestAdmissionEngine,
   tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
@@ -24,6 +23,7 @@ import {
   detectMethodOverride, MAX_OVERRIDE_BODY_SCAN_CHARS
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
+import { isRouteLeaseEligible } from './helpers/route-lease-eligible.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const RUN_ID = 'run-r3h1-verify'
@@ -71,7 +71,6 @@ test('R3-H-1(a): a non-lab run refuses every write under every policy and keeps 
       const grant = makeGrant({
         scopePolicy: makeScope({ mode }),
         approvalPolicy,
-        approvalLeases: () => assert.fail('no lease can widen a read-only environment'),
         isStateChangeApproved: () => assert.fail('no approval can widen a read-only environment'),
       })
       const at = { origin: APP_ORIGIN, pathAndQuery: '/api/users/42?tenant=kovo-qa-1' }
@@ -137,7 +136,7 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
     assert.equal(det.effectiveMethod, 'DELETE', tc.label)
     assert.ok(det.carriers.includes(tc.expectedCarrier), `${tc.label}: got ${det.carriers.join(',')}`)
 
-    // 2. classifyRequestMutation + shared isDurableRouteLeaseEligible helper
+    // 2. classifyRequestMutation + the shared eligibility rule
     const cls = classifyRequestMutation({
       origin: APP_ORIGIN,
       method: 'POST',
@@ -150,13 +149,12 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
     assert.equal(cls.hasOverrideRisk, true, tc.label)
     assert.equal(cls.isStructuralMutation, true, tc.label)
     assert.equal(cls.effectiveMethod, 'DELETE', tc.label)
-    assert.equal(isDurableRouteLeaseEligible(cls), false, tc.label)
+    assert.equal(isRouteLeaseEligible(cls), false, tc.label)
 
-    // 3. Durable POST route lease under every non-lab mode AND ephemeral_lab MUST fail under ANY policy
+    // 3. The write under every non-lab mode AND ephemeral_lab MUST fail under ANY policy
     //    (auto_review, strict, yolo, explicit).
     for (const approvalPolicy of policies) {
       for (const mode of ['prod_readonly', 'staging_isolated'] as const) {
-        let prodLeaseCalls = 0
         const prodDecision = engine.admit(
           {
             origin: APP_ORIGIN,
@@ -168,19 +166,13 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
           makeGrant({
             scopePolicy: makeScope({ mode }),
             approvalPolicy,
-            approvalLeases: (o, m, p) => {
-              prodLeaseCalls += 1
-              return o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/')
-            },
             isStateChangeApproved: tier3ApprovalRequired,
           }),
         )
         assert.equal(prodDecision.allowed, false, `${tc.label} ${mode} policy=${String(approvalPolicy)}`)
         assert.equal(prodDecision.reasonCode, 'readonly_environment')
-        assert.equal(prodLeaseCalls, 0, `${tc.label} ${mode} policy=${String(approvalPolicy)}: lease must not be consumed`)
       }
 
-      let labLeaseCalls = 0
       let labApprovalCalls = 0
       const labDecision = engine.admit(
         {
@@ -193,10 +185,6 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
         makeGrant({
           scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
           approvalPolicy,
-          approvalLeases: () => {
-            labLeaseCalls += 1
-            return true
-          },
           isStateChangeApproved: (o, m, p, c) => {
             labApprovalCalls += 1
             return tier3ApprovalRequired(o, m, p, c)
@@ -204,11 +192,10 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
         }),
       )
       assert.equal(labDecision.outcome, 'require_approval', `${tc.label} ephemeral_lab policy=${String(approvalPolicy)}`)
-      assert.equal(labLeaseCalls, 0, `${tc.label} ephemeral_lab policy=${String(approvalPolicy)}: lease must not authorize`)
       assert.equal(labApprovalCalls, 1)
     }
 
-    // 4. `authorizeStateChange` agrees with admission, whatever a durable lease would say.
+    // 4. `authorizeStateChange` agrees with admission.
     const authVerdict = authorizeStateChange({
       origin: APP_ORIGIN,
       method: 'POST',
@@ -218,9 +205,8 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
         body: tc.body,
         hasMethodOverride: cls.hasMethodOverride,
       },
-      leaseAuthorizes: () => true,
     })
-    assert.equal(authVerdict.approved, false, `${tc.label}: a durable lease must not authorize`)
+    assert.equal(authVerdict.approved, false, `${tc.label}: must not authorize`)
   }
 })
 
@@ -242,9 +228,8 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
   assert.equal(overCapCls.hasOverCapBody, true)
   assert.equal(overCapCls.hasOverrideRisk, true)
   assert.equal(overCapCls.isStructuralMutation, true)
-  assert.equal(isDurableRouteLeaseEligible(overCapCls), false)
+  assert.equal(isRouteLeaseEligible(overCapCls), false)
 
-  let overCapLeaseCalls = 0
   const overCapProd = engine.admit(
     {
       origin: APP_ORIGIN,
@@ -256,15 +241,10 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
     makeGrant({
       scopePolicy: makeScope({ mode: 'prod_readonly' }),
       approvalPolicy: 'auto_review',
-      approvalLeases: () => {
-        overCapLeaseCalls += 1
-        return true
-      },
     }),
   )
   assert.equal(overCapProd.allowed, false)
   assert.equal(overCapProd.reasonCode, 'readonly_environment')
-  assert.equal(overCapLeaseCalls, 0)
 
   const overCapExplicitStaging = engine.admit(
     {
@@ -293,7 +273,7 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
   assert.equal(malformedCls.overrideScanIncomplete, true)
   assert.equal(malformedCls.hasOverrideRisk, true)
   assert.equal(malformedCls.isStructuralMutation, true)
-  assert.equal(isDurableRouteLeaseEligible(malformedCls), false)
+  assert.equal(isRouteLeaseEligible(malformedCls), false)
 
   // 3. Body exceeding 4 MiB full-scan ceiling: fails closed with explicit scan-cap carrier
   const hugeDet = detectMethodOverride({

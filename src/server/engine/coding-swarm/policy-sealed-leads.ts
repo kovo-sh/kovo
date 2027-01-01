@@ -108,8 +108,6 @@ const spellingsOf = (key: CanonicalOperationKey): readonly CanonicalOperationKey
 export class PolicySealLedger {
   /** Every sealed proof, in settling order. */
   readonly proofs: SealedProof[] = []
-  /** The dropped cases a clean copy can settle, kept because the review may be faster than its proof's seal. */
-  readonly reopenable: ReportedDrop[] = []
   /** The probes of every dropped case. */
   private readonly dropped = new Set<string>()
   private readonly byOperation = new Map<
@@ -139,9 +137,7 @@ export class PolicySealLedger {
   drop(dropped: ReportedDrop): 'known' | 'reopenable' | 'without_clean_copy' {
     if (this.dropped.has(dropped.probeExchangeId)) return 'known'
     this.dropped.add(dropped.probeExchangeId)
-    if (!canRunOnCleanCopy(dropped)) return 'without_clean_copy'
-    this.reopenable.push(dropped)
-    return 'reopenable'
+    return canRunOnCleanCopy(dropped) ? 'reopenable' : 'without_clean_copy'
   }
 
   /**
@@ -166,7 +162,6 @@ export class PolicySealLedger {
 
   clear(): void {
     this.proofs.length = 0
-    this.reopenable.length = 0
     this.dropped.clear()
     this.byOperation.clear()
   }

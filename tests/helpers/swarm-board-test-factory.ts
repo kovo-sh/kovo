@@ -1,7 +1,8 @@
 /**
- * Canonical test factory for a run's `SwarmBoard` with its REQUIRED fact plane bound (exact-value vault scrubber,
- * counter sink, durable mirror) — the same binding `coordinator-engine.ts` performs right after construction.
+ * Canonical test factory for a run's `SwarmBoard` with its REQUIRED fact plane (exact-value vault scrubber, counter sink,
+ * durable mirror) and an empty surface ledger bound — the same binding `coordinator-engine.ts` performs right after construction.
  */
+import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import type { BoardLeadHost } from '../../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import type { WorkerStopCause } from '../../src/server/engine/coding-swarm/worker-stop-cause.ts'
 import type { NamedSecret } from '../../src/server/redact.ts'
@@ -35,6 +36,7 @@ export function factBoundBoard(
     count: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     mirror: fact => void mirrored.push(fact),
   })
+  board.leads.bindDeclaredVariants(new RunSurfaceLedger())
   return { board, mirrored, counters }
 }
 

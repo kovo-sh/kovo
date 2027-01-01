@@ -52,6 +52,7 @@ import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { labRunLabels } from './helpers/lab-run-labels.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
+import { clonedOrThrow } from './helpers/volume-clone-results.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -285,20 +286,24 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
   const socketDir = { kind: 'bind' as const, source: cfgDir, target: '/run/mysqld', readOnly: true }
   assert.equal(await shared([socketDir]), true, 'a packaged socket dir is refused')
 
-  const s0 = await freezeServerS0(adapter, io, { runId, spec, identities: [live], signal })
+  const s0 = clonedOrThrow(
+    await freezeServerS0(adapter, io, { runId, spec, identities: [live], signal }),
+  )
   const ledger: ForkLedger = { runId, created: [] }
-  const iso = await startForkIsolation(
-    io,
-    {
-      runId,
-      servers: [s0],
-      peers: [],
-      resolver: { kind: 'engine_internal' },
-      ...noSiblings(liveNet),
-      readyTimeoutMs: 90_000,
-      signal,
-    },
-    ledger,
+  const iso = clonedOrThrow(
+    await startForkIsolation(
+      io,
+      {
+        runId,
+        servers: [s0],
+        peers: [],
+        resolver: { kind: 'engine_internal' },
+        ...noSiblings(liveNet),
+        readyTimeoutMs: 90_000,
+        signal,
+      },
+      ledger,
+    ),
   )
   const clone = iso.clones[0]?.container ?? assert.fail('no clone')
   type Login = { readonly user: string; readonly password: string | null; readonly host?: string }

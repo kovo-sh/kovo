@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import type { BrowserExecCausalRequest } from '../src/server/kernel/index.ts'
 import { seriousnessOf } from '../src/server/orchestration/judging-money.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'

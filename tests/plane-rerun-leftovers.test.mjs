@@ -129,7 +129,6 @@ test('a verify path a test passed on is saved with its address; one that did not
   const [origin, second] = ['http://127.0.0.1:4391', 'http://127.0.0.1:4392']
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Verify path', seeds: [origin, second] },
-    environment: 'local-lab',
   })
   const issued = []
   const add = (handle, kind) => {

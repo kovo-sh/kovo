@@ -6,6 +6,8 @@
  *   - vulnerable twin (limiter keyed on `X-Forwarded-For`): every arm sends the cookie the form set, and the round
  *     confirms;
  *   - clean twin (limiter ignores the header): rejects on the limiter's own answer, not on credentials;
+ *   - private-proxy twin (limiter trusts the nearest hop, from a loopback peer only): a one-address header resets the
+ *     limit, as that app intends, and the kernel rejects it;
  *   - an arm that carries another cookie or principal still fails closed, and the hint names the arm and the cookie.
  */
 import assert from 'node:assert/strict'
@@ -24,13 +26,27 @@ import { withEnv } from './helpers/with-env.ts'
 const LIMIT = 2
 const WHO = ['alice', 'bob'] as const
 
+/** `trusts_private_proxy`: a loopback peer is the app's own proxy, so the address that proxy appended is the client. */
+type Limiter = 'keyed_on_xff' | 'keyed_on_socket' | 'trusts_private_proxy'
+
+const bucketOf = (limiter: Limiter, xff: string, peer: string): string => {
+  switch (limiter) {
+    case 'keyed_on_xff':
+      return xff
+    case 'keyed_on_socket':
+      return peer
+    case 'trusts_private_proxy':
+      return /^(::ffff:)?127\./.test(peer) ? (xff.split(',').at(-1)?.trim() ?? peer) : peer
+  }
+}
+
 interface LoginHop {
   readonly session: string
   readonly status: number
 }
 
 /** `GET /login` sets the session cookie and renders its form token; `POST /login` needs both and is rate limited. */
-async function serveLogin(t: TestContext, limiter: 'keyed_on_xff' | 'keyed_on_socket') {
+async function serveLogin(t: TestContext, limiter: Limiter) {
   const tokenOf = new Map<string, string>()
   const hits = new Map<string, number>()
   const issued: string[] = []
@@ -61,8 +77,8 @@ async function serveLogin(t: TestContext, limiter: 'keyed_on_xff' | 'keyed_on_so
       }
       if (token === undefined || new URLSearchParams(raw).get('_token') !== token)
         return answer(419, {})
-      const xff = req.headers['x-forwarded-for']
-      const key = limiter === 'keyed_on_xff' ? String(xff) : (req.socket.remoteAddress ?? '')
+      const xff = String(req.headers['x-forwarded-for'])
+      const key = bucketOf(limiter, xff, req.socket.remoteAddress ?? '')
       const n = (hits.get(key) ?? 0) + 1
       hits.set(key, n)
       const headers = { 'set-cookie': rotate(token) }
@@ -79,7 +95,7 @@ type Send = CodingProveHostOptions['send']
 /** `rewire` wraps the host's send, to put one arm on another jar. */
 async function harness(
   t: TestContext,
-  limiter: 'keyed_on_xff' | 'keyed_on_socket',
+  limiter: Limiter,
   rewire: (send: Send) => Send = send => send,
 ) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -113,6 +129,8 @@ interface ArmOverrides {
   readonly spoofedAs?: string
   readonly spoofedHeaders?: string
   readonly baselineFirst?: string
+  /** Addresses sent after the rotated one; empty sends a single-hop header. */
+  readonly trailingHops?: string
 }
 
 /** The form load, then the seven tagged arms. Each round uses its own client addresses: the app's buckets persist. */
@@ -121,7 +139,8 @@ const scriptOf = (o: ArmOverrides = {}): string => `
   const first = ${o.baselineAs ?? 'anon'}
   const page = await (await first.fetch('/login')).text()
   const _token = /name="_token" value="([^"]+)"/.exec(page)[1]
-  const [IP_A, IP_B] = ['203.0.113.' + kovo.round, '198.51.100.' + kovo.round]
+  const chain = ip => ip + '${o.trailingHops ?? ', 198.51.100.1, 198.51.100.2, 198.51.100.3'}'
+  const [IP_A, IP_B] = [chain('203.0.113.' + kovo.round), chain('192.0.2.' + (100 + kovo.round))]
   const login = (user, ip, extra = {}) => () => user.fetch('/login', {
     method: 'POST',
     redirect: 'manual',
@@ -180,6 +199,25 @@ describe('xff_ratelimit_bypass on an app that rotates its anonymous cookie on ev
     const out = await lab.prove(scriptOf())
     rejectedWith(out, 'throttle_spoof_not_passed')
     assert.equal(new Set(lab.posts.map(p => p.session)).size, 1)
+  })
+
+  it('private-proxy twin: a single-hop header resets the limit but never confirms', async t => {
+    const lab = await harness(t, 'trusts_private_proxy')
+    const out = await lab.prove(scriptOf({ trailingHops: '' }))
+    rejectedWith(out, 'xff_private_egress_untrusted_proxy_chain')
+    // The wire shows a full reset on one shared cookie, so only the proxy-chain rule stands between it and a finding.
+    assert.deepEqual(
+      lab.posts.map(p => p.status),
+      [302, 302, 429, 429, 302, 302, 429],
+    )
+    assert.deepEqual([...new Set(lab.posts.map(p => p.session))], [lab.issued[0]])
+    // `issued`: the form's cookie, then a new one on each of the seven answers.
+    assert.equal(new Set(lab.issued).size, 8)
+  })
+
+  it('private-proxy twin: rotating left of the fixed hops does not reset the limit', async t => {
+    const lab = await harness(t, 'trusts_private_proxy')
+    rejectedWith(await lab.prove(scriptOf()), 'throttle_spoof_not_passed')
   })
 
   it('a different cookie on `spoofed` fails closed and the hint names the cookie, never a value', async t => {

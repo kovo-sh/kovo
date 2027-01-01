@@ -8,6 +8,7 @@
  * a proof left a page unjudged, hosts were skipped/quarantined, or discovered `(method, route, class)`
  * tuples went untested, the report states it plainly with exchange/event counts.
  */
+import type { ScopePolicy } from '../../../core/scope/policy.ts'
 import {
   categoryToOwaspCoverageCategory,
   extractCoverageEvidenceMetadata,
@@ -126,9 +127,9 @@ type RunEvent = RunCoverageTelemetry['events'][number]
  * `reasonCode` is `readonly_environment`, or a v9 state-change denial in a `prod_readonly` run (whose denial is always
  * the read-only refusal).
  */
-function isReadonlyRefusal(ev: RunEvent, environmentMode: string): boolean {
+function isReadonlyRefusal(ev: RunEvent, scopeMode: ScopePolicy['mode']): boolean {
   if (ev.kind === 'broker.denied' && ev.detail?.reasonCode === 'readonly_environment') return true
-  return ev.kind === 'v9.state_change_denied' && environmentMode === 'prod_readonly'
+  return ev.kind === 'v9.state_change_denied' && scopeMode === 'prod_readonly'
 }
 
 /** Trimmed non-empty string field of an event `detail`, else `undefined`. */
@@ -148,6 +149,7 @@ export function buildCoverageGapReport(
 ): CoverageGapReport {
   storage.flushNow()
   const run = storage.run(runId)
+  const scopeMode = storage.scopePolicy(run).mode
   const policy: RedactionPolicy = { zdr: options.zdr ?? false, secrets: options.secrets ?? [] }
   /** Exchange paths, endpoint templates and coverage routes join on this one spelling, and every label shows it. */
   const keyOf = (path: string): string => projectRedactedPath(path, policy.secrets)
@@ -184,7 +186,7 @@ export function buildCoverageGapReport(
     const target = bucket === 'auth' ? auth
       : bucket === 'waf' ? waf
         : bucket === 'oob' ? oob
-          : isReadonlyRefusal(ev, run.environmentMode) ? readonly
+          : isReadonlyRefusal(ev, scopeMode) ? readonly
             : null
     const origin = target && eventOrigin(ev)
     if (!target || !origin) continue

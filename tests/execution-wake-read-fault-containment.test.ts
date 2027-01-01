@@ -38,13 +38,11 @@ function setup(t: TestContext) {
     requestId: randomUUID(),
     name: 'Wake read fault containment',
     seeds: ['http://127.0.0.1:9'],
-    environment: 'local-lab',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId: project.id,
     goal: 'Keep live runs alive across transient wake read faults',
-    sourceMode: 'public',
     capabilityTier: 2,
   } as Parameters<Store['createRun']>[0])
   placeRun(store, runId, { phase: 'investigation', status: 'running' })
@@ -90,7 +88,7 @@ test('a non-lookup read fault in the wake sweep keeps the live run, its actor an
   const { store, execution, internals, runId, events, disposals } = setup(t)
   const actor = internals.actors.get(runId)
   assert.ok(actor, 'fixture must start with a live run actor')
-  store.listApprovalLeases = () => {
+  store.listBoardMembers = () => {
     throw new Error('database is locked')
   }
 

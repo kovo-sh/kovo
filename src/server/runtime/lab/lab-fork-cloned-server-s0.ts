@@ -5,6 +5,8 @@
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import type {
   ClonedServerAdapter,
   ClonedServerLive,
@@ -17,7 +19,9 @@ import {
   createLabVolumeClone,
   labVolumeCloneLabels,
   removeForkVolume,
+  volumeCloneError,
 } from './lab-fork-volume-clone.ts'
+import type { VolumeCloneFault } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { sha256OfParts } from './lab-s0-universe.ts'
 import { UNLOGGED } from './sandbox-rule-log-driver.ts'
@@ -52,7 +56,8 @@ export const throwAll = (failures: readonly unknown[], message: string): void =>
 /**
  * Freeze one live server's `S_0`: the adapter stages its dump in a private staging dir under the run state dir, then a
  * fresh labelled volume is restored inside a `--rm --network none` init container on the server's image (as the data
- * directory owner), and the staging dir is removed in `finally`. Any failure reaps the init container and the volume.
+ * directory owner), and the staging dir is removed in `finally`. Any failure reaps the init container and the volume; one
+ * to create the volume is answered as such.
  */
 export async function freezeServerS0<L extends ClonedServerLive, X extends object>(
   adapter: ClonedServerAdapter<L, X>,
@@ -64,7 +69,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     readonly identities: readonly L[]
     readonly signal: AbortSignal
   },
-): Promise<ClonedServerS0<L, X>> {
+): Promise<Result<ClonedServerS0<L, X>, VolumeCloneFault>> {
   const { runId, spec, signal } = input
   const { names } = adapter
   const stagingDir = mkdtempSync(join(io.supervisor.stateDir, names.s0Staging))
@@ -72,7 +77,7 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
   const init = `${names.s0Init}${hex()}`
   /** How to remove each artifact claimed so far, the latest claim first. */
   const undo: (() => Promise<void>)[] = []
-  try {
+  const freeze = async (): Promise<Result<ClonedServerS0<L, X>, VolumeCloneFault>> => {
     const restore = await adapter.stageS0(io, {
       spec,
       identities: input.identities,
@@ -84,9 +89,10 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
     const digest = sha256OfParts([spec.image, restore.script, staged])
     const labels = labelArgs(io, runId, names.s0Role)
     io.supervisor.claimArtifact(runId, { kind: 'volume', name: volume, scope: 'fork' })
-    // Before `volume create`, which may reject after the engine made it: an abort can land that late.
+    // Before `volume create`, which may fail after the engine made it: an abort can land that late.
     undo.unshift(() => removeVolume(io, runId, volume))
-    await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
+    const made = await createLabVolumeClone(io.pod.docker, { volumeName: volume, labels }, signal)
+    if (isErr(made)) return made
     const binds = restore.files.flatMap(({ source, target }) => [
       '--mount',
       `type=bind,source=${assertPlainPath(source, 'S_0 staged file')},target=${target},readonly`,
@@ -108,13 +114,23 @@ export async function freezeServerS0<L extends ClonedServerLive, X extends objec
       { kind: 'container', name: init, scope: 'fork' },
       'removed',
     )
-    return { spec, volume, layout: 'volume_root', digest, adapter }
-  } catch (err) {
-    const failures: unknown[] = [err]
+    return ok({ spec, volume, layout: 'volume_root', digest, adapter })
+  }
+  /** Removes what a freeze that failed of `error` left; rejects with both when it cannot. */
+  const undone = async (error: unknown): Promise<void> => {
+    const failures: unknown[] = [error]
     for (const remove of undo) await remove().catch((e: unknown) => failures.push(e))
+    if (failures.length === 1) return
     const who = spec.live.container
     throwAll(failures, `lab fork server: freezing S_0 of ${who} and its cleanup failed`)
-    throw err
+  }
+  try {
+    const frozen = await freeze().catch(async (error: unknown) => {
+      await undone(error)
+      throw error
+    })
+    if (isErr(frozen)) await undone(volumeCloneError(frozen.error))
+    return frozen
   } finally {
     rmSync(stagingDir, { recursive: true, force: true })
   }

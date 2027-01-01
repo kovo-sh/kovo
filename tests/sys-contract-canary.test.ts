@@ -418,8 +418,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '9cd412b0269e398f61c55266f37f2531781bec91da436916cb3566d0a268643f',
-    child_prover: 'a10e0f4d2fb3d91d0d8fe89872e0a786cfc1462b71c0f12f0c7a8d16416d0fe9',
+    root: '1ec582a037854e16a953e88efb13176701b305cf5e2dc262bc39af61ca4de9f0',
+    child_prover: '00621cfe26443d34eb3add75a013496f98644d297d551b69233ebc2b5b07a648',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2206,7 +2206,7 @@ test('Check 31: the phase blocks are ONE contract across the member table, kovo.
 /** The closed-world `kovo.*` surface (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'crossSite', 'jar'],
-  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'hop'],
+  ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'forgeSession', 'hop'],
   ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
   ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
   ...['coldRestart'], // the round's own fork, stopped and started (`prove-cold-restart.ts`)

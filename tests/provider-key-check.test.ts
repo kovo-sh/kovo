@@ -9,7 +9,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { ProviderKeyCheck } from '../src/domain.ts'
 import { listModelProviders } from '../src/server/runtime/llm/model-providers.ts'
-import { checkModelConnection } from '../src/server/runtime/llm/model-settings.ts'
+import {
+  checkModelConnection,
+  recordProfileFailure,
+  saveModelProfile,
+} from '../src/server/runtime/llm/model-settings.ts'
 import {
   probeProviderKey,
   rotateProviderKeyCheckingKey,
@@ -226,4 +230,68 @@ test('a model connection test that the provider rejects marks the provider key, 
     /rejected the API key/,
   )
   assert.equal(healthOf(storage, created.providerId)?.state, 'rejected')
+})
+
+test('a save forgets a refusal only when its own test call passed', async t => {
+  const previous = process.env.KOVO_ALLOW_LOCAL_MODEL
+  process.env.KOVO_ALLOW_LOCAL_MODEL = '1'
+  let status = 200
+  let calls = 0
+  const server = createServer(async (req, res) => {
+    let text = ''
+    for await (const chunk of req) text += String(chunk)
+    calls += 1
+    if (status !== 200) return res.writeHead(status).end('{"error":{"message":"not now"}}')
+    const [tool] = JSON.parse(text).tools as [{ function: { name: string } }]
+    const call = { name: tool.function.name, arguments: '{"status":"ready"}' }
+    const delta = { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: call }] }
+    const choices = [{ index: 0, delta, finish_reason: 'tool_calls' }]
+    res
+      .writeHead(200, { 'content-type': 'text/event-stream' })
+      .end(`data: ${JSON.stringify({ id: 'c', choices })}\n\ndata: [DONE]\n\n`)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+    if (previous === undefined) delete process.env.KOVO_ALLOW_LOCAL_MODEL
+    else process.env.KOVO_ALLOW_LOCAL_MODEL = previous
+  })
+  const { port } = server.address() as { port: number }
+  const storage = openStore(t)
+  const model = {
+    ...{ name: 'One', model: 'vendor/model-x', contextWindow: 128_000, key: K1 },
+    ...{ endpoint: `http://127.0.0.1:${port}/v1`, protocol: 'chat-completions' as const },
+    ...{ inputCostPerMtok: 0, cachedInputCostPerMtok: 0, outputCostPerMtok: 0 },
+  }
+  const first = await saveModelProfile(model, storage)
+  const { providerId } = first.provider
+  const state = () => healthOf(storage, providerId)?.state
+  const refuse = () =>
+    recordProfileFailure(first.id, 'refused', true, storage, { kind: 'auth' } as never)
+  refuse()
+  assert.equal(state(), 'rejected')
+
+  // Without a test call: the caller wants none, or nothing about the connection changes.
+  calls = 0
+  await saveModelProfile(model, storage, { skipConnectionCheck: true })
+  await saveModelProfile({ ...model, id: first.id, key: '', name: 'Two' }, storage)
+  assert.deepEqual([calls, state()], [0, 'rejected'])
+
+  // The test call fails.
+  status = 401
+  await assert.rejects(saveModelProfile(model, storage), /rejected the API key/)
+  assert.equal(state(), 'rejected')
+
+  // It passes. The one that passed before the refusal does not count for it.
+  status = 200
+  calls = 0
+  assert.equal((await saveModelProfile(model, storage)).provider.kind, 'matched')
+  assert.deepEqual([calls, state()], [1, 'ok'])
+  refuse()
+  await saveModelProfile(model, storage)
+  assert.deepEqual([calls, state()], [2, 'ok'])
+  await saveModelProfile(model, storage)
+  assert.equal(calls, 2, 'nothing was refused since the last test')
 })

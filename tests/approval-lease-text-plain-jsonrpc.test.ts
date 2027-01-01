@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readJsonRpcCarrier } from '../src/server/approval-lease-carriers.ts'
 import {
-  deriveOperatorPrefixPattern,
   evaluateLeaseCarrierEligibility,
   evaluateLeaseEligibility,
 } from '../src/server/approval-pattern.ts'
@@ -39,7 +38,7 @@ const prefixLease = (body: string, contentType: string) =>
     ...request(body, contentType),
     pathAndQuery: PREFIX_PATH,
     scope: 'prefix',
-    routePattern: deriveOperatorPrefixPattern(PREFIX_PATH),
+    routePattern: '/api/v1/rpc/**',
   })
 
 describe('a JSON-RPC call is refused whatever its Content-Type', () => {

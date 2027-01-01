@@ -74,11 +74,10 @@ async function scan(t: TestContext, how: Scan): Promise<{ copies: RunLabCopies; 
   const origin = `http://${labAlias(labProjectName(repo), 'web')}:3000`
   const project = store.createProject({
     ...{ requestId: 'request-project-1', name: 'shop', seeds: [origin] },
-    environment: 'local-lab',
   } as Parameters<typeof store.createProject>[0])
   const run = store.createRun({
     ...{ requestId: 'request-run-1', projectId: project.id, goal: 'test the shop' },
-    ...{ sourceMode: 'public', capabilityTier: 2 },
+    ...{ capabilityTier: 2 },
   } as Parameters<typeof store.createRun>[0])
   const asset = { id: 'a1', origin, source: 'Project seed', thirdParty: false }
   store.runsRepo.updateRun(run.id, { candidates: [asset], approved: ['a1'] })

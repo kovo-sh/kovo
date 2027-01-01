@@ -65,7 +65,7 @@ export const decodedRequestOf: (f: KisFact) => DecodedRequest = perFact(f =>
 )
 
 /** Whether the probe's own answer disclosed the data; otherwise the disclosure rests on what the probe wrote or sent. */
-function isOwnAnswer(carrier: MintCarrier): boolean {
+export function isOwnAnswer(carrier: MintCarrier): boolean {
   switch (carrier.kind) {
     case 'decoded_leaves':
     case 'opaque_bytes':

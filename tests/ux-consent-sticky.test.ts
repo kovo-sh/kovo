@@ -126,7 +126,6 @@ function build27Candidates() {
     origin: string
     source: string
     thirdParty: boolean
-    dnsSource?: { externalAliases: string[] }
   }> = []
   prefixes.forEach((sub, idx) => {
     out.push({
@@ -142,7 +141,6 @@ function build27Candidates() {
       origin: `https://${entry.sub}.acme-saas.localhost`,
       source: 'phase0_subdomain_discovery',
       thirdParty: true,
-      dnsSource: { externalAliases: [entry.cname] },
     })
   })
   assert.equal(out.length, 27)

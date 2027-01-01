@@ -31,7 +31,6 @@ function scopedStore(t: test.TestContext) {
     requestId: randomUUID(),
     name: 'Scope Guard Project',
     seeds: [SCOPE_ORIGIN],
-    environment: 'public',
   })
   const persona = (handle: string, origin: string) => ({
     requestId: randomUUID(),

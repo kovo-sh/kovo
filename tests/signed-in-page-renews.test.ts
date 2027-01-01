@@ -200,7 +200,6 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
   const origins = [origin, ...(app.gateway ? [app.gateway.origin] : [])]
   const { id: projectId } = store.createProject({
     ...{ requestId: randomUUID(), name: 'Pages stay open', seeds: origins },
-    environment: 'local-lab',
   })
   if (app.gateway) {
     const { origin: at, audience } = app.gateway
@@ -225,7 +224,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
       }).id,
   )
   const { id: runId } = store.createRun({
-    ...{ requestId: randomUUID(), projectId, goal: 'Pages stay open', sourceMode: 'public' },
+    ...{ requestId: randomUUID(), projectId, goal: 'Pages stay open' },
     ...{ capabilityTier: 2, approvedPersonaIds: personaIds, budgetUsd: 5, budgetRequests: 0 },
     ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
   })

@@ -719,7 +719,6 @@ async function main() {
     dataDir: directory,
     killSwitchFilePath,
     autoRecoverStore: false,
-    dashboardOrigin: () => configuredPublicOrigin || readPinnedOrigin(directory) || localOrigin,
   })
   const { default: app, initialize, engineStarted } = await importBuildServer(fileURLToPath(new URL('../build', import.meta.url))) as {
     default: LocalApp

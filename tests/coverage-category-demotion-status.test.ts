@@ -135,13 +135,11 @@ function reportedCell(t: TestContext) {
     requestId: randomUUID(),
     name: 'Coverage demotion',
     seeds: [ORIGIN],
-    environment: 'public',
   })
   const { id: runId } = store.createRun({
     requestId: randomUUID(),
     projectId,
     goal: 'Check coverage',
-    sourceMode: 'public',
     capabilityTier: 1,
     budgetUsd: 1,
     budgetRequests: 50,

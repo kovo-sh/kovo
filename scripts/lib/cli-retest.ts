@@ -245,7 +245,6 @@ async function retestInScratchStore(
       requestId: randomUUID(),
       name: `CLI Retest (${opts.findingId})`,
       seeds: [opts.origin],
-      environment: 'local-lab',
     })
     const reposDir = mountSource(storage, projectId, opts.repoPath)
     const personaIds = parsedPersonas.map(
@@ -262,7 +261,6 @@ async function retestInScratchStore(
       requestId: randomUUID(),
       projectId,
       goal: `Zero-LLM retest of persisted proof ${opts.findingId} against ${opts.origin}`,
-      sourceMode: 'public',
       capabilityTier: 2,
       approvedPersonaIds: personaIds,
       // The retest makes zero LLM calls and runs no workers: the run row only anchors the artifact + persona custody.

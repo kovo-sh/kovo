@@ -349,9 +349,9 @@ export class RunSurfaceAdapter {
       this.counter('route_ledger.source_routes_spelled')
   }
 
-  /** Record the verified `path:line` a taken route is anchored at. */
-  recordSourceHandler(row: NamedRoute, at: string): void {
-    this.ledger.recordSourceHandler(spellingOf(row, this.target), at)
+  /** Record the verified `path:line` a taken route is anchored at, and its guard note. */
+  recordSourceHandler(row: NamedRoute, at: string, note: string): void {
+    this.ledger.recordSourceHandler(spellingOf(row, this.target), at, note)
   }
 
   /** Record the inputs a worker read a taken route's handler take, each spelled in its anchored file. */

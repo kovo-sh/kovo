@@ -21,6 +21,7 @@ const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const DIGEST = join(REPO_ROOT, 'scripts', 'bench-trajectory-digest.mts')
 const WHY = join(REPO_ROOT, 'scripts', 'kovo-why.ts')
 const REPLAY = join(REPO_ROOT, 'scripts', 'replay-gate2-transcripts.mts')
+const FLIPS = join(REPO_ROOT, 'scripts', 'check-kis-flips.mts')
 const CANARY = 'kovo_tc_4b2d8f6a0c1e3957bd2a4c6e8f0a1b3d'
 
 function scratch(t: TestContext): string {
@@ -263,5 +264,23 @@ describe('INSPECT-W3 scripts over the session-query core', { concurrency: true }
     })
     assert.equal(res.status, 2)
     assert.match(res.stderr, /exceeded WALK_DEPTH 12/)
+  })
+
+  test('check-kis-flips replays a run DB at any depth; a twin-free corpus is exit 2 only under --require-complete', async t => {
+    const root = scratch(t)
+    const deep = join(root, ...Array.from({ length: 14 }, (_, i) => `d${i}`))
+    mkdirSync(deep, { recursive: true })
+    whyDb(deep, [['run-a', 2]])
+    const flips = (...flags: readonly string[]) =>
+      spawnAsync(t, process.execPath, [FLIPS, '--runs-dir', root, '--json', ...flags], {
+        cwd: REPO_ROOT,
+        signal: t.signal,
+      })
+    const [open, strict] = await Promise.all([flips('--fail-on-fp'), flips('--require-complete')])
+    assert.deepEqual([open.status, strict.status], [0, 2], open.stderr + strict.stderr)
+    const report = JSON.parse(strict.stdout)
+    assert.equal(report.totals.replayed, 2)
+    assert.equal(report.outcome, 'incomplete')
+    assert.deepEqual(report.gaps, ['cohort_without_clean_twin'])
   })
 })

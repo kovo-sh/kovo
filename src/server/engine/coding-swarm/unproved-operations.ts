@@ -202,7 +202,7 @@ export function isSettling(proof: SurfaceProof, family: ProofFamily): boolean {
     case 'confirmed':
       return true
     case 'policy_sealed':
-      return family === 'authz' && sealsAccess(proof)
+      return family === 'authz' && sealsAccess(verdict.sealed)
     case 'host_unarmed':
       return false
     case 'kernel_judged':

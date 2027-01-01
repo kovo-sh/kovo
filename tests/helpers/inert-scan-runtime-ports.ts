@@ -36,6 +36,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'surfaceLedger'
   | 'hopTap'
   | 'forkWaits'
+  | 'relabelVerdicts'
   | 'recordProofAttempt'
   | 'transcript'
   | 'vaultSecrets'
@@ -58,6 +59,7 @@ export function inertScanRuntimePorts(): Pick<
     surfaceLedger: new RunSurfaceLedger(),
     hopTap: { subscribe: () => () => {} },
     forkWaits: { bind: () => {} },
+    relabelVerdicts: () => {},
     recordProofAttempt: () => {},
     vaultSecrets: () => [],
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),

@@ -1,8 +1,9 @@
 /** Option 4: interactive browser login capture endpoints `/_kovo/auth-capture/*` (split from `scripts/serve.ts`). */
 import {
-  assetOriginForEnvironment,
-  isLocalLabEnvEnabled,
-  supportOriginForEnvironment,
+  isLabProject,
+  labAssetOrigin,
+  publicAssetOrigin,
+  scopedAssetOrigin,
 } from '../../src/domain.ts'
 import { wwwSiblingOrigin } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import type {
@@ -35,7 +36,6 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
     return sendJson(res, 400, { error: 'projectId and targetOrigin are required.' })
   }
   let allowLocalLab = false
-  let projectEnv: 'public' | 'local-lab' = 'public'
   const explicitAllowedOrigins: string[] = Array.isArray(body.allowedOrigins)
     ? body.allowedOrigins.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
     : []
@@ -44,8 +44,7 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
     try {
       const detail = storeHandle.projectDetail(projectId)
       const proj = detail.project
-      projectEnv = proj.environment
-      allowLocalLab = proj.environment === 'local-lab' && isLocalLabEnvEnabled()
+      allowLocalLab = isLabProject(proj)
       projectAutoOrigins.push(
         ...(proj.defaultScope ?? []),
         ...(proj.seeds ?? []),
@@ -56,17 +55,15 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
         error: err instanceof Error ? err.message : 'Project not found.',
       })
     }
-  } else if (body.allowLocalLab === true && isLocalLabEnvEnabled()) {
+  } else if (body.allowLocalLab === true) {
     allowLocalLab = true
-    projectEnv = 'local-lab'
   }
-  const originPolicy = assetOriginForEnvironment(projectEnv)
+  const originPolicy = allowLocalLab ? labAssetOrigin : publicAssetOrigin
   const parsedTarget = originPolicy.safeParse(targetOrigin)
   if (!parsedTarget.success) {
     return sendJson(res, 400, {
       error:
-        parsedTarget.error.issues[0]?.message ??
-        `targetOrigin is not allowed for this ${projectEnv} project.`,
+        parsedTarget.error.issues[0]?.message ?? `targetOrigin is not allowed for this project.`,
     })
   }
   const mergedAllowed = new Set<string>([parsedTarget.data])
@@ -76,12 +73,14 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
     if (parsedSib.success) mergedAllowed.add(parsedSib.data)
   }
   for (const candidate of explicitAllowedOrigins.slice(0, 64)) {
-    const parsedCandidate = supportOriginForEnvironment(projectEnv).safeParse(candidate)
+    const parsedCandidate = (allowLocalLab ? scopedAssetOrigin : publicAssetOrigin).safeParse(
+      candidate,
+    )
     if (!parsedCandidate.success) {
       return sendJson(res, 400, {
         error:
           parsedCandidate.error.issues[0]?.message ??
-          `allowedOrigins entry "${candidate}" is not allowed for this ${projectEnv} project.`,
+          `allowedOrigins entry "${candidate}" is not allowed for this project.`,
       })
     }
     mergedAllowed.add(parsedCandidate.data)

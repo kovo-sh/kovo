@@ -165,19 +165,30 @@ const verdictSchema = z.discriminatedUnion('kind', [
     kind: z.literal('kernel_judged'),
     outcome: z.enum(['enforced_control', 'not_applicable', 'open']),
   }),
-  z.strictObject({ kind: z.literal('policy_sealed'), outcome: z.literal('open') }),
+  z.strictObject({
+    kind: z.literal('policy_sealed'),
+    outcome: z.literal('open'),
+    /** A row saved before its verdict held them names its claims beside it, or nowhere, and no round (`proofSchema`). */
+    sealed: z
+      .discriminatedUnion('kind', [
+        z.strictObject({ kind: z.enum(['named', 'dropped']), claims: z.array(text).readonly() }),
+        z.strictObject({ kind: z.literal('unnamed') }),
+      ])
+      .optional(),
+    rounds: z.array(z.array(text).readonly()).readonly().default([]),
+  }),
   z.strictObject({
     kind: z.literal('host_unarmed'),
     outcome: z.enum(['open', 'blocked_missing_prereq', 'transient_error']),
   }),
 ])
-const proofSchema = z.strictObject({
+const savedProofSchema = z.strictObject({
   ...proofFields,
   attestedOwners,
   verdict: verdictSchema,
   /** A row saved before it named what its signed-out probe presented holds none, and settles no request known to present one. */
   anonymousCarriers,
-  /** A sealed row saved before it named its claims holds none. */
+  /** Where an older sealed row named its claims: read, never written. */
   sealedClaims: z.array(text).readonly().optional(),
   /** A row saved before it named the fact holds none, and settles nothing on it. */
   nonceReflection: z.enum(['live_markup', 'absent', 'unattested']).optional(),
@@ -188,6 +199,12 @@ const proofSchema = z.strictObject({
       z.strictObject({ kind: z.literal('unattributed') }),
     ])
     .optional(),
+})
+const proofSchema = savedProofSchema.transform(({ sealedClaims: claims, verdict, ...proof }) => {
+  if (verdict.kind !== 'policy_sealed') return { ...proof, verdict }
+  const older =
+    claims === undefined ? { kind: 'unnamed' as const } : { kind: 'named' as const, claims }
+  return { ...proof, verdict: { ...verdict, sealed: verdict.sealed ?? older } }
 })
 
 const legacySettlementSchema = z.discriminatedUnion('kind', [
@@ -284,6 +301,7 @@ const operationFields = {
   spelledInSource: z.boolean().default(false),
   /** Written only where a source route names one; an older row names none. */
   handlers: z.array(text).readonly().default([]),
+  guardNotes: z.array(text).readonly().default([]),
   /** Each written only where there is one; an older row holds none. A sent name is saved only if the app declares it. */
   declaredParams: z.array(declaredParam).readonly().default([]),
   sentParams: z.array(sentParam).readonly().default([]),
@@ -344,7 +362,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   return {
     version: 4,
     operations: s.operations.map(o => {
-      const { identity, sources, spelledInSource, handlers, answers } = o
+      const { identity, sources, spelledInSource, handlers, guardNotes, answers } = o
       const { declaredParams, unreadRequests } = o
       const { sentParams, proofs } = declaredNamesOf(o)
       const undeclaredSentCount = undeclaredSentCountOf(
@@ -358,6 +376,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
         sources: [...sources],
         ...(spelledInSource ? { spelledInSource } : {}),
         ...(handlers.length > 0 ? { handlers: [...handlers] } : {}),
+        ...(guardNotes.length > 0 ? { guardNotes: [...guardNotes] } : {}),
         ...(declaredParams.length > 0 ? { declaredParams: [...declaredParams] } : {}),
         ...(sentParams.length > 0 ? { sentParams: [...sentParams] } : {}),
         ...(unreadRequests > 0 ? { unreadRequests } : {}),

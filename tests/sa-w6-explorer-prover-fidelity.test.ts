@@ -122,13 +122,11 @@ describe('F-14: a durable lead is uncut', () => {
       requestId: randomUUID(),
       name: 'Uncut leads',
       seeds: ['https://app-a.example'],
-      environment: 'public',
     })
     const { id: runId } = store.createRun({
       requestId: randomUUID(),
       projectId,
       goal: 'Persist uncut leads.',
-      sourceMode: 'public',
       capabilityTier: 2,
       budgetUsd: 5,
       budgetRequests: 200,

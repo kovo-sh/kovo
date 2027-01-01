@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
+import { storedLeadOf } from '../src/server/verify/leads/stored-lead-projection.ts'
 import { type LeadRejectClass } from '../src/lead.ts'
 import type { NonceReflection } from '../src/server/core/coverage/nonce-reflection.ts'
 import { selectWireLeads, type LedgerOperation } from '../src/server/verify/leads/lead-admission.ts'
