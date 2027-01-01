@@ -22,7 +22,7 @@ import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { createSeamScanRuntime, type SeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { unenteredPage } from './helpers/real-prove-host-a.ts'
+import { assertNoPageRendered, unenteredPage } from './helpers/real-prove-host-a.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
@@ -99,12 +99,18 @@ async function settleHttpRound(opts: {
   if (opts.control) exchanges.push(exchangeOf('redir-control', 'control', 2, '/home', opts.control))
   ;(state as unknown as { exchanges: unknown[] }).exchanges = exchanges
   // No send ports: a planner HTTP twin armed in this round would throw before it ever reached the kernel.
-  const core = testProveHostCore({ runId: 'run-dj-ssm-s2', targetOrigin: ORIGIN })
+  const counters: string[] = []
+  const core = testProveHostCore({
+    runId: 'run-dj-ssm-s2',
+    targetOrigin: ORIGIN,
+    onCounter: c => void counters.push(c),
+  })
   const out = await settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',
   })
+  assertNoPageRendered(counters)
   return { out, sent: state.exchanges.length - exchanges.length }
 }
 

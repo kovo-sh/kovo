@@ -4,6 +4,7 @@
  *     the round;
  *   - a script page whose first `goto` never came through: the page's own entry custody, which was told of no document.
  */
+import assert from 'node:assert/strict'
 import { NO_LIVE_LEASE } from '../../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { openLiveEntryCustody } from '../../src/server/boundary/browser/scoped-browser-live-page-entry.ts'
 import type { LiveNavCustody } from '../../src/server/boundary/browser/scoped-browser-live-page-types.ts'
@@ -51,3 +52,10 @@ export const unenteredPage = (): LiveNavCustody =>
     () => NO_LIVE_LEASE,
     () => false,
   ).custody
+
+/** The host never turned to a browser to render the arms: their answers redirect, or are no page a browser shows. */
+export const assertNoPageRendered = (counters: readonly string[]): void =>
+  assert.deepEqual(
+    counters.filter(c => c.startsWith('coding_prove.live_nav_witness.')),
+    [],
+  )

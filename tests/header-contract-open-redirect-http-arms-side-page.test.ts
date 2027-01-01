@@ -11,7 +11,7 @@ import { describe, it } from 'node:test'
 import { mintCanaryOrigin } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { roundLiveEntry } from '../src/server/verify/coding-prove/prove-live-nav-arms.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { unenteredPage } from './helpers/real-prove-host-a.ts'
+import { assertNoPageRendered, unenteredPage } from './helpers/real-prove-host-a.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
@@ -68,15 +68,19 @@ async function settle(sidePages: number) {
     exchangeOf('redir-variant', 'variant', 1, `${canary}/x`),
     exchangeOf('redir-control', 'control', 2, '/home'),
   ]
+  const counters: string[] = []
   const core = testProveHostCore({
     runId: 'run-header-contract-http-arms-side-page',
     targetOrigin: ORIGIN,
+    onCounter: c => void counters.push(c),
   })
-  return settlePrepared(core, state, {
+  const r = await settlePrepared(core, state, {
     oracle: 'header_contract',
     mode: 'open_redirect',
     script: '',
   })
+  assertNoPageRendered(counters)
+  return r
 }
 
 describe('header_contract open_redirect user.fetch arms fail closed on side script pages', () => {
