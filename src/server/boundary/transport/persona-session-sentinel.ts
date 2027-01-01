@@ -22,7 +22,7 @@ import {
   sessionExpiryTrigger,
 } from './persona-custody-host.ts'
 import { personaLoginKey } from './broker-session-generations.ts'
-import type { ForkLoginKey, ForkLoginLatches } from '../auth/fork-session-contracts.ts'
+import type { ForkCarryKey, ForkLoginLatches } from '../auth/fork-session-contracts.ts'
 import { callerCarrierRejected } from './persona-caller-carrier.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
 
@@ -37,9 +37,10 @@ export const SOFT200_RPC_REAUTH_CHECKED_EVENT = 'broker.soft200_rpc_reauth_check
 
 /**
  * What a fork hop presented of the clone's copy of the shared session: all of it (`shared`), a part Chromium would send
- * (`part`), or a credential of its own.
+ * (`part`), or a credential of its own (`own`). `healed`: its first login on the fork, on the first hop of the retry of a
+ * request the fork had refused to the shared session.
  */
-export type ForkRide = 'shared' | 'part' | 'own'
+export type ForkRide = 'shared' | 'part' | 'own' | 'healed'
 
 /** One persona-bound exchange's session sentinel inputs (the broker binds its keeper, custody and refresh paths). */
 export interface PersonaSessionSentinel {
@@ -82,7 +83,7 @@ export interface PersonaSessionSentinel {
   /** The hop's fork (`null`: the live target), and what it presented of the clone's copy of the shared session. */
   readonly forkLogin: {
     readonly latches: ForkLoginLatches
-    readonly s0Epoch: ForkLoginKey['s0Epoch']
+    readonly s0Epoch: ForkCarryKey['s0Epoch']
     readonly rode: ForkRide
   } | null
   /** Drop this exchange's jar copies of `rebuilt`'s cookies: a joiner's stale ones, or a dead rotation of the vault's. */

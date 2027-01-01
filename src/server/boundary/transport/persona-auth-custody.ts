@@ -162,7 +162,10 @@ export class PersonaAuthCustody {
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
   /** When each session was last named by its check page, and whether that page found it over. */
-  readonly sessionWindows = new PersonaSessionWindows(x => this.lifecycle.beganAt(x))
+  readonly sessionWindows = new PersonaSessionWindows(
+    x => this.lifecycle.beganAt(x),
+    x => this.lifecycle.isSharedLoginDead(x),
+  )
   readonly standing = new PersonaSessionStanding(this.gate, this.sessionWindows)
   private witnessesOmitted = 0
   /** Shared persona key -> classified single-session concurrency (absent = unknown). */
@@ -734,8 +737,7 @@ export class PersonaAuthCustody {
    * that proves nothing); no page refused an account that only an isolated login ended, so serving it shows nothing.
    */
   private pageServed(x: CustodyExchange, provenOn: string | null, host: CustodyHost): void {
-    const login = this.lifecycle.state(x.personaKey)
-    if (provenOn !== null && login.kind === 'Ended' && login.by === EndedBy.shared_session)
+    if (provenOn !== null && this.lifecycle.isSharedLoginDead(x))
       this.sessionWindows.reopened({ personaKey: x.personaKey, origin: provenOn })
     this.witnesses.clearWalk(x.personaKey)
     this.lifecycle.heal(x, 'liveness_success', On.PageServed({ at: host.now() }), host)

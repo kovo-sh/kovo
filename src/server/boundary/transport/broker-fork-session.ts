@@ -18,7 +18,6 @@ import {
   type CloneLineage,
   type ForkCarryChange,
   type ForkCarryKey,
-  type ForkLoginKey,
   type ForkLoginLatches,
   type ForkSessionCarryStatus,
 } from '../auth/fork-session-contracts.ts'
@@ -40,6 +39,7 @@ import type { ForkRide, PersonaSessionSentinel } from './persona-session-sentine
 import { callerCarrierRejected, vaultCarried } from './persona-caller-carrier.ts'
 import { exchangeSessionEnd, sessionExpiryTrigger } from './persona-custody-host.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   ForkHopSession,
@@ -172,13 +172,15 @@ export async function runForkSessionSentinel(
   reads: ForkPageReads,
 ): Promise<ForkSentinelResult> {
   const { forkLogin: fork, exchange, signal } = x
-  const key: ForkCarryKey | null =
-    fork && fork.rode !== 'own' && !x.livenessProbe && vaultCarried(exchange)
+  const about: ForkCarryKey | null =
+    fork && !x.livenessProbe && vaultCarried(exchange)
       ? {
           ...{ runId: exchange.runKey, s0Epoch: fork.s0Epoch },
           ...{ forkId: reads.forkId, personaHandle: exchange.handle },
         }
       : null
+  if (fork?.rode === 'healed' && about) noteHealed(x, { latches: fork.latches, key: about, reads })
+  const key = fork?.rode === 'shared' || fork?.rode === 'part' ? about : null
   // An answer to part of the session teaches nothing about it, but a write may have ended all of it, and nobody is signed
   // in on a fork that is known to have lost it.
   const known = fork && key ? fork.latches.carryOf(key).kind : null
@@ -228,7 +230,7 @@ async function recoverForkSession(
     const status = carry && (await ensureForkSession(x, carry))
     if (status?.kind === 'lost') {
       // A write is sent once: its answer is void, and never replayed under a new login.
-      const signsIn = status.reason === 'signed_out_differential' && x.autoReauth
+      const signsIn = status.reason !== 'unisolatable_static_persona' && x.autoReauth
       return signsIn && !exchange.mutating ? signInToFork(x, carry, loginKey) : null
     }
     keeper.noteSuccess(loginKey, exchange.template)
@@ -251,9 +253,16 @@ async function signInToFork(
   const { exchange, signal, host } = x
   const result = await forkLoginOutcome(x, loginKey)
   if (result.kind === 'aborted') return result
-  noteBounceOutcome(x, signal, result)
+  const healed = result.kind === 'recovered'
+  const error = result.kind === 'failed' ? result.errorClass : null
+  noteForkLogin({ healed, latched: false, status: exchange.status, error })
   switch (result.kind) {
-    case 'recovered':
+    case 'recovered': {
+      // An answer that does not read as signed out gets here only on clones known to have lost the session.
+      const isLoss = !signal.expired || lostInClone(signal)
+      const teaches = isLoss && x.forkLogin?.rode === 'shared' && !x.callerRevocation
+      return teaches ? { ...result, credential: 'first_on_fork' } : result
+    }
     // Outcomes of the live session's renewal: they teach nothing about the clones.
     case 'throttled':
     case 'session_lives':
@@ -444,7 +453,7 @@ const staysSignedOut = (status: ForkSessionCarryStatus | null): boolean =>
 /** Put one change of the carry status on the run log, and before the agents when it leaves the persona signed out. */
 function reportCarry(
   x: PersonaSessionSentinel,
-  { latches, key }: ForkCarry,
+  { key }: ForkCarry,
   change: ForkCarryChange | null,
 ): void {
   if (change === null) return
@@ -456,39 +465,26 @@ function reportCarry(
     `Session of persona "${persona}" on forks of this target: ${status.kind}${reason ? ` (${reason})` : ''}.`,
     { persona, status: status.kind, reason, s0Epoch: key.s0Epoch, forkId: key.forkId },
   )
-  if (reason === 'signed_out_differential') latchForkLogin(x, latches, key)
+  if (reason === 'signed_out_differential' && key.s0Epoch !== null)
+    x.host.event(
+      FORK_LOGIN_LATCHED_EVENT,
+      `Forks of this target drop the session of persona "${persona}": siblings sign in first.`,
+      { persona, status: x.exchange.status, reason: x.signal.reason },
+    )
   if (staysSignedOut(status) || staysSignedOut(prior))
     forkSessionFeed.publish(key.runId, { persona, status })
 }
 
-/** Teach the fork's siblings what its settled re-login says about the clone. */
-function noteBounceOutcome(
-  x: PersonaSessionSentinel,
-  signal: SessionExpirySignal,
-  result: PersonaRecoveryOutcome,
-): void {
-  const { exchange, forkLogin } = x
-  const healed = result.kind === 'recovered'
-  const error = result.kind === 'failed' ? result.errorClass : null
-  noteForkLogin({ healed, latched: false, status: exchange.status, error })
-  if (!healed || forkLogin?.rode !== 'shared') return
-  if (x.callerRevocation || !lostInClone(signal)) return
-  const { latches, s0Epoch } = forkLogin
-  latchForkLogin(x, latches, { runId: exchange.runKey, s0Epoch, personaHandle: exchange.handle })
-}
-
-function latchForkLogin(
-  x: PersonaSessionSentinel,
-  latches: ForkLoginLatches,
-  key: ForkLoginKey,
-): void {
-  const { exchange, signal } = x
-  if (latches.latch(key))
-    x.host.event(
-      FORK_LOGIN_LATCHED_EVENT,
-      `Forks of this target drop the session of persona "${exchange.handle}": siblings sign in first.`,
-      { persona: exchange.handle, status: exchange.status, reason: signal.reason },
-    )
+/**
+ * A request the fork had refused to the shared session, sent again on the fork's first login of the persona. Only when it is
+ * served now did the clones lose the session: a page that refuses the persona either way says nothing of its siblings.
+ */
+function noteHealed(x: PersonaSessionSentinel, carry: ForkCarry): void {
+  const { latches, key } = carry
+  if (x.signal.expired || !isHttp2xxStatus(x.exchange.status)) return
+  if (key.s0Epoch === null || latches.isTouched(key)) return
+  const lost = { kind: 'lost', reason: 'signed_out_differential' } as const
+  reportCarry(x, carry, latches.settleCarry(key, lost))
 }
 
 function forkRefreshTrigger(x: PersonaSessionSentinel, signal: SessionExpirySignal) {

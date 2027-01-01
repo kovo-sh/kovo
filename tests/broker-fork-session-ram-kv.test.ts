@@ -357,6 +357,51 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     assert.deepEqual(live.seen, [], 'the live target was sent nothing')
   })
 
+  it('a refused page on a fork that holds the session signs no sibling in', async t => {
+    const { send, carries } = await openRun(t, { login: 'replayable', verifyPath: '/home' })
+    const [fork, sibling] = [await startSoft(t, [ALICE]), await startSoft(t, [ALICE])]
+    await send('fork-1', fork)
+    assert.deepEqual(carries(), ['carried'])
+    await send('fork-1', fork, '/admin') // 401 for everybody
+    await send('fork-2', sibling)
+    assert.deepEqual(sibling.seen, [PAGE])
+  })
+
+  it('no sign-in page known: a page refused after the login too signs no sibling in', async t => {
+    const { send, carries } = await openRun(t, { login: 'replayable' })
+    const [fork, sibling] = [await startSoft(t, [ALICE]), await startSoft(t, [ALICE])]
+    assert.equal((await send('fork-1', fork, '/admin')).status, 401)
+    assert.deepEqual(fork.seen, ['GET /admin 401', 'POST /login 200', 'GET /admin 401'])
+    await send('fork-2', sibling)
+    assert.deepEqual(sibling.seen, [PAGE])
+    assert.ok(!carries().some(c => c.startsWith('lost')), carries().join())
+  })
+
+  it('a session one fork ended by itself signs no sibling in', async t => {
+    const { send } = await openRun(t, { login: 'replayable' })
+    const [fork, sibling] = [await startSoft(t, [ALICE]), await startSoft(t, [ALICE])]
+    await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1' })
+    assert.equal((await send('fork-1', fork, '/api/items')).status, 200)
+    await send('fork-2', sibling)
+    assert.deepEqual(sibling.seen, [PAGE])
+  })
+
+  it('TP twin: a login that failed once is tried again, and its siblings sign in first', async t => {
+    const { send, alerts } = await openRun(t, { login: 'replayable', verifyPath: '/home' })
+    const [fork, sibling, next] = [
+      await startSoft(t, []),
+      await startSoft(t, []),
+      await startSoft(t, []),
+    ]
+    fork.state.loginDown = true
+    assert.equal((await send('fork-1', fork)).evidenceInvalid, 'stale_generation')
+    const read = await send('fork-2', sibling)
+    assert.deepEqual([read.evidenceInvalid, JSON.parse(read.body)], [undefined, PROFILE])
+    await send('fork-3', next)
+    assert.deepEqual(next.seen, ['POST /login 200', PAGE])
+    assert.match(alerts.at(-1) ?? '', /it signs in on each fork/)
+  })
+
   it('lost, static persona: every fork answer is tagged and the agents are told once', async t => {
     const { live, send, carries, alerts } = await openRun(t, {
       ...{ login: 'static', verifyPath: '/home' },

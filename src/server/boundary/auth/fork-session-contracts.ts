@@ -3,14 +3,13 @@
  *
  * A fork copies the target's databases, not what its app keeps in memory or on its own rootfs. When a session lives
  * there, every fork of one frozen `S_0` answers the canonical cookie with a login bounce. {@link ForkLoginLatches}
- * remembers that per `(run, S_0, persona)`, so a sibling fork signs the persona in before its first hop.
+ * holds one status per `(run, S_0, persona)` ({@link ForkSessionCarryStatus}), and a sibling fork signs the persona in
+ * before its first hop when that status says the clones lost the session and a login replaces it.
  *
- * It is learned only from a bounce the host healed by a login on the fork itself, and never signs in for a hop whose
- * rejection is the probe's own evidence ({@link expectsSessionEnd}). A failed login releases it: that hop rides the
- * clone's copy of the shared session, exactly as if nothing had been learned.
- *
- * The latches also hold whether the clones carry a persona's session at all ({@link ForkSessionCarryStatus}), once per
- * `(run, S_0, persona)`. It is a status, never a gate: a `lost` one voids the answers as evidence and stops no hop.
+ * A loss is learned from a comparison with the signed-out answer, or from a bounced request that a login on the fork got
+ * served; a page that refuses the persona either way teaches nothing. Nobody signs in for a hop whose rejection is the
+ * probe's own evidence ({@link expectsSessionEnd}). The status is never a gate: a `lost` one voids the answers as evidence
+ * and stops no hop, and a hop whose login failed rides the clone's copy of the shared session.
  */
 import { defineContract, invariant, maskedFact } from '../../core/contracts/index.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
@@ -21,13 +20,6 @@ const LOGIN_BOUNCE_UNHEALED = defineContract(
   'boundary.auth.fork_login_bounce_unhealed',
   'diagnostic',
 )
-
-export interface ForkLoginKey {
-  readonly runId: string
-  /** `null`: the fork's `S_0` is unattested, so nothing is ever learned from it or applied to it. */
-  readonly s0Epoch: RuntimeForkDial['s0Epoch']
-  readonly personaHandle: string
-}
 
 /**
  * Whether the clones of one `S_0` hold a persona's session. `signed_out_differential`: they do not, and a login on each
@@ -45,8 +37,12 @@ export type ForkSessionCarryStatus =
     }
   | { readonly kind: 'undecided' }
 
-/** Whose carry status is held: a fork of an unattested `S_0` speaks for itself alone. */
-export interface ForkCarryKey extends ForkLoginKey {
+/** Whose carry status is held, and the fork an event is about. The live target has no key. */
+export interface ForkCarryKey {
+  readonly runId: string
+  /** `null`: the fork's `S_0` is unattested, so it speaks for itself alone and teaches its siblings nothing. */
+  readonly s0Epoch: RuntimeForkDial['s0Epoch']
+  readonly personaHandle: string
   readonly forkId: string
 }
 
@@ -92,9 +88,8 @@ export const expectsSessionEnd = (req: SessionIntent): boolean =>
   req.disableAutoReauth === true ||
   req.allowSessionDestructive === true
 
-/** The run-scoped `requiresForkLogin` latches of one broker. */
+/** What the forks of one broker's runs showed of the persona sessions they cloned. */
 export class ForkLoginLatches {
-  readonly #byRun = new Map<string, Set<string>>()
   readonly #carryByRun = new Map<string, Map<string, HeldCarry>>()
 
   carryOf(key: ForkCarryKey): ForkSessionCarryStatus {
@@ -179,31 +174,14 @@ export class ForkLoginLatches {
     return held
   }
 
-  /** Learn that the key's forks need a login of their own; `true` when that is new. */
-  latch(key: ForkLoginKey): boolean {
-    if (key.s0Epoch === null) return false
-    const held = this.#byRun.get(key.runId) ?? new Set<string>()
-    const id = latchId(key.s0Epoch, key.personaHandle)
-    if (held.has(id)) return false
-    this.#byRun.set(key.runId, held.add(id))
-    return true
-  }
-
-  /** Whether `req` signs in to its fork before it is sent. */
-  requiresLogin(key: ForkLoginKey, req: SessionIntent): boolean {
+  /** Whether `req` signs in to its fork before it is sent: the clones lost the session, and a login replaces it. */
+  requiresLogin(key: ForkCarryKey, req: SessionIntent): boolean {
     if (key.s0Epoch === null || expectsSessionEnd(req)) return false
-    return this.#byRun.get(key.runId)?.has(latchId(key.s0Epoch, key.personaHandle)) ?? false
-  }
-
-  /** The login a latch asked for failed: forget it, so the hop and its siblings ride the shared session again. */
-  releaseFailed(key: ForkLoginKey, error: string): void {
-    if (key.s0Epoch !== null)
-      this.#byRun.get(key.runId)?.delete(latchId(key.s0Epoch, key.personaHandle))
-    noteForkLogin({ healed: false, latched: true, status: null, error })
+    const status = this.carryOf(key)
+    return status.kind === 'lost' && status.reason === 'signed_out_differential'
   }
 
   disposeRun(runId: string): void {
-    this.#byRun.delete(runId)
     this.#carryByRun.delete(runId)
   }
 }
@@ -217,9 +195,6 @@ export type CloneLineage = Pick<RuntimeForkDial, 'forkId' | 'templateId'>
  */
 export const onSiblingClones = (a: CloneLineage, b: CloneLineage): boolean =>
   a.templateId !== null && a.templateId === b.templateId && a.forkId !== b.forkId
-
-const latchId = (s0Epoch: string, personaHandle: string): string =>
-  JSON.stringify([s0Epoch, personaHandle])
 
 const carryId = ({ s0Epoch, forkId, personaHandle }: ForkCarryKey): string =>
   JSON.stringify([s0Epoch === null ? ['fork', forkId] : ['s0', s0Epoch], personaHandle])

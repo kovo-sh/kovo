@@ -124,12 +124,13 @@ function harness(
     method: BrokerHttpRequest['method'],
     pathAndQuery: string,
     session?: string,
+    roundId: string | null = null,
   ) =>
     broker.executeHttp(
       {
         ...{
           hopCustody: 'host_choreography',
-          egress: { plane: 'script_http', roundId: null } as const,
+          egress: { plane: 'script_http', roundId } as const,
           origin: ORIGIN,
           persona: handle,
           runId,
@@ -487,4 +488,79 @@ test('carrier parity clean twin: a same-carrier witness answering alive keeps th
   assert.deepEqual(personaProbes(h, mark, '/api/feed'), ['/api/me', '/api/projects'])
   assert.ok(h.find('broker.persona_auth.death_uncorroborated'))
   assert.equal(h.find('broker.persona_auth.degraded'), undefined)
+})
+
+test('a 403 on a login found dead is no evidence', async t => {
+  let dead = false
+  const h = harness(['member'], r =>
+    !dead ? { status: 200 } : { status: r.path === '/api/admin' ? 403 : 401 },
+  )
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  assert.equal(h.events('broker.persona_auth.degraded').length, 1)
+  h.advance(INTERVAL + 1)
+  const refused = await h.send('member', 'GET', '/api/admin')
+  assert.equal(refused.status, 403)
+  assert.equal(refused.evidenceInvalid, 'stale_generation')
+})
+
+test('TP twin: what a dead login is still served, and the answer that heals it, stay evidence', async t => {
+  let dead = false
+  const h = harness(['member'], r => ({ status: dead && r.path !== '/api/news' ? 401 : 200 }))
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  for (const path of ['/api/news', '/api/me']) {
+    h.advance(INTERVAL + 1)
+    dead = path === '/api/news'
+    const served = await h.send('member', 'GET', path)
+    assert.deepEqual([served.status, served.evidenceInvalid], [200, undefined], path)
+  }
+  assert.equal(h.events('broker.persona_auth.healed').length, 1)
+})
+
+test('with the fence lifted by an isolated login, every refusal of the dead shared one is no evidence', async t => {
+  let dead = false
+  const h = harness(['member'], (r, isolated) => {
+    if (isolated.has(r.token)) return { status: r.path === '/api/admin' ? 403 : 200 }
+    if (!dead && r.token !== '') return { status: 200 }
+    return { status: r.path === '/api/admin' ? 403 : 401 }
+  })
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  await h.send('member', 'GET', '/api/me', 'round-1')
+  dead = true
+  await h.send('member', 'GET', '/api/me')
+  h.mint.live.clear()
+  h.advance(INTERVAL + 1)
+  assert.equal((await h.send('member', 'GET', '/api/me', 'round-1')).status, 200)
+  for (let hop = 0; hop < 2; hop += 1) {
+    const refused = await h.send('member', 'GET', '/api/admin')
+    assert.deepEqual([refused.status, refused.evidenceInvalid], [403, 'stale_generation'])
+  }
+  const own = await h.send('member', 'GET', '/api/admin', 'round-1')
+  assert.deepEqual([own.status, own.evidenceInvalid], [403, undefined], 'its own login lives')
+})
+
+test('the refusal that finds a login dead still voids what the round was served before it', async t => {
+  let dead = false
+  const h = harness(['member'], r => ({
+    status: r.path === '/api/news' || (!dead && r.token !== '') ? 200 : 401,
+  }))
+  t.after(h.dispose)
+  await h.send('member', 'GET', '/api/me')
+  dead = true
+  const served = await h.send('member', 'GET', '/api/news', undefined, 'round-1')
+  const refused = await h.send('member', 'GET', '/api/me', undefined, 'round-1')
+  assert.equal(h.events('broker.persona_auth.degraded').length, 1)
+  assert.deepEqual([refused.status, refused.evidenceInvalid], [401, 'stale_generation'])
+  const at = served.personaSession?.answeredAt ?? assert.fail('the serve is not stamped')
+  const gaps = refused.personaSession?.gaps ?? []
+  assert.ok(
+    gaps.some(({ after, until }) => after < at && at <= until),
+    JSON.stringify(gaps),
+  )
 })
