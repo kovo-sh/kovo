@@ -63,7 +63,8 @@ export const On = events({
   Ended: {},
   RunOver: {},
 })
-type Stop = Extract<AnyOf<typeof On>, { kind: 'Stop' }>
+export type On = AnyOf<typeof On>
+type Stop = Extract<On, { kind: 'Stop' }>
 
 const land = (request: WorkerStopRequest, landed: Exclude<keyof typeof Landed, 'say'>) =>
   Life.Stopping({ request, landed })

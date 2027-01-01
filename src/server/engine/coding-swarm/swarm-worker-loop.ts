@@ -45,6 +45,7 @@
 import { join } from 'node:path'
 import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../../core/budgets/run-safety-budgets-swarm.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
+import { unwrapOrThrow } from '../../core/fx/result.ts'
 import { keep } from '../../interlock/memory.ts'
 import {
   errorSummary,
@@ -277,7 +278,7 @@ export class SwarmWorkerPool {
       done: Promise.resolve(),
     }
     this.workers.set(spec.workerId, w)
-    this.lives.send(spec.workerId, On.Launched())
+    this.tell(spec.workerId, On.Launched())
     this.events.started(spec.workerId)
     this.notePeak(1 + this.busy)
     counter('worker.started')
@@ -325,13 +326,13 @@ export class SwarmWorkerPool {
     counter('worker.drain_grace_expired', this.busy)
     for (const w of this.running()) {
       w.timeline.stopped(this.abortCause(w), w.summary, w.timeline.heldLeads())
-      this.lives.send(w.spec.workerId, On.Ended())
+      this.tell(w.spec.workerId, On.Ended())
     }
   }
 
   /** Drop all run-scoped state (after `drain()`): an abandoned child settling later never writes to the disposed board. */
   dispose(): void {
-    for (const workerId of this.lives.known()) this.lives.send(workerId, On.RunOver())
+    for (const workerId of this.lives.known()) this.tell(workerId, On.RunOver())
     this.workers.clear()
     this.events.dispose()
   }
@@ -447,7 +448,7 @@ export class SwarmWorkerPool {
       }
     } finally {
       session.abort(new Error('worker session ended'))
-      this.lives.send(workerId, On.SessionEnded())
+      this.tell(workerId, On.SessionEnded())
       const asked = stopAskedOf(this.lives.read(workerId)) // a stop asked from here on no longer ends it
       try {
         await workspace?.release()
@@ -514,13 +515,18 @@ export class SwarmWorkerPool {
     return { workerId, area, status, turns, wireHops, proves, confirmed, elapsedSec }
   }
 
+  /** An event its life never refuses at that point: a refusal is a bug of ours. */
+  private tell(workerId: string, event: On): void {
+    unwrapOrThrow(this.lives.send(workerId, event), no => new Error(`${workerId}: ${no}`))
+  }
+
   /** One proof round of the worker: a stop that waits for it lands before the worker reads its outcome. */
   private async duringRound<T>(workerId: string, round: () => Promise<T>): Promise<T> {
-    this.lives.send(workerId, On.RoundStarted())
+    this.tell(workerId, On.RoundStarted())
     try {
       return await round()
     } finally {
-      this.lives.send(workerId, On.RoundEnded())
+      this.tell(workerId, On.RoundEnded())
     }
   }
 
