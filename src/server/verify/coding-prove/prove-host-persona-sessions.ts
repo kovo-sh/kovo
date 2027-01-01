@@ -215,7 +215,8 @@ export function sendablePersonasOf(
   const visible = roundPersonasOf(core, round)
   if (!round.explore) return visible
   // DJBLH S1: a send the round's dial routes reaches only the explore round's disposable `S_0` fork.
-  if (plane === 'round_dial' && exploreRoundCustodyOf(round.fork.universe.plan).exploreSendableAll) return visible
+  if (plane === 'round_dial' && exploreRoundCustodyOf(round.fork.universe.plan).exploreSendableAll)
+    return visible
   // One lane for every shared-target send, forkable lab or not: each such hop rides `shared_explore` custody, so the
   // local-lab judge guards a recon persona's canonical page / socket exactly as on an unforkable target.
   const lane = new Set(exploreReconPersonasOf([...core.personaMap.values()]).map(p => p.id))

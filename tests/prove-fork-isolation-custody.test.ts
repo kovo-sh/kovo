@@ -30,7 +30,10 @@ import {
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniverse } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { On, type RoundUniverseState } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
+import {
+  On,
+  type RoundUniverseState,
+} from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import { sendBrokerProveHop } from '../src/server/verify/replay/broker-prove-hop.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB } from './helpers/fork-db-ports.ts'

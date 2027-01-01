@@ -139,14 +139,15 @@ async function attestUnforkable(core: AutoForkCore, state: AutoForkRound): Promi
   const { plan } = universe
   if (plan.kind !== 'shared_recon_readonly' || plan.unforkable !== null) return
   if (universe.kind !== 'uncommitted' || core.forkUniverse.kind !== 'no_lab') return
+  let unforkable: PermanentlyUnforkableWitness | null
   try {
-    const signal = effectiveRoundSignal(state.signal)
-    const unforkable = await unforkableWitnessOf(core.forkUniverse, signal)
-    ledger.send(On.Attested({ was: plan, plan: { ...plan, unforkable } }))
+    unforkable = await unforkableWitnessOf(core.forkUniverse, effectiveRoundSignal(state.signal))
   } catch {
     // The round still runs live as planned: it only carries no attestation for the cores to read.
     core.onCounter?.(`${FORK_COUNTER}.forkability_unread`)
+    return
   }
+  ledger.send(On.Attested({ was: plan, plan: { ...plan, unforkable } }))
 }
 
 /** Whether the host (not the script) forked the round, or its auto-fork checkout is on its way. */

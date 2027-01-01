@@ -198,9 +198,7 @@ describe('passwordCanary isolated-persona mint', () => {
 
   for (const [persona, reason] of refusals.filter(([p]) => p !== SHARED))
     it(`a round that forks still refuses ${reason}`, () => {
-      const { core, state } = fixture(
-        newRoundForkLedger({ kind: 'fork_on_first_hop' }),
-      )
+      const { core, state } = fixture(newRoundForkLedger({ kind: 'fork_on_first_hop' }))
       assert.deepEqual(mintPasswordCanary(core, state, { persona }), {
         kind: 'unarmed',
         persona,

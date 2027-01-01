@@ -18,9 +18,7 @@ import {
   createRoleWitnessPort,
 } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
-import {
-  type RoundForkLedger,
-} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { type RoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
   OriginStateEpochLedger,
   roundEpochLedgerOf,

@@ -77,7 +77,12 @@ import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { ProveDbSnapshotPort, ProveForkUniverse } from './prove-host-ports.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { CANONICAL_FORK_PLAN, On, plansFork, type RoundForkPlan } from './prove-round-universe-machine.ts'
+import {
+  CANONICAL_FORK_PLAN,
+  On,
+  plansFork,
+  type RoundForkPlan,
+} from './prove-round-universe-machine.ts'
 import type { ProveTwinUniverse } from './prove-sealed-round-facts.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 

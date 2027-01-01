@@ -14,7 +14,10 @@ import {
   canonicalLiveUniverseOf,
   type LiveWindowCore,
 } from '../src/server/verify/coding-prove/projector/live-universe.ts'
-import { CANONICAL_FORK_PLAN, On } from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
+import {
+  CANONICAL_FORK_PLAN,
+  On,
+} from '../src/server/verify/coding-prove/prove-round-universe-machine.ts'
 import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
