@@ -64,7 +64,8 @@ async function restartableFork(t: TestContext, joined: boolean) {
     )
   const published = ['--network', network, '--publish', '127.0.0.1::3000']
   await service('web', ...published, IMAGE, 'node', '-e', WEB_JS)
-  if (joined) await service('sidecar', '--network', `container:${web}`, IMAGE, 'node', '-e', SIDECAR_JS)
+  if (joined)
+    await service('sidecar', '--network', `container:${web}`, IMAGE, 'node', '-e', SIDECAR_JS)
   const origin = `http://${await raw('port', web, '3000/tcp')}`
   const expected = joined ? 'sidecar' : 'ECONNREFUSED'
   while ((await ask(origin, '/sidecar').catch(() => '')) !== expected)
@@ -89,7 +90,11 @@ async function restartableFork(t: TestContext, joined: boolean) {
   const out = await port.fork(signal, { kind: 'cold_restart_container' })
   if (out.kind !== 'forked') assert.fail(JSON.stringify([out, await port.forkability(signal)]))
   const { fork } = out
-  assert.equal(await ask(fork.origin, '/sidecar'), expected, 'the fork serves what the live app does')
+  assert.equal(
+    await ask(fork.origin, '/sidecar'),
+    expected,
+    'the fork serves what the live app does',
+  )
   const startedAt = () => raw('inspect', '--format', '{{.State.StartedAt}}', fork.containerName)
   return { fork, sidecar, startedAt, signal }
 }
