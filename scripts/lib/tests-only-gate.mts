@@ -4,12 +4,15 @@
  *
  *   - Plan: every machine that is free when the gate is planned is leased then, as for a pre-queue test shard
  *     (`leaseForPlan`). It is no shard, and the gate demand and the check lane never see it, but the gate starts with only
- *     as many pool shards as it needs beside these machines, and leaves the slow files they may run at the front of the
- *     queue (gate-shard-balance.mts `fewestShards`, `leftForMachines`). Without one the plan is the same as ever. A gate
+ *     as many pool shards as it needs beside these machines, and leaves the files they may run at the front of the
+ *     queue (gate-shard-balance.mts `fewestShards`, `besideMachines`). Without one the plan is the same as ever. A gate
  *     that gets no pool node, or ends, gives them back at once.
+ *   - Pool shards: they take what the machines may not run, or decline, and wait while the rest is left to the machines
+ *     (`judgeQueue`, tests-only-work.mts): as long as the gate ends no later for it than its pool shards alone would.
+ *     Once no machine takes work, or the machines are too few for the rest, they share the queue.
  *   - Join: once the pool shards run, each gets the longest queued work it may run as its head, then pulls more
- *     (`BatchDispatch.takeLongest`). It gets files only while the pool needs longer for the rest of the queue than they
- *     take, plus a second run (`paysNow`, tests-only-work.mts): near the end of a run that is short work, then none.
+ *     (`BatchDispatch.takeLongest`). It gets files only while the rest of the queue takes longer than they do, plus a
+ *     second run (`QueueJudgment.pays`): near the end of a run that is short work, then none.
  *   - Come back: while queued work would still pay, the gate looks for machines that ended their run or became free later.
  *     One that left a file open, for whatever reason, does not come back to this gate.
  *   - Run: the pre-queue check's own streamed test-only shard (`treeGateArgv`, `gate-batch-dispatch.mts` markers).
@@ -48,7 +51,7 @@ import {
 } from './gate-batch-dispatch.mts'
 import { BATCH_RECEIPTS_FLAG, readBatchReceipt } from './fast-test-batch-receipts.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
-import type { HeldMachines } from './gate-shard-balance.mts'
+import { type HeldMachines, openBatches } from './gate-shard-balance.mts'
 import { newJobWait } from './pool-critical-waiter.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
@@ -69,7 +72,7 @@ import {
   testsOnlyRules,
 } from './tests-only-failures.mts'
 import { nodeTrust, quoteUntrusted, sshSession } from './tests-only-trust.mts'
-import { longestThatPays, paysNow } from './tests-only-work.mts'
+import { judgeQueue, longestThatPays, type Machine, type QueueNow } from './tests-only-work.mts'
 
 const SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 type Say = (line: string) => void
@@ -154,14 +157,15 @@ interface GateSide {
   open(): Promise<TestsOnlySide | null>
   /** Those the gate was planned for (`leaseForPlan`). */
   readonly planned: readonly TestsOnlyNode[]
-  readonly dispatch: Pick<BatchDispatch, 'takeLongest' | 'giveBack' | 'pending'>
+  readonly dispatch: Pick<BatchDispatch, 'takeLongest' | 'giveBack' | 'pending' | 'handOutBy'>
   readonly logPath: string
   /** Pool shards run and batches are queued. */
   live(): boolean
   /** The gate failed or was dropped: nothing starts any more. */
   over(): boolean
-  /** `ShardNode.capacity` of every pool shard that still pulls. */
-  pullers(): readonly number[]
+  /** Every pool shard that still pulls. */
+  pullers(): QueueNow['pool']
+  readonly leaveUntilMs: QueueNow['leaveUntilMs']
   /** Expected duration of a file. */
   msOf(file: string): number
   /** A pool shard will ask for another batch. */
@@ -296,41 +300,47 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
   /** Machines that run something for this gate, and those that left a file open: neither may join. */
   const here = new Set<string>()
   const away = new Set<string>()
-  /** The machines that still take work. */
-  const taking = new Set<TestsOnlyNode>()
-  const mayRun = (side: TestsOnlySide) => (f: string) => side.may(f) && !left.has(f)
-  /** What pays now on a machine of `own` slots that was handed `held` before in its run. */
-  const pays = (own: number, held: readonly string[]) =>
-    paysNow(
-      {
-        queued: gate.dispatch.pending(),
-        pool: gate.pullers(),
-        own,
-        others: [...taking].map(o => o.capacity),
-        msOf: gate.msOf,
-      },
-      held,
-    )
+  /** The machines that still take work, and the longest file each was handed in its run. */
+  const taking = new Map<TestsOnlyNode, Machine>()
+  const fresh = (node: TestsOnlyNode): Machine => ({ slots: node.capacity, heldMs: 0 })
+  for (const node of gate.planned) taking.set(node, fresh(node)) // until `start`, or none of them can be used
+  let may = (_: string) => true
+  const mayRun = (f: string) => may(f) && !left.has(f)
+  /** The queue as it stands, with `more` beside the machines that take work. */
+  const judge = (more: readonly Machine[]) =>
+    judgeQueue({
+      queued: gate.dispatch.pending(),
+      pool: gate.pullers(),
+      machines: [...taking.values(), ...more],
+      may: mayRun,
+      msOf: gate.msOf,
+      leaveUntilMs: gate.leaveUntilMs,
+    })
+  gate.dispatch.handOutBy(() => judge([]).poolTurn())
   /** Some queued file would pay on one more machine; one slot is all that a single file needs. */
-  const wanted = (side: TestsOnlySide) =>
-    longestThatPays(gate.dispatch.pending(), mayRun(side), pays(1, []), gate.msOf) !== null
-  /** The next work for `node`, which was handed `held` before; null: its run gets none any more. */
-  const take = (side: TestsOnlySide, node: TestsOnlyNode, held: readonly string[]) => {
+  const wanted = () => {
+    const one: Machine = { slots: 1, heldMs: 0 }
+    const now = judge([one])
+    const pays = (files: readonly string[]) => now.pays(one, files)
+    return longestThatPays(gate.dispatch.pending(), mayRun, pays, gate.msOf) !== null
+  }
+  /** The next work for `node`; null: its run gets none any more. */
+  const take = (node: TestsOnlyNode) => {
+    const me = taking.get(node) ?? fresh(node)
     taking.delete(node)
     if (gate.over()) return null
-    const files = gate.dispatch.takeLongest(mayRun(side), pays(node.capacity, held), gate.msOf)
-    if (files) taking.add(node)
+    const now = judge([me])
+    const files = gate.dispatch.takeLongest(mayRun, asked => now.pays(me, asked), gate.msOf)
+    if (files) {
+      const heldMs = files.reduce((ms, f) => Math.max(ms, gate.msOf(f)), me.heldMs)
+      taking.set(node, { ...me, heldMs })
+    }
     return files
   }
 
   const share = async (side: TestsOnlySide, node: TestsOnlyNode, head: readonly string[]) => {
     const n = ++started
-    const got = [...head]
-    const more = () => {
-      const files = take(side, node, got)
-      got.push(...(files ?? []))
-      return files
-    }
+    const more = () => take(node)
     const logPath = `${gate.logPath}.tests-only-${n}`
     const { lists, handed, open } = await runOnMachine({
       ...{ side, node, head, more, token: `${id}-${n}`, logPath, onList: null },
@@ -338,7 +348,10 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
         if (gate.over()) throw new Error('the gate ended first')
         const handle = gate.spawn(argv, logPath)
         handles.set(handle, node)
-        const ended = () => void handles.delete(handle)
+        const ended = () => {
+          handles.delete(handle)
+          taking.delete(node) // before its receipt is judged: nobody waits for it any more
+        }
         handle.done.then(ended, ended)
         return handle
       },
@@ -352,14 +365,18 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
     const again = lists.map(l => l.filter(f => why.has(f))).filter(l => l.length > 0)
     if (again.length === 0) return
     if (gate.over()) stranded += again.length
-    else if (gate.stillPulls()) gate.dispatch.giveBack(again)
+    else if (gate.stillPulls())
+      gate.dispatch.giveBack(openBatches(again.flat(), gate.pullers().length, gate.msOf))
     else if (!(await gate.rerun(again.flat(), node))) stranded++
   }
 
   /** Run what pays on `node`, or give it back. */
   const start = (side: TestsOnlySide, node: TestsOnlyNode) => {
-    const head = gate.live() ? take(side, node, []) : null
-    if (!head) return void node.release()
+    const head = gate.live() ? take(node) : null
+    if (!head) {
+      taking.delete(node)
+      return void node.release()
+    }
     here.add(node.name)
     gate.say(`TESTS_ONLY_JOIN node=${node.name} head=${head.length}`)
     const running = share(side, node, head)
@@ -375,9 +392,10 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
 
   const join = async () => {
     const side = await gate.open()
-    if (!side) return
+    if (!side) return taking.clear()
+    may = f => side.may(f)
     for (const node of gate.planned) start(side, node)
-    const wantsOne = () => here.size + away.size < side.machines && wanted(side)
+    const wantsOne = () => here.size + away.size < side.machines && wanted()
     try {
       while (gate.live() && away.size < side.machines) {
         side.waits(wantsOne())
@@ -390,7 +408,10 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
     }
   }
   // Never awaited: an ended gate abandons it, and a machine leased after that is let go by the `live` check above.
-  void join().catch(err => gate.say(`tests-only machines left out: ${errText(err)}`))
+  void join().catch(err => {
+    if (started === 0) taking.clear() // the planned ones never start
+    gate.say(`tests-only machines left out: ${errText(err)}`)
+  })
 
   return {
     shares,
