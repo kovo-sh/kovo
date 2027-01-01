@@ -18,8 +18,10 @@
  *   - Run: the pre-queue check's own streamed test-only shard (`treeGateArgv`, `gate-batch-dispatch.mts` markers).
  *   - Proof: `openFiles` (tests-only-failures.mts) over everything the machine was handed. A file it does not prove is
  *     open, whatever happened there. Open files go back to the head of the tail queue while a pool shard still pulls;
- *     else a new pool shard runs them (`GateSide.rerun`). END is never held back for them, and the gate never waits for
- *     a machine alone: once no pool shard runs, what still runs there is stopped and is open (`TestsOnlyShares.stop`).
+ *     else a new pool shard runs them (`GateSide.rerun`). END is never held back for them.
+ *   - End: once no pool shard runs, no machine gets more files, and the gate waits for one only while that is predicted
+ *     to end sooner than all its files on the free pool nodes (`soonerOnPool`, `TestsOnlyShares.stopSlower`). Its log
+ *     says what it has finished. This is judged all the time, so a machine that hangs or is lost is cancelled too.
  *   - Accounting: the proven files join the exact cover of the gate beside the pool shards' files, so a file nobody
  *     proved, or two did, leaves the gate without a verdict.
  *
@@ -32,12 +34,14 @@
  * takes a machine only while nobody stands there, and gives it back after its current batch once somebody does.
  *
  * A coding session hears of each finished list at once (`runOnMachine` `onList`): its run alone asks for a receipt per
- * list. A gate and a pre-queue check judge the one receipt at the end, as ever.
+ * list. A gate and a pre-queue check judge the one receipt at the end, as ever: a receipt per list proves less. It comes
+ * before the run's exit status, and before the runner's last look at benchmarks/results/ and at the quarantined cases,
+ * each of which can still void the whole run. So a run the gate cancels proves nothing.
  *
  * What a machine printed stays in its own file beside the gate log. The gate log gets our words only (`shareLines`): the
  * readers of a gate log (blame, machine health, flake ledger, timings) must find nothing of it there.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -72,7 +76,14 @@ import {
   testsOnlyRules,
 } from './tests-only-failures.mts'
 import { nodeTrust, quoteUntrusted, sshSession } from './tests-only-trust.mts'
-import { judgeQueue, longestThatPays, type Machine, type QueueNow } from './tests-only-work.mts'
+import {
+  filesWallMs,
+  judgeQueue,
+  longestThatPays,
+  type Machine,
+  type QueueNow,
+  soonerOnPool,
+} from './tests-only-work.mts'
 
 const SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 type Say = (line: string) => void
@@ -192,8 +203,11 @@ export interface TestsOnlyShares {
   busy(): boolean
   /** The gate is over: end every run. */
   cancel(): void
-  /** No pool shard runs any more: end every run, so that its files get a new pool shard (`GateSide.rerun`). */
-  stop(): void
+  /**
+   * No pool shard runs any more: end each run whose files take less time on the free pool nodes (`freeSlots`, next
+   * first), so that they get a new pool shard (`GateSide.rerun`).
+   */
+  stopSlower(freeSlots: readonly number[]): void
   /** Resolves once nothing of it runs. */
   settled(): Promise<void>
   readonly shares: readonly Share[]
@@ -206,6 +220,41 @@ const readLog = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8')
 const errText = (err: unknown) => String((err as Error)?.message ?? err).split('\n')[0]
 const unrun = (files: readonly string[], reason: string): OpenFile[] =>
   files.map(file => ({ file, why: 'unrun', reason }))
+
+/** The files the run that writes `path` has a result for so far. It only steers the wait for that run, and proves nothing. */
+function finishedIn(path: string): () => ReadonlySet<string> {
+  let size = 0
+  let finished: ReadonlySet<string> = new Set()
+  return () => {
+    const now = existsSync(path) ? statSync(path).size : 0
+    if (now === size) return finished
+    size = now
+    const text = readLog(path)
+    try {
+      // The last line may still be written.
+      const { pass, fail, timeout } = readGateFileManifest(
+        text.slice(0, text.lastIndexOf('\n') + 1),
+      )
+      finished = new Set([...pass, ...fail, ...timeout])
+    } catch {
+      finished = new Set() // a garbled manifest names no result: the run is taken to have all its files open
+    }
+    return finished
+  }
+}
+
+/** A run of a machine, until its open files have a place. */
+interface LiveRun {
+  readonly node: TestsOnlyNode
+  readonly handed: string[]
+  readonly finished: () => ReadonlySet<string>
+  /** When it is predicted to be done with what it was handed (`performance.now`). */
+  dueAt: number
+  /** null: its process is over, or never started. */
+  handle: ShardHandle | null
+  /** Its files are on their way to the pool. */
+  cancelled: boolean
+}
 
 /** What one run of a machine was handed, as the lists it got, and what of it is open. */
 interface MachineRun {
@@ -289,8 +338,7 @@ export async function runOnMachine(o: {
 /** Offer the gate's tail to its tests-only machines until the gate is nearly drained. Never throws, never fails a gate. */
 export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
   const shares: Share[] = []
-  const handles = new Map<ShardHandle, TestsOnlyNode>()
-  const stopped = new WeakSet<ShardHandle>()
+  const live = new Map<string, LiveRun>() // by machine
   const runs = new Set<Promise<void>>()
   const id = randomBytes(6).toString('hex')
   /** What a machine left open: only a pool shard runs it from then on. */
@@ -340,16 +388,30 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
 
   const share = async (side: TestsOnlySide, node: TestsOnlyNode, head: readonly string[]) => {
     const n = ++started
-    const more = () => take(node)
     const logPath = `${gate.logPath}.tests-only-${n}`
+    const finished = finishedIn(logPath)
+    const run: LiveRun = { node, handed: [], finished, dueAt: 0, handle: null, cancelled: false }
+    live.set(node.name, run)
+    const hand = (files: readonly string[]) => {
+      run.handed.push(...files)
+      const done = finished()
+      const open = run.handed.filter(f => !done.has(f))
+      run.dueAt = performance.now() + filesWallMs(open, node.capacity, gate.msOf)
+    }
+    const more = () => {
+      const files = take(node)
+      if (files) hand(files)
+      return files
+    }
     const { lists, handed, open } = await runOnMachine({
       ...{ side, node, head, more, token: `${id}-${n}`, logPath, onList: null },
       spawn: argv => {
         if (gate.over()) throw new Error('the gate ended first')
         const handle = gate.spawn(argv, logPath)
-        handles.set(handle, node)
+        run.handle = handle
+        hand(head)
         const ended = () => {
-          handles.delete(handle)
+          run.handle = null
           taking.delete(node) // before its receipt is judged: nobody waits for it any more
         }
         handle.done.then(ended, ended)
@@ -385,7 +447,10 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
         away.add(node.name)
         gate.say(`tests-only run on ${node.name} failed: ${errText(err)}`)
       })
-      .finally(() => here.delete(node.name))
+      .finally(() => {
+        here.delete(node.name)
+        live.delete(node.name)
+      })
     runs.add(running)
     void running.finally(() => runs.delete(running))
   }
@@ -416,13 +481,27 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
   return {
     shares,
     busy: () => runs.size > 0,
-    cancel: () => handles.forEach((_, h) => h.cancel()),
-    stop: () => {
-      for (const [h, node] of handles) {
-        if (stopped.has(h)) continue
-        stopped.add(h)
-        gate.say(`TESTS_ONLY_STOPPED node=${node.name} reason=no_pool_shard_runs`)
-        h.cancel() // it leaves no receipt: `judge` finds every file it held open
+    cancel: () => live.forEach(r => r.handle?.cancel()),
+    stopSlower: freeSlots => {
+      if (gate.over()) return // every run is cancelled already
+      const now = performance.now()
+      const rest = [...live.values()]
+        .filter(r => r.cancelled || r.handle !== null)
+        .map(run => ({
+          run,
+          slots: run.node.capacity,
+          handed: run.handed,
+          finished: run.finished(),
+          dueInMs: run.dueAt - now,
+          cancelled: run.cancelled,
+        }))
+      for (const { run, handed, finished } of soonerOnPool(rest, freeSlots, gate.msOf)) {
+        run.cancelled = true
+        const done = handed.filter(f => finished.has(f)).length
+        gate.say(
+          `TESTS_ONLY_STOPPED node=${run.node.name} reason=no_pool_shard_runs finished=${done}/${handed.length}`,
+        )
+        run.handle?.cancel() // it leaves no receipt: `judge` finds every file it held open
       }
     },
     settled: async () => {

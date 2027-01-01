@@ -506,10 +506,16 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     wait: async () => deps.sleep(await run.testsOnly.pollMs(), gateOver.signal),
     say: line => deps.log(`merge-batch: ${line} for ${req.label}`),
   })
+  /** The slots of the nodes that take a list a machine left, next first, when no shard runs: `rerun`'s order. */
+  const freeSlots = () => {
+    const nodes = [...new Map(shards.map(s => [s.node.name, s.node])).values()]
+    const remote = nodes.filter(n => n.host !== LOCAL_SHARD_HOST)
+    return (remote.length > 0 ? remote : nodes).map(n => n.capacity)
+  }
   const pump = (async () => {
     try {
       while (running() || side.busy()) {
-        if (!running()) side.stop() // a machine that hangs would hold the merge train until its remote time limit
+        if (!running()) side.stopSlower(freeSlots())
         for (const i of await dispatch.poll()) {
           handles[i].cancel()
           failFast(i)

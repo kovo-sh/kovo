@@ -16,6 +16,9 @@
  * The rest is done by whoever works on it: by all of them when they share, else the machines' files by the machines
  * and the others by the pool shards. What they run already is not counted, so the real room is larger. Files that share
  * a node's test slots end no sooner than the longest of them, and no sooner than their sum over the slots (`wallMs`).
+ *
+ * Once no pool shard runs, only the machines hold the gate. A cancelled run proves nothing, so all its files would run
+ * again. `soonerOnPool` names the machines where even that ends sooner than the machine does (`endsInMs`).
  */
 
 type MsOf = (file: string) => number
@@ -130,6 +133,65 @@ export function judgeQueue(q: QueueNow): QueueJudgment {
       return declined.length > 0 ? { kind: 'these', files: declined } : { kind: 'wait' }
     },
   }
+}
+
+/** What a tests-only machine still runs once no pool shard does. */
+export interface MachineRest {
+  readonly slots: number
+  /** Everything its run was handed: all of it is open when the run is cancelled. */
+  readonly handed: readonly string[]
+  readonly finished: ReadonlySet<string>
+  /** How far off the end is that was predicted when it last got files; negative: it is late. */
+  readonly dueInMs: number
+  /** It is cancelled already, and its files are on their way to the pool. */
+  readonly cancelled: boolean
+}
+
+/** The predicted wall time of `files` on `slots` test slots. */
+export const filesWallMs = (files: readonly string[], slots: number, msOf: MsOf) => {
+  const ms = files.map(msOf)
+  return wallMs(
+    sumOf(ms),
+    ms.reduce((a, b) => Math.max(a, b), 0),
+    slots,
+  )
+}
+
+/**
+ * When a machine will be done. In time: when its open files are, or at the predicted end if that is sooner, for some of
+ * them run already. Late: no sooner than its open files take, and it may need as long again as it is late by now. So one
+ * that hangs loses against the pool in the end, and one that only has its receipt left to print is not cancelled for it.
+ */
+const endsInMs = (m: MachineRest, msOf: MsOf) => {
+  const open = m.handed.filter(f => !m.finished.has(f))
+  const restMs = filesWallMs(open, m.slots, msOf)
+  return m.dueInMs >= 0 ? Math.min(restMs, m.dueInMs) : Math.max(restMs, -m.dueInMs)
+}
+
+/**
+ * The machines to cancel: all files of each run sooner on the free pool nodes (`freeSlots`, in the order they get work)
+ * than the machine ends. The files of one machine go to one node, after those that are on their way there.
+ */
+export function soonerOnPool<M extends MachineRest>(
+  machines: readonly M[],
+  freeSlots: readonly number[],
+  msOf: MsOf,
+): M[] {
+  const moved = freeSlots.map((): string[] => [])
+  let moves = 0
+  const endOf = new Map(machines.map(m => [m, endsInMs(m, msOf)]))
+  const lastFirst = machines
+    .filter(m => !m.cancelled)
+    .sort((a, b) => (endOf.get(b) ?? 0) - (endOf.get(a) ?? 0))
+  const move = (m: M) => void moved[moves++ % moved.length].push(...m.handed)
+  for (const m of machines) if (m.cancelled) move(m)
+  return lastFirst.filter(m => {
+    const at = moves % moved.length
+    const poolMs = filesWallMs([...moved[at], ...m.handed], freeSlots[at], msOf)
+    if (poolMs >= (endOf.get(m) ?? 0)) return false
+    move(m)
+    return true
+  })
 }
 
 /**
