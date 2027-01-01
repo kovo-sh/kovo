@@ -18,7 +18,9 @@ export const oneOf = <W extends object>(all: W): Field<Exclude<keyof W & string,
   return {
     read: raw => {
       if (is(raw)) return raw
-      throw new Error(`Not one of ${Object.keys(all).join(', ')}: ${JSON.stringify(raw)}`)
+      throw new Error(
+        `Not one of ${Object.keys(all).filter(is).join(', ')}: ${JSON.stringify(raw)}`,
+      )
     },
   }
 }

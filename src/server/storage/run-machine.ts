@@ -185,6 +185,7 @@ const kindOf = (
 export const loadRun = (row: Readonly<Record<string, unknown>>): unknown => ({
   kind: kindOf(row['status'] as Status),
   phase: row['phase'],
+  status: row['status'], // only for the message about a status we do not know
 })
 /** For the callers that still name a status. */
 export const eventFor = (status: Status): On => {
