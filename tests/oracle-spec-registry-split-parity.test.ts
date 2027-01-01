@@ -140,6 +140,7 @@
  * The note on the `baseline` arm a snapshotting read round needs re-pinned file_boundary, the rest of its spec byte-identical.
  * The drop-dir shell slots in the blind_exec_sentinel note (`{a1}`..`{b3}` in a shell, `{a}` / `{b}` for bignum math)
  * re-pinned blind_exec_sentinel.
+ * The note on `operator: "+"` for a target syntax that only adds re-pinned compute_expr, the rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -166,7 +167,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:field_scope_rls', 'bccda1b099421978'],
   ['route:sensitive_disclosure', 'e2dd7efbf4ca0913'],
   ['route:query_differential', 'cb7596a3411791d2'],
-  ['route:compute_expr', '3b2fd98d98bbe145'],
+  ['route:compute_expr', 'd99ce6aa2dd05c24'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', '669ab5c7ab8a5d40'],
   ['route:auth_state_machine', 'd689c30816d0969f'],
@@ -203,7 +204,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '295e338534b1c9023d07137e852d309989100655dfd6a2de5ea819100e752bc9'
+const PRE_SPLIT_REGISTRY_SHA256 = 'bee867bd903f289aaaf361691e7c3bd441f494043f81d4787a8d79b1ef88c564'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {
