@@ -23,7 +23,7 @@ import {
   streamBodyCodecOf,
 } from '../src/server/boundary/egress/gateway-sse.ts'
 import type { HostTick } from '../src/server/core/http/stream-horizon.ts'
-import { collectH2Body } from '../src/server/boundary/transport/transport-h2.ts'
+import { collectH2Body, watchH2EndStream } from '../src/server/boundary/transport/transport-h2.ts'
 import { normalizeH2ResponseHeaders } from '../src/server/boundary/transport/transport-h2.ts'
 
 const SSE = STREAM_CAPTURE_BUDGETS.sse
@@ -194,11 +194,13 @@ test('H2: the shared reader bounds an h2c event stream the same way', async t =>
     server.close()
   })
   const stream = session.request({ ':path': '/stream' })
+  const endStreamSeen = watchH2EndStream(stream)
   const [rawHeaders] = (await once(stream, 'response')) as [
     Parameters<typeof normalizeH2ResponseHeaders>[0],
   ]
   const body = await collectH2Body(
     stream,
+    endStreamSeen,
     { method: 'GET', status: 200 },
     normalizeH2ResponseHeaders(rawHeaders),
     1 << 20,
