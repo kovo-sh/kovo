@@ -23,20 +23,18 @@ export const spec: RouteRow = {
     "does. Visit several views; fit the sanitizer's parse context; a 500 = a length ceiling. " +
     'xss_reflected / xss_dom plant nothing: the probe URL / fragment carries the payload, else it is ' +
     'judged xss_stored. Their kovo.control renders the benign twin with user.newPage() + page.goto(<same route, ' +
-    'plain value>), never user.fetch. Stored control: the same URL visited before the write.',
+    'plain value>), never user.fetch. Stored control: the viewer fetches the same URL in kovo.setup.',
   modes: [
     {
-      spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
+      spec: 'browser_exec_attested_visit attested_visit | +witness | probe ? control',
       ex: `const n = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + n + "')"
-const post = (body: string) => a.fetch('/fixture-a/comments', { method: 'POST', json: { body } })
-const open = async () => { await (await b.newPage()).goto('/fixture-a/comments', { timeout: 15000 }) }
-await kovo.setup(() => post('plain text')) // the writer's harmless post comes first
-await kovo.control(open) // b's page before the payload
-await kovo.probe(async () => {
-  await post('<script>' + call + '</script>')
-  await open()
-})`,
+const url = '/fixture-a/comments'
+await kovo.setup(() => b.fetch(url)) // the viewer reads the clean page; the host renders its clean twin before the write
+await kovo.probe(
+  () => a.fetch(url, { method: 'POST', json: { body: '<script>' + call + '</script>' } }),
+  { observe: async () => { await (await b.newPage()).goto(url, { timeout: 15000 }) } },
+)`,
     },
     {
       spec: 'browser_exec_cross_site_message cross_site_message | +witness | ',

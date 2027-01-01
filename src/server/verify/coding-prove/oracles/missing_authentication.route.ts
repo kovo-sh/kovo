@@ -23,7 +23,7 @@ export const spec: RouteRow = {
   modes: [
     {
       spec: 'missing_authentication anonymous_state_creation | +anon | control probe',
-      ex: `const create = (user, t) => user.fetch('/fixture-a/tickets', { method: 'POST', json: { t } })
+      ex: `const create = (user, t) => user.fetch('/fixture-a/desk/tickets', { method: 'POST', json: { t } })
 await kovo.control(() => create(a, 'x'))
 await kovo.probe(() => create(kovo.users.anon, 'y'))`,
     },
