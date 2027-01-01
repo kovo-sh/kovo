@@ -47,7 +47,7 @@ function harness(t: TestContext) {
   } as unknown as MinimalSwarmRuntime
   const emitter = new SourceLeadEmitter({
     ...{ rt, board, workerId: 'w1', area: 'src', plane },
-    role: { kind: 'subworker', brief: 'verify leads' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'verify leads' },
     ledger: { sourceRoutes },
   })
   const ok = (...argv: string[]) => {

@@ -602,7 +602,10 @@ function leadFlagsOf(tail: readonly string[], sources: SourceRouteSink): LeadFla
   if (others.some(r => r.origin !== origin))
     return 'the --route flags name different origins: a lead is on one origin, so name it with --origin or post one lead each'
   const anchor = anchorRoutesOf([first, ...others].map(r => r.route))
-  return { origin, ...anchor, routes: leadRoutesOf(anchor), routePath, oracle, ats, param, words }
+  return {
+    ...{ origin, ...anchor, routes: leadRoutesOf(anchor), routePath, oracle, ats },
+    ...{ param, words },
+  }
 }
 
 /** One `--route` value read against the run's origins (`string`: why it is refused). */
@@ -672,9 +675,10 @@ function postBoardFact(
   if (typeof parsed === 'string') return boardUsageError(`kovo-board fact: ${parsed}`)
   if (parsed.routes.length > 1)
     return boardUsageError('kovo-board fact: takes one --route: post one fact per route')
-  if (parsed.ats.length > 0 || parsed.param !== null)
+  const leadFlag = parsed.ats.length > 0 ? '--at' : parsed.param !== null ? '--param' : null
+  if (leadFlag !== null)
     return boardUsageError(
-      `kovo-board fact: ${parsed.ats.length === 0 ? '--param' : '--at'} is a lead flag (kovo-board lead <area> --at <file:line>)`,
+      `kovo-board fact: ${leadFlag} is a lead flag (kovo-board lead <area> --at <file:line>)`,
     )
   const text = boardTextOf(parsed.words, stdin)
   if (!text.trim()) return boardUsageError('kovo-board fact: empty text')

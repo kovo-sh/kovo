@@ -33,6 +33,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const COOLDOWN_MS = FAILURE_POLICY.cooldown.transient.firstFailureMs
@@ -171,7 +172,7 @@ function outagePool(failures: readonly unknown[], deadlineInMs: number, children
   const clock = virtualHostRuntime()
   const { count, c } = counterMap()
   const seen = new Map<string, SwarmLlmRequest[]>()
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => 0,
@@ -184,7 +185,7 @@ function outagePool(failures: readonly unknown[], deadlineInMs: number, children
       if (mine.length <= failures.length) throw failures[mine.length - 1]
       return reply('area covered')
     },
-  }
+  })
   const run = new AbortController()
   const board = new SwarmBoard(() => {})
   const failed: unknown[] = []
@@ -225,7 +226,9 @@ function outagePool(failures: readonly unknown[], deadlineInMs: number, children
       area: `area-${i}`,
       brief: 'cover the area',
       lead: UNANCHORED_LEAD,
+      duty: 'prover',
       start: { toolCallId: `call_${i}`, lead: null },
+      context: { kind: 'fresh' },
     })
   }
   /** Real event-loop turns (no virtual time passes) until `done`. */
@@ -252,11 +255,11 @@ describe('a sub-worker sleeps through a soft provider outage', { timeout: 5_000 
     const reports = await f.reports()
     assert.deepEqual(
       reports.map(r => [r.status, r.turns]),
-      Array.from({ length: 3 }, () => ['finished', 2]),
-      'two served turns: an absorbed outage is none',
+      Array.from({ length: 3 }, () => ['finished', 1]),
+      'one served turn: an absorbed outage is none',
     )
     for (const requests of f.seen.values()) {
-      assert.equal(requests.length, 4, 'two outages, then two served turns')
+      assert.equal(requests.length, 3, 'two outages, then the served turn')
       assert.deepEqual(requests[1]?.messages, requests[0]?.messages)
       assert.deepEqual(requests[2]?.messages, requests[0]?.messages)
     }
@@ -317,7 +320,7 @@ test('the engine credits a sub-worker wait to the burn meter and finishes', asyn
   const { count, c } = counterMap()
   let childCalls = 0
   let rootCalls = 0
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => rootCalls + childCalls,
@@ -334,7 +337,7 @@ test('the engine credits a sub-worker wait to the burn meter and finishes', asyn
       if (c('worker.settled') === 0) return reply('Waiting for the worker.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
     },
-  }
+  })
   let settled = false
   const run = withEnv({ KOVO_WORKER_CONCURRENCY: '2' }, () =>
     codingSwarmEngine.run(runtimeOver(llm, clock, count), {

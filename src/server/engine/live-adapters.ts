@@ -11,12 +11,7 @@ import { uncoveredOriginsOf } from '../core/scope/uncovered-origins.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
 import { type NamedSecret, redact } from '../redact.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
-import {
-  resolveSandboxReplPoolSize,
-  SANDBOX_REPL_POOL_BOUNDS,
-} from '../core/budgets/run-safety-budgets-llm.ts'
-import { parseBoundedBudgetEnv } from '../core/budgets/run-safety-budgets-bounds.ts'
-import { RUN_WORKER_CONCURRENCY_HARD_CEILINGS } from '../run-safety-budgets.ts'
+import { resolveLiveSandboxReplCapacity } from '../core/budgets/run-safety-budgets-workload.ts'
 import {
   resolvePoolMinContextWindow,
   resolveProviderRuntimePolicy,
@@ -718,18 +713,4 @@ function createLlmGovernorRunReporter(
       limits: Object.fromEntries(Object.entries(gov.profiles).map(([id, p]) => [id, p.limit])),
     })
   }
-}
-
-/**
- * Live sandbox REPL pool width: `KOVO_SANDBOX_REPL_CONCURRENCY` when the operator pins it, else one lazily-opened warm
- * slot per agent the Root topology can ever run (`resolveMaxSubWorkers` hard ceiling: `maxWorkerConcurrency + 1`),
- * capped at the REPL hard max. Slots open only on concurrent demand, so the budget-scaled topology governs real width.
- */
-export function resolveLiveSandboxReplCapacity(
-  env?: Readonly<Record<string, string | undefined>>,
-): number {
-  const { envKey, hardMax } = SANDBOX_REPL_POOL_BOUNDS
-  if (parseBoundedBudgetEnv(envKey, env) !== undefined)
-    return resolveSandboxReplPoolSize(hardMax, env)
-  return Math.min(hardMax, RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency + 1)
 }

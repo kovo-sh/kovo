@@ -36,6 +36,7 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import {
   CODING_SWARM_TOOLS,
+  END_TASK_TOOL,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
@@ -134,14 +135,15 @@ async function dispatchRoot(name: string, args: Record<string, unknown>): Promis
   return out.kind === 'output' && out.text.startsWith(`${name}:`) ? out.text : null
 }
 
-async function dispatchBash(args: Record<string, unknown>): Promise<ArgVerdict> {
+async function dispatchSession(name: string, args: Record<string, unknown>): Promise<ArgVerdict> {
   const counters: string[] = []
   const ok = { text: '', exitCode: 0 }
-  const out = await dispatchCodingSwarmToolCall(call('bash', args), {
+  const out = await dispatchCodingSwarmToolCall(call(name, args), {
     kovoRun: async () => ok,
     kovoBoard: () => ok,
     kovoGraph: () => ok,
     shell: async () => ok,
+    endTask: summary => ({ exitCode: 0, text: summary }),
     counter: n => void counters.push(n),
   })
   const argError = counters.find(c => c === 'tool.malformed_args' || c === 'tool.invalid_args')
@@ -149,11 +151,11 @@ async function dispatchBash(args: Record<string, unknown>): Promise<ArgVerdict> 
 }
 
 const ROOT_CONTROL = new Set(COORDINATOR_SWARM_TOOLS.map(t => t.name))
-const BASH = new Set(CODING_SWARM_TOOLS.map(t => t.function.name))
+const SESSION = new Set(CODING_SWARM_TOOLS.map(t => t.function.name))
 
 function dispatcherOf(name: string): (args: Record<string, unknown>) => Promise<ArgVerdict> {
   if (ROOT_CONTROL.has(name)) return args => dispatchRoot(name, args)
-  if (BASH.has(name)) return dispatchBash
+  if (SESSION.has(name)) return args => dispatchSession(name, args)
   return assert.fail(`${name}: coding-swarm tool without a dispatcher in this gate`)
 }
 
@@ -161,11 +163,11 @@ const requiredArgs = (s: ObjectSchema): Record<string, unknown> =>
   Object.fromEntries(s.required.map(k => [k, validValue(s.properties[k]!)]))
 
 describe('check 1: every coding-swarm tool accepts JSON null for omitted optional args', () => {
-  const tools = ROOT_SESSION_TOOLS
+  const tools = [...ROOT_SESSION_TOOLS, END_TASK_TOOL]
 
   it('covers every worker and Root tool schema (never vacuous)', () => {
     const names = tools.map(t => t.function.name).sort()
-    assert.deepEqual(names, [...BASH, ...ROOT_CONTROL].sort())
+    assert.deepEqual(names, [...SESSION, ...ROOT_CONTROL].sort())
     const withOptional = tools.filter(t => optionalKeys(schemaOf(t)).length > 0)
     for (const n of ['bash', 'spawn_worker'])
       assert.ok(
@@ -210,7 +212,7 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
 // ---------------------------------------------------------------------------------------------------------------
 
 const TARGET = 'http://app.test'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 
 function promptRuntime(repo: boolean) {
   return {

@@ -27,6 +27,7 @@ export function pushedFrontier(root: RootOrchestrator): RootFrontier {
       reports: [],
       workers: [],
       openLeads: [],
+      heldLeads: [],
       quietWorkers: [],
     }),
     ackEvents: () => {},

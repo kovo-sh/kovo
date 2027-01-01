@@ -86,7 +86,7 @@ describe('D1–D7 lead pipeline', () => {
       board,
       workerId: 'w2',
       area: 'src/web',
-      role: { kind: 'subworker', brief: 'verify' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'verify' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
@@ -191,7 +191,7 @@ describe('D1–D7 lead pipeline', () => {
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
     board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
-    assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [
+    assert.deepEqual(boardLeadRows(board.leads.rows()), [
       {
         seq: 1,
         workerId: 'w9',

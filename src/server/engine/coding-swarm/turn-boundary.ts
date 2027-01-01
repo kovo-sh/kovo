@@ -152,12 +152,13 @@ const feedbackTupleOf = (
 /**
  * The recorded answers of other workers on exactly the routes of the leads this session follows (those it holds, whoever
  * posted them, and those it posted; every lead for the Root), each distinct one once per conversation. An answer nobody's
- * lead names waits for a lead that does.
+ * lead names waits for a lead that does. An auditor settles no lead, so it is shown none.
  */
 function unseenWireAnswers(
   { o: { board, role: session, workerId }, readWire }: Pick<TurnBoundaryDeps, 'o' | 'readWire'>,
   wire: WireFeedbackState,
 ): readonly HostWireFeedbackTuple[] {
+  if (!role.followsWireAnswers(session)) return []
   const { rows, cursor } = readWire(wire.cursor)
   wire.cursor = cursor
   const known = wire.pending.size

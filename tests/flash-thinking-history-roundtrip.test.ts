@@ -42,6 +42,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -151,34 +152,38 @@ describe('multi-turn worker history -> responses wire body', () => {
     const script: AssistantContentPart[][] = [
       [thinking(1), { type: 'text', text: 'look around' }, bashCall(1)],
       [thinking(2), bashCall(2)],
-      // A child's prose reply is warned once; its next one ends its session.
       [thinking(3), { type: 'text', text: 'area exhausted' }],
-      [{ type: 'text', text: 'area exhausted' }],
     ]
     const contexts: ContextMessage[][] = []
     const bodies: unknown[][] = []
-    const llm = createSeamLlmPort(
-      {
-        model: MODEL.id,
-        contextWindow: MODEL.contextWindow,
-        turnDriver: async req => {
-          contexts.push([...req.messages])
-          const { systemPrompt, piMessages } = toV9PiMessages(req.messages, MODEL, () => undefined)
-          bodies.push(
-            convertResponsesMessages(
+    const llm = endsByTask(
+      createSeamLlmPort(
+        {
+          model: MODEL.id,
+          contextWindow: MODEL.contextWindow,
+          turnDriver: async req => {
+            contexts.push([...req.messages])
+            const { systemPrompt, piMessages } = toV9PiMessages(
+              req.messages,
               MODEL,
-              normalizeContext({ systemPrompt, messages: piMessages }),
-              new Set(['kovo']),
-            ),
-          )
-          return extractActionsFromContent(script[contexts.length - 1]!, WIRE)
+              () => undefined,
+            )
+            bodies.push(
+              convertResponsesMessages(
+                MODEL,
+                normalizeContext({ systemPrompt, messages: piMessages }),
+                new Set(['kovo']),
+              ),
+            )
+            return extractActionsFromContent(script[contexts.length - 1]!, WIRE)
+          },
         },
-      },
-      () => {},
+        () => {},
+      ),
     )
     const root = tempDir('flash-thinking-worker-')
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt: workerRuntime(),
       llm,
       board: new SwarmBoard(() => {}),
@@ -194,7 +199,7 @@ describe('multi-turn worker history -> responses wire body', () => {
       toolOutputMaxBytes: 16_384,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(bodies.length, 4)
+    assert.equal(bodies.length, 3)
 
     // Reasoning items of every earlier turn reach the wire verbatim (the exact stored item), ahead of that turn's calls.
     const reasoningItems = (body: unknown[]) =>
@@ -311,7 +316,7 @@ describe('WorkerSession overflow accounting', () => {
         sessionId: 'run:w1',
         scratchDir,
         contextWindow: 10_000,
-        role: { kind: 'subworker', brief: 'BRIEF' },
+        role: { kind: 'subworker', duty: 'prover', brief: 'BRIEF' },
       },
       scratch: new WorkerScratch(scratchDir, undefined),
       systemPrompt: 'SYSTEM',

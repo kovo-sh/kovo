@@ -36,7 +36,7 @@ import { ATTORNEY_BASH_TOOL, attorneyBashPiToolOf } from '../engine/coding-swarm
 import { codeGraphStatus } from '../engine/coding-swarm/code-graph-plane.ts'
 import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-shape.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
-import { resolveLiveSandboxReplCapacity } from '../engine/live-adapters.ts'
+import { resolveLiveSandboxReplCapacity } from '../core/budgets/run-safety-budgets-workload.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
 import {
   createTurnDriverSubstrate,

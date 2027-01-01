@@ -96,7 +96,7 @@ function boardHarness(t: TestContext, postSourceLead: (l: RuntimeSourceLead) => 
     board,
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(tmpdir()),
     ledger: { sourceRoutes },
   })
@@ -212,7 +212,7 @@ async function childSession(
   const board = new SwarmBoard(() => {})
   const dir = tempDir(t)
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' },
+    role: { kind: 'subworker', duty: 'prover', brief: '' },
     rt: runtime({
       kernel: testKernelPort({ postSourceLead: l => void durable.push(l.text), ...kernel }),
     }),
@@ -393,11 +393,10 @@ describe('F-24: a reply cut at the output ceiling', () => {
       cut('orders skip the owner '),
       cut('check; refunds skip '),
       { text: 'the tenant check' },
-      { text: 'done' },
     ])
-    assert.equal(result.stopReason, 'finished')
-    assert.deepEqual(durable, [joined, 'done'])
-    assert.equal(result.summary, `${joined}\n\ndone`)
+    assert.equal(result.stopReason, 'budget')
+    assert.deepEqual(durable, [joined])
+    assert.equal(result.summary, joined)
   })
 
   it('a session stopped before the continuation keeps the cut part', async t => {

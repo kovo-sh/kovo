@@ -70,7 +70,7 @@ function brain(view: SynthRequestView): PlannedSynthReply {
       hypothesis: 'a signed-out caller reads a tenant-a object by id',
       script: FORKED_PROOF,
     })
-  return { kind: 'text', label: 'report', text: 'proof round settled' }
+  return call('report', 'end_task', { summary: 'proof round settled' })
 }
 
 interface Row {

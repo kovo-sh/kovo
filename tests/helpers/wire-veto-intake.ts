@@ -109,7 +109,7 @@ export async function postedLeads(t: TestContext, routes: readonly string[]) {
     board: new SwarmBoard(() => assert.fail('nothing is cut')),
     workerId: 'w1',
     area: 'src',
-    role: { kind: 'subworker', brief: 'read handlers' },
+    role: { kind: 'subworker', duty: 'prover', brief: 'read handlers' },
     plane: hostOnlyPlaneOf(dir),
     ledger: { sourceRoutes: new SourceRouteSink() },
   })

@@ -105,7 +105,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       { kind: 'model_authored' },
       { origin: null, route: null, oracle: 'bola' },
     )
-    const rows = boardLeadRows(board.readDeltaSince(0).events)
+    const rows = boardLeadRows(board.leads.rows())
     assert.deepEqual(
       rows.map(({ seq: _seq, ...row }) => row),
       [

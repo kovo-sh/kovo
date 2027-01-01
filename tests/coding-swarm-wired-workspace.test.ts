@@ -46,6 +46,7 @@ import {
 } from '../src/server/engine/worker-shell-pool.ts'
 import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://app.test:8080'
 const BIG_BODY = `HEAD-MARK\n${'y'.repeat(150_000)}\nTAIL-MARK`
@@ -182,7 +183,7 @@ const call = (command: string): SwarmLlmResponse => ({
 
 function scriptedLlm(steps: readonly SwarmLlmResponse[]): SwarmLlmPort {
   let i = 0
-  return {
+  return endsByTask({
     model: 'mock',
     calls: () => i,
     spendUsd: () => 0,
@@ -195,7 +196,7 @@ function scriptedLlm(steps: readonly SwarmLlmResponse[]): SwarmLlmPort {
       }
       return steps[i++] ?? done
     },
-  }
+  })
 }
 
 describe('wired workspace over the production seam bridge', () => {
@@ -222,7 +223,7 @@ describe('wired workspace over the production seam bridge', () => {
       transcript: { recordTurn: t => void transcript.push(t), flush: async () => {} },
     }
     const result = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt: runtime,
       llm: scriptedLlm([
         call(explore),

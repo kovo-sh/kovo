@@ -44,6 +44,7 @@ import {
 } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const SESSION = 's-w1'
@@ -78,7 +79,7 @@ function scriptedLlm(): SwarmLlmPort {
       arguments: JSON.stringify({ command: 'kovo-run', stdin: `console.log(${n})` }),
     },
   })
-  return {
+  return endsByTask({
     model: 'flash-test',
     contextWindow: 200_000,
     calls: () => calls,
@@ -89,7 +90,7 @@ function scriptedLlm(): SwarmLlmPort {
       const finishReason = toolCalls.length > 0 ? 'tool_calls' : 'stop'
       return { text: `turn ${calls}`, toolCalls, finishReason, usage: USAGE, model: 'flash-test' }
     },
-  }
+  })
 }
 
 describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage', () => {
@@ -136,7 +137,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       surface: { read: () => null },
     }
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

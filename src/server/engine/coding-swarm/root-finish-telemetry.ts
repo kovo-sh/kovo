@@ -24,6 +24,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
+import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import {
   renderPersonaAuth401Counts,
   renderPersonaLoginRedirects,
@@ -40,7 +41,7 @@ import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.t
 import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
-import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
+import type { LeadAnchor } from './swarm-board.ts'
 import { renderNamedRows, type namedOpenRowsOf } from './unproved-operations.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -401,26 +402,31 @@ export function renderRootFooterDelta(
 
 /**
  * One `kovo-board lead` note (the `board_leads` footer count + `open_lead` row of a `[worker events]` push): its exact route /
- * oracle anchor and its whole text, readable without the board history. The row is the note as posted: its state (open, claimed, acquitted, confirmed) lives in
- * `BoardLeadLifecycle`, where workers claim leads themselves.
+ * oracle anchor and its whole text, readable without the board history, with who holds it and how often it was claimed. Its
+ * other states (acquitted, confirmed) stay in `BoardLeadLifecycle`, where workers claim leads themselves.
  */
 export interface OpenBoardLead extends LeadAnchor {
   readonly seq: number
   readonly workerId: string
   readonly targetArea: string
   readonly text: string
+  /** The worker holding its claim (left out: nobody does). */
+  readonly claimedBy?: string
+  /** `BoardLeadRow.priorAttempts` (left out: never claimed). */
+  readonly priorAttempts?: number
 }
 
-/** Every `kovo-board lead` note in `events` (board order), as its row without the note's tags (`kind`, `audience`, `authorship`, `input`) and posted path. */
-export function boardLeadRows(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
-  const rows: OpenBoardLead[] = []
-  for (const e of events)
-    if (e.kind === 'note' && e.audience === 'lead') {
-      const { kind: _note, audience: _lead, routePath: _posted, ...posted } = e
-      const { authorship: _by, input: _named, ...row } = posted
-      rows.push(row)
+/** Each of the board's `leads` as its row, without the note's tags (`kind`, `audience`, `authorship`, `input`) and posted path. */
+export function boardLeadRows(leads: readonly BoardLeadRow[]): OpenBoardLead[] {
+  return leads.map(({ lead, state, priorAttempts }) => {
+    const { kind: _note, audience: _lead, routePath: _posted, ...posted } = lead
+    const { authorship: _by, input: _named, ...row } = posted
+    return {
+      ...row,
+      ...(state.kind === 'claimed' ? { claimedBy: state.workerId } : {}),
+      ...(priorAttempts > 0 ? { priorAttempts } : {}),
     }
-  return rows
+  })
 }
 
 /** The spill doc on the run-shared plane (`/kovo-shared/finish-facts.json`, the latest `finish_scan` call). */
