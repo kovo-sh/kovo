@@ -16,7 +16,13 @@ import { CliError } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { DEFAULT_PROVIDER, hostRegions, knownProviders, regionsAt } from '../src/domain.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
-import { FIRST, limitsOf, SECOND as NEXT, THIRD, withModelServer } from './helpers/cli-model-server.ts'
+import {
+  FIRST,
+  limitsOf,
+  SECOND as NEXT,
+  THIRD,
+  withModelServer,
+} from './helpers/cli-model-server.ts'
 import { harness, parkedWindows, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const OTHERS = MODEL_PROVIDERS.filter(({ id }) => id !== 'openrouter')
@@ -798,7 +804,10 @@ for (const [what, limits] of Object.entries(SET))
     test(`${what}: a second OpenRouter key ${way} keeps what the user has set`, async t => {
       const h = await withModelServer(t)
       // The model of the profile does not matter, either, except for the choice of its hosts.
-      await h.edit(h.own, limits.providerRouting ? limits : { ...limits, model: 'moonshotai/kimi-k2' })
+      await h.edit(
+        h.own,
+        limits.providerRouting ? limits : { ...limits, model: 'moonshotai/kimi-k2' },
+      )
       const out = await give(h)
       assert.equal(h.all().length, 2, out.stdout)
       const saved = h.all().find(({ id }) => id !== h.own)
