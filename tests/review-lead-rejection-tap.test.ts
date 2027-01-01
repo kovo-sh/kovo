@@ -66,7 +66,12 @@ test('stored lead export: no severity, superseded and dismissed leads are no lon
   assert.equal(rec.findingId, null)
   assert.equal(rec.leadId, 'l1')
   const { store } = realRunStore(fn => t.after(fn), { runs: ['run-1'] })
-  for (const { exchangeIds, evidence, ...row } of stored)
+  // A finding replaces every lead on its operation, so the replaced one is stored before the others.
+  const replacedFirst = [...stored].sort(
+    (a, b) => Number(a.supersededByFindingId === null) - Number(b.supersededByFindingId === null),
+  )
+  for (const { exchangeIds, evidence, ...lead } of replacedFirst) {
+    const { supersededByFindingId, operatorDisposition, ...row } = lead
     store.db
       .insert(verificationLeads)
       .values({
@@ -75,6 +80,14 @@ test('stored lead export: no severity, superseded and dismissed leads are no lon
         evidenceJson: JSON.stringify(evidence),
       })
       .run()
+    if (operatorDisposition !== 'open')
+      store.setVerificationLeadDisposition('run-1', row.id, operatorDisposition)
+    if (supersededByFindingId === null) continue
+    const { id } = row
+    const at = [row.origin, row.operationKey, supersededByFindingId] as const
+    store.supersedeVerificationLeadByOperation('run-1', ...at, () => true)
+    assert.ok(!store.listVerificationLeadsForRun('run-1').some(l => l.id === id))
+  }
   const reviewed = loadRunReviewedLeads(store, 'run-1', () => true)
   assert.deepEqual(reviewed, { judged: [], sourceEvidenced: [], internalLeadCount: 1 })
 })

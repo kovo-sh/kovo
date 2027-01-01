@@ -10,6 +10,7 @@ import { ProviderFailureError } from '../../runtime/llm/provider.ts'
 import { redact } from '../../redact.ts'
 import { TURN_ERROR_REASON_MAX_CHARS } from '../../run-safety-budgets.ts'
 import { messages } from '../../storage/schema.ts'
+import { OnStep } from '../../storage/step-machine.ts'
 import type { Run } from '../../store.ts'
 import type { CoordinatorTask, ExecReconPlannerHost } from './exec-recon-planner-state.ts'
 
@@ -61,8 +62,7 @@ export function startReconCoordinatorChat(
     item =>
       item.role === 'operator' &&
       !answered.has(item.id) &&
-      item.id !== run.reviewPlan?.goalMessageId &&
-      !item.content.startsWith('Steering hint:'),
+      item.id !== run.reviewPlan?.goalMessageId,
   )
   if (!next) return
 
@@ -75,6 +75,10 @@ export function startReconCoordinatorChat(
   host.coordinator.set(run.id, task)
 
   const detail = host.storage.runDetail(run.id)
+  const isFollowUp = detail.chainSteps.some(step => step.id === next.id)
+  /** False when the operator took the follow-up back while the model was asked. */
+  const settles = (event: OnStep): boolean =>
+    !isFollowUp || host.storage.sendStep(next.id, event).ok
   const history = workerHistory(run, detail.assignments)
   const currentWorkers = detail.assignments.filter(worker => !history.has(worker.id))
   const prompt = coordinatorPrompt({
@@ -114,6 +118,7 @@ export function startReconCoordinatorChat(
       })
       if (!host.currentCoordinator(run.id, task)) return
       host.storage.transaction(() => {
+        if (!settles(OnStep.Answer())) return
         host.storage.message(run.id, run.coordinatorId, 'coordinator', answer, next.id)
         host.storage.event(run.id, 'coordinator.reply', 'The coordinator replied.')
       })
@@ -121,6 +126,7 @@ export function startReconCoordinatorChat(
       if (!host.currentCoordinator(run.id, task)) return
       const cause = coordinatorFailureCause(err, profiles)
       host.storage.transaction(() => {
+        if (!settles(OnStep.Fail())) return
         host.storage.message(
           run.id,
           run.coordinatorId,

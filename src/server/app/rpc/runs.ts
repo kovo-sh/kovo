@@ -89,7 +89,8 @@ async function commandRun({ store, execution }: ActionContext, data: z.output<ty
     assertModelReadyForScan(db)
     await assertScanWorkerLimits()
   }
-  const result = db.command(data, data.action !== 'message' || modelReady(db))
+  const asksModel = data.action === 'message' || data.action === 'inject_hint'
+  const result = db.command(data, !asksModel || modelReady(db))
   const exec = execution()
   exec.wake()
   if (startsRequests(data)) await requireOwnAddresses(exec, data.runId, new AbortController().signal)

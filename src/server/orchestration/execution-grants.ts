@@ -309,19 +309,7 @@ export function grantAuditHook(
         return
       }
       if (fresh.status === 'running' && (action === 'pause_run' || action === 'block_origin')) {
-        if (action === 'pause_run') {
-          ctx.storage.setStatus(fresh, 'paused')
-        } else {
-          for (const st of ctx.storage.listChainSteps(run.id, fresh.goalRevision)) {
-            if (
-              (st.status === 'pending' || st.status === 'ready') &&
-              st.sourceOrigins.length > 0 &&
-              st.sourceOrigins.every(o => o === origin || ctx.broker.isCircuitOpen(o))
-            ) {
-              ctx.storage.updateChainStep(st.id, { status: 'blocked' })
-            }
-          }
-        }
+        if (action === 'pause_run') ctx.storage.setStatus(fresh, 'paused')
         const notifyKey = `${run.id}:${origin}`
         if (!ctx.circuitNotified.has(notifyKey)) {
           ctx.circuitNotified.add(notifyKey)

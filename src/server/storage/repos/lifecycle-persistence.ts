@@ -2,8 +2,8 @@
  * Persisted lifecycle co-transitions and the exhaustive startup crash-recovery contract (`R3-20`).
  *
  *  1. Atomic co-transitions when a run changes status (`paused`, `budget_paused`,
- *     `running`, `stopped`, `failed`, `complete`) — preserving in-flight investigation
- *     steps on pause->resume and enforcing full terminal closure on terminal states.
+ *     `running`, `stopped`, `failed`, `complete`) with full closure of
+ *     everything the run owns on terminal states.
  *  2. Exhaustive startup crash-recovery contract across ALL 7 `RunStatus` values.
  *
  * What happens to the workers is decided by their owner (`assignment-machine.ts`), in the same transaction.
@@ -39,7 +39,8 @@ export interface RunCoTransitionContext {
   /** Tells every worker of the run that is not over; one that ends by it gets `outcome`. */
   sendWorkers: (runId: string, event: OnWorker, outcome: string) => WorkerChanges
   event: (runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) => void
-  refreshReadyChainSteps: (runId: string, goalRevision: number) => void
+  /** Ends every step of the run that still waits for the model. Returns how many there were. */
+  endSteps: (runId: string) => number
 }
 
 /**
@@ -54,11 +55,11 @@ function approvalLeasesTablePresent(client: DatabaseSync): boolean {
 }
 
 /**
- * End-of-run closure, shared by the run's owner and crash recovery: ends its workers, `running` steps, pending approvals and
+ * End-of-run closure, shared by the run's owner and crash recovery: ends its workers, open steps, pending approvals and
  * active leases, and retires its board members. Returns how many rows changed.
  */
 function settleTerminalRunEntities(
-  { client, sendWorkers }: Pick<RunCoTransitionContext, 'client' | 'sendWorkers'>,
+  { client, sendWorkers, endSteps }: Pick<RunCoTransitionContext, 'client' | 'sendWorkers' | 'endSteps'>,
   runId: string,
   terminalStatus: 'stopped' | 'failed' | 'complete',
   now: number,
@@ -66,11 +67,7 @@ function settleTerminalRunEntities(
   const ended = terminalStatus === 'complete' ? OnWorker.RunComplete() : OnWorker.RunStopped()
   const workers = sendWorkers(runId, ended, terminalAssignmentOutcome(terminalStatus))
 
-  const stepChanges = client.prepare(
-    `UPDATE chain_steps
-     SET status = 'canceled', assigned_worker_id = NULL, updated_at = ?
-     WHERE run_id = ? AND status = 'running'`,
-  ).run(now, runId)
+  const steps = endSteps(runId)
 
   const boardChanges = client.prepare(
     `UPDATE board_members
@@ -84,8 +81,8 @@ function settleTerminalRunEntities(
      WHERE run_id = ? AND status = 'pending'`,
   ).run(now, runId)
 
-  let total = workers.canceled
-  for (const { changes } of [stepChanges, boardChanges, approvalChanges]) total += Number(changes)
+  let total = workers.canceled + steps
+  for (const { changes } of [boardChanges, approvalChanges]) total += Number(changes)
   if (approvalLeasesTablePresent(client)) {
     total += Number(client.prepare(
       `UPDATE approval_leases
@@ -102,7 +99,7 @@ function settleTerminalRunEntities(
  */
 export function applyRunStatusCoTransitions(
   ctx: RunCoTransitionContext,
-  run: Pick<Run, 'id' | 'status' | 'goalRevision'>,
+  run: Pick<Run, 'id' | 'status'>,
   nextStatus: RunStatus,
   now = Date.now(),
 ): void {
@@ -125,19 +122,6 @@ export function applyRunStatusCoTransitions(
     case 'budget_paused': {
       ctx.sendWorkers(run.id, OnWorker.RunPaused(), 'Cut off when the run was paused.')
 
-      // Requeue non-parked in-flight investigation steps back to `ready` so pause->resume never drops work.
-      ctx.client.prepare(
-        `UPDATE chain_steps
-         SET status = 'ready', assigned_worker_id = NULL, updated_at = ?
-         WHERE run_id = ? AND goal_revision = ? AND status = 'running'
-           AND NOT EXISTS (
-             SELECT 1 FROM assignments a
-             WHERE a.id = chain_steps.assigned_worker_id
-               AND a.status = 'waiting_approval'
-               AND a.approval_parked_at IS NOT NULL
-           )`,
-      ).run(now, run.id, run.goalRevision)
-
       ctx.client.prepare(
         `UPDATE board_members
          SET state = 'waiting', active_assignment_id = NULL, updated_at = ?
@@ -147,23 +131,6 @@ export function applyRunStatusCoTransitions(
     }
     case 'running': {
       ctx.sendWorkers(run.id, OnWorker.RunResumed(), 'Cut off by a pause: the resumed scan works with new workers.')
-
-      // Preserve any stranded running investigation step on resume by requeuing it to ready.
-      const stepChanges = ctx.client.prepare(
-        `UPDATE chain_steps
-         SET status = 'ready', assigned_worker_id = NULL, updated_at = ?
-         WHERE run_id = ? AND goal_revision = ? AND status = 'running'
-           AND (
-             assigned_worker_id IS NULL
-             OR NOT EXISTS (
-               SELECT 1 FROM assignments a
-               WHERE a.id = chain_steps.assigned_worker_id
-                 AND a.status IN ('running', 'waiting_approval')
-             )
-           )`,
-      ).run(now, run.id, run.goalRevision)
-
-      if (Number(stepChanges.changes) > 0) ctx.refreshReadyChainSteps(run.id, run.goalRevision)
       return
     }
     case 'waiting':
@@ -186,7 +153,6 @@ export interface CrashRecoveryReport {
   pausedRuns: number
   requeuedAssignments: number
   canceledAssignments: number
-  requeuedSteps: number
   closedTerminalRuns: number
   resetBoardMembers: number
   expiredApprovals: number
@@ -198,6 +164,7 @@ export interface CrashRecoveryReport {
 export interface CrashRecoveryContext {
   client: DatabaseSync
   sendWorkers: RunCoTransitionContext['sendWorkers']
+  endSteps: RunCoTransitionContext['endSteps']
   pause: (runId: string) => void
   workspaceId: string
   event: RunCoTransitionContext['event']
@@ -224,7 +191,7 @@ const closeEndedRun = (
 
 function recoverSingleRunRow(
   ctx: CrashRecoveryContext,
-  row: { id: string; status: string; goalRevision: number },
+  row: { id: string; status: string },
   now: number,
   report: CrashRecoveryReport,
   interruptedRunIds: string[],
@@ -244,18 +211,6 @@ function recoverSingleRunRow(
     case 'budget_paused':
     case 'waiting': {
       tellRestarted(ctx, row.id, report)
-      const steps = ctx.client.prepare(
-        `UPDATE chain_steps
-         SET status = 'ready', assigned_worker_id = NULL, updated_at = ?
-         WHERE run_id = ? AND status = 'running'
-           AND NOT EXISTS (
-             SELECT 1 FROM assignments a
-             WHERE a.id = chain_steps.assigned_worker_id
-               AND a.status = 'waiting_approval'
-               AND a.approval_parked_at IS NOT NULL
-           )`,
-      ).run(now, row.id)
-      report.requeuedSteps += Number(steps.changes)
       const members = ctx.client.prepare(
         `UPDATE board_members
          SET state = 'waiting', active_assignment_id = NULL, updated_at = ?
@@ -277,8 +232,8 @@ function recoverSingleRunRow(
 
 /**
  * Idempotent crash-recovery contract covering EVERY `RunStatus`:
- *  - `running`, `paused`, `budget_paused`, `waiting`: tells the workers that Kovo restarted, requeues their `running` chain
- *    steps to `ready` and resets `working` board members. A `running` run is then paused, with an `interrupted` event.
+ *  - `running`, `paused`, `budget_paused`, `waiting`: tells the workers that Kovo restarted and resets `working` board
+ *    members. A `running` run is then paused, with an `interrupted` event.
  *  - `stopped` / `failed` / `complete`: closes what the end of the run should have closed. A fix trial of a `complete` run
  *    outlives that end, so it hears of the restart too.
  *  - Workspace-wide: expires past-due `approval_requests` and `approval_leases`, and reclaims this
@@ -292,7 +247,6 @@ export function reconcilePersistedCrashRecovery(
     pausedRuns: 0,
     requeuedAssignments: 0,
     canceledAssignments: 0,
-    requeuedSteps: 0,
     closedTerminalRuns: 0,
     resetBoardMembers: 0,
     expiredApprovals: 0,
@@ -302,8 +256,8 @@ export function reconcilePersistedCrashRecovery(
   }
 
   const allRuns = ctx.client.prepare(
-    'SELECT id, status, goal_revision AS goalRevision FROM runs WHERE workspace_id = ?',
-  ).all(ctx.workspaceId) as Array<{ id: string; status: string; goalRevision: number }>
+    'SELECT id, status FROM runs WHERE workspace_id = ?',
+  ).all(ctx.workspaceId) as Array<{ id: string; status: string }>
 
   const interruptedRunIds: string[] = []
   for (const row of allRuns) recoverSingleRunRow(ctx, row, now, report, interruptedRunIds)
@@ -353,7 +307,6 @@ export function reconcilePersistedCrashRecovery(
     report.pausedRuns > 0
     || report.requeuedAssignments > 0
     || report.canceledAssignments > 0
-    || report.requeuedSteps > 0
     || report.closedTerminalRuns > 0
     || report.resetBoardMembers > 0
     || report.expiredApprovals > 0
@@ -366,7 +319,6 @@ export function reconcilePersistedCrashRecovery(
       pausedRuns: report.pausedRuns,
       requeuedAssignments: report.requeuedAssignments,
       canceledAssignments: report.canceledAssignments,
-      requeuedSteps: report.requeuedSteps,
       closedTerminalRuns: report.closedTerminalRuns,
       resetBoardMembers: report.resetBoardMembers,
       expiredApprovals: report.expiredApprovals,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { OnStep } from '../src/server/storage/step-machine.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -662,7 +663,7 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
     sourceOrigins: [northstar],
   })
   const worker1 = storage.makeWorker(run1, 'investigation', assetA, step1.title, step1.hypothesis, { stepId: step1.id })
-  storage.updateChainStep(step1.id, { status: 'complete', assignedWorkerId: worker1.id })
+  assert.ok(storage.sendStep(step1.id, OnStep.Answer()).ok)
   placeWorker(storage, worker1.id, { status: 'complete' })
   const fact1 = storage.addFact(run1, worker1, {
     kind: 'endpoint',
@@ -682,7 +683,7 @@ test('transitively taints downstream graph nodes on scope revocation, keeps earl
     stepId: step2.id,
     parentFactIds: [fact1.id],
   })
-  storage.updateChainStep(step2.id, { status: 'complete', assignedWorkerId: worker2.id })
+  assert.ok(storage.sendStep(step2.id, OnStep.Answer()).ok)
   placeWorker(storage, worker2.id, { status: 'complete' })
   const fact2 = storage.addFact(run1, worker2, {
     kind: 'policy_gap',

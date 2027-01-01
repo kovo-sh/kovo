@@ -123,7 +123,7 @@ test('v16 re-keys folded fingerprints from recorded exchanges, once and only whe
   store = new Store(dir)
   assert.deepEqual(
     store.migrationReport.applied.map(a => a.version),
-    [16, 17, 18, 19],
+    [16, 17, 18, 19, 20],
   )
   const read = (id: string) => ({
     ...store.client

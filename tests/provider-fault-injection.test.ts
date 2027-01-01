@@ -23,9 +23,6 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { test } from 'node:test'
 
 import { evaluateTier3Approval, createSafetyJudgeLlmCall } from '../src/server/boundary/transport/approval-judge.ts'
-import {
-  classifyWorkerErrorToStepStatus,
-} from '../src/server/orchestration/assignments/exec-dispatch.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import {
   ProviderFailureError,
@@ -411,18 +408,18 @@ test('R2-13.3: mid-stream drop and stream silence/stall produce typed ProviderFa
 // 3. Single classifier parity across provider.ts and exec-dispatch.ts
 // ============================================================================
 
-test('R2-13.4: single typed classifier drives classifyWorkerErrorToStepStatus and classifyProviderFailure', () => {
-  assert.equal(classifyWorkerErrorToStepStatus(new QuotaExhaustedError('quota gone')), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new ProviderFailureError('429', { kind: 'rate_limited', status: 429 })), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new ProviderFailureError('drop', { kind: 'stream_drop', emitted: true })), 'model_failure')
+test('R2-13.4: one typed classifier tells a failure of the provider from every other error', () => {
+  assert.notEqual(classifyProviderFailure(new QuotaExhaustedError('quota gone')), null)
+  assert.notEqual(classifyProviderFailure(new ProviderFailureError('429', { kind: 'rate_limited', status: 429 })), null)
+  assert.notEqual(classifyProviderFailure(new ProviderFailureError('drop', { kind: 'stream_drop', emitted: true })), null)
   // Structured signals only: SDK `status`, DOM `TimeoutError`, undici/fetch transport codes; prose never classifies.
-  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('slow down'), { status: 429 })), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), 'model_failure')
+  assert.notEqual(classifyProviderFailure(Object.assign(new Error('slow down'), { status: 429 })), null)
+  assert.notEqual(classifyProviderFailure(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), null)
   const fetchReset = new TypeError('fetch failed', { cause: Object.assign(new Error('read'), { code: 'ECONNRESET' }) })
-  assert.equal(classifyWorkerErrorToStepStatus(fetchReset), 'model_failure')
-  assert.equal(classifyWorkerErrorToStepStatus(new Error('OpenRouter 429 rate limit exceeded')), 'infra_failed')
-  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('docker start'), { code: 'ECONNREFUSED' })), 'infra_failed')
-  assert.equal(classifyWorkerErrorToStepStatus(Object.assign(new Error('sandbox exec'), { code: 'EPIPE' })), 'infra_failed')
+  assert.notEqual(classifyProviderFailure(fetchReset), null)
+  assert.equal(classifyProviderFailure(new Error('OpenRouter 429 rate limit exceeded')), null)
+  assert.equal(classifyProviderFailure(Object.assign(new Error('docker start'), { code: 'ECONNREFUSED' })), null)
+  assert.equal(classifyProviderFailure(Object.assign(new Error('sandbox exec'), { code: 'EPIPE' })), null)
 
   const quotaClassified = classifyProviderFailure('The provider quota or credit balance was exhausted.')
   assert.ok(quotaClassified instanceof QuotaExhaustedError)
