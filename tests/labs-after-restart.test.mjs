@@ -15,13 +15,13 @@ import { LAB_COMPOSE_FILE } from '../packages/cli/src/lab-boot.mjs'
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { labRunning } from '../packages/cli/src/lab-helpers.mjs'
 import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
-import { beginStart, labContainers } from '../packages/cli/src/lab-stop.mjs'
+import { beginStart, labContainers, runningLabJobs } from '../packages/cli/src/lab-stop.mjs'
 import { jobDeps, labJobName, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
 import { NONE } from './helpers/lab-docker.mjs'
-import { withJobs } from './helpers/lab-jobs.mjs'
+import { atWork, withJobs } from './helpers/lab-jobs.mjs'
 import { contextOf } from './helpers/two-dockers.mjs'
 
 const HELPERS = ['kovo-egress', 'kovo-ext']
@@ -231,6 +231,29 @@ test('a restore that fails before it begins leaves no half of the lab on, and th
     /disk is full.* Kovo stopped the lab/,
   )
   delete pc.world.starts
+  await up(pc)
+  assert.deepEqual(await pc.stands(), WHOLE)
+})
+
+test('kovo down stops the restore too that another one has started at its end meanwhile, and the next start makes it', async t => {
+  const pc = await computer(t, { hasPolicies: false })
+  await pc.labs.engine.docker(['stop', ...pc.labs.look(pc.project(pc.zoo)).map(({ id }) => id)])
+  let isStarted = false
+  const { runner } = pc.world
+  pc.world.runner = async (...call) => {
+    const isLast = call[1].includes('stop') && JSON.stringify(call[1]).includes(pc.project(pc.shop))
+    if (isLast && !isStarted) {
+      isStarted = true
+      await atWork(t, pc, pc.zoo)
+    }
+    return runner(...call)
+  }
+  const { code, said } = await pc.cli('down')
+  assert.equal(code, 0, said)
+  assert.deepEqual([isStarted, runningLabJobs(pc.home, Date.now())], [true, []])
+  assert.match(said, /zoo/)
+  assert.ok(pc.isMarked(pc.zoo))
+  pc.world.runner = runner
   await up(pc)
   assert.deepEqual(await pc.stands(), WHOLE)
 })

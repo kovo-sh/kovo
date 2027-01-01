@@ -196,7 +196,7 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
  */
 async function endJobsOfOldSandbox(ctx, home) {
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
-  for (const name of new Set([RUNTIME_JOB, START_JOB, ...runningJobs(home, ctx.now())])) {
+  const end = async (/** @type {string} */ name) => {
     const left = readJob(home, name)
     if (left?.kind === 'finished' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
     if ((await discardJob(home, name, port)) === 'outlived')
@@ -204,6 +204,10 @@ async function endJobsOfOldSandbox(ctx, home) {
         hint: 'Wait a minute, then run the same command again.',
       })
   }
+  const running = () => runningJobs(home, ctx.now())
+  for (const name of new Set([RUNTIME_JOB, START_JOB, ...running()])) await end(name)
+  // The restore of a lab that ended meanwhile has started the next one.
+  for (let more = running(); more.length > 0; more = running()) for (const name of more) await end(name)
 }
 
 /** The VM was asked for but /dev/kvm was not usable, and the native fallback has not finished installing. */

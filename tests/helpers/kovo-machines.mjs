@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { arch, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { stopAllJobs } from '../../packages/cli/src/background-job.mjs'
 import { runCli } from '../../packages/cli/src/cli.mjs'
 import { linuxPaths } from '../../packages/cli/src/runtime/linux.mjs'
 import { vmPaths } from '../../packages/cli/src/runtime/linux-vm.mjs'
@@ -82,6 +83,20 @@ export const dockerIn = world => args => {
   return ok(rows.map(row => `${row}\n`).join(''))
 }
 
+/** The real background jobs of this home end: each can start the next one, and would write here after the test. */
+function endJobs(home) {
+  const isAlive = pid => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  // A stand-in for a job can have the process of the test itself.
+  const kill = pid => Math.abs(pid) === process.pid || process.kill(pid, 'SIGKILL')
+  while (stopAllJobs(home, { kill, isAlive }).length > 0);
+}
+
 /**
  * A computer where Kovo was set up in its own sandbox, and runs with a lab. `system(world, homedir)` answers its programs.
  * `world.looks`: false while the look whether that Docker runs, inside the WSL distro, fails.
@@ -93,8 +108,11 @@ export const dockerIn = world => args => {
 export function computer(t, platform, system) {
   t.mock.method(globalThis, 'fetch', async url => assert.fail(`no download expected: ${url}`))
   const homedir = mkdtempSync(join(tmpdir(), 'kovo-down-'))
-  t.after(() => rmSync(homedir, { recursive: true, force: true }))
   const home = join(homedir, '.kovo')
+  t.after(() => {
+    endJobs(home)
+    rmSync(homedir, { recursive: true, force: true, maxRetries: 5 })
+  })
   mkdirSync(home)
   materializeStack(home, { now: Date.now })
   const state = initialSetupState(0)
