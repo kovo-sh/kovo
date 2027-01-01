@@ -294,6 +294,9 @@ export function labOwnerLabelArgs(ownerLabels: Readonly<Record<string, string>>)
   return args
 }
 
+/** The folder that Kovo itself mounts in memory on every lab container it boots; the app never declared it. */
+export const LAB_BOOT_TMPFS_TARGET = '/tmp'
+
 /** Pure builder for the `docker run` argv; exported so security invariants are unit-testable. */
 export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): string[] {
   const imageName = assertSafeLabImageReference(
@@ -325,7 +328,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
   args.push('--user', containerUser, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges')
   args.push(...LOGGED)
   if (input.readOnly !== false) args.push('--read-only')
-  args.push('--tmpfs', '/tmp:rw,nosuid,nodev,size=64m')
+  args.push('--tmpfs', `${LAB_BOOT_TMPFS_TARGET}:rw,nosuid,nodev,size=64m`)
   for (const spec of input.writableTmpfs ?? []) args.push('--tmpfs', spec)
   args.push(
     '--memory',
