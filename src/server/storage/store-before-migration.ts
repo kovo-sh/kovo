@@ -4,6 +4,7 @@
  *
  * - {@link changeStoreForm} saves a whole copy beside the database, then changes the form in one transaction. After a crash
  *   the database has the old form or the new one, never one in between.
+ *   While it is at work it says so in the server's log ({@link StoreChange}): nobody can ask a server that is not healthy yet.
  * - {@link roomFor} is what a start needs of the disk. Only what surely does not fit is refused: the copy, and a finished change that
  *   does not fit into the database file. The most that a change may need is said once one may have failed on it.
  * - {@link lookAtStore} says what a start would meet, and changes nothing.
@@ -146,6 +147,30 @@ class NoRoomForLogError extends Error {
     this.name = 'NoRoomForLogError'
   }
 }
+
+/**
+ * How far a change of the form is. `over`: it is done, or was given up. `packages/cli/src/server-refusal.mjs` reads the last one of the
+ * server's start, so a server that was killed in the change needs no other word.
+ */
+type StoreChange =
+  | { readonly stage: 'copy' | 'over' }
+  | { readonly stage: 'change'; readonly step: number; readonly of: number }
+
+/** One line on stderr. Node writes it before it goes on, also when the log is a pipe. */
+const tell = (change: StoreChange): void =>
+  console.error(JSON.stringify({ code: 'DATABASE_CHANGE', ...change }))
+
+/** The steps that are still to come after `form`, each of which first says that it begins. */
+const toldSteps = (steps: readonly MigrationStep[], form: number): MigrationStep[] =>
+  steps
+    .filter(({ version }) => version > form)
+    .map((step, index, { length }) => ({
+      ...step,
+      up(context) {
+        tell({ stage: 'change', step: index + 1, of: length })
+        step.up(context)
+      },
+    }))
 
 const freeBytesOf: FreeBytes = directory => {
   const { bavail, bsize } = statfsSync(directory)
@@ -340,7 +365,24 @@ export function changeStoreForm(
 ): MigrationRunReport {
   const form = pragma(client, 'user_version')
   if (form >= (steps.at(-1)?.version ?? 0)) return runSqliteMigrations(client, steps)
-  if (hasContent(client)) saveCopy(client, path, form, freeBytes)
+  if (!hasContent(client)) return changeForm(client, path, form, steps, freeBytes)
+  tell({ stage: 'copy' })
+  try {
+    saveCopy(client, path, form, freeBytes)
+    return changeForm(client, path, form, toldSteps(steps, form), freeBytes)
+  } finally {
+    tell({ stage: 'over' })
+  }
+}
+
+/** The change itself, in one transaction. */
+function changeForm(
+  client: DatabaseSync,
+  path: string,
+  form: number,
+  steps: readonly MigrationStep[],
+  freeBytes: FreeBytes,
+): MigrationRunReport {
   withBusyRetry(() => client.exec('BEGIN EXCLUSIVE'))
   try {
     const report = runSqliteMigrations(client, steps)
