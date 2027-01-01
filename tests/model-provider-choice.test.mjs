@@ -2,21 +2,21 @@
 // OpenRouter, is refused in the provider's name, and nothing about OpenRouter's credit is said. A later change switches the old model
 // off. Hermetic: the setup harness with temp homes, and one stand-in for the providers and the Kovo server; every key is made up.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 import { startDetachedNode } from '../packages/cli/src/detached-process.mjs'
 import { refusedCalls } from '../packages/cli/src/model-in-use.mjs'
 import { MODEL_PROVIDERS, OTHER_PROVIDERS } from '../packages/cli/src/model-providers.mjs'
-import { offersRegion } from '../packages/cli/src/model-region.mjs'
+import { nextRegion, offersRegion } from '../packages/cli/src/model-region.mjs'
 import { promptOpenRouterKey } from '../packages/cli/src/openrouter-auth.mjs'
 import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
-import { resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
+import { initialSetupState, resetKeepingAnswers } from '../packages/cli/src/setup-state.mjs'
 import { CliError } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { DEFAULT_PROVIDER, hostRegions, knownProviders, regionsAt } from '../src/domain.ts'
 import { withCodeSignIn } from './helpers/code-sign-in.mjs'
-import { limitsOf, SECOND as NEXT, THIRD, withModelServer } from './helpers/cli-model-server.ts'
+import { FIRST, limitsOf, SECOND as NEXT, THIRD, withModelServer } from './helpers/cli-model-server.ts'
 import { harness, parkedWindows, waitingSignIn } from './helpers/cli-setup-harness.ts'
 
 const OTHERS = MODEL_PROVIDERS.filter(({ id }) => id !== 'openrouter')
@@ -696,7 +696,7 @@ test('a browser sign-in after a lost key is taken up by the next plain call, whi
   const report = { kind: 'saved', pid: process.pid, sink: 'save', profile }
   mkdirSync(runDir(h.home), { recursive: true })
   writeFileSync(join(runDir(h.home), 'openrouter-signin.json'), JSON.stringify(report))
-  h.setup.browserSignIn = async () => h.model
+  h.setup.browserSignIn = async () => ({ ...h.model, said: [] })
   const out = await h.agent()
   assert.equal(out.data.complete, true, out.stdout)
   assert.match(out.data.message, /stays in Kovo, switched off\./)
@@ -797,8 +797,8 @@ for (const [what, limits] of Object.entries(SET))
   for (const [way, give] of Object.entries(WAYS))
     test(`${what}: a second OpenRouter key ${way} keeps what the user has set`, async t => {
       const h = await withModelServer(t)
-      // The model of the profile does not matter, either.
-      await h.edit(h.own, { ...limits, model: 'moonshotai/kimi-k2' })
+      // The model of the profile does not matter, either, except for the choice of its hosts.
+      await h.edit(h.own, limits.providerRouting ? limits : { ...limits, model: 'moonshotai/kimi-k2' })
       const out = await give(h)
       assert.equal(h.all().length, 2, out.stdout)
       const saved = h.all().find(({ id }) => id !== h.own)
@@ -879,7 +879,8 @@ test('away and back without a note of the model, or when it was deleted: the one
 test('a model that the user added and ranked first is not the one a second key replaces, and stays on', async t => {
   const h = await withModelServer(t)
   await h.edit(h.own, { region: 'eu' })
-  const mine = await h.add(h.own, { name: 'Mine', region: 'us', priority: 900 })
+  const other = { model: 'moonshotai/kimi-k2', region: 'us', priority: 900 }
+  const mine = await h.add(h.own, { name: 'Mine', ...other })
   const out = await h.pipe(NEXT)
   done(out)
   assert.deepEqual(regionsOn(h), ['us', 'eu'], out.stdout)
@@ -1024,5 +1025,244 @@ test('a server that does not say in which region a model may run gets no key, an
     h.answers.listModels = now
     done(await h.run([]))
     assert.deepEqual(regionsOn(h), ['eu'])
+  }
+})
+
+// No region widens without a word: whichever way setup goes over to another key or model.
+
+const TOGETHER = ['--model-provider', 'together']
+const OPENROUTER = ['--model-provider', 'openrouter']
+/** The sentence `said` was there before the server changed anything. */
+const saidFirst = (h, said) => {
+  const changes = h.events.findIndex(event => ['saveModel', 'toggleModelProfile'].includes(event))
+  const at = h.events.findIndex(event => said.test(event))
+  assert.ok(at !== -1 && at < changes, `${said}: ${h.events.join(' | ')}`)
+}
+
+test('the region of the next model, for each region before, at its provider, offered and asked', () => {
+  const [US, NO_REGION] = ['together', 'deepinfra']
+  // In use | at the new provider | also switched off | new provider | expected; `!`: and setup says what is lost.
+  const rows = `
+    any - - openrouter any | any - - together any | any - - deepinfra any
+    any any - openrouter any | any any - together any | any any - deepinfra any
+    any us - openrouter us | any us - together us | any eu - openrouter eu
+    us - - openrouter us | us - - together us | us - - deepinfra any!
+    us any - openrouter us | us any - together us | us any - deepinfra any!
+    us us - openrouter us | us us - together us | us eu - openrouter us
+    eu - - openrouter eu | eu - - together any! | eu - - deepinfra any!
+    eu any - openrouter eu | eu any - together any! | eu any - deepinfra any!
+    eu us - openrouter eu | eu us - together us! | eu eu - openrouter eu
+    any - us openrouter us | any - us together us | any - us deepinfra any!
+    any - eu openrouter eu | any - eu together any! | any - eu deepinfra any!
+    us - eu openrouter us | us - eu together us | us - eu deepinfra any!
+    eu - us openrouter eu | eu - us together us! | eu - us deepinfra any!
+    any us eu openrouter us | any any eu openrouter eu | any any us together us`
+    .split(/[\n|]/)
+    .filter(row => row.trim() !== '')
+    .map(row => row.trim().split(' '))
+  assert.equal(rows.length, 42)
+  for (const [used, there, other, provider, expected] of rows) {
+    const { endpoint, model } = MODEL_PROVIDERS.find(({ id }) => id === provider)
+    const elsewhere = { endpoint: 'https://models.example.test/v1', model: 'mine', enabled: true }
+    const saved = { id: 'there', endpoint, model, enabled: false, region: there }
+    const models = [
+      { id: 'used', ...elsewhere, region: used },
+      ...(there === '-' ? [] : [saved]),
+      ...(other === '-' ? [] : [{ id: 'other', ...elsewhere, region: other }]),
+    ]
+    const next = (region, asked) => {
+      const place = { provider, region, ...asked }
+      const state = { ...initialSetupState(0), modelProvider: place }
+      return nextRegion(models, there === '-' ? undefined : saved, place, state)
+    }
+    const what = `${used} ${there} ${other} ${provider}`
+    const { region, said } = next('any')
+    assert.equal(`${region}${said === null ? '' : '!'}`, expected, what)
+    assert.ok(used === 'any' || region === used || said !== null, `${what}: wider in silence`)
+    if (provider === NO_REGION) continue
+    assert.deepEqual(next('any', { isAsked: true }), { region: 'any', said: null }, what)
+    if (provider === US)
+      assert.deepEqual(next('us', { isAsked: true }), { region: 'us', said: null }, what)
+  }
+})
+
+for (const [way, go] of Object.entries({
+  'a new key': (h, to) => h.pipe(THIRD, ...to),
+  'no new key': (h, to) => h.run(to),
+})) {
+  test(`to an older model with ${way}: the region limit of the model in use goes with it`, async t => {
+    const h = await withModelServer(t, TOGETHER)
+    done(await h.pipe(NEXT, ...OPENROUTER))
+    await h.edit(h.on()[0].id, { region: 'us' })
+    const out = await go(h, TOGETHER)
+    done(out)
+    assert.deepEqual(regionsOn(h), ['us'])
+    assert.match(out.data.message, /Kovo uses Together in the United States now\./)
+    assert.equal(h.state().steps.model_key.details.region, 'us')
+  })
+
+  test(`to an older model with ${way}: a region the user had asked for goes with it`, async t => {
+    const h = await withModelServer(t)
+    done(await h.pipe(NEXT, ...TOGETHER, '--model-region', 'us'))
+    done(await go(h, OPENROUTER))
+    assert.deepEqual(regionsOn(h), ['us'])
+  })
+
+  test(`with ${way} after a switch in the dashboard: the model that is on counts, not the one setup has noted`, async t => {
+    const h = await withModelServer(t, TOGETHER)
+    done(await h.pipe(NEXT, '--model-provider', 'deepinfra'))
+    const [{ id: deepinfra }] = h.on()
+    const { endpoint, model, protocol } = MODEL_PROVIDERS[0]
+    const like = { endpoint, model, protocol, key: FIRST }
+    await h.add(h.own, { name: 'EU', ...like, region: 'eu' })
+    h.toggle(deepinfra, false)
+    h.events.length = 0
+    const out = await go(h, TOGETHER)
+    done(out)
+    assert.deepEqual(regionsOn(h), ['any'])
+    assert.match(out.data.message, /Together has no choice of hosts in the EU,/)
+    saidFirst(h, /hosts in the EU/)
+  })
+}
+
+test('after `--reset` the model that is on gives a new key its limits, not an older one there', async t => {
+  const h = await withModelServer(t, TOGETHER)
+  await h.edit(h.own, { retention: 'allowed' })
+  done(await h.pipe(NEXT, ...TOGETHER, '--model-region', 'us'))
+  await h.edit(h.on()[0].id, { retention: 'none' })
+  await h.pipe(THIRD, '--reset', '--app-current', ...TOGETHER)
+  assert.equal(h.all().length, 3)
+  assert.deepEqual(h.on().map(limitsOf), [{ ...DEFAULTS, region: 'us' }])
+})
+
+test('the model of setup is deleted: a new key keeps the region of the one the user added', async t => {
+  const h = await withModelServer(t, TOGETHER)
+  const mine = await h.add(h.own, { name: 'Mine', region: 'us' })
+  h.remove(h.own)
+  done(await h.pipe(THIRD))
+  assert.deepEqual(regionsOn(h), ['us'])
+  assert.equal(h.find(mine).enabled, false)
+})
+
+test('no model of setup yet, and the user added one in the EU: going to a provider without that choice says so', async t => {
+  const h = await withModelServer(t)
+  await h.add(h.own, { name: 'Mine', model: 'moonshotai/kimi-k2', region: 'eu' })
+  h.remove(h.own)
+  rmSync(h.stateFile)
+  done(await h.run(['--skip-model-key', '--app-current']))
+  h.events.length = 0
+  done(await h.pipe(NEXT, '--model-provider', 'deepinfra'))
+  saidFirst(h, /DeepInfra has no choice of hosts in the EU,/)
+})
+
+test('`--model-region` is compared with the model in use, which the dashboard has moved since', async t => {
+  for (const [asked, moved] of [
+    ['us', 'any'],
+    ['any', 'us'],
+  ]) {
+    const h = await withModelServer(t, [...TOGETHER, '--model-region', asked])
+    const mine = await h.add(h.own, { name: 'Mine', model: 'mine' })
+    await h.edit(h.own, { region: moved })
+    const out = await h.run(['--model-region', asked])
+    done(out)
+    assert.equal(h.find(h.own).region, asked)
+    assert.ok(h.find(mine).enabled, 'no change of provider')
+    assert.doesNotMatch(out.data.message, LOST)
+    // Asked again, there is nothing to change.
+    h.events.length = 0
+    done(await h.run(['--model-region', asked]))
+    assert.ok(!h.events.includes('saveModel'))
+  }
+})
+
+for (const [what, first] of [
+  ['OpenRouter', []],
+  ['Together', TOGETHER],
+])
+  test(`from ${what}, a key for Together that waits: \`us\` of an older Kovo was asked for, \`any\` was not`, async t => {
+    for (const [wish, line, moved] of [
+      [['--model-region', 'us'], 'together us', 'any'],
+      [[], 'together any', 'us'],
+    ]) {
+      const h = await withModelServer(t, first)
+      await h.edit(h.own, { region: moved })
+      const { saveOpenRouter: save } = h.setup
+      // An outage while the key comes in.
+      const outage = { kind: 'blocked', reason: 'No answer.', remediation: [], answered: false }
+      h.setup.saveOpenRouter = async () => outage
+      await h.pipe(NEXT, ...TOGETHER, ...wish)
+      h.setup.saveOpenRouter = save
+      const file = pendingKeyFile(h.home)
+      const record = readFileSync(file, 'utf8')
+      const head = record.split('\n', 1)[0]
+      assert.equal(head, `${line} ${wish.length === 0 ? 'noted' : 'asked'}`)
+      writeFileSync(file, record.replace(head, line))
+      done(await h.run([]))
+      assert.deepEqual(regionsOn(h), ['us'])
+    }
+  })
+
+test('a region setup has only noted is no wish when the key waits: the one set in the dashboard since counts', async t => {
+  const h = await withModelServer(t, [...TOGETHER, '--model-region', 'us'])
+  await h.edit(h.own, { region: 'any' })
+  done(await h.pipe(NEXT))
+  assert.deepEqual(regionsOn(h), ['any'])
+})
+
+test('a key saved by the sign-in, or whose save got no answer, does not stay on beside the next one', async t => {
+  const signedIn = await withModelServer(t)
+  assert.equal((await signedIn.signIn()).kind, 'saved')
+  done(await signedIn.pipe(THIRD))
+
+  const cutOff = await withModelServer(t)
+  const { saveModel: save } = cutOff.answers
+  cutOff.answers.saveModel = async data => {
+    await save(data)
+    throw new Error('socket hang up')
+  }
+  await cutOff.pipe(NEXT)
+  assert.equal(cutOff.on().length, 2)
+  cutOff.answers.saveModel = save
+  done(await cutOff.run([]))
+
+  for (const h of [signedIn, cutOff]) assert.deepEqual([h.all().length, h.on().length], [3, 1])
+})
+
+for (const [way, give] of Object.entries({
+  ...WAYS,
+  'from the browser sign-in': async h => {
+    await away(h)
+    await h.run([...OPENROUTER, '--model-key'])
+    await h.signIn()
+    h.setup.browserSignIn = undefined
+    return h.run([])
+  },
+}))
+  test(`hosts chosen for another AI model are not used with a second key ${way}, and setup says so`, async t => {
+    const h = await withModelServer(t)
+    await h.edit(h.own, { ...SET.everything, model: 'moonshotai/kimi-k2' })
+    h.events.length = 0
+    const out = await give(h)
+    done(out)
+    assert.deepEqual(h.on().map(limitsOf), [{ ...SET.everything, providerRouting: null }])
+    const said = /The single hosts you chose for moonshotai\/kimi-k2 are not used with the new key,/
+    assert.match(out.data.message, said)
+    // The sign-in saves in the background, so there the next call is the first that can say it.
+    if (way !== 'from the browser sign-in') saidFirst(h, said)
+  })
+
+test('after a reinstall without the key of before, setup says that the other saved model has no region limit', async t => {
+  for (const [region, isSaid] of [
+    ['any', true],
+    ['eu', false],
+  ]) {
+    const h = await withModelServer(t)
+    await h.edit(h.own, { region: 'eu' })
+    await h.add(h.own, { name: 'Other', key: THIRD, region })
+    h.loseKey(h.own)
+    resetKeepingAnswers(h.home, Date.now(), false)
+    const out = await h.run([])
+    assert.match(out.data.message, /Kovo uses the OpenRouter key that an earlier install saved/)
+    assert.equal(/"Other" is not limited to hosts in the EU,/.test(out.data.message), isSaid)
   }
 })

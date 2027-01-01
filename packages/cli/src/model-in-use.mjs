@@ -5,9 +5,9 @@
 // keys, switched off, so going back needs no key.
 import { redactText } from './fix-prompt.mjs'
 import {
-  keyName, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace, samePlace,
+  keyName, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace,
 } from './model-providers.mjs'
-import { isOwn, knownProfile, lostLimit, modelAt, modelInUse, withUsedModel } from './model-region.mjs'
+import { isSamePlace, knownProfile, modelAt, modelInUse, nextRegion, replacedModels, withUsedModel } from './model-region.mjs'
 import { rpcCall } from './rpc.mjs'
 import { completed, failed, localConnection, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { loadSetupState, saveSetupState } from './setup-state.mjs'
@@ -40,7 +40,7 @@ export const enableModel = (ctx, conn, profileId, enabled) => rpcCall(ctx, conn,
 
 /**
  * Switch `saved` on in another region, with the key it has. The server makes a test call there first; it knows the price.
- * @param {object} ctx @param {any} conn @param {SavedModel} saved @param {ModelPlace['region']} region @returns {Promise<unknown>}
+ * @param {object} ctx @param {any} conn @param {SavedModel} saved @param {string} region @returns {Promise<unknown>}
  */
 export function moveModel(ctx, conn, saved, region) {
   const { id, providerId, name, model, priority, contextWindow, maxTokens, thinkingLevel, roleAffinity } = saved
@@ -104,8 +104,8 @@ export async function lostKeys(ctx, conn, deps) {
 }
 
 /**
- * Go over to a model the server has at `place` already; null: it has none with a key that works, so a key is needed. The model
- * stays in its region, unless the user asks for another one.
+ * Go over to a model the server has at `place` already; null: it has none with a key that works, so a key is needed. It runs in the
+ * region that {@link nextRegion} says.
  * @param {any} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {ModelPlace} place
  * @param {ModelPorts} deps @param {(text: string) => void} say
  */
@@ -116,12 +116,11 @@ export async function switchToSaved(ctx, home, state, place, deps, say) {
   const known = knownProfile(state, place.provider)
   const saved = modelAt(models.filter(model => model.id === known || !hasLostKey(lost, model)), place, state)
   if (saved === undefined || hasLostKey(lost, saved)) return null
-  const limit = lostLimit(models, place, state)
-  if (limit !== null) say(limit)
-  const at = place.isAsked ? place : (placeOfModel(saved) ?? place)
+  const { region, said } = nextRegion(models, saved, place, state)
+  if (said !== null) say(said)
   const conn = localConnection(ctx, home)
   try {
-    if (placeOfModel(saved)?.region !== at.region) await deps.moveModel(ctx, conn, saved, place.region)
+    if (saved.region !== region) await deps.moveModel(ctx, conn, saved, region)
     else if (!saved.enabled) await deps.enableModel(ctx, conn, saved.id, true)
   } catch (error) {
     if (!(error instanceof CliError)) throw error
@@ -133,27 +132,24 @@ export async function switchToSaved(ctx, home, state, place, deps, say) {
   }
   return completed({
     ...{ source: 'saved_before', profileId: saved.id, profileName: saved.name, model: saved.model },
-    ...{ credit: { kind: 'ok', balanceUsd: null }, ...placeRecord(at) },
+    ...{ credit: { kind: 'ok', balanceUsd: null }, ...placeRecord({ provider: place.provider, region: region === 'us' ? 'us' : 'any' }) },
   })
 }
 
 /**
  * After the key step has saved or found the model of `details`: when that was a change of provider, or the first one and the user asked
  * for it, switch every other model off and say so. A new key for the provider in use, which can be the one before a reinstall or a
- * reset that kept Kovo's data, switches off only the model that setup had added for a key before: the user may have added the others.
+ * reset that kept Kovo's data, switches off only what it takes the place of ({@link replacedModels}).
  * Which model was in use at the provider of before is noted, for the way back.
  * @param {any} ctx @param {string} home @param {import('./setup-state.mjs').SetupState} before the state the step began with
- * @param {Record<string, unknown>} details @param {boolean} isAsked the user asked for the region: else another one than setup has noted is
- *   from the dashboard, and no change of theirs now
+ * @param {Record<string, unknown>} details @param {boolean} isAsked the user asked for the region
  * @param {ModelPorts} deps @param {(text: string) => void} say
  */
 export async function useOnly(ctx, home, before, details, isAsked, deps, say) {
   const now = recordedPlace(details)
   const last = placeInUse(before)
-  // Without a wish, a first key is of OpenRouter.
-  const isSame = last === null
-    ? before.modelProvider === undefined && samePlace(OPENROUTER_PLACE, now)
-    : last.provider === now.provider && (!isAsked || last.region === now.region)
+  const place = isAsked ? { ...now, isAsked } : now
+  const isSame = isSamePlace(place, before)
   // Without a new key nothing took the place of another.
   if (isSame && details.source === 'saved_before') return
   const { name } = providerAt(now)
@@ -166,13 +162,8 @@ export async function useOnly(ctx, home, before, details, isAsked, deps, say) {
     const usedAt = used && placeOfModel(used)?.provider
     if (!isSame && usedAt && usedAt !== now.provider)
       saveSetupState(home, withUsedModel(loadSetupState(home, ctx.now()), usedAt, used.id))
-    const others = all.filter(({ enabled }) => enabled)
-    const there = others.filter(model => placeOfModel(model)?.provider === now.provider)
-    // The user can have given the one of the key before another model. Setup does not know it after a reset.
-    const known = there.filter(({ id }) => id === knownProfile(before, now.provider))
-    const replaced = known.length > 0 ? known : there.filter(isOwn)
     const gone = (await lostKeysOfAll(ctx, home, deps)).filter(isGone)
-    for (const model of isSame ? replaced : others) {
+    for (const model of replacedModels(all, place, before)) {
       await deps.enableModel(ctx, localConnection(ctx, home), model.id, false)
       ;(hasLostKey(gone, model) ? offWithoutKey : off).push(`"${model.name}"`)
     }

@@ -184,7 +184,7 @@ export function harness(t: TestContext, platform = 'linux') {
     ): Promise<Record<string, unknown>> => {
       if (options?.sink === 'stage') return { kind: 'staged' }
       calls.push('model_key')
-      return model
+      return { ...model, said: [] }
     },
     // Windows keeps no OPENROUTER_API_KEY for the user.
     windowsUserKey: async () => '',

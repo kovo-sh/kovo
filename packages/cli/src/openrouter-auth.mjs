@@ -32,7 +32,7 @@ import {
   placeRecord,
   providerAt,
 } from './model-providers.mjs'
-import { keptLimits, lostLimit } from './model-region.mjs'
+import { keptLimits } from './model-region.mjs'
 import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
@@ -665,15 +665,15 @@ async function checkOtherKey(ctx, { key, source, answer }, place) {
 export async function saveOpenRouter(ctx, conn, prepared, { state, say }) {
   const { key, source, credit, place = OPENROUTER_PLACE } = prepared
   const { name } = providerAt(place)
-  /** @type {(ReturnType<typeof modelProfile> & ReturnType<typeof keptLimits>) | undefined} */
+  /** @type {(ReturnType<typeof modelProfile> & ReturnType<typeof keptLimits>['limits']) | undefined} */
   let profile
   let saved
   try {
     const models = await rpcCall(ctx, conn, 'listModels', undefined)
     if (!Array.isArray(models)) throw new CliError('The server does not say which AI models it has.')
-    profile = { ...modelProfile(place), ...keptLimits(models, place, state) }
-    const lost = lostLimit(models, place, state)
-    if (lost !== null) say(lost)
+    const { limits, said } = keptLimits(models, place, state)
+    profile = { ...modelProfile(place), ...limits }
+    said.forEach(say)
     saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, key, enabled: true })
   } catch (error) {
     const failure = error instanceof RpcError ? error.failure : null

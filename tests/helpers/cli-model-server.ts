@@ -11,6 +11,7 @@ import {
   recordProviderKeyFailureOn,
 } from '../../src/server/runtime/llm/model-providers.ts'
 import {
+  deleteModelProfile,
   listModelProfiles,
   saveModelProfile,
   setModelProfileEnabled,
@@ -71,6 +72,8 @@ export async function withModelServer(t: TestContext, first: string[] = []) {
     try {
       said = { result: await answers[name]!(data) }
     } catch (error) {
+      // The connection is lost after the server has done its work.
+      if ((error as Error).message === 'socket hang up') throw error
       said = { error: { message: (error as Error).message } }
     }
     return { status: 200, headers: {}, text: JSON.stringify(encodePayload(said).t) }
@@ -122,6 +125,7 @@ export async function withModelServer(t: TestContext, first: string[] = []) {
     return (await saveModelProfile(data, store, offline, now)).id
   }
   const toggle = (id: string, enabled: boolean) => setModelProfileEnabled(id, enabled, store, now)
+  const remove = (id: string) => deleteModelProfile(id, store)
   /** The provider refuses the key of this model. */
   const loseKey = (id: string) =>
     recordProviderKeyFailureOn(store, find(id).providerId, 'auth', 'HTTP 401: no such key')
@@ -130,7 +134,7 @@ export async function withModelServer(t: TestContext, first: string[] = []) {
   assert.equal(done.data.complete, true, done.stdout)
   const own = all()[0]!.id
   const state = () => JSON.parse(readFileSync(h.stateFile, 'utf8'))
-  const edits = { edit, add, toggle, loseKey }
+  const edits = { edit, add, toggle, remove, loseKey }
   return { ...h, run, pipe, signIn, state, all, on, find, own, ...edits, answers, events, store }
 }
 

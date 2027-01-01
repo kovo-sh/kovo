@@ -16,7 +16,7 @@ import {
   aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfCall, placeOfModel, placeRecord, providerAt,
   recordedPlace, untestedNote, wantedPlace,
 } from './model-providers.mjs'
-import { withUsedModel } from './model-region.mjs'
+import { lostRegion, modelAt, modelInUse, withUsedModel } from './model-region.mjs'
 import { keyPromptCommand, typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState, signInNow } from './openrouter-signin.mjs'
 import { askedLater, settleReport, SIGN_IN } from './reports.mjs'
@@ -65,7 +65,8 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
   if (state.keptKey === undefined) return null
   // One at an address the user named in the dashboard is not setup's to judge.
   const lost = await lostKeysOfAll(ctx, home, deps)
-  const usable = (await savedModels(ctx, home, deps))
+  const models = await savedModels(ctx, home, deps)
+  const usable = models
     .filter(model => model.enabled && placeOfModel(model) !== null && !hasLostKey(lost, model))
   const same = usable.some(({ id }) => id === state.keptKey?.profileId)
   const wanted = recordedPlace(state.keptKey).provider
@@ -77,6 +78,8 @@ export async function keptKeyOutcome(ctx, home, state, deps, say) {
     ...placeRecord(placeOfModel(other) ?? OPENROUTER_PLACE),
   }
   const details = same ? state.keptKey : added
+  const limit = same ? null : lostRegion(modelInUse(models, state)?.region, other.region)
+  if (limit !== null) say(`The AI model "${other.name}" is not limited to ${limit}, as the one before is.`)
   say(usesKey(recordedPlace(details), 'that an earlier install saved', details.credit))
   return completed({ ...details, source: 'kept' })
 }
@@ -228,6 +231,11 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
     const asks = ['model-provider', 'model-region', 'model-key', 'found-key'].some(flag => flags[flag] !== undefined)
     return asks || (await savedBySignIn(ctx, home, state, deps, 'save'))
   }
+  if (flags['model-region'] !== undefined) {
+    // The user can have changed it in the dashboard since setup noted it.
+    const used = modelAt(await savedModels(ctx, home, deps), wantedPlace(state), state)
+    if (used !== undefined && used.region !== flags['model-region']) return true
+  }
   if (creditWarning(state) !== null && (flags['model-key'] || declined)) return true
   if (flags['found-key'] === 'yes')
     return 'key' in (await keyThere(ctx, state, deps, { passed: passedAfterYes(state), kept: false, asks: true }))
@@ -334,7 +342,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   let kept = state.keptKey !== undefined && !chosen && !flags['model-key'] && !declines
   // Only a server with data of before can have a model there.
   const hasModels = isPassed(state.steps.model_key) || state.keptKey !== undefined
-  if (chosen && hasModels && sink === 'save' && !signedIn && !another) {
+  if ((chosen || flags['model-region'] !== undefined) && hasModels && sink === 'save' && !signedIn && !another) {
     const switched = await switchToSaved(ctx, home, state, place, deps, say)
     if (switched !== null) return { kind: 'outcome', outcome: switched, isAsked: place.isAsked }
   }
@@ -439,6 +447,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   })
   // The user brings the code into the chat, as they answer a question.
   if ('way' in signed && signed.way === 'code') return { ...ends(signed), kind: 'question' }
+  if (signed.kind === 'ready') signed.said.forEach(say)
   if (signed.kind !== 'staged') return ends(signed)
   // The link was from before the server ran, and the user has just used it.
   if (sink === 'save') return takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say, isGone })
