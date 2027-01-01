@@ -266,7 +266,8 @@ describe('recursive O_NOFOLLOW sentinel tree snapshot', () => {
         '--input-type=module',
         '--eval',
         `import { snapshotFsSentinelTree } from ${JSON.stringify(module.href)}
-         const snap = snapshotFsSentinelTree(process.argv[1], { maxCanonicalExpectedBytes: ${BOUND}, nonce: '${NONCE}', inUserns: () => null })
+         const snap = snapshotFsSentinelTree(process.argv[1], {
+           maxCanonicalExpectedBytes: ${BOUND}, nonce: '${NONCE}', inUserns: () => null })
          console.log(JSON.stringify(snap))`,
         drop,
       ],
