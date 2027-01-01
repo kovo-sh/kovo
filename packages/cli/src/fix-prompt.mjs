@@ -2,8 +2,6 @@
 // secret-redacted structured facts, a redacted cURL reproduction, and a Markdown fix brief for
 // coding agents. No I/O: every input is plain data from the `runData` Web-RPC projection.
 import { LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
-import { maskNamedLiterals } from './named-literals.mjs'
-import { maskSettings } from './settings-values.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, redactSecrets } from './util.mjs'
 
@@ -11,7 +9,6 @@ export const SEVERITY_RANK = Object.freeze({ informational: 0, low: 1, medium: 2
 const REDACTED = '[redacted]'
 // Render caps for the MCP fix brief; every list cut below leaves an explicit omission marker.
 const MAX_TEXT = 2_000 // kovo-cap: render:lane=mcp-fix-brief
-const MAX_SNIPPET = 1_500 // kovo-cap: render:lane=mcp-fix-brief
 const MAX_BODY = 2_048 // kovo-cap: render:lane=mcp-fix-brief
 const MAX_CURL_STEPS = 4 // kovo-cap: render:lane=mcp-fix-brief
 const MAX_VALUE_ITEMS = 50 // kovo-cap: render:lane=mcp-fix-brief
@@ -54,7 +51,7 @@ const FIELD_VALUE_RE = /"[^"\r\n]*"?|'[^'\r\n]*'?|[^\r\n"'<>)\]}]+/y
 // Kept: a value that starts with a placeholder (`[redacted]`, `[persona:…]`), so a second pass is a no-op, and no value at all.
 const KEPT_VALUE_RE = /["']?\[|(?:null|true|false)\b/y
 // These names are also words of a sentence: in "Kovo could not save the key: HTTP 500" a reason follows, not a key.
-const NOUN_NAME_RE = /^(?:key|token|secret|password|session|signature|credentials?)$/i
+const NOUN_NAME_RE = /^(?:key|token|secret|password|session|signature|credentials?|auth)$/i
 // The first word after such a noun; it is masked when it looks like a token.
 const SENTENCE_VALUE_RE = /["']?([A-Za-z0-9._~+/=-]{6,})[^\s"'<>)\]},;]*/y
 const AUTH_SCHEME_RE = /\b((?:Bearer|Basic|Token|Digest)\s+)([A-Za-z0-9._~+/=-]{6,})/gi
@@ -204,29 +201,18 @@ const INTERPOLATION_RE = /^(?:[$#]?\{[^{}]*\}|\$\w+|%\w)$/
  * Redact source code that somebody applies: a diff, the inserted text of a patch. They must get the code that was verified, so
  * only what is a secret by its own shape goes: private keys, URL passwords, JWTs, known tokens. A name before a value
  * (`key: user.id`, `token=next()`) proves nothing in code. The caller knows from the place in the document that it is code.
- * Code that somebody only reads goes through `redactSnippet`.
  */
-export function redactCode(value, { max = Number.POSITIVE_INFINITY } = {}) {
+export function redactCode(value) {
   const text = redactPemBlocks(String(value ?? ''), body => PEM_KEY_LINE_RE.test(body))
     .replace(URL_PASSWORD_RE, (all, lead, password) =>
       (isPlaceholder(password) || INTERPOLATION_RE.test(password) ? all : `${lead}${REDACTED}`))
     .replace(JWT_RE, REDACTED)
-  return cut(redactKnownTokens(text), max)
+  return redactKnownTokens(text)
 }
 
 /**
- * Redact source code that somebody reads: the lines a finding cites. Beside what `redactCode` masks, the quoted literal under the
- * name of a credential goes (`password: '[redacted]'`): a password in the source can be the finding itself, and reports are passed on.
- * `file` is the path the lines come from: in a file of settings a value without quotes goes too. Without it, those stay.
- */
-export function redactSnippet(value, { file, max = Number.POSITIVE_INFINITY } = {}) {
-  const settled = maskSettings(redactCode(value), file, isSensitiveName, REDACTED)
-  return cut(maskNamedLiterals(settled, isSensitiveName, REDACTED), max)
-}
-
-/**
- * Redact credentials from free text (source code: `redactCode`, `redactSnippet`): header lines, auth schemes, JWTs, secret query params / JSON
- * keys, known token shapes.
+ * Redact credentials from free text (source code: `redactCode`): header lines, auth schemes, JWTs, secret query params / JSON keys,
+ * known token shapes.
  */
 export function redactText(value, { max = MAX_TEXT } = {}) {
   if (value === undefined || value === null) return ''
@@ -607,7 +593,6 @@ export function findingDetail(finding, runData, runId, found = null) {
       startLine: loc.startLine,
       endLine: loc.endLine,
       ...(loc.label ? { label: redactText(loc.label, { max: 200 }) } : {}),
-      ...(loc.snippet ? { snippet: redactSnippet(loc.snippet, { file: loc.file, max: MAX_SNIPPET }) } : {}),
     })),
     proof: proofFacts(finding, spec),
     retests: retests.slice(0, MAX_RETESTS).map(r => ({
@@ -642,6 +627,11 @@ function replayLine(replay) {
   return `Last replay verdict: ${replay.verdict}; control ${controlLabel(replay.controlPassed)}${steps}`
 }
 
+/** What a finding says when its list of places is cut, as a list item; `null` when it has them all. @returns {string | null} */
+export function omittedPlacesLine(detail) {
+  return detail.omitted?.codeLocations ? `- … ${detail.omitted.codeLocations} more source location(s) omitted` : null
+}
+
 function bullet(lines) {
   return lines.filter(Boolean).map(line => `- ${line}`).join('\n')
 }
@@ -655,10 +645,9 @@ function code(text) {
  * (`LiveVerifiedFinding` in `live-verified.mjs`): that one has no severity, no replay and no triage, and is never called proven.
  */
 export function formatFixPrompt(detail) {
-  // Final defense-in-depth pass: every interpolated field (endpoint, origin, proof lines, cURL) is scrubbed again, code as code.
-  const prose = text => redactText(text, { max: Number.POSITIVE_INFINITY })
+  // Final defense-in-depth pass: every interpolated field (endpoint, origin, proof lines, cURL) is scrubbed again.
   const sections = []
-  const addProse = text => sections.push(prose(text))
+  const addProse = text => sections.push(redactText(text, { max: Number.POSITIVE_INFINITY }))
   const disposition = detail.disposition ?? findingDisposition(detail)
   const seenLive = disposition === 'live_verified'
   addProse(`# Fix: ${detail.title}`)
@@ -687,11 +676,11 @@ export function formatFixPrompt(detail) {
   addProse(`${observedHeading}\n\n${observed.filter(Boolean).join('\n\n')}`)
 
   if (detail.codeLocations?.length) {
-    sections.push(`## Source locations\n\n${detail.codeLocations.map(loc => {
+    const omitted = omittedPlacesLine(detail)
+    addProse(`## Source locations\n\nOpen these lines in the source; this brief does not quote them.\n\n${detail.codeLocations.map(loc => {
       const lines = `${loc.startLine}${loc.endLine && loc.endLine !== loc.startLine ? `-${loc.endLine}` : ''}`
-      const head = prose(`- ${code(`${loc.file}:${lines}`)}${loc.repo ? ` (${loc.repo})` : ''}${loc.label ? ` — ${loc.label}` : ''}`)
-      return loc.snippet ? `${head}\n\n\`\`\`\n${redactSnippet(loc.snippet, { file: loc.file }).replace(/```/g, "'''")}\n\`\`\`` : head
-    }).join('\n')}${detail.omitted?.codeLocations ? `\n- … ${detail.omitted.codeLocations} more source location(s) omitted` : ''}`)
+      return `- ${code(`${loc.file}:${lines}`)}${loc.repo ? ` (${loc.repo})` : ''}${loc.label ? ` — ${loc.label}` : ''}`
+    }).join('\n')}${omitted === null ? '' : `\n${omitted}`}`)
   }
 
   const proof = detail.proof ?? {}

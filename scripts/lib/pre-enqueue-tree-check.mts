@@ -96,7 +96,7 @@ type TreeCheckDeps = PreEnqueueDeps & {
   tests: readonly string[]
   /**
    * `tests`: a test-only shard. `tsc-and-tests`: shard 1's checks; its suites run in a sibling `--test-only` process
-   * (pre-enqueue-shard-run.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
+   * (pre-enqueue-shard-cli.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
    */
   shard?: 'tests' | { kind: 'tsc-and-tests'; checksPassed: (tsc: CheckedTsc) => void }
 }

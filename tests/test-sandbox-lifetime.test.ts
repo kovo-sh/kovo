@@ -280,9 +280,13 @@ test('the orphan reaper matches every sandbox kind the creator makes and keeps i
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   shim('find', 'exit 0')
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
-  /** Processes the real reaper script signals when `ps` reports one 2000 s old process with this command line. */
+  /**
+   * Whether the real reaper script signals the one 2000 s old process with this command line that `ps` reports, in the
+   * columns the script asks for: `pid etimes args` on Linux, `pid ppid pgid stat etime args` on macOS.
+   */
   const reaped = async (args: string): Promise<boolean> => {
-    shim('ps', `sleep 60 >/dev/null 2>&1 &\necho "$! 2000 ${args}"`)
+    const row = `case "$*" in *etimes=*) echo "$! 2000 ${args}";; *) echo "$! 1 $! S 33:20 ${args}";; esac`
+    shim('ps', `sleep 60 >/dev/null 2>&1 &\n${row}`)
     const said: string[] = []
     const run = (script: string) =>
       spawnAsync(t, '/bin/sh', ['-c', script], { cwd: root, env, signal: t.signal })

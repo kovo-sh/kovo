@@ -73,7 +73,8 @@ export function sharedOpeningHead(
   switch (kind) {
     case 'root':
       return { head: current.join('\n'), update: '' }
-    case 'child_verify': {
+    case 'child_auditor':
+    case 'child_prover': {
       const { prior, text } = freezeAppPrelude(plane, '')
       if (prior === 'frozen') counter('prelude.frozen_shared_hits')
       const changed = current.filter(s => !text.includes(s))

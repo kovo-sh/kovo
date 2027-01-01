@@ -420,10 +420,6 @@ export class Execution {
   ): SupervisedTask<T> {
     return this.ensureRunActor(runId).spawn(label, fn, options)
   }
-  /** Run a background action (e.g. subdomain discovery) supervised by `RunActor` + `TaskSupervisor`. */
-  runSupervisedBackgroundTask(runId: string, label: string, fn: (signal: AbortSignal) => Promise<void>): Promise<void> {
-    return this.spawnRunTask(runId, label, fn).promise.then(() => undefined)
-  }
   /** True when `runId` has any tracked in-flight actor task, worker, planner, lane, or drain. */
   isRunTrackedActive(runId: string): boolean { return isExecutionRunTrackedActive(runId, this) }
   scheduleRunDisposal(runId: string, terminalState: TerminalRunActorState, reason: string): Promise<RunDrainReport | null> {

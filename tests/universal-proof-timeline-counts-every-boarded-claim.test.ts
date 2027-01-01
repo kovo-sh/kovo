@@ -29,6 +29,7 @@ import { openLoopTimeline } from '../src/server/observability/loop-timeline.ts'
 import type { RunTimelineEvent } from '../src/server/observability/step-record.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
 import type { FindingSink } from '../src/server/verify/finding-sink.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -235,11 +236,18 @@ async function timelineOf(t: TestContext, flaws: Flaws, proofs: number) {
     preview: lead('POST /api/preview', 'compute_expr', 'text'),
   }
   const { confirmed } = await runMinimalCodingWorker({
-    ...{ rt, llm, board, ledger: createSwarmRunLedger(), workerId: 'w1', area: 'src' },
+    ...{
+      rt,
+      llm: endsByTask(llm),
+      board,
+      ledger: createSwarmRunLedger(),
+      workerId: 'w1',
+      area: 'src',
+    },
     ...{ target: origin, sessionId: 's-w1', ...hostOnlySession(join(dir, 'w1')) },
     ...{ signal: new AbortController().signal, admitTurn: () => true },
     ...{ contextWindow: 32_000, toolOutputMaxBytes: 16_384 },
-    role: { kind: 'subworker', brief: '' },
+    role: { kind: 'subworker', duty: 'prover', brief: '' },
   })
   const loop = new LoopReader(events, false)
   assert.equal(loop.unreadableRecords, 0)
@@ -250,6 +258,7 @@ async function timelineOf(t: TestContext, flaws: Flaws, proofs: number) {
     if (detail.kind !== 'tool_called') return []
     return [{ result: row.result, moved: detail.leads.map(({ kind, seq }) => [kind, seq]) }]
   })
+  assert.deepEqual(calls.pop(), { result: { kind: 'finished' }, moved: [] }, 'its `end_task`')
   return { calls, leads, confirmed, counted: loop.phase().agents[0]!.confirmed }
 }
 

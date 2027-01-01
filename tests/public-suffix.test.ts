@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { publicSuffixRules } from '../src/server/public-suffix-list.ts'
 import {
-  icannRegistrableDomain,
   isMultiTenantPublicSuffix,
   publicSuffixSection,
   registrableDomain,
@@ -108,14 +107,19 @@ test('publicSuffixSection follows the upstream PSL section, not label shape', ()
   // PRIVATE section rules under ccTLD / gov-shaped parents are PRIVATE.
   assert.equal(publicSuffixSection('tenant.api.gov.uk'), 'private')
   assert.equal(publicSuffixSection('tenant.0am.jp'), 'private')
-  assert.equal(isMultiTenantPublicSuffix('my-site.github.io'), true)
+  for (const host of [
+    'my-site.github.io',
+    'acme.myshopify.com',
+    'acme.notion.site',
+    'my-app.vercel.app',
+  ]) {
+    assert.equal(isMultiTenantPublicSuffix(host), true, host)
+  }
   assert.equal(isMultiTenantPublicSuffix('acme.example.com'), false)
   assert.equal(publicSuffixSection('127.0.0.1'), null)
 })
 
-test('registrable vs ICANN-only registrable domain split on PRIVATE rules', () => {
+test('registrableDomain honors PRIVATE rules and multi-label ICANN suffixes', () => {
   assert.equal(registrableDomain('app.tenant.github.io'), 'tenant.github.io')
-  assert.equal(icannRegistrableDomain('app.tenant.github.io'), 'github.io')
   assert.equal(registrableDomain('api.acme.co.uk'), 'acme.co.uk')
-  assert.equal(icannRegistrableDomain('api.acme.co.uk'), 'acme.co.uk')
 })

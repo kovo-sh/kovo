@@ -83,9 +83,10 @@ function settledAnswerOf(
         kind: 'assessed',
         verdict,
         reply: outcome.reply,
+        retrievedExchangeIds: outcome.retrievedExchangeIds,
         inspected: inspectedSpansOf(outcome.checks),
       }
-    : { kind: 'assessed', verdict, reply: null, inspected: [] }
+    : { kind: 'assessed', verdict, reply: null, retrievedExchangeIds: null, inspected: [] }
 }
 
 /** One early review that ended with an answer. */

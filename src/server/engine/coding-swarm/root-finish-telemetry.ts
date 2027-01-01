@@ -24,6 +24,7 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
+import type { BoardLeadRow } from './board-lead-lifecycle.ts'
 import {
   renderPersonaAuth401Counts,
   renderPersonaLoginRedirects,
@@ -40,7 +41,7 @@ import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.t
 import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
-import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
+import type { LeadAnchor } from './swarm-board.ts'
 import { renderNamedRows, type namedOpenRowsOf } from './unproved-operations.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -183,6 +184,8 @@ export interface RootFooterFacts {
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
   readonly activeChildren: number
+  /** The auditors among `activeChildren`; the others are provers. */
+  readonly activeAuditors: number
   /** Board leads in state `open`: not claimed, acquitted or confirmed (raw counts, never a gate). */
   readonly openLeads: OpenLeadSplit
   /** The open leads with a verified source line on an operation that served or carried out a request (`served_2xx`), every one. */
@@ -293,7 +296,8 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unsent_mutating_ops`, `get_only_paths`,
- * `unsent_allowed_methods`, `lab_copy`, `uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
+ * `unsent_allowed_methods`, `active_auditors`, `active_provers`, `lab_copy`, `uncollected_reports`,
+ * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is
  * elided before the first spill). `active_children`, `proves_run`, `anchored_dirs` (`0/0` on a black-box run),
  * `unsent_operations`, `live_routes`, `verbs_sent` and `declared_spec_ops` always render, zeros included.
@@ -309,6 +313,8 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
+    ...counted('active_auditors', f.activeAuditors),
+    ...counted('active_provers', f.activeChildren - f.activeAuditors),
     ...labCopySegment(f.labCopy),
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
@@ -359,9 +365,17 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** The segments every delta repeats unchanged: a lab copy still being prepared, and the file behind the counts. */
+/**
+ * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, a lab
+ * copy still being prepared, and the file behind the counts.
+ */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
+    case 'active_children':
+    case 'open_leads':
+    case 'idle_worker_slots':
+    case 'active_auditors':
+    case 'active_provers':
     case 'lab_copy':
     case 'route_coverage':
       return true
@@ -377,8 +391,8 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the
- * `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`); every other unchanged segment is stated
- * once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
+ * live worker and open lead counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
+ * every other unchanged segment is stated once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],
@@ -401,26 +415,31 @@ export function renderRootFooterDelta(
 
 /**
  * One `kovo-board lead` note (the `board_leads` footer count + `open_lead` row of a `[worker events]` push): its exact route /
- * oracle anchor and its whole text, readable without the board history. The row is the note as posted: its state (open, claimed, acquitted, confirmed) lives in
- * `BoardLeadLifecycle`, where workers claim leads themselves.
+ * oracle anchor and its whole text, readable without the board history, with who holds it and how often it was claimed. Its
+ * other states (acquitted, confirmed) stay in `BoardLeadLifecycle`, where workers claim leads themselves.
  */
 export interface OpenBoardLead extends LeadAnchor {
   readonly seq: number
   readonly workerId: string
   readonly targetArea: string
   readonly text: string
+  /** The worker holding its claim (left out: nobody does). */
+  readonly claimedBy?: string
+  /** `BoardLeadRow.priorAttempts` (left out: never claimed). */
+  readonly priorAttempts?: number
 }
 
-/** Every `kovo-board lead` note in `events` (board order), as its row without the note's tags (`kind`, `audience`, `authorship`, `input`) and posted path. */
-export function boardLeadRows(events: readonly SwarmBoardEvent[]): OpenBoardLead[] {
-  const rows: OpenBoardLead[] = []
-  for (const e of events)
-    if (e.kind === 'note' && e.audience === 'lead') {
-      const { kind: _note, audience: _lead, routePath: _posted, ...posted } = e
-      const { authorship: _by, input: _named, ...row } = posted
-      rows.push(row)
+/** Each of the board's `leads` as its row, without the note's tags (`kind`, `audience`, `authorship`, `input`) and posted path. */
+export function boardLeadRows(leads: readonly BoardLeadRow[]): OpenBoardLead[] {
+  return leads.map(({ lead, state, priorAttempts }) => {
+    const { kind: _note, audience: _lead, routePath: _posted, ...posted } = lead
+    const { authorship: _by, input: _named, ...row } = posted
+    return {
+      ...row,
+      ...(state.kind === 'claimed' ? { claimedBy: state.workerId } : {}),
+      ...(priorAttempts > 0 ? { priorAttempts } : {}),
     }
-  return rows
+  })
 }
 
 /** The spill doc on the run-shared plane (`/kovo-shared/finish-facts.json`, the latest `finish_scan` call). */

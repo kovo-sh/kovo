@@ -93,6 +93,7 @@ export function coordinatorScriptReply(ctx: PromptRequest): PromptReply | null {
   switch (ctx.conversationTurn) {
     case 0:
       return call('spawn_worker', {
+        duty: 'prover',
         area: 'whole-target',
         brief: 'verify tenant isolation on the authorized target',
       })

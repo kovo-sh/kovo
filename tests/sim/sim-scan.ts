@@ -243,15 +243,13 @@ export const proveTenancy = (script: string): PlannedSynthReply =>
     script,
   })
 
-/** The default worker: one proof of its collection, then a closing report. */
+/** The default worker: one proof of its collection, then `end_task` with its report. */
 export const proveThenReport = (turn: number, collection: string): PlannedSynthReply =>
   turn === 0 ? proveTenancy(tenancyScriptOf(collection)) : REPORT
 
-export const REPORT: PlannedSynthReply = {
-  kind: 'text',
-  label: 'report',
-  text: 'proof round settled',
-}
+export const REPORT: PlannedSynthReply = toolCall('report', 'end_task', {
+  summary: 'proof round settled',
+})
 
 /** `w<N>` of the worker that sent `view`. */
 export const workerNumberOf = (view: SynthRequestView): number =>
@@ -268,7 +266,7 @@ function brain(
   if (view.toolNames.includes('spawn_worker')) {
     const area = areas[turn]
     if (area !== undefined)
-      return toolCall('spawn', 'spawn_worker', { area, brief: `verify ${area}` })
+      return toolCall('spawn', 'spawn_worker', { duty: 'prover', area, brief: `verify ${area}` })
     if (root === 'patient' && turn === areas.length)
       return { kind: 'text', label: 'wait', text: 'waiting for the workers' }
     return toolCall('finish', 'finish_scan', {

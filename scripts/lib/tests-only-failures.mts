@@ -3,7 +3,8 @@
  * Such a machine lacks Docker, KVM or Linux itself, so only a file whose every case ran and passed there, or that
  * skipped exactly the cases it also skips on Linux, counts as checked. Any other file is `open`: the pre-queue check
  * (`pre-enqueue-sharded.mts`) or the merge gate (`tests-only-gate.mts`) runs it again on another pool node, and that
- * run decides. A `todo` case is a known gap that no other machine closes: it leaves nothing open.
+ * run decides as any run there does: a file without a failed case is settled, whatever it skipped, and one without a
+ * result stays open. A `todo` case is a known gap that no other machine closes: it leaves nothing open.
  *
  * Receipt: `suites` (one row per file the runner finished, `suiteCasesField`). A file skipped cases when it has fewer
  * passed or `todo` than total cases, or none at all. A receipt without rows (an older checkout, or a red run that names no file)

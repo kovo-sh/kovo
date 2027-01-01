@@ -48,7 +48,7 @@ export async function cliFacts(): Promise<Record<string, string>> {
     cliModule('runtime/docker-tools.mjs'),
     cliModule('runtime/macos.mjs'),
     cliModule('version.mjs'),
-    cliModule('live-target.mjs'),
+    cliModule('scan-target.mjs'),
     cliModule('lab-vendor-catalog.mjs'),
   ])
   const gigabytes = (name: string): string => String(numberOf(preflight, name) / 1024 ** 3)

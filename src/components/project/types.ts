@@ -2,7 +2,6 @@ import type { projectData } from '../../actions.ts'
 import type { ProjectScheduleView } from '../../actions-schedules.ts'
 import { canonicalPersonaLoginAdapter } from '../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaLoginAdapter, PublicPersona } from '../../domain.ts'
-import { isDiscoveredSubdomainSource } from '../../shared/subdomain-source.ts'
 
 export type ProjectTabId = 'overview' | 'runs' | 'inventory' | 'personas' | 'sources' | 'guardrails'
 
@@ -70,6 +69,5 @@ const SOURCE_LABELS: Record<string, string> = { 'Project seed': 'Seed', 'Manual 
 export function formatAssetSource(source: string | null | undefined): string {
   const raw = (source ?? '').trim()
   if (!raw) return 'Unknown'
-  if (isDiscoveredSubdomainSource(raw)) return 'Subdomain discovery'
   return SOURCE_LABELS[raw] ?? raw
 }

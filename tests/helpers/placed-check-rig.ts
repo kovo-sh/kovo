@@ -3,7 +3,8 @@
  * ledger, fan-out CLI, `remote-gate` and batch delivery over the scripted pool of tests-only-fanout-rig.ts.
  *
  * "No worker is free" is a lease in the ledger; the test drops it once the machines did what the case needs. The check's
- * own wait for a machine is counted on `performance.now()`, which `advance` moves (shifted-clock.mts).
+ * own wait for a machine is counted on `performance.now()`, which `advance` moves, and the wait for a worker on `Date.now()`,
+ * which `advanceDate` moves (shifted-clock.mts).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -18,7 +19,6 @@ import {
   releasePlacementLease,
   transactPlacement,
 } from '../../scripts/lib/pool-leases.mjs'
-import { POOL_REPO_GENESIS } from '../../scripts/lib/post-job-placement.mts'
 import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
 import { spawnAsync } from './spawn-async.ts'
 import {
@@ -52,6 +52,8 @@ export function rigFor(
     readonly offline?: string
     /** What the branch changes besides its tests. */
     readonly change?: Readonly<Record<string, string>>
+    /** `advanceDate` will be called. */
+    readonly movesDate?: true
   },
 ) {
   // The second worker is offline; without tests-only machines it is there, and taken for the whole check.
@@ -64,18 +66,20 @@ export function rigFor(
     probes,
     files: TESTS,
     moreMacs: [MAC2, ...(o.offline ? [o.offline] : [])],
+    served: true,
   })
   if (o.change) rig.change(o.change)
-  const genesis = spawnSync('git', ['-C', REPO, 'cat-file', 'commit', POOL_REPO_GENESIS])
-  const written = spawnSync(
-    'git',
-    ['-C', rig.local, 'hash-object', '-t', 'commit', '-w', '--stdin', '--literally'],
-    { input: genesis.stdout, encoding: 'utf8' },
-  )
-  assert.equal(written.stdout.trim(), POOL_REPO_GENESIS, written.stderr)
-  rig.git('branch', BRANCH)
-  rig.git('checkout', '-q', '--detach')
-  rig.git('branch', '-f', 'main', rig.main)
+  // The branch of the check, main at its base, and a checkout that is on neither.
+  writeFileSync(join(rig.local, '.git/HEAD'), `${rig.tip()}\n`)
+  const refs = spawnSync('git', ['-C', rig.local, 'update-ref', '--stdin'], {
+    input: [
+      `create refs/heads/${BRANCH} ${rig.tip()}`,
+      `update refs/heads/main ${rig.main} ${rig.tip()}`,
+      '',
+    ].join('\n'),
+    encoding: 'utf8',
+  })
+  assert.equal(refs.status, 0, refs.stderr)
   if (o.macs === 0) {
     const pool = JSON.parse(rig.env.KOVO_COMPUTE_POOL ?? '') as { nodes: { testsOnly?: true }[] }
     rig.env.KOVO_COMPUTE_POOL = JSON.stringify({ nodes: pool.nodes.filter(n => !n.testsOnly) })
@@ -97,6 +101,15 @@ export function rigFor(
   const advance = (ms: number) => writeFileSync(clock, String((ahead += ms)))
   advance(0)
   rig.env.KOVO_TEST_CLOCK_FILE = clock
+  const date = join(rig.dir, 'date')
+  const advanceDate = (ms: number) => {
+    assert.ok(o.movesDate, 'the date of this rig is the real one')
+    writeFileSync(date, String(ms))
+  }
+  if (o.movesDate) {
+    advanceDate(0)
+    rig.env.KOVO_TEST_DATE_FILE = date
+  }
   rig.env.NODE_OPTIONS = `${rig.env.NODE_OPTIONS ?? ''} --import ${CLOCK}`
   const lease = o.taken ? take(PRIMARY) : null
   if (o.macs === 0) take(LINUX)
@@ -148,7 +161,7 @@ export function rigFor(
     assert.deepEqual(left, [], 'nothing is left behind')
     return { result, stderr, before, runs: runs() }
   }
-  return { ...rig, check, program, runs, take, drop, advance }
+  return { ...rig, check, program, runs, take, drop, advance, advanceDate }
 }
 
 export const onMacs = (runs: readonly RigRun[]) => [...ranOn(runs, MAC), ...ranOn(runs, MAC2)]

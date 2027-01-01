@@ -96,7 +96,9 @@ function parkedPool() {
     area: 'area',
     brief: 'verify',
     lead: UNANCHORED_LEAD,
+    duty: 'prover',
     start: { toolCallId: 'call_1', lead: null },
+    context: { kind: 'fresh' },
   })
   const close = async (): Promise<void> => {
     controller.abort()

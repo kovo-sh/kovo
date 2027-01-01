@@ -131,7 +131,7 @@ export interface ExchangeHopState {
   identityBaseline: boolean
   /** The cookies a renewal proof hop asks about: the jar absorbs those alone of its answer (`null`: no proof hop). */
   renewalProofOnlyCookies: readonly ProofCookie[] | null
-  /** The host asks which of the persona's cookies sign it in (`settleCompanionRenewal`; `null`: no such hop). */
+  /** The host asks which of the persona's cookies sign it in (`settleHopRenewals`; `null`: no such hop). */
   companionProof: CompanionProofHop | null
   includePersona: boolean
   addresses: PublicAddress[]

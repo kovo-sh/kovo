@@ -487,6 +487,17 @@ test('process trees on a Mac add up across calls, and an odd ps answer throws', 
     console.log([1, 2, 3].map(() => procTreeTicks(new Set([10])).get(10)).join(' '))`
   const r = onMac(t, { ps }, code)
   assert.equal(r.stdout.trim(), '1000 1250 7275', r.stderr)
+  // A process that moves under a root the last call did not have brings all it burnt, as on Linux.
+  writeFileSync(join(answers, 'n'), '1\n')
+  const moved = onMac(
+    t,
+    { ps },
+    `const { procTreeTicks } = await import('${lib('proc-tree-cpu.mts')}')
+    procTreeTicks(new Set([10]))
+    console.log(procTreeTicks(new Set([1])).get(1))`,
+  )
+  // launchd's 742567, all 150 of the runner (100 of them seen before), 200 of its child and 10 of this process.
+  assert.equal(moved.stdout.trim(), '742927', moved.stderr)
   const odd = (answer: string) => onMac(t, { ps: answer }, code).stderr
   assert.match(odd('exit 1'), /Command failed: ps/)
   assert.match(odd('echo " PID TT"'), /unexpected ps header/)
@@ -694,6 +705,54 @@ test("the merge queue's readers find real processes the way a Mac shows them", a
   assert.match(hidden({ KOVO_HIDE_ENV: String(other.pid) }), noEnv)
   const noCwd = new RegExp(`no working folder of live process ${ours.workerPid}$`)
   assert.match(hidden({ KOVO_HIDE_PID: String(ours.workerPid) }), noCwd)
+})
+
+test('the scripts that ask who works in a folder, or which supervisor lives, ask ps and lsof on a Mac', t => {
+  const root = scratch(t)
+  const dir = join(root, 'with space')
+  const state = join(root, 'state dir')
+  for (const d of [dir, state]) mkdirSync(d)
+  const idle = ['-e', 'setInterval(() => {}, 1e6)', '--']
+  const start = (args: string[]) =>
+    startForTest(t, process.execPath, [...idle, ...args], { cwd: dir, env: process.env }).child.pid!
+  const named = start(['--stream', 'app-a'])
+  const widen = join(ROOT, 'scripts/lib/post-merge-p0-widen.mts')
+  const supervisor = start([widen, '--id', 'pmr-1', '--state-dir', state, '--', 'x'])
+  const code = `
+    const { scanProcesses } = await import('${pathToFileURL(join(ROOT, 'scripts/fleet-gc.mts')).href}')
+    const { liveCwds } = await import('${lib('merge-infra-temp-worktree.mts')}')
+    const { adoptLiveP0Supervisor } = await import('${lib('post-merge-p0-claim.mts')}')
+    const attempt = f => { try { return f() } catch (err) { return String(err) } }
+    const paths = { stateDir: ${JSON.stringify(root)}, pidFile: ${JSON.stringify(join(root, 'none.pid'))} }
+    const probe = (id, stateDir) => adoptLiveP0Supervisor(paths, { id, stateDir, dead: 1 })
+    console.log(JSON.stringify({
+      scan: attempt(() => scanProcesses().processes.find(p => p.pid === ${named}) ?? null),
+      cwds: attempt(() => liveCwds()?.includes(${JSON.stringify(dir)}) ?? null),
+      found: probe('pmr-1', ${JSON.stringify(state)}),
+      others: [probe('pmr-2', ${JSON.stringify(state)}), probe('pmr-1', ${JSON.stringify(root)})],
+      odd: probe('pmr-1', '/tmp/\u00e9').kind,
+    }))`
+  const read = (over: Shims = {}) => {
+    const r = onMac(t, { ...queueShims(t), ...over }, code)
+    assert.equal(r.status, 0, r.stderr)
+    return { ...JSON.parse(r.stdout), stderr: r.stderr }
+  }
+  const seen = read()
+  assert.equal(seen.scan.cwd, dir)
+  assert.ok(seen.scan.argv.includes('app-a'), JSON.stringify(seen.scan))
+  assert.equal(seen.cwds, true)
+  assert.deepEqual(seen.found, { kind: 'live', pid: supervisor })
+  assert.deepEqual(seen.others, [{ kind: 'none' }, { kind: 'none' }])
+  assert.equal(seen.odd, 'unreadable')
+
+  // No answer is never "nobody": the scan throws, the folders are unknown, the supervisor is unread.
+  const noPs = read({ ps: 'exit 1' })
+  assert.match(noPs.scan, /^Error: /)
+  assert.deepEqual([noPs.found.kind, noPs.others[0].kind], ['unreadable', 'unreadable'])
+  const noLsof = read({ lsof: 'exit 1' })
+  assert.match(noLsof.scan, /lsof did not list this process/)
+  assert.equal(noLsof.cwds, null)
+  assert.match(noLsof.stderr, /unowned worktrees kept/)
 })
 
 /** What `ps -axEww -o pid= -o pgid= -o command=` (or without `pgid`) prints on a Mac. */

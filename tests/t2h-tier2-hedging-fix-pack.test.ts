@@ -31,7 +31,10 @@ const flat = (text: string): string => text.replace(/\s+/g, ' ')
 const BOTH = [cite(1, 'unguarded_path'), cite(2, 'restriction')]
 const hedge = (patch: Record<string, unknown> = {}): AttorneyInvocation =>
   verdict({ label: 'INSUFFICIENT_EVIDENCE', citations: BOTH, ...patch })
-const FACT = 'No recorded exchange states the role of this actor.'
+const FACT = {
+  kind: 'unrecorded',
+  detail: 'No recorded exchange states the role of this actor.',
+}
 const NAMED = hedge({ missingFact: FACT })
 const convicts = (violationCase: string): AttorneyInvocation => {
   assert.ok(CONVICTS.kind === 'submitted')
@@ -109,21 +112,23 @@ describe('1. a cited INSUFFICIENT_EVIDENCE is asked once which fact is missing',
   test('the named fact reaches the abstain event', async t => {
     const r = await reviewed(t, [submits(hedge()), submits(NAMED)])
     assert.deepEqual(r.outcomes, INSUFFICIENT)
-    assert.equal(r.abstained?.['missingFact'], FACT)
+    assert.deepEqual(r.abstained?.['missingFact'], FACT)
     assert.equal(r.abstained?.['steelmanDefense'], 'The operation may be open to every member.')
     // Once per conversation: the second answer of each ended it.
     assert.deepEqual([r.bodies.length, r.clarified, r.retried], [4, 2, 1])
   })
 
-  test('a missing fact that is no text is sent back; a null or blank one names none', async t => {
+  test('a missing fact that is no typed fact, or a blank one, is sent back; a null one names none', async t => {
     const replies = [
       hedge({ missingFact: 7 }),
       hedge({ missingFact: null }),
-      hedge({ missingFact: ' ' }),
+      hedge({ missingFact: { kind: 'unrecorded', detail: ' ' } }),
+      hedge({ missingFact: null }),
     ]
     const r = await reviewed(t, [...replies.map(submits), submits(ACQUITS)])
-    assert.ok(r.bodies[1]!.includes('missing_fact_not_string: number'))
-    assert.deepEqual([r.bodies.length, r.clarified, r.retried], [4, 1, 1])
+    assert.ok(r.bodies[1]!.includes('missing_fact_malformed: number is no object'))
+    assert.ok(r.bodies[3]!.includes('missing_fact_malformed: detail is blank'))
+    assert.deepEqual([r.bodies.length, r.clarified, r.retried], [5, 1, 1])
     assert.deepEqual(r.outcomes, { 'abstain.label_intentionally_open': 1 })
     assert.equal(r.abstained?.['missingFact'], null)
   })

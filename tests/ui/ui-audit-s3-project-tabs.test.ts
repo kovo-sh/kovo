@@ -309,14 +309,10 @@ describe('Project tabs match what Kovo does', { timeout: 120_000 }, () => {
   it('inventory has no access-record import and test accounts have no Crawl badge', async t => {
     if (skipReason) return t.skip(skipReason)
     const inventory = await openTab('full', 'inventory')
-    const dns = inventory.getByRole('button', { name: 'Import DNS export' })
-    await dns.waitFor()
+    await inventory.locator('[data-slot="inventory-add-host"]').waitFor()
+    assert.equal(await inventory.getByRole('button', { name: /import/i }).count(), 0)
     assert.equal(await inventory.getByText(/access records|access policy/i).count(), 0)
     await checkLayout(inventory, 'inventory')
-    await dns.click()
-    assert.equal(await dns.getAttribute('aria-expanded'), 'true')
-    await dns.click()
-    assert.equal(await dns.getAttribute('aria-expanded'), 'false')
     await inventory.close()
 
     const personas = await openTab('full', 'personas')

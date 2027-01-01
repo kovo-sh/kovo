@@ -1,6 +1,6 @@
 /**
  * Flash scaling W2 worker depth (`<5s`, `$0`, the real worker loop over a scripted LLM):
- *   1. a child's first prose-only reply is warned once, its next one ends its session; the text is the report summary;
+ *   1. a child's prose never ends its session; its first `end_task` does, and that summary is its report;
  *   2. the `[host progress]` line carries the run's spend / elapsed / turns / `explores_since_prove` facts only (the
  *      per-worker activity tail was retired);
  *   3. a checkpoint reset appends the latest `r<N>` to the fresh session and the worker posts no host-authored leads;
@@ -31,6 +31,7 @@ import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -72,7 +73,7 @@ async function runWorker(
   const requests: SwarmLlmMessage[][] = []
   const counters = new Map<string, number>()
   const sourceLeads: RuntimeSourceLead[] = []
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'flash',
     calls: () => requests.length,
     spendUsd: () => 0,
@@ -80,7 +81,7 @@ async function runWorker(
       requests.push(JSON.parse(JSON.stringify(req.messages)) as SwarmLlmMessage[])
       return script(requests.length)
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     hostRuntime: liveRuntimeAtWall(() => 0),
@@ -106,7 +107,7 @@ async function runWorker(
   dirs.push(root)
   const board = new SwarmBoard(() => {})
   const result = await runMinimalCodingWorker({
-    role: { kind: 'subworker', brief: '' } as const,
+    role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
     rt,
     llm,
     board,
@@ -131,13 +132,13 @@ const progressTailOf = (m: SwarmLlmMessage | undefined): string => {
   return content
 }
 
-describe('child prose-only reply', () => {
-  test('the second prose reply ends the session; a repeated text is one summary and one lead', async () => {
+describe('child final report', () => {
+  test('end_task ends the session at once; its report is one summary and one lead', async () => {
     const h = await runWorker(() => reply('I think GET /api/docs/7 leaks.'))
     assert.equal(h.result.stopReason, 'finished')
-    assert.equal(h.result.turns, 2)
+    assert.equal(h.result.turns, 1)
     assert.equal(h.result.summary, 'I think GET /api/docs/7 leaks.')
-    assert.equal(h.requests.length, 2)
+    assert.equal(h.requests.length, 1)
     assert.equal(h.sourceLeads.filter(l => l.source === 'final_reply').length, 1)
   })
 })
@@ -147,7 +148,7 @@ describe('[host progress] line', () => {
     const h = await runWorker(n => (n <= 2 ? reply('', [bash(`c${n}`, 'ls')]) : reply('done')), {
       runway: { kind: 'bounded', budgetUsd: 1, deadlineMs: () => null },
     })
-    assert.equal(h.result.turns, 4)
+    assert.equal(h.result.turns, 3)
     for (const n of [1, 2]) {
       const line = progressTailOf(h.requests[n]!.at(-1))
       assert.match(line, / · explores_since_prove 0$/)

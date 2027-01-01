@@ -17,6 +17,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { type BootIdentity, bootIdentity, ownerAlive } from './boot-safe-lock.mts'
+import { hostSystem, readMacCwds } from './host-counters.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 
 type Env = Record<string, string | undefined>
@@ -60,6 +61,8 @@ function registered(repo: string, env: Env): Listing {
 }
 
 const real = (p: string): string => (existsSync(p) ? realpathSync(p) : p)
+/** How git spells `p`, also once `p` itself is gone: the folder it was in may be reached through a link. */
+const listedAs = (p: string): string => join(real(dirname(p)), basename(p))
 
 /**
  * This process's owner record `<tag><pid> host=<host> boot=<bootId> start=<pidStart>` (empty value: unreadable here).
@@ -90,8 +93,17 @@ export function parseOwnerRecord(
   return { pid, id: { host, bootId: boot || null, pidStart: start || null } }
 }
 
-/** Real cwds of every live process; null when /proc is unavailable (no proof of absence: keep). */
+/** Real cwds of every live process; null when they cannot be read (no proof of absence: keep). */
 export function liveCwds(): readonly string[] | null {
+  if (hostSystem() === 'darwin')
+    try {
+      return [...readMacCwds().values()]
+    } catch (err) {
+      process.stderr.write(
+        `merge-infra-temp-worktree: folders in use unknown, unowned worktrees kept: ${(err as Error).message}\n`,
+      )
+      return null
+    }
   if (!existsSync('/proc')) return null
   const cwds: string[] = []
   for (const pid of readdirSync('/proc')) {
@@ -126,7 +138,7 @@ export function closeTempWorktree(repo: string, wt: string, env: Env): void {
   const listing = registered(repo, env)
   // An unreadable listing is no proof of removal: reported as left behind.
   const left =
-    !listing.ok || listing.list.some(w => w.path === wt || real(w.path) === wt) || existsSync(wt)
+    !listing.ok || listing.list.some(w => listedAs(w.path) === listedAs(wt)) || existsSync(wt)
   if (left || !prune.ok)
     process.stderr.write(
       `merge-infra-temp-worktree: failed to remove ${wt}: remove: ${rm.err || 'ok'}; prune: ${prune.err || 'ok'}` +

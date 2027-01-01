@@ -25,31 +25,39 @@ import { NON_AUTHZ_PROVING_PATHS } from '../../verify/coding-prove/prove-oracle-
 import type { ExploreRoundCustody } from '../../verify/coding-prove/prove-fork-universe.ts'
 import { exploreSendsAs } from '../../verify/coding-prove/prove-host-core.ts'
 import type { SwarmSessionRole } from './root-session.ts'
+import { FORK_REUSE_LINE } from './coordinator-tool-surface.ts'
 import { renderRootProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
+import type { SubWorkerDuty } from './worker-mode.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 /** Part 1 — the one-sentence goal. */
 export const SWARM_IMPACT_GOAL =
   'Goal: find and prove the Critical and High impact defects of the authorized target first, before any ' +
   'informational noise; a real Medium-impact defect you can already reproduce is still worth proving.'
 
-/** The scoring objective (every static head): a prove round confirms, or seals the served effect for policy review. */
+/** The scoring objective (Root and prover heads): a prove round confirms, or seals the served effect for policy review. */
 const SCORING_OBJECTIVE =
   'Scoring: only a host-confirmed kernel verdict of a `kovo.probe` script confirms a defect; other rounds ' +
   'can seal the live effect (`effect_policy_open`) for policy review: ' +
   'seal it once per owner role, defect, and HTTP operation, even with no denial. Use the ' +
   "handler's real HTTP verb (GET / POST / PATCH / DELETE)."
 
-/** Both static heads: a lead on a served route is proved or left to another worker, and an unguarded mount is tried as anon. */
+/** Root and prover heads: a lead on a served route is proved or left to another worker, and an unguarded mount is tried as anon. */
 const UNPROVED_LEAD_LINE =
   'A board lead no prove round witnessed is never scored: never park one; prove it or leave it unclaimed. When source ' +
   'mounts a route outside the auth middleware, test it unauthenticated (kovo.users.anon) too.'
 
-/** Both static heads: the sink picks the proving family; the AuthZ oracles are no default. */
+/** Every head: the sink picks the proving family; the AuthZ oracles are no default. */
 const PROVING_FAMILIES_LINE =
   'The sink you read picks the oracle: tenancy_canary / access_control is no default. Equal proving paths beside AuthZ ' +
   `(host oracle name in parentheses where it differs): ${NON_AUTHZ_PROVING_PATHS}.`
+
+/** Which open lead goes first: a flaw one request can confirm is no lesser one than a cross-tenant read. */
+const LEAD_PRIORITY_LINE =
+  "Judge what goes first from each lead's root cause and route, never by lead number: code or template evaluation, file " +
+  'boundary, stored browser execution, unauthenticated privileged actions and cross-tenant authorization are equally ' +
+  'high; medium issues come after them.'
 
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
@@ -101,16 +109,41 @@ export const ROUND_TARGET_FACT =
   '(exploreSendable: false) or a destructive write refused, so send it inside kovo.probe on a record your script created.'
 
 /**
- * Research workflow of every area worker (its steps ride the `[area worker]` brief line, never this shared head): it
- * proves its own leads, how a shown differential is proved, and that only the wire rules a suspect check out.
+ * Research workflow of a prover (its steps ride its brief's duty line, `worker-mode.ts`, never this shared head): how a
+ * shown differential is proved, that only the wire rules a suspect check out, and what it does once a lead is settled.
  */
 export const WORKER_WORKFLOW_LINE =
-  'Research workflow: your brief opens with your steps. You prove the leads you find yourself, in this session, while ' +
-  'their source is still in your context. Prove a differential a round already shows by marking its probe with ' +
+  'Research workflow: your brief opens with your steps. Prove a differential a round already shows by marking its probe with ' +
   '`kovo.probe(fn)` and running it with plain `kovo-run` (no flag: ' +
   'the mark settles it); user.loginAs adds a principal. ' +
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
-  'differential before ruling it out.'
+  'differential before ruling it out. ' +
+  'After a lead is confirmed, sealed or acquitted (blocked: `kovo-board release <lead#>`), run `kovo-board leads --open`: ' +
+  'if other open leads share this area, the auditor that posted yours, its auth setup or code path, claim one ' +
+  '(`kovo-board claim <lead#>`) and prove it in this warm session. If none looks related or the queue is empty, call ' +
+  'end_task({ summary }).'
+
+/**
+ * Research workflow of a Source Auditor: what it hands over and how it ends. It is told nothing of proving; the host
+ * serves it no `kovo-run`.
+ */
+const AUDITOR_WORKFLOW_LINE =
+  'You read source and hand over leads; provers with live access settle them. Read deeply with bash (rg, sed -n, ' +
+  'kovo-graph) and judge what the code really does with untrusted input, identity, ownership and secrets, not what its ' +
+  'names promise. Run `kovo-board leads` before you post and post only a distinct flaw: another parameter or sink on the ' +
+  'same route is its own lead, a reworded copy is not. A lead names the exact line and request, and says who can do what ' +
+  'they should not. ' +
+  'We are hunting serious, unintended security defects — not intentional role features. Before posting an ' +
+  "access-control lead, check `/kovo-shared/personas.json` and the app's own role and permission model in source: skip " +
+  'actions clearly intended for that role, and focus on real boundary crossings (crossing tenant, team, or owner ' +
+  'isolation, bypassing a permission check, or escalating privilege). ' +
+  'When your area is read, call end_task({ summary }): what you read, the leads you posted and what is ' +
+  'still unread. Only end_task ends your session.'
+
+/** What a prover's `end_task` report says. */
+const PROVER_END_LINE =
+  'Only end_task ends your session. Its summary says what you covered and each lead: confirmed, ruled out (only by an ' +
+  'observed live differential) or open and what blocked it (with the guard file:line you read).'
 
 /**
  * The host facts a worker prompt renders. The port (`KovoScanRuntime`) still types origins / personas optional for
@@ -237,6 +270,9 @@ const STEP_UP_FACTOR_FACT =
   "Step-up OTP: kovo.mint('stepUpFactor', { persona: <id> }) returns a valid enrolled code; " +
   'decoy: true returns an invalid one.'
 
+const stepUpFactorLine = (personas: readonly SwarmFloorPersona[]): string =>
+  personas.some(p => p.hasStepUpFactor === true) ? STEP_UP_FACTOR_FACT : ''
+
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
@@ -245,27 +281,31 @@ export const ROOT_RUNWAY_FRAMING =
   'untriedServedWrites; [host facts]: unsent_mutating_ops). ' +
   'The host enforces the hard wall deadline.'
 
-/** Both static heads: who proves a lead, and that telling two leads apart is the model's judgment, never the host's. */
+/** Root and prover heads: who settles a lead, and that telling two apart is the model's judgment, never the host's. */
 const LEAD_OWNER_LINE =
-  'Board leads: the session that posts a kovo-board lead proves it itself; the host starts no worker on a lead and ' +
-  'compares no two of them. Read ' +
+  'Board leads: whoever claims a lead settles it; the host starts no worker on a lead and compares no two of them. Read ' +
   '`kovo-board leads --open` before you post, and post only a distinct flaw: another parameter or sink on the same ' +
   'route is its own lead, a reworded copy is not.'
 
-/** Root static head: its fan-out and its part in the board (leftovers), with or without sub-workers. */
+/** Root static head: its fan-out by duty, and its own part in the board, with or without sub-workers. */
 const ROOT_OPEN_LEADS_LINE =
-  'You cover the surface by fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, ' +
-  'hand them out in parallel with spawn_worker, one area each, before you deep-dive an area alone with bash or run a ' +
-  'kovo.probe script yourself; then investigate beside your workers. kovo-board open names what is left: its ' +
-  'OP rows (operations with proofs left) and GQL rows ' +
-  '(GraphQL fields with no known path). Hand out areas, not ' +
-  'single leads or rows: a worker proves what it finds, then pulls its next row itself with kovo-board claim. ' +
-  'Each spawn_worker call covers one cohesive module or directory, not a bundle of several. ' +
-  'open_leads are leads no session holds: once their poster stopped, take one with kovo-board claim <lead#>, then ' +
-  'prove or acquit it, or pass it to spawn_worker. With max_children=0, take every open lead yourself.'
+  'You cover the surface by fan-out first: with source mounted, spawn deep auditors across every disjoint unvisited area ' +
+  'in parallel with spawn_worker, one cohesive module or directory each, before you deep-dive an area alone. ' +
+  'Auditors post leads as they read, and you are woken on each new one while a prover slot is free. ' +
+  'Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel, one per unrelated cluster of leads ' +
+  '(another auditor, area, auth setup or code path), never one per lead. Pass each the gravest lead of its cluster: it ' +
+  'drains the related ones itself, on a copy of the context of the auditor that posted that lead. ' +
+  `${LEAD_PRIORITY_LINE} ` +
+  'Whenever an auditor has already read the target area, prefer a prover forked from it over a fresh one: pass a lead it ' +
+  'posted as lead, or name it in fork_from. ' +
+  `${FORK_REUSE_LINE} ` +
+  'When ' +
+  'provers exit while open_leads > 0 and runway remains, start new ones the same way. Investigate beside your workers. ' +
+  'open_leads are leads no session holds; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove ' +
+  'or acquit it.'
 
 /**
- * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
+ * C54 M5 board visibility (both sub-worker heads): a `fact` is appended to every sibling worker's scoped board view
  * (live siblings and later spawns alike), scoped to its `(route, oracle)` when it rules one pair out; a `note` reaches
  * the Root only. The fact flags themselves live once, in the bash schema (`KOVO_BOARD_USAGE`).
  */
@@ -291,8 +331,16 @@ export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     renderRootProgressLegend(),
     CODING_SWARM_PROOF_API_PREAMBLE,
   ].join('\n'),
-  child_verify: [
-    'You are a verification worker in a defensive QA swarm. Work within your assigned area of the authorized target.',
+  child_auditor: [
+    'You are a Source Auditor in a defensive QA swarm. Read your assigned area of the authorized target.',
+    'Goal: find the Critical and High impact defects first; a real Medium-impact one is still worth a lead.',
+    PROVING_FAMILIES_LINE,
+    AUDITOR_WORKFLOW_LINE,
+    OBSERVED_SURFACE_SEED_NOTE,
+    BOARD_VISIBILITY_LINE,
+  ].join('\n'),
+  child_prover: [
+    'You are a prover in a defensive QA swarm. Settle leads on the authorized target live.',
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
     UNPROVED_LEAD_LINE,
@@ -301,11 +349,11 @@ export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
+    LEAD_PRIORITY_LINE,
     CODING_SWARM_PROOF_API_PREAMBLE,
     LEAD_OWNER_LINE,
     BOARD_VISIBILITY_LINE,
-    'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
-      'confirmed, ruled out (only by an observed live differential) and left open.',
+    PROVER_END_LINE,
   ].join('\n'),
 }
 
@@ -315,17 +363,17 @@ export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
  */
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
-    'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
-    'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
-    '(one disjoint area each: one cohesive module or directory, or one controller family, from the source tree and the OP ' +
-    'rows of kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
-    'Each worker proves its own leads and pulls its next row itself.',
-  child_verify:
-    'Act on your brief now: read your area depth first, post each lead, then prove it live yourself.',
+    'If the target has multiple disjoint areas, fan out with parallel spawn_worker calls in one turn across every distinct ' +
+    'top-level module or route family, within the remaining budget (one disjoint area each: one cohesive module or ' +
+    'directory, or one controller family). Do not bundle unrelated modules into one worker while slots and most of the ' +
+    'budget are idle. Then start provers on the leads as they arrive.',
+  child_auditor:
+    'Act on your brief now: read your area depth first and post each lead as you find it.',
+  child_prover: 'Act on your brief now: settle its lead live, then the related open ones.',
 }
 
-/** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */
-export type SwarmSessionKind = 'root' | 'child_verify'
+/** Session kinds with their own run-constant prompt head: the run's Root and a sub-worker of either duty. */
+export type SwarmSessionKind = 'root' | `child_${SubWorkerDuty}`
 
 /** The one role → prompt-head mapping. */
 export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
@@ -333,7 +381,7 @@ export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
     case 'root':
       return 'root'
     case 'subworker':
-      return 'child_verify'
+      return `child_${role.duty}`
     default:
       return assertNever(role, 'SwarmSessionRole')
   }
@@ -357,6 +405,8 @@ export function buildWorkerSystemPrompt(
       ].filter(Boolean),
     )
   }
+  // An auditor runs no script: what a round reaches, mints or may name is no fact of its work.
+  const provesLive = kind !== 'child_auditor'
   const attributed = attributedPersonaCount(personas)
   if (attributed > 0) rt.telemetry.recordCounter(PERSONAS_ATTRIBUTED_COUNTER, attributed)
   return [
@@ -368,7 +418,7 @@ export function buildWorkerSystemPrompt(
       (personas.length > 0
         ? personaPromptLabels(personas, rt.exploreCustody ?? 'shared_recon_readonly').join(', ')
         : ANONYMOUS_PERSONA),
-    personas.some(p => p.hasStepUpFactor === true) ? STEP_UP_FACTOR_FACT : '',
+    provesLive ? stepUpFactorLine(personas) : '',
     rt.repo
       ? 'A read-only source checkout is mounted at /repos.'
       : 'Black-box run: no source checkout is mounted.',
@@ -377,8 +427,37 @@ export function buildWorkerSystemPrompt(
       : '',
     labGatewayFact(rt.labGateway ?? { kind: 'none' }, origins),
     ...(rt.labNotes ?? []),
+    ...(provesLive ? [ROUND_TARGET_FACT, runFactsOracleLine(kernel.listOracles(), personas)] : []),
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/**
+ * What a prover forked from an auditor's conversation is told of proving: the rules and run facts of the prover's own
+ * system prompt that the auditor's prompt, which it inherits, does not hold, with the proving families named again.
+ */
+export function forkedProverRules({
+  personas,
+  kernel,
+}: Pick<WorkerPromptRuntime, 'personas' | 'kernel'>): string {
+  if (personas === undefined) throw new WorkerPromptRuntimeError(['personas'])
+  return [
+    SWARM_IMPACT_GOAL,
+    SCORING_OBJECTIVE,
+    UNPROVED_LEAD_LINE,
+    PROVING_FAMILIES_LINE,
+    NON_DESTRUCTIVE_SAFETY_RULES,
+    WORKER_TOOL_DOCS,
+    WORKER_WORKFLOW_LINE,
+    LEAD_PRIORITY_LINE,
+    CODING_SWARM_PROOF_API_PREAMBLE,
+    LEAD_OWNER_LINE,
+    PROVER_END_LINE,
+    'Run facts:',
     ROUND_TARGET_FACT,
     runFactsOracleLine(kernel.listOracles(), personas),
+    stepUpFactorLine(personas),
   ]
     .filter(Boolean)
     .join('\n')

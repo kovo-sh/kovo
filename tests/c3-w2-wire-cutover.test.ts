@@ -47,6 +47,7 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app-a.test'
 const VIEW = 'app/views/preview.py'
@@ -125,8 +126,8 @@ const ROOT_SCRIPT: readonly Call[] = [
       command: `kovo-board lead --at ${VIEW}:44 --route 'GET /preview' --oracle template_eval renders input`,
     },
   ],
-  ['spawn_worker', { area: 'app', brief: 'settle the lead', lead: 3 }],
-  ['spawn_worker', { area: 'app', brief: 'map the other handlers' }],
+  ['spawn_worker', { duty: 'prover', area: 'app', brief: 'settle the lead', lead: 3 }],
+  ['spawn_worker', { duty: 'auditor', area: 'app', brief: 'map the other handlers' }],
   ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
 ]
 
@@ -157,7 +158,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
     usage: { inputTokens: 20, cachedInputTokens: 0, outputTokens: 5, costUsd: 0.001 },
     model: 'mock',
   })
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => 0,
@@ -177,7 +178,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
       const sweep: Call = ['bash', { command: `grep -c render ${VIEW}` }]
       return reply(`${id}:${turn}`, turn === 0 ? sweep : null)
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     runId: 'run-c3-w2',
@@ -252,11 +253,16 @@ describe('the production engine over the W2 wiring', () => {
       'settle the lead',
     ].join('\n')
     assert.ok(r.openings.get('w1')?.includes(packet), 'the worker opens on its source lines')
-    assert.ok(!r.openings.get('w2')?.includes('[source '), 'a plain spawn carries no packet')
+    assert.ok(!r.openings.get('w2')?.includes(`[source ${VIEW}`), 'a plain spawn carries no packet')
     assert.ok(r.transcript.some(text => /spawned w2 area='app'; active_children=/.test(text)))
 
-    assert.equal(r.systemPrompts.size, 2, 'one Root prompt, one prompt every child shares')
-    for (const prompt of r.systemPrompts) assert.ok(prompt.includes(SCORING_OBJECTIVE))
+    assert.equal(r.systemPrompts.size, 3, 'one Root prompt, one per duty')
+    const scored = [...r.systemPrompts].filter(p => p.includes(SCORING_OBJECTIVE))
+    assert.equal(
+      scored.length,
+      2,
+      'the Root and the prover prove; the auditor is told nothing of it',
+    )
   })
 
   it('a worker on the shared pool still spawns past the opening width of the container slots', async t => {

@@ -29,6 +29,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 
@@ -84,7 +85,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 function scriptedLlm(script: Script) {
   const calls: Call[] = []
-  const port: SwarmLlmPort = {
+  const port = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => calls.length,
@@ -100,7 +101,7 @@ function scriptedLlm(script: Script) {
       await new Promise(r => setImmediate(r))
       return script(id, turn, req)
     },
-  }
+  })
   return { port, calls }
 }
 
@@ -235,8 +236,11 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
       if (id === ROOT) {
         if (turn === 0)
           return reply('', [
-            ['spawn_worker', { area: 'src/items', brief: 'cross-tenant item reads' }],
-            ['spawn_worker', { area: 'src/billing', brief: 'invoice reads' }],
+            [
+              'spawn_worker',
+              { duty: 'prover', area: 'src/items', brief: 'cross-tenant item reads' },
+            ],
+            ['spawn_worker', { duty: 'prover', area: 'src/billing', brief: 'invoice reads' }],
           ])
         if (turn === 1) {
           // Steer only once w2's first turn is in flight, so the note lands at its NEXT turn boundary.

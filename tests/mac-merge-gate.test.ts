@@ -335,14 +335,15 @@ describe('who joins', { concurrency: 4 }, () => {
     assert.deepEqual(ranOn(runs, PRIMARY), [file])
     assert.deepEqual(onMacs(runs).sort(), TESTS.filter(f => f !== file).sort())
     assert.deepEqual([...(result.ran ?? [])].sort(), [...TESTS].sort())
-    assert.doesNotMatch(stderr, /PRE_ENQUEUE_SECOND_RUN|left open too/)
+    assert.doesNotMatch(stderr, /PRE_ENQUEUE_SECOND_RUN/)
   })
 
-  test('a pre-queue check of an ordinary file that skips cases on both: it stays open, no verdict', async t => {
+  test('a pre-queue check of an ordinary file that skips cases on both: its worker settles it', async t => {
     const { file, result, runs, stderr } = await skipsEverywhere(t, '// ordinary\n')
-    assert.ok(result.ok && /^infra-inconclusive:/.test(result.skipped ?? ''), stderr)
+    assert.ok(result.ok && !result.skipped, stderr)
     assert.ok(onMacs(runs).includes(file) && ranOn(runs, PRIMARY).includes(file))
-    assert.match(stderr, new RegExp(`${PRIMARY} left open too: ${file}`))
+    assert.deepEqual([...(result.ran ?? [])].sort(), [...TESTS].sort())
+    assert.match(stderr, /PRE_ENQUEUE_SECOND_RUN .*files=1 verdict=pass/)
   })
 
   test('gateDisabled keeps the machine out of gates, silently, and in the pre-queue check', async t => {

@@ -65,6 +65,7 @@ import { armPlannedNegControls } from '../neg-controls.ts'
 import { isSeedVictimMint } from '../../prove-mint-formats.ts'
 import { redirectSetupShownIn } from '../../prove-redirect-create.ts'
 import { ambiguousProbeTagRejection } from '../../prove-probe-tag.ts'
+import { zeroMutationPostPlaneOf } from '../../prove-post-read-bracket.ts'
 import { tenancyReadbackAdvice } from '../../prove-rbac-next-witness.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
@@ -206,7 +207,10 @@ async function settleRound(
   const pass = openJudgeBuffer(core)
   const standing = await settleTenancy(pass, core, state, input)
   const priorRun = () => priorRunGrantsOf(core, state.exchanges).priorRunGrants
-  const recipe = () => tenancyReadbackAdvice([...core.personaMap.values()], state.exchanges)
+  const recipe = () =>
+    tenancyReadbackAdvice([...core.personaMap.values()], state.exchanges, probeId =>
+      zeroMutationPostPlaneOf(state, probeId),
+    )
   return settleOnAuthzCore(buffer, core, state, 'authz_effect', pass, standing, priorRun, recipe)
 }
 

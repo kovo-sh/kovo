@@ -129,7 +129,7 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
         },
       }
     case 'policy_effect_sealed':
-      return { kind, effect: 'disclosure' }
+      return { kind, effect: 'disclosure', sealedClaims: ['tenancy_canary'] }
     case 'owner_object_mismatch':
       return {
         kind,

@@ -3,12 +3,21 @@
  * each start. So the way back gives the containers of each lab the limits, networks and restart policies of its lab file again, when
  * Kovo knows that the folder is still the lab's own. The others stay held, and the answer names them.
  * Until the server of this version has worked once, a lab without a start record is still the older Kovo's: a start that fails, or
- * `--back` after one that was cut off, leaves it as it was before the update.
+ * `--back` after one that was cut off, leaves it as it was before the update. After an update that worked, such a lab goes back as it
+ * was while its folder is the same one; else the question before the way back names it, with the command that settles it.
  * The real command and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`; the last case runs on a real Docker.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -78,6 +87,10 @@ function withDatabase(pc, form) {
       Object.assign(data, { form: 7, copy: null })
       return ok('{"kind":"back","form":7,"kept":"kovo.sqlite.newer-form-8.at"}\n')
     }
+    // A server that ends again and again, without a word about its database.
+    if (args.includes('{{json .State}}'))
+      return ok('{"Running":true,"Restarting":true,"StartedAt":"2026-12-31T00:00:00Z"}\n')
+    if (args.includes('stop') && args.at(-1) === 'kovo-kovo-1') return ok('')
     return runner(cmd, args, options)
   }
   // The restore of a lab is no process of its own here.
@@ -289,7 +302,7 @@ async function justInstalled(t, state, system = 'macOS') {
   const data = withDatabase(pc, 7)
   /** What Docker has of the lab but for whether it runs. */
   const lab = () => pc.labs.look(pc.deskProject).map(({ state: _, ...settings }) => settings)
-  return { ...pc, data, lab, up: () => pc.cli('up', '--timeout', '1', '--json') }
+  return { ...pc, data, lab, lab2: pc.lab, up: () => pc.cli('up', '--timeout', '1', '--json') }
 }
 
 for (const system of ['macOS', 'Windows'])
@@ -410,6 +423,130 @@ test('a lab that Docker does not give back after a failed update is not called r
   pc.world.refuses = false
   assert.equal((await back(pc)).envelope.status, 'ok')
   assert.deepEqual(pc.lab(), before)
+})
+
+/** An update that changed the database and worked. The version before had the lab of `desk`, and with `two` that of `other` too. */
+async function goodUpdate(t, state, { system = 'macOS', two = false } = {}) {
+  const pc = await justInstalled(t, state, system)
+  if (two) pc.labs.stop(pc.lab2(pc.other))
+  const before = pc.lab()
+  pc.world.healthy = true
+  const { envelope, said } = await pc.up()
+  assert.equal(envelope.status, 'ok', said)
+  Object.assign(pc.data, { form: 8, copy: { form: 7, madeAt: Date.UTC(2026, 11, 30) } })
+  pc.world.healthy = false
+  /** `--back` without a yes: it stops no server, lab or machine, and leaves the database and the labs as they are. */
+  const asks = async (...flags) => {
+    const [ran, changes] = [pc.world.ran.length, pc.labs.changes.length]
+    const answer = await pc.cli('upgrade', '--back', ...flags)
+    const did = pc.world.ran.slice(ran).filter(command => / stop | back$|--terminate/.test(command))
+    assert.deepEqual([...did, ...pc.labs.changes.slice(changes)], [])
+    assert.match(answer.said, /Kovo has changed nothing yet/)
+    return answer
+  }
+  return { ...pc, before, asks }
+}
+const commandsOf = ({ remediation }) => remediation.map(({ command }) => command)
+const sameApp = repo => `kovo lab boot --repo ${repo} --same-app --json`
+const ALL_THE_SAME = 'kovo upgrade --back --yes --json'
+/** Another folder is at the path of the lab from now on. */
+function swap(repo) {
+  renameSync(repo, `${repo}-before`)
+  mkdirSync(join(repo, '.kovo'), { recursive: true })
+  writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services: {}\n')
+}
+
+for (const system of ['macOS', 'Windows'])
+  for (const state of ['runs', 'rests'])
+    test(`${system}: after an update that worked, a lab whose folder stayed the same goes back as it was, and nothing is asked about it (${state})`, async t => {
+      const pc = await goodUpdate(t, state, { system })
+      const { envelope, said } = await pc.asks('--json')
+      assert.equal(envelope.status, 'needs_human', said)
+      assert.deepEqual(commandsOf(envelope), [ALL_THE_SAME])
+      assert.ok(!said.includes(pc.desk), said)
+      const gone = await back(pc)
+      assert.equal(gone.envelope.status, 'ok', gone.said)
+      assert.ok(!gone.said.includes(pc.desk), gone.said)
+      assert.deepEqual(pc.lab(), pc.before)
+    })
+
+for (const system of ['macOS', 'Windows'])
+  test(`${system}: kovo upgrade --back names a lab that would stay off before the yes, with the command that settles it first`, async t => {
+    const pc = await goodUpdate(t, 'rests', { system })
+    swap(pc.desk)
+    const { envelope, said } = await pc.asks('--json')
+    assert.equal(envelope.status, 'needs_human', said)
+    assert.deepEqual(commandsOf(envelope), [sameApp(pc.desk), ALL_THE_SAME])
+    assert.match(envelope.data.message, /Before you go back, settle .* Then go back again/)
+    assert.match(envelope.data.message, /This puts Kovo's database back/)
+    const plain = await pc.asks()
+    for (const words of [`The lab of ${pc.desk} would stay off`, sameApp(pc.desk)])
+      assert.ok(plain.said.includes(words), plain.said)
+    assert.doesNotMatch(said + plain.said, /the version before cannot start it/)
+
+    // All the same: the lab stays held, and the answer names it.
+    const gone = await back(pc)
+    assert.equal(gone.envelope.status, 'ok', gone.said)
+    assert.match(gone.envelope.data.message, new RegExp(`The lab of ${pc.desk} stays off`))
+    assert.deepEqual(stands(pc, pc.deskProject), HELD)
+  })
+
+test('a lab that runs is named before the yes where going back stops it, when an earlier update did not write down its folder', async t => {
+  for (const system of ['macOS', 'Windows']) {
+    const pc = await goodUpdate(t, 'runs', { system })
+    rmSync(join(pc.home, 'labs', `${pc.deskProject}.taken-since-update`))
+    pc.labs.asOlderKovoLeftIt(pc.deskProject)
+    pc.labs.up(pc.deskProject)
+    const { envelope, said } = await pc.asks('--json')
+    const settle = system === 'Windows' ? [sameApp(pc.desk)] : []
+    assert.deepEqual(commandsOf(envelope), [...settle, ALL_THE_SAME], said)
+  }
+})
+
+test('of two labs without a record only the one that was not started since the update is named, also when the database did not change', async t => {
+  const pc = await goodUpdate(t, 'rests', { two: true })
+  for (const repo of [pc.desk, pc.other]) swap(repo)
+  const both = (await pc.asks('--json')).envelope
+  assert.deepEqual(commandsOf(both), [sameApp(pc.desk), sameApp(pc.other), ALL_THE_SAME])
+
+  await beginStart(pc.labs.engine, pc.home, pc.deskProject, pc.desk, LAB_COMPOSE_FILE)
+  pc.labs.up(pc.deskProject)
+  for (const change of [{}, { form: 7, copy: null }]) {
+    Object.assign(pc.data, change)
+    const { envelope, said } = await pc.asks('--json')
+    assert.equal(envelope.status, 'needs_human', said)
+    assert.deepEqual(commandsOf(envelope), [sameApp(pc.other), ALL_THE_SAME])
+    assert.ok(!said.includes(pc.desk), said)
+  }
+  await beginStart(pc.labs.engine, pc.home, labProjectName(pc.other), pc.other, LAB_COMPOSE_FILE)
+  Object.assign(pc.data, { form: 8, copy: { form: 7, madeAt: 0 } })
+  assert.deepEqual(commandsOf((await pc.asks('--json')).envelope), [ALL_THE_SAME])
+})
+
+test('what a lab lost only after the update, and what Docker gives back in a second try, is as before too', async t => {
+  const pc = await goodUpdate(t, 'runs')
+  assert.equal((await pc.cli('lab', 'stop', '--app-folder', pc.desk, '--json')).code, 0)
+  assert.deepEqual(stands(pc, pc.deskProject), HELD)
+  Object.assign(pc.labs.world, { update: 'refuses', only: pc.deskProject })
+  const refused = await back(pc)
+  assert.match(
+    refused.envelope.data.message,
+    /is not ready for the version before: .*no space left/,
+  )
+  pc.labs.world.update = null
+  assert.equal((await back(pc)).envelope.status, 'ok')
+  assert.deepEqual(pc.lab(), pc.before)
+})
+
+test('a lab whose path leads through a link, or that something else holds too, is not given back unasked', async t => {
+  const linked = await justInstalled(t, 'rests')
+  linked.link()
+  linked.world.healthy = true
+  await linked.up()
+  assert.ok(!existsSync(join(linked.home, 'labs', `${linked.deskProject}.taken-since-update`)))
+
+  const pc = await goodUpdate(t, 'locked')
+  assert.deepEqual(commandsOf((await pc.asks('--json')).envelope), [sameApp(pc.desk), ALL_THE_SAME])
 })
 
 test(

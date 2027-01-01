@@ -8,6 +8,8 @@
  *     seam's own `createKvPrefixGuard` (the group is one branch key: the first request freezes the head, every later
  *     request of any sibling must re-send it byte for byte). A drifted head fails closed (throws): a fork never
  *     silently runs over a different prefix.
+ *     A sibling that inherited an auditor's conversation (`worker-context-fork.ts`) opens on the auditor's head, so its
+ *     requests are held to the head it opened with itself, until a rollover puts it on the group's.
  *   - A member's kernel `CONFIRMED` receipt cancels exactly the running siblings whose own anchored lead (`spawn_worker`
  *     `lead`) it settles (`confirmationSettlesLead`: same operation, oracle class and input): each
  *     sibling's own `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root). An
@@ -25,7 +27,8 @@ import type { ContextMessage } from '../engine-contracts.ts'
 import {
   oracleRefSettles,
   parseOracleRef,
-  resolveOracleRoute,
+  routesOfLabel,
+  type OracleRef,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
@@ -105,8 +108,8 @@ export type SettleableLead = LeadAnchor & { readonly input: LeadInput }
  * at a sink is one input's; a flaw in state or across sites is the operation's.
  */
 export function leadInputOf(oracle: string | null, named: MutatedInput | null): LeadInput {
-  const route = resolveOracleRoute(oracle)
-  if (route !== null && route.spec.effectPlane !== 'sink_boundary')
+  const routes = oracle === null ? [] : routesOfLabel(oracle)
+  if (routes.length > 0 && routes.every(r => r.spec.effectPlane !== 'sink_boundary'))
     return { kind: 'whole_operation' }
   const input = normalizeMutatedInput(named)
   return input === null ? { kind: 'unstated' } : { kind: 'named', input }
@@ -142,13 +145,24 @@ export function confirmationSettlesLead(lead: SettleableLead, c: AttemptConfirma
 }
 
 /**
+ * What a lead naming `oracle` is about: the oracle itself, or the one route sealed under that name, since a lead may name
+ * the claim (`access_control`) instead of the route (`intra_tenant_rbac`). A name several routes are sealed under is neither's.
+ */
+export function leadOracleRefOf(oracle: string): OracleRef {
+  const named = parseOracleRef(oracle)
+  const [route, ...others] = named.kind === 'unlisted' ? routesOfLabel(oracle) : []
+  return route === undefined || others.length > 0 ? named : parseOracleRef(route.canonical)
+}
+
+/**
  * Whether a confirmation is of the route `anchor` names (on its origin, when it names one) AND its
- * oracle, compared as `OracleRef`s so an alias (`idor`) matches its route but a sibling class of the route never does
+ * oracle, compared as `OracleRef`s so an alias (`idor`) or the claim its route is sealed under (`access_control`) matches its
+ * route but a sibling class of the route never does
  * (a lead naming no oracle: never, whoever confirmed; `settleClaimedOracleAgnosticLead` settles the prover's own).
  */
 export function confirmationNamesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
   if (anchor.route === null || anchor.oracle === null || c.operationKey === null) return false
-  const named = parseOracleRef(anchor.oracle)
+  const named = leadOracleRefOf(anchor.oracle)
   if (!c.settles.some(proved => oracleRefSettles(named, proved))) return false
   const { origin, route } = anchor
   return operationMatchesLeadRoute(
@@ -162,6 +176,8 @@ interface AttemptGroupState {
   /** Provider requests verified so far (any sibling). */
   requests: number
   kvPrefixHash: string | null
+  /** Members on an inherited conversation: the guard of their own head. */
+  readonly inherited: Map<string, { readonly guard: KvPrefixGuard; requests: number }>
   /** Running members; `settled` once a confirmation settled the member's lead (its own, or the one that cancelled it). */
   readonly members: Map<string, AttemptGroupMember & { settled: boolean }>
 }
@@ -181,7 +197,7 @@ export class AttemptGroupForks {
     let g = this.groups.get(group)
     if (g === undefined) {
       const guard = createKvPrefixGuard({ prefixMessages: FORK_PREFIX_MESSAGES })
-      g = { guard, requests: 0, kvPrefixHash: null, members: new Map() }
+      g = { guard, requests: 0, kvPrefixHash: null, inherited: new Map(), members: new Map() }
       this.groups.set(group, g)
     }
     g.members.set(workerId, { ...member, settled: false })
@@ -191,12 +207,24 @@ export class AttemptGroupForks {
 
   /**
    * One provider-bound request of `workerId`: a group member's head is verified byte-identical to the group's frozen
-   * KV prefix (throws on drift); `null` outside any group.
+   * KV prefix, or to its own while it is on an inherited conversation (throws on drift); `null` outside any group.
    */
-  observeRequest(workerId: string, messages: readonly SwarmLlmMessage[]): WorkerPrefixFork | null {
+  observeRequest(
+    workerId: string,
+    messages: readonly SwarmLlmMessage[],
+    isInherited = false,
+  ): WorkerPrefixFork | null {
     const group = this.groupOf.get(workerId)
     const g = group === undefined ? undefined : this.groups.get(group)
     if (group === undefined || g === undefined) return null
+    if (isInherited) {
+      const own = g.inherited.get(workerId) ?? {
+        guard: createKvPrefixGuard({ prefixMessages: FORK_PREFIX_MESSAGES }),
+        requests: 0,
+      }
+      g.inherited.set(workerId, own)
+      return forkWorkerPrefix(own.guard, group, own.requests++, workerId, messages)
+    }
     const fork = forkWorkerPrefix(g.guard, group, g.requests, workerId, messages)
     if (g.kvPrefixHash !== null && g.kvPrefixHash !== fork.kvPrefixHash)
       throw new Error(
@@ -237,6 +265,7 @@ export class AttemptGroupForks {
     this.groupOf.delete(workerId)
     const g = this.groups.get(group)
     g?.members.delete(workerId)
+    g?.inherited.delete(workerId)
     if (g !== undefined && g.members.size === 0) this.groups.delete(group)
   }
 }

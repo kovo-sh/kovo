@@ -45,6 +45,7 @@ import {
   priorExchangeBodiesOf,
   type ExchangeBodySpillPolicy,
 } from './prior-exchange-bodies.ts'
+import type { CaseOmittedExchange } from './omitted-exchange-tools.ts'
 import type { RecordedHeader } from './replay-provenance.ts'
 import { siblingSpanLines } from './sibling-policy-reopen.ts'
 import { observedDenialLines, partyLine } from './case-denial-lines.ts'
@@ -445,6 +446,16 @@ const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
         '  the probe obtained. If it does, it is an active runtime grant; if it concerns other records or principals, it is not.',
       ]
 
+/** How many recorded exchanges the case file leaves out, and how to look at them: a count, with no hint that one matters. */
+const omittedExchangeLines = (omitted: readonly CaseOmittedExchange[]): readonly string[] =>
+  omitted.length === 0
+    ? []
+    : [
+        '',
+        `omitted same-origin recorded exchanges: ${omitted.length} not shown above (same fork or live_target ancestor; use ` +
+          'list_recorded_exchanges and read_recorded_exchange if an earlier request or response may bear on this review).',
+      ]
+
 /**
  * The plain-text case file (the attorney's first user message). It names the files of `priorExchangeBodiesOf`, which its
  * reader needs beside it.
@@ -480,5 +491,6 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...identityLines(doc.actorIdentity),
     ...ownerIdentityLines(doc.ownerIdentity),
     ...siblingSpanLines(doc.siblingSpans),
+    ...omittedExchangeLines(doc.omittedExchanges),
   ].join('\n')
 }

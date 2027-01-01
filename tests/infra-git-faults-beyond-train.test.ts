@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import {
-  chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -26,9 +26,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { delimiter, dirname, join } from 'node:path'
+import { after, test, type TestContext } from 'node:test'
 
 import { p0BranchProgress } from '../scripts/lib/post-merge-p0-stall.mts'
 import { preEnqueueCheckJob } from '../scripts/lib/pre-enqueue-check.mts'
@@ -40,8 +39,9 @@ import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { enforceBaseRatchet } from '../scripts/lib/ratchet-base-compare.ts'
 import { gateRepros } from '../scripts/lib/kernel-review-repro-gate.mts'
 import { parseVerdict } from '../scripts/lib/kernel-review-verdict.mts'
+import { fakeTool } from './helpers/fake-tool.ts'
+import { serveFromPool } from './helpers/pool-served-repo.ts'
 
-const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const FAIL_ENV = 'KOVO_TEST_GIT_FAIL'
 const FAIL_AFTER_ENV = 'KOVO_TEST_GIT_FAIL_AFTER'
 
@@ -53,7 +53,6 @@ function sandbox(t: TestContext) {
   mkdirSync(bin)
   // Faults the one subcommand named by $KOVO_TEST_GIT_FAIL (after running it when $KOVO_TEST_GIT_FAIL_AFTER=1).
   const shim = [
-    '#!/bin/sh',
     `case "$*" in *"$${FAIL_ENV}"*) if [ -n "$${FAIL_ENV}" ]; then`,
     `  if [ "$${FAIL_AFTER_ENV}" = 1 ]; then "${realGit}" "$@" >/dev/null 2>&1; fi`,
     '  echo "fatal: injected fault" >&2; exit 128',
@@ -61,8 +60,7 @@ function sandbox(t: TestContext) {
     `exec "${realGit}" "$@"`,
     '',
   ].join('\n')
-  writeFileSync(join(bin, 'git'), shim)
-  chmodSync(join(bin, 'git'), 0o755)
+  fakeTool(join(bin, 'git'), shim)
   const repo = join(dir, 'repo')
   mkdirSync(repo)
   const git = (...args: string[]) => {
@@ -70,7 +68,8 @@ function sandbox(t: TestContext) {
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
-  git('init', '-q', '-b', 'main')
+  git('init', '-q', '--template=', '-b', 'main')
+  git('config', 'maintenance.auto', 'false')
   git('config', 'user.email', 't@example.com')
   git('config', 'user.name', 't')
   git('config', 'commit.gpgsign', 'false')
@@ -221,7 +220,50 @@ test('gateRepros: a worktree add that registered and then faulted is removed; th
 
 const OWN_TEST = 'tests/infra-git-faults-fixture.test.ts'
 
-/** The placed pre-enqueue check of a branch with one doc and one new test file (`OWN_TEST`) whose pool node's tree check answers `remote()`. */
+const plainGitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+)
+const madeDirs: string[] = []
+after(() => madeDirs.forEach(dir => rmSync(dir, { recursive: true, force: true })))
+
+/** A repository the pool serves: main, and `agents/s1`, which adds one doc and one test file (`OWN_TEST`). Made once. */
+const branchRepo = (() => {
+  let made: { readonly repo: string; readonly tip: string } | null = null
+  return () => {
+    if (made) return made
+    const repo = mkdtempSync(join(tmpdir(), 'infra-git-faults-repo-'))
+    madeDirs.push(repo)
+    const git = (...args: string[]) => {
+      const as = ['-c', 'user.name=t', '-c', 'user.email=t@example.com']
+      const r = spawnSync('git', [...as, ...args], {
+        cwd: repo,
+        encoding: 'utf8',
+        env: plainGitEnv,
+      })
+      assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+      return r.stdout.trim()
+    }
+    const commit = (message: string, files: readonly string[]) => {
+      for (const file of files) {
+        mkdirSync(dirname(join(repo, file)), { recursive: true })
+        writeFileSync(join(repo, file), 'infra git faults fixture\n')
+      }
+      git('add', '-A')
+      git('commit', '-qm', message)
+    }
+    git('init', '-q', '--template=', '-b', 'main')
+    git('config', 'maintenance.auto', 'false')
+    serveFromPool(repo)
+    commit('base', ['README.md'])
+    git('checkout', '-q', '-b', 'agents/s1')
+    commit('docs: fixture', ['docs/infra-git-faults-fixture.md', OWN_TEST])
+    made = { repo, tip: git('rev-parse', 'HEAD') }
+    git('checkout', '-q', 'main')
+    return made
+  }
+})()
+
+/** The placed pre-enqueue check of `agents/s1` whose pool node's tree check answers `remote()`. */
 function placedCheck(
   t: TestContext,
   remote: () => SpawnSyncReturns<string>,
@@ -231,57 +273,8 @@ function placedCheck(
   const dir = mkdtempSync(join(tmpdir(), 'infra-git-faults-placed-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: plainGitEnv })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
-  }
-  const plainGitEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
-  )
-  // A repo sharing this checkout's objects (so the pool serves it) with main at this checkout's HEAD.
-  const commonDir = resolve(
-    ROOT,
-    spawnSync('git', ['rev-parse', '--git-common-dir'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    }).stdout.trim(),
-  )
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  }).stdout.trim()
-  mkdirSync(repo)
-  git('init', '-q', '-b', 'scratch')
-  writeFileSync(join(repo, '.git/objects/info/alternates'), `${join(commonDir, 'objects')}\n`)
-  git('update-ref', 'refs/heads/main', head)
-  // One-file branch commit built with plumbing (no checkout of the big tree).
-  const index = join(dir, 'index')
-  const idx = { ...plainGitEnv, GIT_INDEX_FILE: index }
-  const plumb = (args: string[], input?: string) => {
-    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: idx, input })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
-  }
-  plumb(['read-tree', 'main'])
-  const blob = plumb(['hash-object', '-w', '--stdin'], 'infra git faults fixture\n')
-  for (const file of ['docs/infra-git-faults-fixture.md', OWN_TEST])
-    plumb(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`])
-  const tree = plumb(['write-tree'])
-  const env = {
-    ...plainGitEnv,
-    GIT_AUTHOR_NAME: 't',
-    GIT_AUTHOR_EMAIL: 't@example.com',
-    GIT_COMMITTER_NAME: 't',
-    GIT_COMMITTER_EMAIL: 't@example.com',
-  }
-  const tipR = spawnSync('git', ['commit-tree', tree, '-p', 'main', '-m', 'docs: fixture'], {
-    cwd: repo,
-    encoding: 'utf8',
-    env,
-  })
-  assert.equal(tipR.status, 0, tipR.stderr)
-  git('update-ref', 'refs/heads/agents/s1', tipR.stdout.trim())
+  const { repo: prepared, tip } = branchRepo()
+  cpSync(prepared, repo, { recursive: true })
 
   const state = join(dir, 'state')
   mkdirSync(state)
@@ -342,7 +335,7 @@ function placedCheck(
       say: l => said.push(l),
       env: runEnv,
       spawnSync: spawn,
-      sha: tipR.stdout.trim(),
+      sha: tip,
     },
   )
   assert.equal(remoteCalls.length, 1, said.join('\n'))

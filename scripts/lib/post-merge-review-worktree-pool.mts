@@ -150,7 +150,7 @@ function sweep(repo: string, pool: string, listed: readonly string[], env: Env):
   let cwds: readonly string[] | null | undefined
   const busy = (wt: string): boolean => {
     cwds ??= liveCwds()
-    if (cwds === null) return true // no /proc: no proof of absence, keep
+    if (cwds === null) return true // folders in use unknown: no proof of absence, keep
     const p = real(wt)
     return cwds.some(c => c === p || c.startsWith(p + sep))
   }

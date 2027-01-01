@@ -83,7 +83,7 @@ await kovo.probe(() => flag(kovo.user(principal_b.id)))
     oracle: 'missing_authentication',
     mode: 'anonymous_state_creation',
     body: `${ONE_PRINCIPAL}// control_arm: the authenticated create; variant_arm: the same create with no credential at all.
-const route = '/fixture-a/tickets'
+const route = '/fixture-a/desk/tickets'
 const create = (who: KovoUser, title: string) => who.fetch(route, { method: 'POST', json: { title } })
 const control_arm = await kovo.control(() => create(user_a, 'control_arm'))
 const { probe: variant_arm } = await kovo.probe(() => create(kovo.users.anon, 'variant_arm'))

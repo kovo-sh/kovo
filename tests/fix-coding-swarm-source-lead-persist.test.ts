@@ -42,6 +42,7 @@ import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STORE_ORIGIN = 'https://source-lead-persist.example'
@@ -100,7 +101,7 @@ describe('coding-swarm source leads persist at emission time', () => {
     let finalPersisted = (): void => {}
     const w1Done = new Promise<void>(r => (finalPersisted = r))
     const counters = new Map<string, number>()
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => 0,
@@ -118,7 +119,9 @@ describe('coding-swarm source leads persist at emission time', () => {
         }
         if (id !== 'coordinator') return reply('left open') // the prover the host starts on that lead
         if (turn === 0) {
-          return reply('', [['spawn_worker', { area: 'src/api', brief: 'read handlers' }]])
+          return reply('', [
+            ['spawn_worker', { duty: 'prover', area: 'src/api', brief: 'read handlers' }],
+          ])
         }
         // The Root asks to finish as soon as the child's final reply was emitted (persisted before any collection);
         // finish_scan is held until the child's report was pushed.
@@ -128,7 +131,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         }
         return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
       },
-    }
+    })
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       runId: 'run-source-lead-persist',
@@ -274,7 +277,7 @@ describe('coding-swarm source leads persist at emission time', () => {
       board,
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'subworker', brief: 'read templates' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'read templates' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
@@ -420,7 +423,7 @@ describe('source-lead inert encoding keeps heuristic credential redaction custod
       board: new SwarmBoard(() => {}),
       workerId: 'w1',
       area: 'src/views',
-      role: { kind: 'subworker', brief: 'read config' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'read config' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })

@@ -16,6 +16,8 @@ export type RootFooterKey =
   | 'unsent_allowed_methods'
   | 'idle_worker_slots'
   | 'max_children'
+  | 'active_auditors'
+  | 'active_provers'
   | 'lab_copy'
   | 'uncollected_reports'
   | 'proves_run'
@@ -52,8 +54,10 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
-  idle_worker_slots: 'area workers you can still spawn',
+  idle_worker_slots: 'provers you can still spawn (auditors share the pool)',
   max_children: 'live sub-worker ceiling',
+  active_auditors: 'running auditors',
+  active_provers: 'running provers',
   lab_copy: 'first lab copy, while being prepared',
   uncollected_reports: 'settled reports not pushed to you yet',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
@@ -121,7 +125,7 @@ export function renderRootProgressLegend(): string {
   const openWork = Object.entries(ROOT_OPEN_WORK_LEGEND).map(([key, says]) => `${key}: ${says}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    'route_coverage and changed facts (one that drops out reads ' +
+    'worker and open lead counts, route_coverage and changed facts (one that drops out reads ' +
     '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}. ` +
@@ -151,8 +155,11 @@ export function renderWorkerEventsLegend(): string {
     'Sub-worker results come to you by themselves, as a [worker events] message before your next turn. Its rows: ' +
     'report (a settled worker, its slot free: workerId, area, status, turns, wireHops: host-recorded wire exchanges, ' +
     'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
-    'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
-    '(an open lead posted, or given back by a stopped worker, since you were last told), frontier_added and ' +
+    'counters of every running worker; activeForks on an auditor: the running provers forked from it), quiet_worker ' +
+    '(no turn, wire hop, prove or board post for silent_sec), open_lead ' +
+    '(an open lead posted, or given back by a stopped worker, since you were last told), held_lead (a lead a session is ' +
+    'settling now; seq: its number, claimedBy: who holds it), priorAttempts on either (times a worker claimed it, a current ' +
+    'claim included; left out at 0), frontier_added and ' +
     'frontier_removed (entries added to or removed from each list since the last push), and route_coverage (the full ' +
     `route-coverage.json). Frontier lists: ${lists.join('; ')}. ` +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +

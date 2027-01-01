@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -24,6 +24,7 @@ import {
   MAC_ENTRY,
   MAC_PROBE,
   PRIMARY,
+  ranOn,
 } from './helpers/tests-only-fanout-rig.ts'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
@@ -101,9 +102,8 @@ describe('the fan-out', { concurrency: 3 }, () => {
     )
   })
 
-  test('a tests-only node that frees up joins late', async t => {
-    const rig = fanoutRig(t, { probes: { [LINUX]: null } })
-    // A check on the Mac whose owner dies once the primary has started: its lease is then dropped.
+  /** Every one of `macs` runs a check of one process; returns that process, whose end frees them all. */
+  const occupy = (t: TestContext, rig: ReturnType<typeof fanoutRig>, macs: readonly string[]) => {
     const sleeper = spawnSync('sh', ['-c', 'sleep 60 >/dev/null 2>&1 & echo $!'], {
       encoding: 'utf8',
     })
@@ -120,22 +120,49 @@ describe('the fan-out', { concurrency: 3 }, () => {
       ramGb: 8,
       containers: 0,
     }
-    const held = transactPlacement({
-      path: rig.env.KOVO_POOL_LEASES_PATH,
-      jobKind: JOB,
-      now: Date.now(),
-      journal: false,
-      trackGateDemand: false,
-      select: () => ({ action: 'place', node: MAC }),
-      lease: () => lease,
-    } as unknown as Parameters<typeof transactPlacement>[0])
-    assert.ok(held.lease)
+    for (const node of macs) {
+      const held = transactPlacement({
+        path: rig.env.KOVO_POOL_LEASES_PATH,
+        jobKind: JOB,
+        now: Date.now(),
+        journal: false,
+        trackGateDemand: false,
+        select: () => ({ action: 'place', node }),
+        lease: () => lease,
+      } as unknown as Parameters<typeof transactPlacement>[0])
+      assert.ok(held.lease)
+    }
+    return owner
+  }
+
+  test('a tests-only node that frees up joins late', async t => {
+    const rig = fanoutRig(t, { probes: { [LINUX]: null } })
+    const owner = occupy(t, rig, [MAC])
     const { out, runs, stderr } = await rig.fanout({
       [PRIMARY]: { kill: owner, holdFor: `${MAC}:stream` },
     })
     assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
     assert.match(stderr, new RegExp(`PRE_ENQUEUE_LATE_JOIN shard=2@${MAC}`))
     assert.ok(headOf(runs, MAC).length > 0)
+  })
+
+  test('tests-only nodes that free up together all join, and every file runs once', async t => {
+    const macs = [MAC, 'rig-mac-2', 'rig-mac-3']
+    const files = Array.from({ length: 24 }, (_, i) => `tests/g${i}.test.ts`)
+    const rig = fanoutRig(t, { probes: { [LINUX]: null }, moreMacs: macs.slice(1), files })
+    const owner = occupy(t, rig, macs)
+    // One machine alone would empty the queue before a next look could add another.
+    const { out, runs, stderr } = await rig.fanout({
+      [PRIMARY]: { kill: owner, holdFor: `${macs[2]}:stream` },
+    })
+    assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
+    for (const m of macs) assert.ok(headOf(runs, m).length > 0, `${m} got no files\n${stderr}`)
+    const ran = [PRIMARY, ...macs].flatMap(n => ranOn(runs, n))
+    assert.deepEqual(ran.sort(), [...files].sort())
+    const ledger = JSON.parse(readFileSync(String(rig.env.KOVO_POOL_LEASES_PATH), 'utf8')) as {
+      leases: unknown[]
+    }
+    assert.deepEqual(ledger.leases, [], 'no lease is left')
   })
 })
 

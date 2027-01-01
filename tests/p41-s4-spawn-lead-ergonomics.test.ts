@@ -68,7 +68,12 @@ function harness() {
     now: () => NOW,
   })
   const spawn = async (focus: Record<string, unknown>): Promise<string> => {
-    const args = JSON.stringify({ area: 'src/items', brief: 'check the handler', ...focus })
+    const args = JSON.stringify({
+      duty: 'prover',
+      area: 'src/items',
+      brief: 'check the handler',
+      ...focus,
+    })
     const out = await root.dispatch({
       id: 'c-spawn',
       type: 'function',
@@ -86,7 +91,7 @@ describe('spawn_worker lead focus', () => {
     for (const [i, focus] of [{ lead: 0 }, { lead: null }, { lead: undefined }].entries()) {
       const text = await spawn(focus)
       assert.ok(text.startsWith(`spawned w${i + 1} area='src/items'; `), text)
-      assert.ok(launched[i]?.brief.startsWith('[area worker] '))
+      assert.ok(launched[i]?.brief.startsWith('[prover] '))
       assert.ok(launched[i]?.brief.endsWith('\ncheck the handler'))
       assert.ok(!launched[i]?.brief.includes('[lead]'))
     }
@@ -121,7 +126,7 @@ describe('spawn_worker lead focus', () => {
       type: 'integer',
       minimum: 1,
       description:
-        'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the worker should settle ' +
+        'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the prover should settle ' +
         'first',
     })
   })

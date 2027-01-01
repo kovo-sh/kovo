@@ -46,21 +46,6 @@ export function taskHoldsRun(task: ExecCoordinatorTask, fresh: RunRevisions): bo
   )
 }
 
-/**
- * Adopt the scope revisions minted by the task's OWN Phase-0 auto-admissions (each `admitDynamicOrigin` bumps
- * `scopeRevision` by exactly 1), so the wake loop never aborts a task for its own admit. When an operator scope edit
- * interleaved, the row is not at `task.scopeRevision + admittedCount` and the task stays superseded.
- */
-export function adoptOwnScopeAdmissions(
-  task: ExecCoordinatorTask,
-  admittedCount: number,
-  fresh: RunRevisions,
-): void {
-  if (task.scopeRevision === undefined || admittedCount === 0) return
-  if (fresh.scopeRevision === task.scopeRevision + admittedCount)
-    task.scopeRevision = fresh.scopeRevision
-}
-
 /** Structured, secret-free detail of a superseded task/session (the `run.session.superseded` run event). */
 export function supersededRevisionDetail(
   pinned: { readonly goalRevision: number; readonly scopeRevision?: number | undefined },

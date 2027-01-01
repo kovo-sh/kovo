@@ -27,9 +27,11 @@ import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { WORKER_TOOL_DOCS } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+const AUDITOR_LINE = workerDutyLine('auditor', 'mounted')
 
 const TARGET = 'http://app-a.test'
 const AT = 'app/items.py:2'
@@ -360,10 +362,10 @@ describe('through the real engine and wire', () => {
   })
 })
 
-describe('the area worker reminder', () => {
-  it('rides the area worker line of messages[2] only, never the shared head', () => {
+describe('the source auditor reminder', () => {
+  it('rides the auditor line of messages[2] only, never the shared head', () => {
     const form = 'kovo-board route GET,POST,DELETE /path --at <file:line>'
-    assert.ok(AREA_WORKER_LINE.includes(form))
+    assert.ok(AUDITOR_LINE.includes(form))
     // `sys-contract-canary` pins the SHA-256 of both session heads this text is part of.
     assert.ok(!WORKER_TOOL_DOCS.includes('GET,POST'))
   })

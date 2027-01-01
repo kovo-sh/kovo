@@ -269,7 +269,8 @@ const TARGET = 'http://app.test'
 const isRoot = (v: SynthRequestView): boolean => v.toolNames.includes('spawn_worker')
 const outputs = (v: SynthRequestView): string => v.results.map(r => r.output).join('\n')
 const workerOf = (v: SynthRequestView): string => v.sessionKey.split(':').at(-1) ?? ''
-const spawn = (area: string) => toolReply(`spawn-${area}`, 'spawn_worker', { area, brief: area })
+const spawn = (area: string) =>
+  toolReply(`spawn-${area}`, 'spawn_worker', { duty: 'prover', area, brief: area })
 /** Sleeps until a worker has something for the Root. */
 const waitTurn = () => textReply('wait', 'Waiting for the workers.')
 
@@ -346,7 +347,8 @@ describe('a shell that stays dead through its replacements', () => {
       (v, rootText) => {
         if (!isRoot(v)) {
           if (workerOf(v) === 'w1') return bashReply('doomed', 'ls src # doomed')
-          if (outputs(v).includes('CONFIRMED')) return textReply('done', 'area covered')
+          if (outputs(v).includes('CONFIRMED'))
+            return toolReply('done', 'end_task', { summary: 'area covered' })
           return retired
             ? proveReply('sibling-prove', 'GET /api/items/{id}')
             : bashReply('sibling', 'sleep 0.02; ls src')

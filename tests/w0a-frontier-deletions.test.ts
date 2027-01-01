@@ -159,6 +159,7 @@ async function fixture(t: TestContext, clean: boolean) {
         quietWorkers: [],
         workers: [],
         openLeads: [],
+        heldLeads: [],
       },
       prior,
     )

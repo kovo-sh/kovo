@@ -9,7 +9,6 @@ import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
-  boardLeadRows,
   openLeadSplitOf,
   type ForbiddenShare,
   type OracleClassSplit,
@@ -115,6 +114,8 @@ export interface RootSurfaceHost {
 export interface RootSurface {
   readonly host: RootSurfaceHost
   readonly board: SwarmBoard
+  /** Running auditors (`LiveWorkerSlots.activeAuditors`). */
+  readonly activeAuditors: number
   /** Live sub-worker ceiling (`LiveMaxSubWorkers.maxChildren`). */
   readonly maxChildren: number
   /** Seconds to the run deadline (`null`: no deadline). */
@@ -136,6 +137,7 @@ export function rootFooterFactsOf(
     spendUsd: host.spendUsd(),
     secondsLeft: s.secondsLeft,
     activeChildren,
+    activeAuditors: s.activeAuditors,
     openLeads: openLeadSplitOf(open.map(r => r.lead.oracle)),
     servedLeads: host.servedLeads(open),
     maxChildren: s.maxChildren,
@@ -150,7 +152,7 @@ export function rootFooterFactsOf(
     personaExchanges: host.personaExchanges(),
     authenticatedSends: host.authenticatedPersonaSends(),
     surfaceCollapse: targetSurfaceCollapseFact(board, n => host.counter(n)),
-    boardLeads: boardLeadRows(events).length,
+    boardLeads: board.leads.rows().length,
     refusedWrites: host.refusedWrites().length,
     anchoredDirs: anchoredDirShareOf(host.anchoredDirs(), host.liveSourceDirs()),
     surface: host.surfaceTally(),

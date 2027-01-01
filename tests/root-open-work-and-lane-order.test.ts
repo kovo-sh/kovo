@@ -45,6 +45,7 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   spendUsd: 0,
   secondsLeft: null,
   activeChildren: 0,
+  activeAuditors: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 2,
@@ -78,16 +79,18 @@ test('(a) an unchanged count is stated once, a zero included; the coverage file 
   const open = { openLeads: { authz: 1, nonAuthz: 2, untagged: 3 } }
   const lead = 'open_leads=6 (authz=1 non_authz=2 untagged=3)'
   assert.ok(delta(open).includes(` ${lead} idle_worker_slots=2 `))
-  for (let turn = 0; turn < 3; turn += 1) assert.equal(delta(open), left)
+  for (let turn = 0; turn < 3; turn += 1)
+    assert.equal(delta(open), `${left} active_children=0 ${lead} idle_worker_slots=2`)
   const busy = { activeChildren: 2, idleSlots: 0 }
-  assert.equal(
-    delta(busy),
-    `${left} active_children=2 idle_worker_slots=0 open_leads=none open_work=none`,
-  )
-  assert.equal(delta(busy), left, 'zeros do not repeat')
+  const standing = 'active_children=2 idle_worker_slots=0 active_provers=2'
+  assert.equal(delta(busy), `${left} ${standing} open_leads=none open_work=none`)
+  assert.equal(delta(busy), `${left} ${standing}`, 'elided zeros do not repeat')
   const spilled = { ...busy, routeCoverageFile: '/kovo-shared/route-coverage.json' }
   for (let turn = 0; turn < 3; turn += 1)
-    assert.equal(delta(spilled), `${left} route_coverage=/kovo-shared/route-coverage.json`)
+    assert.equal(
+      delta(spilled),
+      `${left} ${standing} route_coverage=/kovo-shared/route-coverage.json`,
+    )
 })
 
 test('(b) leads split by the oracle they name', () => {

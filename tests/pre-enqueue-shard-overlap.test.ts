@@ -1,5 +1,5 @@
 /**
- * Shard 1's overlap (pre-enqueue-shard-run.mts `runOverlap`): the `--checks-only` half (tsc + static ratchets) runs
+ * Shard 1's overlap (pre-enqueue-shard-cli.mts `runOverlap`): the `--checks-only` half (tsc + static ratchets) runs
  * CONCURRENTLY with the `--test-only` half, never before it, and both verdicts fold fail-closed:
  *   - concurrency: the fake checks half only passes once the test half has started (a serial run would time out);
  *   - a checks failure cancels a still-running test half and wins the receipt;
@@ -16,7 +16,7 @@ import { after, test } from 'node:test'
 import {
   preEnqueueShardCliMode,
   runPreEnqueueShardCli,
-} from '../scripts/lib/pre-enqueue-shard-run.mts'
+} from '../scripts/lib/pre-enqueue-shard-cli.mts'
 import { RESULT_MARKER } from '../scripts/lib/pre-enqueue-tree-result.mts'
 
 const root = mkdtempSync(join(tmpdir(), 'pe-overlap-'))

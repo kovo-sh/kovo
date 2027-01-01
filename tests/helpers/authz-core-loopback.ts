@@ -28,6 +28,7 @@ import { forkableAtS0, remoteForkUniverse } from './forkable-at-s0.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
+  type SeamScanRuntimeOptions,
   type SeamScanSharedHost,
 } from './seam-scan-runtime.ts'
 
@@ -173,9 +174,13 @@ const clonesByNeed =
     return { kind: 'forked', fork: served } as LabForkOutcome<N>
   }
 
-/** One proof through the production seam, with its counters and the capsules it sealed. */
-export async function proveOnForks(round: AuthzLoopbackRound) {
-  const { oracle, script, guard, tenants, mode } = round
+/** The app and the lab it runs in, without a round. */
+export type AuthzLoopbackLab = Omit<AuthzLoopbackRound, 'oracle' | 'script' | 'earlier' | 'mode'> &
+  Pick<SeamScanRuntimeOptions, 'repoDir' | 'budgetUsd' | 'workerShellPool'>
+
+/** The production seam over the live app and its forks (callers MUST `close()` it). */
+export async function openAuthzLab(round: AuthzLoopbackLab) {
+  const { guard, tenants, repoDir, budgetUsd, workerShellPool } = round
   const { universe = 'forks', listing = 'absent' } = round
   const perOwner = tenants.olga !== tenants.mia
   const serve = round.serve ?? (() => serveCopy(guard, perOwner, listing))
@@ -205,6 +210,9 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
     { kind: 'shared', host },
     {
       target: live.origin,
+      ...(repoDir === undefined ? {} : { repoDir }),
+      ...(budgetUsd === undefined ? {} : { budgetUsd }),
+      ...(workerShellPool === undefined ? {} : { workerShellPool }),
       ...(round.planeCaptures === undefined ? {} : { planeCaptures: round.planeCaptures }),
       personas: { olga: persona('olga', 'owner'), mia: persona('mia', 'member') },
       forkUniverse:
@@ -229,6 +237,17 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
     assert.ok(factLog, 'the run has a fact log')
     Object.defineProperty(factLog, 'authCustody', { value: () => ({ kind: 'observed', facts }) })
   }
+  const close = async (): Promise<void> => {
+    await rt.dispose()
+    await live.close()
+  }
+  return { rt, target: live.origin, forks: () => forks, close }
+}
+
+/** One proof through the production seam, with its counters and the capsules it sealed. */
+export async function proveOnForks(round: AuthzLoopbackRound) {
+  const { oracle, script, mode } = round
+  const { rt, close } = await openAuthzLab(round)
   try {
     if (round.earlier !== undefined)
       await rt.kernel.runProofScript({ oracle, script: round.earlier })
@@ -254,8 +273,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
       why: JSON.stringify({ out: { ...out, timeline: [] }, authz }, null, 1),
     }
   } finally {
-    await rt.dispose()
-    await live.close()
+    await close()
   }
 }
 

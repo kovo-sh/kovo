@@ -42,6 +42,7 @@ const facts = (anchoredDirs: AnchoredDirShare): RootFooterFacts => ({
   spendUsd: 0,
   secondsLeft: 300,
   activeChildren: 0,
+  activeAuditors: 0,
   openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   servedLeads: [],
   maxChildren: 2,
@@ -99,7 +100,7 @@ describe('anchored_dirs=<A>/<T>', () => {
       segments.filter(s => s.key === 'anchored_dirs').map(s => s.text),
       ['anchored_dirs=1/9'],
     )
-    const left = 'left=$10.00 (100%) / 300s'
+    const left = 'left=$10.00 (100%) / 300s active_children=0 idle_worker_slots=2'
     const { state } = renderRootFooterDelta(segments, FRESH_ROOT_FOOTER)
     assert.equal(renderRootFooterDelta(segments, state).text, `${left} ${POINTER}`)
     assert.equal(
@@ -121,14 +122,14 @@ describe('anchored_dirs=<A>/<T>', () => {
 describe('Root fan-out opening', () => {
   const tail = SESSION_OPENING_TAIL.root
 
-  test('one line: one module or route family per worker, up to the idle slots and budget; workers pull their own next row', () => {
+  test('one line: one module or route family per worker, within the budget; provers follow the leads', () => {
     assert.equal(tail.includes('\n'), false)
     assert.match(
       tail,
-      /across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget/,
+      /across every distinct top-level module or route family, within the remaining budget/,
     )
     assert.match(tail, /Do not bundle unrelated modules into one worker/)
-    assert.match(tail, /Each worker proves its own leads and pulls its next row itself/)
+    assert.match(tail, /Then start provers on the leads as they arrive\.$/)
   })
 
   test('no banned phrase and no static worker count', () => {
@@ -136,7 +137,7 @@ describe('Root fan-out opening', () => {
     assert.doesNotMatch(tail, /listed below|reset writes automatically|kovo-run --prove/)
     assert.doesNotMatch(tail, /Prefer fewer, deeper workers|balance the first spawn_worker lanes/)
     assert.doesNotMatch(tail, /Lane roles:|audit lanes|orientation card|repo-map\.json/)
-    assert.doesNotMatch(tail.replace('idle_worker_slots > 0', ''), /\d/)
+    assert.doesNotMatch(tail, /\d/)
   })
 
   test('the static head is byte-identical across run facts', () => {

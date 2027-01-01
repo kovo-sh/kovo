@@ -17,7 +17,8 @@
  *   worker-registry.json rows (fleet-gc), unsettled merge-train-queue.json tickets (not landed / superseded /
  *   dropped), `dispatch-jobs/<stream>.json` records still `running` or whose dispatcher pid is alive (an unreadable
  *   record holds only its own stream's branch, and nothing once the dispatcher it names is dead), and every
- *   node stream / afterBranch of a `dag-runs/<run>/meta.json` whose runner pid is alive; plus a `/proc` scan.
+ *   node stream / afterBranch of a `dag-runs/<run>/meta.json` whose runner pid is alive; plus a scan of the live processes
+ *   (`/proc`; `ps` and `lsof` on macOS).
  *
  * Sections:
  *   worktrees  fleet-gc.mts `runWorktreeGc` (the one worktree GC) with a 24h idle floor and the holders above: only

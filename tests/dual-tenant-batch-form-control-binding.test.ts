@@ -133,6 +133,8 @@ describe('a form batch narrowed to the foreign id confirms', () => {
       { body: `action=read&ids=${OWN}%2C${FOREIGN}` },
     ],
     'byte-identical form batch': [{ body: both }, { body: both }],
+    // recall-00a158e9d5: a form reading of this text names no field, so JSON is its one useful reading.
+    'JSON sent as a form': alike('{"action":"read"}'),
   }
   for (const [name, pair] of Object.entries(cases))
     test(name, () => {
@@ -156,7 +158,6 @@ describe('a form control that is another request, or has no single reading, neve
     'form action': queryPair('action=delete', 'action=read'),
     'repeated key order': queryPair('action=delete&action=read', 'action=read&action=delete'),
     'control-only pair': queryPair('action=read&purge=1', 'action=read'),
-    'JSON sent as a form': alike('{"action":"read"}'),
     'JSON scalar sent as a form': alike('1'),
     'semicolon delimiter': alike('action=read;action=delete'),
     'second question mark': alike('?action=read'),
