@@ -15,10 +15,10 @@
  * Any zero or several candidates is a typed gap (fail closed); the producer and the kernel judge everything else.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { singleHeader } from '../../core/http/rfc-transport-headers.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { headerOf } from './prove-wire-diff.ts'
 
 /** The derived owner arms, or the first role the ledger could not pin to exactly one exchange. */
 export type LedgerArms =
@@ -50,11 +50,10 @@ export function namesFileOf(
     .split('/')
     .findLast(segment => segment !== '')
   if (file === undefined) return false
-  const named = [
-    exporter.responseBody,
-    headerOf(exporter.responseHeaders, 'location') ?? '',
-    headerOf(exporter.responseHeaders, 'content-disposition') ?? '',
-  ]
+  const headers = ['location', 'content-disposition'].map(name =>
+    singleHeader(exporter.responseHeaders, name),
+  )
+  const named = [exporter.responseBody, ...headers.map(h => (h.ok ? (h.value ?? '') : ''))]
   return [file, decodeURIComponentSafe(file)].some(name => named.some(text => text.includes(name)))
 }
 
