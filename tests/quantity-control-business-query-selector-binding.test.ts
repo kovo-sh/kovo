@@ -4,6 +4,8 @@
  * Redeeming `?code=A` (+10) and `?code=B` (+100) are two different, legitimate operations, so the first never sets the
  * ceiling of the second: no `controlDelta` is hydrated and the receipt is not confirmed. Twins: the same requests with
  * the selector under `coupon` already fail closed, and an identical control still calibrates and confirms a real excess.
+ * The other auth keys carry a credential or a per-request value (nonce, send time, expiry, anti-forgery state), so a
+ * fresh value there is still the same operation and a real excess confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -148,24 +150,61 @@ describe('quantity_conservation serial control binds a business selector in the 
     assert.equal(res.confirmed, false, res.reason)
   })
 
-  // Every key whose value `canonicalNonAuthQuery` drops, each of which an app may read as a business selector.
-  const DROPPED_KEYS =
-    'sig signature hmac mac token access_token code state nonce ts timestamp expires exp'.split(' ')
+  // Every other key whose value `canonicalNonAuthQuery` drops: a credential or a per-request value, never the operation.
+  const FRESH_KEYS =
+    'sig signature hmac mac token access_token state nonce ts timestamp expires exp'.split(' ')
   // A one-hop receipt whose probe carries one of these is refused by the signature provenance rule, control or not.
   const SIGNATURE_KEYS = new Set(['sig', 'signature', 'hmac', 'mac'])
-  for (const key of DROPPED_KEYS) {
-    it(`\`${key}\`: another value never calibrates, the same value does`, () => {
+  for (const key of FRESH_KEYS) {
+    it(`\`${key}\`: a fresh value still calibrates, also beside the same \`code\``, () => {
       assert.equal(canonicalNonAuthQuery(`/x?${key}=A`), '')
-      const other = redeemTwice(`${key}=A`, `${key}=B`, 100)
+      for (const [control, probe] of [
+        [`${key}=A`, `${key}=B`],
+        [`${key}=A&code=C`, `code=C&${key}=B`],
+      ] as const) {
+        const res = redeemTwice(control, probe, 100)
+        assert.equal(res.controlDelta, 10)
+        assert.equal(res.confirmed, !SIGNATURE_KEYS.has(key), res.reason)
+        if (!res.confirmed)
+          assert.match(res.reason ?? '', /^forged_signature_unproven_secret_provenance/)
+      }
+      const other = redeemTwice(`${key}=A&code=C`, `${key}=A&code=D`, 100)
       assert.equal(other.controlDelta, undefined)
       assert.equal(other.confirmed, false, other.reason)
-      const same = redeemTwice(`${key}=A`, `${key}=A`, 100)
-      assert.equal(same.controlDelta, 10)
-      assert.equal(same.confirmed, !SIGNATURE_KEYS.has(key), same.reason)
-      if (!same.confirmed)
-        assert.match(same.reason ?? '', /^forged_signature_unproven_secret_provenance/)
     })
   }
+
+  it('the order of dropped parameters and the percent-encoding of one `code` are not another operation', () => {
+    for (const [control, probe] of [
+      ['state=s&token=t', 'token=t&state=s'],
+      ['code=a%2Db', 'code=a-b'],
+      ['code=a%2fb', 'code=a%2Fb'],
+      ['c%6Fde=A', 'code=A'],
+      ['code=A&', 'code=A'],
+    ] as const) {
+      const res = redeemTwice(control, probe, 100)
+      assert.equal(res.controlDelta, 10, control)
+      assert.equal(res.confirmed, true, res.reason)
+    }
+  })
+
+  it('another `code` under an encoded key, in an encoded or malformed value, never calibrates', () => {
+    for (const [control, probe] of [
+      ['c%6Fde=A', 'c%6Fde=B'],
+      ['code=a%2Db', 'code=a%2Dc'],
+      ['code=%zzA', 'code=%zzB'],
+      ['code=x;A', 'code=x;B'],
+      ['code=x?A', 'code=x?B'],
+      ['code=A=1', 'code=A=2'],
+      ['code=A%26B', 'code=A&B'],
+      ['code=A&code=B', 'code=B&code=A'],
+      ['code=a', 'code=A'],
+    ] as const) {
+      const res = redeemTwice(control, probe, 100)
+      assert.equal(res.controlDelta, undefined, control)
+      assert.equal(res.confirmed, false, res.reason)
+    }
+  })
 
   it('a selector that is absent, repeated or in another key case is another operation', () => {
     for (const control of ['', 'code=B&code=A', 'CODE=B', 'code=b'])

@@ -560,21 +560,21 @@ function hydrateEconomicOperands(
     )
       return
     // QA-36471066E n3: a serial control calibrates the probe only when it is the same operation, keyed from the sealed
-    // entry: method, route, concrete path, whole query, actor and every request-body parser reading. A recorded body with no
-    // readable text binds no key (`null`), so the control fails closed. c60-86e9a521cc: a `code` or `token` may select what
-    // is redeemed, so the wire segments the non-auth query drops are bound too.
+    // entry: method, route, concrete path, canonical non-auth query, actor and every request-body parser reading. A
+    // recorded body with no readable text binds no key (`null`), so the control fails closed. c60-86e9a521cc: `code` may
+    // name what is redeemed, so it binds like any business parameter: under a prefix, which the non-auth form keeps.
     const keyOf = (e: HEntry | undefined): string | null => {
       if (!e) return null
       const rp = reqPlane(e)
       if (rp.recorded && rp.text === null) return null
-      const url = entryUrl(e).split('#', 1)[0]!,
-        segs = url.includes('?') ? url.slice(url.indexOf('?') + 1).split('&') : []
+      const query = entryUrl(e).split('#', 1)[0]!.split('?').slice(1).join('?'),
+        codes = query.split('&').filter(s => tryDec(s.split('=', 1)[0]!).toLowerCase() === 'code')
       return JSON.stringify([
         up(e.step.method),
         cleanExactPath(entryRoute(e)),
         cleanExactPath(entryUrl(e)),
-        canonicalNonAuthQuery(url),
-        segs.filter(seg => seg && canonicalNonAuthQuery(`?${seg}`) === ''),
+        canonicalNonAuthQuery(entryUrl(e)),
+        canonicalNonAuthQuery(`?${codes.map(s => `q.${s}`).join('&')}`),
         normLow(actorOfEntry(e)),
         rp.readings,
       ])
