@@ -129,7 +129,9 @@ export class RunRoundLedger {
     const projections = new RoundProjections('prove', this.d.counter)
     const hops = outcome.timeline ?? []
     const ended = attemptDispositionOf(outcome)
-    projections.run('proof_attempts', undefined, () => srt.recordProofAttempt(endOfAttempt(outcome)))
+    projections.run('proof_attempts', undefined, () =>
+      srt.recordProofAttempt(endOfAttempt(outcome)),
+    )
     projections.run('attempt_disposition', undefined, () => {
       this.d.counter(`coding_prove.attempt_disposition.${ended}`)
       const circuit = circuitOutcomeOfProve(outcome)

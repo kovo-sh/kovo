@@ -367,8 +367,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
   /** Adds one proof attempt that ended to the run's count; a fair try ends the row of losses. A run of an older version is not counted: its start is unknown. */
   recordProofAttempt(runId: string, end: AttemptEnd): void {
     const column = tables.runs.proofAttempts
-    const plus = (name: string) =>
-      sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + 1`
+    const plus = (name: string) => sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + 1`
     const ended =
       end === 'fairTry'
         ? [sql`'$.atEnd', json(${JSON.stringify(NO_LOSSES)})`]

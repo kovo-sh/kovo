@@ -338,7 +338,9 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
 }
 
 /** The typed fact a rejection's witness carries, its fields unread (`null`: none). */
-export function witnessFactOf(outcome: ProveOutcomeEvidence): Readonly<Record<string, unknown>> | null {
+export function witnessFactOf(
+  outcome: ProveOutcomeEvidence,
+): Readonly<Record<string, unknown>> | null {
   const witness: unknown = outcome.rejectionFacts?.witness
   if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
   const { fact } = witness
