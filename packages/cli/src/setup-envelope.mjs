@@ -143,7 +143,7 @@ async function answered(emit, run, onError, said) {
       status,
       redactText(said(error)),
       {},
-      fixes.length === 0 && hint ? [remediation(redactText(hint), isCommand(hint) ? hint : null)] : fixes,
+      hint ? [remediation(redactText(hint), isCommand(hint) ? hint : null)] : fixes,
     )
   }
 }
