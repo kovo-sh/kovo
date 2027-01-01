@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const LAB_CONFIG = {
@@ -53,6 +54,7 @@ test('an invalid KOVO_LAB_USER rejects the boot and releases the boot claim (ret
   // A bare uid with no gid fails `assertValidNonRootNumericUser`.
   const runner = new LabRunner({
     docker,
+    listSqliteFiles: noSqliteSearch,
     stateDir: join(workspace, 'state'),
     env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1', TMPDIR: scratch, KOVO_LAB_USER: '1000' },
   })
