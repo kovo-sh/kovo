@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
 import { LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
 import { labsLetGo, recordStart, rememberLabFolder } from '../packages/cli/src/lab-folders.mjs'
 import {
@@ -29,6 +30,8 @@ import {
   letLabsGo,
   startOnlyThroughKovo,
 } from '../packages/cli/src/lab-stop.mjs'
+import { isUnproven } from '../packages/cli/src/server-worked.mjs'
+import * as setup from '../packages/cli/src/setup-state.mjs'
 import { writeState } from '../packages/cli/src/stack-files.mjs'
 import { defaultRunner, readState } from '../packages/cli/src/util.mjs'
 import { installSource, serverPin } from '../packages/cli/src/version.mjs'
@@ -286,6 +289,89 @@ test('a lab that Docker does not let go is named and stays held, and the others 
   readyForOlder(pc)
 })
 
+const AT = '2026-12-31T00:00:00.000Z'
+/**
+ * Setup is done, a sign-in at another provider failed since, and the file of the model's key is lost: that is nothing of an update that
+ * leaves the database alone. Gives what reads the notes of setup.
+ */
+function withLostKey(pc) {
+  Object.assign(pc.data, { modelKey: 'missing', modelsWithKey: [] })
+  const fresh = setup.initialSetupState(0)
+  const done = setup.SETUP_STEPS.map(step => [step, { status: 'done', at: AT, details: {} }])
+  setup.saveSetupState(pc.home, {
+    ...{ ...fresh, app: { kind: 'repo', path: pc.desk }, steps: Object.fromEntries(done) },
+    signInFailure: { stage: 'key_check', reason: 'refused', at: AT, provider: 'deepinfra' },
+  })
+  return () => readFileSync(join(pc.home, 'setup-state.json'), 'utf8')
+}
+
+/** Docker gives no lab back what the hold took, as long as it `refuses`. */
+function withRefusal(pc) {
+  const { runner } = pc.world
+  pc.world.refuses = true
+  pc.world.runner = async (cmd, args, options) => {
+    const isBack = args.includes('--memory-swap') && args[args.indexOf('--memory-swap') + 1] !== '1'
+    if (isBack && pc.world.refuses) return { code: 1, stdout: '', stderr: 'no space left' }
+    return runner(cmd, args, options)
+  }
+}
+
+/** The server of the update became healthy, or not; or an older command line has left no record of its start. */
+for (const update of ['healthy', 'sick', 'not on record'])
+  test(`an update that left the database alone is taken back in two tries: neither speaks of a key or changes setup's notes (${update})`, async t => {
+    const pc =
+      update === 'not on record' ? await computer(t, 'macOS', 7) : await justInstalled(t, 'rests')
+    withRefusal(pc)
+    pc.world.healthy = update === 'healthy'
+    if (update !== 'not on record') await pc.up()
+    pc.world.healthy = false
+    const notes = withLostKey(pc)
+    const before = notes()
+    for (const isReady of [false, false, true]) {
+      pc.world.refuses = !isReady
+      const { envelope, said } = await back(pc)
+      assert.equal(envelope.status, 'ok', said)
+      assert.equal(/ is not ready .* run `kovo upgrade --back/.test(said), !isReady, said)
+      assert.match(said, /To install Kovo v0\.0\.5, run/)
+      assert.doesNotMatch(said, /key of your AI|newer database|kovo setup/)
+      assert.equal(notes(), before)
+      assert.equal(isUnproven(readState(pc.home)), false, 'it is taken back')
+    }
+    const { halfBack, server, servers } = readState(pc.home)
+    assert.deepEqual([halfBack, server], [null, null])
+    assert.ok(!servers.some(({ pin }) => isDeepStrictEqual(pin, serverPin(installSource()))))
+  })
+
+test('an update that left the database alone is taken back, cut off before any of its commands: once more it says and leaves the same', async t => {
+  const updated = async () => {
+    const pc = await justInstalled(t, 'rests')
+    pc.world.healthy = true
+    assert.equal((await pc.up()).envelope.status, 'ok')
+    pc.world.healthy = false
+    return { ...pc, notes: withLostKey(pc) }
+  }
+  const left = ({ home, homedir, notes }) => {
+    const { updatedAt: _, ...state } = readState(home)
+    return JSON.stringify([state, notes()]).replaceAll(homedir, '~')
+  }
+  const whole = await updated()
+  whole.world.ran = []
+  const { message } = (await back(whole)).envelope.data
+  assert.doesNotMatch(message, /key of your AI/)
+  const { ran } = whole.world
+  const steps = ran.flatMap((command, i) => (LOOKS.test(command) ? [] : [i]))
+  assert.ok(steps.length > 3, ran.join('\n'))
+  for (const step of steps) {
+    const pc = await updated()
+    pc.world.left = step
+    await back(pc)
+    pc.world.left = Infinity
+    const again = await back(pc)
+    assert.equal(again.envelope.data.message, message, `before ${ran[step]}`)
+    assert.equal(left(pc), left(whole), `before ${ran[step]}`)
+  }
+})
+
 /** 0.0.4 was updated to 0.0.5 and that to this one. Each changed the database, and nobody saw 0.0.5 or this one work. */
 async function twoUpdates(t, system) {
   const pc = await computer(t, system)
@@ -485,13 +571,7 @@ test('a lab that this version has started in an update that fails is its own: wi
 test('a lab that Docker does not give back after a failed update is not called ready, and --back gives it back', async t => {
   const pc = await justInstalled(t, 'rests')
   const before = pc.lab()
-  const { runner } = pc.world
-  pc.world.runner = async (cmd, args, options) => {
-    const isBack = args.includes('--memory-swap') && args[args.indexOf('--memory-swap') + 1] !== '1'
-    if (isBack && pc.world.refuses) return { code: 1, stdout: '', stderr: 'no space left' }
-    return runner(cmd, args, options)
-  }
-  pc.world.refuses = true
+  withRefusal(pc)
   const { envelope, said } = await pc.up()
   assert.match(envelope.data.message, /cannot start the labs .* run `kovo upgrade --back`/, said)
   assert.notDeepEqual(pc.lab(), before)

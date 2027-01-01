@@ -9,11 +9,15 @@ import {
   readFileSync,
   unlinkSync,
 } from 'node:fs'
-import type { Stats } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { ProviderSettings } from '../../../domain.ts'
 import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
+import {
+  assertNotSymlinkIfExists,
+  assertSafeCredentialId,
+  isSafeCredentialId,
+} from '../../core/fs/credential-file.ts'
 import { writeFileDurable } from '../../core/fs/durable-file.ts'
 
 // M-15 credential endpoint pins + HMAC-authenticated pin ledger (filesystem-only; no storage imports).
@@ -48,34 +52,10 @@ export function pinsEqual(a: string, b: string): boolean {
   return ab.length === bb.length && timingSafeEqual(ab, bb)
 }
 
-const SAFE_CREDENTIAL_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
 const PIN_LEDGER_FILENAME = '.pin-ledger.json'
 const PIN_HMAC_KEY_FILENAME = '.pin-hmac.key'
 /** In a rebuilt ledger, for a key whose endpoint nobody knows any more. No endpoint has this pin, so the key goes nowhere. */
 export const LOST_PIN = '0'.repeat(64)
-
-const isSafeCredentialId = (id: string): boolean =>
-  SAFE_CREDENTIAL_ID_RE.test(id) && id !== '.' && id !== '..'
-
-export function assertSafeCredentialId(credentialId: string): string {
-  if (typeof credentialId !== 'string' || !isSafeCredentialId(credentialId)) {
-    throw new Error('The workspace credential identifier is invalid.')
-  }
-  return credentialId
-}
-
-export function assertNotSymlinkIfExists(path: string, label: string): Stats | null {
-  try {
-    const st = lstatSync(path)
-    if (st.isSymbolicLink()) {
-      throw new Error(`The workspace ${label} must not be a symbolic link.`)
-    }
-    return st
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
-  }
-}
 
 export function ensureCredentialsDir(directory: string): string {
   const dir = kovoCredentialsDir(directory)
@@ -294,37 +274,6 @@ export function removeCredentialArtifacts(directory: string, credentialId: strin
   updatePinLedger(directory, pins => {
     pins.delete(safeId)
   })
-}
-
-/** What the dashboard and a refused scan say of a key whose file is there without it, and of one whose file is not there. */
-const LOST_KEY =
-  'The saved API key is gone, as after a power cut. Enter it again in Settings > Providers.'
-const NO_KEY_FILE =
-  'The saved API key is gone (ENOENT: no such file). Enter it again in Settings > Providers.'
-
-/** The key in a credential file. Throws {@link LOST_KEY} when a power cut left the file without one. */
-export function readCredentialKey(credDir: string, credentialId: string): string {
-  const key = readFileSync(credentialPathInDir(credDir, credentialId), 'utf8').trim()
-  // A file system can give a file its size before its bytes: they read as zeros.
-  if (key === '' || key.includes('\0')) throw new Error(LOST_KEY)
-  return key
-}
-
-export function credentialPathInDir(credDir: string, credentialId: string): string {
-  const safeId = assertSafeCredentialId(credentialId)
-  const dirSt = assertNotSymlinkIfExists(credDir, 'credentials directory')
-  if (dirSt && !dirSt.isDirectory()) {
-    throw new Error('The workspace credentials path is not a directory.')
-  }
-  const path = join(credDir, safeId)
-  const file = assertNotSymlinkIfExists(path, 'credential')
-  if (!file) throw new Error(NO_KEY_FILE)
-  if ((file.mode & 0o077) !== 0)
-    throw new Error('The workspace credential must have owner-only permissions.')
-  if (!file.isFile()) throw new Error('The workspace credential is not a regular file.')
-  if (file.size === 0) throw new Error(LOST_KEY)
-  accessSync(path, constants.R_OK)
-  return path
 }
 
 export const CREDENTIALS_DIR_ENV = 'KOVO_CREDENTIALS_DIR'
