@@ -244,6 +244,34 @@ for (const [name, request] of Object.entries(LATE_SHARE_ROUNDS)) {
   })
 }
 
+test('@kernel TP twin: a proven other reader refused in a noisy round is not the viewer', () => {
+  const json = { 'content-type': 'application/json; charset=utf-8' }
+  const savedAt = '2027-01-01T09:30:00Z'
+  const plants: Record<string, Partial<Row>> = {
+    'an empty 204': { status: 204, body: undefined, headers: {} },
+    'a dated reply': { status: 200, body: { ok: true, savedAt, done: '40%' }, headers: json },
+  }
+  for (const [name, plant] of Object.entries(plants)) {
+    const quiet = sharedNote(OTHER_SHARE)
+    const ledger = quiet.ledger.map(e =>
+      e.exchangeId === 'plant'
+        ? {
+            ...e,
+            status: plant.status!,
+            responseHeaders: plant.headers!,
+            responseBody: plant.body === undefined ? '' : JSON.stringify(plant.body),
+          }
+        : e,
+    )
+    const busy = withHop({ ...quiet, ledger }, { ...refusedRead, id: 'busy', status: 429 })
+    for (const status of [401, 403, 404, 500]) {
+      const round = withHop(busy, { ...refusedRead, who: 'peer', status })
+      const cookies = { ...ON_NODE_A, busy: 'sid=viewer; node=b', refused: 'sid=peer; node=b' }
+      assert.equal(settle(withCookies(round, cookies)), 'confirmed', `${name} ${status}`)
+    }
+  }
+})
+
 /** The veto alone on a share sent between the plant and the read: the quiet window refuses that round before it. */
 function inWindowShareVeto(email: string) {
   const hop = (
@@ -368,6 +396,7 @@ for (const file of [
   './parity/corpus/r305-recall-c28b-late-share-transient-retry-tp.json',
   './parity/corpus/r305-recall-1118-unknown-reader-shared-cookie-refusal-fp.json',
   './parity/corpus/r305-recall-1118-anon-refusal-not-vetoed-tp.json',
+  './parity/corpus/r305-recall-1118-withheld-cookie-recarried-token-refusal-fp.json',
 ]) {
   const reviewCorpus = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
     readonly id: string
