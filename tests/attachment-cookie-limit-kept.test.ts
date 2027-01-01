@@ -4,7 +4,10 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { frameForSessionOrigin, normalizePersonaBundle } from '../src/server/boundary/custody/vault-bundle.ts'
+import {
+  frameForSessionOrigin,
+  normalizePersonaBundle,
+} from '../src/server/boundary/custody/vault-bundle.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 
@@ -13,7 +16,12 @@ const ORIGIN = requireCanonicalOrigin('https://app.example.com')
 function sentCookies(limit?: unknown): string[] {
   const bundle = normalizePersonaBundle({
     v: 2,
-    cookies: ['sid', 'admin_sid'].map(name => ({ name, value: 'v', domain: 'app.example.com', path: '/' })),
+    cookies: ['sid', 'admin_sid'].map(name => ({
+      name,
+      value: 'v',
+      domain: 'app.example.com',
+      path: '/',
+    })),
     attachments: [{ origin: ORIGIN, ...(limit === undefined ? {} : { cookies: limit }) }],
   })
   const session = { bundle } as unknown as MintedPersonaSession
