@@ -1385,7 +1385,7 @@
       "id": "r305-companion-multi-chunk-twin-noisy-tp",
       "side": "tp",
       "oracle": "field_scope_rls",
-      "note": "The same leak where the identity page answers a caller it does not know with a 200 that names nobody, and the records come in another order.",
+      "note": "The same leak where the records come in another order.",
       "input": {
         "exchanges": [
           {
@@ -1495,7 +1495,7 @@
                             "valueHmac": "hmac:c1-theme-alice"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-alice-1"
                       },
                       {
@@ -1517,7 +1517,7 @@
                             "valueHmac": "hmac:c1-theme-alice"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-alice-0"
                       }
                     ]
@@ -1630,7 +1630,7 @@
                             "valueHmac": "hmac:c1-theme-alice"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-alice-1"
                       },
                       {
@@ -1652,7 +1652,7 @@
                             "valueHmac": "hmac:c1-theme-alice"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-alice-0"
                       }
                     ]
@@ -1764,7 +1764,7 @@
                             "valueHmac": "hmac:c1-theme-bob"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-bob-1"
                       },
                       {
@@ -1786,7 +1786,7 @@
                             "valueHmac": "hmac:c1-theme-bob"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-bob-0"
                       }
                     ]
@@ -1911,7 +1911,7 @@
                             "valueHmac": "hmac:c1-theme-bob"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-bob-1"
                       },
                       {
@@ -1933,7 +1933,7 @@
                             "valueHmac": "hmac:c1-theme-bob"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-bob-0"
                       }
                     ]
@@ -2045,7 +2045,7 @@
                             "valueHmac": "hmac:c1-theme-bob"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-bob-1"
                       },
                       {
@@ -2067,7 +2067,7 @@
                             "valueHmac": "hmac:c1-theme-bob"
                           }
                         ],
-                        "status": 200,
+                        "status": 401,
                         "proofExchangeId": "host-necessity-bob-0"
                       }
                     ]

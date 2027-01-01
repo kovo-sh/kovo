@@ -891,23 +891,34 @@ describe('the kernel reads a companion renewal', () => {
       assert.equal(sharesSealedLineage(peer(value), seal(custody('s2'))), shares, value)
     }
   })
-  it('the recorded pins hold', () => {
-    const file = './parity/corpus/r305-steady-cookie-companion-renewal.json'
-    const { fieldScopePins } = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
-      readonly fieldScopePins: readonly {
-        readonly id: string
-        readonly side: 'fp' | 'tp'
-        readonly expectedRejectedBy?: string
-        readonly input: Parameters<typeof buildEvidenceFactGraph>[0] & {
-          readonly claim: FieldScopeRlsClaim
-        }
-      }[]
-    }
-    assert.deepEqual([...new Set(fieldScopePins.map(p => p.side))].sort(), ['fp', 'tp'])
-    for (const { id, side, expectedRejectedBy, input } of fieldScopePins) {
-      const v = evaluateFieldScopeRls({ graph: buildEvidenceFactGraph(input), claim: input.claim })
-      assert.equal(v.confirmed, side === 'tp', `${id}: ${v.reason}`)
-      if (side === 'fp') assert.equal(v.rejectedBy, expectedRejectedBy, `${id}: ${v.reason}`)
-    }
-  })
+  const recorded = [
+    ['r305-steady-cookie-companion-renewal', ['fp', 'tp']],
+    ['r305-companion-multi-chunk-bijection-fp', ['fp', 'tp']],
+    ['r305-companion-multi-chunk-bijection-tp', ['tp']],
+  ] as const
+  for (const [corpusCase, sides] of recorded)
+    it(`the recorded pins of ${corpusCase} hold`, () => {
+      const file = `./parity/corpus/${corpusCase}.json`
+      const { fieldScopePins } = JSON.parse(
+        readFileSync(new URL(file, import.meta.url), 'utf8'),
+      ) as {
+        readonly fieldScopePins: readonly {
+          readonly id: string
+          readonly side: 'fp' | 'tp'
+          readonly expectedRejectedBy?: string
+          readonly input: Parameters<typeof buildEvidenceFactGraph>[0] & {
+            readonly claim: FieldScopeRlsClaim
+          }
+        }[]
+      }
+      assert.deepEqual([...new Set(fieldScopePins.map(p => p.side))].sort(), sides)
+      for (const { id, side, expectedRejectedBy, input } of fieldScopePins) {
+        const v = evaluateFieldScopeRls({
+          graph: buildEvidenceFactGraph(input),
+          claim: input.claim,
+        })
+        assert.equal(v.confirmed, side === 'tp', `${id}: ${v.reason}`)
+        if (side === 'fp') assert.equal(v.rejectedBy, expectedRejectedBy, `${id}: ${v.reason}`)
+      }
+    })
 })
