@@ -11,6 +11,7 @@ import {
 import type { LabPublicHeader } from '../../../domain.ts'
 import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { NEXT_ACTION_HEADER } from '../../core/http/next-flight.ts'
 import type { FirebaseTokens } from '../egress/lab-firebase-service.ts'
@@ -247,10 +248,32 @@ export function isSameRequest(one: SignInRequest, other: SignInRequest): boolean
   return headOf(one) === headOf(other) && bytesOf(one).equals(bytesOf(other))
 }
 
+/** The values of the headers a page's script chose. */
+export const ownHeaderValues = ({ headers }: SignInRequest): string[] =>
+  headers
+    .filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
+    .map(([, value]) => value)
+
+/**
+ * Whether the query and the body of `request` hold `value` and no other: a body of one JSON document or of a urlencoded form, the
+ * two that can be read whole. An empty field says nothing.
+ */
+export function saysOnly({ url, headers, body }: SignInRequest, value: string): boolean {
+  if (body.kind !== 'bytes') return false
+  const text = body.bytes.toString('utf8')
+  const isForm = headers.some(
+    ([name, type]) =>
+      name === 'content-type' &&
+      hasMediaType({ 'content-type': type }, 'application/x-www-form-urlencoded'),
+  )
+  const sent = isForm ? [...new URLSearchParams(text).values()] : jsonLeaves(text)
+  const said = [...url.searchParams.values(), ...sent].filter(Boolean)
+  return sent.includes(value) && said.every(one => one === value)
+}
+
 /** The values a page's script chose: its own headers, each also without an auth scheme, and its cookies. */
 export function headerCarriedValues(request: SignInRequest): string[] {
-  const own = request.headers.filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
-  const values = [...own.map(([, value]) => value), ...cookieValues(request)]
+  const values = [...ownHeaderValues(request), ...cookieValues(request)]
   return values.flatMap(value => [value, credentialRemainder(value) ?? value]).filter(Boolean)
 }
 
