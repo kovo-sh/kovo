@@ -26,7 +26,10 @@
  * `afterEach` cleanup failures ride directly under the diagnosis (line 1 stays the header grammar).
  * Every script- or target-derived string crosses the one `diagTextSanitizerOf` privacy boundary.
  */
-import type { ProofConfirmEscalation } from '../../core/ports/prove-confirm-escalation.ts'
+import type {
+  PolicySealedEscalation,
+  ProofConfirmEscalation,
+} from '../../core/ports/prove-confirm-escalation.ts'
 import type {
   ProofScriptExpectedRoles,
   ProofScriptOutcome,
@@ -258,7 +261,7 @@ export interface ProveJsonV2 {
   readonly hint: readonly string[]
   /** The rejecting rounds' buffered `console.*` lines, `r<N>> `-prefixed. */
   readonly console: readonly string[]
-  readonly escalation: ProofConfirmEscalation | null
+  readonly escalation: ProofConfirmEscalation | PolicySealedEscalation | null
   readonly repeatCount: RejectRepeatCount | null
   readonly recipe: string | null
   readonly saved: string
@@ -432,7 +435,7 @@ export function buildProveJsonV2(view: ProveTextView): ProveJsonV2 {
     // A type error's own headline / frame / next lines already are its preflight hint.
     hint: o.hint === undefined || o.typeError !== undefined ? [] : o.hint.split('\n').map(s.text),
     console: consoleLinesOf(o).map(s.text),
-    escalation: o.escalation ?? null,
+    escalation: o.escalation ?? o.sealedEscalation ?? null,
     repeatCount: d.kind === 'confirmed' ? null : view.repeatCount,
     recipe: view.recipe,
     saved: `${MOUNTS.scratch.target}/exchanges/p${view.savedSeq}.{js,out,json}`,

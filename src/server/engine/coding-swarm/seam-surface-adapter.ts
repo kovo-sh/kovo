@@ -479,7 +479,7 @@ export class RunSurfaceAdapter {
       return
     }
     const route = operation.key
-    if (!this.settlement.admit(a.kind, { origin, route })) return
+    if (!this.settlement.admit(a.kind, { origin, route }, a.exchangeIds)) return
     this.counter('wire_lead.posted')
     if (a.kind === 'unexplored_template') this.counter('wire_lead.browser_unexplored')
     this.onAnomaly({ ...a, servedBy: { origin, target: origin === this.target }, route })
@@ -524,7 +524,7 @@ export class RunSurfaceAdapter {
     const siblings = this.siblings.read(operations, mounts)
     const getOnlyPaths = getOnlyWorkOf(siblings.getOnlyPaths, open, operations)
     return frontierItemsOf({
-      ...{ ...siblings, open, getOnlyPaths },
+      ...{ ...siblings, open, getOnlyPaths, wireAnomalies: this.settlement.openOn(operations) },
       paramsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []),
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),

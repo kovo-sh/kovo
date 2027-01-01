@@ -140,7 +140,7 @@ export async function resolveFreshGithubCredentialWith(
         signal: AbortSignal.timeout(GITHUB_AUTH_BUDGET.requestTimeoutMs),
       })
 
-      const rawText = await res.text().catch(() => '')
+      const rawText = await res.text()
       let parsed: Record<string, unknown> = {}
       try {
         parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {}

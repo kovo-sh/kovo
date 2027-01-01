@@ -27,6 +27,7 @@ export function committedFinding(over: {
     ...{ kind: 'kernel', origin: ORIGIN, method: 'POST', path, vulnClass },
     ...(opId === undefined ? {} : { opId }),
     mutation: { kind: 'whole_operation' },
+    dispatch: '',
     sourceOrigins: [ORIGIN],
     receipt: kernelCustodyReceiptRow({
       vulnClass,

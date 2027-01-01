@@ -464,7 +464,7 @@ describe('drainProofs before the last spill and the checkpoint', () => {
       ['enforced_control'],
     )
     // Only the late proof writes on `side`, so its hops were joined too, not just its verdict.
-    assert.equal(spilled.find(o => o.op === 'POST /api/records')?.state, 'sent')
+    assert.equal(spilled.find(o => o.op === 'POST /api/records')?.state, 'acted')
     assert.equal(proofsOn(checkpointOf(fx.first.runId).operations, fx.side).length, 1)
     assert.equal(summaryOf(fx.first.runId).outcomes.enforced_control, 1)
   })
@@ -592,7 +592,7 @@ describe('coverage summary', () => {
       {
         label: 'routes',
         known: operations.length,
-        observed: operations.filter(o => o.state === 'sent').length,
+        observed: operations.filter(o => o.state !== 'unsent').length,
       },
       { label: 'modules', known: 0, observed: 0 },
     ]

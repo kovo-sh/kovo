@@ -12,7 +12,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { createKernel } from '../src/server/kernel/index.ts'
+import { boundKernelSnapshotTestPort, testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import {
   armForeignTenantPeerControl,
@@ -21,10 +22,7 @@ import {
 import { armCausalTenancyDelta } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { postControlReReadMiss } from '../src/server/verify/coding-prove/prove-causal-small-domain-producer.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   newRoundExecLedgers,
@@ -152,14 +150,12 @@ function round(order: 'control_first' | 'no_post_control_re_read' | 'control_lat
   )
   const state = { exchanges, ...newRoundExecLedgers() } as unknown as RoundState
   const counters: string[] = []
-  const core = {
-    personaMap: PERSONAS,
-    evidence: { kind: 'unbound' },
-    roleWitnesses: { kind: 'bound', witnesses: () => [], dispatchOrderOf: () => null },
-    kernel: createKernel(),
-    kernelSnapshots: { kind: 'bound', onCausalProofEvaluated: () => undefined },
-    onCounter: (name: string) => counters.push(name),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas: [...PERSONAS.values()],
+    getRoleDenialWitnesses: ledgerRoleWitnesses(),
+    kernelSnapshots: boundKernelSnapshotTestPort({}),
+    onCounter: name => counters.push(name),
+  })
   const at = (id: string) => exchanges.find(e => e.exchangeId === id)!
   const claim = {
     probe: at('probe'),

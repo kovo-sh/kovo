@@ -85,6 +85,7 @@ import {
   type SealedReq,
   sealedReq,
 } from '../support/auth-state-machine-readback.ts'
+import { requestSig, VOLATILE_HDRS } from '../support/auth-state-machine-request-sig.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/auth-state-machine.ts` must classify (it fails `tsc` on a gap). */
 export type AuthStateMachineRejectCode =
@@ -173,12 +174,6 @@ type Ctx = {
 
 const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
   NO_SKIP: ReadonlySet<string> = new Set()
-/** Per-request volatile headers excluded from control / readback parity. */
-const VOLATILE_HDRS: ReadonlySet<string> = new Set(
-  'date x-request-id x-correlation-id traceparent tracestate content-length idempotency-key x-csrf-token x-xsrf-token'.split(
-    ' ',
-  ),
-)
 
 type V = FactCustodyView
 /** `x` may lie before `close` (window unbounded on the open side): not provably after every arm. */
@@ -212,66 +207,6 @@ const sameOp = (a: FactExchange, b: FactExchange): boolean =>
 const sameShape = (a: FactExchange, b: FactExchange): boolean =>
   sameOp(a, b) && a.pathAndQuery === b.pathAndQuery && reqBody(a) === reqBody(b)
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
-/** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter.
- * `null` when the sealed body is unobserved or a query/form plane is unreadable (compare with `sigEq`: never matches). */
-function requestSig(sr: SealedReq, param: string, skip: ReadonlySet<string>): string | null {
-  const { ex, body } = sr
-  if (body === null) return null
-  const d = param.toLowerCase()
-  const keep = ([k, v]: readonly [string, unknown]): boolean =>
-    k.toLowerCase() !== d && !(typeof v === 'string' && v.toLowerCase() === d)
-  const strip = (v: unknown, depth: number): unknown =>
-    depth > 6
-      ? ['v', v]
-      : Array.isArray(v)
-        ? ['a', v.map(x => strip(x, depth + 1))]
-        : isRec(v)
-          ? [
-              'o',
-              Object.entries(v)
-                .filter(keep)
-                .sort(([a], [b]) => (a < b ? -1 : 1))
-                .map(([k, x]) => [k, strip(x, depth + 1)]),
-            ]
-          : ['v', v]
-  // n10 + R3-05: decode through the shared lossless `DecodedParamPlane` (leading `?` stays part of the first key, `+`
-  // stays literal so RFC 3986 and form parsers never alias, malformed `%`/UTF-8 fails closed to `null`), then stably sort
-  // `[k, v]` tuples on the case-folded key alone so repeated / case-colliding keys keep wire order and decoded `=` never
-  // shifts the key/value boundary.
-  const pairs = (q: string): (readonly [string, string])[] | null => {
-    const decoded = decodeUrlencodedPlane(q, 'literal')
-    if (decoded.kind !== 'pairs') return null
-    return [...decoded.pairs].filter(keep).sort(([a], [b]) => {
-      const x = a.toLowerCase(),
-        y = b.toLowerCase()
-      return x < y ? -1 : x > y ? 1 : 0
-    })
-  }
-  const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
-    qi = q.indexOf('?')
-  const qPairs = qi < 0 ? [] : pairs(q.slice(qi + 1))
-  if (qPairs === null) return null
-  let bodySig: unknown
-  if (body.json !== undefined) {
-    bodySig = ['json', strip(body.json, 0)]
-  } else {
-    if (
-      headerCI(ex.requestHeaders, 'content-type') === '' ||
-      hasMediaType(ex.requestHeaders, 'application/x-www-form-urlencoded')
-    ) {
-      const bPairs = pairs(body.text)
-      if (bPairs === null) return null
-      bodySig = ['form', bPairs]
-    } else {
-      bodySig = ['raw', body.text]
-    }
-  }
-  const hdrs = Object.entries(ex.requestHeaders)
-    .filter(([k]) => !skip.has(k) && !VOLATILE_HDRS.has(k))
-    .filter(keep)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return serialize([pathOnly(ex), qPairs, bodySig, hdrs])
-}
 /** Stripping the parameter (URL/form-decoded key or exact value, JSON, headers) changes the request, or it is reflected. */
 const carriesParam = (q: SealedReq, param: string): boolean =>
   q.body !== null &&
@@ -590,13 +525,19 @@ const reject = (
 ): AuthStateMachineVerdict => verdict(false, stage, reason, ctx)
 
 /**
+ * A wire act whose effect may still be outstanding: `202 Accepted` (RFC 9110: not yet completed) whatever its body says,
+ * or unanswered.
+ */
+const isPendingAct = (x: FactExchange): boolean => x.status === HTTP_ACCEPTED || x.status === null
+
+/**
  * C-DENIED-COMMIT (partial-handler bug: the write commits, then a later check answers 401 / 403). A denied write T
  * confirms only when ALL hold, else the reject stage: (a) R reuses B's credential (a denial never attests a rotation);
  * (b) a pre-state readback M (B's exact request under B's credential, bound to B's operation, distinct from B / R) lies
  * strictly after N and before T on host spans and is still denied (N did not commit; the state held up to T); (c) R
  * (strictly after T) is a clean 2xx (checked by the caller); (d) zero intervening exchange of any actor in the M..R
- * window but T — denied or not (a denied write may commit too) — except attacker inert reads, and no pending async job
- * stub of any actor issued before R. A 401 / 403 that blocked
+ * window but T — denied or not (a denied write may commit too) — except attacker inert reads, and no pending act
+ * (`isPendingAct`) or async job stub of any actor issued before R. A 401 / 403 that blocked
  * the write leaves R denied (`readback_not_ok`).
  */
 function deniedCommitReject(
@@ -608,8 +549,8 @@ function deniedCommitReject(
   r: FactExchange,
 ): AuthStateMachineRejectCode | null {
   if (!sameCustody(b, r)) return 'denied_commit_credential_rotated'
-  // R3-05: an async job stub of any actor issued before R (even before B) may land its effect inside M..R.
-  if (graph.exchanges.some(x => x !== t && x.isJobStub && !v.before(r, x)))
+  // R3-05: a pending act or async job stub of any actor issued before R (even before B) may land its effect inside M..R.
+  if (graph.exchanges.some(x => x !== t && (isPendingAct(x) || x.isJobStub) && !v.before(r, x)))
     return 'denied_commit_intervening_mutation'
   const pre = graph.exchanges.filter(
     m =>
@@ -1071,19 +1012,17 @@ export function evaluateAuthStateMachineOracle(
       }
     }
   }
-  // Audit 11 #2: a pending wire act (`202 Accepted`, RFC 9110: not yet completed; or unanswered) of any actor issued
-  // before R, even before B, other than T may land its effect inside B..R, so R's success is no longer T's.
-  const pending = (x: FactExchange): boolean =>
-    x !== t && x !== r && (x.status === HTTP_ACCEPTED || x.status === null) && !v.before(r, x)
-  if (!deniedWrite && graph.exchanges.some(pending))
+  const committed = deniedWrite ? deniedCommitReject(v, graph, b, n, t, r) : null
+  if (committed)
+    return reject(committed, 'denied transition lacks an isolated committed-state witness', ctx)
+  // Audit 11 #2: a pending act of any actor issued before R, even before B, other than T may land its effect inside
+  // B..R, so R's success is no longer T's (a denied T already refused it above under its own code).
+  if (graph.exchanges.some(x => x !== t && x !== r && isPendingAct(x) && !v.before(r, x)))
     return reject(
       'confounding_transition_in_window',
       'a pending async job issued before the readback may land inside the custody window',
       ctx,
     )
-  const committed = deniedWrite ? deniedCommitReject(v, graph, b, n, t, r) : null
-  if (committed)
-    return reject(committed, 'denied transition lacks an isolated committed-state witness', ctx)
   return verdict(
     true,
     null,

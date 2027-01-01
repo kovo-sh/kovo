@@ -27,6 +27,8 @@
  * - Any other write may be a sign-in the gate cannot recognise, so a step lets ONE of them leave. It is refused as well
  *   when an earlier step's answer gave a value it carries, in a header, a cookie, its URL or its body. A commit is never
  *   refused for such a value in its URL or body, nor for the write before it: a nonce fetched first is part of a login.
+ * - A write that only names the account, before anything that may have signed in, is no such write: it opens a login of two rounds
+ *   (`sign-in-account-opening.ts`), and the one write after it has to follow from it.
  * - A header made for a credential signs a write on sight. The exceptions are exact values the host knows beforehand: the
  *   app's own (`loginConfig.headers`), the public client headers Kovo minted for the lab's gateway, on that origin alone
  *   (`domain/lab-gateway.ts`), and the typed account as RFC 7617 `Basic`. `readSignInRequest` leaves the first two out. One
@@ -60,6 +62,9 @@
  *    browser already had and says so in no answer: one write of the next step.
  * 2. After an identity provider that gave nothing the gate saw, the first write to the app is taken for the hand-off,
  *    whatever it is: one write per visit to the provider.
+ * 3. After a page that hid its proof of the password where the gate reads none (a path, a field's name, a cookie of its
+ *    script, a read) in or before a write that only names the account: one write that names the account too, or
+ *    carries a value that write gave.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -67,6 +72,7 @@ import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-serv
 import { asksFirestore } from '../egress/lab-firestore-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
 import { LabIdpProofCustody } from './lab-idp-proof-custody.ts'
+import { AccountOpening } from './sign-in-account-opening.ts'
 import {
   ACCOUNT_SERVICE_ASKED,
   AccountServiceTokens,
@@ -155,6 +161,7 @@ export class SignInCustodyGate {
   #typedSent = 0
   /** Values the browser had sent before anything gave them: no answer issued those. */
   readonly #sent = new Set<string>()
+  readonly #opening = new AccountOpening()
   /** What the app's own sign-in service in the lab gave the page. */
   readonly #accountService = new AccountServiceTokens()
   /** The proof the host typed into the lab's own sign-in page. */
@@ -261,6 +268,7 @@ export class SignInCustodyGate {
 
   #endAnonymous(): void {
     const { kind } = this.#phase
+    if (kind === 'anonymous') this.#opening.typingStarts(this.#sent)
     if (kind === 'unattested' || kind === 'anonymous')
       this.#phase = { kind: 'idle', lostSignIn: null }
   }
@@ -334,6 +342,7 @@ export class SignInCustodyGate {
   #reach(epoch: AuthCausalEpoch): void {
     if (EPOCHS.indexOf(epoch) > EPOCHS.indexOf(this.#epoch)) this.#epoch = epoch
     this.#endAnonymous()
+    this.#opening.close()
   }
 
   #index(into: Set<string>, values: readonly string[]): void {
@@ -342,6 +351,7 @@ export class SignInCustodyGate {
 
   #dispatch(request: SignInRequest, step: HostStep | null, role: RequestRole): SignInRequestRuling {
     const opaque = request.body.kind === 'opaque_stream'
+    this.#opening.leaves(role, step)
     this.#dispatched.set(request.id, { step, role, opaque, answered: false })
     return this.#pass(request)
   }
@@ -617,7 +627,9 @@ export class SignInCustodyGate {
   #judge(
     request: SignInRequest,
     step: HostStep,
-  ): Extract<RequestRole, { kind: 'commit' | 'uncommitted' | 'names_user' }> | SignInRefusal {
+  ):
+    | Extract<RequestRole, { kind: 'commit' | 'uncommitted' | 'opening' | 'names_user' }>
+    | SignInRefusal {
     // The link signs in, and no write of the page it is opened from does.
     if (step.intent.kind === 'mailed_link')
       return this.#refuse(null, 'only the mailed link signs this account in')
@@ -661,9 +673,14 @@ export class SignInCustodyGate {
     if (step.latch.kind === 'refuse_all') return this.#refuse(step.latch.reason)
     if (step.latch.kind === 'refuse_with_cookies' && withCookies)
       return this.#refuse('an earlier answer had set a cookie, and it did not carry what was typed')
+    if (this.#opening.isOpening(request, step)) return { kind: 'opening' }
     if (step.wroteUncommitted)
       return this.#refuse(
         'another write had already left in this step, and neither carried what was typed',
+      )
+    if (!this.#opening.isFollowedBy(request, step))
+      return this.#refuse(
+        'the page had asked about the account first, and it neither named it nor carried what that gave',
       )
     return { kind: 'uncommitted' }
   }
@@ -673,7 +690,8 @@ export class SignInCustodyGate {
     const sent = this.#dispatched.get(request.id)
     if (this.#isOver()) return 'nothing'
     if (sent?.role.kind === 'identity_provider') return 'everything'
-    if (sent?.role.kind === 'uncommitted' && this.#phase === sent.step) return 'everything'
+    const learns = sent?.role.kind === 'uncommitted' || sent?.role.kind === 'opening'
+    if (learns && this.#phase === sent.step) return 'everything'
     const back = request.destination === 'exact' && this.#handoff.kind === 'open'
     return sent === undefined && back ? 'cookies' : 'nothing'
   }
@@ -767,6 +785,9 @@ export class SignInCustodyGate {
       case 'anonymous':
       case 'later_hand_off':
       case 'names_user':
+        return
+      case 'opening':
+        if (step !== null && delivery.kind === 'read') this.#opening.answered(step, delivery.values)
         return
       case 'uncommitted':
         // A step that is over takes no more notice, and an error signs nobody in.

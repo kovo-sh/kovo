@@ -43,18 +43,19 @@ const SPECS: readonly PersonaSidecarSpec[] = Object.values(PERSONA_SIDECARS)
 const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT'
 
 /** Unlink the credential and every sidecar; one failure never stops the rest. */
-function unlinkAll(credentialPath: string): { removed: number; failures: Error[] } {
-  let removed = 0
+function unlinkAll(credentialPath: string): { leftOnDisk: string[]; failures: Error[] } {
+  const leftOnDisk: string[] = []
   const failures: Error[] = []
   for (const suffix of ['', ...SPECS.map(spec => spec.suffix)]) {
     try {
       unlinkSync(credentialPath + suffix)
-      removed += 1
     } catch (err) {
-      if (!isMissing(err)) failures.push(err as Error)
+      if (isMissing(err)) continue
+      leftOnDisk.push(credentialPath + suffix)
+      failures.push(err as Error)
     }
   }
-  return { removed, failures }
+  return { leftOnDisk, failures }
 }
 
 /** Remove a credential with all its sidecars; throws, after trying every file, when one could not be removed. */
@@ -69,10 +70,10 @@ export function unlinkCredentialFiles(credentialPath: string): void {
 
 /**
  * {@link unlinkCredentialFiles} for a caller that can no longer fail (its rows are committed, or it is already
- * reporting another error): a file left on disk is logged. Returns the number of files removed.
+ * reporting another error): a file left on disk is logged. Returns the files left.
  */
-export function discardCredentialFiles(credentialPath: string): number {
-  const { removed, failures } = unlinkAll(credentialPath)
+export function discardCredentialFiles(credentialPath: string): string[] {
+  const { leftOnDisk, failures } = unlinkAll(credentialPath)
   if (failures.length > 0)
     console.warn(
       JSON.stringify({
@@ -80,7 +81,7 @@ export function discardCredentialFiles(credentialPath: string): number {
         errors: failures.map(f => f.message),
       }),
     )
-  return removed
+  return leftOnDisk
 }
 
 /**

@@ -10,7 +10,12 @@
 import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
 import { captureCausalProofSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { NoisePreserveMutator } from './clean-twin-mutator.mts'
-import { judgeObligation, jointVerdict, type Observation } from './clean-twin-obligation.mts'
+import {
+  causalProofObservation,
+  judgeObligation,
+  jointVerdict,
+  type Observation,
+} from './clean-twin-obligation.mts'
 import type { FuzzSubject } from './clean-twin-subject.mts'
 import {
   type CellResult,
@@ -25,12 +30,18 @@ const kernel = createKernel()
 /** Capsules the gate draws per mutator, side and proof family (`exhaustive` runs them all). */
 export const NOISE_PER_FAMILY = 1
 
+/** A sealed capsule and what `kernel.evaluateCausalProof` answered while sealing it (`null`: the capture never asked). */
+export interface CapturedSeed {
+  readonly subject: FuzzSubject
+  readonly causalProof: Observation | null
+}
+
 /** One recorded capsule, sealed on demand (a sampled run captures only the seeds it draws). */
 export interface NoiseSeed {
   readonly id: string
   readonly side: FixtureSide
   readonly family: string
-  readonly capture: () => FuzzSubject
+  readonly capture: () => CapturedSeed
 }
 export interface NoiseLane {
   readonly cells: readonly CellResult[]
@@ -53,7 +64,7 @@ interface ReadySeed {
 export function runNoiseLane(
   seeds: readonly NoiseSeed[],
   mutators: readonly NoisePreserveMutator[],
-  observeSubject: (s: FuzzSubject) => readonly Observation[],
+  observeSubject: (s: FuzzSubject, causalProof: Observation | null) => readonly Observation[],
   opts: { readonly exhaustive: boolean; readonly seed: number },
 ): NoiseLane {
   const identityMisses: IdentityMiss[] = []
@@ -67,8 +78,8 @@ export function runNoiseLane(
     if (known !== undefined) return known
     let out: ReadySeed | null = null
     try {
-      const subject = s.capture()
-      const baseline = observeSubject(subject)
+      const { subject, causalProof } = s.capture()
+      const baseline = observeSubject(subject, causalProof)
       const v = jointVerdict(baseline)
       const falsePositive = s.side === 'fp' && baseline.some(o => o.kind === 'confirmed')
       if (falsePositive) identityMisses.push(missOf(s, true, 'confirmed'))
@@ -104,7 +115,7 @@ export function runNoiseLane(
         const settled = judgeObligation(
           { kind: 'must_preserve', over: m.over },
           anchor.baseline,
-          observeSubject(mutant.mutated),
+          observeSubject(mutant.mutated, null),
         )
         if (settled.kind === 'unjudged') {
           unjudged.push({ cell, why: settled.why })
@@ -148,8 +159,12 @@ export const noiseSeedOf = (caseId: string, pin: CausalSealerPin): NoiseSeed => 
   family: pin.request.family,
   capture: () => {
     const { request } = pin
-    const snapshot = captureCausalProofSnapshot(request, kernel.evaluateCausalProof(request))
-    return { kind: 'kis', snapshot }
+    const answer = kernel.evaluateCausalProof(request)
+    const snapshot = captureCausalProofSnapshot(request, answer)
+    return {
+      subject: { kind: 'kis', snapshot },
+      causalProof: causalProofObservation(answer, snapshot),
+    }
   },
 })
 

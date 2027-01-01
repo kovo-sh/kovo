@@ -29,7 +29,7 @@ import { moneyLeft } from './helpers/main-part-money.ts'
 const NOW = 1_000_000
 
 function harness() {
-  const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+  const board = new SwarmBoard()
   const launched: RootWorkerSpec[] = []
   const counters: string[] = []
   const host: RootOrchestrationHost = {

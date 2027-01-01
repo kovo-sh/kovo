@@ -25,7 +25,7 @@ const racePins = sealerPins.filter(p => p.fixture.includes(FIXTURE))
 const nameOf = (fixture: string): string => fixture.slice(fixture.indexOf('#') + 1)
 
 const captureOf = (p: (typeof racePins)[number]): Extract<FuzzSubject, { kind: 'kis' }> => {
-  const subject = noiseSeedOf(p.caseId, p.pin).capture()
+  const { subject } = noiseSeedOf(p.caseId, p.pin).capture()
   assert.ok(subject.kind === 'kis')
   return subject
 }

@@ -20,6 +20,7 @@ import {
   buildUnifiedDiffFromSnippet,
   safeReadRepoFile,
   validateRepoPath,
+  type RepoReadFailure,
 } from './patch-workflow-git.ts'
 import {
   admitRawRepoRelPath,
@@ -91,11 +92,20 @@ function initialUserPrompt(params: PatchWorkflowParams, repoRoot: string): strin
   }
   // The whole cited file; one past the registered inline ceiling is cited by its exact lines instead (never a blind head).
   const files = [...locsByFile].flatMap(([file, citedLines]): object[] => {
+    const withoutText = (error: RepoReadFailure): object => ({
+      file,
+      citedLines,
+      content: null,
+      ...(error === 'unreadable' ? { error } : {}),
+    })
     const whole = readRepoFileLines({ repoRoot }, file)
-    if (whole === null) return [{ file, citedLines, content: null }]
-    if (!whole.truncated) return [{ ...whole, citedLines }]
+    if (!whole.ok) return [withoutText(whole.error)]
+    if (!whole.value.truncated) return [{ ...whole.value, citedLines }]
     const ctx = { repoRoot, ...(params.onCounter ? { onCounter: params.onCounter } : {}) }
-    return citedLines.flatMap(range => readRepoFileLines(ctx, file, range) ?? [])
+    return citedLines.map(range => {
+      const cited = readRepoFileLines(ctx, file, range)
+      return cited.ok ? cited.value : withoutText(cited.error)
+    })
   })
   const { finding } = params
   return JSON.stringify(
@@ -140,10 +150,13 @@ async function finalizeAuthoredPatch(
   const primaryAdmission = primary ? admitRawRepoRelPath(primary.file) : null
   if (!diff && primary && primaryAdmission?.kind === 'admitted' && draft.fixBefore) {
     const content = safeReadRepoFile(repoRoot, primaryAdmission.path)
-    if (content !== null) {
+    // An absent or non-regular cited file synthesizes nothing either: `verifyPatchApplicability` names it.
+    if (!content.ok && content.error === 'unreadable')
+      throw new Error(`Referenced file ${primaryAdmission.path} could not be read.`)
+    if (content.ok) {
       diff = buildUnifiedDiffFromSnippet(
         primaryAdmission.path,
-        content,
+        content.value,
         draft.fixBefore,
         draft.fixAfter,
       ).diff

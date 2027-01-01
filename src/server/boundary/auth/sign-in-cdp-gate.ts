@@ -124,7 +124,7 @@ class LiveRequests {
   readonly #byKey = new Map<string, Set<PlaywrightRequest>>()
 
   /** `onGone`: no request of that method and URL is left. Two alike are told apart by nobody, so both must end. */
-  constructor(context: AuthBrowserContext, onGone: (key: string) => void) {
+  constructor(context: Pick<AuthBrowserContext, 'on'>, onGone: (key: string) => void) {
     context.on?.('request', request => {
       const key = requestKey(request.method?.() ?? '', request.url())
       const alike = this.#byKey.get(key) ?? new Set()
@@ -221,7 +221,7 @@ function reportFailure(err: unknown): void {
 }
 
 export async function attachSignInCdpGate(
-  context: AuthBrowserContext,
+  context: Pick<AuthBrowserContext, 'browser' | 'newCDPSession' | 'cookies' | 'on'>,
   config: SignInCdpGateConfig,
 ): Promise<SignInCdpGate> {
   const browser = context.browser?.() ?? null

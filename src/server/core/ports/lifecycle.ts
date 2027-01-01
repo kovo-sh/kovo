@@ -34,7 +34,7 @@ const pendingStoreStartupReclaimedContainers = new WeakMap<object, ReclaimedLabC
 const recoveredStartupStores = new WeakSet<object>()
 
 /** Record that `storeKey` has completed startup recovery at open (preventing duplicate recovery after live runs start). */
-export function markStoreStartupRecovered(storeKey: object): void {
+function markStoreStartupRecovered(storeKey: object): void {
   recoveredStartupStores.add(storeKey)
 }
 

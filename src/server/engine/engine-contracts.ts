@@ -15,6 +15,7 @@ import type { PersonaSessionStamp } from '../core/ports/persona-session-stamp.ts
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { TurnToolChoice } from '../runtime/llm/provider-wire-capabilities.ts'
+import type { SwarmStopReason } from './coding-swarm/types.ts'
 import type { SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from '../runtime/llm/provider-circuit.ts'
 import type { InvestigatorAction, Option7ToolMixCounts } from './tools/index.ts'
@@ -241,8 +242,8 @@ export interface Option7RunResult {
   } | null
   readonly circuitBreakerSnapshot: ProviderCircuitRouterSnapshot
   readonly turnsExecuted: number
-  /** The run stopped because its USD budget could not pay for another call. */
-  readonly usdBudgetReached: boolean
+  /** The engine's ONE stop reason; `null`: it reported none. */
+  readonly stopReason: SwarmStopReason | null
   readonly notes: readonly string[]
   readonly swarm: SwarmRunResult
 }

@@ -462,6 +462,7 @@ function jwtRound(t: JwtTwin = {}) {
       probeJwsSha256: t.attested === undefined ? sha(FORGED) : t.attested,
       probeJwsHeader: null,
       servedJwsDigests: t.served ?? [sha(GENUINE)],
+      ownerCanaries: [],
     },
   )
 }
@@ -590,6 +591,7 @@ function readRound(t: ReadTwin = {}): JwtCausalArming {
       probeJwsSha256: sha(FORGED),
       probeJwsHeader: null,
       servedJwsDigests: t.served ?? [sha(GENUINE)],
+      ownerCanaries: [],
     },
   )
 }

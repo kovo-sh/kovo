@@ -52,7 +52,7 @@ function harness(t: TestContext) {
   })
   const sources = new SourceRouteSink()
   sources.bind({ repoRoot, plane, routeLedger: adapter, spillRouteCoverage: () => {} })
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   let seq = 0
   return {
     adapter,
@@ -166,7 +166,7 @@ describe('coverage is per method', () => {
     h.route(`GET,POST,DELETE /items/:id --at ${AT}`)
     h.hop('GET', '/items/7', 200)
     assert.deepEqual(h.states(), [
-      'GET /items/:id sent',
+      'GET /items/:id acted',
       'POST /items/:id unsent',
       'DELETE /items/:id unsent',
     ])

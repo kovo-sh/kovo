@@ -7,7 +7,7 @@ import type { RoutePattern, ScopePolicy, ScopeRequest } from './policy-origins.t
 import { headerValue } from './policy-text-scan.ts'
 import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-override.ts'
 import { isReadOnlyEgressRequest } from './policy-graphql.ts'
-import { hasDestructiveActionToken } from '../../../domain/approval.ts'
+import { decodeValidEscapes, hasDestructiveActionToken } from '../../../domain/approval.ts'
 import type { AuthCustodyRoute } from '../http/auth-custody-facts.ts'
 import { hitsSessionEndRoute } from '../http/session-end-wire.ts'
 
@@ -31,12 +31,7 @@ export type ReadOnlyPrivilegedReason = 'privileged_mutation' | 'privileged_side_
  * from a path spelling: only a wire-attested session-end route refuses (`evaluateReadOnlyPrivilegedGuard`).
  */
 function hasPrivilegedSideEffectToken(pathAndQuery: string): boolean {
-  let decoded = pathAndQuery
-  try {
-    decoded = decodeURIComponent(pathAndQuery)
-  } catch {
-    /* malformed percent-encoding: judge the raw spelling */
-  }
+  const decoded = decodeValidEscapes(pathAndQuery)
   if (INERT_ASSET_PATH_RE.test(decoded.split(/[?#]/, 1)[0]!)) return false
   return hasDestructiveActionToken(decoded)
 }

@@ -9,10 +9,15 @@ import type { Socket } from 'node:net'
 import { resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type {
+  AuthBrowserContext,
+  AuthBrowserDriver,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { locatorStandIn } from './helpers/sign-in-browser-stand-in.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import type { ProxyConfig } from './helpers/persona-loopback-login-lab.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
@@ -48,8 +53,8 @@ function throughProxy(proxy: ProxyConfig, url: string): Promise<Answer> {
 
 /** A browser whose page shows no control and, once it loaded, fetches each of `subrequests`. */
 function browserOf(subrequests: readonly string[]) {
-  type OnRoute = (route: unknown) => Promise<void>
-  const newContext = async (options: { proxy: ProxyConfig }) => {
+  type OnRoute = (route: any) => Promise<void>
+  const newContext = async (options: { proxy: ProxyConfig }): Promise<AuthBrowserContext> => {
     let onRoute: OnRoute = async () => assert.fail('no router is installed')
     const listeners: Array<(value: unknown) => void> = []
     const send = async (url: string, resourceType: string): Promise<Answer> => {
@@ -73,16 +78,15 @@ function browserOf(subrequests: readonly string[]) {
       if (ruling !== 'continue') throw new Error(`net::ERR_BLOCKED_BY_CLIENT at ${url}`)
       return await throughProxy(options.proxy, url)
     }
-    const hidden = {
-      ...{ first: () => hidden, and: () => hidden, filter: () => hidden },
+    const hidden = locatorStandIn({
       ...{ count: async () => 0, isVisible: async () => false },
       waitFor: async () => {
         throw new Error('not visible')
       },
-    }
+    })
     let at = 'about:blank'
-    const page: object = {
-      goto: async (url: string) => {
+    const page: AuthBrowserPage = {
+      goto: async url => {
         const { status, headers } = await send(url, 'document')
         at = url
         for (const sub of subrequests) await send(sub, 'fetch').catch(() => null)
@@ -95,20 +99,20 @@ function browserOf(subrequests: readonly string[]) {
       },
       ...{ url: () => at, locator: () => hidden, getByRole: () => fakeRoleButtons() },
       ...{ waitForTimeout: async () => {}, waitForLoadState: async () => {} },
-      ...{ mainFrame: () => null, frames: () => [], evaluate: async () => [] },
-      on: (event: string, listener: (value: unknown) => void) => {
+      ...{ mainFrame: () => null, frames: () => [], evaluate: async (): Promise<any> => [] },
+      on: (event, listener) => {
         if (event === 'request') listeners.push(listener)
       },
       close: async () => {},
     }
     return {
-      route: async (_url: string, handler: OnRoute) => void (onRoute = handler),
+      route: async (_url, handler) => void (onRoute = async route => await handler(route)),
       ...{ addInitScript: async () => {}, routeWebSocket: async () => {} },
       ...{ newPage: async () => page, close: async () => {}, cookies: async () => [] },
       storageState: async () => ({ cookies: [], origins: [] }),
     }
   }
-  return async () => ({ newContext, close: async () => {} }) as unknown as AuthBrowserDriver
+  return async (): Promise<AuthBrowserDriver> => ({ newContext, close: async () => {} })
 }
 
 async function failedSignIn(

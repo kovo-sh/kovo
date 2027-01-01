@@ -85,6 +85,13 @@ interface UniverseValues {
   readonly writers: Map<string, Writer>
 }
 
+/** Whether an answer of the run issued a value that a later request sent (`issued`), and which one did. */
+export type IssuedCredentialLink =
+  | { readonly kind: 'issued'; readonly issuingExchangeId: string }
+  | { readonly kind: 'unissued' }
+
+const UNISSUED: IssuedCredentialLink = Object.freeze({ kind: 'unissued' })
+
 /** Every string below `root`, itself included. */
 function stringsOf(root: unknown): string[] {
   if (!isContainer(root)) return typeof root === 'string' ? [root] : []
@@ -113,8 +120,20 @@ function documentStringsOf(text: string): string[] {
   return document.ok ? document.tokens.flatMap(t => (t.kind === 'string' ? [t.value] : [])) : []
 }
 
+/** A recorded request, as the protocol codecs read it. */
+type SentRequest = Omit<ProtocolRequestInput, 'headers' | 'body'> & {
+  readonly headers?: Readonly<Record<string, string>>
+  readonly body?: string
+}
+
+const sentRequestOf = (fact: CredentialWireFact): SentRequest => ({
+  ...{ origin: fact.origin, method: fact.method, path: fact.pathAndQuery },
+  ...(fact.requestHeaders === null ? {} : { headers: fact.requestHeaders }),
+  ...(fact.rawRequestBody === null ? {} : { body: fact.rawRequestBody }),
+})
+
 /** The values a request sent as input: every string of a JSON body, every field of any other and of the query. */
-function sentValuesOf(request: ProtocolRequestInput & { body?: string }, isGraphql: boolean) {
+function sentValuesOf(request: SentRequest, isGraphql: boolean) {
   const view = toRequestView(request)
   const typed = stringsOf(bodyJsonOf(view.body))
   const text = [...sentFormFieldsOf(request), ...view.query.pairs].map(([, value]) => value)
@@ -238,11 +257,7 @@ export function credentialLinkReader<F extends CredentialWireFact>(
     const universe = log.universeOf(fact)
     // What an exchange of no known universe showed is held against every one; it neither sets nor redeems a value.
     const here = universe.kind === 'fork' ? valuesIn(universe.forkId) : live
-    const input: ProtocolRequestInput & { body?: string } = {
-      ...{ origin: fact.origin, method: fact.method, path: fact.pathAndQuery },
-      ...(fact.requestHeaders === null ? {} : { headers: fact.requestHeaders }),
-      ...(fact.rawRequestBody === null ? {} : { body: fact.rawRequestBody }),
-    }
+    const input = sentRequestOf(fact)
     const request = decodeProtocolRequest(input)
     const { typed, text } = sentValuesOf(input, request.transport === 'graphql')
     const segments = segmentsOf(urlOf(fact))
@@ -292,4 +307,70 @@ export function credentialLinkReader<F extends CredentialWireFact>(
           .ordered()
           .filter(fact => !folded.has(fact.exchangeId))
           .flatMap(fact => fold(fact, mountsOn))
+}
+
+/** Every number below `root`, as JSON text: an answer may issue a code as a number that a form sends as text. */
+function numeralsOf(root: unknown): string[] {
+  if (!isContainer(root)) return typeof root === 'number' ? [String(root)] : []
+  const found: string[] = []
+  const at = {}
+  walkJson(root, at, (_key, value) => {
+    if (typeof value === 'number') found.push(String(value))
+    return at
+  })
+  return found
+}
+
+/** Every name and value of a recorded header plane. */
+const linesOf = (headers: Readonly<Record<string, string>> | null): string[] =>
+  Object.entries<string>(headers ?? {}).flat()
+
+/**
+ * The other direction of {@link credentialLinkReader}: the answer that issued the value `redeemerId` sent. It is the first
+ * exchange of the whole run that held the value on any plane of its request or its answer, in any spelling (`spells`).
+ * It counts only when it was served, showed the exact value in its body without having been sent it, and had ended before
+ * the redeeming request left, in one and the same known universe. A value the run met anywhere before that (a mailbox,
+ * another round, a response header, a script's own guess) is unissued.
+ */
+export function issuedCredentialLinkOf<F extends CredentialWireFact>(
+  log: Pick<CredentialWireLog<F>, 'ordered' | 'universeOf' | 'sentAfterSeq'>,
+  redeemerId: string,
+  value: string,
+  spells: (text: string, value: string) => boolean,
+): IssuedCredentialLink {
+  const facts = log.ordered()
+  const redeemer = facts.find(f => f.exchangeId === redeemerId)
+  if (redeemer === undefined || value.trim() === '') return UNISSUED
+  const readingOf = (fact: Readonly<F>) => {
+    const input = sentRequestOf(fact)
+    const request = decodeProtocolRequest(input)
+    const { typed, text } = sentValuesOf(input, request.transport === 'graphql')
+    const [asked, body] = [fact.rawRequestBody ?? '', fact.rawResponseBody ?? '']
+    const sent = [
+      ...[asked, fact.pathAndQuery, ...linesOf(fact.requestHeaders)],
+      ...[...typed, ...text, ...numeralsOf(jsonValueOf(asked))],
+      ...[...segmentsOf(urlOf(fact)), ...headerCredentialsOf(fact)],
+    ]
+    const shown = [...bodyValuesOf(body), ...numeralsOf(jsonValueOf(body))]
+    const handed = [...[body, ...linesOf(fact.responseHeaders)], ...headerValuesOf(fact)]
+    return { request, sent, shown, handed }
+  }
+  const holds = (texts: readonly string[]): boolean => texts.some(t => spells(t, value))
+  for (const fact of facts) {
+    if (fact.exchangeId === redeemerId) return UNISSUED
+    const { request, sent, shown, handed } = readingOf(fact)
+    if (![sent, shown, handed].some(holds)) continue
+    const [from, to] = [log.universeOf(fact), log.universeOf(redeemer)]
+    const isOneUniverse =
+      from.kind === 'fork' ? to.kind === 'fork' && to.forkId === from.forkId : from.kind === to.kind
+    const isIssuer =
+      shown.includes(value) &&
+      !holds(sent) &&
+      isServed(fact, request) &&
+      fact.seq <= log.sentAfterSeq(redeemer) &&
+      from.kind !== 'unattested' &&
+      isOneUniverse
+    return isIssuer ? { kind: 'issued', issuingExchangeId: fact.exchangeId } : UNISSUED
+  }
+  return UNISSUED
 }

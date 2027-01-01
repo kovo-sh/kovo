@@ -18,7 +18,7 @@
  * Fail closed: an unplaced pick, an unreachable remote, a missing frame or any routing error is `unplaced` /
  * status null -- a non-verdict every caller treats as a failed check, never a pass.
  * A transient capacity miss (post-job-remote-offload `cause: 'capacity'`, e.g. `pick: pool_saturated`) is a wait,
- * not a verdict (post-job-capacity-wait.mts): the pick is re-run every POST_JOB_WAIT_PROBE_MS (`POST_JOB_OFFLOAD_WAIT`) until
+ * not a verdict (post-job-capacity-wait.mts): the pick is re-run as leases are released (`POST_JOB_OFFLOAD_WAIT`) until
  * it places or the caller's own `timeoutMs` has passed since the first pick. A spent wait stays `unplaced`
  * (`cause: 'capacity'`); `kernelCheckResult` raises it as `KernelCheckUnplacedError`, which
  * `settleKernelCheckUnplaced` turns into the infra-fault detail `kernel-check-unplaced` (never `kernel-review-failed`).

@@ -72,6 +72,7 @@ const ex = (
 const canaryHit = (owner: string) => [
   {
     relation: 'foreign_canary' as const,
+    carrier: 'body' as const,
     source: 'round_mint' as const,
     persona: owner,
     offset: 3,
@@ -180,7 +181,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
       role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'repo:svc',

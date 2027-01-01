@@ -346,14 +346,16 @@ export function buildRunCoverageSummary(input: RunCoverageSummaryInput): RunCove
 }
 
 /** Read the session's attested inputs (routes, route IR, exchanges, surface checkpoint) and build its summary. */
-export function collectRunCoverageSummary(session: {
-  readonly graph: Pick<LiveRunGraph, 'storage' | 'frontierStore'>
-  readonly run: { readonly id: string }
-  readonly routes: RunCoverageSummaryInput['routes']
-  readonly staticSurface: { readonly routeIr: RunCoverageSummaryInput['moduleRoutes'] }
-  readonly metrics: { readonly terminationReason: string }
-  readonly secrets: readonly NamedSecret[]
-}): RunCoverageSummary {
+export function collectRunCoverageSummary(
+  session: {
+    readonly graph: Pick<LiveRunGraph, 'storage' | 'frontierStore'>
+    readonly run: { readonly id: string }
+    readonly routes: RunCoverageSummaryInput['routes']
+    readonly staticSurface: { readonly routeIr: RunCoverageSummaryInput['moduleRoutes'] }
+    readonly secrets: readonly NamedSecret[]
+  },
+  stopReason: string,
+): RunCoverageSummary {
   const { graph, run } = session
   const checkpoint = readSurfaceCheckpoint(graph.frontierStore)
   // A summary of zero verdicts must mean none was reached, never that the record of them could not be read.
@@ -365,7 +367,7 @@ export function collectRunCoverageSummary(session: {
     observed: observedRunExchangeGroups(graph.storage.db, run.id),
     checkpoint,
     secrets: session.secrets,
-    stopReason: session.metrics.terminationReason,
+    stopReason,
   })
 }
 

@@ -20,7 +20,6 @@ import {
   type OriginQuiesceBarrier,
 } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { CANONICAL_PROVE_ORACLES } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
@@ -38,6 +37,7 @@ import {
   attestedPersonas,
   barrierQuiescePort,
   proveHostTestPorts,
+  testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4317'
@@ -153,7 +153,7 @@ describe('isolation claim: a total host function of the declared oracle', () => 
 })
 
 /**
- * One worker's round seam (only the fields admission reads). `lockWait.ms` sums the time its round spent queued on
+ * One worker's round seam. `lockWait.ms` sums the time its round spent queued on
  * exclusive origin lock acquisitions (`acquired` lists them): exactly 0 when the round never asks for a lock.
  */
 function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Map<string, number>) {
@@ -161,7 +161,7 @@ function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Ma
   if (port.kind !== 'bound') throw new Error('bound port expected')
   const acquired: string[] = []
   const lockWait = { ms: 0 }
-  const core = {
+  const core = testProveHostCore({
     originQuiesce: {
       ...port,
       acquire: (...a: Parameters<typeof port.acquire>) => {
@@ -171,14 +171,8 @@ function workerRound(barrier: OriginQuiesceBarrier, worker: string, counters: Ma
       },
     },
     targetOrigin: ORIGIN,
-    allowedOrigins: new Set([ORIGIN]),
-    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
-    roundLeases: new Map(),
-    roundQuietWindows: new Map(),
-    roundIsolation: new Map(),
-    fsSentinelHolds: new Map(),
-    onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-  } as unknown as ProveHostCore
+    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+  })
   const state = {
     explore: false,
     session: `round-${worker}`,

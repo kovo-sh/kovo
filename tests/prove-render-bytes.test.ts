@@ -174,7 +174,7 @@ async function session(t: TestContext) {
   return new WorkerSession({
     o: {
       rt,
-      board: new SwarmBoard(() => {}),
+      board: new SwarmBoard(),
       ledger: createSwarmRunLedger(),
       workerId: 'w1',
       area: 'src/api',

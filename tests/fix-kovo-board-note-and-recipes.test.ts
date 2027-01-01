@@ -16,7 +16,7 @@ import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spe
 
 describe('kovo-board verbs match the rendered board 1:1', () => {
   it('note is retired: it posts nothing and names the verbs that replace it', () => {
-    const b = new SwarmBoard(() => undefined)
+    const b = new SwarmBoard()
     for (const [argv, stdin] of [
       [['note', 'billing', 'dry_run_ready on refunds'], undefined],
       [['note'], 'from stdin\n'],

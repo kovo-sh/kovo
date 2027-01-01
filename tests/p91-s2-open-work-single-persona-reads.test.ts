@@ -23,7 +23,7 @@ import { moneyLeft } from './helpers/main-part-money.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://app-a.test'
-const ALL = '(authz,input_execution,header_contract)'
+const ALL = '(authz,input_execution,header_contract) untested=anonymous'
 
 function run() {
   const ledger = new RunSurfaceLedger()
@@ -60,7 +60,7 @@ function run() {
   }
   const root = new RootOrchestrator({
     cfg: { budgetUsd: 10, deadlineMs: 600_000, concurrencyTopology: { explicitOverride: 2 } },
-    board: new SwarmBoard(() => {}),
+    board: new SwarmBoard(),
     ...{ host, rootId: 'root', leadPacket: () => null, now: () => 0 },
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
@@ -122,7 +122,7 @@ describe('the open-work list of served reads', () => {
     r.answer('/reports', 'alice', 200, ['ownerId'])
     assert.equal(
       r.claims(),
-      '2 [GET /reports?accountId=:id (input_execution,header_contract); ' +
+      '2 [GET /reports?accountId=:id (input_execution,header_contract) untested=anonymous; ' +
         `GET /reports?ownerId=:id ${ALL}]`,
       'the verdict on one parameter closes nothing on the other',
     )

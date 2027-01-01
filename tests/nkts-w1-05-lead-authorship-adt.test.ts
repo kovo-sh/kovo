@@ -34,7 +34,7 @@ async function harness(t: TestContext) {
     emitted.push(lead)
     rt.kernel.postSourceLead(lead)
   }
-  const board = new SwarmBoard(() => {})
+  const board = new SwarmBoard()
   const emitter = new SourceLeadEmitter({
     rt: { ...rt, kernel: { ...rt.kernel, postSourceLead } },
     board,

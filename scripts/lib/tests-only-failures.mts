@@ -226,7 +226,7 @@ function readRecord(path: string, say: Say): RecordRow[] {
  * A test file that names one of these needs a pool node: the switch and header of the Docker suites, and the KVM device.
  * Whatever else skips cases elsewhere is found by its first run.
  */
-const POOL_ONLY_RE = `KOVO_REQUIRE_DOCKER_TESTS|@landing-docker-images|/dev/kvm`
+export const POOL_ONLY_RE = `KOVO_REQUIRE_DOCKER_TESTS|@landing-docker-images|/dev/kvm`
 
 /** The files under tests/ at `commit` that match `POOL_ONLY_RE`. Throws when git cannot tell. */
 function poolOnlyFiles(repo: string, commit: string): string[] {

@@ -6,8 +6,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
-import type { PlaywrightCdpSession } from '../src/server/boundary/browser/launch.ts'
 import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
+import { cdpSessionStandIn } from './helpers/sign-in-browser-stand-in.ts'
 
 const CDN = 'https://cdn.example.test'
 const LOGIN = 'http://app-a:3000/login'
@@ -15,11 +15,11 @@ const LOGIN = 'http://app-a:3000/login'
 /** Why a page part at `address` is refused that the file `file`, sent as `text`, asks for; null when it may load. */
 async function refusal(text: string, address: string, file = LOGIN): Promise<string | null> {
   const listeners = new Map<string, (event: unknown) => void>()
-  const session = {
-    on: (event: string, listener: (event: unknown) => void) => void listeners.set(event, listener),
-    send: async (method: string) =>
+  const session = cdpSessionStandIn({
+    on: (event, listener) => void listeners.set(event, listener),
+    send: method =>
       method === 'Network.getResponseBody' ? { body: text, base64Encoded: false } : { cookies: [] },
-  } as unknown as Pick<PlaywrightCdpSession, 'send' | 'on'>
+  })
   const gate = new ListedHostGate(new Set([CDN]), 1_000)
   gate.attachPage(session)
   const started = (requestId: string, url: string, initiator: object) =>

@@ -35,6 +35,7 @@ const ENTRY_POINTS: readonly string[] = [
   'scripts/lib/post-merge-p0-widen.mts',
   'scripts/check-post-merge-review.mts',
   'scripts/opus-diff-review.mjs',
+  'scripts/prove-review.mts',
   // Dispatch.
   'scripts/kovo-dispatch.mjs',
   'scripts/check-worker-brief.mjs',

@@ -70,7 +70,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       },
     })
     const { rt } = await realSwarmRuntime(t, { personas: ROSTER })
-    const board = new SwarmBoard(() => {})
+    const board = new SwarmBoard()
     const counters: string[] = []
     const pool = new SwarmWorkerPool({
       rt,
@@ -137,7 +137,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
     const s = new WorkerSession({
       o: {
         rt,
-        board: new SwarmBoard(() => {}),
+        board: new SwarmBoard(),
         ledger: createSwarmRunLedger(),
         workerId: 'w1',
         area: 'src/api',

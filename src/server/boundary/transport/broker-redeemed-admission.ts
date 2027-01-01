@@ -10,7 +10,8 @@
  *
  * A sign-in legitimately submits a password (`user.loginAs`, `user.secret` on a `kovo.jar()` hop), so a body or URL is
  * sealed as a fact and never refused, and a header value the host itself substituted (`hostVaultSecrets`) is let through.
- * What anyone sends before a sign-in (the login email, a public client key) proves no identity and is no vault secret.
+ * What anyone sends before a sign-in (the login email, a public client key) proves no identity and is no vault secret, nor
+ * does a declared header value several personas share or the app ships in its own scripts (`app-shipped-values.ts`).
  */
 import { createHash } from 'node:crypto'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
@@ -110,7 +111,10 @@ export function redeemedHeaderNamesOf(
 type Personas = ReadonlyMap<string, ResolvedPersona>
 
 /** Values the vault holds that identify no signed-in person (module doc), unless one is also a persona's own secret. */
-function publicSignInValues(personas: Personas): ReadonlySet<string> {
+function publicSignInValues(
+  personas: Personas,
+  isAppShipped: (value: string) => boolean,
+): ReadonlySet<string> {
   const own = new Set<string>()
   const open = new Set<string>()
   const add = (to: Set<string>, value: string | undefined): void => {
@@ -128,8 +132,8 @@ function publicSignInValues(personas: Personas): ReadonlySet<string> {
     for (const value of new Set(Object.values(extraHeaders ?? {})))
       extras.set(value, (extras.get(value) ?? 0) + 1)
   }
-  // One static app key several personas send tells none of them apart.
-  for (const [value, holders] of extras) if (holders > 1) add(open, value)
+  // One static app key several personas send tells none of them apart; nor does one the app hands to everyone.
+  for (const [value, holders] of extras) if (holders > 1 || isAppShipped(value)) add(open, value)
   for (const value of own) open.delete(value)
   return open
 }
@@ -138,8 +142,9 @@ function publicSignInValues(personas: Personas): ReadonlySet<string> {
 export function vaultSecretValues(
   secrets: readonly NamedSecret[],
   personas: Personas | undefined,
+  isAppShipped: (value: string) => boolean,
 ): ReadonlySet<string> {
-  const open = publicSignInValues(personas ?? new Map())
+  const open = publicSignInValues(personas ?? new Map(), isAppShipped)
   const values = new Set<string>()
   for (const { value } of secrets)
     for (const form of vaultCredentialForms(value))

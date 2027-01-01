@@ -41,8 +41,8 @@ import { isFrameworkRpcPost } from './scoped-browser-request-policy.ts'
 import { redirectedWriteRefused, wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import { answerLabVendorRequest } from './wire-tap-lab-vendor.ts'
 import {
-  brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
-  variesOnCredentials, type TappedBody, type TappedBodySource,
+  answeredSurfaceOf, brokerBodyFieldsOf, browserForwardedHeaders, carriesOperation, isImmutableCacheControl, requestSurfaceOf,
+  tappedBodyOf, tappedBodyText, variesOnCredentials, type BrowserResourceSurface, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
 import {
   admitCutResponse, admitVisitSecrets, pageResponseOf, safeFulfillHeaders, type PageResponse, type RawUpstreamResponse,
@@ -484,10 +484,10 @@ interface TappedRequest {
 
 type LedgerTap = (outcome: OperationBoundaryOutcome, persona: string | undefined) => void
 
-/** Decode the intent BEFORE policy evaluation; returns the row recorder (null when unscoped to a run / passive). */
-function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null {
+/** Decode the intent (BEFORE policy evaluation, or once answered for dynamic media); null when unscoped to a run / passive. */
+function openLedgerTap(site: WireTapSite, req: TappedRequest, surface: BrowserResourceSurface): LedgerTap | null {
   const runId = site.brokerScope.runId
-  if (!runId || isStaticResourceType(req.resourceType)) return null
+  if (!runId || !carriesOperation(surface)) return null
   const intent = decodeOperationIntent({ url: req.url, method: req.method, headers: req.headers, body: req.body, secrets: site.secrets })
   const ledger = operationLedgerForRun(runId)
   return (outcome, persona) => {
@@ -614,12 +614,14 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
     const redirectTarget = documentRedirectTarget(site, req, exchange.status, page.headers)
     const redirect = subresourceRedirectOf(site, req, exchange.status, page.headers)
-    if (redirect.kind !== 'refused') tap?.({ disposition: 'sent', delivery: 'fulfilled' }, speaker)
-    else tap?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, speaker)
+    const surface = answeredSurfaceOf(resourceType, url, exchange.respHeaders)
+    const row = surface.kind === 'dynamic_media' && !assetHydration ? openLedgerTap(site, req, surface) : tap
+    if (redirect.kind !== 'refused') row?.({ disposition: 'sent', delivery: 'fulfilled' }, speaker)
+    else row?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, speaker)
     const previewEligible = url.origin === site.pageOrigin || (!assetHydration && site.grant.canRead(url.origin))
     let frame: WireTapCapturedFrame | undefined
     if (!assetHydration && previewEligible) {
-      if (isStaticResourceType(resourceType)) emitJsChunk(site, req, exchange)
+      if (!carriesOperation(surface)) emitJsChunk(site, req, exchange)
       else if (site.onCapturedFrame) {
         frame = buildCapturedFrame(site, req, forwardedHeaders, exchange, speaker)
         try { site.onCapturedFrame(frame) } catch (err) { reportCustodyFailure('capture_sink')(err) } // never breaks the page
@@ -697,7 +699,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   }
   // A faked vendor page of the lab: answered through the lab gate, outside the broker (`wire-tap-lab-vendor.ts`).
   if (await answerLabVendorRequest(route, context, site, req)) return
-  const tap = openLedgerTap(site, req)
+  const tap = openLedgerTap(site, req, requestSurfaceOf(req.resourceType))
   const { grant } = site
 
   const apq = classifyApqTier1Negotiation({

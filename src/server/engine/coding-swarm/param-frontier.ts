@@ -59,7 +59,8 @@ export interface ProvedParam {
 /**
  * What the run knows of one row's parameters. `undeclared`: no spec, schema or form the host could read names one or says
  * there is none, so the handler may read any. `declared`: how far the run got on the ones declared; both lists empty means
- * each was tested, or a spec or schema declares none beside path ids and credentials.
+ * each was tested, or a spec or schema declares none beside path ids and credentials. Where only a form declares them, the
+ * handler may still read others ({@link ParamContract}).
  */
 export type ParamKnowledge =
   | { readonly kind: 'undeclared' }
@@ -69,6 +70,33 @@ export type ParamKnowledge =
       /** Explored, or proved for other families alone: none has an `input_execution` verdict of its own. */
       readonly exploredOnly: readonly DeclaredParam[]
     }
+
+/**
+ * What the declarations on one operation say of the inputs its handler takes:
+ * - `authoritative_schema`: a spec or typed schema lists them (or says there are none). `partly_unread`: a spec may declare
+ *   one the host could not read, so the list is no bound.
+ * - `ui_affordance`: only a page's form names some. It shows what that page submits, never all the handler reads.
+ * - `undeclared`: nothing declares any.
+ */
+export type ParamContract =
+  | { readonly kind: 'authoritative_schema'; readonly read: 'whole' | 'partly_unread' }
+  | { readonly kind: 'ui_affordance' }
+  | { readonly kind: 'undeclared' }
+
+/** Whether a declaration of this source lists an operation's inputs in full. */
+function isSchemaSource(source: ParamDeclarationSource): boolean {
+  switch (source) {
+    case 'openapi':
+    case 'graphql':
+    // The `file:line` of a typed schema's own declaration.
+    case 'source_anchored':
+      return true
+    case 'html_form':
+      return false
+    default:
+      return assertNever(source, 'ParamDeclarationSource')
+  }
+}
 
 const NOTHING_UNSENT: UnsentParams = Object.freeze({ names: [], unreadRequests: 0 })
 
@@ -136,19 +164,20 @@ export class ParamFrontier {
     this.ledger.recordDeclaredParams(key, names, sources)
   }
 
-  /**
-   * Whether what is declared on `records` (every spelling of one operation) is all its handler takes: a spec, schema or
-   * form declares its parameters, or a spec or schema read this session that it takes none, and no spec read this session
-   * may declare one the host could not read.
-   */
-  boundsInputs(records: readonly SurfaceOperationRecord[]): boolean {
-    const isDeclared = records.some(
+  /** The {@link ParamContract} `records` (every spelling of one operation) attest; a schema outranks a form beside it. */
+  contractOf(records: readonly SurfaceOperationRecord[]): ParamContract {
+    const hasSchema = records.some(
       o =>
         o.paramSlots.length > 0 ||
-        o.declaredParams.length > 0 ||
+        o.declaredParams.some(p => p.sources.some(isSchemaSource)) ||
         this.ledger.declaresNoInput(o.identity.key),
     )
-    return isDeclared && !records.some(o => this.ledger.hasUnreadParams(o.identity.key))
+    if (hasSchema) {
+      const isPartial = records.some(o => this.ledger.hasUnreadParams(o.identity.key))
+      return { kind: 'authoritative_schema', read: isPartial ? 'partly_unread' : 'whole' }
+    }
+    const hasForm = records.some(o => o.declaredParams.length > 0)
+    return { kind: hasForm ? 'ui_affordance' : 'undeclared' }
   }
 
   /** What one request sent an operation (`explored`: `SentParam.explored`). */
@@ -187,7 +216,11 @@ export class ParamFrontier {
       declared.set(key, { plane, name, sources: [...new Set([...sources, ...param.sources])] })
     }
     // A spec that lists only path ids or a credential declares no parameter to send, and still says so.
-    if (declared.size === 0 && !this.boundsInputs(declaredBy)) return { kind: 'undeclared' }
+    if (declared.size === 0) {
+      const contract = this.contractOf(declaredBy)
+      const isNoneDeclared = contract.kind === 'authoritative_schema' && contract.read === 'whole'
+      if (!isNoneDeclared) return { kind: 'undeclared' }
+    }
     const objects = new Set([...declared.keys()].flatMap(key => [...parentsOf(key)]))
     const stateOf = coverageStateReader(at.sentParams, proved)
     const unsent: DeclaredParam[] = []

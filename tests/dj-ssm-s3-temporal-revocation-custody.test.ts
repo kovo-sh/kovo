@@ -32,17 +32,13 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { noLabForkPort } from '../src/server/runtime/lab/lab-no-lab-fork-port.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  bindRecordedEvidence,
-  createProveHostKernel,
-} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
   type CodingProveHostOptions,
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import type { HostPersonaSessions } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
+import type { HostPersonaSlot } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 import { temporalSubjectCustodyOf } from '../src/server/verify/coding-prove/prove-temporal-subject-custody.ts'
@@ -51,6 +47,7 @@ import {
   attestedPersonas,
   proveHostTestPorts,
   sessionEndingRoundsOver,
+  testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
 import type { ProveSessionEndingRoundPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 
@@ -440,7 +437,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       readonly sessionEndingRounds?: ProveSessionEndingRoundPort
     } = {},
   ) {
-    const facts = new Map<string, unknown>()
+    const factLog = new HostFactLog()
     const exchanges = rows.map(
       ([role, persona, method, path, status, json, extra], i): RecordedProveExchange => {
         const seq = i + 1
@@ -453,7 +450,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
         }
         const responseHeaders = { 'content-type': 'application/json', ...extra }
         const setCookie = extra?.['set-cookie']
-        facts.set(exchangeId, {
+        factLog.recordExchange({
           // Live `recordV9Exchange` custody: the sealed broker wire-auth atoms, persona bound only on a persona hop.
           wireAuthCustody: recordedCustodyOf({
             persona,
@@ -510,28 +507,28 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       deltaMints: new Map(),
       fork: newSharedRoundForkLedger(),
     } as unknown as RoundState
-    // The round's own external-flow sign-ins, registered exactly as `user.loginAs` registers them.
-    const hostPersonaSessions = new Map(
-      (opts.signIns ?? []).map(id => [
-        id,
-        { kind: 'registered', rides: { kind: 'anonymous_jar' }, owner: state },
-      ]),
-    ) as unknown as HostPersonaSessions
-    const core = {
+    const core = testProveHostCore({
       runId: 'run-dj-ssm-s3',
       targetOrigin: ORIGIN,
-      kernel: createProveHostKernel(),
       evidence: {
-        kind: 'recorded',
-        factLog: { getExchange: (id: string) => facts.get(id) },
-        recordedIds: new Set(facts.keys()),
+        ...{ kind: 'recorded', factLog },
+        recordedIds: new Set(exchanges.map(e => e.exchangeId)),
       },
-      personaMap: new Map(ALL.map(p => [p.id, p])),
-      hostPersonaSessions,
-      kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
-      wire: { sessionEndingRounds: opts.sessionEndingRounds ?? NO_BROKER },
-      onCounter: undefined,
-    } as unknown as ProveHostCore
+      personas: ALL,
+      sessionEndingRounds: opts.sessionEndingRounds ?? NO_BROKER,
+    })
+    // The round's own external-flow sign-ins, registered as `user.loginAs` registers them.
+    for (const id of opts.signIns ?? [])
+      core.hostPersonaSessions.set(id, {
+        kind: 'registered',
+        incarnation: {
+          ...{ tenant: null, role: null, fingerprint: null, creationSeq: 0, previous: null },
+          mintedBearer: { kind: 'none' },
+        },
+        rides: { kind: 'anonymous_jar' },
+        ...{ jarKey: `jar:${id}`, headerOrigin: ORIGIN, headers: new Map(), secrets: new Set() },
+        owner: state,
+      } satisfies HostPersonaSlot)
     return {
       exchanges,
       result: settleTemporalSameSurface(core, state, {

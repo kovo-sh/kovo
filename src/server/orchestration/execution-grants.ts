@@ -2,6 +2,7 @@
  * `Execution` grant helpers: origin admission, per-worker broker grant hooks (tier-3 state-change approval, broker
  * audit + circuit handling), and capability vaults.
  */
+import { err, ok, unwrapOrThrow, type Result } from '../core/fx/result.ts'
 import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../core/ports/oob-drain.ts'
 import type { ExecutionContext } from './execution-contract.ts'
@@ -53,17 +54,39 @@ export function approvedOriginsSet(run: Run): Set<string> {
   )
 }
 
+type ReposMount = { reposDir?: string; mountedRepos: string[] }
+/** The folder is there, but the file system refused to list it (`code`: `EACCES`, `EIO`, ...). */
+export type ReposUnreadable = {
+  readonly kind: 'repos_unreadable'
+  readonly reposDir: string
+  readonly code: string
+}
+
+/** The project's mounted source, for a caller that goes on without it. */
+export function readReposMount(
+  ctx: Pick<ExecutionContext, 'storage'>,
+  projectId: string,
+): Result<ReposMount, ReposUnreadable> {
+  const reposDir = projectReposDir(ctx.storage.directory, projectId)
+  try {
+    const mountedRepos = listMountedRepos(reposDir)
+    return ok(mountedRepos.length > 0 ? { reposDir, mountedRepos } : { mountedRepos })
+  } catch (error) {
+    const { code, syscall } = error as NodeJS.ErrnoException
+    if (code === undefined || syscall === undefined) throw error
+    return err({ kind: 'repos_unreadable', reposDir, code })
+  }
+}
+
+/** The project's mounted source, for work that needs it: a folder that cannot be read ends that work. */
 export function projectReposMount(
   ctx: Pick<ExecutionContext, 'storage'>,
   projectId: string,
-): { reposDir?: string; mountedRepos: string[] } {
-  try {
-    const dir = projectReposDir(ctx.storage.directory, projectId)
-    const mountedRepos = listMountedRepos(dir)
-    return mountedRepos.length > 0 ? { reposDir: dir, mountedRepos } : { mountedRepos: [] }
-  } catch {
-    return { mountedRepos: [] }
-  }
+): ReposMount {
+  return unwrapOrThrow(
+    readReposMount(ctx, projectId),
+    ({ code }) => new Error(`The project's source folder could not be read (${code}).`),
+  )
 }
 
 /** Only a typed missing-row lookup proves the run or assignment is gone; any other read fault says nothing about it. */

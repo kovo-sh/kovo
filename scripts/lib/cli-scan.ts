@@ -59,6 +59,7 @@ import {
 import { listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { LabSensorsHandoff } from '../../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
+import { isErr } from '../../src/server/core/fx/result.ts'
 import { store as operatorStore, Store } from '../../src/server/store.ts'
 import {
   LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
@@ -162,7 +163,7 @@ export function cliBudgetRequests(opts: Pick<CliOptions, 'budgetRequests' | 'loc
   )
 }
 
-/** Best-effort startup recovery: a failure must not abort the scan, but it is reported (leaked lab containers). */
+/** Best-effort container and fixture clean-up: a failure must not abort the scan, but it is reported. */
 function warnRecoveryFailure(step: string): (err: unknown) => void {
   return err =>
     console.error(
@@ -393,10 +394,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     maintenance: false,
     autoStartMaintenance: false,
   })
-  await cliRuntime.startupRecover({ labRunner }).catch(warnRecoveryFailure('Startup recovery'))
-  if (opts.localLab) {
-    await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
-  }
   const engine = new Execution(storage, {
     labRunner,
     runtime: cliRuntime,
@@ -413,6 +410,12 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   const uninstallSignalReport = installCliSignalReport(diag)
 
   try {
+    // A store that cannot be recovered ends the scan here: the engine would go on with every run left `running`.
+    const { labResults } = await cliRuntime.startupRecover({ labRunner })
+    if (isErr(labResults)) warnRecoveryFailure('Startup lab recovery')(labResults.error.cause)
+    if (opts.localLab) {
+      await labRunner.recoverAll(storage).catch(warnRecoveryFailure('Lab container recovery'))
+    }
     const environment: 'public' | 'local-lab' = opts.localLab ? 'local-lab' : 'public'
     const budgetRequests = cliBudgetRequests(opts)
     const resume = opts.resumeRunId ? loadCliResumeRun(storage, opts.resumeRunId) : null // fail fast, before any boot
@@ -672,11 +675,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     await labRunner.stopAll().catch(() => undefined)
     scanSentinel?.release()
     // Closes the OOB relay + canary broker (listen socket, oob-relay.sqlite FD) and the owned store.
-    await cliRuntime.dispose().catch(() => undefined)
-    try {
-      storage.close()
-    } finally {
-      uninstallSignalReport()
-    }
+    const { errors } = await cliRuntime.dispose()
+    for (const error of errors) console.error(`[kovo] Shutdown: ${error}`)
+    uninstallSignalReport()
   }
 }

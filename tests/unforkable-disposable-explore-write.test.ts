@@ -5,7 +5,7 @@
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
-import { after, describe, it } from 'node:test'
+import { describe, it, type TestContext } from 'node:test'
 import { isPrivilegeOrCredentialPath } from '../src/domain/approval.ts'
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
@@ -20,15 +20,13 @@ import {
   type DisposableTargetAttestation,
   type RunDisposableObjectPort,
 } from '../src/server/boundary/transport/run-disposable-objects.ts'
-import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { feedDisposableObjects } from '../src/server/engine/live-egress-disposable.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import {
   openRunDisposableObjects,
   type RunDisposableObjectSeeds,
 } from '../src/server/orchestration/run-disposable-objects-seed.ts'
-import { assignments } from '../src/server/storage/schema.ts'
-import { realRunStore } from './helpers/real-run-store.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const LAB = requireCanonicalOrigin('http://127.0.0.1:4013')
 
@@ -462,6 +460,14 @@ describe('sharedReconStateChangeRefusal admits disposable local-lab explore writ
 })
 
 describe('isPrivilegeOrCredentialPath', () => {
+  it('a malformed % never re-admits an encoded privilege route the lab refused', () => {
+    const post = (path: string) => exploreWrite('POST', path, NOT_DISPOSABLE_TARGET, '{"memo":"x"}')
+    assert.equal(post('/api/caf%C3%A9/billing').approved, true)
+    assert.equal(post('/api/%61dmin/billing').approved, false)
+    assert.equal(post('/api/%61dmin/billing/%zz').approved, false)
+    assert.equal(post('/api/%61dmin/%zz').approved, false)
+  })
+
   it('flags privilege / credential subjects at word boundaries and worker globs', () => {
     for (const path of [
       '/api/admin/users',
@@ -528,41 +534,18 @@ describe('rows seen on the wire before the session are baseline whatever their I
 })
 
 describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (end to end)', () => {
-  function labGrant(disposableObjects: RunDisposableObjectPort) {
-    const { store, events } = realRunStore(after, {
-      project: { environment: 'local-lab' },
-      runs: [
-        {
-          ...{ id: 'run-lab', approved: ['c1'], capabilityTier: 3, approvalPolicy: 'auto_review' },
-          candidates: [{ id: 'c1', origin: LAB, source: 'seed', thirdParty: false }],
-          ...{ scopeRevision: 1, maxRpsPerOrigin: 10 },
-        },
-      ],
-    })
-    store.db
-      .insert(assignments)
-      .values({
-        ...{ id: 'asg-lab', runId: 'run-lab', phase: 'investigation', status: 'running' },
-        ...{ scopeRevision: 1, goalRevision: 0, sessionId: 's', title: 't', objective: 'o' },
-        ...{ parentFactIds: [], sourceOrigins: [LAB], createdAt: 1 },
-      })
-      .run()
-    const host = {
-      storage: store,
-      canaryBroker: {},
-      signal: new AbortController().signal,
-      permitted: () => true,
-    } as unknown as LiveRunGraph
+  function labGrant(t: TestContext, disposableObjects: RunDisposableObjectPort) {
+    const { graph, run, assignmentId, stored } = realGrant(t, { origins: [LAB] })
     const grant = buildV9Grant(
-      host,
-      store.run('run-lab'),
-      'asg-lab',
+      graph,
+      run,
+      assignmentId,
       new Map(),
       [],
       'prove_or_fork',
       disposableObjects,
     )
-    return { approve: grant.isStateChangeApproved!, events }
+    return { approve: grant.isStateChangeApproved!, events: stored.events }
   }
   const explore = (body: string | null = null): StateChangeApprovalContext => ({
     hopCustody: 'shared_explore',
@@ -624,7 +607,7 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     egress(port, 'POST', '/api/invoices', 303, undefined, { Location: `${LAB}/api/invoices/5001` })
     // A create echoing a seeded / read-observed ID never makes it disposable.
     egress(port, 'POST', '/api/items', 201, { id: 44 })
-    const { approve, events } = labGrant(port)
+    const { approve, events } = labGrant(t, port)
 
     assert.deepEqual(approve(LAB, 'DELETE', '/api/items/9876', explore()), { kind: 'approved' })
     assert.deepEqual(approve(LAB, 'PATCH', '/api/invoices/5001', explore('{"memo":"x"}')), {
@@ -644,7 +627,7 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
       )
     }
     // An untracked run and a forged caller-supplied attestation stay refused: the host stamps the target.
-    const untracked = labGrant(UNTRACKED_DISPOSABLE_OBJECTS)
+    const untracked = labGrant(t, UNTRACKED_DISPOSABLE_OBJECTS)
     assert.equal(untracked.approve(LAB, 'DELETE', '/api/items/9876', explore()).kind, 'denied')
     const forged: StateChangeApprovalContext = {
       ...explore(),

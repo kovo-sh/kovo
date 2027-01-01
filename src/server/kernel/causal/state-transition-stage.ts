@@ -49,6 +49,7 @@ import {
   readCodecPath,
   sameCodecPath,
   type CodecDocument,
+  type CodecLeaf,
   type CodecPath,
   type EntityBinding,
   type EntityBindResult,
@@ -412,17 +413,21 @@ function afterStateUnstable(
 
 /**
  * Per target, the after-state reads that must hold and what contradicts each (an unbindable after state: every exchange
- * not surely before the readback contradicts it, fail closed; the value layer never confirms one):
- *  - `field` / `html_dom_text`: a read of the readback's exact request no longer reads the flipped leaf / text;
- *  - `existence`: a read of the readback's exact request no longer reads a credited `404` (`ownerRead` `absent`);
- *  - `rehome_attach`: a read of the readback's exact request no longer binds the entity holding the prober's container;
+ * not surely before the readback contradicts it, fail closed; the value layer never confirms one).
+ * "A re-read" is a read of the same exact request (`ROUND_REQUEST`):
+ *  - `field` / `html_dom_text`: a re-read of the readback no longer reads the flipped leaf / text;
+ *  - `existence`: a re-read of the readback no longer reads a credited `404` (`ownerRead` `absent`);
+ *  - `rehome_attach`: a re-read of the readback no longer binds the entity holding the prober's container;
  *  - `rehome_seizure`: an owner read of the readback's object on any header plane that is not `wireDenied`, any owner
- *    exchange on any route serving the bound entity, or a read of the prober's exact after request no longer binding it;
+ *    exchange on any route serving the bound entity, or a re-read of the prober's after read no longer binding it;
  *  - `collection_removal` / `collection_birth`: an owner read of the listing's object on any header plane whose member
- *    set is unreadable or again holds the removed entity / no longer holds the minted child, or a read of the readback's
- *    exact request no longer binding the entity / parent.
- * (a5a9 r5, `c60-cc20b2bce6`) "a read of" is three-state (`relates`): only a wire contradiction rules an exchange out;
- * one whose binding is undecidable (a shared-value principal, an unrecorded header plane) contradicts outright.
+ *    set is unreadable or again holds the removed entity / no longer holds the minted child, or a re-read of the
+ *    readback no longer binding the entity / parent.
+ * (`c60-9b94ed87dd`) The first three also break on a read of the readback's object on another header plane that serves
+ * the state from before the probe again. One that decides no state there (`304`, `406`, another representation) is no
+ * contradiction: the request differs, so the answer may too.
+ * (a5a9 r5, `c60-cc20b2bce6`) A re-read is three-state (`relates`): only a wire contradiction rules an exchange out; one
+ * whose binding is undecidable (a shared-value principal, an unrecorded header plane) contradicts outright.
  */
 function afterHolds(
   p: FactEvidenceProjection,
@@ -437,41 +442,63 @@ function afterHolds(
     read,
     breaks: arm => vetoOnRequest(relates(p, 'same_round', read, arm), () => !holds(arm)),
   })
+  /** The readback holds on its exact request, and no header plane serves the state from before the probe again. */
+  const held = (
+    holds: (arm: CustodyArm) => boolean,
+    reverted: (arm: CustodyArm) => boolean,
+  ): readonly AfterHold[] => [
+    exact(readback, holds),
+    {
+      read: readback,
+      breaks: arm => mayRelate(relates(p, 'same_object_owner', readback, arm)) && reverted(arm),
+    },
+  ]
   const t = e.target
   switch (t.kind) {
     case 'field': {
-      if (!judged.ok || after.kind !== 'served') return vetoAll
-      const flipped = readCodecPath(after.document, t.fieldPath)
-      if (!flipped.ok) return vetoAll
+      if (!judged.ok) return vetoAll
       const { binding } = judged
-      return [
-        exact(readback, arm => {
-          const read = ownerRead(p, arm)
-          if (read.kind !== 'served' || !entityBoundAt(binding, read.document).ok) return false
-          const leaf = readCodecPath(read.document, t.fieldPath)
-          return leaf.ok && sameLeaf(leaf.leaf, flipped.leaf)
-        }),
-      ]
+      const leafOf = (arm: CustodyArm): CodecLeaf | null => {
+        const doc = boundDocument(ownerRead(p, arm), binding)
+        const read = doc === null ? null : readCodecPath(doc, t.fieldPath)
+        return read?.ok === true ? read.leaf : null
+      }
+      const [old, flipped] = [leafOf(e.ownerBefore), leafOf(readback)]
+      if (old === null || flipped === null) return vetoAll
+      const reads = (arm: CustodyArm, want: CodecLeaf): boolean => {
+        const leaf = leafOf(arm)
+        return leaf !== null && sameLeaf(leaf, want)
+      }
+      return held(
+        arm => reads(arm, flipped),
+        arm => reads(arm, old),
+      )
     }
     case 'html_dom_text': {
-      const flipped = domTextRead(p, readback, t.id)
-      if (flipped.kind !== 'served' || flipped.reading.kind !== 'text') return vetoAll
-      const text = flipped.reading.value
-      return [
-        exact(readback, arm => {
-          const read = domTextRead(p, arm, t.id)
-          return (
-            read.kind === 'served' && read.reading.kind === 'text' && read.reading.value === text
-          )
-        }),
-      ]
+      const textOf = (arm: CustodyArm): string | null => {
+        const read = domTextRead(p, arm, t.id)
+        return read.kind === 'served' && read.reading.kind === 'text' ? read.reading.value : null
+      }
+      const [old, flipped] = [textOf(e.ownerBefore), textOf(readback)]
+      if (old === null || flipped === null) return vetoAll
+      return held(
+        arm => textOf(arm) === flipped,
+        arm => textOf(arm) === old,
+      )
     }
-    case 'existence':
-      return after.kind === 'absent'
-        ? [exact(readback, arm => ownerRead(p, arm).kind === 'absent')]
-        : vetoAll
+    case 'existence': {
+      const gone =
+        t.link === undefined
+          ? judged
+          : bindCreatedEntity(codecDocumentOf(p, t.link.childCreate), t.link.childPath)
+      if (after.kind !== 'absent' || !gone.ok) return vetoAll
+      return held(
+        arm => ownerRead(p, arm).kind === 'absent',
+        arm => boundDocument(ownerRead(p, arm), gone.binding) !== null,
+      )
+    }
     case 'rehome':
-      return rehomeHolds(p, probe, e, t.move, exact) ?? vetoAll
+      return rehomeHolds(p, probe, e, t.move, exact, held) ?? vetoAll
     default:
       return assertNeverTarget(t)
   }
@@ -484,6 +511,10 @@ function rehomeHolds(
   e: SmallDomainTransitionEffect,
   m: RehomeMove<CustodyArm>,
   exact: (read: CustodyArm, holds: (arm: CustodyArm) => boolean) => AfterHold,
+  held: (
+    holds: (arm: CustodyArm) => boolean,
+    reverted: (arm: CustodyArm) => boolean,
+  ) => readonly AfterHold[],
 ): readonly AfterHold[] | null {
   const bound = bindCreatedEntity(codecDocumentOf(p, e.create), e.entityPath)
   if (!bound.ok) return null
@@ -511,12 +542,22 @@ function rehomeHolds(
       )
       if (!container.ok) return null
       const { handle } = container.binding
-      return [
-        exact(readback, arm => {
+      const filedAt = (arm: CustodyArm): CodecLeaf | null => {
+        const doc = boundDocument(ownerRead(p, arm), entity)
+        const at = doc === null ? null : readCodecPath(doc, m.containerPath)
+        return at?.ok === true ? at.leaf : null
+      }
+      const old = filedAt(e.ownerBefore)
+      return held(
+        arm => {
           const doc = boundDocument(ownerRead(p, arm), entity)
           return doc !== null && namesHandle(doc, m.containerPath, handle)
-        }),
-      ]
+        },
+        arm => {
+          const leaf = filedAt(arm)
+          return leaf !== null && old !== null && sameLeaf(leaf, old)
+        },
+      )
     }
     case 'rehome_seizure':
       return [

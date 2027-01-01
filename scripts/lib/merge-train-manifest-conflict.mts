@@ -87,7 +87,6 @@ import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { wallClock } from './post-job-placement.mts'
 import {
   runOffloadedPostJobCommand,
-  type SchedulerSpawn,
   spawnPoolScheduler,
   type UnplacedCause,
 } from './post-job-remote-offload.mts'
@@ -302,15 +301,6 @@ const rowToolDeadline = () =>
   String(Math.floor((Date.now() + KERNEL_REVIEW_CHILD_TIMEOUT_MS) / 1000))
 
 /**
- * The pool transport whose pick skips `node` as well: `pick` keeps its last `--exclude-node`, and the `local` it drops is
- * not in the registry whenever a tool goes to the pool at all (`isLocalNodeDisabled`).
- */
-const schedulerAvoiding =
-  (node: string): SchedulerSpawn =>
-  (args, opts) =>
-    spawnPoolScheduler(args[0] === 'pick' ? [...args, '--exclude-node', node] : args, opts)
-
-/**
  * Run `argv` (env override applied) via post-job-remote-offload.mts on `host`'s terms; a capacity miss waits. `avoid`: a
  * pool node an earlier run of the same tool ended on. `jobId`: the job the tool is part of, when its caller has an id for it.
  */
@@ -352,7 +342,8 @@ function runOnRowHost(
         const r = spawnTool(argv, [], cwd, { ...env, [ROW_TOOL_DEADLINE_ENV]: rowToolDeadline() })
         return { status: r.detail ? exitStatus(r.exit) : 0, stdout: r.output, stderr: r.detail }
       },
-      scheduler: avoid === null ? spawnPoolScheduler : schedulerAvoiding(avoid),
+      ...(avoid === null ? {} : { avoidNode: avoid }),
+      scheduler: spawnPoolScheduler,
     })
   })
   const failed = (

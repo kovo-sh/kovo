@@ -157,6 +157,8 @@ export function personaBrokerLab(
       .map(e => ({ kind: e.kind, detail: e.detail as Record<string, unknown> }))
   return {
     broker,
+    storage,
+    projectId,
     runId,
     wire,
     send,

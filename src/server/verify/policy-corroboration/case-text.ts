@@ -19,6 +19,7 @@
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had;
  *     beside a stored browser execution, each response also states its recorded `Content-Type`
+ *   Parent collection listing GET <template> was not fetched by the host (omitted when the host skipped none)
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded the
  *     actor (`refused_party=self`) or a same-tenant peer (`refused_party=peer`) refused (401/403) the probed object
  *     another persona was served (2xx), the earliest per route and refused persona, with its full recorded path and
@@ -50,6 +51,7 @@ import type { CaseOmittedExchange } from './omitted-exchange-tools.ts'
 import type { RecordedHeader } from './replay-provenance.ts'
 import { siblingSpanLines } from './sibling-policy-reopen.ts'
 import { observedDenialLines, partyLine } from './case-denial-lines.ts'
+import { unfetchedListingLines } from './case-unfetched-listing.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
 import type {
@@ -511,6 +513,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...doc.exchanges.flatMap(r =>
       exchangeLines(r, timelineAt.get(r.step), spillOf, doc.storedExecution),
     ),
+    ...unfetchedListingLines(doc.unfetchedListing),
     ...presentedValueSourceLines(doc.presentedValueSources),
     ...suspectedGrantLines(doc.suspectedGrants),
     ...observedDenialLines(doc.observedDenials),
