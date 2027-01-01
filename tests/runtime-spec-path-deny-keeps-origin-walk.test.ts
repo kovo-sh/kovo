@@ -51,7 +51,7 @@ async function discover(
     capabilityTier: 1,
   })
   const broker = new AskedBroker({
-    admissionEngine: new RequestAdmissionEngine({ explicitDenylist: denylistOf(origin) }),
+    admissionEngine: new RequestAdmissionEngine({ explicitDenylist: denylistOf(origin), env: {} }),
   })
   t.after(() => broker.closeTransport())
   const returned = await runRuntimeDeclaredSpecDiscovery({
