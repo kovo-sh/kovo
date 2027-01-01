@@ -137,6 +137,8 @@ interface LedgerRow {
   readonly sha: string
   readonly main: MainAnchor
   readonly verdict: PreEnqueueVerdict
+  /** When the check was asked for, before any wait for a machine; null = the writer named no time (an older row). */
+  readonly askedAt: string | null
 }
 
 /** A key's ledger row as read: absent, a row, torn (read but unparseable: logged once, the key re-checks), or a
@@ -269,7 +271,7 @@ function readRow(queueDir: string, branch: string, sha: string): LedgerRead {
   try {
     const o = JSON.parse(text) as { at?: unknown; branch?: unknown; sha?: unknown }
     if (o.branch !== branch || o.sha !== sha) throw new Error('row names another branch / head')
-    const row = o as { main?: unknown; verdict?: unknown }
+    const row = o as { main?: unknown; verdict?: unknown; askedAt?: unknown }
     return {
       kind: 'row',
       row: {
@@ -278,6 +280,7 @@ function readRow(queueDir: string, branch: string, sha: string): LedgerRead {
         sha,
         main: parseMain(row.main),
         verdict: parseVerdict(row.verdict),
+        askedAt: typeof row.askedAt === 'string' ? row.askedAt : null,
       },
     }
   } catch (err) {
@@ -323,6 +326,7 @@ function ledgerVerdict(
   head: { readonly branch: string; readonly sha: string | null },
   verdict: PreEnqueueVerdict,
   main: MainAnchor,
+  askedAt: string | null,
   now: () => Date,
 ): void {
   const { branch, sha } = head
@@ -341,7 +345,7 @@ function ledgerVerdict(
     if (cur.kind === 'row' && cur.row.verdict.kind === 'failed' && sameMain(cur.row.main, main))
       return
   }
-  writeRow(queueDir, { at: now().toISOString(), branch, sha, main, verdict })
+  writeRow(queueDir, { at: now().toISOString(), branch, sha, main, verdict, askedAt })
 }
 
 /** Move the branch's open failure record along with a check's verdict (pre-enqueue-open-failures.mts module doc). */
@@ -373,15 +377,23 @@ function settleOpenFailure(
 /** Ledger `result`'s final verdict on `branch` @ `sha` in the queue dir (a plain skip records nothing). */
 export function recordPreEnqueueVerdict(
   queueDir: string,
-  /** `sha`: the checked head; an unresolved head (null) throws: a verdict is never ledgered on a guessed head. */
-  row: { readonly branch: string; readonly sha: string | null; readonly result: PreEnqueueResult },
+  /**
+   * `sha`: the checked head; an unresolved head (null) throws: a verdict is never ledgered on a guessed head.
+   * `askedAt`: when an enqueue asked for the check; absent for a check no enqueue waits on (a recheck of a queued head).
+   */
+  row: {
+    readonly branch: string
+    readonly sha: string | null
+    readonly result: PreEnqueueResult
+    readonly askedAt?: string
+  },
   now: () => Date = () => new Date(),
 ): void {
   const verdict = preEnqueueVerdictOf(row.result)
   if (verdict === null) return
   const { branch, sha } = row
   const anchor = verdictAnchor(queueDir, row.result)
-  ledgerVerdict(queueDir, { branch, sha }, verdict, anchor, now)
+  ledgerVerdict(queueDir, { branch, sha }, verdict, anchor, row.askedAt ?? null, now)
   if (sha !== null)
     settleOpenFailure(queueDir, { branch, sha }, verdict, anchor, now().toISOString())
 }
@@ -514,6 +526,7 @@ function settleUnreadable(
     ...head,
     main: { kind: 'unresolved' },
     verdict: { kind: 'inconclusive', diagnostic },
+    askedAt: null,
   })
   return { kind: 'unverified', diagnostic }
 }
@@ -565,6 +578,22 @@ export function preEnqueueStanding(
     `merge-train-queue: PRE_ENQUEUE_FAIL_REARMED ${at} failed_main=${anchorText(row.main)} main=${anchorText(main)}\n`,
   )
   return { kind: 'admitted', fact: { kind: 'unchecked' } }
+}
+
+/**
+ * When the enqueue that began at `since` (a job's start, or the command's) asked for the check whose pass or "no verdict"
+ * stands on `branch` @ `sha`: the time its ticket's place in line counts from. Null when it asked for none: no row, a
+ * failed check, or a check somebody asked for before `since`.
+ */
+export function preEnqueueAskedAt(
+  queueDir: string,
+  head: { readonly branch: string; readonly sha: string },
+  since: string,
+): string | null {
+  const read = readRow(queueDir, head.branch, head.sha)
+  if (read.kind !== 'row' || read.row.verdict.kind === 'failed') return null // enqueueBranch reports a bad row
+  const { askedAt } = read.row
+  return askedAt !== null && Date.parse(askedAt) >= Date.parse(since) ? askedAt : null
 }
 
 const anchorText = (m: MainAnchor) => (m.kind === 'main' ? m.sha.slice(0, 12) : 'unresolved')
