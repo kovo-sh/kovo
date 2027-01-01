@@ -263,12 +263,13 @@ export function git(repo: string, args: readonly string[]): { code: number; stdo
 export function planRefusal(req: UnplacedRequest, plan: ShardPlan, env: Env): string | null {
   const { repo, main, tip, merged } = req
   const named = new Set(plan.tests)
-  if (named.size !== plan.tests.length) return 'it names a file twice'
+  const all = [...plan.tests, ...(plan.extra ?? [])]
+  if (new Set(all).size !== all.length) return 'it names a file twice'
   if (!canShardPreEnqueue(plan.tests, env)) return `${named.size} file(s) are no fan-out`
   const tree = git(repo, ['ls-tree', '-r', '-z', '--name-only', merged, '--', 'tests'])
   if (tree.code !== 0) return `git ls-tree exited ${tree.code}`
   const there = new Set(tree.stdout.split('\0'))
-  const missing = plan.tests.filter(f => !there.has(f))
+  const missing = all.filter(f => !there.has(f))
   if (missing.length) return `the merged commit has no ${missing[0]} (${missing.length} such)`
   const runner = git(repo, ['show', `${merged}:${RUN_FAST_TESTS}`])
   const excluded = tierExcluded(runner.code === 0 ? runner.stdout : '')
@@ -332,7 +333,7 @@ export async function planFirst<P extends Node, N extends { readonly name: strin
     if (typeof plan !== 'string' && why === null) {
       o.say(`PRE_ENQUEUE_PLAN_FIRST node=${pick.node} selected=${plan.tests.length} wall_ms=${ms}`)
       const selection = quoteUntrusted(plan.selection)
-      return { kind: 'planned', plan: { tests: plan.tests, selection }, planner: pick }
+      return { kind: 'planned', plan: { ...plan, selection }, planner: pick }
     }
     await release(pick)
     o.say(`PRE_ENQUEUE_PLAN_REFUSED node=${pick.node} wall_ms=${ms}: ${quoteUntrusted(why ?? '')}`)

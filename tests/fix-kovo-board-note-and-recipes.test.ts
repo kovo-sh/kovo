@@ -32,7 +32,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
   it('every rendered worker post names an accepted verb; usage lists the same verbs', () => {
     const { board: b } = factBoundBoard()
     for (const argv of [
-      ['fact', 'x'],
+      ['fact', '--basis', 'source_only', 'x'],
       ['lead', 'orders', '--route', 'GET /orders', 'z'],
     ])
       assert.equal(

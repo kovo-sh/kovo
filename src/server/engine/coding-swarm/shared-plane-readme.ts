@@ -79,10 +79,12 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer:
       'every kovo-board fact (exact-text deduplicated, redacted before the write). ' +
       'A "dead" / "skip" fact lists the exact fixtures / object instances it tested and rules out only those: an ' +
-      'unsent_mutating_ops row stays open while any other fixture or instance is untested',
+      'unsent_mutating_ops row stays open while any other fixture or instance is untested. A source_only fact is an ' +
+      'untested source hypothesis and rules nothing out',
     schema:
-      '{seq, workerId, route, oracle, text} (route / oracle: the scope of a scoped fact, else null)',
-    oneLiner: `jq -r '[.seq, .workerId, .route, .oracle, .text] | @tsv' ${S(SHARED_FACTS_FILE)}`,
+      "{seq, workerId, route, oracle, basis: {kind: 'wire', exchangeIds} | {kind: 'source_only'}, text} " +
+      '(route / oracle: the scope of a scoped fact, else null)',
+    oneLiner: `jq -r '[.seq, .workerId, .route, .oracle, .basis.kind, .text] | @tsv' ${S(SHARED_FACTS_FILE)}`,
   },
   {
     path: S(SOURCE_ROUTES_FILE),

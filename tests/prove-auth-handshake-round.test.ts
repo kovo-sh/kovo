@@ -17,6 +17,7 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { armQuietWindowAtRoundOpen } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 type AppMode = 'links_unverified_email' | 'verified_email_only'
@@ -499,9 +500,9 @@ describe('persona_login generation isolation on one run-scoped host', () => {
 
 /**
  * c60-2d6dea6b1b (openRoundAuthHandshake split-brain): two concurrent same-label `external_flow` handshakes over real
- * loopback SSO, signing in as DIFFERENT IdP subjects. The label is reserved synchronously before the first await, so
- * the duplicate (any round, label whitespace-normalized) rejects fail closed with zero wire hops, and the winner's
- * registry entry, IdP-attested principal, fingerprint and broker jar are never overwritten or shared.
+ * loopback SSO, signing in as DIFFERENT IdP subjects. Each id is reserved synchronously before the first await, so
+ * the reused label (any round, whitespace-normalized) signs in as `<id>#2`, and the first sign-in's registry entry,
+ * IdP-attested principal, fingerprint and broker jar are never overwritten or shared.
  */
 describe('concurrent same-label external_flow handshakes', () => {
   async function concurrentHarness() {
@@ -515,6 +516,13 @@ describe('concurrent same-label external_flow handshakes', () => {
       targetOrigin: target,
       allowedOrigins: [target, idp],
       personas: attestedPersonas([
+        {
+          id: 'principal_a',
+          tenant: 'tenant-a',
+          role: 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
         {
           id: 'principal_b',
           tenant: 'tenant-b',
@@ -542,6 +550,8 @@ describe('concurrent same-label external_flow handshakes', () => {
         PROOF_ROUND_IO,
         null,
       )
+      // Armed as a live proof round is: its sign-ins take no exclusive origin hold, so two rounds overlap.
+      armQuietWindowAtRoundOpen(core, state, 'auth_state_machine')
       const first = state.deferred.length
       const api = openRoundAuthHandshake(core, state, {})
       const teardown = () => {
@@ -568,30 +578,35 @@ describe('concurrent same-label external_flow handshakes', () => {
   const ID = 'auth-handshake:sso'
 
   for (const where of ['one round', 'two rounds'] as const) {
-    it(`in ${where}: the duplicate rejects with zero hops; the winner's session is never cross-bound`, async () => {
+    it(`in ${where}: the reused label gets its own session; the first one is never cross-bound`, async () => {
       const h = await concurrentHarness()
       const r1 = h.openRound()
       const r2 = where === 'one round' ? r1 : h.openRound()
       const ssoSpec = (label: string, subject: string) =>
         ({ kind: 'external_flow', flow: ssoFlow(label, subject, h.idp) }) as const
-      const winner = r1.api.loginAs(ssoSpec('sso', 'unverified'), r1.state.signal)
-      const loser = r2.api.loginAs(ssoSpec(' sso ', 'verified'), r2.state.signal)
-      const [w, l] = await Promise.allSettled([winner, loser])
-      assert.equal(l.status, 'rejected')
-      assert.match(String((l as PromiseRejectedResult).reason), /already registered/)
-      assert.equal(w.status, 'fulfilled')
-      const ok = (w as PromiseFulfilledResult<Awaited<typeof winner>>).value
+      const first = r1.api.loginAs(ssoSpec('sso', 'unverified'), r1.state.signal)
+      const second = r2.api.loginAs(ssoSpec(' sso ', 'verified'), r2.state.signal)
+      const [ok, other] = await Promise.all([first, second])
       assert.equal(ok.id, ID, JSON.stringify(ok))
-      // Only the winner's SSO hops rode the wire (the IdP hops of the loser never happened).
-      const ledger = r1.state.exchanges.filter(e => e.roleTag === 'auth_handshake')
-      const urls = ledger.map(e => e.rawRequestUrl).join('\n')
-      assert.ok(urls.includes('subject=unverified') && !urls.includes('subject=verified'), urls)
+      assert.equal(other.id, `${ID}#2`, JSON.stringify(other))
+      // Each sign-in's hops rode one jar of its own, recorded on the round that made it.
+      const rounds = new Set([r1.state, r2.state])
+      const ledger = [...rounds].flatMap(s =>
+        s.exchanges.filter(e => e.roleTag === 'auth_handshake'),
+      )
       assert.equal(h.sent.length, ledger.length)
+      assert.equal(new Set(h.sent).size, 2)
+      assert.ok(ok.tenant?.endsWith('#ext-1'), 'the unverified subject')
+      assert.notEqual(other.tenant, ok.tenant)
       const info = h.core.personaMap.get(ID)
       assert.equal(info?.tenant, ok.tenant)
       const fingerprint = info?.credentialFingerprint
       const slot = h.core.hostPersonaSessions.get(ID)
       assert.ok(slot?.kind === 'registered' && slot.owner === r1.state)
+      const otherSlot = h.core.hostPersonaSessions.get(other.id)
+      assert.ok(otherSlot?.kind === 'registered' && otherSlot.owner === r2.state)
+      assert.notEqual(otherSlot.jarKey, slot.jarKey)
+      assert.notEqual(h.core.personaMap.get(other.id)?.credentialFingerprint, fingerprint)
       const me = await h.core.sendFn(
         ID,
         {
@@ -608,7 +623,7 @@ describe('concurrent same-label external_flow handshakes', () => {
         assert.equal(
           h.core.hostPersonaSessions.get(ID),
           slot,
-          "the loser's teardown keeps the winner",
+          "the other round's teardown keeps the first session",
         )
         assert.equal(h.core.personaMap.get(ID)?.credentialFingerprint, fingerprint)
       }

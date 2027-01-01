@@ -407,7 +407,7 @@ test('the Root is sent byte-identical messages with recording on, off, and faili
     () =>
       reply(
         'compound',
-        shell('c1', "kovo-board fact 'seen'; kovo-board claim 9999; exit 4"),
+        shell('c1', "kovo-board fact --basis source_only 'seen'; kovo-board claim 9999; exit 4"),
         shell('c2', 'kovo-board claim 9999'),
         ['c3', 'stop_worker', { workerId: 'w7', reason: 'none' }],
       ),

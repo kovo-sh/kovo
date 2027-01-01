@@ -206,7 +206,8 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
   it('solo Root: one sha256(messages.slice(0, 2)) across every LLM call; each call extends the last', async () => {
     const { port, calls } = scriptedLlm(async (_id, turn) => {
       if (turn === 0) return reply('', [explore()])
-      if (turn === 1) return reply('', [bash('kovo-board fact owner check missing on items')])
+      if (turn === 1)
+        return reply('', [bash('kovo-board fact --basis source_only owner check missing on items')])
       if (turn === 2) return reply('', [prove()])
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'GET /api/items/2' }]])
     })
@@ -256,7 +257,8 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
         return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
       }
       if (id === 'w1') {
-        if (turn === 0) return reply('', [bash('kovo-board fact w1 saw an owner check gap')])
+        if (turn === 0)
+          return reply('', [bash('kovo-board fact --basis source_only w1 saw an owner check gap')])
         return reply('w1 done')
       }
       if (turn === 0) {

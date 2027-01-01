@@ -260,7 +260,7 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
     ])
     const { board } = factBoundBoard()
     for (const argv of [
-      ['fact', 'b'],
+      ['fact', '--basis', 'source_only', 'b'],
       ['lead', 'orders', '--route', 'GET /orders', 'c'],
     ])
       assert.equal(

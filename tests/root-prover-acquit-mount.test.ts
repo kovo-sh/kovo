@@ -112,7 +112,7 @@ describe('Root [host progress] raw facts', () => {
       agents: 2,
       root: [
         () => reply(['spawn_worker', { duty: 'prover', area: 'src', brief: 'sweep' }]),
-        () => reply(bash('kovo-board fact one')),
+        () => reply(bash('kovo-board fact --basis source_only one')),
         () => {
           workerHeld.resolve()
           return reply()

@@ -236,7 +236,10 @@ describe('(f) a board post that woke the Root never strands finish_scan', () => 
         }
         if (turn === 0) return reply('', 'bash', lead)
         // A prover slot is free, so the lead wakes the Root; the fact alone would not.
-        if (turn === 1) return reply('', 'bash', { command: 'kovo-board fact items half read' })
+        if (turn === 1)
+          return reply('', 'bash', {
+            command: 'kovo-board fact --basis source_only items half read',
+          })
         return reply('', 'end_task', { summary: 'items covered' })
       }
       if (turn === 0)

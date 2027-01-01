@@ -7,8 +7,8 @@
  * or probe as it. The script gets the new persona's `kovo.users` view, never a cookie, token or vault value:
  *  - `persona_login` generation `<persona>#g<n>`: the vault persona's tenant / role, authenticated by the run-HMAC
  *    fingerprint of the credential THAT login minted (not the persona's shared session);
- *  - `external_flow` `auth-handshake:<label>`: tenant = the handshake's IdP-attributed principal (else `null`,
- *    tenant-unattributed), authenticated by the run-HMAC fingerprint of the captured credential set.
+ *  - `external_flow` `auth-handshake:<label>` (`#<n>` appended while that id is live): tenant = the handshake's
+ *    IdP-attributed principal (else `null`, tenant-unattributed), authenticated by the run-HMAC fingerprint of the captured credential set.
  */
 import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
@@ -81,9 +81,8 @@ import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 /** Live counter: one handshake registered its session persona(s) (`scripts/recall-clinic.mts` adoption column). */
 const AUTH_HANDSHAKE_SIGNED_IN_COUNTER = 'coding_prove.auth_handshake.signed_in'
 
-/** Live counter: an `external_flow` whose persona id was already reserved or registered failed with zero wire hops. */
-const AUTH_HANDSHAKE_DUPLICATE_LABEL_COUNTER =
-  'coding_prove.auth_handshake.duplicate_label_rejected'
+/** Live counter: an `external_flow` reused the label of a live sign-in and got a persona id of its own. */
+const AUTH_HANDSHAKE_LABEL_DISAMBIGUATED_COUNTER = 'coding_prove.auth_handshake.label_disambiguated'
 
 const USAGE =
   "await anon.loginAs(owner) | anon.loginAs({ label, steps: [{ request, capture? }] }) | owner.secret('password')"
@@ -208,6 +207,8 @@ export function openRoundAuthHandshake(
   // Every id this round reserved (`pending`) or registered: round end drops each one it still owns.
   const registered = new Set<string>()
   const signInFlows: SignInFlows = new Map()
+  // Unsuffixed external id -> the id each of this round's sign-ins of that label took, in order (`reserve`).
+  const labelIds = new Map<string, string[]>()
   // Generation jar key -> its vault login: the persona + upstream-login session its hops ride, the minted values.
   const vaultLogins = new Map<string, VaultGenerationLogin>()
   // Flow jar key -> what the handshake ledger observed on it (C104a E3 carrier projection input).
@@ -389,17 +390,32 @@ export function openRoundAuthHandshake(
       throw misuse(`${what}: persona ${id} is already registered`)
     }
   }
-  /** Synchronous `pending` reservation of an external persona id: a concurrent same-id handshake sends nothing. */
-  const reserve = (id: string): void => {
-    try {
-      assertUnregistered(id, 'user.loginAs', false)
-    } catch (err) {
-      core.onCounter?.(AUTH_HANDSHAKE_DUPLICATE_LABEL_COUNTER)
-      throw err
+  const isFree = (id: string): boolean => {
+    const slot = core.hostPersonaSessions.get(id)
+    return !registry.has(id) && (slot === undefined || slot.kind === 'tombstone')
+  }
+  /**
+   * Synchronous `pending` reservation of an id no live sign-in holds: `base`, else `base#2`, `base#3`, ... A human label
+   * is never a session key, so reusing one (in this round or beside another) opens a session of its own. The n-th
+   * sign-in of a label keeps its id across a race twin's re-run, and `flowKey` names that n-th sign-in whatever its id.
+   */
+  const reserve = (base: string): { readonly id: string; readonly flowKey: string } => {
+    const ids = labelIds.get(base) ?? []
+    labelIds.set(base, ids)
+    const heldHere = (id: string): boolean => {
+      const slot = core.hostPersonaSessions.get(id)
+      return slot !== undefined && slot.kind !== 'tombstone' && slot.owner === state
     }
+    const vacant = ids.findIndex(id => !heldHere(id))
+    const nth = vacant === -1 ? ids.length : vacant
+    let id = ids[nth] ?? base
+    for (let n = 2; !isFree(id); n += 1) id = `${base}#${n}`
+    ids[nth] = id
+    if (id !== base) core.onCounter?.(AUTH_HANDSHAKE_LABEL_DISAMBIGUATED_COUNTER)
     const previous = reoccupiedIncarnationOf(core.hostPersonaSessions, id)
     core.hostPersonaSessions.set(id, { kind: 'pending', owner: state, previous })
     registered.add(id)
+    return { id, flowKey: `${base}\n${nth}` }
   }
   /** A live or pending slot leaves: back to the tombstone of its latest ended incarnation (else no slot). */
   const releaseSlot = (id: string, slot: HostPersonaSlot): void => {
@@ -458,10 +474,11 @@ export function openRoundAuthHandshake(
       throw misuse(`user.loginAs: ${target.persona} is not this round's disposable user`)
     const raw = handshakeSpecOf(target)
     const label = raw['mode'] === 'external_flow' ? raw['label'] : undefined
-    // Reserved synchronously, BEFORE the first await: a concurrent same-label handshake fails here with 0 wire hops.
+    // Reserved synchronously, BEFORE the first await: a concurrent same-label handshake gets another id.
     const reserved =
-      typeof label === 'string' && label.trim() !== '' ? externalPersonaOf(label.trim()) : null
-    if (reserved !== null) reserve(reserved)
+      typeof label === 'string' && label.trim() !== ''
+        ? reserve(externalPersonaOf(label.trim()))
+        : null
     let result: AuthHandshakeResult
     try {
       result = await runProveAuthHandshake(session, raw, signal)
@@ -469,13 +486,13 @@ export function openRoundAuthHandshake(
       signal.throwIfAborted()
       session.closed.throwIfAborted()
     } catch (err) {
-      if (reserved !== null) release(reserved)
+      if (reserved !== null) release(reserved.id)
       throw err
     } finally {
       remaskHandshakeHops(state, ledgerIds, handshakeSecrets())
     }
     if (!result.ok) {
-      if (reserved !== null) release(reserved)
+      if (reserved !== null) release(reserved.id)
       throw new LoginAsError(result)
     }
     core.onCounter?.(AUTH_HANDSHAKE_SIGNED_IN_COUNTER)
@@ -504,8 +521,9 @@ export function openRoundAuthHandshake(
       )
       return info
     }
-    const persona = externalPersonaOf(nonEmptyString(label, 'label'))
-    if (!sameSignInFlow(signInFlows, persona, raw)) {
+    if (reserved === null) throw misuse('label must be a non-empty string')
+    const persona = reserved.id
+    if (!sameSignInFlow(signInFlows, reserved.flowKey, raw)) {
       release(persona)
       throw misuse(
         `user.loginAs: ${persona} re-signed in with other steps: race twins sign in alike`,

@@ -353,7 +353,10 @@ export class BoardLeadLifecycle {
   }
 
   /** The recorded exchanges on an operation a lead or a frontier claim names. */
-  rowsOnRoute(rows: readonly LeadWireRow[], at: LeadRoute): LeadWireRow[] {
+  rowsOnRoute<R extends Pick<LeadWireRow, 'origin' | 'op'>>(
+    rows: readonly R[],
+    at: LeadRoute,
+  ): R[] {
     return rows.filter(r => {
       const operationKey = parseVariantOperationKey(r.op)
       return operationKey !== null && this.routes.isOnRoute(at, { origin: r.origin, operationKey })

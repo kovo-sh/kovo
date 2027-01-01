@@ -60,7 +60,7 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
 
   it('renders, mirrors and dedupes a scoped fact per pair; siblings see the scope', () => {
     const { board, mirrored, counters } = factBoundBoard()
-    const text = ['owner', 'check', 'enforced', 'on', 'the', 'wire']
+    const text = ['--basis', 'source_only', 'owner', 'check', 'enforced', 'on', 'the', 'wire']
     const scoped = ['fact', '--route', 'GET /api/items/7', '--oracle', 'intra_tenant_rbac', ...text]
     const r = post(board, scoped)
     assert.equal(r.exitCode, 0, r.text)
@@ -71,8 +71,8 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
     assert.match(post(board, scoped).text, /already on the board/)
     const delta = board.readScopedDeltaFor('w2', 0).events.map(renderSwarmBoardEvent)
     assert.deepEqual(delta, [
-      '#1 fact (w1) [GET /api/items/:id intra_tenant_rbac] owner check enforced on the wire',
-      '#2 fact (w1) [GET /api/items/:id ssti] owner check enforced on the wire',
+      '#1 fact (w1) [GET /api/items/:id intra_tenant_rbac] [untested source hypothesis] owner check enforced on the wire',
+      '#2 fact (w1) [GET /api/items/:id ssti] [untested source hypothesis] owner check enforced on the wire',
     ])
     assert.deepEqual(
       mirrored.map(f => [f.route, f.oracle]),
@@ -83,18 +83,28 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
     )
     assert.equal(counters.get('board.fact_scoped'), 2)
     // An unscoped fact keeps its plain rendering.
-    post(board, ['fact', 'csrf', 'token', 'rides', 'a', 'header'])
+    post(board, ['fact', '--basis', 'source_only', 'csrf', 'token', 'rides', 'a', 'header'])
     assert.equal(
       renderSwarmBoardEvent(board.readScopedDeltaFor('w2', 2).events[0]!),
-      '#3 fact (w1) csrf token rides a header',
+      '#3 fact (w1) [untested source hypothesis] csrf token rides a header',
     )
   })
 
   it('refuses a malformed route, a lead-only --at and a scoped prelude fact (nothing posted)', () => {
     const { board, mirrored } = factBoundBoard()
-    assert.equal(post(board, ['fact', '--route', 'items', 'x']).exitCode, 2)
-    assert.equal(post(board, ['fact', '--at', 'src/a.ts:1', 'x']).exitCode, 2)
-    assert.equal(post(board, ['fact', '--prelude', '--oracle', 'ssti', 'x']).exitCode, 2)
+    assert.equal(
+      post(board, ['fact', '--route', 'items', '--basis', 'source_only', 'x']).exitCode,
+      2,
+    )
+    assert.equal(
+      post(board, ['fact', '--at', 'src/a.ts:1', '--basis', 'source_only', 'x']).exitCode,
+      2,
+    )
+    assert.equal(
+      post(board, ['fact', '--prelude', '--oracle', 'ssti', '--basis', 'source_only', 'x'])
+        .exitCode,
+      2,
+    )
     assert.deepEqual(mirrored, [])
   })
 })

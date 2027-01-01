@@ -5,7 +5,7 @@
  *   - a session cookie or a captured non-bearer header token, before the race or in its setup, confirms; the atomic
  *     clean twin never does;
  *   - a label re-signed with other steps refuses: two twins never race as two accounts under one persona id;
- *   - a second sign-in of one label inside one run of the script still refuses.
+ *   - a second sign-in of one label inside one run of the script is a session of its own, the same one on each fork.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -52,10 +52,22 @@ describe('an external sign-in is replayed on each race fork', () => {
     assert.match(dump, /re-signed in with other steps/)
   })
 
-  it('one label signed in twice in one run of the script still refuses', async t => {
-    const script = `${signIn(COOKIE)}\n${before(signIn(COOKIE))}`
+  for (const twin of ['vulnerable', 'clean'] as const)
+    it(`one label signed in twice in one run of the script: the ${twin} twin`, async t => {
+      const script = `${signIn(COOKIE)}\n${before(signIn(COOKIE))}`
+      const { out, counters, dump } = await proveVoucherRace(t, twin, script)
+      assert.equal(out.confirmed, twin === 'vulnerable', dump)
+      if (twin === 'clean')
+        assert.equal(out.reasonCode, 'serial_twin_race_parallel_within_limit', dump)
+      assert.ok((counters['coding_prove.auth_handshake.label_disambiguated'] ?? 0) > 1, dump)
+      assert.doesNotMatch(dump, /already registered|other steps/)
+    })
+
+  it('a reused label whose second sign-in changes steps between forks refuses', async t => {
+    const url = `'/api/login?n=' + (globalThis.n = (globalThis.n ?? 0) + 1)`
+    const script = `${signIn(COOKIE)}\n${before(signIn(COOKIE, url))}`
     const { out, dump } = await proveVoucherRace(t, 'vulnerable', script)
     assert.equal(out.confirmed, false, dump)
-    assert.match(dump, /is already registered/)
+    assert.match(dump, /shop#2 re-signed in with other steps/)
   })
 })

@@ -455,7 +455,17 @@ export function boardLeadRows(leads: readonly BoardLeadRow[]): OpenBoardLead[] {
 /** The spill doc on the run-shared plane (`/kovo-shared/finish-facts.json`, the latest `finish_scan` call). */
 export const FINISH_FACTS_FILE = 'finish-facts.json'
 
-/** One `finish_scan` call's raw facts: the model's advisory disposition beside every host list, unclipped. */
+/**
+ * The status a `finish_scan` call reports: `verified` stands only on a host confirmation, so a model's `verified` with
+ * none is reported `inconclusive`. Never a refusal or a hold: the call ends the scan either way.
+ */
+export const reportedFinishOf = (
+  claimed: TerminalDisposition,
+  confirmed: OracleClassSplit,
+): TerminalDisposition =>
+  claimed === 'verified' && splitTotal(confirmed) === 0 ? 'inconclusive' : claimed
+
+/** One `finish_scan` call's raw facts: the reported status (`reportedFinishOf`) beside every host list, unclipped. */
 export interface FinishFacts {
   readonly disposition: TerminalDisposition
   readonly status: 'accepted' | 'held_children_in_flight'

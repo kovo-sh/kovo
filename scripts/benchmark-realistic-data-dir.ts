@@ -7,7 +7,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSyn
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import type { AppName, BenchMode, Briefing } from '../benchmarks/realistic-bench/lib/types.ts'
+import type { Briefing } from '../benchmarks/realistic-bench/lib/types.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
@@ -325,10 +325,6 @@ export function prepareIsolatedDataDir(input: {
   } finally {
     sourceClient.close()
   }
-}
-
-export function cellSlug(app: AppName, seed: number, mode: BenchMode): string {
-  return `${app}-seed${seed}-${mode}`
 }
 
 export function resolveGitSha(): string {

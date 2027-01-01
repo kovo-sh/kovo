@@ -363,7 +363,7 @@ describe('2. reader -> Root -> prover -> reader, through the production engine',
     assert.equal(existsSync(join(h.plane.hostDir, APP_PRELUDE_FILE)), false)
     assert.deepEqual(h.mirrored, [])
     // As a plain fact it stays what its worker said.
-    h.ok('w1', 'fact', claim)
+    h.ok('w1', 'fact', '--basis', 'source_only', claim)
     assert.equal(h.board.head, 1)
   })
 })
@@ -465,7 +465,7 @@ describe('board state written once is read back whole', () => {
     readOn()
     assert.equal(await wakes(), false)
     h.ok('w2', 'claim', '2')
-    h.ok('w1', 'fact', 'ids are uuids')
+    h.ok('w1', 'fact', '--basis', 'source_only', 'ids are uuids')
     h.confirm('w2', ORDERS)
     readOn()
     h.ok('w1', ...bare(ORDERS, 'second'))

@@ -115,6 +115,16 @@ test('a lead is ruled out only by an observed live differential, never by a guar
   assert.equal(prompt('root').includes(WIRE_ONLY_SENTENCE), false)
 })
 
+test('a shared fact names its basis: recorded exchanges, or an untested hypothesis that closes no work', () => {
+  for (const kind of ['child_auditor', 'child_prover'] as const) {
+    const head = staticHead(prompt(kind))
+    assert.match(head, /--basis wire cites exchanges/, kind)
+    assert.match(head, /source_only is an untested hypothesis that closes no work/, kind)
+    assert.doesNotMatch(head, /kovo-board note/, kind)
+  }
+  assert.match(KOVO_BOARD_USAGE, /--basis \(wire --exchange <id> \| source_only\) <text>/)
+})
+
 test('every kovo-board verb a prompt names is one the host accepts', () => {
   const accepted = new Set([...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1]))
   const surfaces = [

@@ -84,21 +84,23 @@ function orchestrator(f: Facts) {
   return { root, counters, finish }
 }
 
-const ACCEPTED = { kind: 'finished', disposition: 'verified', summary: 'done' } as const
+/** The model claims `verified`; only a host confirmation lets the run report it. */
+const accepted = (disposition: 'verified' | 'inconclusive') =>
+  ({ kind: 'finished', disposition, summary: 'done' }) as const
 
 describe('C49 6B (a)+(d) / C87 M2: no reflection, the first finish_scan is accepted', () => {
-  for (const [label, facts] of [
-    ['confirmed >= 1, runway left, an open tier-0 lead', { confirmed: 2 }],
-    ['confirmed = 0, runway left', { confirmed: 0 }],
-    ['unbounded budget, no deadline', { budgetUsd: 0, secondsLeft: null }],
+  for (const [label, facts, status] of [
+    ['confirmed >= 1, runway left, an open tier-0 lead', { confirmed: 2 }, 'verified'],
+    ['confirmed = 0, runway left', { confirmed: 0 }, 'inconclusive'],
+    ['unbounded budget, no deadline', { budgetUsd: 0, secondsLeft: null }, 'verified'],
   ] as const) {
     it(`accepts call #1: ${label}`, async () => {
       const { root, counters, finish } = orchestrator(facts)
-      assert.deepEqual(await finish(), ACCEPTED)
-      assert.equal(root.disposition, 'verified')
+      assert.deepEqual(await finish(), accepted(status))
+      assert.equal(root.disposition, status)
       assert.deepEqual(
         counters.filter(c => c.startsWith('root.finish.')),
-        ['root.finish.facts_plane_unbound', 'root.finish.verified'],
+        ['root.finish.facts_plane_unbound', `root.finish.${status}`],
       )
     })
   }
@@ -115,7 +117,7 @@ describe('C49 6B (b): the first call is accepted on an exhausted runway', () => 
   ] as const) {
     it(`accepts the first finish_scan at once: ${label}`, async () => {
       const { root, counters, finish } = orchestrator(facts)
-      assert.deepEqual(await finish(), ACCEPTED)
+      assert.deepEqual(await finish(), accepted('verified'))
       assert.equal(root.disposition, 'verified')
       assert.equal(counters.includes('root.finish.reflection'), false)
     })

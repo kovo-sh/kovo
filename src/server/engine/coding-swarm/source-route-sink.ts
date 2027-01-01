@@ -14,6 +14,7 @@
  *     `leadPacket` those around the first for the worker spawned on it.
  *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
  *   - `frontier` is the run's open work (`kovo-board open`).
+ *   - `recordedExchange` is the run's wire ledger by exchange id, which a `kovo-board fact --basis wire` cites.
  *   - `areaOfRoute` names the handler file of a registered route, which scopes a wire-fact lead's delivery.
  *
  * Like the board's planes it starts unbound and refuses until the coordinator binds the run (`dispose` unbinds it).
@@ -37,6 +38,7 @@ import { redact } from '../../redact.ts'
 import { sourceSpellsRoute } from '../../verify/policy-corroboration/declared-route-words.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
 import type { FrontierItem } from './board-frontier.ts'
+import type { RecordedExchange } from './fact-evidence-basis.ts'
 import { dirOf } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
@@ -430,6 +432,13 @@ export class SourceRouteSink {
     return this.state.kind === 'unbound'
       ? refused(UNBOUND)
       : { kind: 'read', items: this.state.run.routeLedger.frontier() }
+  }
+
+  /** The exchange the run recorded under `exchangeId` (`null`: none, or no run is bound). */
+  recordedExchange(exchangeId: string): RecordedExchange | null {
+    return this.state.kind === 'unbound'
+      ? null
+      : this.state.run.routeLedger.recordedExchange(exchangeId)
   }
 
   /** Whether a posted lead kept a verified anchor (reads no source). */

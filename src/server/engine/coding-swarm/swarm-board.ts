@@ -42,12 +42,18 @@ import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { confirmationDedupKey } from './board-confirmation-key.ts'
 import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
 import { anchorRoutesOf, leadDedupKey, leadRoutesOf } from './board-lead-key.ts'
+import type { FactPlaneState, FactPost, SwarmBoardFactPlane } from './board-fact-plane.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
+import {
+  checkFactBasis,
+  factBasisTag,
+  type FactEvidenceBasis,
+  type RecordedExchangeOf,
+} from './fact-evidence-basis.ts'
 import { assertNever } from './seam-contracts.ts'
 import { workerStatusOf, type WorkerStopCause } from './worker-stop-cause.ts'
 import {
@@ -72,7 +78,8 @@ import {
  *   - `board`       — an untargeted note (a released lead, floor summaries): full-board readers (the Root) only;
  *   - `fact`        — a vault-scrubbed shared fact (`kovo-board fact`): delivered to every sibling worker (no area),
  *                     optionally scoped to one exact `route` / `oracle` ({@link LeadAnchor}): a scoped rule-out holds
- *                     for that `(route, oracle)` pair only, never for another oracle on the same route;
+ *                     for that `(route, oracle)` pair only, never for another oracle on the same route. Its `basis` says
+ *                     whether recorded exchanges show it or it is an untested source hypothesis;
  *   - `worker`      — addressed to one worker (`postMessage`): delivered to `toWorkerId` only;
  *   - `lead`        — a `kovo-board lead` hand-off for the canonical `targetArea` (optionally anchored to one exact
  *                     `route` / `oracle`, {@link LeadAnchor}): delivered ONLY to other workers whose own
@@ -83,7 +90,7 @@ import {
  */
 export type SwarmNoteAudience =
   | { readonly audience: 'board' }
-  | ({ readonly audience: 'fact' } & LeadAnchor)
+  | ({ readonly audience: 'fact'; readonly basis: FactEvidenceBasis } & LeadAnchor)
   | { readonly audience: 'worker'; readonly toWorkerId: string }
   | ({
       readonly audience: 'lead'
@@ -114,6 +121,10 @@ export interface LeadAnchor {
   readonly routes?: readonly CanonicalOperationKey[]
   readonly oracle: string | null
 }
+
+export { buildBoardVaultScrubber } from './board-fact-plane.ts'
+export type { SwarmBoardFactPlane, SwarmSharedFact } from './board-fact-plane.ts'
+export type { FactEvidenceBasis } from './fact-evidence-basis.ts'
 
 /** A lead naming no exact operation (a free-text hand-off): never settled by a confirmation. */
 export const UNANCHORED_LEAD: SettleableLead = {
@@ -207,44 +218,9 @@ type EventInput = SwarmBoardEvent extends infer E
     : never
   : never
 
-/** One posted shared fact as the durable mirror receives it (already exact-scrubbed and bounded by the board). */
-export interface SwarmSharedFact extends LeadAnchor {
-  readonly seq: number
-  readonly workerId: string
-  readonly text: string
-}
-
-/** Exact-value scrubber over Kovo-held values (vault, persona credentials, operator keys, minted values). */
-export interface BoardVaultScrubber {
-  /** Distinct exact values held when the scrubber was built (reported as `board.vault_scrubber_exact_values`). */
-  readonly exactValues: number
-  readonly scrub: (text: string) => string
-}
-
-/** `redactExactValues` over the given Kovo-held values: exact matches only, never a secret-name regex. Values are read per scrub. */
-export function buildBoardVaultScrubber(secrets: () => readonly NamedSecret[]): BoardVaultScrubber {
-  return {
-    exactValues: new Set(secrets().map(s => s.value)).size,
-    scrub: text => redactExactValues(text, secrets()),
-  }
-}
-
-/** The REQUIRED fact plane of a run's board: in-memory vault scrub, run counters and the durable fact mirror. */
-export interface SwarmBoardFactPlane {
-  readonly scrubber: BoardVaultScrubber
-  /** Run counter sink (`coding_swarm.board.fact_*`, `coding_swarm.board.vault_scrubber_*`). */
-  readonly count: (name: string, delta?: number) => void
-  /** Durable mirror of one posted fact (`/kovo-shared/shared-facts.jsonl`, full `redact()` applied there). */
-  readonly mirror: (fact: SwarmSharedFact) => void
-}
-
 type ReceiptPlaneState =
   | { readonly kind: 'unbound' }
   | { readonly kind: 'bound'; readonly plane: SwarmBoardReceiptPlane }
-
-type FactPlaneState =
-  | { readonly kind: 'unbound' }
-  | { readonly kind: 'bound'; readonly plane: SwarmBoardFactPlane }
 
 /**
  * Canonical worker area: trimmed, `\` folded to `/`, empty and `.` segments dropped (`./src//api/` -> `src/api`).
@@ -307,7 +283,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
         case 'board':
           return `#${e.seq} note (${e.workerId}) ${e.text}`
         case 'fact':
-          return `#${e.seq} fact (${e.workerId})${anchorTagOf(e)} ${e.text}`
+          return `#${e.seq} fact (${e.workerId})${anchorTagOf(e)} ${factBasisTag(e.basis)} ${e.text}`
         case 'worker':
           return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
         case 'lead': {
@@ -425,7 +401,7 @@ export class SwarmBoard {
   private readonly spawnAreas = new Map<string, string>()
   /** Lead dedup keys ({@link leadDedupKey}) -> the first such lead: a repeat post appends nothing. */
   private readonly leadKeys = new Map<string, SwarmBoardEvent>()
-  /** Anchor + exact (scrubbed) text of every fact on the board: a repeat post is a no-op. */
+  /** Anchor, kind of basis and exact (scrubbed) text of every fact on the board: a repeat post is a no-op. */
   private readonly factTexts = new Set<string>()
   private factPlane: FactPlaneState = { kind: 'unbound' }
   private receiptPlane: ReceiptPlaneState = { kind: 'unbound' }
@@ -601,10 +577,17 @@ export class SwarmBoard {
   /**
    * A cross-worker shared fact: vault-scrubbed (exact values) before it lands in memory, delivered to every sibling
    * worker, mirrored to the durable plane. A `(route, oracle)` anchor scopes it to that exact pair (a rule-out of one
-   * oracle on a route never reads as one for the route's other oracles). `null` when the identical (scrubbed) text is
-   * already on the board under the same anchor.
+   * oracle on a route never reads as one for the route's other oracles). A `wire` basis is checked against the host's
+   * recorded exchanges first. `duplicate` when the identical (scrubbed) text is already on the board under the same anchor
+   * and kind of basis, so a hypothesis can be posted again once the wire shows it.
    */
-  postFact(workerId: string, text: string, anchor: LeadAnchor): SwarmBoardEvent | null {
+  postFact(
+    workerId: string,
+    text: string,
+    anchor: LeadAnchor,
+    offered: FactEvidenceBasis,
+    recordedExchangeOf: RecordedExchangeOf,
+  ): FactPost {
     this.assertLive()
     if (this.factPlane.kind === 'unbound')
       throw new Error('SwarmBoard.postFact: no vault scrubber bound (fail closed)')
@@ -612,17 +595,34 @@ export class SwarmBoard {
     const scope = trimmedAnchorOf(anchor)
     const body = plane.scrubber.scrub(text).trim()
     if (body.length === 0) throw new Error('SwarmBoard.postFact: text must be non-empty')
-    const key = `${scope.origin ?? ''}\u0000${scope.route ?? ''}\u0000${scope.oracle ?? ''}\u0000${body}`
+    const checked = checkFactBasis(
+      offered,
+      recordedExchangeOf,
+      ex => scope.route === null || this.leads.rowsOnRoute([ex], scope).length > 0,
+    )
+    if (checked.kind === 'refused') {
+      plane.count('board.fact_basis_refused')
+      return checked
+    }
+    const { basis } = checked
+    const key = JSON.stringify([scope.origin, scope.route, scope.oracle, basis.kind, body])
     if (this.factTexts.has(key)) {
       plane.count('board.fact_duplicate')
-      return null
+      return { kind: 'duplicate' }
     }
     this.factTexts.add(key)
-    const event = this.append({ kind: 'note', workerId, text: body, audience: 'fact', ...scope })
+    const event = this.append({
+      kind: 'note',
+      workerId,
+      text: body,
+      audience: 'fact',
+      basis,
+      ...scope,
+    })
     plane.count('board.fact_posted')
     if (scope.route !== null || scope.oracle !== null) plane.count('board.fact_scoped')
-    plane.mirror({ seq: event.seq, workerId, text: body, ...scope })
-    return event
+    plane.mirror({ seq: event.seq, workerId, basis, text: body, ...scope })
+    return { kind: 'posted', event }
   }
 
   /** A host system alert (e.g. `[auth_degraded]`): `readScopedDeltaFor` delivers it to every worker. */
