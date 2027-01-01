@@ -51,6 +51,9 @@ export const toBrokerDenied = (rejection: BrokerRejection): BrokerDenied =>
  */
 export type CircuitOpenWire = 'unsent' | 'sent'
 
+/** `transient`: the circuit half-opens or refills, so waiting can help; `terminal`: a spent budget, closed for the run. */
+export type CircuitRecovery = 'transient' | 'terminal'
+
 /** What an open circuit and a rate-limit deferral share: the origin, why, and whether the exchange reached the wire. */
 abstract class BrokerAdmissionStop extends Error {
   readonly origin: string
@@ -81,16 +84,19 @@ export class BrokerCircuitOpen extends BrokerAdmissionStop {
 
   readonly scope: 'origin' | 'route'
   readonly routeTemplate?: string
+  readonly recovery: CircuitRecovery
   constructor(
     origin: string,
     reason: string,
     wire: CircuitOpenWire,
     scope: 'origin' | 'route' = 'origin',
     routeTemplate?: string,
+    recovery: CircuitRecovery = 'transient',
   ) {
     super(`Defensive circuit breaker opened for ${origin}: ${reason}`, origin, reason, wire)
     this.name = 'BrokerCircuitOpen'
     this.scope = scope
+    this.recovery = recovery
     if (routeTemplate !== undefined) this.routeTemplate = routeTemplate
   }
 }

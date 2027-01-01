@@ -12,6 +12,7 @@
  *     exchange's own response / wire error, or raised on a later redirect / re-auth hop, is `wire: 'sent'`: the
  *     target may already have acted, so it propagates untouched (never a silent second write). A route-scoped open is that route's own 5xx circuit (never
  *     an origin restart) and a throttle is the prove host's own pacing: both propagate untouched too.
+ *   - terminal: a spent wire budget (`recovery: 'terminal'`) never reopens this run, so it fails at once, never waited.
  *   - socket loss (`socketLossOf`: the raw transport `code`, never message text): only a connect refusal
  *     (`unconnected`: zero bytes left) is re-admitted, and only for a single-hop request ({@link ResendScope}). A
  *     mid-flight reset / broken pipe reached the target (it may have acted, whatever the method: a GET can write, and
@@ -140,6 +141,7 @@ export function brokerCircuitOutcomeIn(err: unknown): BrokerCircuitOutcome | nul
 /** A pre-wire origin outage the breaker half-opens on its own: worth waiting out. */
 export function isTransientOriginOpen(err: unknown): boolean {
   if (err instanceof HostQuarantinedError && !err.provenLive) return false
+  if (err instanceof BrokerCircuitOpen && err.recovery === 'terminal') return false
   const outcome = circuitOutcomeOf(err)
   return outcome?.scope === 'origin' && outcome.sentState === 'unsent'
 }

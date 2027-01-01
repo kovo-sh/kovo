@@ -33,9 +33,7 @@ import {
   sealForkIsolationAttestation,
   type ForkIsolationFacts,
 } from '../src/server/verify/coding-prove/prove-fork-isolation.ts'
-import { forkHopDialOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
-  NO_ROLE_DENIAL_WITNESSES,
   type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -52,9 +50,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-rbac-refusal-class.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { ProveHttpRequest } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { OriginStateEpochLedger } from '../src/server/verify/coding-prove/prove-origin-state-epoch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FORK_IDLE, FRESH_FORK_POD, NO_FORK_DB, OWN_BOOT } from './helpers/fork-db-ports.ts'
+import { settlingForkLedger } from './helpers/round-universes.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { mintedLogin, STATIC_CREDENTIAL } from './helpers/isolated-mint.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -825,12 +823,7 @@ describe('a deny list held only in the RAM of a sibling', () => {
     const round = (onFork: readonly string[]): ForkIsolationFacts => ({
       ...{ round: 1, mints: new Map(), oobMints: [] },
       fork: {
-        universe: {
-          ...{ kind: 'fork_settling', entry: 'auto', fork, installedAt: 0 },
-          dial: forkHopDialOf('probe', fork, 'http://127.0.0.1:4201', 's0-a'),
-          roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
-          epochs: new OriginStateEpochLedger(() => undefined),
-        },
+        universe: settlingForkLedger(fork, 'http://127.0.0.1:4201', 's0-a').universe,
         boot: 'by_need',
         scopes: onFork.map(exchangeId => ({
           ...{ exchangeId, forkId, s0Epoch: null },
