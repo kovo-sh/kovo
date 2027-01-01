@@ -10,7 +10,8 @@
  *   - The compared fork is given back, never handed to a round: it has been read.
  *   - It is made once per run, by the prewarm or by the first checkout, and everybody else waits for it. A fork that cannot
  *     be had is no comparison: its refusal is the caller's own, and the next caller tries again.
- *   - Nor is a fork that answered no read: the checkout is refused as `not_started`, and the next one compares another.
+ *   - Nor is a fork that answered no read while the live target did: that is `not_started`, and the next caller compares
+ *     another one.
  *   - The copies of an installed lab are each compared where they are made (`lab-fork-adapter-installed.ts`).
  */
 import { assertNever } from '../../shared/run-status.ts'
@@ -33,7 +34,12 @@ import type { LiveRunGraph } from '../engine/live-bootstrap.ts'
 import { KillSwitchTrippedError } from '../kill-switch.ts'
 import type { NamedSecret } from '../redact.ts'
 import { compareForkToLive, describeDifferences, isAnswer } from '../runtime/lab/lab-fork-parity.ts'
-import type { ForkParity, ParityAsk, ParityPage } from '../runtime/lab/lab-fork-parity.ts'
+import type {
+  ForkParity,
+  ParityAsk,
+  ParityPage,
+  ParityUniverse,
+} from '../runtime/lab/lab-fork-parity.ts'
 import { forkRefusal } from '../runtime/lab/lab-s0-forkability.ts'
 import type { Run } from '../store.ts'
 import { forkHopDialOf } from '../verify/coding-prove/prove-fork-round-ledger.ts'
@@ -193,10 +199,10 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
       const dial = forkHopDialOf('probe', fork, run.origin, attested?.s0Epoch ?? null).fork
       const signal = AbortSignal.any([run.signal, fork.lifetime.signal])
       const ask = brokerAsk(run, dial, signal)
-      let cloneAnswers = 0
+      const answered = new Set<ParityUniverse>()
       const parity = await compareForkToLive(run.pages(), async (at, path, persona) => {
         const answer = await ask(at, path, persona)
-        if (at === 'clone' && isAnswer(answer)) cloneAnswers += 1
+        if (isAnswer(answer)) answered.add(at)
         return answer
       })
       event('lab.fork.state_parity', `First fork against the live target: ${parity.kind}.`, {
@@ -204,8 +210,11 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
         ...parity,
         volatileSiblings,
       })
-      return cloneAnswers === 0
-        ? forkRefusal('not_started', 'the first clone answered none of the reads it was compared by')
+      return answered.has('live') && !answered.has('clone')
+        ? forkRefusal(
+            'not_started',
+            'the live target answered its parity reads, and the clone none of them',
+          )
         : { kind: 'compared', parity }
     } finally {
       // What it could not remove stays with the lab, whose teardown of the run tries again.
