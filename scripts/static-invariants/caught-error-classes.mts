@@ -56,7 +56,6 @@ const LISTED: readonly string[] = [
   'HostQuarantinedError',
   'KisExchangeIntegrityError',
   'LabBootError',
-  'LabCopyGateAway',
   'LlmCallOverBudgetError',
   'MailNotRequestedError',
   'NoRoomForFilesError',

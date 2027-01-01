@@ -12,8 +12,10 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { LabCopyDatabase, LabCopyReadLine, LabCopyTable } from '../../../domain/lab-copies.ts'
 import { decodeStreamRows } from './db-engine/stream.ts'
-import { LabCopyAnswerUnreadable } from './lab-copy-gate-client.ts'
-import type { AnswerLines } from './lab-copy-gate-client.ts'
+import { err, isErr, ok } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
+import { unreadable } from './lab-copy-gate-client.ts'
+import type { AnswerLines, LabCopyGateFault } from './lab-copy-gate-client.ts'
 
 export type CopiedRow = readonly (string | null)[]
 
@@ -128,9 +130,9 @@ export class LabCopySpool implements AnswerLines {
     try {
       await unlink(path)
       return new LabCopySpool(file)
-    } catch (err) {
+    } catch (error) {
       await file.close()
-      throw err
+      throw error
     }
   }
 
@@ -138,9 +140,12 @@ export class LabCopySpool implements AnswerLines {
     return this.#databases
   }
 
-  async take(piece: Buffer): Promise<void> {
+  async take(piece: Buffer): Promise<Result<void, LabCopyGateFault>> {
     const end = piece.lastIndexOf(NEWLINE) + 1
-    if (end === 0) return void this.#cut.push(piece)
+    if (end === 0) {
+      this.#cut.push(piece)
+      return ok(undefined)
+    }
     const lines = Buffer.concat([...this.#cut, piece.subarray(0, end)])
     this.#cut = [piece.subarray(end)]
     /** From where on `lines` holds rows that are not in the file yet. */
@@ -149,15 +154,19 @@ export class LabCopySpool implements AnswerLines {
       const next = lines.indexOf(NEWLINE, at) + 1
       if (lines[at] === ROW_BEGINS) {
         const start = this.#size + at - rows
-        this.#tableOf(lines, at).holds(start, start + next - at)
+        const table = this.#tableOf(lines, at)
+        if (table === undefined) return err(unreadable('it has a row of no table'))
+        table.holds(start, start + next - at)
       } else {
-        await this.#write(lines.subarray(rows, at))
-        this.#said(lines.toString('utf8', at, next))
+        const written = await this.#write(lines.subarray(rows, at))
+        if (isErr(written)) return written
+        const said = this.#said(lines.toString('utf8', at, next))
+        if (isErr(said)) return said
         rows = next
       }
       at = next
     }
-    await this.#write(lines.subarray(rows))
+    return this.#write(lines.subarray(rows))
   }
 
   end(): string {
@@ -169,42 +178,47 @@ export class LabCopySpool implements AnswerLines {
     return (this.#closed ??= this.#file.close())
   }
 
-  async #write(rows: Buffer): Promise<void> {
-    for (let at = 0; at < rows.length;) {
-      const { bytesWritten } = await this.#file.write(rows, at, rows.length - at, this.#size)
-      at += bytesWritten
-      this.#size += bytesWritten
+  async #write(rows: Buffer): Promise<Result<void, LabCopyGateFault>> {
+    try {
+      for (let at = 0; at < rows.length;) {
+        const { bytesWritten } = await this.#file.write(rows, at, rows.length - at, this.#size)
+        at += bytesWritten
+        this.#size += bytesWritten
+      }
+      return ok(undefined)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      return err({ kind: 'not_kept', reason, cause })
     }
   }
 
   /** A client prints the tag as a number or as a text. */
-  #tableOf(lines: Buffer, at: number): SpooledTable {
+  #tableOf(lines: Buffer, at: number): SpooledTable | undefined {
     const tag = lines.toString('latin1', at + 1, lines.indexOf(COMMA, at))
-    const table = this.#current[Number(tag.startsWith('"') ? tag.slice(1, -1) : tag)]
-    if (table === undefined) throw new LabCopyAnswerUnreadable('it has a row of no table')
-    return table
+    return this.#current[Number(tag.startsWith('"') ? tag.slice(1, -1) : tag)]
   }
 
-  #said(text: string): void {
+  #said(text: string): Result<void, LabCopyGateFault> {
     let raw: unknown
     try {
       raw = JSON.parse(text)
     } catch {
-      throw new LabCopyAnswerUnreadable('it has a line that is not JSON')
+      return err(unreadable('it has a line that is not JSON'))
     }
     const read = readLine.safeParse(raw)
-    if (!read.success) throw new LabCopyAnswerUnreadable('it has a line that says nothing of rows')
+    if (!read.success) return err(unreadable('it has a line that says nothing of rows'))
     const said = read.data
     if (said.kind === 'database') {
       const { engine, name, catalog, unreadable } = said
       this.#databases.push({ engine, name, catalog, unreadable, tables: [] })
       this.#current = []
-      return
+      return ok(undefined)
     }
     const database = this.#databases.at(-1)
-    if (database === undefined) throw new LabCopyAnswerUnreadable('it has rows of no database')
+    if (database === undefined) return err(unreadable('it has rows of no database'))
     const { tables, cells } = said
     this.#current = tables.map((table, tag) => new SpooledTable(this.#file, table, tag, cells))
     database.tables.push(...this.#current)
+    return ok(undefined)
   }
 }
