@@ -163,16 +163,18 @@ function refusedSinceEveryWrite(
 }
 
 /**
- * Veto only: whether the answer is a job / handle stub in some reading. A text that repeats a key has two (first-wins,
- * last-wins) and `isStubResp` types neither, so each is tested on its own; a substantive record is a stub in neither.
+ * Veto only: whether the answer is a job / handle stub in every reading it has. A text that repeats a key has two
+ * (first-wins, last-wins) and `isStubResp` types neither, so each is tested on its own. When they disagree the veto is
+ * silent: a deleted record that writes an empty placeholder before the real value (`"title":"","title":"Plan"`) is a
+ * stub only in its first-wins reading.
  */
-function mayBeStubAnswer(e: Ex, payload: unknown, strict?: boolean): boolean {
+function isStubAnswer(e: Ex, payload: unknown, strict?: boolean): boolean {
   if (isStubResp(e, payload, strict)) return true
   const wire = wireBodyOf(e.step.body),
     { status, method } = e.step
   return (
     wire.kind === 'json_duplicate_key' &&
-    jsonReadingsOf(wire).some(json =>
+    jsonReadingsOf(wire).every(json =>
       isJobOrHandleStub(json, undefined, status, method, exRoute(e), undefined, strict),
     )
   )
@@ -254,7 +256,7 @@ export function verifyTerminalImpactGate(
   const stubPayloadOf = (e: Ex): unknown =>
     e.step.json ?? extractNextActionFlightData(e.step.responseHeaders, e.step.body, e.origin)
   const isStubEntry = (e: Ex): boolean =>
-    hasEntryBody(e) && (mayBeStubAnswer(e, stubPayloadOf(e)) || isMintReadback(e))
+    hasEntryBody(e) && (isStubAnswer(e, stubPayloadOf(e)) || isMintReadback(e))
   const { kt: termKnownTenants, target: tgtTenant } = c.targetFor(c.opt.personaRoleLabels)
   const isOwnTenantOnly = (e: Ex): boolean =>
     attackerTenants.size > 0 &&
@@ -490,7 +492,7 @@ export function verifyTerminalImpactGate(
     termEx &&
     matchesBoundTerminalControl(effCtrlView, termEx, ctrlCtx) &&
     !c.ti.proofReceipt &&
-    !mayBeStubAnswer(termEx, stubPayloadOf(termEx), true) &&
+    !isStubAnswer(termEx, stubPayloadOf(termEx), true) &&
     !isMintReadback(termEx)
   ) {
     isStub = false

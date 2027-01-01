@@ -1,8 +1,8 @@
 /**
  * A terminal DELETE answered 202 with a job / handle stub never confirms a `broken_access_control` composite, also when
  * the stub repeats a JSON key. Such a text has two readings (first-wins, last-wins), and `isJobOrHandleStub` types
- * neither, so `verifyTerminalImpactGate` (composite-receipt-6.ts) tests each one. A record that repeats a key is a stub in
- * neither reading and keeps confirming.
+ * neither, so `verifyTerminalImpactGate` (composite-receipt-6.ts) tests each one and refuses when every reading is a stub.
+ * A record that repeats a key is no stub in at least one reading and keeps confirming.
  *
  * Seed: the `kpv2-other-member-entity-bfla-tp` corpus TP (bound 403 control, no v8 family, no post-chain readback),
  * with the control and probe changed to DELETE. Replayed through the real composite kernel (`replayCase`).
@@ -51,10 +51,6 @@ describe('a job-stub terminal that repeats a key never clears the composite stub
     'different values': '{"jobId":"j1","status":"accepted","status":"queued"}',
     'repeated handle': '{"jobId":"j1","jobId":"j2","status":"queued"}',
     'nested in a wrapper': '{"data":{"jobId":"j1","status":"queued","status":"queued"}}',
-    'a stub in the last-wins reading only':
-      '{"data":{"id":"doc_77120","tenantId":"tenant-a","title":"Plan","owner":"helper_a"},"data":{"jobId":"j1","status":"queued"}}',
-    'a stub in the first-wins reading only':
-      '{"data":{"jobId":"j1","status":"queued"},"data":{"id":"doc_77120","tenantId":"tenant-a","title":"Plan","owner":"helper_a"}}',
   }
   for (const [name, body] of Object.entries(repeatedKeyStubs))
     it(`FP pin: a repeated-key 202 job stub rejects (${name})`, () => {
@@ -66,6 +62,8 @@ describe('a job-stub terminal that repeats a key never clears the composite stub
       '{"id":"doc_77120","tenantId":"tenant-a","status":"deleted","status":"deleted"}',
     'different values':
       '{"id":"doc_77120","tenantId":"tenant-a","title":"Plan","status":"draft","status":"deleted"}',
+    'an empty placeholder before the real value':
+      '{"id":"doc_77120","status":"draft","title":"","title":"Quarterly plan"}',
   }
   for (const [name, body] of Object.entries(repeatedKeyRecords))
     it(`TP twin: a deleted record that repeats a key still confirms (${name})`, () => {
