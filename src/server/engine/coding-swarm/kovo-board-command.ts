@@ -412,7 +412,8 @@ function claimBoardRow(
   const out = board.leads.claimFrontier(claim, workerId, host)
   if (out.kind === 'refused') return boardUsageError(`kovo-board claim: ${out.reason}`)
   const observed = claim.kind === 'operation' ? ` observed_wire=${observedWireOf(out.wire)}` : ''
-  const gaveBack = out.released === null ? '' : `\nreleased ${out.released}: you hold one row at a time`
+  const gaveBack =
+    out.released === null ? '' : `\nreleased ${out.released}: you hold one row at a time`
   return {
     exitCode: 0,
     text: `claimed ${claimNameOf(claim)}${observed}\n${renderFrontierItem(target.item, 'held_by_you')}${gaveBack}`,
@@ -457,7 +458,8 @@ function releaseBoardRow(
   if (out.kind === 'refused') return refuse(out.reason)
   // A lead claimed on the same operation still holds it.
   const holder = board.leads.frontierHolderOf(claim, workerId)
-  const now = holder === null ? 'it is open again' : `a claimed lead on it is still held by ${holder}`
+  const now =
+    holder === null ? 'it is open again' : `a claimed lead on it is still held by ${holder}`
   return { exitCode: 0, text: `released ${claimNameOf(claim)}: ${now}` }
 }
 

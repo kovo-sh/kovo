@@ -165,7 +165,10 @@ describe('Root prove fan-out onto unproved served routes', () => {
 
   it('names the open rows and how a session takes one, with no worker count and no gate', () => {
     const line = lineOf()
-    assert.match(line, /kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/)
+    assert.match(
+      line,
+      /kovo-board open lists every row with work left and who holds it \(open, held_by_you, held_by:<worker>\)/,
+    )
     assert.match(
       line,
       /operation with an outstanding proof family \(answering personas and statuses, coverage;/,

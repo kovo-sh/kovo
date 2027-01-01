@@ -49,7 +49,11 @@ function openBesideClaim(t: TestContext, route: string, declared: readonly strin
         return kind === 'OP' && state === wanted ? [name.replace(` @${ORIGIN}`, '')] : []
       })
       .toSorted()
-  assert.deepEqual(inState('open'), [...declared].toSorted(), 'every declared operation starts open')
+  assert.deepEqual(
+    inState('open'),
+    [...declared].toSorted(),
+    'every declared operation starts open',
+  )
   const posted = run('w1', 'lead', 'src', '--route', route, 'no owner check')
   assert.equal(posted.exitCode, 0, posted.text)
   assert.equal(run('w1', 'claim', '1').exitCode, 0)
