@@ -10,11 +10,11 @@ import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.
 
 const ORIGIN = requireCanonicalOrigin('https://app.example.com')
 
-function sentCookies(limit?: string[]): string[] {
+function sentCookies(limit?: unknown): string[] {
   const bundle = normalizePersonaBundle({
     v: 2,
     cookies: ['sid', 'admin_sid'].map(name => ({ name, value: 'v', domain: 'app.example.com', path: '/' })),
-    attachments: [{ origin: ORIGIN, ...(limit ? { cookies: limit } : {}) }],
+    attachments: [{ origin: ORIGIN, ...(limit === undefined ? {} : { cookies: limit }) }],
   })
   const session = { bundle } as unknown as MintedPersonaSession
   return (frameForSessionOrigin(session, [ORIGIN], ORIGIN)?.cookies ?? []).map(c => c.name).sort()
@@ -31,4 +31,8 @@ test('a limit with only invalid names sends no cookie', () => {
 
 test('an empty limit sends no cookie', () => {
   assert.deepEqual(sentCookies([]), [])
+})
+
+test('a limit that is no list sends no cookie', () => {
+  assert.deepEqual(sentCookies('sid'), [])
 })

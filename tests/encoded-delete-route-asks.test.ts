@@ -26,7 +26,7 @@ const refusal = (pathAndQuery: string) =>
       isRaceBurst: false,
       hasCompressedBody: false,
       hasMethodOverride: false,
-      mutationKind: 'rest_mutation' as never,
+      mutationKind: 'http_mutation',
       hostFloor: 'medium',
     },
     pathAndQuery,
