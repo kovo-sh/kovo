@@ -67,7 +67,7 @@ import { type RepairBinding, repairEnqueueRefusal } from './merge-train-repair-b
 import * as reslice from './merge-train-reslice.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import * as superseded from './merge-train-superseded-claim.mts'
-import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { afterGateFailure, preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
 
 type Env = Record<string, string | undefined>
@@ -551,7 +551,11 @@ export function enqueueBranch(
       landing: landing ?? ticketLanding(cur?.landing),
       slice: reslice.declaredSlice(q, branch, ticket.resliceOf ?? null) ?? cur?.slice ?? null,
       drum: floor.priority === 'high' ? drum : drumLane.NO_DRUM, // only a high ticket feeds a drum lane
-      preEnqueue: standing.fact, // typed pre-enqueue fact of this head (`unverified` gates solo)
+      // Typed pre-enqueue fact of this head (`unverified` gates solo). Of a branch whose last gate failed, a new head that
+      // nothing checked is unverified too: a repair is no proof.
+      preEnqueue: size.earlierGateFailure(cur, sha)
+        ? afterGateFailure(standing.fact)
+        : standing.fact,
     }
     const self = { branch, stream: fields.stream, slice: fields.slice, state: 'queued' }
     for (const line of reslice.supersedeSameSha(q, same, fields, at)) log(line)
