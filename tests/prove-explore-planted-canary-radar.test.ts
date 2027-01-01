@@ -109,7 +109,7 @@ describe('explore planted-canary radar (grant_seed, tenant-exclusive)', () => {
     assert.deepEqual(owned, [
       {
         source: 'grant_seed',
-        ownerTenant: 't-a',
+        scope: { kind: 'named_tenant', tenant: 't-a' },
         ownerPersonaIds: ['alice'],
         plaintext: SEED,
         outrankedBy: new Set(),

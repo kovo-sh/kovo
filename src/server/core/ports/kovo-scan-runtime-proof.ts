@@ -434,11 +434,15 @@ export interface ExploreScriptExchange {
   readonly foreignCanaryHits: readonly ExploreForeignCanaryHit[]
 }
 
+/** Which reading of the answer a canary hit was found in: its body, a decoded archive member, or a decoded PDF string. */
+export type ExploreCanaryCarrier = 'body' | 'archive_member' | 'pdf_text'
+
 /** Where one full-body canary hit sits in the exchange (the owner it names, its byte offset and scrubbed context). */
 interface ExploreCanaryHitSite {
   /** The owning persona(s) (never the exchange's own actor; for a foreign `grant_seed` never its tenant either). */
   readonly persona: string
-  /** UTF-8 byte offset of the first occurrence in the raw response body. */
+  readonly carrier: ExploreCanaryCarrier
+  /** UTF-8 byte offset of the first occurrence in the {@link ExploreCanaryCarrier} text. */
   readonly offset: number
   /** Exact-scrubbed, `grant_seed`-masked context around the hit, bounded by `canaryHitContextBytes`. */
   readonly snippet: string

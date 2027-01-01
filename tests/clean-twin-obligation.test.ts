@@ -224,7 +224,7 @@ test('baseline: every noise cell of a recorded capsule is recorded, not only the
 // ---------------------------------------------------------------- causal cassettes
 /** A cassette over the corpus causal seed `id` (JSON round-tripped, as a recorded bundle carries it). */
 function causalCassette(caseId: string, seed: NoiseSeed) {
-  const { snapshot } = JSON.parse(JSON.stringify(seed.capture())) as { snapshot: unknown }
+  const { snapshot } = JSON.parse(JSON.stringify(seed.capture().subject)) as { snapshot: unknown }
   return {
     schema: 'proof_gt_cassette_v1',
     caseId,
@@ -239,7 +239,7 @@ function causalCassette(caseId: string, seed: NoiseSeed) {
 const seedOf = (family: string, side: 'tp' | 'fp'): NoiseSeed =>
   corpusSeeds.find(s => {
     if (s.family !== family || s.side !== side) return false
-    const v = jointVerdict(observeCapsule(s.capture()))
+    const v = jointVerdict(observeCapsule(s.capture().subject))
     return v.kind === (side === 'tp' ? 'confirmed' : 'rejected')
   })!
 

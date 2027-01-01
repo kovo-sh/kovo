@@ -26,7 +26,7 @@ export interface ProofTrees {
   readonly files: readonly { readonly path: string; readonly sha256: string }[]
 }
 
-type Git = (args: readonly string[], input?: Buffer | string) => Buffer
+export type Git = (args: readonly string[], input?: Buffer | string) => Buffer
 
 const gitIn =
   (root: string, env: NodeJS.ProcessEnv): Git =>
@@ -38,6 +38,48 @@ const gitIn =
   }
 
 const entries = (out: Buffer): string[] => out.toString('utf8').split('\0').filter(Boolean)
+
+/** `use` with a git whose index is a scratch file: it builds commits no ref names and leaves the checkout alone. */
+export function withScratchIndex<T>(root: string, env: NodeJS.ProcessEnv, use: (git: Git) => T): T {
+  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-absence-index-'))
+  try {
+    return use(
+      gitIn(root, {
+        ...{ ...env, ...OFFLOAD_IDENTITY },
+        ...{ GIT_INDEX_FILE: join(scratch, 'index'), GIT_LITERAL_PATHSPECS: '1' },
+      }),
+    )
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+export interface TreeFile {
+  readonly path: string
+  /** Its `ls-tree` line. */
+  readonly entry: string
+  readonly bytes: Buffer
+}
+
+/** Those of `paths` that `source` has; each must be a regular file. */
+export function filesIn(git: Git, source: string, paths: readonly string[]): TreeFile[] {
+  return entries(git(['ls-tree', '-r', '-z', source, '--', ...paths])).map(entry => {
+    const [meta, path] = entry.split('\t') as [string, string]
+    const [mode, , blob] = meta.split(' ') as [string, string, string]
+    if (!mode.startsWith('100')) throw new NoAbsenceProofError(`${path} is no regular file`)
+    return { path, entry, bytes: git(['cat-file', 'blob', blob]) }
+  })
+}
+
+/** A commit on top of `commit` that has `files` too. */
+export function commitWithFiles(git: Git, commit: string, files: readonly TreeFile[]): string {
+  git(['read-tree', commit])
+  git(['update-index', '-z', '--index-info'], files.map(f => `${f.entry}\0`).join(''))
+  const tree = git(['write-tree']).toString('utf8').trim()
+  return git(['commit-tree', tree, '-p', commit, '-m', 'tests of a fix on another commit'])
+    .toString('utf8')
+    .trim()
+}
 
 /** The test files the closing commit `fix` added or changed on its first parent `fault`. */
 function changedTests(git: Git, fault: string, fix: string): string[] {
@@ -68,21 +110,6 @@ function adaptedTree(git: Git, fix: string, tests: readonly string[], adaptation
 
 /** Where the checkout of the review has the trees it judges. */
 export const REVIEW_DIR = 'absence-review'
-
-/** `run` with git on an index of its own. */
-function withScratchIndex<T>(root: string, env: NodeJS.ProcessEnv, run: (git: Git) => T): T {
-  const scratch = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-absence-index-'))
-  try {
-    return run(
-      gitIn(root, {
-        ...{ ...env, ...OFFLOAD_IDENTITY },
-        ...{ GIT_INDEX_FILE: join(scratch, 'index'), GIT_LITERAL_PATHSPECS: '1' },
-      }),
-    )
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-}
 
 /**
  * The commit the review session starts from: this checkout's own, which has the launcher, and below `REVIEW_DIR` the
@@ -124,26 +151,13 @@ export function proofTrees(
       .trim()
     const tests = changedTests(git, fault, closing)
     const source = adaptation === null ? closing : adaptedTree(git, closing, tests, adaptation)
-    const listed = entries(git(['ls-tree', '-r', '-z', source, '--', ...tests]))
-    const files = listed.map(entry => {
-      const [meta, path] = entry.split('\t') as [string, string]
-      const [mode, , blob] = meta.split(' ') as [string, string, string]
-      if (!mode.startsWith('100')) throw new NoAbsenceProofError(`${path} is no regular file`)
-      return { path, entry, sha256: sha256(git(['cat-file', 'blob', blob])) }
-    })
+    const files = filesIn(git, source, tests)
     const gone = tests.filter(path => !files.some(f => f.path === path))
     if (gone.length > 0) throw new NoAbsenceProofError(`the adaptation deletes ${gone.join(', ')}`)
-    const withTests = (commit: string): string => {
-      git(['read-tree', commit])
-      git(['update-index', '-z', '--index-info'], files.map(f => `${f.entry}\0`).join(''))
-      const tree = git(['write-tree']).toString('utf8').trim()
-      return git(['commit-tree', tree, '-p', commit, '-m', 'tests of a fix on another commit'])
-        .toString('utf8')
-        .trim()
-    }
+    const withTests = (commit: string): string => commitWithFiles(git, commit, files)
     return {
       ...{ fault: withTests(fault), fix: withTests(closing), release: withTests(release) },
-      files: files.map(({ path, sha256: hash }) => ({ path, sha256: hash })),
+      files: files.map(({ path, bytes }) => ({ path, sha256: sha256(bytes) })),
     }
   })
 }

@@ -19,7 +19,12 @@ const { poolOpPorts } =
 const ports = {
   ...poolOpPorts(process.env),
   say: () => {},
-  clock: { ...poolOpPorts().clock, now: () => clock, sleep: (ms: number) => void (clock += ms) },
+  clock: {
+    ...poolOpPorts().clock,
+    now: () => clock,
+    sleep: (ms: number) => void (clock += ms),
+    wake: (_since: unknown, ms: number) => ((clock += ms), 'timeout' as const),
+  },
   scheduler: (args: readonly string[]) => {
     const answer = (stdout: object, status = 0, stderr = '') => ({
       status,

@@ -295,6 +295,16 @@ export function normalizeClientApprovalPath(pathAndQuery: string): string {
   return segments.join('/') || '/'
 }
 
+/** True when the route, as the app decodes it, or the query names a destructive action; a malformed path counts as one. */
+export function routeNamesDestructiveAction(pathAndQuery: string): boolean {
+  const pathname = decodedPathname(pathAndQuery)
+  return (
+    pathname === null ||
+    hasDestructiveActionToken(pathname) ||
+    hasDestructiveActionToken(pathAndQuery)
+  )
+}
+
 /**
  * True when a request path targets a high-risk, destructive, financial, external-comms, admin,
  * credential, upload, or worker-glob route that a host-wide non-destructive lease MUST NEVER cover, or has a

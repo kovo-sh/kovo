@@ -1,7 +1,7 @@
 /**
  * Small runs of the real kernel fuzzer CLIs, for the suites that prove how a fuzzer is launched and how its result is read.
  * What the kernel does over the whole corpus is judged once per fuzzer: `tests/pre-enqueue-clean-twin-fuzz.test.ts` (clean
- * twins) and `tests/kernel-tp-invariance-fuzzer.test.ts` (TP invariance).
+ * twins) and `tests/kernel-tp-invariance-corpus-replay.test.ts` (TP invariance).
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'

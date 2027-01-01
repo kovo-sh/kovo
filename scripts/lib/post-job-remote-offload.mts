@@ -46,6 +46,13 @@ import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
 import { git, OFFLOAD_IDENTITY, snapshotWorktree } from './worktree-snapshot.mts'
 
 type Env = Record<string, string | undefined>
+/** A wait that shares one line with the waits of other processes (post-job-capacity-wait.mts): the offload reports to it. */
+export interface OffloadWait extends JobWait {
+  /** A pick starts now; `what`: the part of its arguments that decides which nodes may answer it. */
+  asking(what: readonly string[]): void
+  /** It needs no node any more: one is leased for it, or it runs on this host. Its command has not started yet. */
+  served(): void
+}
 const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.url).href)) as {
   poolOffByEnv: (env: Env) => boolean
 }
@@ -111,9 +118,11 @@ export interface OffloadedPostJobCommand {
   /** What the picked node must have beyond that job kind's own needs (`pick --require-cap`); null: nothing. */
   readonly requiredCap: NodeCapability | null
   /** The wait this pick belongs to (`offloadWithCapacityWait`); null: one pick, nobody asks again. */
-  readonly wait: JobWait | null
+  readonly wait: OffloadWait | null
   /** Shared by all picks of the job this command is part of (`newPoolJobId`); absent: the caller knows no such job. */
   readonly jobId?: string
+  /** A pool node the pick leaves out; absent: none. */
+  readonly avoidNode?: string
   /** What one run costs, for the pick and its lease; absent: the profile of `jobKind`. */
   readonly cost?: JobCost
   readonly timeoutMs: number
@@ -226,20 +235,25 @@ function pickRemote(o: PoolCommandAtRef): PoolPlacement {
 }
 
 function pickOnce(o: PoolCommandAtRef): PoolPlacement {
-  const args = [
-    'pick',
+  const what = [
     '--job',
     o.jobKind,
+    // `pick` keeps one `--exclude-node`. A registry that sends work here has no `local` to leave out (`isLocalNodeDisabled`).
     '--exclude-node',
-    'local',
+    o.avoidNode ?? 'local',
     ...(o.requiredCap === null ? [] : ['--require-cap', o.requiredCap]),
+    ...(o.cost === undefined ? [] : costArgs(o.cost)),
+  ]
+  const args = [
+    'pick',
+    ...what,
     '--lease-pid',
     String(process.pid),
     ...(o.wait ? waitArgs(o.wait) : []),
     ...(o.jobId === undefined ? [] : ['--job-id', o.jobId]),
-    ...(o.cost === undefined ? [] : costArgs(o.cost)),
     '--json',
   ]
+  o.wait?.asking(what)
   const r = o.scheduler(args, { cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs })
   const d = lastJson(r.stdout)
   if (o.wait) noteWaitAnswer(o.wait, d)
@@ -250,6 +264,7 @@ function pickOnce(o: PoolCommandAtRef): PoolPlacement {
       d?.action === 'wait' && (CAPACITY_WAIT_REASONS.includes(why) || why === PRIORITY_YIELD_REASON)
     return { unplaced: `pick: ${why}`, cause: capacity ? 'capacity' : 'routing' }
   }
+  o.wait?.served()
   return {
     node: d.node,
     host: typeof d.host === 'string' ? d.host : d.node,
@@ -368,6 +383,7 @@ export function runOffloadedPostJobCommand(o: OffloadedPostJobCommand): OffloadO
   const route = localRoute(o)
   if (route !== null) {
     log('local', route)
+    o.wait?.served()
     return {
       where: 'local',
       route,
