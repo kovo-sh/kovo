@@ -62,14 +62,11 @@ const CPU_PERIOD_US = 100_000
 /** Host memory guard on a one-shot reply, as the Docker runner has it. */
 const ONE_SHOT_REPLY_BYTES = 16 * 1024 * 1024
 
-/** Moves itself out of the scope's root (a cgroup with processes cannot have limited children), then waits for EOF. */
-const POOL_HOLDER = `set -e
-pool="/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)"
-mkdir "$pool/holder"
-echo $$ > "$pool/holder/cgroup.procs"
-echo '+cpu +memory +pids' > "$pool/cgroup.subtree_control"
-echo "$pool"
-read -r _ || true`
+/**
+ * Names its cgroup, then waits for EOF. Shell builtins alone: an exited child still occupies the scope's root for a moment,
+ * and the kernel refuses (`EBUSY`) to limit the children of an occupied cgroup.
+ */
+const POOL_HOLDER = 'read -r line < /proc/self/cgroup && echo "$line" && read -r _ || true'
 /** Joins the sandbox's cgroup before anything else runs; a failed join starts nothing. */
 const JOIN_AND_EXEC = 'echo $$ > "$0/cgroup.procs" && exec "$@"'
 
@@ -280,6 +277,15 @@ async function assertHostRunsSandboxes(): Promise<void> {
   })
 }
 
+/** Empty the scope's root of its `holder` (a cgroup with processes cannot have limited children); returns its directory. */
+function delegateLimits(cgroupLine: string, holder: number): string {
+  const pool = `/sys/fs/cgroup${cgroupLine.split(':').slice(2).join(':')}`
+  mkdirSync(join(pool, 'holder'))
+  writeFileSync(join(pool, 'holder', 'cgroup.procs'), `${holder}`)
+  writeFileSync(join(pool, 'cgroup.subtree_control'), '+cpu +memory +pids')
+  return pool
+}
+
 /** Open the delegated scope; resolves with its cgroup directory. `onEnd` runs when it is gone. */
 function openLimitPool(onEnd: () => void): Promise<string> {
   const { DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR: runtimeDir } = withSessionBus(process.env)
@@ -306,7 +312,14 @@ function openLimitPool(onEnd: () => void): Promise<string> {
     holder.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
     holder.once('error', error => refuse(error.message))
     holder.once('close', code => refuse(stderr.trim() || `systemd-run exited ${code}`))
-    createInterface({ input: holder.stdout }).once('line', dir => {
+    createInterface({ input: holder.stdout }).once('line', line => {
+      let dir: string
+      try {
+        dir = delegateLimits(line, holder.pid!) // `systemd-run --scope` became the shell: one pid
+      } catch (error) {
+        holder.stdin.end() // ends the scope
+        return refuse(error instanceof Error ? error.message : String(error))
+      }
       // The pool never keeps this process alive; its stdin closes with us, which ends it.
       holder.unref()
       for (const pipe of holder.stdio) if (pipe instanceof Socket) pipe.unref()

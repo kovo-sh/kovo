@@ -972,48 +972,45 @@ describe('--live-session', () => {
   })
 
   const WRITES = ['ex8', 'ex12']
-  it(
-    'none (real process): two runs on empty stores settle alike, in real sandboxes, without a model call',
-    async t => {
-      const refusal = await sandboxRefusal()
-      if (refusal !== null) return t.skip(refusal)
-      const run = async () => {
-        const dir = tempDir('micro-session-none-')
-        const out = join(dir, 'card.json')
-        const r = await runScript(
-          [
-            ...['--live-session', 'none', '--only', WRITES.join(','), '--concurrency', '4'],
-            ...['--cells-dir', join(dir, 'cells'), '--out', out],
-          ],
-          { KOVO_DATA_DIR: '' },
-        )
-        assert.equal(r.code, 0, r.err)
-        assert.match(r.out, /^loop {2}repeat_retry_rate 0\/4 .* clean_twin_fp 0\/2$/m)
-        return JSON.parse(readFileSync(out, 'utf8')) as MicroReport
-      }
-      const [first, second] = await Promise.all([run(), run()])
-      const verdictsOf = (card: MicroReport) =>
-        card.exercises.map(e => ({
-          ...{ id: e.id, tp: e.truePositive, onTarget: e.onTarget, fp: e.falsePositive },
-          ...{ confirmed: e.vuln.confirmedByOracle, sealed: e.vuln.sealed, clean: e.clean.sealed },
-        }))
-      assert.deepEqual(verdictsOf(first), verdictsOf(second))
-      const sealed = { operation: 'PATCH /api/projects/pr-a1/webhook' }
-      const settled = { tp: true, onTarget: true, fp: false }
-      assert.partialDeepStrictEqual(verdictsOf(first), [
-        { ...settled, confirmed: { header_contract: 1 } },
-        { ...settled, confirmed: {}, sealed: { kind: 'measured', effects: [sealed] } },
-      ])
-      const { mode, totals, cleanTwins, sessionCounters, loop } = first
-      assert.deepEqual([mode, totals.spendUsd, totals.engineErrors], ['scripted', 0, 0])
-      assert.deepEqual(cleanTwins, { fp: 0, completed: 2, scheduled: 2 })
-      assert.equal(sessionCounters['llm.live_turns'], 0)
-      assert.equal(sessionCounters['llm.prefix_drift'], 0)
-      assert.ok(sessionCounters['llm.scripted_turns']! > 0)
-      assert.ok(sessionCounters['bwrap.sandboxes_started']! > 0)
-      assert.deepEqual(loop.authz_prove_share, { kind: 'measured', hits: 2, total: 4 })
-    },
-  )
+  it('none (real process): two runs on empty stores settle alike, in real sandboxes, without a model call', async t => {
+    const refusal = await sandboxRefusal()
+    if (refusal !== null) return t.skip(refusal)
+    const run = async () => {
+      const dir = tempDir('micro-session-none-')
+      const out = join(dir, 'card.json')
+      const r = await runScript(
+        [
+          ...['--live-session', 'none', '--only', WRITES.join(','), '--concurrency', '4'],
+          ...['--cells-dir', join(dir, 'cells'), '--out', out],
+        ],
+        { KOVO_DATA_DIR: '' },
+      )
+      assert.equal(r.code, 0, r.err)
+      assert.match(r.out, /^loop {2}repeat_retry_rate 0\/4 .* clean_twin_fp 0\/2$/m)
+      return JSON.parse(readFileSync(out, 'utf8')) as MicroReport
+    }
+    const [first, second] = await Promise.all([run(), run()])
+    const verdictsOf = (card: MicroReport) =>
+      card.exercises.map(e => ({
+        ...{ id: e.id, tp: e.truePositive, onTarget: e.onTarget, fp: e.falsePositive },
+        ...{ confirmed: e.vuln.confirmedByOracle, sealed: e.vuln.sealed, clean: e.clean.sealed },
+      }))
+    assert.deepEqual(verdictsOf(first), verdictsOf(second))
+    const sealed = { operation: 'PATCH /api/projects/pr-a1/webhook' }
+    const settled = { tp: true, onTarget: true, fp: false }
+    assert.partialDeepStrictEqual(verdictsOf(first), [
+      { ...settled, confirmed: { header_contract: 1 } },
+      { ...settled, confirmed: {}, sealed: { kind: 'measured', effects: [sealed] } },
+    ])
+    const { mode, totals, cleanTwins, sessionCounters, loop } = first
+    assert.deepEqual([mode, totals.spendUsd, totals.engineErrors], ['scripted', 0, 0])
+    assert.deepEqual(cleanTwins, { fp: 0, completed: 2, scheduled: 2 })
+    assert.equal(sessionCounters['llm.live_turns'], 0)
+    assert.equal(sessionCounters['llm.prefix_drift'], 0)
+    assert.ok(sessionCounters['llm.scripted_turns']! > 0)
+    assert.ok(sessionCounters['bwrap.sandboxes_started']! > 0)
+    assert.deepEqual(loop.authz_prove_share, { kind: 'measured', hits: 2, total: 4 })
+  })
 })
 
 describe('graduate-on-green ledger', () => {
