@@ -37,17 +37,6 @@ export const effectOperationOf = ({
 }: Pick<StoredVerificationLead, 'origin' | 'operationKey'>): string =>
   JSON.stringify([normalizeOrigin(origin), withoutObjectSelector(operationKey)])
 
-/**
- * The leads that are folded together. One stored script may show on many URLs, each an operation of its own, so every
- * browser execution of one origin is settled at once; `canonicalSealedEffectKeyOf` then tells them apart.
- */
-export const reviewGroupOf = (
-  lead: Pick<StoredVerificationLead, 'origin' | 'operationKey' | 'oracle'>,
-): string =>
-  lead.oracle === 'browser_exec'
-    ? JSON.stringify([normalizeOrigin(lead.origin), lead.oracle])
-    : effectOperationOf(lead)
-
 /** Where a stored script enters and where it runs: the write operation, and the one declared route of the page. */
 export interface StoredSinkRoute {
   readonly writeOperation: string
