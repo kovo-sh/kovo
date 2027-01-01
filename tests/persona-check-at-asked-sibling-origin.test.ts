@@ -17,8 +17,8 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
 
-const APP = 'https://app.example.com'
-const API = 'https://api.example.com'
+const APP = 'https://app.site-a.localhost'
+const API = 'https://api.site-a.localhost'
 const EMAIL = 'ada@example.com'
 const ACCOUNT_READ = '/v1/me'
 const SESSION = 'Tk7qVx7Lm2Rz9Wb4Yc'
@@ -46,7 +46,7 @@ async function checkAtApi(
   })
   const replayed: string[] = []
   const broker = new RequestBroker({
-    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     transport: async (url, _address, _signal, { method = 'GET', headers = {} } = {}) => {
       replayed.push(url.href)
       const sent = Object.fromEntries(new Headers(headers))
@@ -61,7 +61,7 @@ async function checkAtApi(
 
   const { id: projectId } = storage.createProject({
     ...{ requestId: randomUUID(), name: 'Asked sibling', seeds: listed ? [APP, API] : [APP] },
-    environment: 'public',
+    environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
@@ -79,16 +79,16 @@ async function checkAtApi(
       const newContext: typeof browser.newContext = async options => {
         const context = await browser.newContext(options)
         const held = await context.cookies()
-        // The app sets its session for the whole site (`Domain=example.com`), so that its API gets it too.
+        // The app sets its session for the whole site (`Domain=site-a.localhost`), so that its API gets it too.
         return {
           ...context,
-          cookies: async () => held.map(c => ({ ...c, domain: '.example.com' })),
+          cookies: async () => held.map(c => ({ ...c, domain: '.site-a.localhost' })),
         }
       }
       return { ...browser, newContext }
     },
     timeoutMs: 2_000,
-    resolveHost: async () => ['93.184.216.34'],
+    resolveHost: async () => ['127.0.0.1'],
   })
   const input = { projectId, personaId, origin: API }
   const result = await testPersonaAuth(storage, broker, input, manager)

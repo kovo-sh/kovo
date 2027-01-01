@@ -11,6 +11,7 @@
  */
 import { loginTargetsOf } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
+import { isScanTargetOrigin, scanTargetRefusal } from '../../../domain/project-inputs.ts'
 import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
 import {
@@ -308,11 +309,16 @@ async function probePersonaAuth(
   check.undecidedBefore =
     storage.boundaryRows.findProjectPersona(project.id, persona.id)?.signInCheck?.undecided ===
     check.key
-  if (request.method === 'POST' && !allowsLocalLab(project))
+  // Before any sign-in: `checkGrant` refuses the same origin, but a sign-in goes out without its grant.
+  const refusal =
+    request.method === 'POST' && !allowsLocalLab(project)
+      ? 'Kovo sends a POST sign-in check only to an app in a local lab: name a page here'
+      : scanTargetRefusal([origin])
+  if (refusal !== null)
     return {
       ...{ ok: false, outcome: 'refused', origin, path: request.path, method: request.method },
       ...{ status: null, durationMs: 0, signIn: null, retryAfterSec: null, ...NOTHING_CHECKED },
-      authHint: 'Kovo sends a POST sign-in check only to an app in a local lab: name a page here',
+      authHint: refusal,
     }
 
   // Each answer of the app has its own limit (`sendCheck`), and so has a sign-in: nothing limits the check as a whole.
@@ -490,7 +496,7 @@ async function checkOnPageGet(
   const { secrets } = checkGrant(scope)
   const pages = witnessPagesOn(
     signIn.pageGets,
-    scope.origins,
+    scope.origins.filter(isScanTargetOrigin),
     { origin, path: initialPath },
     path => redact(path, secrets) === path,
   )

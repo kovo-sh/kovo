@@ -36,7 +36,9 @@ const refusal = (problem: string) =>
 function unfinishedText(out: Exclude<ForkColdRestartOutcome, { kind: 'restarted' }>): string {
   switch (out.kind) {
     case 'unsupported':
-      return `this fork cannot be restarted (${out.reason})`
+      return out.reason === 'shared_network'
+        ? `this fork cannot be restarted: ${out.containers.join(', ')} would lose the network shared with its app`
+        : `this fork cannot be restarted (${out.reason})`
     case 'failed':
       return `the restart failed (${out.stage}): ${out.detail}`
     case 'aborted':
