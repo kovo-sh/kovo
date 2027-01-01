@@ -27,8 +27,10 @@ import {
   LabFailure,
   type LabRecovery,
   type LabStop,
+  isStoppingIn,
   type LabTools,
   type On as OnLab,
+  onlyContainers,
   servingIn,
 } from '../../../src/server/runtime/lab/lab-machine.ts'
 import type { LabRunSensorReport } from '../../../src/server/runtime/lab/lab-runner-sensors.ts'
@@ -245,7 +247,20 @@ const boots = ['one', 'two'].map(name =>
     giveBack: () => [],
   }),
 ) as [LabBoot, LabBoot]
-const stop: LabStop = { takeDown: (_, removeContainers) => [removeContainers] }
+const stops: readonly LabStop[] = [
+  { takeDown: (_, removeContainers) => [() => {}, removeContainers] },
+  onlyContainers,
+]
+const stuck = new Error('the containers are stuck')
+const messagesOf = (e: unknown): string[] =>
+  e instanceof AggregateError ? e.errors.flatMap(messagesOf) : [(e as Error).message]
+/** All that went wrong in a boot or stop that is over, or so far in one under way. */
+const wrongIn = (s: Lab): string[] => {
+  if (s.kind === 'Failed') return messagesOf(s.failure.error)
+  if (!isStoppingIn(s)) return []
+  const boot = s.then.kind === 'fail' ? [s.then.failure] : []
+  return [...boot, ...s.failures].flatMap(f => messagesOf(f.error))
+}
 const recovery: LabRecovery = {
   run: () => endsIn(labEnd, undefined, LabFailure.NotRemoved({ error })),
 }
@@ -255,7 +270,7 @@ const labTools = (end: End) => (): LabTools => {
     settleBoot: () => {
       if (end === 'threw') throw new Error('a bug')
     },
-    removeContainers: () => (end === 'well' ? Promise.resolve() : Promise.reject(error)),
+    removeContainers: () => (end === 'well' ? Promise.resolve() : Promise.reject(stuck)),
   }
 }
 /** The boot that waits for other work to end. */
@@ -267,7 +282,7 @@ const lab = machineIn<Lab, AnyOf<typeof OnLab>>('src/server/runtime/lab/lab-mach
     Start: [{ boot: boots[0] }, { boot: boots[1] }],
     Replace: plain,
     Up: [{ stack: stacks[0] }, { stack: stacks[1] }],
-    Stop: [{ by: stop }],
+    Stop: [{ by: stops[0]! }, { by: stops[1]! }],
     Reaped: plain,
     Recover: [{ recovery }],
   },
@@ -281,28 +296,45 @@ const lab = machineIn<Lab, AnyOf<typeof OnLab>>('src/server/runtime/lab/lab-mach
       return to.kind === 'Booting' ? to.boot === event.boot : nextBoot(to) === event.boot
     }),
     everyStep('A start waits for the stop or the recovery under way, and then begins', s => {
-      const isBusy = s.from.kind === 'Stopping' || s.from.kind === 'Recovering'
+      const isBusy = isStoppingIn(s.from) || s.from.kind === 'Recovering'
       if (s.event.kind === 'Start') return !isBusy || s.to.kind === s.from.kind
       const next = nextBoot(s.from)
+      if (s.event.kind !== 'work' && s.event.kind !== 'Stop') return nextBoot(s.to) === next
       if (s.event.kind !== 'work' || s.event.how !== 'ends well' || next === undefined) return true
+      if (isStoppingIn(s.from) && (wrongIn(s.from).length > 0 || isStoppingIn(s.to))) return true
       return s.to.kind === 'Booting' && s.to.boot === next
     }),
     everyStep('After a stop no lab serves, none boots and none waits to boot', s => {
       if (s.event.kind !== 'Stop') return true
-      return s.to.kind === 'Stopping' && s.to.then.kind !== 'boot'
+      return isStoppingIn(s.to) && s.to.then.kind !== 'boot'
     }),
-    everyStep(
-      'A second stop does not lose what the first one is removing',
-      s =>
-        s.event.kind !== 'Stop' ||
-        s.from.kind !== 'Stopping' ||
-        (s.to.kind === 'Stopping' && isSame(s.to.left, s.from.left)),
-    ),
+    everyStep('Whoever asks for a stop is asked once what goes, after all who came before', s => {
+      if (!isStoppingIn(s.to)) return true
+      if (s.event.kind !== 'Stop') return !isStoppingIn(s.from) || isSame(s.to.by, s.from.by)
+      const before = isStoppingIn(s.from) ? s.from.by : []
+      const { by } = s.event
+      return isSame(s.to.by, before.includes(by) ? before : [...before, by])
+    }),
+    everyStep('A stop goes on with what it removes until everybody who asked was heard', s => {
+      if (!isStoppingIn(s.from)) return !isStoppingIn(s.to) || s.to.at === 0
+      const isHeard = s.event.kind === 'work'
+      const at = s.from.at + (isHeard ? 1 : 0)
+      if (at === s.from.by.length) return !isStoppingIn(s.to)
+      if (!isStoppingIn(s.to) || s.to.at !== at || !isSame(s.to.left, s.from.left)) return false
+      return !isHeard || (isSame(s.to.by, s.from.by) && isSame(s.to.then, s.from.then))
+    }),
+    everyStep('The containers go once, and what went wrong is known at the end of the stop', s => {
+      if (!isStoppingIn(s.from) || s.event.kind !== 'work') return true
+      const { at, left } = s.from
+      const isStuck = at === 0 && s.event.how !== 'ends well'
+      const isBug = isStuck && s.event.how === 'throws' && left.kind === 'boot'
+      const wrong = [...(isBug ? ['a bug'] : []), ...(isStuck ? [stuck.message] : [])]
+      return isSame(wrongIn(s.to), [...wrongIn(s.from), ...wrong])
+    }),
     everyStep(
       'A stop removes what there is: the lab that serves, or else what the boot took',
       s => {
-        if (s.event.kind !== 'Stop' || s.to.kind !== 'Stopping' || s.from.kind === 'Stopping')
-          return true
+        if (s.event.kind !== 'Stop' || !isStoppingIn(s.to) || isStoppingIn(s.from)) return true
         const serving = servingIn(s.from)
         if (serving !== undefined) return s.to.left.kind === 'lab' && s.to.left.stack === serving
         if (s.from.kind !== 'Booting') return s.to.left.kind === 'no_lab'
@@ -341,8 +373,9 @@ const lab = machineIn<Lab, AnyOf<typeof OnLab>>('src/server/runtime/lab/lab-mach
       if (s.event.kind !== 'work' || s.from.kind !== 'Booting' || servingIn(s.from) !== undefined)
         return true
       return (
-        s.to.kind === 'Stopping' &&
+        isStoppingIn(s.to) &&
         s.to.then.kind === 'fail' &&
+        isSame(s.to.by, [onlyContainers]) &&
         s.to.left.kind === 'boot' &&
         s.to.left.boot === s.from.boot
       )
