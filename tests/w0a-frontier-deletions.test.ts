@@ -104,6 +104,7 @@ async function fixture(t: TestContext, clean: boolean) {
     const hop = routeHopOf(
       {
         requestAuth: 'unattested',
+        anonymousCarriers: persona === 'anonymous' ? { kind: 'bare' } : null,
         persona,
         status,
         exchangeId,

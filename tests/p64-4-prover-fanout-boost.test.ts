@@ -189,6 +189,7 @@ describe('Root prove fan-out onto unproved served routes', () => {
       origin: toCanonicalOrigin(TARGET)!,
       wireObservedServedIdParams: [],
       answeringPersonas: { ada: [200, 403] },
+      anonymousCarriers: [],
       personaCoverage: 'single_persona_2xx',
       actedBasis: { kind: 'served_2xx' },
       redirectLocations: ['/sign-in'],

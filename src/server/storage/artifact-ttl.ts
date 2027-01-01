@@ -82,6 +82,14 @@ export interface ArtifactTtlPurgeResult {
   symlinksSkipped: number
   /** True when a temp-dir walk hit `TTL_TEMP_PURGE_WALK_MAX_ENTRIES` (entries past the ceiling were kept). */
   walkTruncated: boolean
+  /** Temp entries the host was refused access to (EACCES / EPERM), so they are still there. */
+  unreadable: number
+}
+
+/** A permission refusal (e.g. a non-root host facing a worker-owned `0o700` tree): counted, never silently skipped. */
+export function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === 'EACCES' || code === 'EPERM'
 }
 
 function artifactBucket(id: string): string {
@@ -143,7 +151,11 @@ function candidateArtifactPaths(directory: string, runId: string, evidenceId: st
 function purgeTempDirectory(
   root: string,
   cutoffMs: number,
-): { filesDeleted: number; bytesFreed: number; symlinksSkipped: number; walkTruncated: boolean } {
+): { filesDeleted: number; bytesFreed: number; symlinksSkipped: number; walkTruncated: boolean; unreadable: number } {
+  let unreadable = 0
+  const noteError = (error: unknown): void => {
+    if (isPermissionError(error)) unreadable += 1
+  }
   let filesDeleted = 0
   let bytesFreed = 0
   let symlinksSkipped = 0
@@ -160,7 +172,8 @@ function purgeTempDirectory(
       }
       if (!dirStat.isDirectory()) return false
       entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
+    } catch (error) {
+      noteError(error)
       return false
     }
     let remaining = 0
@@ -175,7 +188,8 @@ function purgeTempDirectory(
       let info
       try {
         info = lstatSync(full)
-      } catch {
+      } catch (error) {
+        noteError(error)
         continue
       }
       if (info.isSymbolicLink()) {
@@ -192,7 +206,8 @@ function purgeTempDirectory(
             unlinkSync(full)
             filesDeleted += 1
             bytesFreed += info.size
-          } catch {
+          } catch (error) {
+            noteError(error)
             remaining += 1
           }
         } else {
@@ -206,7 +221,8 @@ function purgeTempDirectory(
       try {
         rmdirSync(dir)
         return true
-      } catch {
+      } catch (error) {
+        noteError(error)
         return false
       }
     }
@@ -214,7 +230,7 @@ function purgeTempDirectory(
   }
 
   walk(root, true)
-  return { filesDeleted, bytesFreed, symlinksSkipped, walkTruncated }
+  return { filesDeleted, bytesFreed, symlinksSkipped, walkTruncated, unreadable }
 }
 
 /**
@@ -245,6 +261,7 @@ export function purgeExpiredArtifacts(
     tempBytesFreed: 0,
     symlinksSkipped: 0,
     walkTruncated: false,
+    unreadable: 0,
   }
 
   const isRunEligible = (row: { id: string; status: string }): boolean => {
@@ -360,6 +377,7 @@ export function purgeExpiredArtifacts(
       result.tempBytesFreed += swept.bytesFreed
       result.symlinksSkipped += swept.symlinksSkipped
       result.walkTruncated ||= swept.walkTruncated
+      result.unreadable += swept.unreadable
     }
   }
 
@@ -382,6 +400,7 @@ export function purgeExpiredArtifacts(
       tempFilesDeleted: result.tempFilesDeleted,
       symlinksSkipped: result.symlinksSkipped,
       walkTruncated: result.walkTruncated,
+      unreadable: result.unreadable,
     },
     now,
   })

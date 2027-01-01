@@ -40,7 +40,9 @@ import type { ChromiumPlaywrightLauncher } from '../browser/launch.ts'
 import { isLoopbackLiteral } from '../egress/gateway.ts'
 import { asksLabFirebase, firebaseTokensOf } from '../egress/lab-firebase-service.ts'
 import { waitsForNews } from '../egress/lab-firestore-service.ts'
-import { answerLabVendorHop, matchLabVendorHost } from '../egress/lab-vendor-route.ts'
+import { answerLabVendorHop } from '../egress/lab-vendor-hop.ts'
+import { matchLabVendorHost } from '../egress/lab-vendor-route.ts'
+import { isErr } from '../../core/fx/result.ts'
 import {
   asRawCallerHeaders,
   singleHeaderValue,
@@ -112,9 +114,13 @@ export async function installFormContextEgressGuards(
   await installBrowserContextEgressGuards(context, {
     blockedReason: 'Blocked by Kovo scope.',
     allowPlaintextWebSocket: url => isLoopbackLiteral(url.hostname),
-    allowWebSocket: async url =>
-      policy.isExactAllowlisted(url.origin) &&
-      (await deps.browserHostSafety(url.origin, policy)).safe,
+    allowWebSocket: async url => {
+      if (!policy.isExactAllowlisted(url.origin)) return false
+      const safety = await deps.browserHostSafety(url.origin, policy)
+      // The guard closes the socket on an error, as on a refusal.
+      if (isErr(safety)) throw new PersonaAuthError('AUTH_FAILED', safety.error.reason)
+      return safety.value.safe
+    },
     wsRelay: authWsRelayOf({ current: policy }),
   })
 }
@@ -222,7 +228,9 @@ export async function installFormLoginRouteGuard(
       return await refused('origin_limit', `"${origin}" is no origin the sign-in may navigate to`)
     // Re-check DNS immediately before connect: empty/unknown resolution is refused, and a
     // host pinned at launch must still resolve to the pinned address set.
-    const safety = await deps.browserHostSafety(origin, guard.policy)
+    const looked = await deps.browserHostSafety(origin, guard.policy)
+    if (isErr(looked)) return await refused('kovo', looked.error.reason)
+    const safety = looked.value
     if (!safety.safe)
       return await refused(
         'kovo',

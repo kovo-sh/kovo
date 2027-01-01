@@ -27,7 +27,7 @@ export interface OrphanSweepReport {
   scratchDirsRemoved: number
   scratchBytesFreed: number
   /**
-   * Swept entries (scratch roots + orphaned artifact/session run trees) the host was refused access to (EACCES /
+   * Swept entries (scratch, artifact and session trees) the host was refused access to (EACCES /
    * EPERM): non-zero means worker-owned trees the sweep cannot reclaim, never a silent skip.
    */
   scratchEacces: number

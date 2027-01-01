@@ -159,6 +159,19 @@ export function observedNumericMountOf(
 }
 
 /**
+ * A served path as evidence of a numeric mount: concrete through its first number, every id past it folded
+ * (`/v2/101/items/42` -> `/v2/101/items/{id}`). `null`: no number, or another id ahead of it. A path that ends on the number
+ * keeps its trailing slash, which tells a mount's landing directory from a record (`sharedNumericMountOf`).
+ */
+export function numericSlotPathOf(path: string): string | null {
+  const segs = path.split('/').filter(Boolean)
+  const at = segs.findIndex(s => normalizeRouteShape(`/${s}`) === '/{id}')
+  if (at < 0 || !isNumericSegment(segs[at]!)) return null
+  const shape = normalizeRouteShape(path, segs.slice(0, at + 1))
+  return at === segs.length - 1 && path.endsWith('/') ? `${shape}/` : shape
+}
+
+/**
  * The longest leading run of LITERAL segments a dominant share of the distinct live shapes continues past: descend a
  * literal-segment prefix tree while one child holds `>= 3` shapes and `>= 60%` of all of them (a shape counts under a
  * prefix only when it continues past it; an `{id}` segment ends the run). `null`: no dominant run (never guessed).

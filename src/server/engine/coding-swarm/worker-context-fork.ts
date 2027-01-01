@@ -127,9 +127,8 @@ export function renderForkHandoff(
     `Worker id: ${workerId}\nYour area: ${area}`,
     `Fresh /kovo-scratch (parent ${parent}'s spilled files are not mounted here); /repos and /kovo-shared are shared.`,
     proverRules,
-    'Now prove your lead: kovo-board claim <lead#>, then kovo-run --prove. Do not read again what you read above. Each ' +
-      `time a lead is settled, check kovo-board leads --open for sibling leads of Auditor ${parent} or of this area and ` +
-      'prove them here too; when none is open, call end_task({ summary }).',
+    'Now prove your lead: kovo-board claim <lead#>, then kovo-run --prove. Do not read again what you read above. Then follow ' +
+      `the research workflow above, taking sibling leads of Auditor ${parent} or of this area first.`,
     renderRootWorkerBrief(workerId, { area, brief }),
   ].join('\n\n')
 }

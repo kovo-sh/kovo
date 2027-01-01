@@ -2,6 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listModels, setModelProfilePriorities } from '../../actions.ts'
 import type { PublicModelProfile } from '../../domain.ts'
+import { operatorErrorCopy } from '../run/format.ts'
 import { failoverPriorities } from '../../model-pool-presets.ts'
 
 /** A circuit that is open or half-open needs live polling until it closes again. */
@@ -41,6 +42,8 @@ function moveProfile(
 
 interface LiveProfiles {
   profiles: PublicModelProfile[]
+  /** Why the last poll failed, so `profiles` may be out of date; `null` when they are current. */
+  stale: string | null
   now: number
   reordering: boolean
   reorderError: string
@@ -58,6 +61,7 @@ export function useLiveProfiles(loaderProfiles: PublicModelProfile[]): LiveProfi
     source: PublicModelProfile[]
     profiles: PublicModelProfile[]
   }>()
+  const [failedPoll, setFailedPoll] = useState<{ source: PublicModelProfile[]; reason: string }>()
   const [reordering, setReordering] = useState(false)
   const [reorderError, setReorderError] = useState('')
   const reorderingRef = useRef(false)
@@ -79,9 +83,11 @@ export function useLiveProfiles(loaderProfiles: PublicModelProfile[]): LiveProfi
     if (typeof document !== 'undefined' && document.hidden) return
     try {
       const next = await listModels()
+      setFailedPoll(undefined)
       if (!reorderingRef.current) setOverride({ source: sourceRef.current, profiles: next })
-    } catch {
+    } catch (failure) {
       // Keep the last known pool; the next tick retries.
+      setFailedPoll({ source: sourceRef.current, reason: operatorErrorCopy(failure) })
     }
   }, [])
 
@@ -134,7 +140,8 @@ export function useLiveProfiles(loaderProfiles: PublicModelProfile[]): LiveProfi
     [profiles, router],
   )
 
-  return { profiles, now, reordering, reorderError, reorder }
+  const stale = failedPoll?.source === loaderProfiles ? failedPoll.reason : null
+  return { profiles, stale, now, reordering, reorderError, reorder }
 }
 
 export function poolSummary(profiles: PublicModelProfile[]): {

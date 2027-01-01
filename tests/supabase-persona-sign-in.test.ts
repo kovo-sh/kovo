@@ -9,6 +9,7 @@
  * Hermetic: the real store, RPC handlers, route guard and write gate, and the CLI against a loopback server. The same page in
  * a real Chromium: `tests/ui/supabase-sign-in-real-browser.test.ts`; the real gateway: `tests/lab-supabase-docker.test.ts`.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -200,7 +201,7 @@ async function routed(allowlist: string[], asked: { url: string; type: string; b
   const cdp = { send: async () => ({}), on: () => undefined, detach: async () => undefined }
   let onRoute: Parameters<AuthBrowserContext['route']>[1] | undefined
   await installFormLoginRouteGuard(
-    { timeoutMs: 1_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+    { timeoutMs: 1_000, browserHostSafety: async () => ok({ safe: true, addresses: [] }) },
     {
       route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
       browser: () => ({ newBrowserCDPSession: async () => cdp }),
