@@ -69,4 +69,43 @@ describe('systemic-24cc60a9db: a served anonymous APQ registration joins the pub
     const banner = ok({ data: { top: { text: 'hello' } } })
     assert.equal(overlap(hashless(OTHER_DOC), banner, hashless(DOC), PROBE_SERVED), false)
   })
+
+  // R3-05 finding 1: the hash must not switch on matching by bare field name across operation types.
+  it('TP twin: a registered public query never overlaps a mutation of the same field name', () => {
+    const write = gqlPost({ query: 'mutation W($id: ID!) { record(id: $id) { id } }' })
+    const query = 'query Q($id: ID!) { record(id: $id) { id } }'
+    const served = ok({ data: { record: { id: 'r2' } } })
+    assert.equal(overlap(register(query, 'r2'), served, write, served), false)
+  })
+
+  // R3-05 finding 2: a document is public only when the anonymous caller was served all of it.
+  const PAGE = 'query Page($id: ID!) { top: banner { text } item: record(id: $id) { id } }'
+  const bannerOnly = ok({ data: { top: { text: 'hello' }, item: null } })
+  const recordOnly = ok({ data: { top: null, item: { id: 'r1' } } })
+  for (const [name, send] of [
+    ['registering', register],
+    ['hash-only', hashOnly],
+  ] as const)
+    it(`TP twin: a partly served registration never overlaps the other field of a ${name} probe`, () => {
+      assert.equal(overlap(register(PAGE, 'r2'), bannerOnly, send(PAGE, 'r1'), recordOnly), false)
+    })
+
+  it('overlaps a hash-only probe of a document the anonymous caller was served in full', () => {
+    const all = ok({ data: { top: { text: 'hello' }, item: { id: 'r2' } } })
+    assert.equal(overlap(register(PAGE, 'r2'), all, hashOnly(PAGE, 'r1'), recordOnly), true)
+  })
+
+  it('TP twin: a document sent beside the hash of another document registers nothing', () => {
+    const forged = gqlPost({ query: OTHER_DOC, extensions: apq(sha256(DOC)) })
+    const banner = ok({ data: { top: { text: 'hello' } } })
+    assert.equal(overlap(forged, banner, hashOnly(DOC, 'r1'), PROBE_SERVED), false)
+  })
+
+  it('TP twin: the hash of a document with two operations names neither of them', () => {
+    const two = 'query A { top: banner { text } } query B { item: record(id: 1) { id } }'
+    const extensions = apq(sha256(two))
+    const a = gqlPost({ query: two, operationName: 'A', extensions })
+    const b = gqlPost({ operationName: 'B', extensions })
+    assert.equal(overlap(a, ok({ data: { top: { text: 'hello' } } }), b, PROBE_SERVED), false)
+  })
 })

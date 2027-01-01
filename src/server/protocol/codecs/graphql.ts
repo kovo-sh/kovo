@@ -8,6 +8,8 @@
  * Pure, synchronous, zero I/O; documents go through the ONE spec lexer/parser (`core/graphql/lexer.ts`), never a path
  * guess: invalid documents are not GraphQL, over-budget or ambiguous ones fail closed as truncated mutation slots.
  */
+import { createHash } from 'node:crypto'
+
 import type {
   ArgSlot,
   CodecRequestMatch,
@@ -73,6 +75,11 @@ export interface GraphqlSlotInfo {
    * It has no root selections and no `persistedHash`, so the public-route veto keys its overlap token on this name.
    */
   readonly persistedName: string | null
+  /**
+   * The sha256 an automatic persisted query registration sends beside its document, when it is the hash of that document
+   * and the document holds one operation: only then does the hash alone name what ran. `null` otherwise.
+   */
+  readonly registeredHash: string | null
   readonly canonicalSignature: string
   /** {@link canonicalSignature} of the document without its field aliases: equal to it exactly when no field has one. */
   readonly aliasFreeSignature: string
@@ -113,6 +120,7 @@ type PersistedId =
   | { readonly kind: 'named'; readonly name: string }
 
 const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
+const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const SHA256_RE = /^[0-9a-f]{64}$/
 
 /** A record given inline or as a JSON-encoded string (GET query params); `undefined` otherwise. */
@@ -404,12 +412,7 @@ export function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequ
       (merged || isBatch || someCarrierRunsGraphql(req, raws))
     : urlOnlyCarrierConflicts(req)
   const slots = envs.map(env => {
-    // systemic-33468ae29f: the last copy of a conflicting URL `?extensions=` may be no envelope (empty, `{}`, not JSON)
-    // while a first-wins server runs an earlier persisted query: the URL-only conflict fails closed, never a REST read.
-    if (env === null)
-      return conflict && !bodyCarrier
-        ? { pair: TRUNCATED_PAIR, runsGraphql: true, decoded: true }
-        : null
+    if (env === null) return null
     const s = selectOperation(env)
     // Judged before the conflict relabel: a URL conflict never turns a REST array item into the batch's GraphQL anchor.
     const runsGraphql = s.op !== null || env.persisted.kind !== 'none'
@@ -446,6 +449,16 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
       rootSelections: op ? op.rootSelections : [],
       persistedHash,
       persistedName: p.kind === 'named' ? p.name : null,
+      registeredHash:
+        p.kind === 'sha256' &&
+        op !== null &&
+        op.rootSelections.length > 0 &&
+        !multiOp &&
+        !truncated &&
+        env.query !== undefined &&
+        sha256Hex(env.query) === p.id
+          ? p.id
+          : null,
       canonicalSignature: signatureOf(querySignature ?? unparsed),
       aliasFreeSignature: signatureOf(aliasFreeQuery ?? unparsed),
       truncated,
@@ -466,8 +479,8 @@ function persistedOverlapToken(slot: GraphqlSlotInfo): string | null {
     : null
 }
 
-/** The one persisted segment that names no operation (`persistedQuery` without a usable hash). */
-const HASHLESS_SEGMENT = persistedSegment({ kind: 'hashless' })
+/** The `typed` token of a whole document by its hash: never a `<operation type>:<field>` token, so it meets only itself. */
+const documentToken = (hash: string): string => `persisted:${hash}`
 
 /** Extract canonical GraphQL root-field / persisted-id overlap tokens for public-route veto checks. */
 export function graphqlOverlapSets(
@@ -496,14 +509,17 @@ export function graphqlOverlapSets(
           anyField.add(sel.field)
         }
       }
-      if (slot.rootSelections.length === 0) for (const k of dataSubsKeys) anyField.add(k)
-      // systemic-24cc60a9db: an APQ registration sends the document AND its hash, so a hash-only probe runs that document.
-      // A hashless extension beside a document names no operation: its shared marker must not join unrelated documents.
+      if (slot.rootSelections.length === 0) {
+        for (const k of dataSubsKeys) anyField.add(k)
+        if (persistedToken !== null) persisted.add(persistedToken)
+      }
+      // systemic-24cc60a9db: a hash-only probe runs the document an anonymous caller registered. It is public only when
+      // that caller was served every root field. Never a `persisted` token: one there also matches fields by bare name.
       if (
-        persistedToken !== null &&
-        (slot.rootSelections.length === 0 || persistedToken !== HASHLESS_SEGMENT)
+        slot.registeredHash !== null &&
+        slot.rootSelections.every(sel => isSubstantive(data![sel.responseKey]))
       )
-        persisted.add(persistedToken)
+        typed.add(documentToken(slot.registeredHash))
     } else {
       let addedData = false
       if (data) {
@@ -526,6 +542,8 @@ export function graphqlOverlapSets(
           anyField.add(sel.field)
         }
       if (persistedToken !== null) persisted.add(persistedToken)
+      if (slot.type === 'persisted' && slot.persistedHash !== null)
+        typed.add(documentToken(slot.persistedHash))
     }
   }
   return { typed, anyField, persisted }
