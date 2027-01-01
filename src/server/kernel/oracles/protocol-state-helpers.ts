@@ -26,15 +26,20 @@ import {
   multipartFields,
   okReading,
   readEnvelope,
+  sealedAccepted,
   witnessedBodyAdmits,
+  type ArmsView,
   type EnvelopeReading,
   type FormFields,
   type OkReading,
   type SealedRequestBody,
 } from '../support/protocol-state-arms-view.ts'
 import { burstOverlaps, type OverlapArm } from '../support/protocol-state-fresh-state.ts'
+import { scalarLeaves } from '../support/credential-redemption-own-value.ts'
 import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
+import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
+import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 
 // Moved below the EvidenceView seal (`v8-family-evidence.ts` imports `canonicalJson`; the seal imports it).
 export { asJson, canonicalJson }
@@ -862,6 +867,283 @@ export const midFail = (
   m === 'missing_transcript' ? fail(m) : fail('intervening_mutation', { intervening: m.exchangeId })
 
 // Serial-twin race primitives
+
+// ===== Bare anonymous request =====
+
+/** A route the target's own API document declares, spelled in full (no parameter): its path holds no caller's secret. */
+export interface DeclaredRoute {
+  readonly hostVerified: boolean
+  readonly method: string
+  readonly pathTemplate: string
+}
+
+/** One leaf of a decoded body with its path (an empty container, a boolean and `null` are leaves too). */
+type BodyLeaf = readonly [path: JsonPath, value: unknown]
+
+function leavesOf(root: unknown): readonly BodyLeaf[] {
+  const out: BodyLeaf[] = []
+  const stack: BodyLeaf[] = [[[], root]]
+  for (let at = stack.pop(); at !== undefined; at = stack.pop()) {
+    const [path, value] = at
+    const keys = value !== null && typeof value === 'object' ? Object.keys(value) : []
+    if (keys.length === 0) out.push(at)
+    for (const k of keys) stack.push([[...path, k], (value as Obj)[k]])
+  }
+  return out
+}
+
+/** Path parameter, wildcard, matrix, query, fragment and escape syntax: a path without any is one literal route. */
+const isLiteralRoute = (path: string): boolean =>
+  path.startsWith('/') && ![...'{}[]()<>:*;?#%'].some(c => path.includes(c))
+
+type PlainBodyKind = 'json' | 'form'
+/** Each `Content-Type` that says only how the body is encoded, byte for byte (the last is the one `fetch` itself writes). */
+const PLAIN_CONTENT_TYPES: ReadonlyMap<string, PlainBodyKind> = new Map([
+  ['application/json', 'json'],
+  ['application/x-www-form-urlencoded', 'form'],
+  ['application/x-www-form-urlencoded;charset=UTF-8', 'form'],
+])
+/** Each `Accept` that says nothing about its sender, byte for byte: a `q=` or any other parameter can spell a secret. */
+const PLAIN_ACCEPTS: ReadonlySet<string> = new Set([
+  ...['*/*', 'application/json', 'text/plain', 'text/html'],
+])
+/** A header that says nothing about its sender; every other name, name spelling or value may be a credential. */
+function isPlainHeader(ex: ProbeWrite, name: string, value: string): boolean {
+  switch (name) {
+    case 'content-type':
+    case 'Content-Type':
+      return PLAIN_CONTENT_TYPES.has(value)
+    case 'accept':
+    case 'Accept':
+      return PLAIN_ACCEPTS.has(value)
+    case 'origin':
+    case 'Origin':
+      return value === ex.origin
+    case 'referer':
+    case 'Referer':
+      return value === `${ex.origin}/`
+    default:
+      return false
+  }
+}
+/** The body encoding that an all-plain header plane declares; `null`: none, a header that is not plain, or one sent twice. */
+function plainBodyKindOf(ex: ProbeWrite): PlainBodyKind | null {
+  const lines = Object.entries(ex.requestHeaders ?? {})
+  const names = new Set(lines.map(([name]) => name.toLowerCase()))
+  if (names.size !== lines.length || !lines.every(([k, v]) => isPlainHeader(ex, k, v))) return null
+  return PLAIN_CONTENT_TYPES.get(wireFields(ex).get('content-type') ?? '') ?? null
+}
+/** `text` is exactly the encoding of its fields: no `?` prefix, lossy byte (`%80`), spare `&` or second escape spelling. */
+const isCanonicalForm = (text: string): boolean => new URLSearchParams(text).toString() === text
+
+/**
+ * All that a request nobody signed said: the leaves of its body (`null`: it may have said more, or was signed). The
+ * host attested an anonymous sender without any credential atom; the path is the declared `route` itself; every header
+ * is plain; and the body is exactly the encoding of its one reading, as its `Content-Type` declares it, so no repeated
+ * key, rounded number, lossy byte or multipart header hides in it. The caller accounts for every leaf: nothing is
+ * assumed harmless because it is unknown.
+ */
+function bareAnonymousBody(
+  ex: ProbeWrite & { readonly armIdentity?: Readonly<HostArmIdentity> | null },
+  route: DeclaredRoute | null | undefined,
+): readonly BodyLeaf[] | null {
+  const id = ex.armIdentity
+  const isAnonymous =
+    id?.kind === 'attested' && id.principal.kind === 'anonymous' && id.atoms.length === 0
+  if (!isAnonymous || principal(ex) || fingerprint(ex) || ex.credentialCarrier) return null
+  const isRoute =
+    route?.hostVerified === true &&
+    isLiteralRoute(route.pathTemplate) &&
+    route.pathTemplate === ex.pathAndQuery &&
+    normalizeMethod(route.method) === normalizeMethod(ex.method)
+  const declared = isRoute ? plainBodyKindOf(ex) : null
+  const { body, text, observed } = sealedBody(ex)
+  if (!observed || text === null || body.kind !== declared) return null
+  switch (body.kind) {
+    case 'json':
+      return JSON.stringify(body.value) === text ? leavesOf(body.value) : null
+    case 'form':
+      return isCanonicalForm(text) ? leavesOf(body.fields) : null
+    default:
+      return assertNeverBody(body)
+  }
+}
+
+// ===== Login-stage factor mint chain (`step_up_bypass` `factor_mint_chain`) =====
+
+/** The app's own anonymous answer that issued the second factor the login probe sends. */
+export interface FactorMintChain<X extends Arm = Arm> {
+  /**
+   * The host attests that no earlier exchange of the run held the value (`issuedCredentialLinkOf`), and that the probe's
+   * field is a factor gate: it refused the host's wrong code and accepted the enrolled user's valid one.
+   */
+  readonly hostVerified: boolean
+  readonly mint: X
+  /** The declared route of the mint (`null`: no document of the target declares it). */
+  readonly route: DeclaredRoute | null
+  /** Where the login body carries the factor. */
+  readonly factorPath: JsonPath
+  /** Where the enrollment witness shows the account identifier that the host attested for the user. */
+  readonly identityPath: JsonPath
+}
+
+const FACTOR_MINT_REJECTS = {
+  factor_mint_unattested: [
+    'host_attested_factor_mint',
+    'No host-attested answer issued the factor.',
+  ],
+  factor_mint_leaf_mismatch: [
+    'issued_factor_replaces_wrong_code',
+    'The probe does not send another code in the field where the wrong code was refused.',
+  ],
+  factor_mint_carries_proof: [
+    'anonymous_mint_without_proof',
+    'The mint request may have proved something: it must be anonymous, go to a route without parameters that the ' +
+      "target's API document declares, and send the account identifier of the login alone.",
+  ],
+  factor_mint_account_mismatch: [
+    'same_account_in_enrollment_and_after_readback',
+    'The readback after the login does not show the account identifier that the enrollment witness showed.',
+  ],
+  factor_mint_not_issued: [
+    'factor_in_mint_answer',
+    'The accepted mint answer did not issue the factor before the login, in its body alone.',
+  ],
+  factor_mint_not_fresh: [
+    'factor_first_seen_in_mint_answer',
+    'Another exchange before the login held the factor, was unreadable, or reached another origin.',
+  ],
+} as const
+export type FactorMintGap = keyof typeof FACTOR_MINT_REJECTS
+export const factorMintFail = makeFail('step_up_bypass', FACTOR_MINT_REJECTS)
+
+/** A code as sent: text, or a number a form or JSON body spells the same way. */
+const codeText = (v: unknown): string =>
+  typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)) ? String(v).trim() : ''
+
+/** The ASCII letters and digits of `text`, in lower case. */
+function alphanumericsOf(text: string): string {
+  let out = ''
+  for (const c of text.toLowerCase()) if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) out += c
+  return out
+}
+
+/** `text` with each percent escape as its byte: total, unlike `decodeURIComponent`, as a page may hold a bare `%`. */
+const percentBytes = (text: string): string =>
+  text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  )
+/** {@link percentBytes} for a text that was escaped again and again (`%252D`), in one pass. */
+const nestedPercentBytes = (text: string): string =>
+  text.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  )
+/** `text` without its markup tags and comments: a page may split a code (`<b>482</b><b>913</b>`). */
+const withoutTags = (text: string): string =>
+  text
+    .split('<')
+    .map((part, i) => (i === 0 ? part : part.slice(part.indexOf('>') + 1)))
+    .join('')
+
+/** Every form in which a reader may see `text`: as sent, without tags, and with its HTML, percent and JSON escapes read. */
+function shownForms(text: string): ReadonlySet<string> {
+  const markup = [text, withoutTags(text)].flatMap(t => [t, decodeHtmlCharRefs(t, 'text')])
+  const plain = [...new Set(markup)].flatMap(t => [t, percentBytes(t), nestedPercentBytes(t)])
+  return new Set([...new Set(plain)].flatMap(t => [t, jsonUnescaped(t)]))
+}
+
+/**
+ * Veto side: `text` may show `code` to a reader, in any letter case, grouping (`AB12-CD34`) or escaping. Leading zeros
+ * count: the issuing answer holds them, so the app writes its codes as text, and a bare `1` is not the code `000001`.
+ * A code with nothing to look for reads as shown.
+ */
+export function spellsCode(text: string, code: string): boolean {
+  const needle = alphanumericsOf(code)
+  return [...shownForms(text)].some(form => alphanumericsOf(form).includes(needle))
+}
+
+/** `x` may have held `code` on any plane of its request or answer; an unrecorded plane may have held anything. */
+function mayHold(
+  x: ProbeWrite & { readonly responseHeaders?: Readonly<Record<string, string>> | null },
+  code: string,
+  av: ArmsView<ProtocolExchange>,
+): boolean {
+  const [sent, shown] = [sealedBody(x), av.response(x)]
+  if (!sent.observed || shown.kind === 'absent' || !x.requestHeaders || !x.responseHeaders)
+    return true
+  const lines = [x.requestHeaders, x.responseHeaders].flatMap(h => Object.entries(h).flat())
+  const { text, json } = shown.value
+  const bodies = [sent.text ?? '', canonicalJson(sent.value), text, canonicalJson(json)]
+  return [x.pathAndQuery, ...lines, ...bodies].some(t => spellsCode(t, code))
+}
+
+/** The account identifier that `readback` shows where the host attested the user's own (`''`: none). */
+function shownAccountOf(
+  readback: ProbeWrite,
+  chain: FactorMintChain,
+  av: ArmsView<ProtocolExchange>,
+): string {
+  const [path, shown] = [cleanPath(chain.identityPath), av.response(readback)]
+  return path && shown.kind === 'observed' ? codeText(readPath(shown.value.json, path).value) : ''
+}
+
+/** The session the login opened must be the enrolled user's: both readbacks show the same account identifier. */
+export function mintedAccountGap(
+  chain: FactorMintChain,
+  enroll: ProbeWrite,
+  after: ProbeWrite,
+  av: ArmsView<ProtocolExchange>,
+): FactorMintGap | null {
+  const enrolled = shownAccountOf(enroll, chain, av)
+  const isSame = enrolled !== '' && shownAccountOf(after, chain, av) === enrolled
+  return isSame ? null : 'factor_mint_account_mismatch'
+}
+
+/**
+ * Why `chain` does not prove that the app handed out the second factor to a caller who had proved none (`null`: it does).
+ * The mint said one thing, the account identifier, in the field where the refused login names the account. A login may
+ * ignore a field that the mint demands, so a value both requests sent (a password, a security answer) is still a proof.
+ * `prior`: every exchange that may precede the probe.
+ */
+export function factorMintGap(
+  chain: FactorMintChain | null | undefined,
+  arms: Readonly<Record<'enroll' | 'wrong' | 'probe', ProbeWrite>>,
+  prior: readonly ProbeWrite[],
+  av: ArmsView<ProtocolExchange>,
+): FactorMintGap | null {
+  const mint: ProbeWrite | null | undefined = chain?.mint
+  const path = cleanPath(chain?.factorPath)
+  if (chain?.hostVerified !== true || !mint || !path) return 'factor_mint_unattested'
+  const { enroll, wrong, probe } = arms
+  const [login, refused] = [probe, wrong].map(av.requestPayload)
+  const [code, wrongCode] = [login, refused].map(b => codeText(readPath(b, path).value))
+  if (!code || !wrongCode || code === wrongCode) return 'factor_mint_leaf_mismatch'
+  const said = bareAnonymousBody(mint, chain.route)
+  const [at, account] = said?.length === 1 ? said[0]! : [null, null]
+  const shownId = shownAccountOf(enroll, chain, av)
+  const named = leavesOf(refused).filter(([, v]) => v === account)
+  const isAccountAlone =
+    typeof account === 'string' &&
+    account.trim() !== '' &&
+    (account === principal(enroll) || account === shownId) &&
+    named.length === 1 &&
+    canonicalJson(named[0]![0]) === canonicalJson(at)
+  if (!isAccountAlone) return 'factor_mint_carries_proof'
+  const answer = av.response(mint)
+  const issued =
+    answer.kind === 'observed' &&
+    scalarLeaves(answer.value.json).some(v => codeText(v) === code) &&
+    sealedAccepted(mint, av) &&
+    !av.maySetCookie(mint) &&
+    !spellsCode(account, code)
+  const [from, to] = [targetOf(mint), targetOf(probe)]
+  const placed = spanPrecedes(enroll, mint) && spanPrecedes(mint, probe) && av.precedes(mint, probe)
+  if (!issued || !placed || !from || from.origin !== to?.origin) return 'factor_mint_not_issued'
+  const held = (x: ProbeWrite): boolean => targetOf(x)?.origin !== to.origin || mayHold(x, code, av)
+  return prior.some(x => x.exchangeId !== mint.exchangeId && held(x))
+    ? 'factor_mint_not_fresh'
+    : null
+}
 
 export interface RaceBatch {
   readonly batchId: string
