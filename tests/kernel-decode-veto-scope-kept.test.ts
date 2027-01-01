@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
+import { extractRouteTenantMarkers } from '../src/server/kernel/receipts/composite-terminal-1.ts'
 import {
   evaluateSameTenantRefusedThenDone,
   type RefusedThenDoneInput,
@@ -108,5 +109,32 @@ describe('place 5: a read address that climbs out of the team (@kernel)', () => 
   it('harmless: an address that leaves the team never confirms', () => {
     const v = judge(QUERY, CLIMBS, { '%2e%2e;': '%2e%2e;%' })
     assert.equal(v.confirmed, false, v.reason)
+  })
+
+  const at = (segment: string) =>
+    judge(CLIMB, 'clean-twin-scope-kept', { '/links/all': `/links/${segment}` })
+
+  it('genuine: an encoded slash beside a broken escape is no climb', () => {
+    assert.equal(at('50%%2Foff').confirmed, true)
+  })
+
+  it('harmless: a dot segment behind that slash is one', () => {
+    for (const s of ['50%%2F..%2F..', '50%%5C%2e%2e', '50%%2F..;a', '%u002e%u002e'])
+      assert.equal(at(s).rejectedBy, 'read_route_scope_dropped', s)
+  })
+})
+
+describe('the tenant an address names beside a broken escape (@kernel)', () => {
+  const named = (path: string) => [...extractRouteTenantMarkers(path, new Set(['acme']))]
+
+  it('an encoded slash in a file name names no tenant', () => {
+    assert.deepEqual(named('/api/exports/50%%2Facme'), [])
+    assert.deepEqual(named('/api/exports/50%%2Facme/'), [])
+  })
+
+  it('a whole segment, or one above another segment, still does', () => {
+    assert.deepEqual(named('/api/exports/%61cme;v=50%'), ['acme'])
+    assert.deepEqual(named('/api/50%%2Facme/exports'), ['acme'])
+    assert.deepEqual(named('/api/acme&/50%'), [], 'another name')
   })
 })

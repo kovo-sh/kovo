@@ -4,7 +4,8 @@
  *
  * Veto polarity throughout: the creation counts unless host order proves it came after the target, and the transcript
  * window is read in host order only (a transcript-only creation has no citation position). A broken `%` escape keeps every
- * reading a server may give it, except where a match weakens the veto (a peer's creation): there it compares as sent.
+ * reading a server may give it, except where a match weakens the veto (a peer's claim, an id the client chose): there it
+ * compares as sent. So another reading only ever adds a creation, never takes one away.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
@@ -52,8 +53,19 @@ const targetSegments = (s: ImpactStep, polarity: MatchPolarity = 'veto'): readon
 const sameSegment = (a: Segment, b: Segment): boolean => a.some(reading => b.includes(reading))
 const sameSegments = (a: readonly Segment[], b: readonly Segment[]): boolean =>
   a.length === b.length && a.every((seg, i) => sameSegment(seg, b[i]!))
-const lastIndexOfId = (segments: readonly Segment[], id: string): number =>
-  segments.findLastIndex(seg => seg.includes(id))
+/**
+ * Where the target's path may hold `id`: its last segment that names it as sent and, for a veto, also the last that names
+ * it in another reading (a later file name must not move the collection away from the real one). `-1`: nowhere.
+ */
+const idPositions = (
+  target: ImpactStep,
+  id: string,
+  polarity: MatchPolarity,
+): readonly number[] => {
+  const last = (p: MatchPolarity): number =>
+    targetSegments(target, p).findLastIndex(seg => seg.includes(id))
+  return polarity === 'credit' ? [last('credit')] : [...new Set([last('credit'), last('veto')])]
+}
 /** Every path the segments spell, a segment with fewer readings repeating its first. */
 const spelledPaths = (segments: readonly Segment[]): readonly string[] =>
   Array.from(
@@ -103,9 +115,10 @@ function writesTargetCollection(
   id: string,
   polarity: MatchPolarity,
 ): boolean {
-  const at = targetSegments(target, polarity)
-  const idAt = lastIndexOfId(at, id)
-  return sameSegments(targetSegments(w, polarity), idAt < 0 ? at : at.slice(0, idAt))
+  const [at, path] = [targetSegments(target, polarity), targetSegments(w, polarity)]
+  return idPositions(target, id, polarity).some(idAt =>
+    sameSegments(path, idAt < 0 ? at : at.slice(0, idAt)),
+  )
 }
 
 /**
@@ -126,7 +139,7 @@ function writesAncestorItem(
   ids: ObjectIdReaders,
 ): boolean {
   const at = targetSegments(target)
-  const collectionAt = lastIndexOfId(at, id) - 1
+  const collectionAt = Math.max(...idPositions(target, id, 'veto')) - 1
   const path = targetSegments(s)
   return at.some(
     (item, i) =>
@@ -172,8 +185,11 @@ function mayMintAgain(
 ): boolean {
   const roots = [...selfReadJsonReadings(w).map(ids.rootId), ...locationIds(w, ids, 'veto')]
   const at = targetSegments(target)
-  const [own, held] = [targetSegments(w).at(-1), at[lastIndexOfId(at, id) - 1]]
-  const sameName = own && held ? sameSegment(own, held) : own === held
+  const own = targetSegments(w).at(-1)
+  const sameName = idPositions(target, id, 'veto').some(idAt => {
+    const held = at[idAt - 1]
+    return own && held ? sameSegment(own, held) : own === held
+  })
   const collection = writesTargetCollection(w, target, id, 'veto')
   if (collection && roots.includes(null)) return true
   if (roots.includes(id) && (collection || sameName)) return true
@@ -184,7 +200,7 @@ function mayMintAgain(
       mayHaveLanded(s) &&
       hostOrder(s, p) !== 'before' &&
       hostOrder(w, s) !== 'before' &&
-      (requestMayNameId(s, id, ids.idsOf) ||
+      (requestMayNameId(s, id, ids.idsOf, 'veto') ||
         (roots.includes(id) && mayCascadeTo(s, target, id, ids))),
   )
 }
@@ -225,7 +241,7 @@ function mayBeFreedBefore(
       mayHaveLanded(r) &&
       !created(r) &&
       hostOrder(w, r) !== 'before' &&
-      (requestMayNameId(r, id, ids.idsOf) || mayCascadeTo(r, target, id, ids)) &&
+      (requestMayNameId(r, id, ids.idsOf, 'veto') || mayCascadeTo(r, target, id, ids)) &&
       !peers.some(p => created(p) && hostOrder(r, p) === 'before' && hostOrder(p, w) === 'before'),
   )
 }
@@ -245,7 +261,7 @@ function targetNamesId(
   return (
     (sameSegments(at, targetSegments(w)) ||
       spelledPaths(at).some(pathAndQuery => !ids.objectScoped({ pathAndQuery }))) &&
-    requestMayNameId(target, id, ids.idsOf)
+    requestMayNameId(target, id, ids.idsOf, 'veto')
   )
 }
 
@@ -273,12 +289,14 @@ export function probeCreatedTarget(
         !mayMintAgain(window, p, w, target, id, hostOrder, readers),
     )
     if (peerCreated) return false
-    if (!requestMayNameId(w, id, readers.idsOf)) return true
+    if (!requestMayNameId(w, id, readers.idsOf, 'credit')) return true
     // A client-chosen id: only a create-shaped write (never an update of an existing object), of an id no peer named
     // before or one a removal may have freed.
     return (
       createShaped(w, target, id, 'veto') &&
-      (!peers.some(p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf)) ||
+      (!peers.some(
+        p => hostOrder(w, p) !== 'before' && stepMayNameId(p, id, readers.idsOf, 'credit'),
+      ) ||
         mayBeFreedBefore(window, peers, w, target, id, hostOrder, readers))
     )
   }

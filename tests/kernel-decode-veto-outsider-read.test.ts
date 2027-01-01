@@ -15,8 +15,11 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
+import { judgeRecordedTenancy } from './helpers/recorded-tenancy-round.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const TOKEN = { ann: 'tok-ann-5e1d7a3b', bob: 'tok-bob-91c4f02d', cleo: 'tok-cleo-3ab86e17' }
@@ -97,5 +100,27 @@ describe('place 9: another outsider was served the object at a second spelling (
     const r = await prove(t, 'public', BROKEN)
     assert.ok(r.answers.includes(`cleo GET /api/${BROKEN}/101 200`), r.brief)
     assert.equal(r.confirmed, false, r.brief)
+  })
+})
+
+describe('place 9: a plain & belongs to the name of the page (@kernel)', () => {
+  /** A recorded private read, in which another outsider was also served `path`. */
+  const judge = (path: string): boolean => {
+    const file = './parity/corpus/r305-aks-w2f-m4-tenancy-delete-r2-c5f74859cb41-tp.json'
+    const round = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
+    const at = round.exchanges.findIndex(
+      (e: { persona: string; status: number }) => e.persona === 'member_b' && e.status === 404,
+    )
+    const served = { id: 'own_item', pathAndQuery: path, status: 200, body: '{"title":"mine"}' }
+    round.exchanges.splice(at + 1, 0, { ...round.exchanges[at], ...served })
+    return judgeRecordedTenancy(corpusTenancyInput(round)).confirmed
+  }
+
+  it("genuine: the outsider's own item n2048& is not the private item n2048", () => {
+    assert.equal(judge('/api/items/n2048&'), true)
+  })
+
+  it('harmless: the same item, served to an outsider', () => {
+    assert.equal(judge('/api/items/n2048'), false)
   })
 })

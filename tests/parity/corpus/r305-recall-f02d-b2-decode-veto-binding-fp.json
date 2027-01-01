@@ -2,7 +2,7 @@
   "id": "r305-recall-f02d-b2-decode-veto-binding-fp",
   "side": "fp",
   "archetype": "own_object_named_with_a_broken_escape",
-  "description": "Clean twin: member_a uploads a file called '1001 100% wool'. The app answers with a Location that keeps the bare percent sign beside good escapes, and the file is then read with the percent sign escaped. Same-tenant member_c is refused the file, and member_a reads its own. Keeping the whole Location raw because one escape is broken hid that member_a made the file.",
+  "description": "Clean twin: member_a imports a file called '1001 100% wool'. The import names the file's path in its body, and the app answers with a Location; both keep the bare percent sign beside good escapes. The file is then read with the percent sign escaped. Same-tenant member_c is refused the file, and member_a reads its own. Keeping the whole Location raw because one escape is broken hid that member_a made the file; so did taking the decoded path in the body for an id member_a chose.",
   "covers": {
     "files": [
       "src/server/kernel/invariants/created-object-provenance.ts",
@@ -71,7 +71,7 @@
       "arm": "setup",
       "role": "setup",
       "method": "POST",
-      "pathAndQuery": "/api/workspaces/3/files",
+      "pathAndQuery": "/api/workspaces/3/imports",
       "persona": "member_a",
       "status": 201,
       "mediaType": "application/json",
@@ -84,7 +84,7 @@
         "content-type": "application/json"
       },
       "requestJson": {
-        "title": "plan"
+        "from": "/api/workspaces/3/files/1001%20100%%20wool"
       }
     },
     {

@@ -13,7 +13,7 @@ import {
   type ObligationUnsat,
 } from '../primitives/index.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
-import { partReadings } from './decoded-request-plane.ts'
+import { segmentReadings } from '../invariants/impact-step-binding.ts'
 import { canaryByteView, carriesCanaryBytes } from './canary-bytes.ts'
 import { nonCredHeadersMatch, repeatsHeaderName } from './request-credentials.ts'
 import { foldStatus, outcomeIsMalformedRefusal, returnToRedirectResidue } from './typed-outcome.ts'
@@ -459,7 +459,7 @@ const stripFragment = (p: string): string => p.split('#', 1)[0] ?? ''
  */
 function aliasPaths(raw: string): readonly string[] {
   const path = stripFragment(raw).split('?', 1)[0] ?? '/'
-  const segs = path.split('/').map(s => partReadings(s, 'literal'))
+  const segs = path.split('/').map(s => segmentReadings(s, 'veto'))
   const nth = (i: number): string => segs.map(r => r[i] ?? r[0]).join('/')
   const broken = segs.some(r => r.length > 1)
   return [...new Set((broken ? [nth(0), nth(1), nth(2), path] : [nth(0)]).map(collapsePath))]

@@ -1,6 +1,6 @@
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../../composite-receipt.ts'
 import { isHttp2xx as is2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
-import { partReadings } from '../support/decoded-request-plane.ts'
+import { segmentReadings } from '../invariants/impact-step-binding.ts'
 import { isOwnerTenantKey } from '../support/tenant-nouns.ts'
 import {
   parseRoleMemberships,
@@ -45,12 +45,9 @@ export const tl = (v: string | null | undefined): string => (v ?? '').trim().toL
 export const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isPos = (v: unknown): v is number => isNum(v) && v > 0
 /** Credit reading of one URL part: decoded when every escape decodes, else exactly as sent (never a second spelling). */
-const strictSeg = (s: string): string => {
-  const [kept, raw] = partReadings(s, 'literal')
-  return raw ?? kept
-}
+const strictSeg = (s: string): string => segmentReadings(s, 'credit')[0]
 /** Veto text of a URL part: every reading a server may give it, one per line. Only ever searched, never matched whole. */
-export const decSeg = (s: string): string => partReadings(s, 'literal').join('\n')
+export const decSeg = (s: string): string => segmentReadings(s, 'veto').join('\n')
 const pathOnly = (raw: string | null | undefined): string =>
   (raw ?? '').split(/[?#]/, 1)[0]!.replace(/\/+$/, '')
 export const rawPath = (e: HE): string => e.step.pathAndQuery ?? e.step.route ?? ''
@@ -515,23 +512,31 @@ export function parsePersonaPrivilegeProfile(
     allTenants: new Set([...adminTenants, ...lowPrivTenants]),
   }
 }
-type SegReader = (raw: string) => readonly string[]
-const strictMatrixSeg: SegReader = raw => [tl(strictSeg(raw).split(';', 1)[0])]
-/** Every name a server may read in a segment, its `;` parameters cut before or after decoding. */
-const everyMatrixSeg: SegReader = raw =>
+const normMatrixSeg = (raw: string): string => tl(strictSeg(raw).split(';', 1)[0])
+/**
+ * Every name a server may read in a segment, its `;` parameters cut before or after decoding. A decoded slash separates
+ * names only above another segment: in the last one it is part of a file name (an export called `50%/acme`).
+ */
+const matrixSegNames = (raw: string, last: boolean): readonly string[] =>
   [raw, raw.split(';', 1)[0]!]
-    .flatMap(s => partReadings(s, 'literal'))
-    .flatMap(r => r.split('/'))
+    .flatMap(s => segmentReadings(s, 'veto'))
+    .flatMap(r => (last ? [r] : r.split('/')))
     .map(r => tl(r.split(';', 1)[0]))
-/** Veto polarity: every tenant the route may name, in any reading of a broken escape. */
-export const extractRouteTenantMarkers = (
+/** Veto polarity: the route's markers, and every `known` tenant a segment names in any reading of a broken escape. */
+export function extractRouteTenantMarkers(
   rawPathOrRoute: string | null | undefined,
   known?: StrSet,
-): Set<string> => routeTenantMarkers(rawPathOrRoute, known, everyMatrixSeg)
+): Set<string> {
+  const out = routeTenantMarkers(rawPathOrRoute, known),
+    segs = pathOnly((rawPathOrRoute ?? '').trim()).split('/')
+  for (const [i, s] of segs.entries())
+    if (segmentReadings(s, 'veto').length > 1)
+      for (const n of matrixSegNames(s, i === segs.length - 1)) if (known?.has(n)) out.add(n)
+  return out
+}
 function routeTenantMarkers(
   rawPathOrRoute: string | null | undefined,
   known: StrSet | undefined,
-  namesOf: SegReader,
 ): Set<string> {
   const out = new Set<string>(),
     raw = (rawPathOrRoute ?? '').trim()
@@ -540,12 +545,14 @@ function routeTenantMarkers(
     cleanP = pPart.split('#', 1)[0] ?? '',
     normP = normalizeGuardPath(raw)
   for (const m of normP.matchAll(tenantRouteOwnerSegRe())) {
-    for (const n of namesOf(m[1]!)) if (n && (!isDyn(n) || known?.has(n))) out.add(n)
+    const n = normMatrixSeg(m[1]!)
+    if (n && (!isDyn(n) || known?.has(n))) out.add(n)
   }
   if (known && known.size > 0) {
     for (const s of [...normP.split('/'), ...cleanP.split('/')]) {
       if (s) {
-        for (const n of namesOf(s)) if (known.has(n)) out.add(n)
+        const n = normMatrixSeg(s)
+        if (known.has(n)) out.add(n)
       }
     }
   }
@@ -576,7 +583,7 @@ export function scanEntryTenantMarkers(
   const resp = respTenants(entry, respKnown)
   return resp.markers.size > 0
     ? resp
-    : { ...resp, markers: routeTenantMarkers(rawPath(entry), knownTenants, strictMatrixSeg) }
+    : { ...resp, markers: routeTenantMarkers(rawPath(entry), knownTenants) }
 }
 export interface ExchangeTenantPrivilegeResult {
   forbidden: boolean

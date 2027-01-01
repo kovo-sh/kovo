@@ -9,7 +9,6 @@ import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { TimelineEpoch } from '../evidence-view/types.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
-import { partReadings } from '../support/decoded-request-plane.ts'
 import { stepHostOrder, type ClockedStep } from '../support/host-order.ts'
 import { credentialCustodyKey } from '../support/resource-identity.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
@@ -26,6 +25,7 @@ import {
   sameImpactPrincipal,
   sameImpactTarget,
   sameReadTarget,
+  segmentReadings,
 } from './impact-step-binding.ts'
 import { orderDomains, type OrderStep } from './impact-step-custody.ts'
 
@@ -321,7 +321,10 @@ export function requestCarriesValue(control: RequestStep, values: readonly strin
     text,
     normalizedReadTarget(control).split('?')[1] ?? '',
     ...leaves.filter(l => typeof l === 'string'),
-  ].flatMap(part => [part, ...[part, ...fields(part)].flatMap(p => partReadings(p, 'form'))])
+  ].flatMap(part => [
+    part,
+    ...[part, ...fields(part)].flatMap(p => segmentReadings(p.replaceAll('+', ' '), 'veto')),
+  ])
   const lossy = leaves.filter(l => typeof l === 'number')
   return values.some(
     v =>
@@ -526,7 +529,8 @@ type RemovalInput<S> = {
  * credential custody (`sameCredentialReader`: label plus recorded credential custody) (`seen`), and no 2xx serving the
  * object by anyone after the probe contradicts it (`contradicted`). The lookup binds by `sameImpactPrincipal` first so
  * a pre-probe 404 under a rotated session, extra cookie, or repeated header name is never skipped over to a stale 2xx
- * (R3-05 monotonic tightening). A not-found the reader always got, or already got before the probe, is no deletion.
+ * (R3-05 monotonic tightening). A 2xx that serves the object only in another reading of a broken `%` escape is still
+ * judged as a removal, and contradicts it. A not-found the reader always got, or already got before the probe, is no deletion.
  * A read that is no removal readback is `removal: false`.
  */
 function removalReadback<S extends RecordStep & BindingStep & { readonly id: string }>(
@@ -544,7 +548,7 @@ function removalReadback<S extends RecordStep & BindingStep & { readonly id: str
     del = probe.method.toUpperCase() === 'DELETE'
   if (
     !outcomeIsNotFound(foldStatus(read.status)) &&
-    !(del && isHttp2xx(read.status) && !serves(read, 'veto'))
+    !(del && isHttp2xx(read.status) && !serves(read, 'credit'))
   )
     return { removal: false, seen: true, contradicted: false }
   const prior = log
