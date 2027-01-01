@@ -53,7 +53,6 @@ export const ridesOwnSession = (req: BrokerHttpRequest): boolean =>
   req.hostCookieSlotSwap === undefined &&
   req.hostOnlyVaultAtom === undefined &&
   req.hostOmitCredentialAtoms === undefined &&
-  req.hostOmitCookieValues === undefined &&
   req.pinnedJarSnapshot === undefined &&
   req.frozenForkFromJarId === undefined
 
