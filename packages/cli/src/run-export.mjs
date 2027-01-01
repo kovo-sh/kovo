@@ -133,7 +133,7 @@ function copyLines(copies, gaps) {
  * @returns {{ account: object | null, lines: string[] }} `account`: as the server stores it (`src/shared/unfinished-checks.ts`)
  */
 function unfinishedChecks({ run, unfinishedNote }) {
-  if (run.status !== 'complete') return { account: null, lines: [] }
+  if (run.status !== 'complete' && run.status !== 'completed') return { account: null, lines: [] }
   if (run.unfinishedChecks === undefined)
     return { account: { kind: 'not_recorded' }, lines: ['This Kovo server did not say whether all checks could be finished.'] }
   return { account: run.unfinishedChecks, lines: typeof unfinishedNote === 'string' ? [unfinishedNote] : [] }
