@@ -27,13 +27,14 @@ import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { waitClip } from './_gates.ts'
 import { settle } from '../helpers/ui-settle.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
+import { chooseLocalLab, mountOpenProjectSource } from '../helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const CI_MULT = process.env.CI ? 2 : 1
 const HOOK_TIMEOUT_MS = 90_000 * CI_MULT
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 
-const ORIGIN = 'https://shop.proof-trust.example'
+const ORIGIN = 'https://shop.proof-trust.localhost'
 /** Exchange ids are validated as UUIDs by `readExchange`. */
 const EX_ROOT = 'fd44fd44-0000-4000-8000-000000000000'
 const EX_CITED = 'fd44fd44-0000-4000-8000-000000000001'
@@ -538,8 +539,10 @@ describe('finding proof trust: patch diff before approve, honest cURL, provenanc
       await waitHydrated(page).catch(() => undefined)
       await page.getByLabel('Project name').fill('Proof trust')
       await page.getByLabel('Sites').fill(ORIGIN)
+      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 20_000 * CI_MULT })
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible' })

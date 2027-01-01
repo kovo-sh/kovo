@@ -29,6 +29,8 @@ import type { SecureContext, TLSSocket } from 'node:tls'
 import { labVendorEndpoint } from '../../../domain.ts'
 import type { LabVendorRoutes } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { err, flatMapResult, isErr, ok, tryResultAsync } from '../../core/fx/result.ts'
+import type { Result } from '../../core/fx/result.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
@@ -235,16 +237,24 @@ function writeRefusal(res: ServerResponse, code: LabVendorRefusal, reason: strin
   res.end(reason)
 }
 
-/** The request body (bounded by the vendor hop's physical byte ceiling), or `null` when it exceeds it. */
-async function readBody(req: IncomingMessage): Promise<Buffer | null> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    size += chunk.length
-    if (size > BROKER_RESPONSE_BODY_HARD_MAX_BYTES) return null
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks)
+/** The request body, bounded by the vendor hop's physical byte ceiling. `client_left`: its connection ended before the body did. */
+async function readBody(
+  req: IncomingMessage,
+): Promise<Result<Buffer, 'request_too_large' | 'client_left'>> {
+  const read = await tryResultAsync(
+    async () => {
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of req as AsyncIterable<Buffer>) {
+        size += chunk.length
+        if (size > BROKER_RESPONSE_BODY_HARD_MAX_BYTES) return err('request_too_large' as const)
+        chunks.push(chunk)
+      }
+      return ok(Buffer.concat(chunks))
+    },
+    () => 'client_left' as const,
+  )
+  return flatMapResult(read, body => body)
 }
 
 async function relayRequest(
@@ -268,8 +278,10 @@ async function relayRequest(
     res.end('Misdirected request.')
     return
   }
-  const body = await readBody(req)
-  if (body === null) {
+  const read = await readBody(req)
+  if (isErr(read)) {
+    // Nobody is there to answer, and Kovo refused nothing.
+    if (read.error === 'client_left') return
     options.onRefused(url, 'request_too_large')
     writeRefusal(
       res,
@@ -278,6 +290,7 @@ async function relayRequest(
     )
     return
   }
+  const body = read.value
   const headers = new Map<string, string>()
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined) continue

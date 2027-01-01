@@ -12,6 +12,7 @@ import { spawnKovoServer } from './helpers/kovo-server.ts'
 import type { KovoServerProcess } from './helpers/kovo-server.ts'
 import { runModeOf } from '../src/components/run-state.ts'
 import { seedEnabledModelProfile } from './helpers/seed-model-profile.ts'
+import { chooseLocalLab, mountOpenProjectSource } from './helpers/ui-lab-project.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 // The Scope Review sheet is split across consent.tsx + its scope-card / scope-model siblings.
@@ -134,7 +135,7 @@ function build27Candidates() {
   prefixes.forEach((sub, idx) => {
     out.push({
       id: `cand-1p-${idx + 1}`,
-      origin: idx === 0 ? 'https://acme-saas.example' : `https://${sub}.acme-saas.example`,
+      origin: idx === 0 ? 'https://acme-saas.localhost' : `https://${sub}.acme-saas.localhost`,
       source: idx < 3 ? 'Project seed' : 'phase0_subdomain_discovery',
       thirdParty: false,
     })
@@ -142,7 +143,7 @@ function build27Candidates() {
   thirdPartyPrefixes.forEach((entry, idx) => {
     out.push({
       id: `cand-3p-${idx + 1}`,
-      origin: `https://${entry.sub}.acme-saas.example`,
+      origin: `https://${entry.sub}.acme-saas.localhost`,
       source: 'phase0_subdomain_discovery',
       thirdParty: true,
       dnsSource: { externalAliases: [entry.cname] },
@@ -306,7 +307,8 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
       })
       await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor({ state: 'visible', timeout: 15_000 })
       await page.getByLabel('Project name').fill('Acme SaaS Sticky Scope')
-      await page.getByLabel('Sites').fill('https://acme-saas.example\nhttps://api.acme-saas.example\nhttps://auth.acme-saas.example')
+      await page.getByLabel('Sites').fill('https://acme-saas.localhost\nhttps://api.acme-saas.localhost\nhttps://auth.acme-saas.localhost')
+      await chooseLocalLab(page)
       await page.getByRole('button', { name: 'Create project', exact: true }).click()
       await page.waitForURL(/\/projects\/[a-f0-9-]+/, { timeout: 15_000 })
       const projectMatch = /\/projects\/([a-f0-9-]+)/.exec(page.url())
@@ -314,6 +316,7 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
       projectId = projectMatch[1]
 
       // 2. Start a new run with the default Supervised Scan goal (lands in review/waiting)
+      mountOpenProjectSource(kovo.dataDir, page)
       await page.getByRole('button', { name: 'New run', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -445,7 +448,7 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
       const checkDynamicSummary = async (page: Page) => {
         await page.setViewportSize({ width: 1280, height: 720 })
         await page.goto(`${origin}/runs/${runId}`, { waitUntil: 'networkidle' })
-        await page.getByRole('checkbox', { name: 'Include admin.acme-saas.example' }).uncheck()
+        await page.getByRole('checkbox', { name: 'Include admin.acme-saas.localhost' }).uncheck()
         assert.equal((await page.getByTestId('consent-subtitle').innerText()).trim(), '27 candidate hosts found · 23 selected')
         assert.equal((await page.getByTestId('consent-bar-summary').innerText()).trim(), '23 hosts · Supervised · Ask before risky actions')
 
@@ -462,7 +465,7 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
       const checkResetHostsUndo = async (page: Page) => {
         await page.setViewportSize({ width: 1280, height: 720 })
         await page.goto(`${origin}/runs/${runId}`, { waitUntil: 'networkidle' })
-        const adminBox = page.getByRole('checkbox', { name: 'Include admin.acme-saas.example' })
+        const adminBox = page.getByRole('checkbox', { name: 'Include admin.acme-saas.localhost' })
         await adminBox.uncheck()
         await page.getByLabel('Approval policy').selectOption('strict')
         assert.equal((await page.getByTestId('consent-bar-summary').innerText()).trim(), '23 hosts · Supervised · Approve every write')
@@ -522,7 +525,7 @@ describe('Scope Review (consent.tsx) — Option 1 Sticky Action Bar & Compact He
         assert.equal(colors.actual, colors.expected, 'Footer note must use the warn-text token')
         if (captureDir) {
           // Keyboard focus on a host checkbox (ring must be fully visible) + footer note, light and dark.
-          await page.getByRole('checkbox', { name: 'Include api.acme-saas.example' }).focus()
+          await page.getByRole('checkbox', { name: 'Include api.acme-saas.localhost' }).focus()
           await page.keyboard.press('Space')
           await page.keyboard.press('Space')
           for (const theme of ['light', 'dark'] as const) {

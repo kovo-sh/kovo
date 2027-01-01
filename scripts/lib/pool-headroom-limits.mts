@@ -5,7 +5,7 @@
 import { GATE_CORES_RESERVED_REASON } from './pool-gate-core-reserve.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 import { HEAVY_RAMP_MS } from './pool-heavy-procs.mjs'
-import { JOB_PROFILES, NODE_GATE_RUNNING_REASON } from './pool-profiles.mjs'
+import { JOB_PROFILES } from './pool-profiles.mjs'
 
 export const MIN_HEADROOM = 0.15
 /**
@@ -76,7 +76,6 @@ export const TRANSIENT_REFUSAL_REASONS: readonly string[] = Object.freeze([
   'containers_saturated',
   'gates_saturated',
   GATE_CORES_RESERVED_REASON,
-  NODE_GATE_RUNNING_REASON,
   SCAN_RUNNING_REASON,
   'not_online:draining',
   GATE_HOST_UNHEALTHY_REASON,
@@ -126,7 +125,6 @@ export const CAPACITY_WAIT_REASONS: readonly string[] = Object.freeze([
   'nodes_unavailable',
   'gates_saturated',
   GATE_CORES_RESERVED_REASON,
-  NODE_GATE_RUNNING_REASON,
   GATE_PRIORITY_REASON,
 ])
 /** The decision fields a refusal is judged by. */
