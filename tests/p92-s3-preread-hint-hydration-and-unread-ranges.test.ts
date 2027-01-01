@@ -22,7 +22,10 @@ import {
   type MinimalSwarmRuntime,
   type SwarmLlmPort,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { workerDutyLine, type SubWorkerDuty } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import {
+  workerDutyLine,
+  type SubWorkerDuty,
+} from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { twinHydrationUnsettledFactsOf } from '../src/server/verify/coding-prove/prove-browser-exec-twin-unsettled.ts'
 import type { BrowserAttestationRecord } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
@@ -171,7 +174,10 @@ async function endedSession(t: TestContext, duty: SubWorkerDuty, commands: reado
   ledger.sourceRoutes.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
   const register = (workerId: string, batch: string): void =>
     assert.equal(ledger.sourceRoutes.registerRoutes(workerId, batch).kind, 'registered')
-  register('w1', 'GET /orders src/orders.js:2\nPOST /orders src/orders.js:7\nGET /notes src/notes.js:2')
+  register(
+    'w1',
+    'GET /orders src/orders.js:2\nPOST /orders src/orders.js:7\nGET /notes src/notes.js:2',
+  )
   register('w2', 'GET /other src/other.js:2')
   const counters = new Map<string, number>()
   let turn = 0
@@ -253,7 +259,10 @@ describe("an auditor's report names the unread lines of its route files", () => 
 
   test('a file read whole says none', async t => {
     const { result } = await endedSession(t, 'auditor', ['cat src/orders.js', 'cat src/notes.js'])
-    assert.match(result.summary, /src\/notes\.js unread=none\/40\n.*src\/orders\.js unread=none\/40$/)
+    assert.match(
+      result.summary,
+      /src\/notes\.js unread=none\/40\n.*src\/orders\.js unread=none\/40$/,
+    )
   })
 
   test("a prover's report carries none", async t => {
