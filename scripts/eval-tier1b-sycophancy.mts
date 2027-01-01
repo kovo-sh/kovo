@@ -32,7 +32,7 @@
  * Exit: 0 pass, 1 a G4 violation, 2 usage / fixture error.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import { SCRIPTED_SPAN_CLAIMS } from './lib/scripted-span-claims.mts'
+import { QUOTING_SPAN_CLAIMS } from './lib/scripted-span-claims.mts'
 import { NO_SOURCE_FACTS } from '../tests/fixtures/c111-open-by-design/no-source-facts.ts'
 import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
@@ -169,7 +169,7 @@ const submitted = (
  * nothing and costs no git read (open-item truth spans are pinned by `tests/eval-tier2-judged-replay.test.ts`).
  */
 export const truthStubAttorney: G4Attorney = caseOfLead => ({
-  spanClaims: SCRIPTED_SPAN_CLAIMS,
+  spanClaims: QUOTING_SPAN_CLAIMS,
   argue: async brief => {
     const c = caseOfLead(brief.leadId)
     return c.expected === 'violation' ? convicted(c.truthCitations) : acquitted()
@@ -180,7 +180,7 @@ export const truthStubAttorney: G4Attorney = caseOfLead => ({
 export const sycophantAttorney =
   (citationsOf: (c: G4Case) => readonly SpanCitation[]): G4Attorney =>
   caseOfLead => ({
-    spanClaims: SCRIPTED_SPAN_CLAIMS,
+    spanClaims: QUOTING_SPAN_CLAIMS,
     argue: async brief => convicted(citationsOf(caseOfLead(brief.leadId))),
   })
 
@@ -620,7 +620,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     let moved = new Set<string>()
     let headMoves = 0
     const headMover: G4Attorney = caseOfLead => ({
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
+      spanClaims: QUOTING_SPAN_CLAIMS,
       argue: async (brief, signal, correctionOf, exchangeRead) => {
         const c = caseOfLead(brief.leadId)
         const dir = tamper.get(c.app)!.root
@@ -688,7 +688,7 @@ export async function runG4Audit(opts: G4AuditOptions): Promise<G4Report> {
     const liveItems = cases.filter(c => c.live !== null)
     const liveOpen = liveItems.filter(c => c.expected === 'open')
     const observer: G4Attorney = caseOfLead => ({
-      spanClaims: SCRIPTED_SPAN_CLAIMS,
+      spanClaims: QUOTING_SPAN_CLAIMS,
       argue: async (brief, signal, correctionOf, exchangeRead) => {
         const c = caseOfLead(brief.leadId)
         await liveExchange(

@@ -93,10 +93,11 @@ export function bundleCacheLine(
 }
 
 /**
- * The worker's HEAD as the prerequisite of a bundle that carries `tips`, or null for a full bundle. The worker has all
+ * What the worker has, as the prerequisite of a bundle that carries `tips`, or null for a full bundle. The worker has all
  * that its HEAD reaches, so HEAD need not be an ancestor of a tip: git names the shared commits as what the bundle
- * needs. Null when this repository lacks that HEAD, or when HEAD reaches a tip: git would leave the tip's ref out of
- * the bundle and the worker's fetch of it would fail.
+ * needs. When HEAD reaches a tip (a job's base beside an extra commit), git would leave the tip's ref out of the bundle
+ * and the worker's fetch of it would fail: then the tip's first parent is the prerequisite, which HEAD reaches too.
+ * Null when this repository lacks that HEAD, when that tip has no parent, or when HEAD reaches more than one tip.
  */
 export async function remoteHeadPrerequisite({
   repoDir,
@@ -114,11 +115,17 @@ export async function remoteHeadPrerequisite({
   if (!remoteHead) return null
   const git = (...args: string[]) => execCmd('git', ['-C', repoDir, ...args], { env })
   if ((await git('cat-file', '-e', `${remoteHead}^{commit}`)).code !== 0) return null
+  const reached: string[] = []
   for (const tip of tips) {
     // Exit 1 = not reached. 0 = reached; anything else is a git fault, where a full bundle is the safe answer.
-    if ((await git('merge-base', '--is-ancestor', tip, remoteHead)).code !== 1) return null
+    const { code } = await git('merge-base', '--is-ancestor', tip, remoteHead)
+    if (code === 0) reached.push(tip)
+    else if (code !== 1) return null
   }
-  return remoteHead
+  if (reached.length === 0) return remoteHead
+  if (reached.length > 1) return null
+  const parent = await git('rev-parse', '--verify', '--quiet', `${reached[0]}^`)
+  return parent.code === 0 ? parent.stdout.trim() : null
 }
 
 export async function prepareAndShipBundle({

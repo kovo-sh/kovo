@@ -613,7 +613,7 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
     wireBinding: stampWireCsrfBinding({
       ...{ jar, token, outgoingCookies: hop.outgoingCookies, vaultCookies: hop.vaultCookies },
       ...{ injectedHeaderName: injectedHeaderName ?? null },
-      ...{ headerValue: token.value, carrierField: field?.name ?? null },
+      ...{ headerValue: token.value, decodeToken: decode, carrierField: field?.name ?? null },
       before: { body: echoedBody, multipartParts, contentType: contentTypeBefore },
       after: {
         ...{

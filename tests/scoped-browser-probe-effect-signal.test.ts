@@ -38,15 +38,15 @@ describe('evaluatePostMessageCanaryEffect', () => {
   test('unchanged or shrinking counts never trigger', () => {
     const unchanged = evaluatePostMessageCanaryEffect({
       origin: UNTRUSTED,
-      before: { dom: 2, sinks: 1 },
-      after: { dom: 2, sinks: 1 },
+      before: { dom: 2, sinks: 1, unreadSinks: 0 },
+      after: { dom: 2, sinks: 1, unreadSinks: 0 },
     })
     assert.equal(unchanged.triggered, false)
     assert.match(unchanged.detail ?? '', /no observed effect/)
     const shrinking = evaluatePostMessageCanaryEffect({
       origin: UNTRUSTED,
-      before: { dom: 3, sinks: 2 },
-      after: { dom: 1, sinks: 0 },
+      before: { dom: 3, sinks: 2, unreadSinks: 0 },
+      after: { dom: 1, sinks: 0, unreadSinks: 0 },
     })
     assert.equal(shrinking.triggered, false)
   })
@@ -54,8 +54,8 @@ describe('evaluatePostMessageCanaryEffect', () => {
   test('a new DOM occurrence of the canary triggers', () => {
     const effect = evaluatePostMessageCanaryEffect({
       origin: UNTRUSTED,
-      before: { dom: 0, sinks: 0 },
-      after: { dom: 1, sinks: 0 },
+      before: { dom: 0, sinks: 0, unreadSinks: 0 },
+      after: { dom: 1, sinks: 0, unreadSinks: 0 },
     })
     assert.equal(effect.triggered, true)
     assert.match(effect.detail ?? '', /1 new DOM occurrence\(s\), 0 new sink trace\(s\)/)
@@ -64,8 +64,8 @@ describe('evaluatePostMessageCanaryEffect', () => {
   test('a new sink trace carrying the canary triggers', () => {
     const effect = evaluatePostMessageCanaryEffect({
       origin: UNTRUSTED,
-      before: { dom: 1, sinks: 0 },
-      after: { dom: 1, sinks: 2 },
+      before: { dom: 1, sinks: 0, unreadSinks: 0 },
+      after: { dom: 1, sinks: 2, unreadSinks: 0 },
     })
     assert.equal(effect.triggered, true)
     assert.match(effect.detail ?? '', /0 new DOM occurrence\(s\), 2 new sink trace\(s\)/)
@@ -200,8 +200,8 @@ describe('assembleProbeVisitResult postMessage verdict', () => {
       resultInput(
         snapshotWith([handler], {
           origin: UNTRUSTED,
-          before: { dom: 0, sinks: 0 },
-          after: { dom: 0, sinks: 0 },
+          before: { dom: 0, sinks: 0, unreadSinks: 0 },
+          after: { dom: 0, sinks: 0, unreadSinks: 0 },
         }),
       ),
     )
@@ -215,8 +215,8 @@ describe('assembleProbeVisitResult postMessage verdict', () => {
       resultInput(
         snapshotWith([{ ...handler, previewTruncated: true, sourceChars: 4_000 }], {
           origin: UNTRUSTED,
-          before: { dom: 0, sinks: 0 },
-          after: { dom: 1, sinks: 0 },
+          before: { dom: 0, sinks: 0, unreadSinks: 0 },
+          after: { dom: 1, sinks: 0, unreadSinks: 0 },
         }),
       ),
     )

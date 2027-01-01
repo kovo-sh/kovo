@@ -41,7 +41,7 @@ import {
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
-import { addNamedAddresses, namedOrigins } from './lab-address.mjs'
+import { namedOrigins } from './lab-address.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
@@ -76,7 +76,7 @@ import { failed } from './lab-boot-result.mjs'
 import { planTransparentMode } from './lab-ca.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
 import { clerkWebhookProblem, forgottenClerkUsers, noteNewData } from './lab-clerk-events.mjs'
-import { clerkSignIn, noteClerkStart, noteClerkStarted, registerLabSignIn, tellClerkOrigin } from './lab-clerk.mjs'
+import { clerkSignIn, noteClerkStart, noteClerkStarted, registerLabSignIn } from './lab-clerk.mjs'
 import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { forgetEndedSessions } from './lab-down.mjs'
@@ -86,10 +86,10 @@ import { askComposeVersion, labAlias, labHost, labHosts, labProjectName } from '
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { labFilesOutside } from './lab-file-reads.mjs'
-import { oldBetterAuthWarnings } from './lab-installed-library.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
+import { foundInFiles, foundRunning, gatewayOf, wrongNamesInLogs, wrongNameWarnings } from './lab-found-again.mjs'
 import { readLabModel } from './lab-model.mjs'
-import { foreignAddresses, foreignRefusal, labOrigin, readNamedLab, unusedOwnNames } from './lab-own-names.mjs'
+import { foreignAddresses, foreignRefusal, labOrigin, readNamedLab } from './lab-own-names.mjs'
 import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
 import {
   consentedKovoContainer,
@@ -113,7 +113,6 @@ import {
   liveModelKeysText,
   notCoveredReports,
   scrubLabSecrets,
-  withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
 import { awaitLabelledOneShots, labelledOneShots } from './lab-oneshot.mjs'
 import { onceSeedProblem, settleOnceSeeds } from './lab-seed-once.mjs'
@@ -124,23 +123,22 @@ import { missingServiceImages, pullServiceImages } from './lab-service-images.mj
 import { probeSignInService } from './lab-sign-in-checks.mjs'
 import { eventsNotTaken } from './lab-sign-in-events.mjs'
 import {
-  checkServicesLab, serviceDownloads, serviceReports, serviceWarnings, withServiceFiles, withServiceRoutes, withSignInServices,
+  checkServicesLab, serviceDownloads, serviceReports, withServiceFiles, withServiceRoutes, withSignInServices,
 } from './lab-sign-in-services.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
 import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { forgetStanding, savedLabEntry, saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
-  labIssuerHosts, planLabIdp, probeLabIdp, signInAddressProblem, signInReports, signInRoutes, signInWarnings,
+  labIssuerHosts, planLabIdp, probeLabIdp, signInAddressProblem, signInReports, signInRoutes,
 } from './lab-idp.mjs'
 import { labFirestore } from './lab-firebase.mjs'
-import { firestoreEmptied, firestoreGateway, stopHalfFirestore } from './lab-firestore.mjs'
-import { gatewayWarnings } from './lab-gateway-accounts.mjs'
+import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
 import { saveFirestore } from './lab-firestore-save.mjs'
 import { EMULATOR_ADDRESS, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
-  supabaseGateway, withSupabaseCallback,
+  withSupabaseCallback,
 } from './lab-supabase.mjs'
 import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { SUPABASE_DB } from './lab-supabase-names.mjs'
@@ -149,7 +147,6 @@ import {
   bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
 } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { wrongNames, wrongNamesText } from './lab-wrong-names.mjs'
 import { mayRunHere, placeToStart, startApart, stopLedElsewhere } from './nested-labs.mjs'
 import { listsLabAccounts } from './persona-add-lab-accounts.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
@@ -251,15 +248,12 @@ async function bootAndReport(ctx, input) {
   const egressed = { blockedHosts, baseImageRegistries: registries, credentialChecks, buildHosts }
   const reported =
     result.kind === 'ready'
-      ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings, ...(wrong === '' ? [] : [wrongNameWarning(wrong)])] }
+      ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings, ...wrongNameWarnings(wrong)] }
       : { ...result, ...egressed, hint: result.hint + note }
   const scrubbed = scrubLabSecrets(reported, bootSecrets(secrets))
   // Not scrubbed: it holds the lab's own names alone, and `.kovo/.env` can have the wrong one as a value.
   return scrubbed.kind === 'failed' && wrong !== '' ? { ...scrubbed, hint: `${scrubbed.hint} ${wrong}` } : scrubbed
 }
-
-/** @param {string} message @returns {import('./lab-wrong-names.mjs').WrongNameWarning} */
-const wrongNameWarning = message => ({ code: 'secure_name_between_containers', message })
 
 /**
  * @param {LabCtx} ctx @param {LabBootInput} input
@@ -346,6 +340,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (policy.kind === 'refused') return refuse(failed('validate', 'compose_file', policy.services, policy.hint))
   const liveInModel = liveModelKeysText(model)
   if (liveInModel !== null) return failed('validate', 'compose_file', [], liveInModel)
+  const inFiles = await foundInFiles(git, { repo: repoDir, model, names: file.names, signIn: signInFile, signInServices, form: naming.form })
   const strict = checkServicesLab(signInServices, model, hostOf)
   if (strict.kind === 'refused') return refuse(failed('validate', 'compose_file', strict.services, strict.hint))
   const misnamed = signInAddressProblem(signInFile, model)
@@ -522,11 +517,8 @@ async function bootLab(ctx, input, secrets, egress) {
   // After that stop: what the old containers said last is not of this start.
   const boot = { project, before, since: await engineTime(engine) }
   if (naming.form === 'secure')
-    egress.wrongNames = async () => {
-      const tailOf = await logsOfStart(engine, boot, lab)
-      const logs = Object.keys(model.services).map(async service => ({ service, lines: await tailOf(service) }))
-      return wrongNamesText(wrongNames(project, Object.keys(full.model.services), await Promise.all(logs)))
-    }
+    egress.wrongNames = () =>
+      wrongNamesInLogs(engine, { project, boot, lab, own: Object.keys(model.services), all: Object.keys(full.model.services) })
   const upLab = tellingStops(lab, project, old => (old === null ? input.onProgress(starting) : sayWaiting(`waiting for ${old} to stop`)))
   if (again.kind !== 'none') input.onProgress(starting)
   await stopHalfFirestore(engine, project, override)
@@ -701,9 +693,7 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   stage('registering the lab with Kovo')
-  // A project has one gateway, and Supabase's comes first.
-  const gateway = supabase.kind === 'off' && firestore.kind === 'on'
-    ? firestoreGateway(firestore.projectId, hostOf) : supabaseGateway(repoDir, supabase)
+  const gateway = gatewayOf(repoDir, supabase, firestore, hostOf)
   const lent = { model, root: labRoot, project, form: naming.form, entry: { service, network: network.name, alias, origin } }
   const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), gateway, namedOrigins(lent))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
@@ -715,7 +705,6 @@ async function bootLab(ctx, input, secrets, egress) {
     const provider = await registerLabSignIn(input.rpc, registered.projectId, signIn)
     if (provider.kind === 'failed') return failed('register', 'kovo', [], redactText(provider.reason))
   }
-  const clerkWarnings = await tellClerkOrigin(input.fetch, clerk, origin)
   const database = await labDatabase(engine, input.rpc, {
     project, projectId: registered.projectId, origin, entry: service, model, notApp: sidecars,
     supabaseDb: supabase.kind === 'on' ? SUPABASE_DB : null,
@@ -746,20 +735,16 @@ async function bootLab(ctx, input, secrets, egress) {
   writeLabRecord(input.home, project, record)
 
   const services = readyServices(await serviceStates(lab))
-  const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
-  const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
-  const { projectId, oldGateway, taken } = registered
-  const ofGateway = await gatewayWarnings(ctx, input.rpc, { repo: repoDir, projectId, origin, gateway, oldGateway, taken })
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
   const emptied = await firestoreEmptied(engine, { project, override, attempt: 'boot', before })
+  const running = await foundRunning(ctx, engine, input, {
+    home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir, clerk, lent, gateway, stand: async () => registered,
+  })
   const unsaved = firestore.kind === 'on' ? await saveFirestore(engine, project, firestore.projectId, EMULATOR_ADDRESS) : []
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
-    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile),
-    ...serviceWarnings(signInServices, naming.form), ...addressed, ...ofGateway, ...lost, ...emptied,
-    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered, () => listsLabAccounts(repoDir)),
-    ...clerkWarnings, ...forgotten.warnings, ...notTaken,
-    ...(await oldBetterAuthWarnings(repoDir, git)), ...unusedOwnNames(repoDir, file.names),
+    ...inFiles, ...running, ...lost, ...emptied, ...unsaved, ...noCopies,
+    ...changedProjectWarnings(ctx, registered, () => listsLabAccounts(repoDir)), ...forgotten.warnings, ...notTaken,
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
@@ -768,7 +753,7 @@ async function bootLab(ctx, input, secrets, egress) {
       ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
       ...serviceReports(
         signInServices, signInRoutes(signInFile), naming.form,
-        supabase.kind === 'on' ? 'supabase' : taken === 'server_too_old' ? 'server_too_old' : 'none',
+        supabase.kind === 'on' ? 'supabase' : registered.taken === 'server_too_old' ? 'server_too_old' : 'none',
       ),
       ...notCoveredReports(prepared.notCovered),
     ],

@@ -7,6 +7,7 @@ import ipaddr from 'ipaddr.js'
 import { resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import {
+  isLocalLabAutoApprovalOrigin,
   isLoopbackLiteral,
   labAppsOf,
   secureLabAppOf,
@@ -103,24 +104,40 @@ export function isMetadataOrLinkLocalAddress(address: string): boolean {
 // DNS Resolution & Pinned Lookup
 // ---------------------------------------------------------------------------
 
+const dnsCodeOf = (err: unknown): unknown =>
+  err instanceof Error && 'code' in err ? err.code : null
+
+/** What the system's lookup says of `host`: no address only when nobody has the name; rejects when the lookup failed. */
+async function systemAddresses(host: string): Promise<string[]> {
+  try {
+    return (await dnsLookup(host, { all: true, order: 'verbatim' })).map(entry => entry.address)
+  } catch (err) {
+    if (dnsCodeOf(err) === 'ENOTFOUND') return []
+    throw err
+  }
+}
+
 /**
  * Kovo's one lookup, asked at every connection, which then goes to its answer. A lab's name (`labAppsOf`) must lead into the
  * lab, to a private address of its containers' network: for a stopped service Docker passes the name on, and whatever answers
  * then, on this computer or elsewhere, would get what is meant for the lab. One other address among the answers refuses them all.
+ * A lookup that failed is refused as `dns_failed`. `EAI_AGAIN` for a name only a lab has is no failure but "no address": Docker's
+ * DNS says it of a stopped service, and answers for a running one by itself, whatever the servers it asks for other names do.
  */
 export async function defaultResolveHost(hostname: string): Promise<string[]> {
   const bare = stripBracketsAndZone(hostname)
   if (!bare) return []
   if (isIpLiteralHost(bare)) return [bare]
   if (bare.toLowerCase() === 'localhost') return ['127.0.0.1', '::1']
+  const host = normalizeHostname(bare)
   let addresses: string[]
   try {
-    const records = await dnsLookup(bare, { all: true, order: 'verbatim' })
-    addresses = records.map(entry => entry.address)
-  } catch {
-    return []
+    addresses = await systemAddresses(bare)
+  } catch (err) {
+    if (dnsCodeOf(err) === 'EAI_AGAIN' && isLocalLabAutoApprovalOrigin(host)) return []
+    const cause = err instanceof Error ? err.message : String(err)
+    throw new EgressDeniedError('dns_failed', `Refused ${host}: its name lookup failed (${cause}).`)
   }
-  const host = normalizeHostname(bare)
   if (labAppsOf(host).length === 0) return addresses
   const outside = addresses.find(address => classifyDetailedAddress(address) !== 'private')
   if (outside === undefined) return addresses
@@ -258,18 +275,12 @@ type DockerControlVerdict =
 
 /**
  * Addresses of a Docker control host; rejects when the lookup failed. An empty answer from the policy's resolver may hide a
- * failure (`defaultResolveHost` answers `[]` for one), so the system is asked too: only its "no such name" means no address.
+ * failure (`defaultResolveHost` answers `[]` for `EAI_AGAIN` of a one-label name), so the system is asked too: only its "no such name" means no address.
  */
 async function dockerControlAddresses(host: string, policy: EgressPolicy): Promise<string[]> {
   if (isIpLiteralHost(host)) return [host]
   const answered = policy.resolveHost ? await policy.resolveHost(host) : []
-  if (answered.length > 0) return answered
-  try {
-    return (await dnsLookup(host, { all: true, order: 'verbatim' })).map(entry => entry.address)
-  } catch (err) {
-    if (err instanceof Error && 'code' in err && err.code === 'ENOTFOUND') return []
-    throw err
-  }
+  return answered.length > 0 ? answered : await systemAddresses(host)
 }
 
 /** Whether `host:port` (or any of its pinned addresses on `port`) is a Docker control endpoint. */

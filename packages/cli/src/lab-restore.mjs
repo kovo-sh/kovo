@@ -38,6 +38,9 @@ import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { addressFormOf, askComposeVersion, labHost, labHosts } from './lab-engine.mjs'
 import { labFilesOutside } from './lab-file-reads.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
+import { foundInFiles, foundRunning, gatewayOf, wrongNamesInLogs, wrongNameWarnings } from './lab-found-again.mjs'
+import { gatewayAgain } from './lab-register.mjs'
+import { eventsNotTaken } from './lab-sign-in-events.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { dropLabModel, holdLabModel, mountAppPaths, mountsAsBefore, refusedMount } from './lab-app-mounts.mjs'
@@ -313,7 +316,7 @@ async function restoreAndReport(ctx, input) {
 }
 
 /**
- * @param {Clock} ctx @param {LabRestoreInput} input
+ * @param {RestoreContext} ctx @param {LabRestoreInput} input
  * @param {ReturnType<typeof labClerkWiring> & { clerk: import('./lab-clerk.mjs').LabClerk }} clerked
  *   the lab's Clerk keys, external services and vendors, with the compose env
  * @param {Pick<import('./lab-up-failure.mjs').FailedUp, 'signIn' | 'supabase' | 'secrets'>
@@ -394,7 +397,11 @@ async function restoreLab(ctx, input, { clerk, externalServices, vendors, env },
   if (policy.kind === 'refused') return refuse(fail('validate', 'compose_file', policy.services, policy.hint))
   const liveInModel = liveModelKeysText(model)
   if (liveInModel !== null) return fail('validate', 'compose_file', [], liveInModel)
-  const strict = checkServicesLab(signInServices, model, name => labHost(naming, name))
+  const hostOf = (/** @type {string} */ name) => labHost(naming, name)
+  const inFiles = await foundInFiles(args => ctx.runner('git', args, {}), {
+    repo: hostRoot, model, names: file.names, signIn, signInServices, form: naming.form,
+  })
+  const strict = checkServicesLab(signInServices, model, hostOf)
   if (strict.kind === 'refused') return refuse(fail('validate', 'compose_file', strict.services, strict.hint))
   const foreign = foreignAddresses(model, { repo: hostRoot, naming, composeFile: spec.composeFile, read: file })
   if (foreign.length > 0) {
@@ -407,7 +414,9 @@ async function restoreLab(ctx, input, { clerk, externalServices, vendors, env },
   const volumes = await judgeKeptVolumes(engine, { project, model, root: spec.root, hostRoot })
   if (volumes.kind === 'refused') return refuse({ ...fail('validate', 'kovo', [], volumes.reason), fixes: volumes.fixes })
   const { probes } = policy.emulate
-  const total = 3 + [probes.length > 0, supabase.kind === 'on'].filter(Boolean).length + signInServices.length
+  const tellers = signInServices.filter(({ entry, on }) => entry.events(on) !== null)
+  const proved = 3 + [probes.length > 0, supabase.kind === 'on'].filter(Boolean).length + signInServices.length
+  const total = proved + tellers.length
   starting.total = total
   input.onProgress(starting)
   // The lab's mail catcher and sign-in provider keep their records; only their image follows an updated Kovo.
@@ -586,7 +595,7 @@ async function restoreLab(ctx, input, { clerk, externalServices, vendors, env },
     }
   }
   if (supabase.kind === 'on') {
-    const step = total - signInServices.length
+    const step = proved - signInServices.length
     input.onProgress({ label: "checking that the lab's Supabase refuses forged credentials", step, total })
     const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(input.repo, supabase) })
     credentialChecks.push(...proof.checks)
@@ -595,21 +604,26 @@ async function restoreLab(ctx, input, { clerk, externalServices, vendors, env },
       return { ...fail('health', proof.fixBy, [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
   }
   for (const [i, { entry }] of signInServices.entries()) {
-    const step = total - signInServices.length + 1 + i
+    const step = proved - signInServices.length + 1 + i
     input.onProgress({ label: `checking that the lab's ${entry.label} service refuses forged credentials`, step, total })
     const proof = await probeSignInService(ctx, engine, entry, { project, deadline })
     credentialChecks.push(...proof.checks)
     if (proof.kind === 'failed')
       return { ...fail('health', 'kovo', [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
   }
-  if (labFirestore(signInServices).kind === 'on') {
+  const firestore = labFirestore(signInServices)
+  if (firestore.kind === 'on') {
     const hidden = await proveEmulatorHidden(ctx, engine, { project, override, networks: labNetworkNames(model), deadline })
     if (hidden.kind !== 'hidden')
       return { ...fail('health', 'kovo', [], `${redactText(hidden.reason)} ${REBOOT}.${await stop()}`), credentialChecks }
   }
+  const notTaken = []
+  for (const [i, teller] of tellers.entries()) {
+    input.onProgress({ label: `telling the app about the accounts of the lab's ${teller.entry.label} service`, step: proved + 1 + i, total })
+    notTaken.push(...(await eventsNotTaken(ctx, engine, teller, { project, repo: hostRoot, deadline })))
+  }
   const ready = readyServices(await serviceStates(lab))
-  // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
-  // restored lab runs the egress gate the boot recorded in its override.
+  // The restored lab runs the egress gate the boot recorded in its override.
   const { attempts, warnings } = await runtimeEgressReport(lab, override)
   const blockedHosts = groupBlockedHosts(attempts, 'ready')
   const lost = await lostStandInData(engine, { project, probes, after: { kind: 'restart', before: boot.before } })
@@ -617,9 +631,20 @@ async function restoreLab(ctx, input, { clerk, externalServices, vendors, env },
   const refilled = started.refilled ? [moved !== null ? REFILLED_BY_MOVE : mounted.remade ? REFILLED_BY_MOUNTS : REFILLED] : []
   const otherKovo = standing.kind === 'cannot_tell' ? [asBooted(standing.what)] : []
   const { origin, projectId } = record
+  const gateway = gatewayOf(hostRoot, supabase, firestore, hostOf)
+  const running = await foundRunning(ctx, engine, input, {
+    home: input.home, kovoId: kovo.id, projectId, repo: hostRoot, clerk, gateway,
+    lent: { model, root: spec.root, ...naming, entry: { service: spec.service, network: spec.network, alias: spec.alias, origin } },
+    stand: () => gatewayAgain(input.rpc, projectId, gateway),
+  })
+  const services = { own: Object.keys(model.services), all: Object.keys({ ...model.services, ...readOverride(override).services }) }
+  const wrong = naming.form === 'secure' ? await wrongNamesInLogs(engine, { project, boot, lab, ...services }) : ''
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service: spec.service, origin })
   standsAgain()
-  const told = [...otherKovo, ...refilled, ...started.doubts.map(notRefilled), ...lost, ...emptied, ...warnings, ...noCopies]
+  const told = [
+    ...inFiles, ...running, ...otherKovo, ...refilled, ...started.doubts.map(notRefilled), ...lost, ...emptied, ...notTaken, ...warnings,
+    ...noCopies, ...wrongNameWarnings(wrong),
+  ]
   return {
     kind: 'ready', origin, projectId, services: ready, externalServices, warnings: told, vendors, ...NOTHING_BUILT, blockedHosts,
     credentialChecks, database: record.database,
