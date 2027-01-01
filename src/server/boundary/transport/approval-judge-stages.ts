@@ -530,7 +530,8 @@ function admitsLocalLabDisposableWrite(
     case 'high_risk_floor':
       return (
         disposableTarget.kind === 'disposable_run_created' ||
-        (facts.effectiveMethod.toUpperCase() === 'POST' && !routeNamesDestructiveAction(pathAndQuery))
+        (facts.effectiveMethod.toUpperCase() === 'POST' &&
+          !routeNamesDestructiveAction(pathAndQuery))
       )
     default:
       return assertNever(code, 'LeaseEligibilityCode')
