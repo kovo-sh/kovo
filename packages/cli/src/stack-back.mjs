@@ -66,7 +66,9 @@ async function onDatabase(ctx, config, action) {
   const res = await compose(ctx, config, ['run', '--rm', '--no-deps', '-T', SERVER, 'node', PROGRAM, action])
   if (res.code !== 0) return { kind: 'failed', reason: dockerFailure("Kovo's look at its database", res).message }
   try {
-    return JSON.parse(String(res.stdout).trim().split('\n').at(-1) ?? '')
+    const said = JSON.parse(String(res.stdout).trim().split('\n').at(-1) ?? '')
+    // The image of an earlier Kovo has no word about an older copy.
+    return said.kind === 'database' ? { ...said, older: said.older ?? null } : said
   } catch {
     return { kind: 'failed', reason: "Kovo's look at its database gave no answer." }
   }
