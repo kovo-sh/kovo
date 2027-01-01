@@ -1708,6 +1708,25 @@ for (const [noted, asked] of [
       assert.deepEqual(regionsOn(h), [asked], out.stdout)
     })
 
+  for (const gone of ['deleted', 'switched off'])
+    for (const plain of ['a plain setup', 'no call']) {
+      // With the wish met and its model deleted only the one that is switched off is left: it can add a limit, never lift one.
+      const next = gone === 'deleted' && plain === 'a plain setup' ? 'us' : asked
+      test(`noted ${noted}, asked ${asked}, met by a second model, ${plain}, then that one is ${gone}: the next key runs in ${next}`, async t => {
+        const h = await withModelServer(t, [...TOGETHER, '--model-region', noted])
+        h.loseKey(h.own)
+        await h.run([...TOGETHER, '--model-region', asked])
+        const second = await h.add(h.own, { name: 'Second', key: NEXT, region: asked })
+        h.toggle(h.own, false)
+        if (plain === 'a plain setup') done(await h.run([]))
+        if (gone === 'deleted') h.remove(second)
+        else h.toggle(second, false)
+        const out = await h.pipe(THIRD)
+        done(out)
+        assert.deepEqual(regionsOn(h), [next], out.data.message)
+      })
+    }
+
   test(`noted ${noted}, asked ${asked}, met, a plain setup, then the dashboard says ${noted}: the next key keeps ${noted}`, async t => {
     const h = await metInDashboard(t)
     await h.edit(h.own, { region: noted })
