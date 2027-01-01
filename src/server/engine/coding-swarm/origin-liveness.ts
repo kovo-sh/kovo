@@ -36,6 +36,7 @@ import {
 } from '../../boundary/transport/origin-recovery-probe.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RejectReasonCode } from '../../core/ports/reject-reason-codes.ts'
 import { resolveOriginRestartGraceMs } from '../../run-safety-budgets.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SwarmBoard } from './swarm-board.ts'
@@ -213,7 +214,8 @@ export class OriginLivenessMonitor {
     const infra = `${state}: ${renderOriginLivenessLoss(loss)}; was ${was}`
     // The round's own diagnosis stays readable under the infra relabel.
     const hint = outcome.hint === undefined ? infra : `${infra}\n${outcome.hint}`
-    return { ...outcome, reasonCode: INFRA_UNAVAILABLE_REASON_CODE, hint }
+    const reasonCode = INFRA_UNAVAILABLE_REASON_CODE satisfies RejectReasonCode
+    return { ...outcome, reasonCode, hint }
   }
 }
 

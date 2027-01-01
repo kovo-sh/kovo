@@ -303,8 +303,8 @@ export class SwarmWorkerPool {
 
   /**
    * Await every running sub-worker while the run is live; once the run signal is aborted, the rest of the unwind is
-   * bounded by the registered flush grace (a child still running then is abandoned: counted, dropped from the running
-   * set, never awaited again).
+   * bounded by the registered flush grace (a child still running then is abandoned: counted, settled as
+   * stopped, never awaited again).
    */
   async drain(): Promise<void> {
     const { signal, counter } = this.o
@@ -314,9 +314,7 @@ export class SwarmWorkerPool {
     if (await settledWithin(this.runtime, this.settleRunning(), SWARM_DRAIN_FLUSH_GRACE_MS)) return
     // Abandoned once: a later drain (the engine's `finally`) never waits a second grace on the same wedged child.
     counter('worker.drain_grace_expired', this.running.size)
-    for (const w of this.running)
-      w.timeline.stopped(this.abortCause(w), w.summary, w.timeline.heldLeads())
-    this.running.clear()
+    for (const w of [...this.running]) this.settle(w, this.abortCause(w))
   }
 
   /** Drop all run-scoped state (after `drain()`). */
@@ -451,7 +449,7 @@ export class SwarmWorkerPool {
       }
       if (w.stopRequest !== null && cause.kind === w.stopRequest.kind)
         w.summary = requestedStopSummary(w.stopRequest, w.summary)
-      if (!this.disposed) this.settle(w, cause)
+      if (!this.disposed && w.stopped === null) this.settle(w, cause)
     }
   }
 

@@ -23,6 +23,7 @@
  * settles nothing, and only the close pass writes an advisory row. A run that streamed nothing closes on the same path.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
+import { publishDroppedCase } from '../engine/coding-swarm/dropped-cases.ts'
 import { withoutObjectSelector } from '../core/url/lead-operation-key.ts'
 import type { HostTimer } from '../core/fx/host-runtime.ts'
 import { err, ok, type Result } from '../core/fx/result.ts'
@@ -51,6 +52,7 @@ import {
 import { prepare } from '../verify/policy-corroboration/prepared-pass.ts'
 import { canonicalSealedEffectKeyOf } from '../verify/policy-corroboration/sealed-effect-claims.ts'
 import type { SettledChoice } from '../verify/policy-corroboration/unified-intake.ts'
+import { droppedCasesOf } from './dropped-cases.ts'
 import {
   createEarlyReviews,
   type BoundAttorney,
@@ -413,6 +415,7 @@ export function createStreamingTier2Coordinator(
         pinned.intakeHeadSha,
         onLeadFault,
       )
+      for (const c of droppedCasesOf(settledChoices, evidence)) publishDroppedCase(run.id, c)
       const { next, busy } = unreviewedOf(leads, settledChoices)
       /** What the case of each lead sends first; one that waits for its operation is taken to be as large as the case there. */
       const keepFor = (cases: readonly BriefedCase[]): void => {

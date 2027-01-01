@@ -368,3 +368,23 @@ export function renderSighting(s: SurfaceAnswer): string {
   const errors = s.graphqlErrors?.kind === 'refused' ? '(graphql_errors)' : ''
   return `${s.persona}:${auth} ${s.status}${errors}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId}`
 }
+
+/**
+ * Whether an anomaly shows the wire serving what a lead may claim. A status split is the denial an acquittal cites, and a
+ * browser `unexplored_template` is a coverage fact: neither contests a refutation.
+ */
+export function servedAnomalously(kind: WireAnomalyKind): boolean {
+  switch (kind) {
+    case 'multi_persona_write':
+    case 'foreign_canary':
+    case 'redirect_canary':
+    case 'vertical_canary':
+      return true
+    case 'authentication_split':
+    case 'principal_split':
+    case 'unexplored_template':
+      return false
+    default:
+      return assertNever(kind, 'WireAnomalyKind')
+  }
+}
