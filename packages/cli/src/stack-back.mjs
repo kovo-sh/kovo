@@ -692,7 +692,10 @@ function noServerNow(config, halfBack, copied = null) {
  */
 function leaveDatabaseAlone(config, { own }, form) {
   const { runs } = serversHere(config, { kind: 'none' })
-  writeState(config.home, { server: null, halfBack: own === null ? null : form, refusal: null, servers: runs })
+  // `runs` is without a later version that Docker never started. Its tag goes with it: with that, the next try would not see this record
+  // as the one of this version.
+  const tried = own === null ? {} : { tag: own.pin.tag }
+  writeState(config.home, { ...tried, server: null, halfBack: own === null ? null : form, refusal: null, servers: runs })
 }
 
 /** All of the way back is done, and the answer is out. @param {StackConfig} config */
