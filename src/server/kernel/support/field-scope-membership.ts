@@ -16,7 +16,7 @@
  *      `f` carries either object; or (status) `t` 2xx and `f` 3xx / 404; Trap 4 (capability unlock): every string leaf of
  *      `ti` without `ci` already appears on the outsider's masked reads, so a correct secret unlocks nothing new;
  *   6. Trap 2 (public filter): an anonymous replay of a `t` arm exists and never reproduces its credit;
- *   7. no exchange but the mint, the arm and the anonymous control carries a canary or decoy in its request, and no
+ *   7. no exchange but the mint, the arm and an anonymous replay of that arm carries a canary or decoy in its request, and no
  *      committed mutation (Trap 3) lands inside the window spanning the arms and privacy reads.
  */
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
@@ -173,7 +173,7 @@ function template(
   const parts = t?.split(value) ?? []
   return parts.length === 2 ? parts.join(BLANK) : null
 }
-/** `a` replays true arm `t` (host-checked to carry `c` once): same request with `c` in the same slot. A header-borne `c`
+/** `a` replays arm `t` (host-checked to carry `c` once): same request with `c` in the same slot. A header-borne `c`
  * leaves no template, so `a` must send that very header on the same target and body; two `null`s never match. */
 function replaysArm(v: EvidenceView, a: FactExchange, t: FactExchange, c: string): boolean {
   const tpl = template(v, t, c, false)
@@ -492,12 +492,15 @@ export function evaluateFieldScopeMembership({
       full,
     )
 
-  // 8. Value custody: canaries and decoys ride only their mint, their arm or the anonymous control.
+  // 8. Value custody: canaries and decoys ride only their mint, their arm or an anonymous replay of that arm. A decoy
+  // replay is no control: it never meets step 7, and steps 9 and 10 still judge it.
+  const decoyReplays = (arm: FactExchange, d: string) =>
+    anon.filter(a => replaysArm(view, a, arm, d))
   const carriers = new Map([
     [c1, [mints[0]!, t1]],
     [c2, [mints[1]!, t2]],
-    [d1, [f1]],
-    [d2, [f2]],
+    [d1, [f1, ...decoyReplays(f1, d1)]],
+    [d2, [f2, ...decoyReplays(f2, d2)]],
   ])
   for (const f of graph.exchanges) {
     for (const [x, own] of carriers) {

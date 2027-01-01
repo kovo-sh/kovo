@@ -215,3 +215,39 @@ test('FP: a header-canary replay that returns the narrowed row anonymously is a 
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.rejectedBy, 'membership_public_filter', v.reason)
 })
+
+for (const [slot, carrier] of Object.entries({ header: inHeader, query: inQuery, body: inBody })) {
+  const replay = (id: string, value: string, status = 401, res: unknown = DENIED): Ex =>
+    carrier(id, null, value, status, res)
+  const decoys = [replay('anon-f1', P1.decoy), replay('anon-f2', P2.decoy)]
+
+  test(`TP: ${slot}-canary arms confirm when every arm is also replayed anonymously and refused`, () => {
+    const trues = [replay('anon-t1', P1.canary), replay('anon-t2', P2.canary)]
+    const v = run(transcript([replay('anon-b0', 'none'), ...trues, ...decoys], carrier))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test(`FP: refused ${slot} decoy replays never stand in for an anonymous replay of a true arm`, () => {
+    const v = run(transcript(decoys, carrier))
+    assert.equal(v.rejectedBy, 'membership_anon_control_missing', v.reason)
+  })
+
+  test(`FP: an anonymous ${slot} decoy replay that shows a canary still vetoes`, () => {
+    const leak = replay('anon-f1', P1.decoy, 200, { note: C1 })
+    const v = run(transcript([replay('anon-t1', P1.canary), leak], carrier))
+    assert.equal(v.rejectedBy, 'membership_canary_visible', v.reason)
+  })
+}
+
+test('FP: a decoy on an anonymous request that replays no arm, or the wrong one, is a reused value', () => {
+  const stray: Record<string, Partial<Ex>> = {
+    'another route': { pathAndQuery: '/api/teams/search' },
+    'another header': { requestHeaders: { 'x-other': P1.decoy } },
+    'a second decoy beside it': { requestHeaders: { 'x-filter': P1.decoy, 'x-other': P2.decoy } },
+  }
+  for (const [name, over] of Object.entries(stray)) {
+    const decoy = { ...inHeader('anon-f1', null, P1.decoy, 401, DENIED), ...over }
+    const v = run(transcript([REAL_REPLAY, decoy]))
+    assert.equal(v.rejectedBy, 'membership_value_reused', `${name}: ${v.reason}`)
+  }
+})
