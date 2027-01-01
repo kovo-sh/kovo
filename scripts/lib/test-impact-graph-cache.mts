@@ -61,7 +61,7 @@ import { readOnlyCacheDir } from './test-impact-repo-guards-cache.mts'
 import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.mts'
 
 /** Bumped whenever an encoding below changes shape. */
-const SCHEMA = 4
+const SCHEMA = 5
 const CACHE_DIR = 'test-impact-graph-cache'
 /** Retained entries: a few trees' graph + guard slots (one graph entry is ~1-2 MB). */
 const GRAPH_CACHE_RETAINED = 24
@@ -195,8 +195,6 @@ type Encoded = {
   readonly runtimeDirRefs: Array<[number, number[]]>
   readonly opaque: number[]
   readonly dynamicFiles: number[]
-  readonly lazyImports: Array<[number, number[]]>
-  readonly urlResolvedEdges: number
   readonly nameOnly: Array<[number, number[]]>
   readonly named: Array<[number, number[]]>
   readonly namedDirRefs: Array<[number, number[]]>
@@ -227,8 +225,6 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
       runtimeDirRefs: sets(g.runtimeDirRefs),
       opaque: [...g.opaque].map(id),
       dynamicFiles: [...g.dynamicFiles].map(id),
-      lazyImports: sets(g.lazyImports),
-      urlResolvedEdges: g.urlResolvedEdges,
       nameOnly: sets(g.nameOnly),
       named: sets(g.named),
       namedDirRefs: sets(g.namedDirRefs),
@@ -257,8 +253,6 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
       runtimeDirRefs: sets(e.runtimeDirRefs),
       opaque: new Set(e.opaque.map(f)),
       dynamicFiles: new Set(e.dynamicFiles.map(f)),
-      lazyImports: sets(e.lazyImports),
-      urlResolvedEdges: e.urlResolvedEdges,
       nameOnly: sets(e.nameOnly),
       named: sets(e.named),
       namedDirRefs: sets(e.namedDirRefs),

@@ -2,8 +2,7 @@
  * The one set of links between the files of a tree: who can notice that a file changed. The picker (`test-impact.ts`)
  * walks it for `NEAR_IMPORT_STEPS` steps, the search for the change that broke a test (`test-impact-reach.mts`) without a
  * limit. One step leads from a file to
- *   - what imports it, also by a name put together at run time below a known folder, and code that finds it beside itself
- *     (`new URL('./x.mjs', import.meta.url)`);
+ *   - what imports it, also by a name put together at run time below a known folder;
  *   - the shell scripts that run or source it;
  *   - what names its exact path. Code that names a file and does not import it starts or reads it, itself or through a
  *     helper it hands the path to, so the name counts. A name that is only compared counts for the changed file itself;
@@ -19,9 +18,9 @@ import { buildReverseEdges, isCodeFile, type ImportGraph } from './test-impact-g
 import { NPM_ENTRY } from './test-impact-shell-entries.ts'
 
 /**
- * How many import steps from a change a test still runs before landing. Of 225 real failures that stopped a landing, 116
- * were at most this near, at 8 % of the test work. It decides when a test runs, not what is tested: GitHub runs every
- * test on `main` minutes later.
+ * How many steps from a change a test still runs before landing. Of 225 real failures that stopped a landing, 134 were at
+ * most this near, at 11 % of the test work (median); one step more finds 165 at 20 %. It decides when a test runs, not what
+ * is tested: GitHub runs every test on `main` minutes later.
  */
 export const NEAR_IMPORT_STEPS = 3
 
@@ -41,14 +40,13 @@ export function changeLinks(
   graph: ImportGraph,
   runs: ReadonlyMap<string, readonly string[]>,
 ): ChangeLinks {
-  const { reverse, reverseIndirect, reverseImport } = buildReverseEdges(graph)
+  const { reverse, reverseIndirect } = buildReverseEdges(graph)
   const byNpm = (file: string): boolean => walkLinks(f => runs.get(f) ?? [], [file]).has(NPM_ENTRY)
   const linksOf =
     (possible: boolean): LinksOf =>
     (file, changed) => {
       const onlyNamed = !isCodeFile(file) || !graph.forward.has(file)
       const out = [
-        ...(reverseImport.get(file) ?? []),
         ...(runs.get(file) ?? []).filter(by => by !== NPM_ENTRY),
         ...((changed ? reverse : reverseIndirect).get(file) ?? []),
       ]
