@@ -82,6 +82,8 @@ export interface ParsedStaticPersonaConfig extends ParsedPersonaBase {
   headers?: Record<string, string>
   /** Operator-declared principal behind an opaque cookie jar, bearer token or API key (JSON persona files only). */
   principalIdentifier?: string
+  /** The signed-in page this persona is checked on; a `login` persona's is `loginConfig.verifyPath`. */
+  verifyPath?: string
   loginConfig?: never
 }
 
@@ -174,14 +176,25 @@ function browserSessionSecret(
   }
 }
 
-/** A `browser_session` persona file's `verifyPath`, parsed by the vault's own login-config field schema. */
-function browserSessionLoginConfig(filePath: string, raw: unknown): PersonaLoginConfig {
-  const verifyPath = personaLoginConfigSchema.shape.verifyPath.safeParse(raw)
-  if (!verifyPath.success)
+/**
+ * A persona file's top-level `verifyPath`, parsed by the vault's own field schema (absent or blank = undeclared). A
+ * `login` file declares it in `loginConfig`, so a top-level one there fails closed instead of being dropped.
+ */
+function parsePersonaFileVerifyPath(
+  filePath: string,
+  fileAuthKind: PersonaFileAuthKind,
+  raw: unknown,
+): { verifyPath?: string } {
+  if (fileAuthKind === 'login' && raw !== undefined)
+    throw new Error(
+      `Persona JSON file "${filePath}": with authKind "login", "verifyPath" belongs inside "loginConfig".`,
+    )
+  const parsed = personaLoginConfigSchema.shape.verifyPath.safeParse(raw)
+  if (!parsed.success)
     throw new Error(
       `Persona JSON file "${filePath}": "verifyPath" must be a path starting with "/".`,
     )
-  return { adapter: 'browser_session', ...(verifyPath.data ? { verifyPath: verifyPath.data } : {}) }
+  return parsed.data ? { verifyPath: parsed.data } : {}
 }
 
 /** Validate a `login` persona's `loginConfig` against the vault's own schema; malformed configs fail closed. */
@@ -318,12 +331,13 @@ export function loadPersonaFile(
       authKind,
       parsed.principalIdentifier,
     )
+    const verifyPath = parsePersonaFileVerifyPath(filePath, fileAuthKind, parsed.verifyPath)
     if (authKind === 'login') {
       return {
         ...base,
         authKind,
         loginConfig: browserSession
-          ? browserSessionLoginConfig(filePath, parsed.verifyPath)
+          ? { adapter: 'browser_session', ...verifyPath }
           : parseLoginConfig(filePath, parsed.loginConfig),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
       }
@@ -334,6 +348,7 @@ export function loadPersonaFile(
       headerName,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
       ...(principalIdentifier !== undefined ? { principalIdentifier } : {}),
+      ...verifyPath,
     }
   }
 
@@ -459,6 +474,7 @@ function bundleEntryConfig(
         ...base,
         authKind: entry.authKind,
         ...(entry.headerName ? { headerName: entry.headerName } : {}),
+        ...(entry.verifyPath !== null ? { verifyPath: entry.verifyPath } : {}),
         ...headers,
       }
 }
@@ -523,5 +539,6 @@ export function cliPersonaCreateInput(
         ...(p.principalIdentifier !== undefined
           ? { principalIdentifier: p.principalIdentifier }
           : {}),
+        ...(p.verifyPath !== undefined ? { verifyPath: p.verifyPath } : {}),
       }
 }

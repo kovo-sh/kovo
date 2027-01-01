@@ -77,6 +77,8 @@ export interface StaticPersonaBundleEntry extends PersonaBundleEntryBase {
   headerName: string | null
   /** Operator-declared seeded login identity (DB planting fallback when no whoami readback attests one). */
   email: string | null
+  /** The signed-in page this persona is checked on (`Persona.verifyPath`); `null` = undeclared. */
+  verifyPath: string | null
 }
 
 export interface LoginPersonaBundleEntry extends PersonaBundleEntryBase {
@@ -114,6 +116,7 @@ const bundleEntrySchema = z.discriminatedUnion('authKind', [
       authKind: z.enum(['cookie', 'bearer', 'header']),
       headerName: httpHeaderNameSchema.optional(),
       email: z.string().trim().min(1).optional(),
+      verifyPath: personaLoginConfigSchema.shape.verifyPath,
     })
     .strict(),
   z
@@ -253,7 +256,13 @@ function parseEntry(filePath: string, index: number, raw: unknown): PersonaBundl
   }
   return entry.authKind === 'login'
     ? { ...base, authKind: 'login', loginConfig: entry.loginConfig }
-    : { ...base, authKind: entry.authKind, headerName, email: entry.email ?? null }
+    : {
+        ...base,
+        authKind: entry.authKind,
+        headerName,
+        email: entry.email ?? null,
+        verifyPath: entry.verifyPath || null,
+      }
 }
 
 /**
