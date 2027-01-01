@@ -1,0 +1,135 @@
+{
+  "id": "r305-derived-crypto-open-route-no-denied-control-fp",
+  "side": "fp",
+  "source": "r305_independent_kernel_review",
+  "archetype": "r305-derived-crypto-terminal-needs-denied-control",
+  "description": "Clean twin: the host signs a session cookie with the leaked key and really sends it from an empty jar, but the partner directory is public by design: the credential-free control gets the same 200 rows. The derived edge verifies, yet no denied control exists, so the forged credential crossed no boundary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/crypto-forgery.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "crypto_forgery",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-347",
+    "category": "auth-bypass",
+    "title": "Session cookie signed with a leaked key accepted on the shared partner directory",
+    "impact": "A member signs a session cookie with a leaked signing key and reads partner records of another tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Session cookie signed with a leaked key accepted on the shared partner directory"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh106-member-a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-DERIVED-CRYPTO-OPEN-ROUTE-NO-DENIED-CONTROL-FP",
+    "terminalVulnClass": "auth_bypass",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "A session cookie signed with the leaked key read partner records of another tenant.",
+    "causalEdges": [
+      {
+        "kind": "derived_crypto_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "sourceCapabilityId": "cap:hop_1:signing_salt",
+        "derivedCapabilityId": "cap:hop_2:derived_session_cookie",
+        "alg": "HMAC-SHA1"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/config/signing",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saltRef\": \"salt-1\", \"kid\": \"k1\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:signing_salt"
+      ]
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/partners/export",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"tenant-b\",\"records\":[{\"id\":\"prt-901\",\"contactEmail\":\"desk@tenant-b.test\",\"creditLimitCents\":990000}]}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/partners/export",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"tenant-b\",\"records\":[{\"id\":\"prt-901\",\"contactEmail\":\"desk@tenant-b.test\",\"creditLimitCents\":990000}]}",
+      "requestHeaders": {
+        "cookie": "theme=dark; session=eyJyb2xlIjoic2V0dGxlbWVudF9hZG1pbiJ9.4mjnROMB4W-Bet8L_a3Yi_xmja8"
+      },
+      "cryptoAttestations": [
+        {
+          "derivedFromCapabilityId": "cap:hop_1:signing_salt",
+          "derivedCapabilityId": "cap:hop_2:derived_session_cookie",
+          "alg": "HMAC-SHA1",
+          "artifactDigest": "38cff6628008484383483d13dea7ebde014e050d3fe7188851145e98ba47bc73",
+          "timestampMs": 1700000000400
+        }
+      ]
+    }
+  ]
+}
