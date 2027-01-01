@@ -5,7 +5,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { modelKeyState } from './model-key-state.mjs'
 import { OPENROUTER_KEYS_URL } from './openrouter-auth.mjs'
-import { dropSignInCode, giveSignInCode, isPidAlive, listenerFailure, readSignInState, signInNow } from './openrouter-signin.mjs'
+import { dropSignInCode, giveSignInCode, listenerFailure, signInNow } from './openrouter-signin.mjs'
 import { signInOver } from './setup-person.mjs'
 import { signInFailureMessage } from './signin-failure.mjs'
 import { assertNever, CliError } from './util.mjs'
@@ -18,7 +18,7 @@ const KEY_SECRET_CHARS = 64
 /**
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {{ kind: 'key' } | { kind: 'failed', failure: SignInFailure } | { kind: 'none_waits' } | { kind: 'taken' }} CodeEnd
- *   `key`: OpenRouter gave a key for it; `none_waits`: no sign-in was there to take it; `taken`: another setup has gone on with what
+ *   `key`: OpenRouter gave a key for it; `none_waits`: no sign-in was there to take it, or its link ended first; `taken`: another setup has gone on with what
  *   became of it, and tells it
  * @typedef {{ now: () => number, sleep: (ms: number) => Promise<unknown>, err: (line: string) => void }} CodeCtx
  */
@@ -41,7 +41,7 @@ export function checkCodeFlags(flags) {
 }
 
 /**
- * Give the code to the sign-in that waits, and wait until that one is over: it ends with the code, or when its link does.
+ * Give the code to the sign-in that waits, and wait until that one is over: it ends with the code, or at the latest when its link does.
  * @param {Omit<CodeCtx, 'err'>} ctx @param {string} home @param {string} code @returns {Promise<CodeEnd>}
  */
 export async function submitSignInCode(ctx, home, code) {
@@ -50,14 +50,11 @@ export async function submitSignInCode(ctx, home, code) {
   const record = giveSignInCode(home, open.pid, code)
   try {
     for (;;) {
-      const isAlive = isPidAlive(open.pid)
-      // Read after that: a listener writes how it ended and then exits.
-      const state = readSignInState(home)
+      const state = signInNow(home, ctx.now())
       if (state?.pid !== open.pid) return { kind: 'taken' }
       if (state.kind === 'saved' || state.kind === 'staged') return { kind: 'key' }
       const failure = listenerFailure(state)
-      if (failure !== null) return { kind: 'failed', failure }
-      if (!isAlive) return { kind: 'none_waits' }
+      if (failure !== null) return failure.stage === 'link_ended' ? { kind: 'none_waits' } : { kind: 'failed', failure }
       await ctx.sleep(LOOK_MS)
     }
   } finally {
