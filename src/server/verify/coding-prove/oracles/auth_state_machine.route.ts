@@ -8,14 +8,14 @@ export const spec: RouteRow = {
   personas: 'any',
   route: ['auth_state_machine', 'auth_state_machine', 'auth_bypass'],
   // `prove-identity-binding-settlement.ts` `IDENTITY_BINDING_ORACLE_NAMES` (a route row never imports a settlement).
-  aliases: ['identity_binding', 'password_recovery'],
+  aliases: ['identity_binding'],
   summary: 'A denied transition succeeds with a flawed parameter; the readback shows it.',
   note:
     'One attacker persona: denied `baseline` < paired denied `control` (transition without the flawed ' +
     "parameter) < `probe` transition carrying it < `afterRead` readback (baseline's shape, now a clean 2xx). " +
     'A state-changing baseline must be refused with 403, and its afterRead answered 2xx with JSON or an empty body: ' +
     'a redirect or a page proves nothing. ' +
-    "identity_binding / password_recovery (mode identity_binding): after victim b's kovo.mint('victimCanary') write, " +
+    "identity_binding (mode identity_binding): after victim b's kovo.mint('victimCanary') write, " +
     "attacker a's `baseline` self-read lacks the canary, a's `probe` binding step names its target on the " +
     "wire, and a's same selector-free `afterRead` self-read now returns it; a canary the self-reading persona " +
     'minted itself (an owner resetting their own account) is never an identity binding.',

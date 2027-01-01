@@ -8,7 +8,6 @@
  * Every kernel evaluation is made once on the pass's `JudgeBuffer` (`projector/judge-buffer.ts`).
  */
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
-import { settleBesideJarTakeover } from '../../prove-auth-jar-takeover.ts'
 import type { RouteSettlementContext } from '../../oracle-module-contract.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import type { JudgedChoreography } from '../contract.ts'
@@ -197,12 +196,7 @@ async function settleTenancy(
 }
 
 /** The cross-tenant canary claim as its preparations run it (`preparations/tenancy.ts`, the anonymous private read). */
-export const choreography: JudgedChoreography = {
-  kind: 'judged',
-  // A password set across the two tenants is an open policy of its own (`prove-auth-jar-takeover.ts`).
-  settle: (buffer, ctx) =>
-    settleBesideJarTakeover(buffer, ctx, 'cross_tenant', () => settleRound(buffer, ctx)),
-}
+export const choreography: JudgedChoreography = { kind: 'judged', settle: settleRound }
 
 async function settleRound(
   buffer: JudgeBuffer,

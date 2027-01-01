@@ -14,6 +14,7 @@
  *   - an `obligation` witness still carries the settlement's typed fact (orthogonal, sanitized).
  */
 import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -100,6 +101,7 @@ function roundState(
   return {
     choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
+    fork: newSharedRoundForkLedger(),
     round: 1,
     explore: false,
     mints: new Map(),
