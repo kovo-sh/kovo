@@ -3,6 +3,7 @@
  * page's own background writes, and a write to a target origin the run's seal did not name. What reached a target is
  * read off the target. The same sign-in in real Chromium: `tests/ui/sealed-egress-w1bc-r4-p1.test.ts`.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserPage,
@@ -113,7 +114,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     cookies: async () => [{ name: 'sid', value: 'held-1' }],
   } as unknown as AuthBrowserContext
   const guard = await installFormLoginRouteGuard(
-    { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+    { timeoutMs: 5_000, browserHostSafety: async () => ok({ safe: true, addresses: [] }) },
     context,
     {
       ...{ policy, observer, pinnedHosts: new Map(), onRefusedWrite: blocks.onRefusedWrite },
@@ -333,7 +334,7 @@ describe('a form login in a page that writes in the background', () => {
     let onRoute: Parameters<AuthBrowserContext['route']>[1] | undefined
     const denied: string[] = []
     await installFormLoginRouteGuard(
-      { timeoutMs: 5_000, browserHostSafety: async () => ({ safe: true, addresses: [] }) },
+      { timeoutMs: 5_000, browserHostSafety: async () => ok({ safe: true, addresses: [] }) },
       {
         route: async (_url: string, handler: typeof onRoute) => void (onRoute = handler),
       } as unknown as AuthBrowserContext,

@@ -35,7 +35,6 @@ interface NodeLeaseFold {
   gateCoresLaunch: number
   cpuFloorJobs: number
   mergeGates: number
-  trainChecks: number
   /** One of them has the node to itself (pool-scheduler pick `alone`). */
   alone?: true
 }
@@ -95,8 +94,8 @@ function leaseCost(lease: CostedLease): { cores: number; ramGb: number } {
  * leasesToInflight callers; no admission cap). `gateCoresLeased` / `gateCoresLaunch`: the live merge-gate leases'
  * undecayed cores and their decayed share inside `cores` (pool-gate-core-reserve `foldGateCoreLease`, their only
  * owner: never also in `leasedCores`, so `withoutGateCoreFold` releases them whole). `cpuFloorJobs`: live leases of
- * `cpuFloor` kinds (pool-cpu-floor spreads its picks by it). `mergeGates` / `trainChecks`: live `merge-gate` /
- * `merge-train-check` leases, which `withoutGateCoreFold` keeps (the node-role rule: pool-profiles `partitionByNodeRole`).
+ * `cpuFloor` kinds (pool-cpu-floor spreads its picks by it). `mergeGates`: live `merge-gate` leases,
+ * which `withoutGateCoreFold` keeps (the node-role rule: pool-profiles `partitionByNodeRole`).
  */
 export function leaseInflight(
   leases: readonly CostedLease[] | null | undefined,
@@ -117,7 +116,6 @@ export function leaseInflight(
       gateCoresLaunch: 0,
       cpuFloorJobs: 0,
       mergeGates: 0,
-      trainChecks: 0,
     })
     const launch = launchCpuWeight(age)
     acc.cores += cost.cores * launch
@@ -128,7 +126,6 @@ export function leaseInflight(
     if (GATE_JOB_KINDS.includes(l.jobKind)) acc.gates++
     if (JOB_PROFILES[l.jobKind]?.cpuFloor) acc.cpuFloorJobs++
     if (l.jobKind === 'merge-gate') acc.mergeGates++
-    if (l.jobKind === 'merge-train-check') acc.trainChecks++
   }
   return out
 }

@@ -2,6 +2,7 @@ import type {
   PortableCompositeEdgeBinding,
   PortableCompositeReceiptRecord,
   UndecodableCompositeProof,
+  UnreadableRetestArtifact,
 } from '../../receipt-export.ts'
 import { type RedactionPolicy, redactExportText } from '../../redact.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
@@ -154,6 +155,24 @@ export function renderUndecodableCompositesMarkdown(
       `- Finding ${codeSpan(item.findingId, policy)} · replay spec ${codeSpan(item.replaySpecId, policy)}`,
       ...item.issues.map(issue => `  - ${inline(issue, policy)}`),
     ]),
+    '',
+  ].join('\n')
+}
+
+/** Name every retest artifact of a confirmed finding that could not be read, so its missing verdict is never silent. */
+export function renderUnreadableRetestArtifactsMarkdown(
+  items: readonly UnreadableRetestArtifact[],
+  policy: RedactionPolicy,
+): string {
+  return [
+    '## Unreadable Retest Artifacts',
+    '',
+    'These files could not be read, so a multi-step retest verdict or broken step they hold is missing from this report.',
+    '',
+    ...items.map(
+      item =>
+        `- Finding ${codeSpan(item.findingId, policy)} · retest ${codeSpan(item.retestId, policy)} · artifact ${codeSpan(item.artifactId, policy)} (${item.code})`,
+    ),
     '',
   ].join('\n')
 }

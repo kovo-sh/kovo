@@ -5,7 +5,12 @@ import type {
   RuntimeHttpRequest,
   RuntimeRoundCaller,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  ANONYMOUS_PERSONA,
+  canonicalPersonaId,
+} from '../../src/server/core/auth/unauthenticated-persona.ts'
 import type { RequestAuthCarrier } from '../../src/server/core/coverage/surface-ledger-types.ts'
+import { anonymousCarriersOf } from '../../src/server/engine/coding-swarm/prove-probed-input.ts'
 import type { ServedIdParamsOf } from '../../src/server/engine/coding-swarm/served-id-params.ts'
 import { type RouteHop, routeHopOf } from '../../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 
@@ -81,6 +86,11 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
       responseBody: h.html ?? (h.json === undefined ? '' : JSON.stringify(h.json)),
       exchangeId,
       requestAuth: h.requestAuth ?? 'unattested',
+      // As the seam send reads it, off the headers the spec sends (default: none, a bare request).
+      anonymousCarriers:
+        canonicalPersonaId(persona) === ANONYMOUS_PERSONA
+          ? anonymousCarriersOf({ requestHeaders: { ...req.headers } })
+          : null,
       operationKeyOf: () => h.operationKey ?? null,
       servedIdParamsOf: h.servedIdParamsOf ?? (() => []),
     },

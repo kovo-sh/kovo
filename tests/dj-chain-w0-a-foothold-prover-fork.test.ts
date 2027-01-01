@@ -5,11 +5,14 @@
  *   - a proof sealed for policy review hands its author binding-leaf pointers under its board round id, and the Root one
  *     `policy_sealed_footholds` line; a later proof of the same run still persists as confirmed beside it;
  *   - clean twin: the app that refuses the same request yields no foothold, no line and no confirmation;
+ *   - a prover forked from an auditor goes on to the open operations when no lead is open, and only the app's own guard decides the
+ *     verdict on them;
  *   - a prover forked from a prover opens on its latest whole tool batch, byte for byte, and is told to mint its state again.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type {
+  KovoScanRuntime,
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -33,6 +36,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { WORKER_WORKFLOW_LINE } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { FORKED_PROVER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { bindingLeafPointersOf } from '../src/server/verify/coding-prove/binding-leaf-pointers.ts'
 import {
@@ -230,8 +234,20 @@ const SEALED: ProofScriptOutcome = {
   },
 }
 
+/** What a scan runs against: how its proofs settle, and what the run already saw served. */
+interface ScanHost {
+  readonly prove: KovoScanRuntime['kernel']['runProofScript']
+  readonly observe: (ledger: KovoScanRuntime['surfaceLedger']) => void
+  /** A real proof on a cold, busy host takes seconds; a canned one none. */
+  readonly hangGuardMs: number
+}
+const SEALING_HOST: ScanHost = { prove: async () => SEALED, observe: () => {}, hangGuardMs: 8_000 }
+
 /** One scan whose sessions play `turns` by conversation id; every request and proof input is kept. */
-async function scan(turns: Readonly<Record<string, readonly Turn[]>>) {
+async function scan(
+  turns: Readonly<Record<string, readonly Turn[]>>,
+  { prove, observe, hangGuardMs }: ScanHost = SEALING_HOST,
+) {
   const requests = new Map<string, SwarmLlmRequest[]>()
   const proofs: ProofScriptInput[] = []
   const { rt, c } = chaosRuntime({
@@ -239,7 +255,7 @@ async function scan(turns: Readonly<Record<string, readonly Turn[]>>) {
     kernel: {
       runProofScript: async input => {
         proofs.push(input)
-        return SEALED
+        return prove(input)
       },
     },
     llm: {
@@ -255,10 +271,11 @@ async function scan(turns: Readonly<Record<string, readonly Turn[]>>) {
       },
     },
   })
+  observe(rt.surfaceLedger)
   await codingSwarmEngine.run(rt, {
     ...{ target: 'http://app-a.test', budgetUsd: 50, deadlineMs: undefined },
     concurrencyTopology: { explicitOverride: 4 },
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(hangGuardMs),
   })
   const of = (id: string): readonly SwarmLlmRequest[] =>
     requests.get(id) ?? assert.fail(`${id} never asked the model`)
@@ -266,6 +283,83 @@ async function scan(turns: Readonly<Record<string, readonly Turn[]>>) {
 }
 
 const PROVE = bash(`kovo-run --prove --oracle ${ORACLE} <<'EOF'\nawait kovo.probe(() => 1)\nEOF`)
+
+/** The run saw the owner read a report and the member get `memberStatus` for it; no proof was tried. */
+const reportRead =
+  (memberStatus: number): ScanHost['observe'] =>
+  ledger => {
+    for (const [persona, status] of [
+      ['olga', 200],
+      ['mia', memberStatus],
+    ] as const) {
+      const exchangeId = `seen-${persona}`
+      const out = ledger.recordExchange({
+        ...{ origin: 'http://app-a.test', method: 'GET', path: '/api/reports/7', persona, status },
+        ...{ authenticated: true, locationTemplate: null, credentialBearing: { kind: 'none' } },
+        ...{ wireObservedServedIdParams: [], attestedOwners: [], universe: { kind: 'canonical' } },
+        ...{ exchangeId, workerId: 'root', roundId: exchangeId, liveExemplar: null },
+      })
+      assert.equal(out.kind, 'recorded')
+    }
+  }
+
+/** An auditor's fork with no lead open anywhere: it goes on to the served read nobody tried, and proves that. */
+async function drainWithNoLead(guard: 'raw_path' | 'decoded_path', memberStatus: number) {
+  const lab = await openAuthzLab({ guard, tenants: TWO_WORKSPACES })
+  try {
+    const r = await scan(
+      {
+        coordinator: [
+          () => act(spawn({ duty: 'auditor' })),
+          waiting,
+          () => act(spawn({ fork_from: 'w1' })),
+          waiting,
+        ],
+        w1: [() => act(bash('kovo-board leads'))],
+        w2: [
+          () => act(bash('kovo-board leads --open'), bash('kovo-board open')),
+          () => act(bash("kovo-board claim 'GET /api/reports/:id'")),
+          () => act(bash(`kovo-run --prove --oracle ${ORACLE} <<'EOF'\n${crossScript(true)}\nEOF`)),
+        ],
+      },
+      {
+        prove: input => lab.rt.kernel.runProofScript(input),
+        ...{ observe: reportRead(memberStatus), hangGuardMs: 30_000 },
+      },
+    )
+    const findings = lab.storage.queryFindings(lab.rt.cell.run.id, { status: 'confirmed' })
+    const said = textOf(r.of('w2').at(-1)!.messages)
+    assert.doesNotMatch(said, /^.*#\d+ lead \(/m, 'no lead is open')
+    assert.match(said, /^OP\tGET \/api\/reports\/:id\b.*\tproveAttempts=0\t/m)
+    assert.match(said, /^claimed GET \/api\/reports\/:id /m)
+    assert.deepEqual(
+      r.proofs.map(p => p.roundId),
+      ['w2:p1'],
+    )
+    const opened = r.of('w2')[0]!.messages
+    const handoff = opened.find(m => forkedWorkerIn(m.content ?? '') === 'w2')?.content
+    return { said, findings, handoff: handoff ?? assert.fail('w2 opened on no handoff') }
+  } finally {
+    await lab.close()
+  }
+}
+
+const timesIn = (text: string, part: string): number => text.split(part).length - 1
+
+describe('a prover forked from an auditor', () => {
+  it('TP twin: is told to drain open work, never to stop for want of a sibling lead, and proves it', async () => {
+    const { said, findings, handoff } = await drainWithNoLead('raw_path', 200)
+    assert.equal(timesIn(handoff, WORKER_WORKFLOW_LINE), 1)
+    assert.equal(timesIn(handoff, 'call end_task('), 1, 'the workflow alone says when to stop')
+    assert.doesNotMatch(handoff, /when none is open/)
+    assert.equal(findings.length, 1, said)
+  })
+
+  it('clean twin: the same drain on the app that answers 403 confirms nothing', async () => {
+    const { findings } = await drainWithNoLead('decoded_path', 403)
+    assert.deepEqual(findings, [])
+  })
+})
 
 describe('a prover forked from a prover', () => {
   it('opens on its latest whole batch, byte for byte, and is told to mint its state again', async () => {
@@ -304,6 +398,10 @@ describe('a prover forked from a prover', () => {
     // A fork of the fork holds both handoffs.
     const marks = r.of('w3')[0]!.messages.flatMap(m => forkedWorkerIn(m.content ?? '') ?? [])
     assert.deepEqual(marks, ['w2', 'w3'])
+    // Both go on by the one drain directive they inherit; no handoff adds an exit of its own.
+    const forkOfFork = textOf(r.of('w3')[0]!.messages)
+    assert.equal(timesIn(forkOfFork, WORKER_WORKFLOW_LINE), 1)
+    assert.equal(timesIn(forkOfFork, 'call end_task('), 1)
 
     assert.deepEqual(
       r.proofs.map(p => p.roundId),

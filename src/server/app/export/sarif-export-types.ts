@@ -8,6 +8,7 @@ import type {
   CompositeReceiptExportInput,
   PortableCompositeReceiptRecord,
   UndecodableCompositeProof,
+  UnreadableRetestArtifact,
 } from '../../receipt-export.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { RunReviewedLeads } from './leads-export.ts'
@@ -232,6 +233,8 @@ export interface SarifBuildInput {
   compositeReceipts?: readonly SarifCompositeReceiptInput[]
   /** Stored composite proofs that failed to decode; each one on an emitted finding becomes a tool notification. */
   undecodableComposites?: readonly UndecodableCompositeProof[]
+  /** Retest artifacts that could not be read; each one on an emitted finding becomes a tool notification. */
+  unreadableRetestArtifacts?: readonly UnreadableRetestArtifact[]
   replaySpecShaById?: ReadonlyMap<string, string>
   approvedExchangeIds?: ReadonlySet<string>
   executionSuccessful?: boolean

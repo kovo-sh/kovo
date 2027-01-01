@@ -49,7 +49,8 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
     'forked any number of times. ' +
     'The host starts no worker on a lead: to have an open one proved, pass it as lead or prove it yourself. Areas of ' +
     'running workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
-    'siblings and you. ' +
+    'siblings and you, and stops each sibling whose own lead that proof settles (its report says sibling_confirmed); ' +
+    'the others keep going. ' +
     'Auditors and provers share the run worker pool (auditors leave at least one slot for a prover, and their slots free ' +
     'for provers as they finish). ' +
     'Refused with raw host facts (never an error) when every slot of its duty is taken or the run grants none. ' +

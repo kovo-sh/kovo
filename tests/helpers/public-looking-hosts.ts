@@ -5,6 +5,7 @@
  */
 import dnsPromises from 'node:dns/promises'
 import { syncBuiltinESMExports } from 'node:module'
+import { dnsError } from './system-dns.ts'
 
 /** `addresses` holds the address of each host name; the returned function undoes it. */
 export function givePublicAddresses(addresses: Readonly<Record<string, string>>): () => void {
@@ -14,7 +15,7 @@ export function givePublicAddresses(addresses: Readonly<Record<string, string>>)
     syncBuiltinESMExports()
   }
   answerWith(async (name: string) => {
-    if (!Object.hasOwn(addresses, name)) throw new Error(`the test knows no address of ${name}`)
+    if (!Object.hasOwn(addresses, name)) throw dnsError('ENOTFOUND')
     return [{ address: addresses[name], family: 4 }]
   })
   return () => answerWith(lookup)

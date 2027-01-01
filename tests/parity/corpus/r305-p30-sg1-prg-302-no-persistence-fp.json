@@ -693,7 +693,7 @@
       "side": "fp",
       "expected": {
         "confirmed": false,
-        "reason": "source_read_unserved"
+        "reason": "source_read_omits_canary"
       },
       "request": {
         "family": "exported_artifact_read",

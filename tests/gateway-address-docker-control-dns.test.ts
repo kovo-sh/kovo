@@ -3,36 +3,17 @@
  * told apart from the Docker control endpoint. A name that does not exist is an answer, and refuses nothing.
  */
 import assert from 'node:assert/strict'
-import dnsPromises from 'node:dns/promises'
-import { syncBuiltinESMExports } from 'node:module'
-import { after, beforeEach, describe, test, type TestContext } from 'node:test'
+import { after, beforeEach, describe, test } from 'node:test'
 import {
   defaultResolveHost,
   resolveAndValidateHost,
 } from '../src/server/boundary/egress/gateway-address.ts'
 import { EgressDeniedError } from '../src/server/boundary/egress/gateway-types.ts'
 import type { EgressPolicy } from '../src/server/boundary/egress/gateway.ts'
+import { dnsError, systemDns } from './helpers/system-dns.ts'
 
 const PROXY_ADDRESS = '172.18.0.3'
 const OTHER_ADDRESS = '172.18.0.9'
-
-const dnsError = (code: string) => Object.assign(new Error(`getaddrinfo ${code}`), { code })
-
-/** Replaces the system lookup for one test: a string is the address, an `Error` the failure. */
-function systemDns(t: TestContext, answer: string | Error): string[] {
-  const asked: string[] = []
-  const mocked = t.mock.method(dnsPromises, 'lookup', async (host: string) => {
-    asked.push(host)
-    if (answer instanceof Error) throw answer
-    return [{ address: answer, family: 4 }]
-  })
-  syncBuiltinESMExports()
-  t.after(() => {
-    mocked.mock.restore()
-    syncBuiltinESMExports()
-  })
-  return asked
-}
 
 function dial(url: string, resolveHost?: EgressPolicy['resolveHost']) {
   const audited: string[] = []

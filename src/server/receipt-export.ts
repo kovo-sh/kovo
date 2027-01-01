@@ -65,6 +65,7 @@ export type {
   ReceiptSigningKeyPair,
   SignedProofReceiptBundle,
   UndecodableCompositeProof,
+  UnreadableRetestArtifact,
 } from './app/export/receipt-export-types.ts'
 export {
   buildPortableCompositeReceiptRecord,
@@ -155,7 +156,7 @@ export function exportRunReceiptBundle(
     retestsByFinding.set(rt.findingId, arr)
   }
 
-  const retestArtifactsById = loadRetestCompositeArtifacts(storage, run.id, retestRows)
+  const retestArtifacts = loadRetestCompositeArtifacts(storage, run.id, retestRows)
 
   const approvedSet = new Set(run.approved)
   const approvedOrigins = run.candidates.filter(c => approvedSet.has(c.id)).map(c => c.origin)
@@ -223,7 +224,7 @@ export function exportRunReceiptBundle(
     const verification = buildReceiptExportVerification(persistedReceipt, f, secrets, zdr)
 
     const { transcriptSlices, reproSteps } = buildFindingTranscript(rawExchangeIds, exchangesById, secrets, zdr)
-    const patchRetests = buildPortablePatchRetests(retestsByFinding.get(row.id) ?? [], retestArtifactsById, secrets, zdr)
+    const patchRetests = buildPortablePatchRetests(retestsByFinding.get(row.id) ?? [], retestArtifacts.byId, secrets, zdr)
 
     const verifiedSummary = buildVerifiedReplaySpecExport(specRow, receipt)
     const baseRecord: Omit<PortableReceiptRecord, 'recordSha256'> = {
@@ -263,7 +264,7 @@ export function exportRunReceiptBundle(
   // chainId is model-supplied and non-unique across findings: key by (findingId, chainId).
   const compositeKey = (item: CompositeReceiptExportInput) => `${item.findingId ?? ''}\u0000${item.receipt.chainId}`
   const compositeInputs = new Map<string, CompositeReceiptExportInput>()
-  const storeComposites = extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById, retestArtifactsById)
+  const storeComposites = extractStoreCompositeReceipts(specRows, retestRows, findingsMetaById, retestArtifacts.byId)
   for (const extracted of storeComposites.receipts) {
     if (!extracted.findingId || !signedFindingIds.has(extracted.findingId) || !hopsInScope(extracted)) continue
     compositeInputs.set(compositeKey(extracted), extracted)
@@ -285,6 +286,7 @@ export function exportRunReceiptBundle(
     .filter(item => signedFindingIds.has(item.findingId))
     .map(item => ({ ...item, issues: item.issues.map(issue => scrubText(issue, secrets, zdr)) }))
     .sort((a, b) => a.findingId.localeCompare(b.findingId) || a.replaySpecId.localeCompare(b.replaySpecId))
+  const unreadableRetestArtifacts = retestArtifacts.unreadable.filter(item => signedFindingIds.has(item.findingId))
 
   const coverageGaps = buildCoverageGapReport(storage, run.id, { secrets, zdr, now: nowMs })
   const coverageSummary = buildReceiptExportCoverageSummary(storage.db, run.id)
@@ -305,6 +307,7 @@ export function exportRunReceiptBundle(
     records,
     ...(compositeReceipts.length > 0 ? { compositeReceipts } : {}),
     ...(undecodableCompositeReceipts.length > 0 ? { undecodableCompositeReceipts } : {}),
+    ...(unreadableRetestArtifacts.length > 0 ? { unreadableRetestArtifacts } : {}),
     coverageGaps,
     ...(coverageSummary ? { coverageSummary } : {}),
   }
@@ -331,6 +334,9 @@ export function exportRunReceiptBundle(
       ...(compositeReceipts.length > 0 ? { compositeReceiptCount: compositeReceipts.length } : {}),
       ...(undecodableCompositeReceipts.length > 0
         ? { undecodableCompositeReceiptCount: undecodableCompositeReceipts.length }
+        : {}),
+      ...(unreadableRetestArtifacts.length > 0
+        ? { unreadableRetestArtifactCount: unreadableRetestArtifacts.length }
         : {}),
       zdrRedacted: zdr,
       algorithm: signing.algorithm,
