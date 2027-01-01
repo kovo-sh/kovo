@@ -84,7 +84,7 @@ export async function loopbackLivePages(
   const scoping =
     runId === null
       ? {}
-      : { scopePolicy: { runId, mode: 'staging_isolated' as const, targetOrigins: [origin] } }
+      : { scopePolicy: { runId, mode: 'ephemeral_lab' as const, targetOrigins: [origin] } }
   const grant = makeLabGrant(origin, { tier: 3, personas, ...scoping }) as unknown as Grant
   // A page of a named run is only sent once that run's live target is sealed.
   const broker = new (runId === null ? RequestBroker : SealedRunBroker)({

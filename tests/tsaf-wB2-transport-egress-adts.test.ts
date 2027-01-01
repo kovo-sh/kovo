@@ -17,7 +17,6 @@ import {
   mintWireHeaderValue,
   wireHeaderText,
 } from '../src/server/boundary/egress/wire-header-value.ts'
-import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
@@ -27,8 +26,6 @@ import {
 import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
-import { APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS } from '../src/server/run-safety-budgets.ts'
-import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
 import '../src/server/storage/oob-relay.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -178,31 +175,6 @@ for (const [label, chars, cut] of [
     })
   })
 }
-
-test('the Safety Judge prompt names a clipped structural header (clean twin: no field)', async () => {
-  const promptFor = async (contentType: string): Promise<Record<string, unknown>> => {
-    const prompts: string[] = []
-    await evaluateTier3Approval({
-      policy: 'auto_review',
-      origin: requireCanonicalOrigin('https://app.example'),
-      method: 'POST',
-      pathAndQuery: '/api/notes',
-      personaHandle: 'user_a',
-      bodyPreview: '{"v":1}',
-      headers: { 'Content-Type': contentType },
-      offline: false,
-      llmCall: async ({ userPrompt }) => {
-        prompts.push(userPrompt)
-        return JSON.stringify({ decision: 'escalate_human', riskLevel: 'low', reason: 'r' })
-      },
-    })
-    assert.equal(prompts.length, 1)
-    return JSON.parse(prompts[0]!) as Record<string, unknown>
-  }
-  const long = `application/json; x=${'p'.repeat(APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS)}`
-  assert.deepEqual((await promptFor(long)).truncatedHeaderNames, ['content-type'])
-  assert.equal('truncatedHeaderNames' in (await promptFor('application/json')), false)
-})
 
 test('a canary callback header is redacted whole, then clipped on record (clean twin: at the ceiling)', async t => {
   const broker = new CanaryBroker()

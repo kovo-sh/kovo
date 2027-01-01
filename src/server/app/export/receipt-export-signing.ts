@@ -19,7 +19,7 @@ import {
   statSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { canonicalJson } from '../../core/scope/policy.ts'
+import { canonicalJson } from '../../core/json/canonical-json.ts'
 import type { Store } from '../../store.ts'
 import type {
   ProofReceiptExportPayload,

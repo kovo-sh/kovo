@@ -30,13 +30,11 @@ import {
   detectMethodOverride,
   evaluateScopeRequest,
   MAX_OVERRIDE_BODY_SCAN_CHARS,
-  tenantTagForRun,
 } from '../src/server/core/scope/policy.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 
 const APP_ORIGIN = requireCanonicalOrigin('https://app.example.test')
 const RUN_ID = 'run-r4h14-stress'
-const TENANT_TAG = tenantTagForRun(RUN_ID)
 /** Catastrophic-only backstop on best-of-N timings; super-linear regressions are caught by the scaling ratio. */
 const HARD_LATENCY_BUDGET_MS = 250
 const TWO_MIB = 2 * 1024 * 1024
@@ -52,7 +50,6 @@ function makeScope(overrides: Partial<ScopePolicy> = {}): ScopePolicy {
   return {
     mode: 'staging_isolated',
     targetOrigins: [APP_ORIGIN],
-    tenantTag: TENANT_TAG,
     runId: RUN_ID,
     ...overrides,
   }
@@ -173,12 +170,12 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
       {
         origin: APP_ORIGIN,
         method: 'POST',
-        pathAndQuery: `/api/items/42?tenant=${TENANT_TAG}1`,
+        pathAndQuery: '/api/items/42',
         headers: { 'content-type': 'text/plain' },
         body: adversarial2MiB,
       },
       makeGrant({
-        scopePolicy: makeScope({ mode: 'staging_isolated' }),
+        scopePolicy: makeScope({ mode: 'ephemeral_lab' }),
         approvalPolicy: 'auto_review',
         approvalLeases: () => {
           leaseCalls += 1

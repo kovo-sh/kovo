@@ -11,7 +11,7 @@
  *   - Ingress: the lab's own proxy.
  */
 import { createHash } from 'node:crypto'
-import { canonicalJson } from '../../core/scope/policy-manifest.ts'
+import { canonicalJson } from '../../core/json/canonical-json.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
 import type {
   AttestedForkUniverse,

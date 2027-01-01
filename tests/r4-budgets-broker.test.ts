@@ -47,14 +47,13 @@ const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 function makeScopePolicy(runId: string): ScopePolicy {
   return {
     runId,
-    mode: 'staging_isolated',
-    tenantTag: `kovo-qa-${runId}-`,
+    mode: 'ephemeral_lab',
     targetOrigins: [APP_ORIGIN],
   }
 }
 
 /** The stored run holds the mode its scope policy names. */
-const staging = (id: string) => ({ id, environmentMode: 'staging_isolated' as const })
+const labRun = (id: string) => ({ id, environmentMode: 'ephemeral_lab' as const })
 
 function makeGrant(options: { runId: string; storage?: Store }): Grant {
   return {
@@ -70,7 +69,7 @@ function makeGrant(options: { runId: string; storage?: Store }): Grant {
 }
 
 test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar succeed with flat registry size and active redaction', async () => {
-  const { store, events } = realRunStore(after, { runs: [staging('run-rot-10k')], expectNoCanary: true })
+  const { store, events } = realRunStore(after, { runs: [labRun('run-rot-10k')], expectNoCanary: true })
   // 2,500 rotations = 156x the 16-slot cap: the same slot-reuse invariant as any larger total, at 1/4 the wall time.
   const TOTAL_ROTATIONS = 2_500
   const MID_ROTATION = TOTAL_ROTATIONS / 2
@@ -267,7 +266,7 @@ test('R4-H-19.2: shared/cloned jar reference counting preserves setup jar secret
 })
 
 test('R4-H-19.3: genuine cap overflow fails closed BEFORE sending on mutating requests and never discards already-sent mutation evidence', async () => {
-  const { store, events } = realRunStore(after, { runs: ['run-cap-presend', 'run-cap-burst'].map(staging), expectNoCanary: true })
+  const { store, events } = realRunStore(after, { runs: ['run-cap-presend', 'run-cap-burst'].map(labRun), expectNoCanary: true })
   let transportCalls = 0
 
   const transport = async (url: URL): Promise<RawHttpResponse> => {
@@ -424,7 +423,7 @@ test('R4-H-19.4: resolveRunSafetyBudgets exposes workload-scaled finite caps & h
   assert.deepEqual(clamped, RUN_SAFETY_BUDGET_HARD_CEILINGS)
 
   // Capacity high-watermark warning telemetry fires at >=80% utilization
-  const { store, events } = realRunStore(after, { runs: [staging('run-warn')], expectNoCanary: true })
+  const { store, events } = realRunStore(after, { runs: [labRun('run-warn')], expectNoCanary: true })
   const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: async (url) => ({

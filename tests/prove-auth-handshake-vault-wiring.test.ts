@@ -24,8 +24,8 @@ import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realScanSeam } from './helpers/real-scan-seam.ts'
 import { createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
 
-const ORIGIN = 'https://app.vault-login.example'
-const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
+const ORIGIN = 'https://localhost:4443'
+const LAB_ADDR: PublicAddress = { address: '127.0.0.1', family: 4 }
 const EMAIL = 'alice@vault-login.example'
 /** What `realGrant` registers as the password of this account. */
 const PASSWORD = 'password-of-alice'
@@ -118,7 +118,7 @@ function harness(
   const target = loginTarget()
   const mints: string[] = []
   const scan = realScanSeam(t, {
-    ...{ origins: [ORIGIN], environment: 'public', approvalPolicy: 'yolo', maxRpsPerOrigin: 30 },
+    ...{ origins: [ORIGIN], environment: 'local-lab', approvalPolicy: 'yolo', maxRpsPerOrigin: 30 },
     personas: [
       {
         ...{ handle: 'alice', tenantRef: 'tenant-a', authKind: 'login' },
@@ -137,7 +137,7 @@ function harness(
   })
   // The composition root's mint (`compose-app.ts` -> `PersonaAuthManager.mintIsolatedPersonaSession`): a real login.
   const broker = new SealedRunBroker({
-    resolve: async () => [PUBLIC_ADDR],
+    resolve: async () => [LAB_ADDR],
     mintIsolatedSession: async input => {
       mints.push(input.sessionKey)
       if (opts.mintDelayMs !== undefined) await new Promise(r => setTimeout(r, opts.mintDelayMs))
