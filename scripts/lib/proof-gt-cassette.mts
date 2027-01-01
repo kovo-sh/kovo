@@ -206,7 +206,7 @@ export function readProofGtCassettes(path: string): ProofGtCassetteV1[] {
  * reader refuses (`invalid_capsule`, the retired legacy families) is re-read as its `schemaVersion: 3` causal upcast
  * (`proof-gt-legacy-v1-upcast.mts`). Every other refusal, and a legacy record that does not upcast, stays refused.
  */
-function readCassetteSnapshot(raw: unknown): ReturnType<typeof readKernelInputSnapshot> {
+export function readCassetteSnapshot(raw: unknown): ReturnType<typeof readKernelInputSnapshot> {
   const read = readKernelInputSnapshot(JSON.stringify(raw), KIS_INLINE_ONLY)
   if (read.ok || read.reason !== 'invalid_capsule' || legacyV1FamilyOf(raw) === null) return read
   const upcast = upcastLegacyV1SnapshotForOfflineReplay(raw)

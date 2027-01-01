@@ -4,6 +4,7 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { unfinishedNote } from '../../../shared/unfinished-checks.ts'
 import {
   isCurrentGoalRevisionFinding,
   MERGED_DUPLICATE_PLACEMENT,
@@ -199,6 +200,8 @@ export function buildBoundedRunProjection(
     ...detail,
     run: { ...detail.run, phase },
     progress,
+    /** What the report page and the CLI's report say about lost proof attempts. `null`: nothing. */
+    unfinishedNote: unfinishedNote(detail.run),
     project: toClientProject(detail.project),
     findings: attachFindingProjections(detail.findings, detail.run, detail),
     // Open Tier 2 Judged / Tier 3 Source-Evidenced rows (advisory; never part of any confirmed count).

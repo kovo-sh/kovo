@@ -57,7 +57,6 @@
  * the eval is incomplete (a call failed at the transport layer, `--budget-usd` refused one, or a reply is
  * `provider_not_attested`).
  */
-import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -66,7 +65,11 @@ import { parseArgs } from 'node:util'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
 import { credentialPathInDir } from '../src/server/core/fs/credential-file.ts'
 import { writeFileAtomic } from './lib/atomic-write.mts'
-import { modelFacingChanges, modelFacingFiles } from './lib/flash-dx-eval-discovery.mts'
+import {
+  changedPathsSince,
+  modelFacingChanges,
+  modelFacingFiles,
+} from './lib/flash-dx-eval-discovery.mts'
 import { SpendCeiling, writeDump, writeRedactedJson } from './lib/flash-dx-eval-dump.mts'
 import {
   codeLineCount,
@@ -343,24 +346,6 @@ const closureMemo = new Map<string, Promise<ReadonlySet<string>>>()
 async function walkModelFacingClosure(specAbs: string, root: string): Promise<ReadonlySet<string>> {
   const { modules, dirs } = await specInputsOf(specAbs)
   return modelFacingFiles(root, [fileURLToPath(import.meta.url), specAbs, ...modules], dirs)
-}
-
-/** `git diff --name-only <base>...HEAD` in `io.cwd` under `io.env`; a git failure throws (an unknown base never reads as unchanged). */
-function changedPathsSince(base: string, io: Pick<CliIo, 'cwd' | 'env'>): string[] {
-  let out: string
-  try {
-    out = execFileSync('git', ['diff', '--name-only', `${base}...HEAD`, '--'], {
-      cwd: io.cwd,
-      env: io.env,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-  } catch (err) {
-    const stderr = (err as { stderr?: unknown }).stderr
-    const why = typeof stderr === 'string' && stderr.trim() !== '' ? stderr.trim() : String(err)
-    throw new SpecError([`--if-changed ${base}: git diff failed: ${why}`])
-  }
-  return out.split('\n').filter(l => l !== '')
 }
 
 export interface DryRunEstimate {

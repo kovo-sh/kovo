@@ -26,6 +26,11 @@ import {
   type Worker,
 } from '../../../src/server/storage/assignment-machine.ts'
 import { isFixTrial, type WorkerPhase } from '../../../src/domain.ts'
+import {
+  NO_LOSSES,
+  NOT_RECORDED,
+  type UnfinishedChecks,
+} from '../../../src/shared/unfinished-checks.ts'
 import { machineIn } from '../interlock-tables.ts'
 import {
   everyState,
@@ -41,6 +46,13 @@ const phases = [
   ...[{ phase: 'consent' }, { phase: 'discovery' }, { phase: 'review' }, { phase: 'threat_model' }],
   ...[{ phase: 'investigation' }, { phase: 'verification' }, { phase: 'complete' }],
 ] as unknown as readonly [{ phase: Phase }, ...{ phase: Phase }[]]
+const lost = { ...NO_LOSSES, throttled: 1 }
+const accounts: readonly [{ unfinished: UnfinishedChecks }, ...{ unfinished: UnfinishedChecks }[]] =
+  [
+    { unfinished: NOT_RECORDED },
+    { unfinished: { kind: 'none' } },
+    { unfinished: { kind: 'some', checks: 2, ...lost, atEnd: lost } },
+  ]
 const isIn = <K extends string>(s: { readonly kind: string }, ...kinds: K[]): boolean =>
   (kinds as string[]).includes(s.kind)
 
@@ -49,12 +61,13 @@ const run = machineIn<Run, On>('src/server/storage/run-machine.ts', (table, { re
   starts: [stateIn(table, 'Waiting', { phase: 'consent' })],
   events: {
     ...{ Enter: phases, Approve: phases, Ask: phases },
-    ...{ Pause: plain, HitBudget: plain, Resume: plain, Stop: plain, Fail: plain, Finish: plain },
+    ...{ Pause: plain, HitBudget: plain, Resume: plain, Stop: plain, Fail: plain },
+    Finish: accounts,
   },
   ends: { Stopped: [], Failed: [], Complete: [] },
   reload: state => {
-    const [status, phase] = saveRun(state)
-    return read(loadRun({ status, phase }))
+    const [status, phase, unfinished_checks] = saveRun(state)
+    return read(loadRun({ status, phase, unfinished_checks }))
   },
   laws: [
     everyStep('Only Enter, Approve and Ask change the phase, to the one they name', s => {
@@ -97,6 +110,11 @@ const run = machineIn<Run, On>('src/server/storage/run-machine.ts', (table, { re
         return s.answer === (isEnded(s.from) ? 'ignored' : 'refused')
       },
     ),
+    everyStep('A complete run keeps what it said it lost when it finished', s => {
+      if (s.to.kind !== 'Complete') return true
+      const said = s.from.kind === 'Complete' ? s.from : s.event.kind === 'Finish' ? s.event : null
+      return JSON.stringify(s.to.unfinished) === JSON.stringify(said?.unfinished)
+    }),
     everyStep(
       'Paused work goes on by Resume alone, and then still waits for a missing approval',
       s => {

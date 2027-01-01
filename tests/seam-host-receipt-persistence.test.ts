@@ -185,6 +185,7 @@ async function harness(t: TestContext, opts: HarnessOpts = {}) {
         },
         storage: {
           event: (_runId, type, _message, data) => void events.push({ type, data }),
+          recordProofAttempt: () => {},
           run: id => ({ id, approvedPersonaIds: [] }),
         },
         swarmRuntime: {

@@ -59,7 +59,7 @@ export const SDK_MINT_SPECS = Object.freeze({
   mathChallenge: sdkMint(
     'record',
     true,
-    ['openDelim', 'closeDelim', 'template', 'mode'],
+    ['openDelim', 'closeDelim', 'template', 'operator', 'mode'],
     '{ expr, benign }',
   ),
   booleanPair: sdkMint(
