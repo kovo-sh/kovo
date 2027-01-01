@@ -789,7 +789,8 @@ const WAYS = {
 }
 const LOST = /so what you set for the AI model does not hold there/
 const done = out => assert.equal(out.data.complete, true, out.stdout)
-const away = async (h, ...args) => done(await h.pipe(THIRD, '--model-provider', 'deepinfra', ...args))
+const away = async (h, ...args) =>
+  done(await h.pipe(THIRD, '--model-provider', 'deepinfra', ...args))
 const regionsOn = h => h.on().map(({ region }) => region)
 
 for (const [what, limits] of Object.entries(SET))
@@ -805,7 +806,10 @@ for (const [what, limits] of Object.entries(SET))
       assert.doesNotMatch(out.stdout, LOST)
       if (way !== 'from the browser sign-in') {
         done(out)
-        assert.deepEqual(h.on(), [saved].map(({ id }) => h.find(id)))
+        assert.deepEqual(
+          h.on(),
+          [saved].map(({ id }) => h.find(id)),
+        )
       }
     })
 
@@ -837,7 +841,10 @@ for (const [what, limits] of Object.entries(SET))
     })
 
 test('away and back, both ways: the model the user had put in the place of that of setup counts', async t => {
-  for (const give of [h => h.pipe(NEXT, '--model-provider', 'openrouter'), h => h.run(['--model-provider', 'openrouter'])]) {
+  for (const give of [
+    h => h.pipe(NEXT, '--model-provider', 'openrouter'),
+    h => h.run(['--model-provider', 'openrouter']),
+  ]) {
     const h = await withModelServer(t)
     const mine = await h.add(h.own, { name: 'Mine', region: 'eu' })
     h.toggle(h.own, false)
@@ -910,10 +917,28 @@ test('a new key in place of one that the provider refuses keeps region, storage 
 for (const [what, limits, to, said, region] of [
   ['the EU', { region: 'eu' }, 'deepinfra', 'DeepInfra has no choice of hosts in the EU,', 'any'],
   ['the EU', { region: 'eu' }, 'fireworks', 'Fireworks has no choice of hosts in the EU,', 'any'],
-  ['the US', { region: 'us' }, 'parasail', 'Parasail has no choice of hosts in the United States,', 'any'],
+  [
+    'the US',
+    { region: 'us' },
+    'parasail',
+    'Parasail has no choice of hosts in the United States,',
+    'any',
+  ],
   ['the US', { region: 'us' }, 'together', null, 'us'],
-  ['single hosts', { providerRouting: ROUTING }, 'together', 'Together has no choice of single hosts,', 'any'],
-  ['both', SET.everything, 'deepinfra', 'DeepInfra has no choice of hosts in the EU or of single hosts,', 'any'],
+  [
+    'single hosts',
+    { providerRouting: ROUTING },
+    'together',
+    'Together has no choice of single hosts,',
+    'any',
+  ],
+  [
+    'both',
+    SET.everything,
+    'deepinfra',
+    'DeepInfra has no choice of hosts in the EU or of single hosts,',
+    'any',
+  ],
   ['nothing', {}, 'deepinfra', null, 'any'],
 ])
   test(`from OpenRouter with a limit to ${what} to ${to}: ${said ?? 'nothing is lost'}`, async t => {
