@@ -174,6 +174,8 @@ export interface SpanClaimProbe extends SpanClaimRecorded {
   readonly credentialSignIn: DefenseCaseDoc['credentialSignIn']
   /** Where the bearer token the probe rode was minted, as the case file states it; the shown JSON names it only when there is one. */
   readonly mintedCredential: DefenseCaseDoc['mintedCredential']
+  /** The value the probe was let in by, as the case file states it; the shown JSON names it only when there is one. */
+  readonly gatedCredential: DefenseCaseDoc['gatedCredential']
   /** The read that the credential issued by the probe opened, as the case file states it; present only when there is one. */
   readonly mintedReach?: NonNullable<DefenseCaseDoc['mintedReach']>
   /** The access the probe gave, as the case file states it; the shown JSON names it only when there is one. */
@@ -305,6 +307,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     delivery: doc.delivery,
     credentialSignIn: doc.credentialSignIn,
     mintedCredential: doc.mintedCredential,
+    gatedCredential: doc.gatedCredential,
     ...(doc.mintedReach === undefined ? {} : { mintedReach: doc.mintedReach }),
     authorityGain: doc.authorityGain,
     hostMints: doc.hostMints,
@@ -361,7 +364,9 @@ export const PROBE_GUIDE = `\
   carried was minted: mintExchangeId is the timeline step that minted it (not_shown when the case has no row of it),
   mintActor the party that sent that step, and tokenClaims the payload the token itself states, unverified, or opaque. The
   probe's own party is that token's account, so it and mintActor are two names, and a claim that states these facts is not
-  contradicted by them. actor
+  contradicted by them. gatedCredential (only when the host recorded one) says that the probe was served because of one value
+  it presented in carrier: the same request without that value (withoutValue) and with another one (withOtherValue) was
+  refused. The value is withheld, and the host attests that it belongs to no test persona. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. A step of slot omitted (r<n>) is a recorded exchange that case file left out and
@@ -477,7 +482,11 @@ that treat it as an ordinary text field or escape it elsewhere, or that serve an
 own origin with neither a forced download nor isolation, establish the check, and a script the PROBE's storedExecution
 witnessed is tenant_private_or_state_change, never public_lookup_or_form_defaults, whatever the recorded body holds) yet
 storedExecution is none, or the cited lines show an intentional HTML, CMS, widget or template editor, or an HTML or SVG
-author or preview handler, or dispatch the differing paths of its view and control to different handlers; when requirementBasis is
+author or preview handler, or dispatch the differing paths of its view and control to different handlers; when restrictionBasis is
+shipped_source_credential (no guarded sibling is needed: the host itself found the value gatedCredential names as a string
+literal of the cited lines, and the cited guard that accepts it establishes the check) yet gatedCredential is absent, or the
+CITED SPANS show that the literal is a publishable or browser key meant to be public, that only test, seed, documentation or
+example code holds it, or that the guard of this operation never accepts it; when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check; when it calls \
 a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
 write changed another party's record while preWriteOwner.actor is is_owner,
@@ -518,6 +527,8 @@ Nor is a shared tenant, or a role in it, when violationCase rests on live authen
 that role both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
 Nor is a token or secret the probe presented, when the timeline shows that an unguarded read by the probe's own party
 returned it, unless cited lines intentionally disclose it to that actor class.
+Nor is the value gatedCredential names, when violationCase rests on its being a literal of the cited production lines, unless
+those lines show a key meant to be public: that the guard accepts it is the violation itself.
 Report contradicted too when violationCase rests on a read scope and cited lines show another read that production code
 declares open to anonymous callers and that returns the same record with every field violationCase says is withheld: quote
 those lines. A public read that returns fewer of those fields or leaves this record out contradicts nothing, nor does an

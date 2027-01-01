@@ -26,7 +26,8 @@
  * conversation stays append-only (the prefix the model already saw is never rewritten). The next valid verdict ends
  * the conversation unconditionally, and one whose spans all resolve but whose restriction lines never name its
  * `primaryEntity` (`entityGapOf`) spends that same one resubmission. Answering that by leaving the entity out takes nothing
- * back: the new call settles, with its own citations, under the entity last stated.
+ * back: the new call settles, with its own citations, under the entity last stated. A conviction on a shipped credential
+ * whose literal no cited production line holds spends it too.
  * `judge` re-verifies it with the same attestor and `settleTier2Assessment` stays the
  * sole, unchanged fail-closed gate (a resubmission that still cites an unverifiable span abstains).
  */
@@ -52,6 +53,7 @@ import {
   SUBMIT_VERDICT_TOOL_NAME,
   submitVerdictRejectionText,
 } from './submit-verdict.ts'
+import { shippedCredentialGapOf } from './shipped-credential-literal.ts'
 import { entityGapOf, entityGapText } from './primary-entity.ts'
 import {
   acquittalGapsOf,
@@ -126,7 +128,29 @@ function entityRetryOf(
   return { asks: 'entity', entity: gap.entity, text }
 }
 
-/** The one-shot retry when the host gate would abstain ONLY for unverified spans or an unnamed entity; else `null`. */
+/** What a conviction on a shipped credential whose literal its citations do not hold is told once. */
+function shippedCredentialRetryOf(
+  brief: AttorneyBrief,
+  reply: DefenseAttorneyReply,
+  checks: readonly SpanVerification[],
+): ConvictionRetry | null {
+  const gap = shippedCredentialGapOf(reply, checks, brief.gatedCredential)
+  if (gap === null) return null
+  const text = [
+    `${SUBMIT_VERDICT_TOOL_NAME} rejected (shipped_credential_unverified): ${gap}.`,
+    'If production source commits the value as a quoted string literal, cite the line that holds it. If each deployment or ' +
+      'operator sets the value, or only a test, a seed, a document or an example holds it, the guard accepted a credential ' +
+      'by design.',
+    `Call ${SUBMIT_VERDICT_TOOL_NAME} again with the label the source supports. This is asked once: your next valid verdict ` +
+      'is final.',
+  ].join('\n')
+  return { asks: 'span', text }
+}
+
+/**
+ * The one-shot retry when the host gate would abstain ONLY for unverified spans, an unnamed entity or a shipped credential
+ * the cited lines do not hold; else `null`.
+ */
 function convictionRetryOf(
   brief: AttorneyBrief,
   source: CitationSource,
@@ -139,7 +163,10 @@ function convictionRetryOf(
   if (label !== 'EXPLICIT_RESTRICTION_VIOLATED' || steelmanDefense.trim() === '') return null
   const checks = verifyCitedSpans(source.liveness, source.repo, citations)
   const rejected = checks.flatMap(c => (c.kind === 'rejected' ? [c] : []))
-  if (rejected.length === 0) return entityRetryOf(parse.reply, checks)
+  if (rejected.length === 0)
+    return (
+      entityRetryOf(parse.reply, checks) ?? shippedCredentialRetryOf(brief, parse.reply, checks)
+    )
   const text = [
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (span_unverified): ${rejected.length} of ${checks.length} cited spans ` +
       'did not resolve at the intake commit:',

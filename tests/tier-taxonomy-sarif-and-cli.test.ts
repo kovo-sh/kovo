@@ -106,6 +106,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
     premise: {
       operation: { kind: 'decoded', effect: 'read' },
       effectPlane: 'state',
+      gatedCredential: 'none',
       acquittalObligation: 'operation_grant',
       conflictingDenials: [],
     },

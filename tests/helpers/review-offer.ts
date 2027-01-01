@@ -25,6 +25,7 @@ import type { LabelPermutation } from '../../src/server/verify/policy-corroborat
 export const WRITE_PREMISE: ReviewPremise = {
   operation: { kind: 'decoded', effect: 'write' },
   effectPlane: 'state',
+  gatedCredential: 'none',
   acquittalObligation: 'operation_grant',
   conflictingDenials: [],
 }
@@ -72,6 +73,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   anonymousWrite: 'none',
   credentialSignIn: 'none',
   mintedCredential: 'none',
+  gatedCredential: 'none',
   authorityGain: 'none',
   delivery: 'none',
   hostMints: [],
