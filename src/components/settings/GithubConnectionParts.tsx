@@ -19,6 +19,9 @@ export function githubConnectionSummary(status: GithubStatusData): {
   label: string
   tone: 'ok' | 'neutral'
 } {
+  if (status.unreadableFiles.includes('github.pat')) {
+    return { label: 'Saved sign-in unreadable', tone: 'neutral' }
+  }
   if (!status.configured) return { label: 'Not connected', tone: 'neutral' }
   return {
     label: status.login ? `GitHub connected · @${status.login}` : 'GitHub connected',

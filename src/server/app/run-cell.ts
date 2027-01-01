@@ -3,7 +3,7 @@
  * `createInProcessExecutionSeam` -> `runCodingSwarmOnSeam` (which binds `buildCodingSwarmRuntimeFromSeam`, runs the
  * engine, closes the bridge and emits `v9.option7.completed` / `v9.option7.failed`) -> a typed `RunCellResult`.
  *
- * The stop reason is classified from typed errors (the provider `BudgetExceededError`) and
+ * The stop reason is classified from typed errors (the provider `BudgetExceededError`), the engine's own stop reason and
  * the host's attested `terminationReason` metric, never from error names or messages.
  *
  * Arena races, experiment smoke runs and hosted `Execution` share this ONE spine (Council #43 W0-05): the repo mount
@@ -28,6 +28,7 @@ import {
 } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { KovoEngine, KovoEngineResult } from '../core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
+import { runEndOf } from '../engine/coding-swarm/run-end.ts'
 import type { SwarmLlmPort } from '../engine/coding-swarm/worker-loop.ts'
 import {
   seamFailureMessage,
@@ -207,7 +208,7 @@ const TERMINAL_EVENTS: Readonly<Record<string, true>> = {
   'v9.option7.failed': true,
 }
 
-/** Typed classification: budget errors by class, then the host's attested termination metric. */
+/** Typed classification: budget errors by class, then how the engine says it ended, else the host's termination metric. */
 function classifyStop(
   err: unknown,
   terminationReason: string | undefined,
@@ -221,7 +222,8 @@ function classifyStop(
   )
     return terminationReason
   if (signal.aborted) return 'aborted'
-  return err === undefined ? 'completed' : 'engine_error'
+  const isEnd = terminationReason === undefined || terminationReason === 'completed'
+  return err === undefined && isEnd ? 'completed' : 'engine_error'
 }
 
 const isFiniteNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -411,6 +413,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
     },
   }
   const base = cell.seam
+  let endReason: string | undefined
   // Tap the terminal event for the bridge's measured counters; every other storage member delegates to the run store.
   const event: V9Option7StorageSeam['event'] = (runId, kind, message, detail) => {
     if (Object.hasOwn(TERMINAL_EVENTS, kind)) {
@@ -423,6 +426,10 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   const seam: V9Option7ExecutionSeam = {
     ...base,
     storage,
+    onComplete: done => {
+      if (done.stopReason !== null) endReason = runEndOf(done.stopReason).reason
+      base.onComplete?.(done)
+    },
     onError: err => {
       failure = { err }
       base.onError?.(err)
@@ -444,7 +451,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   return {
     runId: cell.run.id,
     engineId: engine.id,
-    stopReason: classifyStop(err, measured?.terminationReason, opts.signal),
+    stopReason: classifyStop(err, endReason ?? measured?.terminationReason, opts.signal),
     error: failure ? seamFailureMessage(err) : null,
     engine: result,
     spendUsd: Math.max(measured?.costUsd ?? 0, result?.spendUsd ?? 0),

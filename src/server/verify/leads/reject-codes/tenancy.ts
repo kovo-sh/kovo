@@ -119,6 +119,8 @@ export interface TenancyRejectEvidence {
   readonly afterReadSupplied: boolean
   /** The probe response was captured as non-UTF-8 bytes, so the kernel searched a lossy text decode. */
   readonly probeBodyBinary: boolean
+  /** An owner read after the probe was served and still shows the victim canary (`isOwnerCanaryStillServed`). */
+  readonly ownerCanaryStillServed: boolean
 }
 /** The registered inconclusive host code of a tenancy rejection the kernel could not judge. */
 export type TenancySetupGap =
@@ -139,6 +141,9 @@ export function tenancySetupGapOf(e: TenancyRejectEvidence): TenancySetupGap | n
   if (e.rejectedBy === 'missing_or_invalid_after_readback' && !e.afterReadSupplied)
     return 'missing_after_readback'
   if (e.rejectedBy === 'canary_absent_from_probe_data' && e.probeBodyBinary)
+    return 'canary_absence_unobservable'
+  // The kernel spelled "the object is still there" and "the owner's read was a 429, 5xx, 401 or cut" alike.
+  if (e.rejectedBy === 'victim_canary_not_deleted' && !e.ownerCanaryStillServed)
     return 'canary_absence_unobservable'
   return null
 }
@@ -215,6 +220,7 @@ const REFUTED = {
   unminted_mutation_canary: 'attempt_defect',
   victim_anchor_persona_mismatch: 'attempt_defect',
   victim_anchor_tenant_mismatch: 'attempt_defect',
+  // Only where the owner's read still shows the canary: `tenancySetupGapOf` reads an unanswered read as a gap.
   victim_canary_not_deleted: 'target_safe',
   victim_mint_actor_mismatch: 'attempt_defect',
   witness_is_canonical: 'attempt_defect',
@@ -403,8 +409,8 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     // A host read that could only disprove the claim (`choreography/refuters.ts`) was never answered: re-run the proof.
     refuter_unsent: 'inconclusive',
     // DJ-W0 unobserved absences (`tenancySettledResult`): a small-int FK reject whose 401 live-session / 5xx no-persist
-    // proof is missing (kernel `subReason`), or a canary absence over a non-UTF-8 probe body the text plane never
-    // observed; the kernel never saw the refuting absence, so neither may poison the lead escrow.
+    // proof is missing (kernel `subReason`), or a canary absence over a non-UTF-8 probe body or an unanswered owner
+    // after-read the text plane never observed; the kernel never saw the refuting absence, so neither may poison the lead escrow.
     small_int_fk_unproven: 'inconclusive',
     canary_absence_unobservable: 'inconclusive',
   },

@@ -21,7 +21,7 @@ import { Store } from '../src/server/store.ts'
 
 const ORIGIN = 'https://app.example.test'
 
-function fixture(t: TestContext, capabilityTier: 2 | 3 = 2) {
+function fixture(t: TestContext, capabilityTier: 2 | 3 = 2, seeds: string[] = [ORIGIN]) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-run-board-posts-'))
   const store = new Store(dir)
   t.after(() => {
@@ -31,7 +31,7 @@ function fixture(t: TestContext, capabilityTier: 2 | 3 = 2) {
   const project = store.createProject({
     requestId: randomUUID(),
     name: 'Run board posts',
-    seeds: [ORIGIN],
+    seeds,
     environment: 'public',
   })
   const { id } = store.createRun(
@@ -98,6 +98,40 @@ test('a verdict posts once per attempt and status until the run is cleaned up', 
   assert.equal(store.listBoardMessages(run.id).length, 3)
   poster.cleanupRun(run.id)
   assert.ok(poster.postVerificationVerdict(run, refuted))
+})
+
+test('a verdict whose worker row cannot be read is refused and logged, never stored under other origins', t => {
+  const other = 'https://other.example.test'
+  const { store, run, poster } = fixture(t, 2, [ORIGIN, other])
+  const asset = run.candidates.find(c => c.origin === ORIGIN)
+  const worker = store.makeWorker(run, 'investigation', asset, 'Order worker', 'Read one order')
+  const verdict = (replaySpecId: string, assignmentId = worker.id) =>
+    poster.postVerificationVerdict(run, {
+      ...{ replaySpecId, title: 'Order read', status: 'confirmed', attempt: 1 },
+      assignmentId,
+    })
+  const setOrigins = (text: string) =>
+    store.client
+      .prepare('UPDATE assignments SET source_origins = ? WHERE id = ?')
+      .run(text, worker.id)
+  const warn = t.mock.method(console, 'warn', () => {})
+
+  // Normal cases: a readable worker gives its own origins; a worker that is gone leaves every approved origin.
+  assert.deepEqual(verdict('spec-healthy')?.sourceOrigins, [ORIGIN])
+  assert.deepEqual(verdict('spec-gone', randomUUID())?.sourceOrigins.toSorted(), [ORIGIN, other])
+  assert.equal(warn.mock.callCount(), 0)
+
+  setOrigins('{not json')
+  assert.equal(verdict('spec-unread'), null)
+  assert.equal(store.listBoardMessages(run.id).length, 2)
+  assert.deepEqual(
+    warn.mock.calls.map(call => call.arguments),
+    [['[run-board] verdict post refused: SyntaxError']],
+  )
+
+  // The refused verdict was never posted, so it is not a duplicate once the row reads again.
+  setOrigins(JSON.stringify([ORIGIN]))
+  assert.deepEqual(verdict('spec-unread')?.sourceOrigins, [ORIGIN])
 })
 
 test('a confirmed verdict whose title names a tag is posted as inert text and reads back verbatim', t => {

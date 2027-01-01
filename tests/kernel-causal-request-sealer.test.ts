@@ -631,6 +631,7 @@ function jwtOauthBypass(ambient: boolean = false) {
     family: 'jwt_oauth_bypass',
     ledger: d.ledger,
     probe: d.probe,
+    baseline: d.effect.witness.baseline,
     carrier: { kind: 'authorization_bearer' },
     forgery: {
       kind: 'host_forged',

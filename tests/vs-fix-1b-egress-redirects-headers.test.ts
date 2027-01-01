@@ -13,7 +13,7 @@ import {
   requireCanonicalOrigin,
   whenCanonicalOrigin,
 } from '../src/server/core/ports/floor-and-load.ts'
-import { admitAnyForward } from './helpers/admit-any-forward.ts'
+import { admitAnyForward, noLabTarget } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
@@ -135,6 +135,7 @@ describe('granted loopback egress (exact origin, fail-closed siblings)', () => {
     const proxy = await createLoopbackProxy({
       targetDial: CANONICAL_TARGET_DIAL,
       admitForward: admitAnyForward,
+      labTargetOrigin: noLabTarget,
       allowLoopbackOrigin: o => o === origin,
     })
     try {

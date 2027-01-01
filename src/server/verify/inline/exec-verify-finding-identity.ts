@@ -20,6 +20,7 @@ import type { ReplayVerificationResult } from '../replay/replay-verifier.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
 import type { Run } from '../../store.ts'
 import { confirmedCvssOf } from '../confirmed-finding-copy.ts'
+import { confirmedDispatchOf, UNDECLARED_OPERATIONS } from '../confirmed-dispatch.ts'
 import { confirmedFindingFingerprint, resolveConfirmedOpId } from '../confirmed-finding-identity.ts'
 
 function alignFindingForEvidence(
@@ -226,6 +227,23 @@ function confirmedRequestsFor(
   ]
 }
 
+/** The pairs that chose the handler, read off the replayed wire alone (`''`: no exchange hit the endpoint). */
+function replayedDispatchOf(
+  { exchanges }: Pick<ReplayVerificationResult, 'exchanges'>,
+  endpoint: string,
+  method: string | null,
+): string {
+  const hit = exchanges.findLast(
+    e => e.pathAndQuery === endpoint && (method === null || e.method.toUpperCase() === method),
+  )
+  if (!hit) return ''
+  const cited = exchanges.map(e => ({
+    ...{ origin: e.origin, method: e.method, pathAndQuery: e.pathAndQuery, headers: e.reqHeaders },
+    body: e.reqBody && !e.reqBody.truncated ? e.reqBody.text : null,
+  }))
+  return confirmedDispatchOf(hit, cited, { kind: 'unrecorded' }, UNDECLARED_OPERATIONS)
+}
+
 /**
  * R2-H-14 / H-18 / R3-11: Canonical CWE + accepted CWE family for a verified ProofReceipt
  * `vulnClass`, derived directly from `src/vuln-taxonomy.ts`. Confirmed finding CWE/category must
@@ -323,6 +341,7 @@ export function bindConfirmedFindingIdentity(
         endpoint,
         method,
         opId,
+        dispatch: replayedDispatchOf(replay, endpoint, method),
         // A declarative replay names its inputs in model-written spec fields, which attest no mutated input.
         mutation: { kind: 'unrecorded' },
       })

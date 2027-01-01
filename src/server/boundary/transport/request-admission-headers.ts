@@ -219,7 +219,8 @@ export function validateCallerHeaders(
           `Header "${k}" ` +
           (forbiddenHeader ? 'cannot be set directly because it carries' : 'carries') +
           ` a persona's vault credential on an anonymous request; ` +
-          `send the request as that persona instead.` +
+          `send the request as that persona instead, or, for a public app key, first fetch the app's own ` +
+          `JavaScript file that contains it without any credential.` +
           (canonicalName === 'authorization' ? redeemedTokenHint(v, options) : ''),
       }
     }

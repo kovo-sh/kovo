@@ -34,11 +34,10 @@ import {
   buildSmallDomainTransitionRequest,
   planSmallDomainTransition,
 } from '../src/server/verify/coding-prove/prove-causal-small-domain-producer.ts'
-import type {
-  CodingProvePersonaInfo,
-  ProveHostCore,
-} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import { ledgerRoleWitnesses } from './helpers/real-prove-host-a.ts'
 import { selectMultiLeafJsonTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 
 const ORIGIN = 'https://app-a.example.test'
@@ -398,22 +397,18 @@ const ledgerOf = (exchanges: readonly RecordedProveExchange[]): RawFactExchangeI
     wireAuthCustody: { kind: 'unprojected', reason: 'fact_log_unbound' },
   }))
 
-const witnesses = ['owner', 'admin'].map(superior => ({
-  tenant: 't-a',
-  origin: ORIGIN,
-  method: 'GET',
-  pathAndQuery: '/api/records/r-1',
-  ownerExchange: { persona: superior },
-  memberExchange: { persona: 'viewer', status: 403 },
+const DENIALS = ['owner', 'admin'].map(served => ({
+  ...{ tenant: 't-a', origin: ORIGIN, path: '/api/records/r-1' },
+  ...{ served, refused: 'viewer' },
 }))
 
 function settle(r: Round) {
   const counters: string[] = []
-  const core = {
-    personaMap: new Map(PERSONAS.map(p => [p.id, p])),
-    roleWitnesses: { kind: 'bound', witnesses: () => witnesses, dispatchOrderOf: () => null },
-    onCounter: (name: string) => void counters.push(name),
-  } as unknown as ProveHostCore
+  const core = testProveHostCore({
+    personas: PERSONAS,
+    getRoleDenialWitnesses: ledgerRoleWitnesses(DENIALS),
+    onCounter: name => void counters.push(name),
+  })
   const exchanges = pTermExchanges(r)
   const byId = (id: string) => exchanges.find(e => e.exchangeId === id)!
   const claim = {

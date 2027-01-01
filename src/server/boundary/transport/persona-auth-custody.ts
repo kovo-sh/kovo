@@ -319,8 +319,12 @@ export class PersonaAuthCustody {
     }
     if (ok) this.selfPrincipals.observe(x, response, host)
     const degraded = this.lifecycle.state(pk).kind === 'degraded'
-    if (ok && degraded && sameLivenessRequest(this.liveness.get(pk), x))
+    // An answer still under way from before the session was last found dead says nothing of it now.
+    const isNews = x.startedAt >= (this.lastDegradedProbeAt.get(pk) ?? 0)
+    if (ok && degraded && isNews && sameLivenessRequest(this.liveness.get(pk), x)) {
+      if (evidence && this.lifecycle.isFoundDead(pk)) this.sessionWindows.renewedOn(pk, x.origin)
       this.healed(x, 'liveness_success', null, host)
+    }
     if (!x.mutating) {
       const suspect = this.suspects.get(pk)
       if (evidence && suspect && x.startedAt > suspect.at) this.suspects.delete(pk)
@@ -634,6 +638,7 @@ export class PersonaAuthCustody {
     this.lastAliveProbeAt.set(pk, host.now())
     // The template's death marked it refused; it answers `2xx` again (on its own carrier, never the one of `x`).
     this.witnesses.markOk(livenessKey(pk, liveness))
+    if (this.lifecycle.isFoundDead(pk)) this.sessionWindows.renewedOn(pk, liveness.origin)
     this.healed(x, 'liveness_success', null, host)
     return NOT_RECOVERED
   }
@@ -750,7 +755,8 @@ export class PersonaAuthCustody {
   private quarantineSuspect(x: CustodyExchange, liveness: LivenessTemplate, host: CustodyHost) {
     const { suspects, originSuspects, lastOkSentAt, siblingMintAt, concurrency } = this
     const { quarantined, attribution } = this
-    const clocks = { lastOkSentAt, siblingMintAt, concurrency }
+    const { credentialAt } = this.lifecycle.state(x.personaKey)
+    const clocks = { lastOkSentAt, credentialAt, siblingMintAt, concurrency }
     const stores = { suspects, originSuspects, ...clocks, quarantined, attribution }
     quarantineSuspect(stores, x, liveness, host)
   }

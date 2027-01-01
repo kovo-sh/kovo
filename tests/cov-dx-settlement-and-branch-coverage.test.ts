@@ -277,7 +277,7 @@ describe('source-declared query-parameter branches', () => {
     assert.equal(s.register(BY_SOURCE, BY_TEMPLATE).kind, 'registered')
     assert.deepEqual(s.ops(), [`${BY_SOURCE} unsent`, `${BY_TEMPLATE} unsent`])
     s.send('/items/new?source_id=41&page=2')
-    assert.deepEqual(s.ops(), [`${BY_SOURCE} sent`, `${BY_TEMPLATE} unsent`])
+    assert.deepEqual(s.ops(), [`${BY_SOURCE} acted`, `${BY_TEMPLATE} unsent`])
     s.send('/items/new?template_id=9')
     s.reject('/items/new?source_id=41')
     assert.deepEqual(s.openSource(), [BY_TEMPLATE])
@@ -302,7 +302,7 @@ describe('source-declared query-parameter branches', () => {
     assert.deepEqual(s.ops(), [
       `${BY_SOURCE} unsent`,
       `${BY_TEMPLATE} unsent`,
-      'GET /items/new sent',
+      'GET /items/new acted',
     ])
     assert.deepEqual(s.openSource(), [BY_SOURCE, BY_TEMPLATE])
   })
@@ -312,7 +312,7 @@ describe('source-declared query-parameter branches', () => {
     s.register('GET /items/:id?page=2')
     for (const query of ['', '?page=3', '?sort=desc&filter=a', '?sort=asc', '?source_id=4'])
       s.send(`/items/7${query}`)
-    assert.deepEqual(s.ops(), ['GET /items/:id sent'])
+    assert.deepEqual(s.ops(), ['GET /items/:id acted'])
   })
 
   it('a pair source declares on a read is its own operation', t => {
@@ -320,7 +320,7 @@ describe('source-declared query-parameter branches', () => {
     s.register('GET /items/:id?page=2&sort=asc', 'GET /items/:id?filter=open')
     s.send('/items/7?page=3&filter=open')
     assert.deepEqual(s.ops().toSorted(), [
-      'GET /items/:id?filter=open sent',
+      'GET /items/:id?filter=open acted',
       'GET /items/:id?sort=asc unsent',
     ])
   })
@@ -342,7 +342,7 @@ describe('source-declared query-parameter branches', () => {
     s.register(BY_SOURCE, BY_TEMPLATE)
     s.ledger.recordMount({ kind: 'served_spec', origin: A, path: '/api' })
     s.send('/api/items/new?source_id=1')
-    assert.ok(s.ops().includes('GET /api/items/new?source_id sent'), s.ops().join())
+    assert.ok(s.ops().includes('GET /api/items/new?source_id acted'), s.ops().join())
     const body: unknown = JSON.parse(JSON.stringify(surfaceCheckpointOf(s.ledger.snapshot())))
     const read = parseSurfaceCheckpoint(body)
     assert.ok(read.kind === 'loaded')

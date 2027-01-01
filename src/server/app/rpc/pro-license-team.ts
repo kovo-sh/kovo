@@ -377,7 +377,7 @@ function completeSignIn(
     status: 'authorized',
     login: githubLogin,
     authKind: 'github_app_device',
-    repoCount: 0,
+    repoCount: null,
     expiresAt: null,
     accountStatus: GITHUB_VCS_PROVIDER.authStatus(store.directory),
   }

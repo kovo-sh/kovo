@@ -17,11 +17,10 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { settleAppStatedLimitsRound } from '../src/server/verify/coding-prove/prove-app-stated-limits-route.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
 import { realEgressContext } from './helpers/real-egress-context.ts'
 import { realGrant } from './helpers/real-grant.ts'
 
@@ -136,17 +135,15 @@ async function sandwich(t: TestContext, app: RequestListener, steps: readonly St
     }
     const statuses: number[] = []
     for (const step of steps) statuses.push(await send(step))
-    const core = {
+    const core = testProveHostCore({
       evidence: {
         kind: 'recorded',
         factLog,
         recordedIds: new Set(exchanges.map(e => e.exchangeId)),
       },
-      kernel: createKernel(),
-      runId: 'run-asl',
-      personaMap: new Map(),
-      onCounter: () => {},
-    } as unknown as ProveHostCore
+      ...{ runId: run.run.id, targetOrigin: origin },
+      personas: personas.map(p => testProvePersona(p.handle, p.tenantRef, p.handle)),
+    })
     const state = {
       choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),

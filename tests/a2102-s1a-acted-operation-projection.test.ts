@@ -134,7 +134,7 @@ describe('a write the app acted on', () => {
       s.send(JOB, 'mia', status, answer)
       assert.equal(s.basis(JOB), basis)
       s.refute(JOB, 'mia', 'intra_tenant_rbac', 'header_contract')
-      assert.equal(s.named(), `${JOB} (input_execution)`)
+      assert.equal(s.named(), `${JOB} (input_execution) untested=anonymous`)
       assert.deepEqual(s.writes(), [JOB])
     })
 
@@ -181,7 +181,7 @@ describe('a read served to one persona', () => {
   it('TP: a plain one is named with its open claims, as the counts have it', () => {
     const s = surface()
     for (const path of ['/about', '/profile', '/help']) s.send(`GET ${path}`, 'mia', 200)
-    const ALL = '(authz,input_execution,header_contract)'
+    const ALL = '(authz,input_execution,header_contract) untested=anonymous'
     assert.equal(s.named(), `GET /about ${ALL}; GET /profile ${ALL}; GET /help ${ALL}`)
     assert.equal(s.adapter.tally().openWork.unprovedReadsCount, 3)
   })

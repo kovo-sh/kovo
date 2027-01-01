@@ -30,6 +30,7 @@ import {
 } from '../store-session.ts'
 import {
   JUDGING_SHORT_OF_MONEY_EVENT,
+  MAIN_PART_ENDED_EARLY_EVENT,
   MAIN_PART_STOPPED_AT_BUDGET_EVENT,
   PRICE_LOOKUP_FAILED_EVENT,
 } from '../../core/ports/llm-spend.ts'
@@ -37,9 +38,25 @@ import { restrictAccessVerification } from './runs-access-verification.ts'
 import type { RunsFacadeHost } from './runs-host.ts'
 import type { RunsRepository } from './runs.ts'
 
-export type RetainedAccessVerification = NonNullable<ReturnType<typeof retainAccessVerification>>
+type AccessVerification = ReturnType<typeof retainAccessVerification>
+
+export type RetainedAccessVerification = Extract<AccessVerification, { kind: 'retained' }>
+
+const accessEvidenceUnreadable = 'The saved access policy evidence could not be read.'
 
 type RunDetailSnapshot = ReturnType<RunsRepository['runDetail']>
+
+/** The saved text of an evidence row; `null` when its file is missing or the file system refuses the read. */
+function savedEvidence(host: RunsFacadeHost, item: Evidence): string | null {
+  try {
+    return host.session.readArtifactFile(item.runId, item.id)
+  } catch (error) {
+    const { code, syscall } = error as NodeJS.ErrnoException
+    if (syscall === undefined) throw error
+    console.warn(`[report] evidence ${item.id} could not be read: ${code ?? syscall}`)
+    return null
+  }
+}
 
 function retainAccessVerification(
   host: RunsFacadeHost,
@@ -56,19 +73,16 @@ function retainAccessVerification(
     receipt.scopeRevision > run.scopeRevision ||
     source.createdAt > receipt.createdAt
   )
-    return
-  const restricted = (() => {
-    try {
-      return restrictAccessVerification(
-        host.findings.artifact(run.id, receipt.id).content,
-        host.findings.artifact(run.id, source.id),
-        origin,
-      )
-    } catch {
-      return undefined
-    }
-  })()
-  if (!restricted) return
+    return { kind: 'not_supported' as const }
+  const receiptContent = savedEvidence(host, receipt)
+  const sourceContent = savedEvidence(host, source)
+  if (receiptContent === null || sourceContent === null) return { kind: 'unreadable' as const }
+  const restricted = restrictAccessVerification(
+    receiptContent,
+    { id: source.id, content: sourceContent },
+    origin,
+  )
+  if (!restricted) return { kind: 'not_supported' as const }
 
   const operation = reportAccessOperation + run.scopeRevision
   const existing = host.findings.assignmentEvidence(worker.id, operation)
@@ -99,6 +113,7 @@ function retainAccessVerification(
       },
     )
   return {
+    kind: 'retained' as const,
     sourceId: source.id,
     receiptId: receipt.id,
     evidenceId: evidence.id,
@@ -157,10 +172,11 @@ export function buildReportCoverage(
       host.findings.brokerOrigins(analyzed).some(origin => !provenanceAllowed(origin))
     ) {
       const reason = 'A source in the recorded redirect chain is no longer approved.'
-      const retained =
+      const accessResult: AccessVerification =
         verified?.inputAssignmentId === analyzed.id && access && artifact
           ? retainAccessVerification(host, run, asset.origin, verified, access, artifact)
-          : undefined
+          : { kind: 'not_supported' }
+      const retained = accessResult.kind === 'retained' ? accessResult : undefined
       if (retained) retainedAccess.set(asset.id, retained)
       const checks: CheckCoverage[] = (verified?.checks ?? [])
         .filter(check => check.id !== 'access-policy' || !retained)
@@ -171,9 +187,11 @@ export function buildReportCoverage(
           reason:
             check.status === 'untested'
               ? untestedReason
-              : check.id === 'access-policy'
-                ? 'The saved verification does not support a separate access policy result.'
-                : reason,
+              : check.id !== 'access-policy'
+                ? reason
+                : accessResult.kind === 'unreadable'
+                  ? accessEvidenceUnreadable
+                  : 'The saved verification does not support a separate access policy result.',
         }))
       if (retained) checks.push(...retained.checks)
       if (selection) {
@@ -184,6 +202,8 @@ export function buildReportCoverage(
       }
       const status = 'Inconclusive. ' + reason
       gaps.push(asset.origin + ' · ' + status)
+      if (accessResult.kind === 'unreadable')
+        gaps.push(asset.origin + ' · ' + accessEvidenceUnreadable)
       for (const r of inconclusiveReasons(retained?.checks ?? []))
         gaps.push(asset.origin + ' · ' + r)
       return {
@@ -389,7 +409,7 @@ export function selectReportFindings(
     })
 }
 
-/** What the budget kept the run from doing, as it recorded it: the last word of each kind, in the order of the run. */
+/** What the budget, or an early end, kept the run from doing, as recorded: the last word of each kind, in the order of the run. */
 export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
   const last = new Map<string, string>()
   const rows = session.db
@@ -401,6 +421,7 @@ export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string):
         inArray(tables.events.kind, [
           PRICE_LOOKUP_FAILED_EVENT,
           MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+          MAIN_PART_ENDED_EARLY_EVENT,
           JUDGING_SHORT_OF_MONEY_EVENT,
         ]),
       ),
