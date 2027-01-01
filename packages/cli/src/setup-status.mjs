@@ -26,9 +26,10 @@ import {
 } from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, LAB_BOOT, LAB_STARTED, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay,
-  stepJobStatus, unreadRestoreWarnings, whyOthersOff, withLastStart, workNow,
+  stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
 } from './setup-jobs.mjs'
 import { labsComingBack, labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
+import { othersOff } from './labs-off.mjs'
 import { halfLabs, waitingWarnings } from './labs-after-restart.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsStandingStill } from './lab-standstill.mjs'
@@ -117,7 +118,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const engineOf = () => deps.labEngine(ctx, home)
   /** The labs that have to come back: those that wait for their turn, and why others stay off. @param {{ message: string }[]} [said] */
   const comeBack = async (said = []) => {
-    const reasons = whyOthersOff(home, labsComingBack(ctx, home).off, appRepo(state))
+    const stayOff = labsComingBack(ctx, home).off.map(lab => ({ ...lab, isBoot: false }))
+    const reasons = othersOff(home, stayOff, appRepo(state)).map(({ reason }) => reason)
     const off = reasons.filter(reason => !said.some(({ message }) => message.includes(reason)))
     return [...(await waitingWarnings(ctx, engineOf, home)), ...off.map(message => ({ code: 'lab_stays_off', message }))]
   }

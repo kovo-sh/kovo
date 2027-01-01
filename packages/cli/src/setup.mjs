@@ -473,6 +473,10 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     if (warnings.length === 0) return
     addNews(say => (status, message, data = {}, fixes = [], more = []) => say(status, message, data, fixes, [...warnings, ...more]))
   }
+  /** As `tellLabWarnings`, but asked when that answer is printed: until then a lab can have started. */
+  const tellWaitingLabs = () =>
+    addNews(say => async (status, message, data = {}, fixes = [], more = []) =>
+      say(status, message, data, fixes, [...(await waitingWarnings(local, engineOf, home)), ...more]))
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
@@ -646,7 +650,7 @@ async function runSetup(ctx, flags, deps, home, surface, lines, recordEmit) {
     const { off } = await startStoppedLabs(local, home, deps, app, 'untried')
     const others = tellOff(local, home, othersOff(home, off, app))
     tellLabWarnings(others.map(message => ({ code: 'lab_stays_off', message })))
-    tellLabWarnings(await waitingWarnings(local, engineOf, home))
+    tellWaitingLabs()
     tellLabWarnings(await labsLeftOffWarnings(local, engineOf, home, app))
     areOthersBack = true
   }
