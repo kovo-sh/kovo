@@ -41,7 +41,7 @@ import {
   strictlyBeforeByHostOrder,
   type ClockArm,
 } from '../support/host-order.ts'
-import { actorOfEntry as actorOf } from '../support/hydrate-1.ts'
+import { actorOfEntry as actorOf, tryDec } from '../support/hydrate-1.ts'
 import { partReadings } from '../support/decoded-request-plane.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import { hasVaultScrubbedRequestPlane } from '../../host-fact-log.ts'
@@ -193,9 +193,9 @@ function hasQueryCredential(e: HostTranscriptEntry): boolean {
   const { query } = splitPathQuery(entryPath(e))
   return (
     Boolean(query) &&
-    forEachKv(query, /[&?]/, rawK =>
-      partReadings(rawK.trim(), 'literal').some(k => isCredQueryKey(k.trim())),
-    )
+    // Strict: a key also takes an anonymous read away from the public-route vetoes (`isAnonEquivalentEntry`), so a guess
+    // past a broken escape (`%u0074oken`) never counts as one.
+    forEachKv(query, /[&?]/, rawK => isCredQueryKey(tryDec(rawK.trim()).trim()))
   )
 }
 
@@ -293,11 +293,14 @@ function carriesCustodyCredential(e: HostTranscriptEntry): boolean {
   )
 }
 
-/** Every reading of each `&` piece on its own, so one malformed escape cannot keep a sibling piece encoded. */
+/**
+ * Percent-decodes each `&` piece on its own, so one malformed escape cannot keep a sibling piece encoded. Strict inside a
+ * piece: a match also takes an anonymous read away from the public-route vetoes (`isVetoCredentialFree`).
+ */
 const decodeEachPiece = (raw: string): string =>
   raw
     .split('&')
-    .flatMap(p => partReadings(p, 'form'))
+    .map(p => tryDec(p.replaceAll('+', ' ')))
     .join('\n')
 
 /** A vault/broker-issued value anywhere in the request: the host scrub fact or a `[redacted:...]` placeholder in any plane. */

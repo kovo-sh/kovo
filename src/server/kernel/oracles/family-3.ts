@@ -524,9 +524,7 @@ function resolveGuardPath(raw: string | null | undefined, view: 'token' | 'concr
   if (!base) return ''
   const st: string[] = []
   for (const s of base.split('/')) {
-    const seg = tok
-      ? tryDecodeSeg(s.split(';', 1)[0]!).split(';', 1)[0]!.trim().toLowerCase()
-      : tryDecodeSeg(s)
+    const seg = tok ? tryDecodeSeg(s).split(';', 1)[0]!.trim().toLowerCase() : tryDecodeSeg(s)
     if (!seg || seg === '.') continue
     if (seg === '..') st.pop()
     else st.push(seg)

@@ -60,6 +60,7 @@ import {
   type OptStr,
   hasOwn,
   entryUrl,
+  tryDec,
 } from './hydrate-1.ts'
 import {
   deriveDualActorFromTranscript,
@@ -241,7 +242,7 @@ export function hydrateDualTenant(h: HCtx): void {
         (m.size > 1 && [...m].some(hasEnt))
       )
         return { markers: [], all: m, vetoed: true }
-      const refl = reflectedRequestTokensOf(e)
+      const refl = reflectedRequestReadingsOf(e)
       switch (refl.kind) {
         case 'unreadable':
           return { markers: [], all: m, vetoed: false }
@@ -895,15 +896,17 @@ function pushJsonStringLiterals(raw: string, out: unknown[]): void {
     i = j
   }
 }
-function pushLooseKvPairs(raw: string, sep: string, out: unknown[]): void {
+/** The decoded spellings a reflected-token walk tries for one request text. */
+type TextDecodes = (s: string) => readonly string[]
+/** One reading, the raw text beside a broken escape. A token found only past that escape is no proof of an echo. */
+const strictDecode: TextDecodes = s => [tryDec(s)]
+/** Every reading a server may give it. `&` is escaped first: here it is text, never a separator to drop. */
+const everyDecode: TextDecodes = s => [s, ...partReadings(s.replaceAll('&', '%26'), 'literal')]
+function pushLooseKvPairs(raw: string, sep: string, out: unknown[], decodes: TextDecodes): void {
   for (const seg of raw.split(sep)) {
     const eq = seg.indexOf('=')
-    for (const half of eq < 0 ? [seg] : [seg.slice(0, eq), seg.slice(eq + 1)]) {
-      const part = half.replaceAll('+', ' ')
-      // `&` is escaped first: here it is text of the part (a `;` path parameter), never a separator to drop.
-      for (const r of [part, ...partReadings(part.replaceAll('&', '%26'), 'literal')])
-        if (r.trim()) out.push(r.trim())
-    }
+    for (const part of eq < 0 ? [seg] : [seg.slice(0, eq), seg.slice(eq + 1)])
+      for (const r of decodes(part.replaceAll('+', ' '))) if (r.trim()) out.push(r.trim())
   }
 }
 /**
@@ -921,7 +924,18 @@ function foldOnlyCut(
   const parsed = asJson(rp.text)
   return parsed !== undefined && !extractWireLeafSet({ json: parsed, headers }).truncated
 }
+/**
+ * Strict: a token this set misses also keeps vetoes up (`collectPossiblyMintedEntityIds` rejects an own create by its
+ * unechoed id; two markers are ambiguous), so a guess past a broken escape never adds one. A check where a missed echo
+ * can only credit reads {@link reflectedRequestReadingsOf}.
+ */
 export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
+  return reflectedTokensUnder(e, strictDecode)
+}
+/** Every reading of the request, a broken escape beside the value or not: a match only ever drops a credit. */
+const reflectedRequestReadingsOf = (e: HEntry): ReflectedRequestTokens =>
+  reflectedTokensUnder(e, everyDecode)
+function reflectedTokensUnder(e: HEntry, decodes: TextDecodes): ReflectedRequestTokens {
   const rp = reqPlane(e)
   if (rp.recorded && rp.text === null) return { kind: 'unreadable' }
   const ct = headerLookupCIStrict(e.step.requestHeaders, 'content-type')
@@ -954,12 +968,13 @@ export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
       }
     }
     if (wire.bodyFormat === 'opaque' && rp.text) {
-      if (rp.text.includes('=') || rp.text.includes('%')) pushLooseKvPairs(rp.text, '&', inputs)
+      if (rp.text.includes('=') || rp.text.includes('%'))
+        pushLooseKvPairs(rp.text, '&', inputs, decodes)
       if (rp.text.includes('"')) pushJsonStringLiterals(rp.text, inputs)
       pushWordTokens(rp.text, inputs)
     }
   }
-  return { kind: 'complete', tokens: collectReflectedRequestTokens(entryUrl(e).trim(), inputs) }
+  return { kind: 'complete', tokens: collectTokensUnder(entryUrl(e).trim(), inputs, decodes) }
 }
 /**
  * Every token the request carries (URL param keys/values, hash, body keys/values/numbers, `[k]` bracket segments,
@@ -972,6 +987,13 @@ export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
 export function collectReflectedRequestTokens(
   rawUrl: string,
   reqs: readonly unknown[],
+): Set<string> {
+  return collectTokensUnder(rawUrl, reqs, strictDecode)
+}
+function collectTokensUnder(
+  rawUrl: string,
+  reqs: readonly unknown[],
+  decodes: TextDecodes,
 ): Set<string> {
   const out = new Set<string>(),
     seen = new Set<object>(),
@@ -995,7 +1017,7 @@ export function collectReflectedRequestTokens(
       }
     }
     if (raw.includes('%')) {
-      for (const dec of partReadings(raw.replaceAll('&', '%26'), 'literal'))
+      for (const dec of decodes(raw))
         if (dec.length < raw.length && !seenDecoded.has(dec)) {
           seenDecoded.add(dec)
           stack.push(dec)
@@ -1034,7 +1056,7 @@ export function collectReflectedRequestTokens(
     if (pathPart.includes(';')) {
       for (const seg of pathPart.split('/')) {
         const sc = seg.indexOf(';')
-        if (sc >= 0) pushLooseKvPairs(seg.slice(sc + 1), ';', stack)
+        if (sc >= 0) pushLooseKvPairs(seg.slice(sc + 1), ';', stack, decodes)
       }
     }
     const query =
@@ -1046,8 +1068,7 @@ export function collectReflectedRequestTokens(
           if (k.trim()) addStr(k)
           if (v.trim()) addStr(v)
         }
-    if (hash && !hash.includes('='))
-      stack.push(hash, ...partReadings(hash.replaceAll('&', '%26'), 'literal'))
+    if (hash && !hash.includes('=')) decodes(hash).forEach(addStr)
   }
   while (stack.length) {
     const node = stack.pop()

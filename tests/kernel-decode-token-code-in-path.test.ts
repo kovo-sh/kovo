@@ -129,7 +129,7 @@ describe('place 6: a code carried in the address by a visitor without a login (@
   })
 })
 
-describe('a vault placeholder behind a broken escape in the path (@kernel)', () => {
+describe('a vault placeholder in a request (@kernel)', () => {
   const isCredentialless = (path: string) =>
     isCredentiallessEntry(
       buildEntry({ id: 'x', method: 'GET', status: 200, path, persona: null, ts: 1 }),
@@ -137,7 +137,12 @@ describe('a vault placeholder behind a broken escape in the path (@kernel)', () 
 
   it('a request that carried a vault value is never read as credential-free', () => {
     assert.equal(isCredentialless('/100?k=%5Bredacted%3Avault%5D'), false)
-    assert.equal(isCredentialless('/100%?k=%5Bredacted%3Avault%5D'), false)
+    assert.equal(isCredentialless('/100%?a=1&k=%5Bredacted%3Avault%5D'), false)
+  })
+
+  it('a guess past a broken escape is no credential: an anonymous read stays a public-route witness', () => {
+    assert.equal(isCredentialless('/notes/1?%u0074oken=1'), true)
+    assert.equal(isCredentialless('/notes/1?k=%5Bredacted%3Avault%5D%zz'), true)
   })
 
   it('a broken escape alone is no credential', () => {
