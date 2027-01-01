@@ -408,13 +408,16 @@ async function openRun(t: TestContext, live: App, clone: App, signIn: SignIn | n
     }),
   }
   const events: { readonly kind: string; readonly detail: Record<string, unknown> }[] = []
+  const recorded: string[] = []
   const universe = withForkParity(boundForkUniverse(port), {
     ...{ broker, runId, assignmentId: 'a1', origin: target.origin, signal: t.signal },
     ...{ grant: () => grant, pages: () => parityPagesOf(personas, [], target.origin) },
+    record: (exchange, { forkId, exchangeKind }) =>
+      void recorded.push(`${forkId} ${exchange.status} ${exchangeKind}`),
     event: (kind, _message, detail) => void events.push({ kind, detail }),
   })
   assert.ok(universe.kind === 'bound')
-  return { universe, port: universe.port, counts, events, target, seen }
+  return { universe, port: universe.port, counts, events, recorded, target, seen }
 }
 
 const FRESH = { kind: 'fresh_state' } as const
@@ -436,6 +439,13 @@ describe('the forks of a run', () => {
       [['lab.fork.state_parity', 'fork_state_diverged']],
     )
     assert.equal((await r.port.prewarm(t.signal)).kind, 'unavailable')
+    // Every read is stored under the universe that answered it, as the host's own.
+    assert.deepEqual(
+      r.recorded,
+      ['canonical 200', 'kovo-fork-1 307', 'canonical 200', 'kovo-fork-1 307'].map(
+        line => `${line} host_fork_parity`,
+      ),
+    )
 
     // A proof round asks once, and never runs on the live target instead.
     const core = { forkUniverse: r.universe, targetOrigin: r.target.origin, onCounter: undefined }

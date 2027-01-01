@@ -6,6 +6,7 @@
  *   - The reads go through the run's broker, as those of a round do: a persona whose session the clone lacks is signed in
  *     there first, and only one that stays signed out differs. On the live target nothing is signed in again, and no jar
  *     takes a cookie.
+ *   - Each is stored like every request of the run, marked as the host's own (`host_fork_parity`): none is evidence.
  *   - The compared fork is given back, never handed to a round: it has been read.
  *   - It is made once per run, by the prewarm or by the first checkout, and everybody else waits for it. A fork that cannot
  *     be had is no comparison: its refusal is the caller's own, and the next caller tries again.
@@ -15,20 +16,25 @@ import { assertNever } from '../../shared/run-status.ts'
 import { resolveSameOriginRedirectPath } from '../boundary/auth/persona-check-request.ts'
 import { personaVerifyPathOn } from '../boundary/custody/persona-verify-path.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
-import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
+import type { BrokerExchangeResult, Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import { readCompleteBrokerBody } from '../boundary/transport/broker-response-custody.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from '../boundary/transport/persona-auth-custody.ts'
 import { untilAborted } from '../core/async/until-aborted.ts'
 import { headerCI } from '../core/http/header-read.ts'
+import { egressUniverseOf, exchangeUniverseIdOf } from '../core/ids/exchange-universe.ts'
+import type { HostExchangeKind } from '../core/ids/host-exchange-kind.ts'
 import { requireCanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import { isUnauthenticatedPersonaId } from '../core/ports/kernel-host-ports.ts'
 import type { RuntimeForkDial } from '../core/ports/kovo-scan-runtime-http.ts'
 import type { CapturedWireFrame } from '../core/ports/run-graph.ts'
 import type { VolatileSibling } from '../core/ports/target-forkability.ts'
+import type { LiveRunGraph } from '../engine/live-bootstrap.ts'
 import { KillSwitchTrippedError } from '../kill-switch.ts'
+import type { NamedSecret } from '../redact.ts'
 import { compareForkToLive, describeDifferences } from '../runtime/lab/lab-fork-parity.ts'
 import type { ForkParity, ParityAsk, ParityPage } from '../runtime/lab/lab-fork-parity.ts'
 import { forkRefusal } from '../runtime/lab/lab-s0-forkability.ts'
+import type { Run } from '../store.ts'
 import { forkHopDialOf } from '../verify/coding-prove/prove-fork-round-ledger.ts'
 import type { DbBoundForkPort, RunForkUniverse } from './run-fork-prewarm.ts'
 
@@ -63,6 +69,13 @@ export function parityPagesOf(
   return [...byPath].map(([path, asked]) => ({ path, personas: asked }))
 }
 
+/** Which universe answered a read, and that no scan step asked for it. */
+export interface ParityAttribution {
+  readonly workerId: string
+  readonly forkId: string
+  readonly exchangeKind: HostExchangeKind
+}
+
 interface ParityRun {
   readonly broker: Pick<RequestBroker, 'executeHttp'>
   readonly runId: string
@@ -74,7 +87,29 @@ interface ParityRun {
   readonly pages: () => readonly ParityPage[]
   /** Aborts with the run. One caller that gives up ends no comparison others wait for. */
   readonly signal: AbortSignal
+  readonly record: (exchange: BrokerExchangeResult, attribution: ParityAttribution) => void
   readonly event: (kind: string, message: string, detail: Record<string, unknown>) => void
+}
+
+/** The comparison of one run session, over its graph. */
+export function parityRunOf(
+  graph: LiveRunGraph,
+  run: Pick<Run, 'id'>,
+  origin: string,
+  session: Pick<ParityRun, 'assignmentId' | 'grant'> & {
+    readonly personas: ReadonlyMap<string, ResolvedPersona>
+    readonly secrets: readonly NamedSecret[]
+  },
+): ParityRun {
+  const { broker, signal, storage, capturedWireVault, exchangeRecorder } = graph
+  const { assignmentId, grant, personas, secrets } = session
+  return {
+    ...{ broker, signal, origin, runId: run.id, assignmentId, grant },
+    pages: () => parityPagesOf(personas, capturedWireVault.listReplayable(), origin),
+    record: (exchange, attribution) =>
+      void exchangeRecorder.record({ assignmentId, exchange, secrets, attribution }),
+    event: (kind, message, detail) => void storage.event(run.id, kind, message, detail),
+  }
 }
 
 /** One `GET` of a page through the broker, on the live target or on the fork `dial` names. */
@@ -102,6 +137,10 @@ function brokerAsk(run: ParityRun, dial: RuntimeForkDial, signal: AbortSignal): 
         grant,
         signal,
       )
+      run.record(answer, {
+        ...{ workerId: assignmentId, exchangeKind: 'host_fork_parity' },
+        forkId: exchangeUniverseIdOf(egressUniverseOf(universe === 'live' ? null : dial)),
+      })
       const isRedirect = answer.status >= 300 && answer.status < 400
       const location = isRedirect ? headerCI(answer.respHeaders, 'location') : ''
       const body = readCompleteBrokerBody(answer)
@@ -154,6 +193,7 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
       const signal = AbortSignal.any([run.signal, fork.lifetime.signal])
       const parity = await compareForkToLive(run.pages(), brokerAsk(run, dial, signal))
       event('lab.fork.state_parity', `First fork against the live target: ${parity.kind}.`, {
+        forkId: fork.forkId,
         ...parity,
         volatileSiblings,
       })
@@ -202,7 +242,9 @@ export function withForkParity(universe: RunForkUniverse, run: ParityRun): RunFo
         const warmed = await port.prewarm(signal)
         if (warmed.kind !== 'ready') return warmed
         try {
-          return (await refusalOf(signal)) ?? warmed
+          const refusal = await refusalOf(signal)
+          // The compared fork was the first one of the stock: ready again once the next one is.
+          return refusal ?? (await port.prewarm(signal))
         } catch (error) {
           if (signal.aborted) return { kind: 'aborted' }
           throw error
