@@ -317,7 +317,11 @@ test('a host gap leaves the replay complete; a lost capsule fails it, by exit 2 
   assert.deepEqual(read(complete), ['complete', 2, 1, 0])
   assert.equal(incomplete.status, 2, incomplete.stderr)
   assert.deepEqual(read(incomplete), ['capsule_lost', 2, 1, 1])
-  assert.equal(ungated.status, 0, 'without --require-complete a lost capsule is reported, never graded')
+  assert.equal(
+    ungated.status,
+    0,
+    'without --require-complete a lost capsule is reported, never graded',
+  )
   assert.deepEqual(read(ungated), read(incomplete))
   assert.equal(text.status, 0, text.stderr)
   assert.match(text.stdout, /^Kernel rounds whose capsule was not saved: 1 snapshots\.$/m)
