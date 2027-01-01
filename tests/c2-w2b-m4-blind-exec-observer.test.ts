@@ -16,7 +16,8 @@
  *   - late: the product exec is committed only after the probe's response (delivered at the fence) -> not observed.
  *   - literal_at_fence: vuln, plus the literal control's exec delivered only at the drain fence -> literal fired.
  *     Without the awaited fence this round would CONFIRM: the pin proves the fence is awaited before settlement.
- *   - no daemon: the fence answers `unavailable` -> the channel is unattested.
+ *   - drop_before_fence: vuln, but the daemon disconnects after the probe's exec -> the channel is unattested.
+ *   - no daemon at mint: the mint itself refuses, before any request is sent.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -25,6 +26,7 @@ import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { testExecObserver } from './helpers/lab-exec-observer.ts'
 import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
@@ -55,7 +57,14 @@ const TEMPLATE = '; ./$(({a1}*{b1}))$(({a2}*{b2}))$(({a3}*{b3}))'
 /** The fixture's one toy shell grammar: `; ./$((x*y))$((x*y))$((x*y))` after the file name. */
 const SHELL_EXPR = /^; \.\/\$\(\((\d+)\*(\d+)\)\)\$\(\((\d+)\*(\d+)\)\)\$\(\((\d+)\*(\d+)\)\)$/
 
-type Mode = 'vuln' | 'echo' | 'argv_product' | 'foreign' | 'late' | 'literal_at_fence'
+type Mode =
+  | 'vuln'
+  | 'echo'
+  | 'argv_product'
+  | 'foreign'
+  | 'late'
+  | 'literal_at_fence'
+  | 'drop_before_fence'
 
 async function readJson(req: IncomingMessage): Promise<Record<string, string>> {
   const chunks: Buffer[] = []
@@ -79,6 +88,8 @@ interface LabRun {
   readonly prove: () => Promise<ProofScriptOutcome>
   readonly counters: () => Record<string, number>
   readonly fences: () => number
+  /** Requests the target served. */
+  readonly served: () => number
   readonly journal: LabPhysicalSensorJournal
 }
 
@@ -131,6 +142,8 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
   }
   let lastLiteral: string | null = null
   let lateProducts: string[] = []
+  let served = 0
+  let evaluated = 0
   onFence = socket => {
     if (client === null) return
     const cgroupId = client.watchAdd.cgroupIds[0]
@@ -150,6 +163,7 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
   }
   const srv = createServer((req, res) => {
     void (async () => {
+      served += 1
       const { file = '' } = await readJson(req)
       const products = shellProducts(file)
       if (products === null) lastLiteral = file
@@ -158,9 +172,15 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
         mode === 'argv_product' && products ? products : file,
       ])
       if (products !== null) {
-        if (mode === 'vuln' || mode === 'literal_at_fence') await exec(`./${products}`, [products])
+        if (mode === 'vuln' || mode === 'literal_at_fence' || mode === 'drop_before_fence')
+          await exec(`./${products}`, [products])
         if (mode === 'foreign') await exec(`./${products}`, [products], true)
         if (mode === 'late') lateProducts.push(products)
+        evaluated += 1
+        if (mode === 'drop_before_fence' && evaluated === 2) {
+          client?.socket.destroy()
+          await until(() => sensors.status().kind === 'disconnected')
+        }
       }
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end('{"ok":true}')
@@ -206,6 +226,7 @@ async function labRun(t: TestContext, mode: Mode, daemonUp = true): Promise<LabR
       rt.kernel.runProofScript({ oracle: 'blind_exec_sentinel', mode: 'blind_exec', script }),
     counters: () => rt.counters(),
     fences: () => daemon.requests.filter(r => r.op === 'fence').length,
+    served: () => served,
     journal,
   }
 }
@@ -285,11 +306,22 @@ describe('C2 W2B M4: mountless blind_exec over the lab host_exec_observer (real 
     assert.ok(run.fences() >= 1)
   })
 
-  it('no sensor daemon: the fence answers unavailable and the channel is unattested (fail closed)', async t => {
+  it('no sensor daemon: the mint refuses with the exact reason before any request is sent', async t => {
     const run = await labRun(t, 'vuln', false)
     const out = await run.prove()
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out.hint))
+    assert.match(out.hint ?? '', /fsSentinel.*no lab exec observer.*bpf_daemon_absent/s)
+    assert.equal(out.receiptId, undefined)
+    assert.equal(run.served(), 0, 'no proof round is spent on a channel nobody watches')
+  })
+
+  it('a daemon streaming at mint that drops before the fence leaves the channel unattested (fail closed)', async t => {
+    const run = await labRun(t, 'drop_before_fence')
+    const out = await run.prove()
     assertRefuted(out, 'causal_spec_malformed', 'primitive:blind_exec_channel_unattested')
-    assert.ok((run.counters()['coding_prove.blind_exec.fence.unavailable'] ?? 0) > 0)
+    assert.equal(run.served(), 3, 'the observer was streaming at mint, so the round ran')
+    assert.ok((run.counters()['coding_prove.blind_exec.fence.disconnected'] ?? 0) > 0)
   })
 })
 
@@ -306,7 +338,7 @@ describe('C2 W2B M4: the mountless shell-safe challenge mint', () => {
       http: { exchanges: () => [], exchange: unread, telemetry: unread },
       oidc: { signedSnapshot: unread, read: unread },
       sensors: journal,
-      execObserver: { fence: async () => ({ kind: 'drained' }) },
+      execObserver: testExecObserver('streaming'),
     },
   })
   const roundState = (): RoundState =>

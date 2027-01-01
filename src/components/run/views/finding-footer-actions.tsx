@@ -86,14 +86,23 @@ function VerifyFixError({ reason, onRetry }: { reason: string; onRetry: () => vo
   )
 }
 
+const COPY_ERROR = 'Kovo could not prepare this copy.'
+
 /** The budget pays for no patch: why, and the way to a fix that costs the scan nothing. */
 export function PatchOverBudgetNotice({ f, reason }: { f: FindingRow; reason: string }) {
   const model = useRunModel()
   const toast = useToast()
   const [copied, flash] = useCopyFlash()
   const copy = async () => {
+    let prompt: string
     try {
-      await writeClipboard(await findingFixPrompt(f, model))
+      prompt = await findingFixPrompt(f, model)
+    } catch (e) {
+      toast.show(COPY_ERROR, { tone: 'error', sub: operatorErrorCopy(e) })
+      return
+    }
+    try {
+      await writeClipboard(prompt)
       flash()
     } catch {
       toast.show(CLIPBOARD_ERROR, { tone: 'error', sub: CLIPBOARD_ERROR_SUB })
@@ -277,13 +286,11 @@ function FindingCopyMenu({
     let text: string | null
     try {
       text = await produce[k]()
-    } catch {
-      toast.show(
-        k === 'export'
-          ? 'Kovo could not export this finding.'
-          : 'Kovo could not prepare this copy.',
-        { tone: 'error' },
-      )
+    } catch (e) {
+      toast.show(k === 'export' ? 'Kovo could not export this finding.' : COPY_ERROR, {
+        tone: 'error',
+        sub: operatorErrorCopy(e),
+      })
       return
     }
     if (k !== 'export') {

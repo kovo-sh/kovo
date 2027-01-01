@@ -82,8 +82,10 @@ export type LabExecObserverFence =
       readonly detail: string
     }
 
-/** The prove host's view of the run's exec observer: only the drain fence (records are read from the journal). */
+/** The prove host's view of the run's exec observer: its live status and drain fence (records are read from the journal). */
 export interface LabExecObserverPort {
+  /** Whether execs are witnessed right now (`streaming`), or the exact reason they are not. */
+  status(): LabEbpfSensorStatus
   fence(signal: AbortSignal): Promise<LabExecObserverFence>
 }
 

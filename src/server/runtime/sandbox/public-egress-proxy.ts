@@ -35,6 +35,7 @@ import {
   isPublicIpAddress,
   stripBracketsAndZone,
 } from '../../boundary/egress/gateway-address.ts'
+import { EgressDeniedError } from '../../boundary/egress/gateway-types.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { CONNECTION_SPECIFIC, connectionNominated } from '../../core/http/hop-by-hop.ts'
 import { listenDisposable } from '../disposable-handles.ts'
@@ -52,6 +53,7 @@ export type PublicEgressDenyReason =
   | 'port_not_allowed'
   | 'host_not_allowlisted'
   | 'dns_empty'
+  | 'dns_failed'
   | 'non_public_address'
   | 'local_interface_address'
   | 'upgrade_refused'
@@ -216,7 +218,13 @@ export async function startPublicEgressProxy(
       return { ok: false, reason: 'port_not_allowed', detail: `port ${port}`, status: 403 }
     if (!isHostAllowed(host))
       return { ok: false, reason: 'host_not_allowlisted', detail: host, status: 403 }
-    const addresses = isIP(host) ? [host] : await ops.resolveHost(host)
+    let addresses: string[]
+    try {
+      addresses = isIP(host) ? [host] : await ops.resolveHost(host)
+    } catch (err) {
+      if (!(err instanceof EgressDeniedError && err.code === 'dns_failed')) throw err
+      return { ok: false, reason: err.code, detail: err.message, status: 502 }
+    }
     if (closed)
       return { ok: false, reason: 'proxy_closed', detail: 'closed during DNS', status: 503 }
     if (addresses.length === 0) return { ok: false, reason: 'dns_empty', detail: host, status: 502 }

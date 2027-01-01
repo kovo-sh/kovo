@@ -4,13 +4,13 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
   rmdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -108,6 +108,11 @@ export function writeArtifactFileOnDisk(
   }
 }
 
+/** Whether `path` exists. A folder on the way that cannot be read throws: that is no answer. */
+export function isOnDisk(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false }) !== undefined
+}
+
 /** Read a sharded artifact, falling back to the legacy flat `artifacts/<id>.txt` layout. */
 export function readArtifactFileOnDisk(
   directory: string,
@@ -116,25 +121,22 @@ export function readArtifactFileOnDisk(
   group?: string,
 ): string | null {
   const flat = join(directory, 'artifacts', id + '.txt')
-  if (existsSync(flat)) return readFileSync(flat, 'utf8')
+  if (isOnDisk(flat)) return readFileSync(flat, 'utf8')
   const direct = artifactShardFile(directory, runId, id, group)
-  if (existsSync(direct)) return readFileSync(direct, 'utf8')
+  if (isOnDisk(direct)) return readFileSync(direct, 'utf8')
   const runDir = join(directory, 'artifacts', runId)
   const buckets = [artifactBucket(id)]
-  try {
-    for (const entry of readdirSync(runDir, { withFileTypes: true })) {
-      if (entry.isDirectory() && entry.name !== buckets[0]) buckets.push(entry.name)
-    }
-  } catch {
-    /* no sharded artifacts yet */
+  if (!isOnDisk(runDir)) return null
+  for (const entry of readdirSync(runDir, { withFileTypes: true })) {
+    if (entry.isDirectory() && entry.name !== buckets[0]) buckets.push(entry.name)
   }
   for (const bucket of buckets) {
     for (const prefix of group ? [group] : []) {
       const candidate = join(runDir, prefix, bucket, id + '.txt')
-      if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
+      if (isOnDisk(candidate)) return readFileSync(candidate, 'utf8')
     }
     const candidate = join(runDir, bucket, id + '.txt')
-    if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
+    if (isOnDisk(candidate)) return readFileSync(candidate, 'utf8')
   }
   return null
 }

@@ -75,6 +75,12 @@ export function openWorkRowsOf(
   })
 }
 
+/** Whether a signed-out request that presented nothing was answered there, whatever it drew. */
+export const isAskedBare = ({
+  anonymousCarriers,
+}: Pick<OpenOperationRow, 'anonymousCarriers'>): boolean =>
+  anonymousCarriers.some(f => f.kind === 'bare')
+
 /** Whether `status` is a GraphQL `2xx` that served `persona` nothing. */
 export const isGraphqlRefusal = (
   { graphqlRefusedPersonas }: Pick<OpenOperationRow, 'graphqlRefusedPersonas'>,

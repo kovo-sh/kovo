@@ -314,8 +314,9 @@ export async function materializeGitTreeBounded(
         st.currentFd = null
         try {
           closeSync(fd)
-        } catch {
-          /* ignore */
+        } catch (err) {
+          // A late disk or quota error shows only here. `failEarly` keeps the first error when one is already set.
+          failEarly(err instanceof Error ? err : new Error(String(err)))
         }
       }
     }

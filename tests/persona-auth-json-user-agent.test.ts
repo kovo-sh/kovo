@@ -3,6 +3,7 @@
  * 400 when it is absent. A loopback server enforces that, and an operator-configured `User-Agent` (any case)
  * must ride through unchanged and un-duplicated across the CSRF pre-fetch, login, replay probe and refresh.
  */
+import { ok } from '../src/server/core/fx/result.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { request, createServer } from 'node:http'
@@ -126,7 +127,7 @@ function loopbackDeps(): PersonaAuthStrategyDeps {
       }) as ValidatedCredentialTarget,
     credentialFetch: async (url, init) => await loopbackFetch(url, init),
     finishSession: (_sessionPath, session) => session,
-    browserHostSafety: async () => ({ safe: true, addresses: [] }),
+    browserHostSafety: async () => ok({ safe: true, addresses: [] }),
     createFormLoopbackProxy: async () => {
       throw new Error('proxy not used')
     },

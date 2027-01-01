@@ -235,9 +235,9 @@ export const postMessageInstrumentationScript = `
     handlers: [],
     hasOnMessage: false,
     observedEvents: 0,
-    canaryObserved: false,
     domCanaryTriggered: false,
     sinkTraces: [],
+    unreadSinks: 0,
   };
   Object.defineProperty(window, '__kovoBrowserProbe', {
     value: state,
@@ -286,14 +286,8 @@ export const postMessageInstrumentationScript = `
     });
   }
 
-  origAdd.call(window, 'message', (ev) => {
+  origAdd.call(window, 'message', () => {
     state.observedEvents += 1;
-    try {
-      const serialized = typeof ev.data === 'string' ? ev.data : JSON.stringify(ev.data ?? '');
-      if (serialized && serialized.includes('kovo-pm-canary')) {
-        state.canaryObserved = true;
-      }
-    } catch {}
   }, true);
 })();
 `
@@ -308,17 +302,20 @@ export function buildDomSinkHookScript(canaryToken: string | null): string {
   const canary = ${tokenJson};
 
   const recordSink = (sink, raw) => {
+    let text;
     try {
-      const text = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
-      const preview = String(text).slice(0, ${DOM_SINK_TRACE_PREVIEW_CHARS});
-      const containsCanary = Boolean(canary && preview.includes(canary)) || Boolean(canary && String(text).includes(canary));
-      const evictAt = containsCanary && probe.sinkTraces.length >= 80 ? probe.sinkTraces.findIndex(t => !t.containsCanary) : -1; // canary-first: noise never starves a canary trace
-      if (evictAt >= 0) probe.sinkTraces.splice(evictAt, 1);
-      if (probe.sinkTraces.length < 80) probe.sinkTraces.push({ sink, preview, containsCanary, timestamp: Date.now() });
-      if (containsCanary) {
-        probe.domCanaryTriggered = true;
-      }
-    } catch {}
+      text = String(typeof raw === 'string' ? raw : JSON.stringify(raw ?? ''));
+    } catch {
+      probe.unreadSinks += 1; // a cycle or a BigInt: the sink still gets it, the report says it was not read
+      return;
+    }
+    const preview = text.slice(0, ${DOM_SINK_TRACE_PREVIEW_CHARS});
+    const containsCanary = Boolean(canary && text.includes(canary));
+    // canary-first: noise never starves a canary trace
+    const evictAt = containsCanary && probe.sinkTraces.length >= 80 ? probe.sinkTraces.findIndex(t => !t.containsCanary) : -1;
+    if (evictAt >= 0) probe.sinkTraces.splice(evictAt, 1);
+    if (probe.sinkTraces.length < 80) probe.sinkTraces.push({ sink, preview, containsCanary, timestamp: Date.now() });
+    if (containsCanary) probe.domCanaryTriggered = true;
   };
 
   const wrapSetter = (proto, prop, sinkName) => {

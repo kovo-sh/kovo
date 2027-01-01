@@ -1,4 +1,4 @@
-import { chmodSync, chownSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { chmodSync, chownSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { awaitOriginRecovery, recordOriginBootFacts } from './boundary/transport/origin-recovery-probe.ts'
@@ -454,7 +454,12 @@ export function createLabProxyDir(
   chmodSync(dir, 0o700)
   if (hostUid === 0) {
     const [uidRaw, gidRaw] = containerUser.split(':')
-    try { chownSync(dir, Number(uidRaw), Number(gidRaw)) } catch { /* perms stay 0700 */ }
+    try {
+      chownSync(dir, Number(uidRaw), Number(gidRaw))
+    } catch (err) {
+      rmSync(dir, { recursive: true }) // no caller knows the dir yet
+      throw err
+    }
   }
   return dir
 }

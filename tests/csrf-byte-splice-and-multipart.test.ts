@@ -269,6 +269,7 @@ describe('serializer and stamp edges', () => {
         jar: { cookies: new Map() } as unknown as SessionJar,
         token: { value: 'v', sourceKind: 'json', detectedName: name, updatedAt: 0 },
         ...{ injectedHeaderName: null, headerValue: 'v', carrierField: name },
+        decodeToken: (raw: string) => raw,
         ...{ outgoingCookies: new Map(), vaultCookies: new Map(), literalPlaceholderCarriers: [] },
         before: { body: undefined, multipartParts: undefined, contentType },
         after: { body: Buffer.from(after), multipartParts: undefined, contentType },
