@@ -2,6 +2,7 @@
 // top findings, workflow summary, requests/min traffic sparkline, coverage.
 // Waiting runs render the consent sheet.
 import { isFixTrial } from '../../../domain.ts'
+import { endedInLossesNote } from '../../../shared/unfinished-checks.ts'
 import { useEffect, useMemo, useState } from 'react'
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { ACTIVE_TRIAGE_BUCKETS, projectTriagedFindings, runFindingsScopeContext } from '../../../findings-view.ts'
@@ -131,6 +132,7 @@ function RunOverview() {
   const nav = useNav()
   const links = useLinks()
   const r = detail.run
+  const endedInLosses = endedInLossesNote(r)
   const rep = model.report
   const [goalOpen, setGoalOpen] = useState(false)
   // Lifecycle-derived (same as the hero / traffic panel): stopped and failed runs are settled, never "so far".
@@ -217,8 +219,8 @@ function RunOverview() {
         {worst.origin && <span className="min-w-0 max-w-[38%] shrink truncate font-mono text-[12px] text-fg-subtle" title={worst.origin}><HostLabel host={host(worst.origin)} quiet max={28} /></span>}
       </p>}
       {v.dek && <p className="m-0 mt-1 flex min-w-0 items-center gap-2 text-[13px] leading-5 text-fg-muted"><span>{v.dek}</span></p>}
-      {detail.unfinishedNote && <p data-ov-unfinished="" className="m-0 mt-1 max-w-[820px] text-pretty text-[13px] leading-5 text-fg">
-        {detail.unfinishedNote}
+      {endedInLosses && <p data-ov-unfinished="" className="m-0 mt-1 max-w-[820px] text-pretty text-[13px] leading-5 text-fg">
+        {endedInLosses}
       </p>}
 
       <div className="mt-[18px] grid grid-cols-[1.15fr_1fr_1fr] border-y border-line max-[1180px]:grid-cols-2">

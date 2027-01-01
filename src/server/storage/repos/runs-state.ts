@@ -5,10 +5,9 @@
  */
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import type { Candidate } from '../../../domain.ts'
-import type { LossCause } from '../../../shared/unfinished-checks.ts'
+import { NO_LOSSES, type AttemptEnd } from '../../../shared/unfinished-checks.ts'
 import { assertNever, deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { ok, type Result } from '../../core/fx/result.ts'
-import type { AttemptDisposition } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
 import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import { own } from '../../interlock/owner.ts'
@@ -41,27 +40,6 @@ export type RunDeletePrecondition = (live: {
 
 /** Everything of a worker but its state. */
 export type WorkerNotes = Omit<Partial<Assignment>, 'phase' | 'status' | 'lease' | 'leaseExpiresAt'>
-
-/** What a proof attempt with this end lost: it never got a fair try, and its script is not why. `null`: no loss. */
-function lossOf(disposition: AttemptDisposition): LossCause | null {
-  switch (disposition) {
-    case 'origin_outage':
-      return 'originOutage'
-    case 'throttled':
-      return 'throttled'
-    case 'env_failure':
-      return 'envFailure'
-    case 'preflight_misuse':
-    case 'runtime_misuse':
-    case 'causal_ambiguity':
-    case 'setup_rejected':
-    case 'canary_missing':
-    case 'settled':
-      return null
-    default:
-      return assertNever(disposition, 'Unhandled end of a proof attempt')
-  }
-}
 
 export abstract class RunsStateRepository extends RunsLifecycleRepository {
   protected approvedOriginsFor(run: Run): Set<string> {
@@ -386,13 +364,16 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .get()
   }
 
-  /** Adds one proof attempt that ended to the run's count. A run of an older version is not counted: its start is unknown. */
-  recordProofAttempt(runId: string, disposition: AttemptDisposition): void {
-    const lost = lossOf(disposition)
+  /** Adds one proof attempt that ended to the run's count; a fair try ends the row of losses. A run of an older version is not counted: its start is unknown. */
+  recordProofAttempt(runId: string, end: AttemptEnd): void {
     const column = tables.runs.proofAttempts
-    const plus = (name: string, by: number) =>
-      sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + ${by}`
-    const counts = sql.join([plus('checks', 1), ...(lost === null ? [] : [plus(lost, 1)])], sql`, `)
+    const plus = (name: string) =>
+      sql`${`$.${name}`}, json_extract(${column}, ${`$.${name}`}) + 1`
+    const ended =
+      end === 'fairTry'
+        ? [sql`'$.atEnd', json(${JSON.stringify(NO_LOSSES)})`]
+        : [plus(end), plus(`atEnd.${end}`)]
+    const counts = sql.join([plus('checks'), ...ended], sql`, `)
     this.session.db
       .update(tables.runs)
       .set({ proofAttempts: sql`json_set(${column}, ${counts})` })

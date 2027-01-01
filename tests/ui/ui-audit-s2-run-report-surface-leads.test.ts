@@ -40,7 +40,7 @@ const GRADE = {
 const CASE = 'Only an editor may change a note, but this route changes any note.'
 const FINDING_TITLE = 'Any member can read every invoice'
 const LOST =
-  '38 of 117 checks could not be finished because the target stopped answering. Results for these parts may be missing.'
+  'The last 38 of 117 proof attempts could not be finished because the target stopped answering. Kovo may have missed problems.'
 const OLD_WORDS =
   /Option 7|v9_sweep|crown-jewel|Threat model ranking|Low-risk surface|Verification pending|Check details unavailable|Verified steps|multi-step chain|· chain|Verified patch/
 
@@ -143,7 +143,7 @@ async function seedFinishedRun(store: Store): Promise<string> {
   store.saveThreatModel(store.run(run.id), threat, 'Saved.')
   placeWorker(store, worker.id, { status: 'complete', turnsUsed: 75, outcome: 'Finished.' })
   for (let i = 0; i < 117; i += 1)
-    store.recordProofAttempt(run.id, i < 79 ? 'settled' : 'origin_outage')
+    store.recordProofAttempt(run.id, i < 79 ? 'fairTry' : 'originOutage')
   store.setStatus(store.run(run.id), 'complete')
   store.writeReport(store.run(run.id), false, { coverageSummary: SUMMARY })
   return run.id

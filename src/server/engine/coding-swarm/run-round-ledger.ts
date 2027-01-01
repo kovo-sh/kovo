@@ -9,6 +9,7 @@ import {
   attemptDispositionOf,
   circuitOutcomeOfProve,
 } from '../../core/coverage/prove-outcome-classifier.ts'
+import { endOfAttempt } from '../../core/coverage/proof-attempt-end.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import { unvisitedSourceDirsOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'
@@ -128,7 +129,7 @@ export class RunRoundLedger {
     const projections = new RoundProjections('prove', this.d.counter)
     const hops = outcome.timeline ?? []
     const ended = attemptDispositionOf(outcome)
-    projections.run('proof_attempts', undefined, () => srt.recordProofAttempt(ended))
+    projections.run('proof_attempts', undefined, () => srt.recordProofAttempt(endOfAttempt(outcome)))
     projections.run('attempt_disposition', undefined, () => {
       this.d.counter(`coding_prove.attempt_disposition.${ended}`)
       const circuit = circuitOutcomeOfProve(outcome)

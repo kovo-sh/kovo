@@ -415,12 +415,19 @@ test('an older server, an old report or counts that do not add up read as not re
 })
 
 test('run.json and the report say which checks a complete run could not finish', async t => {
-  const some = { kind: 'some', checks: 117, originOutage: 38, throttled: 0, envFailure: 0 }
-  const note = '38 of 117 checks could not be finished because the target stopped answering.'
+  const none = { originOutage: 0, throttled: 0, timeLimit: 0, envFailure: 0, scanEnding: 0 }
+  const lost = { ...none, originOutage: 38 }
+  const some = { kind: 'some', checks: 117, ...lost, atEnd: lost }
+  const note =
+    'The last 38 of 117 proof attempts could not be finished because the target stopped answering. Kovo may have missed problems.'
+  const wentOn = { kind: 'some', checks: 39, ...none, throttled: 16, atEnd: none }
+  const fact =
+    '16 of 39 proof attempts were cut off because the target limited the number of requests. Kovo went on afterwards.'
   const notRecorded = { kind: 'not_recorded' }
   const olderServer = 'This Kovo server did not say whether all checks could be finished.'
   for (const [status, sent, account, line] of [
     ['complete', { account: some, note }, some, note],
+    ['complete', { account: wentOn, note: fact }, wentOn, fact],
     ['complete', { account: { kind: 'none' }, note: null }, { kind: 'none' }, null],
     ['complete', null, notRecorded, olderServer],
     ['stopped', { account: notRecorded, note: null }, null, null],
@@ -434,7 +441,7 @@ test('run.json and the report say which checks a complete run could not finish',
     assert.deepEqual(JSON.parse(read('run.json')).unfinishedChecks, account)
     const said = read('report.md')
       .split('\n')
-      .filter(text => text.includes('finished'))
+      .filter(text => /finished|cut off/.test(text))
     assert.deepEqual(said, line === null ? [] : [line])
   }
 })

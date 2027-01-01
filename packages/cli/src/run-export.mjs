@@ -9,8 +9,8 @@
 //                   live and judged; `level` tells them apart (null: Kovo stands for neither), `levels` counts each level
 //   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
 //   run.json        id, app, start/end, budget, spend, status, what of the app the lab leaves out (`notCovered`), and which addresses
-//                   of the project the scan covers (`addresses`, null: not recorded), and how many checks a complete run could
-//                   not finish, by cause (`unfinishedChecks`, null: the run is not complete)
+//                   of the project the scan covers (`addresses`, null: not recorded), and how many proof attempts a complete run
+//                   could not finish, by cause (`unfinishedChecks`, null: the run is not complete; `atEnd`: those in a row at its end)
 //
 // Full evidence (raw exchanges, transcripts) stays in the server. What the files say of the app:
 //   cited source    is named by file and lines, and never quoted: a cited line can hold a password
@@ -128,7 +128,7 @@ function copyLines(copies, gaps) {
 }
 
 /**
- * What the run says of checks it could not finish. Only a complete run has an account of them, and an older server sends none:
+ * What the run says of proof attempts it could not finish. Only a complete run has an account of them, and an older server sends none:
  * that is "not recorded", never "nothing was lost". @param {any} runData
  * @returns {{ account: object | null, lines: string[] }} `account`: as the server stores it (`src/shared/unfinished-checks.ts`)
  */

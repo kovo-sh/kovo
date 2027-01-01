@@ -6,7 +6,7 @@
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
 import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-seam-browser.ts'
 import type { LabGateway } from '../../domain.ts'
-import type { AttemptDisposition } from '../core/coverage/prove-outcome-classifier.ts'
+import type { AttemptEnd } from '../../shared/unfinished-checks.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
@@ -58,7 +58,7 @@ export interface V9Option7StorageSeam {
     budgetRequests?: number
     spentRequests?: number
   }
-  recordProofAttempt(runId: string, disposition: AttemptDisposition): void
+  recordProofAttempt(runId: string, end: AttemptEnd): void
 }
 
 /** The run's live turn driver (failover, provider circuit, KV-prefix guard, metering) + the pool it serves. */

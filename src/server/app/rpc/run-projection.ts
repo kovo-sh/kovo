@@ -200,7 +200,7 @@ export function buildBoundedRunProjection(
     ...detail,
     run: { ...detail.run, phase },
     progress,
-    /** What the page and the CLI's report say about checks that could not be finished. `null`: nothing. */
+    /** What the report page and the CLI's report say about lost proof attempts. `null`: nothing. */
     unfinishedNote: unfinishedNote(detail.run),
     project: toClientProject(detail.project),
     findings: attachFindingProjections(detail.findings, detail.run, detail),

@@ -533,7 +533,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
     forkWaits,
-    recordProofAttempt: disposition => seam.storage.recordProofAttempt(run.id, disposition),
+    recordProofAttempt: end => seam.storage.recordProofAttempt(run.id, end),
     timeline,
     loopTimeline,
     kernel: forkWaits.observeKernel(
