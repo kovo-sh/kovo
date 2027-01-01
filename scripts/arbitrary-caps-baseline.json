@@ -51,7 +51,6 @@
     "scripts/pool-daemon.mjs": { "COUNT-CAP-CONST": 4 },
     "scripts/recall-death-map.mjs": { "COUNT-CAP-CONST": 3 },
     "scripts/recall-factory.mjs": { "COUNT-CAP-CONST": 3 },
-    "scripts/recall-merge-sweeper.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/rolling-app-probe.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/run-static-checks.ts": { "COUNT-CAP-CONST": 1 },
     "scripts/serve.ts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 3 },
