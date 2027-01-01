@@ -240,6 +240,7 @@ export interface CrashRecoveryReport {
 
 export interface CrashRecoveryContext {
   client: DatabaseSync
+  pause: (runId: string) => void
   workspaceId: string
   event: (runId: string | null, kind: string, message: string, detail?: Record<string, unknown>) => void
 }
@@ -282,7 +283,7 @@ function recoverSingleRunRow(
   const status: RunStatus = row.status
   switch (status) {
     case 'running': {
-      ctx.client.prepare('UPDATE runs SET status = ? WHERE id = ?').run('paused', row.id)
+      ctx.pause(row.id)
       const steps = ctx.client.prepare(
         `UPDATE chain_steps
          SET status = 'ready', assigned_worker_id = NULL, updated_at = ?

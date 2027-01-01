@@ -27,6 +27,8 @@ import {
   type TenantAuditOutcome,
 } from '../store-session.ts'
 import { decodeRows, isRow, sqlNullable, sqlNumber, sqlText, type RowCodec } from './decode-row.ts'
+import { own } from '../../interlock/owner.ts'
+import { eventFor, loadRun, type On, Phase, run, Run as RunState, saveRun, statusOf } from '../run-machine.ts'
 import { RunsEventsRepository } from './runs-events.ts'
 import { SQLITE_CONSTRAINT_UNIQUE } from '../store-facade-migrations.ts'
 
@@ -335,18 +337,41 @@ export abstract class RunsStepsAuditRepository extends RunsEventsRepository {
     )
   }
 
+  /** The one writer of a run's `status` and `phase`. Its workers, steps, board and approvals change with it. */
+  private readonly owner = own(run, {
+    store: this.session,
+    table: 'runs',
+    columns: ['status', 'phase'],
+    save: saveRun,
+    load: loadRun,
+    born: RunState.Waiting({ phase: Phase.consent }),
+    deletable: ['Waiting', 'Paused', 'OverBudget', 'Stopped', 'Failed', 'Complete'],
+    together: (id, from, to) => {
+      if (from.kind === to.kind) return
+      applyRunStatusCoTransitions(
+        {
+          client: this.session.client,
+          event: (runId, kind, message, detail) => this.session.event(runId, kind, message, detail),
+          refreshReadyChainSteps: (runId, goalRevision) => this.refreshReadyChainSteps(runId, goalRevision),
+        },
+        { id, status: statusOf(from), goalRevision: this.run(id).goalRevision },
+        statusOf(to),
+      )
+    },
+    tools: {},
+    failed: () => {},
+    crashed: () => {},
+  })
+
+  send(runId: string, event: On): Run {
+    this.assertTenantRun(runId)
+    const answer = this.owner.send(runId, event)
+    if (!answer.ok) throw new Error(answer.error)
+    return this.run(runId)
+  }
+
   setStatus(run: Run, status: Run['status']) {
-    this.updateRun(run.id, { status })
-    applyRunStatusCoTransitions(
-      {
-        client: this.session.client,
-        event: (runId, kind, message, detail) => this.session.event(runId, kind, message, detail),
-        refreshReadyChainSteps: (runId, goalRevision) =>
-          this.refreshReadyChainSteps(runId, goalRevision),
-      },
-      run,
-      status,
-    )
+    this.send(run.id, eventFor(status))
   }
 
   /** Fail closed if `tenantId` does not own `runId`, recording a denied audit entry. */

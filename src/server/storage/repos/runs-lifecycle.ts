@@ -3,6 +3,7 @@
  * fields, schema-tolerant optional columns (run labels, declined origins, approval audit), labels,
  * crash recovery, and lab containers.
  */
+import { On } from '../run-machine.ts'
 import { randomUUID } from 'node:crypto'
 import type { StatementSync } from 'node:sqlite'
 import { and, asc, eq, inArray } from 'drizzle-orm'
@@ -63,6 +64,7 @@ export const EMPTY_APPROVAL_AUDIT: ApprovalAuditFields = {
 
 export abstract class RunsLifecycleRepository {
   abstract run(runId: string): Run & { label: string | null }
+  abstract send(runId: string, event: On): Run
   protected abstract syncProjectedPatterns(
     runId: string,
     scopeRevision: number,
@@ -421,6 +423,7 @@ export abstract class RunsLifecycleRepository {
         const full = reconcilePersistedCrashRecovery(
           {
             client: this.session.client,
+            pause: runId => this.send(runId, On.Pause()),
             workspaceId: this.session.workspace.id,
             event: (runId, kind, message, detail) =>
               this.session.event(runId, kind, message, detail),
