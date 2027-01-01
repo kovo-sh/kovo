@@ -457,6 +457,7 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
   // LKD W0a: leaf -> the file its code moved out of. That file still re-exports it (so it is no pure shim and the move ledger
   // cannot record the split), and the pins citing it run the leaf's code. A row goes when a pin cites the leaf itself.
   // The custody bind's own source was deleted (W0b): its row names the evaluator whose pins run the leaf.
+  // The sentinel scan (CC0405-C1) left `file-boundary.ts`, which imports it: that oracle's pins run the scan.
   const LKD_W0A_LEAF_SOURCES: ReadonlyMap<string, string> = new Map([
     ['src/server/core/http/rfc-transport-headers.ts', 'src/server/proof-kernel/reflection.ts'],
     ['src/server/core/receipts/host-minted-seal.ts', 'src/server/evidence-provenance.ts'],
@@ -465,6 +466,7 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     ['src/server/core/receipts/receipt-schemas.ts', 'src/server/kernel/receipts/proof-receipt-1.ts'],
     ['src/server/core/receipts/recorded-request-body.ts', 'src/server/kernel/support/v8-family-evidence.ts'],
     ['src/server/kernel/support/boolean-parity-core.ts', 'src/server/proof-kernel/boolean-differential.ts'],
+    ['src/server/kernel/support/decoded-sentinel-scan.ts', 'src/server/kernel/oracles/file-boundary.ts'],
     ['src/server/kernel/support/host-record-signature.ts', 'src/server/kernel/invariants/crypto-forgery.ts'],
     ['src/server/kernel/support/modern-saas-custody-bind.ts', 'src/server/kernel/oracles/signed-url-upload-policy.ts'],
     ['src/server/kernel/support/non-public-wire-stage.ts', 'src/server/proof-kernel/publicness.ts'],

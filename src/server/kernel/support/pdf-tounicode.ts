@@ -7,9 +7,11 @@
  * one uniform code width) comes from its `/ToUnicode` stream, and a content stream's `Tf` font name resolves only when
  * every `/Font` resource dict in the file binds that name to the same font object. A `Tj` / `TJ` / `'` / `"` show under
  * such a font with every code mapped becomes one additive leaf (`<stream key>/~glyph[j]`).
- * Fail closed: object streams, duplicate object numbers or dict keys, stream framing the leaf pass did not see, a name
- * bound to two fonts, an ExtGState `/Font` (a `gs` font switch), uneven / overlapping CMap codes, `usecmap`, an unmapped
- * code, an inline image or a malformed token all yield no glyph leaf for their scope (never a guessed one); nesting past
+ * `/Type /ObjStm` object streams (PDF 1.5+ writers keep fonts and pages there) are expanded first, over the same decoded
+ * bodies. Fail closed: a malformed object stream, duplicate object numbers (across object streams too) or dict keys,
+ * stream framing the leaf pass did not see, a name bound to two fonts, an ExtGState `/Font` (a `gs` font switch), uneven
+ * / overlapping CMap codes, `usecmap`, an unmapped code, an inline image or a malformed token all yield no glyph leaf
+ * for their scope (never a guessed one); nesting past
  * `maxDepth` is `truncated`.
  */
 
@@ -202,6 +204,38 @@ function dictOf(items: readonly PdfVal[]): PdfVal {
   }
   return { k: 'dict', m }
 }
+interface PdfFrame {
+  readonly kind: 'dict' | 'arr' | 'body'
+  items: PdfVal[]
+}
+/** Adds one token of a PDF value to the open containers; `false` for a keyword that is no part of a value. */
+function pushValueToken(stack: PdfFrame[], tok: PdfTok, maxDepth: number): boolean {
+  const top = stack[stack.length - 1]!
+  if (tok.t === 'bad') abort()
+  else if (tok.t === 'str') top.items.push(ATOM)
+  else if (tok.t === 'num') top.items.push({ k: 'num', n: tok.v })
+  else if (tok.t === 'name') top.items.push({ k: 'name', v: tok.v })
+  else if (tok.t === 'open') {
+    if (stack.length > maxDepth) abort('truncated')
+    stack.push({ kind: tok.v, items: [] })
+  } else if (tok.t === 'close') {
+    if (top.kind !== tok.v) abort()
+    stack.pop()
+    stack[stack.length - 1]!.items.push(
+      tok.v === 'arr' ? { k: 'arr', a: top.items } : dictOf(top.items),
+    )
+  } else if (tok.v === 'R') top.items.push({ k: 'ref', n: popObjectId(top) })
+  else if (tok.v === 'obj' || tok.v === 'endobj' || tok.v === 'stream') return false
+  else top.items.push(ATOM)
+  return true
+}
+/** The object number of the `N G` pair that ends `top`. */
+function popObjectId(top: PdfFrame): number {
+  const g = top.items.pop(),
+    n = top.items.pop()
+  if (!isObjNum(n) || !isObjNum(g)) abort()
+  return n.n
+}
 /** `N G obj <value> [stream] endobj` objects; every framed stream must land in exactly one object. */
 function pdfObjects(
   b: Uint8Array,
@@ -211,49 +245,94 @@ function pdfObjects(
 ): ReadonlyMap<number, PdfObj> {
   const byAt = new Map(streams.map(s => [s.at, s]))
   const objects = new Map<number, PdfObj>()
-  const stack: { kind: 'dict' | 'arr' | 'body'; items: PdfVal[] }[] = [{ kind: 'body', items: [] }]
+  const stack: PdfFrame[] = [{ kind: 'body', items: [] }]
   let num: number | null = null,
     stream: PdfStreamRecord | null = null,
     used = 0
   for (let l = lex(b, 0, end); l !== null; l = lex(b, l.next, end)) {
-    const tok = l.tok,
-      top = stack[stack.length - 1]!
-    if (tok.t === 'bad') abort()
-    else if (tok.t === 'str') top.items.push(ATOM)
-    else if (tok.t === 'num') top.items.push({ k: 'num', n: tok.v })
-    else if (tok.t === 'name') top.items.push({ k: 'name', v: tok.v })
-    else if (tok.t === 'open') {
-      if (stack.length > maxDepth) abort('truncated')
-      stack.push({ kind: tok.v, items: [] })
-    } else if (tok.t === 'close') {
-      if (top.kind !== tok.v) abort()
-      stack.pop()
-      stack[stack.length - 1]!.items.push(
-        tok.v === 'arr' ? { k: 'arr', a: top.items } : dictOf(top.items),
-      )
-    } else if (tok.v === 'R' || tok.v === 'obj') {
-      const g = top.items.pop(),
-        n = top.items.pop()
-      if (!isObjNum(n) || !isObjNum(g)) abort()
-      if (tok.v === 'R') top.items.push({ k: 'ref', n: n.n })
-      else {
-        if (stack.length !== 1 || num !== null) abort()
-        ;[num, stream, top.items] = [n.n, null, []]
-      }
+    const tok = l.tok
+    if (pushValueToken(stack, tok, maxDepth)) continue
+    const top = stack[stack.length - 1]!
+    if (tok.t !== 'kw' || stack.length !== 1) abort()
+    if (tok.v === 'obj') {
+      const n = popObjectId(top)
+      if (num !== null) abort()
+      ;[num, stream, top.items] = [n, null, []]
     } else if (tok.v === 'stream') {
       const rec = byAt.get(l.at)
-      if (rec === undefined || stack.length !== 1 || num === null || stream !== null) abort()
+      if (rec === undefined || num === null || stream !== null) abort()
       stream = rec
       used++
       l = { tok, at: l.at, next: rec.next }
-    } else if (tok.v === 'endobj') {
-      if (stack.length !== 1 || num === null || objects.has(num) || top.items.length > 1) abort()
+    } else {
+      if (num === null || objects.has(num) || top.items.length > 1) abort()
       objects.set(num, { value: top.items[0], stream })
       ;[num, top.items] = [null, []]
-    } else top.items.push(ATOM)
+    }
   }
   if (stack.length !== 1 || num !== null || used !== streams.length) abort()
   return objects
+}
+
+// ---- object streams (ISO 32000-1 7.5.7) ----
+
+/** `data[from, end)` as the one value it must hold (no stream, no `obj` framing). */
+function soleValue(data: Uint8Array, from: number, end: number, maxDepth: number): PdfVal {
+  const stack: PdfFrame[] = [{ kind: 'body', items: [] }]
+  for (let l = lex(data, from, end); l !== null; l = lex(data, l.next, end))
+    if (!pushValueToken(stack, l.tok, maxDepth)) abort()
+  const { items } = stack[0]!
+  if (stack.length !== 1 || items.length !== 1) abort()
+  return items[0]!
+}
+/**
+ * The indirect objects one `/Type /ObjStm` stream holds: `/N` pairs of object number and offset, then the values from
+ * `/First` on. Offsets must rise, so the values are disjoint and the work stays linear in the decoded stream. Every
+ * doubt aborts the whole glyph pass: an undecoded or predictor-coded stream, an indirect or empty `/N`, a header that
+ * is not exactly `/N` pairs, an offset past the data, or a slot that is not one plain value.
+ */
+function objectStreamEntries(
+  dict: ReadonlyMap<string, PdfVal>,
+  data: Uint8Array | null,
+  maxDepth: number,
+): (readonly [number, PdfVal])[] {
+  const count = dict.get('N'),
+    first = dict.get('First')
+  if (data === null || dict.has('DecodeParms') || dict.has('DP')) abort()
+  if (!isObjNum(count) || !isObjNum(first) || count.n === 0 || first.n > data.length) abort()
+  const header: number[] = []
+  for (let l = lex(data, 0, first.n); l !== null; l = lex(data, l.next, first.n)) {
+    if (l.tok.t !== 'num' || !Number.isSafeInteger(l.tok.v) || l.tok.v < 0) abort()
+    header.push(l.tok.v)
+  }
+  if (header.length !== 2 * count.n) abort()
+  const out: (readonly [number, PdfVal])[] = []
+  for (let k = 0; k < header.length; k += 2) {
+    const at = first.n + header[k + 1]!,
+      end = k + 3 < header.length ? first.n + header[k + 3]! : data.length
+    if (at >= end || end > data.length) abort()
+    out.push([header[k]!, soleValue(data, at, end, maxDepth)])
+  }
+  return out
+}
+/** `objects` plus every object its object streams hold; a number defined twice anywhere is ambiguous and aborts. */
+function withObjectStreams(
+  objects: ReadonlyMap<number, PdfObj>,
+  maxDepth: number,
+): ReadonlyMap<number, PdfObj> {
+  const all = new Map(objects)
+  for (const { value, stream } of objects.values()) {
+    if (stream === null || value?.k !== 'dict') continue
+    const type = value.m.get('Type')
+    // A `/Type` that is no direct name may spell `ObjStm` behind a reference.
+    if (type !== undefined && type.k !== 'name') abort()
+    if (type?.v !== 'ObjStm') continue
+    for (const [n, v] of objectStreamEntries(value.m, stream.data, maxDepth)) {
+      if (all.has(n)) abort()
+      all.set(n, { value: v, stream: null })
+    }
+  }
+  return all
 }
 
 // ---- `/ToUnicode` CMaps ----
@@ -435,7 +514,7 @@ export function pdfGlyphLeaves(
 ): PdfGlyphLeaves {
   let objects: ReadonlyMap<number, PdfObj>
   try {
-    objects = pdfObjects(b, end, streams, maxDepth)
+    objects = withObjectStreams(pdfObjects(b, end, streams, maxDepth), maxDepth)
   } catch (e) {
     if (e instanceof GlyphAbort)
       return e.verdict === 'truncated' ? { kind: 'truncated' } : NO_GLYPHS
@@ -451,12 +530,8 @@ export function pdfGlyphLeaves(
     if (o.value === undefined) continue
     walk.push(o.value)
     if (o.value.k !== 'dict') continue
-    const type = o.value.m.get('Type'),
-      sub = o.value.m.get('Subtype'),
+    const sub = o.value.m.get('Subtype'),
       tu = o.value.m.get('ToUnicode')
-    // An object stream hides indirect objects (fonts, resource dicts) from this pass: no binding is unique.
-    if (o.stream !== null && type !== undefined && (type.k !== 'name' || type.v === 'ObjStm'))
-      return NO_GLYPHS
     if (o.stream !== null && sub?.k === 'name' && sub.v === 'Form') contents.add(n)
     if (tu?.k === 'ref') {
       const data = objects.get(tu.n)?.stream?.data

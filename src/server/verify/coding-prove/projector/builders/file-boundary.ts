@@ -311,6 +311,8 @@ function fileBoundaryCustodyOf({
         ...[baseline, benignControl, variant],
         ...(readback ? [...readback.controlSeries, ...readback.variantSeries] : []),
       ]
+      const lists = readback && jobListsOf(state.exchanges, cited, variant, readback.variantSeries)
+      const others = state.exchanges.filter(x => !cited.includes(x) && !lists?.includes(x))
       return sealed(
         {
           mode,
@@ -322,11 +324,18 @@ function fileBoundaryCustodyOf({
             asyncReadback: {
               controlSeries: readback.controlSeries.map(seal),
               variantSeries: readback.variantSeries.map(seal),
+              ...(lists && {
+                jobListDiff: {
+                  preVariantList: seal(lists[0]),
+                  postVariantList: seal(lists[1]),
+                  otherExchanges: others.map(seal),
+                },
+              }),
             },
           }),
         },
         variant,
-        cited,
+        [...cited, ...(lists ?? [])],
         () => fileBoundaryReadFacts(rec, variant, benignControl),
         readback ? null : { rec, sources: { baseline, benignControl, variant } },
       )
@@ -400,6 +409,29 @@ function asyncReadbackOf(
     controlSeries: reads.filter(r => r.seq > floor && r.seq < variant.seq),
     variantSeries: reads.filter(r => r.seq > variant.seq),
   }
+}
+
+/**
+ * The two reads of one job list around the variant, as the script sent them: the last `GET` between the variant and its
+ * first readback that repeats a `GET` sent before the variant, and the last such earlier read. A Post-Redirect-Get app
+ * names a job only there. `null`: the round read no such list; the kernel alone judges the pair.
+ */
+function jobListsOf(
+  exchanges: readonly RecordedRoundExchange[],
+  cited: readonly RecordedRoundExchange[],
+  variant: RecordedRoundExchange,
+  variantSeries: readonly RecordedRoundExchange[],
+): readonly [RecordedRoundExchange, RecordedRoundExchange] | null {
+  const firstRead = Math.min(...variantSeries.map(r => r.seq))
+  const reads = exchanges.filter(x => x.method === 'GET' && !cited.includes(x))
+  const earlier = reads.filter(x => x.seq < variant.seq)
+  for (const post of reads.filter(x => x.seq > variant.seq && x.seq < firstRead).reverse()) {
+    const pre = earlier.findLast(
+      x => x.pathAndQuery === post.pathAndQuery && x.actorPersona === post.actorPersona,
+    )
+    if (pre) return [pre, post]
+  }
+  return null
 }
 
 type DropListing = FsSentinelRecord['snapshots'][number]
