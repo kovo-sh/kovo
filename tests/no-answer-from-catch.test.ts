@@ -50,15 +50,20 @@ describe('refused', () => {
       '(error) { switch (error.code) { case 1: return null; default: return false } }',
       '`null`',
     ],
-    'an inner clean-up does not change it': ['{ try { await x.end() } finally { } return null }', '`null`'],
+    'an inner clean-up does not change it': [
+      '{ try { await x.end() } finally { } return null }',
+      '`null`',
+    ],
   }
   for (const [what, [block, answer]] of Object.entries(blocks))
     test(what, () => assert.deepEqual(answers(caught(block)), [answer]))
 
   test('an idle block in a loop, and one that skips the rest of its function', () => {
-    const loop = 'function f(xs) {\n  for (const x of xs) { try { use(x) } catch { continue } }\n}\n'
+    const loop =
+      'function f(xs) {\n  for (const x of xs) { try { use(x) } catch { continue } }\n}\n'
     assert.deepEqual(answers(loop), ['nothing'])
-    const skips = "function f(x) {\n  try { use(x) } catch { return }\n  throw new Error('used')\n}\n"
+    const skips =
+      "function f(x) {\n  try { use(x) } catch { return }\n  throw new Error('used')\n}\n"
     assert.deepEqual(answers(skips), ['nothing'])
   })
 
@@ -81,13 +86,15 @@ describe('accepted', () => {
     'thrown again': '(error) { rows = null; throw error }',
     'another error is thrown': "{ throw new Error('unreadable') }",
     'passed on, then a plain value': '(error) { report(error); return [] }',
-    'passed on through a local': '(error) { const code = codeOf(error); log({ code }); return null }',
+    'passed on through a local':
+      '(error) { const code = codeOf(error); log({ code }); return null }',
     'passed on destructured': '({ message }) { log(message); return null }',
     'a part of the answer': "(error) { return { kind: 'unreadable', error } }",
     'a part of what is assigned': '(error) { rows = failed(error) }',
     'one known case is the answer': '(error) { if (isMissing(error)) return null; throw error }',
     'the rest is thrown first': "(error) { if (error.code !== 'ENOENT') throw error; return null }",
-    'the rest is passed on': '(error) { if (isMissing(error)) return null; report(error); return [] }',
+    'the rest is passed on':
+      '(error) { if (isMissing(error)) return null; report(error); return [] }',
     'a known case of a switch':
       "(error) { switch (error.code) { case 'ENOENT': return null; default: throw error } }",
     'a known state': '(error) { if (x.aborted) return null; throw error }',
@@ -102,7 +109,8 @@ describe('accepted', () => {
 
   test('an idle catch with nothing after it, or before a throw', () => {
     assert.deepEqual(answers('function f(x) {\n  try { close(x) } catch {}\n}\n'), [])
-    const cleanup = 'async function f(x) {\n  await close(x).catch(() => null)\n  throw x.error\n}\n'
+    const cleanup =
+      'async function f(x) {\n  await close(x).catch(() => null)\n  throw x.error\n}\n'
     assert.deepEqual(answers(cleanup), [])
   })
 

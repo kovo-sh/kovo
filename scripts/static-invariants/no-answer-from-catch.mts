@@ -242,8 +242,7 @@ function refusedAnswer(h: Handler): ts.Node | null {
         after,
         jump,
       )
-    if (ts.isIterationStatement(s, false))
-      return reads(s, names) ? TOLD : inner(s.statement, after)
+    if (ts.isIterationStatement(s, false)) return reads(s, names) ? TOLD : inner(s.statement, after)
     return after(answer)
   }
 
