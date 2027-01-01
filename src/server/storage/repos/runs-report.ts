@@ -30,6 +30,7 @@ import {
 } from '../store-session.ts'
 import {
   JUDGING_SHORT_OF_MONEY_EVENT,
+  MAIN_PART_ENDED_EARLY_EVENT,
   MAIN_PART_STOPPED_AT_BUDGET_EVENT,
   PRICE_LOOKUP_FAILED_EVENT,
 } from '../../core/ports/llm-spend.ts'
@@ -408,7 +409,7 @@ export function selectReportFindings(
     })
 }
 
-/** What the budget kept the run from doing, as it recorded it: the last word of each kind, in the order of the run. */
+/** What the budget, or an early end, kept the run from doing, as recorded: the last word of each kind, in the order of the run. */
 export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string): string[] {
   const last = new Map<string, string>()
   const rows = session.db
@@ -420,6 +421,7 @@ export function budgetGapsOf(session: RunsFacadeHost['session'], runId: string):
         inArray(tables.events.kind, [
           PRICE_LOOKUP_FAILED_EVENT,
           MAIN_PART_STOPPED_AT_BUDGET_EVENT,
+          MAIN_PART_ENDED_EARLY_EVENT,
           JUDGING_SHORT_OF_MONEY_EVENT,
         ]),
       ),
