@@ -260,7 +260,7 @@ describe('the confirmations a next step may build on', () => {
   it('a policy-sealed proof is never one of them', t => {
     const { board } = boardWith(t)
     const row = { roundId: 'w1:p1', workerId: 'w1', operation: 'GET /a/:id' }
-    board.leads.sealedFootholds.push({ ...row, mutation: null, bindingLeafPaths: [] })
+    board.leads.sealedFootholds.push({ ...row, mutation: null, bindingLeafPaths: [], exchangeIds: [] })
     assert.equal(formatConfirmedFootholdsLine(board.leads.confirmations), null)
     assert.equal(board.confirmedCount, 0)
   })
