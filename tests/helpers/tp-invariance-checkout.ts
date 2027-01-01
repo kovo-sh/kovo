@@ -1,10 +1,12 @@
-/** Small checkouts that run the real scripts/kernel-tp-invariance-fuzzer.mts `--update-baseline` over a few corpus cases. */
+/** Small checkouts that run `--update-baseline` of scripts/kernel-tp-invariance-fuzzer.mts in this process, over a few corpus cases. */
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { TestContext } from 'node:test'
+import { after } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { BASELINE_SCHEMA, SAMPLER } from '../../scripts/lib/tp-invariance-baseline.mts'
 import type { CorpusCase } from '../../scripts/lib/tp-invariance-replay.mts'
-import { spawnAsync } from './spawn-async.ts'
+import type { createCleanTwinPool } from '../../scripts/lib/clean-twin-worker-pool.mts'
+import { runCliInProcess } from './run-cli-in-process.ts'
 
 const ROOT = resolve(import.meta.dirname, '../..')
 const CLI = 'scripts/kernel-tp-invariance-fuzzer.mts'
@@ -17,14 +19,13 @@ export const corpusCase = (id: string): CorpusCase =>
 /** What the checkouts of one suite share: the CLI's libraries, `hum` the one noise family. */
 const HUM_FAMILY = `import { appendFileSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-const { log, mutate: body } = JSON.parse(readFileSync(join(process.cwd(), 'hum.json'), 'utf8'))
-const judge = new Function('subject', 'calls', 'first', body)
 let first = null
 const mutate = subject => {
+  const { log, mutate: body } = JSON.parse(readFileSync(join(process.cwd(), 'hum.json'), 'utf8'))
   appendFileSync(log, '.')
   const calls = statSync(log).size
-  first ??= subject
-  return judge(subject, calls, first)
+  if (calls === 1) first = subject
+  return new Function('subject', 'calls', 'first', body)(subject, calls, first)
 }
 export const MUTATOR_FAMILY_MODULE = { kind: 'noise_preserve', order: 1, over: 'any', category: 'noise_hum',
   mutators: [{ name: 'hum', mutate }] }
@@ -48,11 +49,22 @@ function sharedLib(root: string): string {
   return lib
 }
 
+type Pool = ReturnType<typeof createCleanTwinPool>
+let pool: Pool | null = null
+after(() => pool?.close())
+/** One worker thread of the shared libraries for every run: it loads the kernel once and keeps nothing else of a run. */
+async function sharedPool(lib: string): Promise<Pool> {
+  const made = (await import(pathToFileURL(join(lib, 'clean-twin-worker-pool.mts')).href)) as {
+    createCleanTwinPool: typeof createCleanTwinPool
+  }
+  return (pool ??= made.createCleanTwinPool(1))
+}
+
 /**
- * The real CLI, its libraries and the real kernel over a corpus of a few cases, with one noise mutator (`mutate`, the
- * body of `subject => MutationResult`; `calls` counts the run's calls, `first` is the thread's first subject) in place of the
- * registered noise families. The count lives in the checkout: the gate draw and the exhaustive lane are two pool jobs, and
- * either may land on a fresh worker.
+ * The CLI, its libraries and the real kernel over a corpus of a few cases, with one noise mutator (`mutate`, the
+ * body of `subject => MutationResult`; `calls` counts the run's calls, `first` is the run's first subject) in place of the
+ * registered noise families. The mutator's text and the count live in the checkout, which is the working folder of its runs:
+ * the worker thread serves every checkout.
  */
 export function miniCheckout(
   root: string,
@@ -66,7 +78,8 @@ export function miniCheckout(
   mkdirSync(corpusDir, { recursive: true })
   mkdirSync(join(dir, 'scripts'))
   cpSync(join(ROOT, CLI), join(dir, CLI))
-  symlinkSync(sharedLib(root), join(dir, 'scripts/lib'))
+  const lib = sharedLib(root)
+  symlinkSync(lib, join(dir, 'scripts/lib'))
   linkRepo(dir, ['src', 'node_modules', 'package.json', 'tests/helpers'])
   writeFileSync(join(dir, 'hum.json'), JSON.stringify({ log: callLog, mutate }))
   const tp = corpusCase(REPLAY_TP)
@@ -80,21 +93,17 @@ export function miniCheckout(
   for (const c of [tp, rejecting, corpusCase(SEALER_CASE), ...extra])
     writeFileSync(join(corpusDir, `${c.id}.json`), JSON.stringify(c))
   const baseline = join(dir, 'scripts/tp-invariance-baseline.json')
-  const update = async (
-    t: TestContext,
-    ok: readonly string[] = [],
-    flags: readonly string[] = [],
-  ) => {
+  const update = async (ok: readonly string[] = [], flags: readonly string[] = []) => {
     const before = JSON.stringify({ schema: BASELINE_SCHEMA, sampler: SAMPLER, fn: [], ok })
     writeFileSync(baseline, before)
     writeFileSync(callLog, '')
-    const cli = join(dir, CLI)
-    const res = await spawnAsync(
-      t,
-      process.execPath,
-      [cli, '--no-combos', '--update-baseline', ...flags],
-      { cwd: dir, timeout: 30_000 },
-    )
+    // The checkout's own copy of the CLI: it finds its corpus and its baseline beside itself.
+    const { main } = (await import(pathToFileURL(join(dir, CLI)).href)) as {
+      main: (argv: readonly string[], pool: Pool) => Promise<number>
+    }
+    const shared = await sharedPool(lib)
+    const args = ['--no-combos', '--update-baseline', ...flags]
+    const res = await runCliInProcess(argv => main(argv, shared), args, { cwd: dir })
     return { ...res, unchanged: readFileSync(baseline, 'utf8') === before }
   }
   return { baseline, update }

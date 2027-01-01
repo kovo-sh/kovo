@@ -6,10 +6,14 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import {
+  appendFileSync,
+  closeSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -19,6 +23,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import type { FanoutPorts } from '../../scripts/lib/pre-enqueue-sharded.mts'
 import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
 import { KERNEL_MANIFEST_REL } from '../../scripts/lib/kernel-lane.mts'
 import { formatPlanLine, PLAN_SCRIPT } from '../../scripts/lib/pre-enqueue-plan-overlap.mts'
@@ -27,6 +32,7 @@ import type { SecondRunRow, SuiteCases } from '../../scripts/lib/tests-only-fail
 import { fakeTool } from './fake-tool.ts'
 import { IDLE_PROBE, probeFixture } from './pool-probe-fixture.ts'
 import { serveFromPool } from './pool-served-repo.ts'
+import { exactEnv, runCliInProcess } from './run-cli-in-process.ts'
 import { spawnAsync } from './spawn-async.ts'
 
 const CLI = fileURLToPath(new URL('../../scripts/lib/pre-enqueue-sharded.mts', import.meta.url))
@@ -341,6 +347,26 @@ function repositories(o: Repositories): Prepared {
   return made
 }
 
+const SCHEDULER = fileURLToPath(new URL('../../scripts/pool-scheduler.mjs', import.meta.url))
+
+/** Starts a shard's `remote-gate` as the fan-out does, but runs the `main` of pool-scheduler.mjs here. */
+async function loadShardsHere(): ReturnType<FanoutPorts['loadSpawn']> {
+  const { main } = (await import(SCHEDULER)) as {
+    main: (argv: readonly string[], io: object) => Promise<number>
+  }
+  return ([node, script, ...args], logPath) => {
+    assert.deepEqual([node, script], [process.execPath, SCHEDULER])
+    const fd = openSync(logPath, 'a')
+    const log = { write: (chunk: string | Uint8Array) => appendFileSync(fd, chunk) }
+    const signalTarget = new EventEmitter()
+    const done = main(args, { stdout: log, stderr: log, signalTarget })
+    return {
+      done: done.finally(() => closeSync(fd)),
+      cancel: () => void signalTarget.emit('SIGTERM'),
+    }
+  }
+}
+
 /** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
 export function fanoutRig(
   t: TestContext,
@@ -426,21 +452,15 @@ export function fanoutRig(
     KOVO_SSH_BIN: transport('ssh', 'shift 2\nexec sh -c "$*"'),
     KOVO_SCP_BIN: transport('scp', 'shift\nexec cp "${1#*:}" "${2#*:}"'),
   }
-  const fanout = async (script: Readonly<Record<string, NodeScript>>) => {
+  type Script = Readonly<Record<string, NodeScript>>
+  type Ended = { status: number | null; stdout: string; stderr: string }
+  const run = async (script: Script, start: (input: string) => Promise<Ended>) => {
     writeFileSync(scriptPath, JSON.stringify(script))
     writeFileSync(runsLog, '')
     const primary = { node: PRIMARY, host: PRIMARY }
     const gateFailures = { kind: 'sent', overlap: [], recent: [], unreadable: 0 }
-    const { status, stdout, stderr } = await spawnAsync(
-      t,
-      process.execPath,
-      [CLI, 'pre-enqueue-fanout'],
-      {
-        cwd: local,
-        env,
-        signal: t.signal,
-        input: JSON.stringify({ repo: local, main, tip, merged: tip, primary, gateFailures }),
-      },
+    const { status, stdout, stderr } = await start(
+      JSON.stringify({ repo: local, main, tip, merged: tip, primary, gateFailures }),
     )
     assert.equal(status, 0, stderr)
     const runs = readFileSync(runsLog, 'utf8')
@@ -448,6 +468,22 @@ export function fanoutRig(
       .filter(Boolean)
       .map(l => JSON.parse(l) as RigRun)
     return { out: JSON.parse(stdout) as Fanned, runs, stderr }
+  }
+  /** The fan-out and every `remote-gate` it starts, each as a process of its own. */
+  const fanout = (script: Script) =>
+    run(script, input =>
+      spawnAsync(t, process.execPath, [CLI, 'pre-enqueue-fanout'], {
+        ...{ cwd: local, env, signal: t.signal, input },
+      }),
+    )
+  /** The same two `main`s in this process, one fan-out at a time; what runs on a node is still a process. */
+  const fanoutHere = async (script: Script) => {
+    const { main } = await import('../../scripts/lib/pre-enqueue-sharded.mts')
+    return run(script, input => {
+      const ports = { readStdin: () => input, loadSpawn: loadShardsHere }
+      const here = { cwd: local, env: exactEnv(env) }
+      return runCliInProcess(argv => main(argv, ports), ['pre-enqueue-fanout'], here)
+    })
   }
   const record = (): SecondRunRow[] => {
     try {
@@ -478,6 +514,7 @@ export function fanoutRig(
     runsLog,
     scriptPath,
     fanout,
+    fanoutHere,
     record,
     tip: () => tip,
     change: (files: Readonly<Record<string, string>>) => void (tip = commitIn(local, files)),
