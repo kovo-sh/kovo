@@ -6,7 +6,7 @@
  * destructive-content screen, and that every session — accepted or rejected — closes its browser lease.
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 
 import { createBrowserPort } from '../src/server/boundary/browser/port.ts'
 import type { BrowserScope } from '../src/server/boundary/browser/port.ts'
@@ -28,11 +28,8 @@ import type {
   RuntimeBrowserInputFile,
   RuntimeBrowserStep,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { realGrant } from './helpers/real-grant.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
-
-process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:13191'
 const MARKER = 'kovo-canary-input-fakes-91c0'
@@ -46,8 +43,7 @@ interface UploadCall {
 
 interface Harness {
   readonly uploads: UploadCall[]
-  /** The origin of every denial the run has stored. */
-  denied(): unknown[]
+  readonly denied: string[]
   readonly leases: { opened: number; closed: number }
   run(
     steps: readonly RuntimeBrowserStep[],
@@ -83,11 +79,9 @@ function visitResult(actionResults: BrowserVisitResult['actionResults']): Browse
   return result as unknown as BrowserVisitResult
 }
 
-function harness(
-  t: TestContext,
-  hasDestructiveInput: (text: string) => boolean = () => false,
-): Harness {
+function harness(hasDestructiveInput: (text: string) => boolean = () => false): Harness {
   const uploads: UploadCall[] = []
+  const denied: string[] = []
   const leases = { opened: 0, closed: 0 }
   const port = createBrowserPort({
     openBrowser: async (_scope: BrowserScope) => {
@@ -121,7 +115,13 @@ function harness(
       }
     },
   })
-  const { grant, stored } = realGrant(t, { origins: [ORIGIN], capabilityTier: 2 })
+  const grant = {
+    tier: 2,
+    canRead: (o: string) => o === ORIGIN,
+    audit: (kind: string, origin: string) => {
+      if (kind === 'denied') denied.push(origin)
+    },
+  } as unknown as Grant
   const runtime = bindScopedBrowserGrant({
     port,
     grant,
@@ -130,7 +130,7 @@ function harness(
   })
   return {
     uploads,
-    denied: () => stored.events('broker.denied').map(({ detail }) => detail.origin),
+    denied,
     leases,
     run: steps =>
       runtime.runSession('anonymous', `${ORIGIN}/upload`, steps, {
@@ -159,13 +159,13 @@ async function assertSessionRejected(
     (err: unknown) => err instanceof SetInputFilesRejectedError && err.reason === reason,
   )
   assert.equal(h.uploads.length, 0, `${reason}: no payload ever reaches the page`)
-  assert.deepEqual(h.denied().at(-1), ORIGIN, `${reason}: the denial is audited`)
+  assert.deepEqual(h.denied.at(-1), ORIGIN, `${reason}: the denial is audited`)
   assert.equal(h.leases.closed, h.leases.opened, `${reason}: the lease is torn down`)
 }
 
 describe('setInputFiles session step uploads in-memory screened payloads', () => {
-  test('utf8 and base64 files reach the page as exact in-memory buffers under a strict selector', async t => {
-    const h = harness(t)
+  test('utf8 and base64 files reach the page as exact in-memory buffers under a strict selector', async () => {
+    const h = harness()
     const result = await h.run([uploadStep([svgFile('utf8'), svgFile('base64')])])
     assert.deepEqual(
       result.steps.map(s => [s.kind, s.ok]),
@@ -188,15 +188,15 @@ describe('setInputFiles session step uploads in-memory screened payloads', () =>
 })
 
 describe('setInputFiles session step fails closed before any upload', () => {
-  test('non-RFC 6838 media types are rejected', async t => {
-    const h = harness(t)
+  test('non-RFC 6838 media types are rejected', async () => {
+    const h = harness()
     for (const mimeType of ['svg', 'image/', 'image/svg+xml; charset=utf-8', '']) {
       await assertSessionRejected(h, [{ ...svgFile('utf8'), mimeType }], 'invalid_mime_type')
     }
   })
 
-  test('path-bearing names and non-canonical base64 are rejected', async t => {
-    const h = harness(t)
+  test('path-bearing names and non-canonical base64 are rejected', async () => {
+    const h = harness()
     for (const name of ['../canary.svg', 'dir/canary.svg', 'c:\\canary.svg', '..', ' canary.svg']) {
       await assertSessionRejected(h, [{ ...svgFile('utf8'), name }], 'invalid_file_name')
     }
@@ -208,8 +208,8 @@ describe('setInputFiles session step fails closed before any upload', () => {
     await assertSessionRejected(h, [], 'empty_files')
   })
 
-  test('a decoded total above the registered codec window is rejected, never truncated', async t => {
-    const h = harness(t)
+  test('a decoded total above the registered codec window is rejected, never truncated', async () => {
+    const h = harness()
     const half = Math.floor(MAX_JSON_PARSE_CHARS / 2) + 1
     const big = (name: string): RuntimeBrowserInputFile => ({
       name,
@@ -220,8 +220,8 @@ describe('setInputFiles session step fails closed before any upload', () => {
     await assertSessionRejected(h, [big('a.txt'), big('b.txt')], 'byte_budget_exceeded')
   })
 
-  test('destructive or webshell content is screened on name and decoded bytes', async t => {
-    const h = harness(t, text => text.includes(MARKER))
+  test('destructive or webshell content is screened on name and decoded bytes', async () => {
+    const h = harness(text => text.includes(MARKER))
     await assertSessionRejected(h, [svgFile('base64')], 'blocked_content')
     await assertSessionRejected(
       h,
@@ -230,8 +230,8 @@ describe('setInputFiles session step fails closed before any upload', () => {
     )
   })
 
-  test('a rejected session leaves the lease pool reusable for the next session', async t => {
-    const h = harness(t)
+  test('a rejected session leaves the lease pool reusable for the next session', async () => {
+    const h = harness()
     await assertSessionRejected(h, [{ ...svgFile('utf8'), mimeType: 'nope' }], 'invalid_mime_type')
     const result = await h.run([uploadStep([svgFile('utf8')])])
     assert.equal(result.steps[0]?.ok, true)

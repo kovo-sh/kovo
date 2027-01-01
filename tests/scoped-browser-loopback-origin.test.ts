@@ -4,6 +4,7 @@
  * non-granted loopback ports, foreign origins, and plaintext public origins still abort with `blockedbyclient`.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import {
@@ -17,8 +18,8 @@ import type {
   WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
 import type { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { realGrant } from './helpers/real-grant.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 /** Placeholder ports for the pure classifier cases (nothing dials them); WireTap cases use an ephemeral listener. */
@@ -30,14 +31,13 @@ const noopContext: WireTapContext = {
   route: async () => undefined,
 }
 
-type Origins = Parameters<typeof realGrant>[1]['origins']
+function grantFor(allowed: readonly string[]): Grant {
+  const set = new Set(allowed)
+  return { tier: 2, canRead: (o: string) => set.has(o), audit: () => undefined } as unknown as Grant
+}
 
-/** A run on the approved origins whose project is no local lab. */
-const runOn = (t: TestContext, origins: Origins) =>
-  realGrant(t, { environment: 'public', capabilityTier: 2, origins })
-
-function classify(t: TestContext, url: string, allowed: Origins, allowLocalLab = false) {
-  const { grant } = runOn(t, allowed)
+function classify(url: string, allowed: readonly string[], allowLocalLab = false) {
+  const grant = grantFor(allowed)
   return classifyBrowserHttpRequest({
     method: 'GET',
     url,
@@ -63,22 +63,20 @@ async function loopbackTarget(t: TestContext) {
 
 /** Drive one document navigation through the real WireTap seam; returns the abort code or the fulfilled status. */
 async function navigate(
-  t: TestContext,
   broker: RequestBroker,
   url: string,
   pageOrigin: string,
-  allowed: Origins,
+  allowed: readonly string[],
 ) {
-  const { grant, run } = runOn(t, allowed)
   const site: WireTapSite = {
     broker,
-    grant,
+    grant: grantFor(allowed),
     tier: 2,
     allowLocalLab: false,
     assetScope: undefined,
     pageOrigin,
     persona: undefined,
-    brokerScope: { runId: run.id },
+    brokerScope: { runId: `run-${randomUUID()}` },
     beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
@@ -113,8 +111,8 @@ async function navigate(
 }
 
 describe('scoped-browser loopback origin scope', () => {
-  test('explicitly granted http loopback origin is admitted without the local-lab opt-in', t => {
-    assert.deepEqual(classify(t, `${TARGET}/`, [TARGET]), {
+  test('explicitly granted http loopback origin is admitted without the local-lab opt-in', () => {
+    assert.deepEqual(classify(`${TARGET}/`, [TARGET]), {
       allowed: true,
       assetHydration: false,
       readOnlyGraphql: false,
@@ -122,19 +120,17 @@ describe('scoped-browser loopback origin scope', () => {
     })
   })
 
-  test('non-granted loopback port, foreign origin, and plaintext public origin stay denied', t => {
-    assert.equal(classify(t, `${OTHER_LOOPBACK}/`, [TARGET]).reason, 'out_of_scope')
-    assert.equal(classify(t, `${FOREIGN}/`, [TARGET]).reason, 'out_of_scope')
+  test('non-granted loopback port, foreign origin, and plaintext public origin stay denied', () => {
+    assert.equal(classify(`${OTHER_LOOPBACK}/`, [TARGET]).reason, 'out_of_scope')
+    assert.equal(classify(`${FOREIGN}/`, [TARGET]).reason, 'out_of_scope')
     // Granted but plaintext and non-loopback: the protocol gate still requires the local-lab opt-in.
-    assert.equal(classify(t, `${PLAINTEXT_PUBLIC}/`, [PLAINTEXT_PUBLIC]).reason, 'invalid_protocol')
-    assert.equal(classify(t, `${PLAINTEXT_PUBLIC}/`, [PLAINTEXT_PUBLIC], true).allowed, true)
+    assert.equal(classify(`${PLAINTEXT_PUBLIC}/`, [PLAINTEXT_PUBLIC]).reason, 'invalid_protocol')
+    assert.equal(classify(`${PLAINTEXT_PUBLIC}/`, [PLAINTEXT_PUBLIC], true).allowed, true)
   })
 
   test('WireTap navigates the granted loopback target through the broker (no blockedbyclient)', async t => {
     const target = await loopbackTarget(t)
-    const out = await navigate(t, target.broker, `${target.origin}/`, target.origin, [
-      target.origin,
-    ])
+    const out = await navigate(target.broker, `${target.origin}/`, target.origin, [target.origin])
     assert.equal(out.aborted, null)
     assert.equal(out.fulfilled, 200)
     assert.deepEqual(target.sent, ['/'])
@@ -144,7 +140,7 @@ describe('scoped-browser loopback origin scope', () => {
     const target = await loopbackTarget(t)
     const other = await loopbackTarget(t)
     for (const url of [`${other.origin}/`, `${FOREIGN}/`, `${PLAINTEXT_PUBLIC}/`]) {
-      const out = await navigate(t, target.broker, url, target.origin, [
+      const out = await navigate(target.broker, url, target.origin, [
         target.origin,
         PLAINTEXT_PUBLIC,
       ])

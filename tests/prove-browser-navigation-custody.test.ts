@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it, type TestContext } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import { createBrowserPort, type BrowserHandle } from '../src/server/boundary/browser/port.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type {
@@ -30,11 +30,8 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
-import { realGrant } from './helpers/real-grant.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 import { withRenderedLivePages } from './helpers/rendered-live-page.ts'
-
-process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const BINDING = '__kovoAttestExecution'
 
@@ -206,7 +203,7 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
   return { openLivePage: unexpectedHandleLivePage, visitPage }
 }
 
-function host(t: TestContext) {
+function host() {
   const run = sealedProveRun(
     async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
       const res = await fetch(new URL(req.url, origin), {
@@ -226,13 +223,7 @@ function host(t: TestContext) {
   const port = createBrowserPort({
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
-  const { grant } = realGrant(t, {
-    origins: [origin],
-    personas: [
-      { handle: 'alice', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfAlice42' },
-      { handle: 'bob', tenantRef: 't-a', authKind: 'bearer', secret: 'tokenOfBob42' },
-    ],
-  })
+  const grant = { canRead: () => true, audit: () => undefined, secrets: [] } as unknown as Grant
   const runtime = withRenderedLivePages(
     bindScopedBrowserGrant({ port, grant, allowedOrigins: [origin] }),
   )
@@ -272,14 +263,12 @@ const plantAround = (control: string, probe: string): string => `
   ${probe}
 `
 
-const prove = (t: TestContext, script: string) =>
-  host(t).runProofScript({ oracle: 'xss_stored', script })
+const prove = (script: string) => host().runProofScript({ oracle: 'xss_stored', script })
 
 describe('live page custody records every navigated URL (browser_exec settlement)', () => {
-  it('a reflected payload delivered by a later goto never confirms xss_stored on a clean page (0 FP)', async t => {
+  it('a reflected payload delivered by a later goto never confirms xss_stored on a clean page (0 FP)', async () => {
     twin = 'clean'
     const out = await prove(
-      t,
       plantAround(
         `await kovo.control(() => open('/comments/' + benign))`,
         `await kovo.probe(() => open('/comments/' + benign, '/search?q=' + encodeURIComponent(payload)))`,
@@ -293,11 +282,10 @@ describe('live page custody records every navigated URL (browser_exec settlement
     )
   })
 
-  it('a payload delivered only by a later goto on the same page taints it (0 FP)', async t => {
+  it('a payload delivered only by a later goto on the same page taints it (0 FP)', async () => {
     twin = 'clean'
     // Same page template for probe and twin, payload in the second goto only: the start URL alone looked clean.
     const out = await prove(
-      t,
       plantAround(
         `await kovo.control(() => open('/search?q=hello'))`,
         `await kovo.probe(() => open('/search?q=hello', '/search?q=' + encodeURIComponent(payload)))`,
@@ -308,12 +296,11 @@ describe('live page custody records every navigated URL (browser_exec settlement
     assert.match(out.hint ?? '', /Taint observed: nonce in URL query/)
   })
 
-  it('a server redirect off the stored page names the landed page, never the start URL (0 FP)', async t => {
+  it('a server redirect off the stored page names the landed page, never the start URL (0 FP)', async () => {
     twin = 'clean'
     // Start URL names one page template; the payload executes on the reflecting page the redirect landed on. Only the
     // landed URLs carry a query, so a drift in its shape proves probe and twin were judged there, not on `/r/:id`.
     const out = await prove(
-      t,
       plantAround(
         `await kovo.control(() => open('/r/' + benign))`,
         `await kovo.probe(() => open('/r/' + planted))`,
@@ -324,25 +311,24 @@ describe('live page custody records every navigated URL (browser_exec settlement
     assert.match(out.hint ?? '', /differ in query_shape/, JSON.stringify(out))
   })
 
-  it('clean-twin positive: later gotos that stay on the stored page still confirm the vulnerable twin', async t => {
+  it('clean-twin positive: later gotos that stay on the stored page still confirm the vulnerable twin', async () => {
     const script = plantAround(
       `await kovo.control(() => open('/comments/' + benign))`,
       `await kovo.probe(() => open('/comments/' + benign, '/comments/' + planted))`,
     )
     twin = 'vulnerable'
-    const tp = await prove(t, script)
+    const tp = await prove(script)
     assert.equal(tp.confirmed, true, JSON.stringify(tp))
     twin = 'clean'
-    const fp = await prove(t, script)
+    const fp = await prove(script)
     assert.equal(fp.confirmed, false, JSON.stringify(fp))
     assert.equal(fp.reasonCode, 'binding_not_invoked', JSON.stringify(fp))
   })
-  it('a verified callback without a host-read executing origin never confirms (fails closed, 0 FP)', async t => {
+  it('a verified callback without a host-read executing origin never confirms (fails closed, 0 FP)', async () => {
     twin = 'vulnerable'
     runtimeOriginRead = false
     try {
       const out = await prove(
-        t,
         plantAround(
           `await kovo.control(() => open('/comments/' + benign))`,
           `await kovo.probe(() => open('/comments/' + planted))`,

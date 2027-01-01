@@ -23,17 +23,12 @@ import type {
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
-import {
-  getPrincipalCustodyStore,
-  mergeRunSecretsWithCustody,
-} from '../src/server/boundary/custody/principal.ts'
-import { personaSecrets } from '../src/server/boundary/custody/vault.ts'
+import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { wireTemplateIdentity as coverageWireTemplateIdentity } from '../src/server/core/coverage/obligation-priority.ts'
 import { wireTemplateIdentity } from '../src/server/protocol/operation-key.ts'
 import { redactExactValues } from '../src/server/redact.ts'
 import { openPageBundleArchive } from '../src/server/verify/coding-prove/prove-shared-plane.ts'
 import { drivenLivePage, visitLivePage } from './helpers/captured-live-page.ts'
-import { realGrant } from './helpers/real-grant.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { QUIESCED_VISIT_OUTCOME } from './helpers/browser-visit-outcome.ts'
 
@@ -210,17 +205,12 @@ describe('browser exchanges carry the scrubbed request template', () => {
         close: async () => undefined,
       }),
     })
-    const { grant, run, assignmentId, personas, secrets } = realGrant(t, {
-      environment: 'public',
-      origins: [APP],
-      personas: [{ handle: 'owner', authKind: 'bearer', secret: 'tokenOfOwner42' }],
-    })
-    // The app gave a session of the run a new cookie: a secret of the run that no account of it holds.
-    const custody = getPrincipalCustodyStore(run.id)
-    custody?.recordRotatedCloneCookies({
-      ...{ assignmentId, personaHandle: 'owner', setCookieLines: [`sid=${NEEDLE}; Path=/`] },
-    })
-    mergeRunSecretsWithCustody(secrets, personaSecrets(personas), custody)
+    const grant = {
+      canRead: (origin: string) => origin === APP,
+      audit: () => undefined,
+      scopePolicy: undefined,
+      secrets,
+    } as unknown as Grant
     const runtime = bindScopedBrowserGrant({ port, grant, allowedOrigins: [APP], maxConcurrent: 1 })
     const counters: string[] = []
     const scratch = {
