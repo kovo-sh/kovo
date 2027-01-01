@@ -5,7 +5,8 @@
  */
 import type { BoardAuthorRole, BoardMessageKind } from '../../domain.ts'
 import type { InlineVerificationVerdictPost } from '../core/ports/remediation-and-verify.ts'
-import type { NamedSecret } from '../redact.ts'
+import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
+import { redact, type NamedSecret } from '../redact.ts'
 import type { BoardMessageRow, Run, Store } from '../store.ts'
 
 interface HostBoardPost {
@@ -99,7 +100,8 @@ export class RunBoardPoster {
       authorHandle: 'verifier',
       authorRole: 'verifier',
       kind: 'verdict',
-      body,
+      // Titles and replay text may quote markup, which the board refuses. Redact first: credential shapes key on raw quotes.
+      body: encodeInertHtmlText(redact(body)),
       mentions: confirmed ? [] : COORDINATOR,
       ...(sourceOrigins.length > 0 ? { sourceOrigins } : {}),
       ...(opts.findingId ? { refFindingIds: [opts.findingId] } : {}),

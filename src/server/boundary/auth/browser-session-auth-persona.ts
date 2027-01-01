@@ -4,7 +4,7 @@
  * persist its login metadata (`verifyOrigin`, `verifyPath`, approved `idpOrigins`). Every origin is validated
  * for the project environment and admitted through the project scope before it is stored.
  */
-import { assetOriginForEnvironment } from '../../../domain.ts'
+import { supportOriginForEnvironment } from '../../../domain.ts'
 import type { PersonaLoginConfig, PersonaPrivilege } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -25,7 +25,7 @@ function validateBrowserPersonaOrigins(
   environment: 'public' | 'local-lab',
   origins: readonly string[],
 ): string[] {
-  const validator = assetOriginForEnvironment(environment)
+  const validator = supportOriginForEnvironment(environment)
   return origins.map(origin => {
     const parsed = validator.safeParse(origin)
     if (!parsed.success) {
@@ -71,7 +71,7 @@ function persistBrowserSessionLoginMeta(
   const currentCfg = (row.loginConfig ?? {}) as BrowserSessionLoginConfig
   if (!isBrowserSessionConfig(currentCfg)) return
 
-  const validator = assetOriginForEnvironment(project.environment)
+  const validator = supportOriginForEnvironment(project.environment)
   const nextCfg: Record<string, unknown> = {
     ...currentCfg,
     adapter: 'browser_session',

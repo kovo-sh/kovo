@@ -10,11 +10,6 @@ import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run, Store } from '../store.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
-import {
-  defaultEngineMaxDurationMs,
-  defaultEngineMaxRequests,
-  deterministicWallMarginMs,
-} from '../discovery/detectors/deterministic-engine.ts'
 import { resolveAppRoot } from '../runtime/app-paths.ts'
 import { effectiveProofReceiptMode } from '../verify/inline/exec-verify.ts'
 import { loadRunPersonas } from '../boundary/auth/persona-auth-refresh.ts'
@@ -29,6 +24,11 @@ import { requireOwnAddresses } from './run-own-addresses.ts'
 import { releaseOwnedTaskSlot } from './run-revision-ownership.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import { PHASE_A_FLOOR_MAX_WALL_CLOCK_MS, resolvePhaseAFloorWallClockMs } from '../run-actor.ts'
+
+const defaultEngineMaxRequests = 1800
+const defaultEngineMaxDurationMs = 240_000
+/** Wall-clock safety margin over `maxDurationMs` for `--no-llm` runs (request-count driven). */
+const deterministicWallMarginMs = 120_000
 
 /** Proof-contract version recorded in `run.effective_config` (bench-ledger provenance key `sdkVersion`). */
 export const VERIFY_RPC_SDK_VERSION = 'kovo_verify/v8'

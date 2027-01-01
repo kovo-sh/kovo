@@ -12,7 +12,6 @@ import {
   drainTimedOutRunActor,
   installRunActorRejectionGuard,
   resolveRunTenantId,
-  teardownRunStaging,
   type RunActorDisposeOptions,
   type TerminalRunActorState,
 } from '../run-actor.ts'
@@ -217,9 +216,6 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
     () => releaseScopedBrowserForRun(ctx.browser, runId),
     { parentSignal: actor.signal },
   ) // fx-2/fx-4: actor abort aborts the run scope's signal; ScopedBrowser contexts sit at the base of its LIFO stack
-  actor.registerResource('staging:teardown', () =>
-    teardownRunStaging(stagingTeardownInput(ctx, runId)),
-  )
   actor.registerResource('capability-vault:evict', () => {
     evictCapabilityVault(ctx, runId)
   })
@@ -273,22 +269,6 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
   ctx.actors.set(runId, actor)
   ctx.lastActorRunId = runId
   return actor
-}
-
-function stagingTeardownInput(
-  ctx: ExecutionContext,
-  runId: string,
-): Parameters<typeof teardownRunStaging>[0] {
-  return {
-    runId,
-    storage: ctx.storage,
-    broker: ctx.broker,
-    stagingGrants: ctx.stagingGrants,
-    stagingTaggedMutations: ctx.stagingTaggedMutations,
-    stagingUntaggedSkipped: ctx.stagingUntaggedSkipped,
-    stagingCleaned: ctx.stagingCleaned,
-    stagingCreatedEntities: ctx.stagingCreatedEntities,
-  }
 }
 
 export function evictCapabilityVault(ctx: ExecutionContext, runId: string): void {
@@ -512,11 +492,6 @@ async function performStop(ctx: ExecutionContext) {
   for (const task of ctx.coordinator.values()) task.controller.abort()
   for (const task of ctx.threatModeling.values()) task.controller.abort()
   await settleUnwindingRunTasks(ctx, new Set([...activeActors, ...ctx.timedOutActors.values()]))
-
-  // Tear down any remaining staging grants not covered by an actor.
-  for (const runId of [...ctx.stagingGrants.keys()]) {
-    await teardownRunStaging(stagingTeardownInput(ctx, runId))
-  }
 
   try {
     await ctx.backend.closeWarmPool()

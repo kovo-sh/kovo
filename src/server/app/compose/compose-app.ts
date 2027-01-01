@@ -57,7 +57,7 @@ interface ExecutionServiceRuntime {
   attachCanaryBroker(broker: CanaryBroker): void
 }
 
-/** Production broker factory (`execution.ts:createBroker`: network fixture / offline resolution / default egress). */
+/** Production broker factory (`execution.ts:createBroker`: offline resolution / default egress). */
 export type BrokerFactory = (options: {
   storage: Store
   canaryBroker: CanaryBroker

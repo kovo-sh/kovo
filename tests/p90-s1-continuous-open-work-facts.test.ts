@@ -164,7 +164,7 @@ const finish = (root: RootOrchestrator) =>
   })
 
 describe('open claims on served operations', () => {
-  const ALL = '(authz,input_execution,header_contract)'
+  const ALL = '(authz,input_execution,header_contract) untested=anonymous'
 
   test('a write and each served read are named before finish_scan, whose call #1 is accepted', async t => {
     const h = harness(t)
@@ -192,7 +192,7 @@ describe('open claims on served operations', () => {
     assert.equal(next(), null)
     h.judge('POST', '/notes', 'alice')
     h.answer('DELETE', '/orders/7', 'alice', 204)
-    const LEFT = '(input_execution,header_contract)'
+    const LEFT = '(input_execution,header_contract) untested=anonymous'
     assert.equal(next(), `3 +[POST /notes ${LEFT}; DELETE /orders/:id ${ALL}]`)
     h.settle('POST', '/notes', 'alice')
     assert.equal(next(), '2 -[POST /notes]')

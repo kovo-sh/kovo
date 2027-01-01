@@ -23,7 +23,7 @@ import { PREFIXED_ORACLE_IDS } from '../src/server/verify/leads/reject-lattice.t
 import { lookupVulnTaxonomy, VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
-const A = 'http://app-a.test'
+const A = 'http://app-a.localhost'
 const DIGEST = 'a'.repeat(64)
 const CANONICAL_CWE = /^CWE-[1-9]\d{0,4}$/
 /** SYNTHETIC: the shape the Tier 2 gate mints. */

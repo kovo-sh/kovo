@@ -278,15 +278,12 @@ describe('rule parts (--shard k/n)', () => {
 describe('check-repo-invariants CLI (real process)', () => {
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, [RUNNER, ...args], { encoding: 'utf8', timeout: 30_000 })
-  const rule = rules.find(r => r.id === 'dag-discovery-misc')!
+  const rule = rules.find(r => r.id === 'run-duration-single-wall-clock')!
 
   test('exit 1 with a FAIL line on a violating tree, exit 0 on a clean tree', () => {
     const bad = cli('--root', tree(rule.fixtures.violating), '--only', rule.id)
     assert.equal(bad.status, 1, bad.stderr)
-    assert.match(
-      bad.stderr,
-      /FAIL \[dag-discovery-misc\] src\/server\/discovery\/detectors\/deterministic-engine\.ts ->/,
-    )
+    assert.match(bad.stderr, /FAIL \[run-duration-single-wall-clock\] \S/)
     const good = cli('--root', tree(rule.fixtures.clean), '--only', rule.id, '--json')
     assert.equal(good.status, 0, good.stderr)
     const report = JSON.parse(good.stdout) as { ok: boolean; rules: Array<{ id: string }> }

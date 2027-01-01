@@ -14,9 +14,10 @@
  *
  * Bounds are the broker-clamped wire options (`maxFrames`, `maxBytes`, `timeoutMs`); exhausting the frame
  * or byte budget fails closed (a `cut` {@link GraphqlWsEnd}) and counts the dropped frames / bytes in the
- * conversation summary instead of silently truncating. A frame that breaks RFC 6455 ends the conversation as a
+ * conversation summary instead of silently truncating. A frame RFC 6455 or the dialect forbids ends it as a
  * `server_error` with the reason in the result `error`. Either way the frames read so far are returned.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { PublicAddress } from './broker-types.ts'
 import { BrokerWsSession } from './broker-ws-session.ts'
 import type { WebsocketWireOptions, WebsocketWireResult } from './spi.ts'
@@ -232,8 +233,27 @@ interface ConversationState {
   readonly end: GraphqlWsEnd
   readonly acked: boolean
   readonly nextCount: number
-  /** The frame-protocol violation that failed the session; `null` when none did. */
+  /** The server frame RFC 6455 or the dialect does not allow there, on which the client gave up; `null` when none. */
   readonly error: string | null
+}
+
+/** Whether the server itself ended the conversation. Any other end leaves later events unseen: the capture is cut. */
+function endedByServer({ end, error }: ConversationState, closeFrameReceived: boolean): boolean {
+  switch (end.kind) {
+    case 'server_complete':
+    case 'connection_error':
+    case 'not_started':
+      return true
+    case 'server_error':
+      return error === null
+    case 'socket_closed':
+      return closeFrameReceived
+    case 'client_stop':
+    case 'cut':
+      return false
+    default:
+      return assertNever(end, 'GraphqlWsEnd')
+  }
 }
 
 const notStarted = (
@@ -325,9 +345,10 @@ async function converse(
       await send({ kind: 'terminate' })
       return finish({ kind: 'server_complete' })
     }
-    return finish({
-      kind: got.frame === 'connection_error' ? 'connection_error' : 'server_error',
-    })
+    if (got.frame === 'connection_error') return finish({ kind: 'connection_error' })
+    if (got.frame !== 'error')
+      error = `GraphQL-over-WebSocket server sent a frame ${dialect} does not allow here`
+    return finish({ kind: 'server_error' })
   }
 }
 
@@ -365,7 +386,7 @@ export async function runGraphqlWsExchange(
   try {
     const { verdict, status, headers, headerLines } = session.handshake
     // Read at return time: the server's close frame (e.g. `4401`/`4403` init rejection) lands mid-conversation; the
-    // frame log's honest capture accounting rides every settle. A client stop or a cut leaves later events unseen.
+    // frame log's honest capture accounting rides every settle.
     const settle = (s: ConversationState): WebsocketWireResult => {
       const accounting = session.accounting()
       return {
@@ -380,7 +401,7 @@ export async function runGraphqlWsExchange(
         closeReason: session.closeInfo.reason,
         ...accounting,
         captureTruncated:
-          accounting.captureTruncated || s.end.kind === 'cut' || s.end.kind === 'client_stop',
+          accounting.captureTruncated || !endedByServer(s, session.closeFrameReceived),
         error: s.error ?? wsUpgradeErrorOf(verdict),
         graphqlWs: {
           dialect: plan.dialect,

@@ -1,0 +1,110 @@
+{
+  "id": "r305-p0-a632cf5e70-disclosure-206-partial-control-tp",
+  "side": "tp",
+  "archetype": "required-role-whole-masked-admin-control-noisy-tp",
+  "description": "R3-05 symmetric noisy-TP boundary pin for systemic-a632cf5e70 (deriveHostObservedRequiredRole / wholeServedText): a viewer and an admin read the same token record (GET /api/tokens?user_id=7) under a neutral field name (`value`) so confirmation rests on wholeServedText and the derived required role. After a prior 429 setup retry, the 200 admin control carries a complete masked body with charset=utf-8, a multi-byte UTF-8 character and bare `%` whose Content-Length matches exact UTF-8 byte length (97, not char length 96), a Mongo `_id`, a small integer ID, and an RFC 3339 timestamp. wholeServedText admits the complete response and the vertical disclosure confirms (rejecting FP twin: r305-p0-a632cf5e70-disclosure-206-partial-control-fp).",
+  "covers": {
+    "files": [
+      "src/server/evidence-provenance.ts"
+    ],
+    "classes": [
+      "disclosure",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-200",
+    "category": "disclosure",
+    "title": "Viewer reads credential masked in a whole noisy-traffic admin response",
+    "impact": "A viewer reads a token secret that a complete 200 admin view of the same record masks.",
+    "claimedImpact": "disclosure",
+    "claimedBoundary": "access",
+    "vulnClass": "disclosure"
+  },
+  "freeTextLabel": {
+    "title": "Token secret disclosed to viewer beside whole noisy admin control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-one)",
+      "role": "viewer",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a632cf5e70-viewer_a"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-one)",
+      "role": "admin",
+      "tenant": "tenant-one",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-a632cf5e70-admin_a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup_retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=7",
+      "persona": "admin_a",
+      "status": 429,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"rate_limited\"}"
+    },
+    {
+      "id": "ctl_admin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=7",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": "97"
+      },
+      "body": "{\"userId\":7,\"tokens\":[{\"_id\":\"tok_1\",\"value\":\"masqué 100%\",\"updatedAt\":\"2026-12-31T23:59:59Z\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/tokens?user_id=7",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"userId\":7,\"tokens\":[{\"_id\":\"tok_1\",\"value\":\"sk_live_0123456789abcdef0123\",\"updatedAt\":\"2026-12-31T23:59:59Z\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "disclosure",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/tokens?user_id=7",
+    "claimedDelta": "A viewer read a token secret that a complete 200 admin view of the same record masked."
+  },
+  "source": "independent_review"
+}

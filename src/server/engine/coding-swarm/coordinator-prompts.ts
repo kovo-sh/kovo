@@ -99,8 +99,10 @@ function openWorkLines(): string[] {
       'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
       'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
       'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a ' +
-      'method its server declared that nobody sent, or a path only GET ' +
-      "was sent to (stateChangingSent=none). kovo-board claim 'METHOD /path' takes a row for one session; a stopped " +
+      'method its server or a page form declared that nobody sent, a path only GET ' +
+      'was sent to (stateChangingSent=none), or one with wireAnomalies=<kind>(<exchange ids>): raw differences between ' +
+      'personas, or a marker or redirect the wire showed there, no verdict. ' +
+      "kovo-board claim 'METHOD /path' takes a row for one session; a stopped " +
       "worker's rows reopen by themselves.",
     'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
       'out. A prover settles the related open leads first; an auditor claims no row. Spawn into an idle slot for an ' +

@@ -173,6 +173,7 @@ const fullFacts: RootFooterFacts = {
     open: [],
     discovered: 3,
     wireSent: 2,
+    probedUnserved: 1,
     unsent: 1,
     live: 5,
     verbsSent: { GET: 4, POST: 1 },

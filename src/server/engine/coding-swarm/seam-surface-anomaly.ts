@@ -7,7 +7,11 @@
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
 import { answersByBaseline, answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
-import { isServedAnswer, type SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
+import {
+  isServedAnswer,
+  type SurfaceAnswer,
+  type SurfaceOperationRecord,
+} from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
@@ -20,6 +24,7 @@ import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.
 import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
+import { wasSent } from './method-sibling-frontier.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 import type { SignInMountReader } from '../../core/http/prg-write-redirect.ts'
 import { actedBasisOf } from './unproved-operations.ts'
@@ -169,7 +174,43 @@ function sameOperation(a: PlacedOperation, b: PlacedOperation): boolean {
 interface AnomalyState {
   readonly kind: WireAnomalyKind
   readonly at: PlacedOperation
+  /** `WireAnomaly.exchangeIds` as it was handed off. */
+  readonly exchangeIds: readonly string[]
   retired: boolean
+}
+
+/** A handed-off anomaly no settled verdict retired, as `kovo-board open` lists it. */
+export type OpenWireAnomaly = PlacedOperation & Pick<WireAnomaly, 'kind' | 'exchangeIds'>
+
+/**
+ * Whether a signed-out persona got from a read what the anomaly is about: the read itself, or, for a redirect to the canary,
+ * a redirect off the origin. What a public read shows is no open work.
+ */
+const isPublicRead = (kind: WireAnomalyKind, { identity, answers }: SurfaceOperationRecord) =>
+  !isStateChangingMethod(identity.operation.method) &&
+  answers.some(
+    a =>
+      !a.authenticated &&
+      (isServedAnswer(a) ||
+        (kind === 'redirect_canary' && a.redirectTarget?.relation === 'cross_origin')),
+  )
+
+/** Whether an unretired anomaly still says something of its operation that the open work should show. */
+function isOpenOn(kind: WireAnomalyKind, o: SurfaceOperationRecord): boolean {
+  switch (kind) {
+    case 'authentication_split':
+    case 'principal_split':
+    case 'multi_persona_write':
+    case 'foreign_canary':
+    case 'redirect_canary':
+    case 'vertical_canary':
+      return !isPublicRead(kind, o)
+    case 'unexplored_template':
+      // Answered by the first request sent there. A browser frame alone does not say whether a read is public.
+      return isStateChangingMethod(o.identity.operation.method) && !wasSent(o)
+    default:
+      return assertNever(kind, 'WireAnomalyKind')
+  }
 }
 
 /** Run-scoped settlement state of one `RunSurfaceAdapter` (disposed with it). */
@@ -216,8 +257,19 @@ export class RouteLedgerSettlement {
     return this.anomalies.has(anomalyKeyOf(kind, at))
   }
 
+  /** The unretired anomalies on `operations`, hand-off order, without those of a public read ({@link isOpenOn}). */
+  openOn(operations: readonly SurfaceOperationRecord[]): readonly OpenWireAnomaly[] {
+    const byPlace = new Map(
+      operations.map(o => [`${o.identity.origin} ${o.identity.operation.key}`, o]),
+    )
+    return [...this.anomalies.values()].flatMap(({ kind, at, exchangeIds, retired }) => {
+      const o = byPlace.get(`${at.origin} ${at.route}`)
+      return retired || o === undefined || !isOpenOn(kind, o) ? [] : [{ ...at, kind, exchangeIds }]
+    })
+  }
+
   /** Whether an anomaly is new and no settled verdict in its scope already answered it (then it is recorded). */
-  admit(kind: WireAnomalyKind, at: PlacedOperation): boolean {
+  admit(kind: WireAnomalyKind, at: PlacedOperation, exchangeIds: readonly string[]): boolean {
     const key = anomalyKeyOf(kind, at)
     if (this.anomalies.has(key)) return false
     const settled = [...this.settledOps.values()].some(
@@ -227,7 +279,7 @@ export class RouteLedgerSettlement {
       this.counter('wire_lead.settled_before_post')
       return false
     }
-    this.anomalies.set(key, { kind, at, retired: false })
+    this.anomalies.set(key, { kind, at, exchangeIds, retired: false })
     return true
   }
 }

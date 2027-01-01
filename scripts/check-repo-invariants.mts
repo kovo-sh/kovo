@@ -13,7 +13,7 @@
  *
  * A rule returns violation messages; a throw is a violation too (fail closed), as is a discovery that finds no
  * rule or a module without a well-formed `invariant` export. Every rule carries its own negative control
- * (`fixtures.violating` must fail, `fixtures.clean` must pass), exercised by `tests/static-invariants-runner.test.ts`.
+ * (`fixtures.violating` must fail, `fixtures.clean` must pass), exercised by `tests/check-repo-invariants.test.ts`.
  *
  * Usage:
  *   node scripts/check-repo-invariants.mts                 # every rule over this checkout, exit 0 / 1
@@ -96,7 +96,7 @@ export interface RepoInvariant {
   /** Violation messages (empty = holds). */
   check(ctx: RepoInvariantContext): readonly string[]
   /**
-   * Negative control: `violating` must yield >= 1 violation, `clean` none (`tests/static-invariants-runner.test.ts`).
+   * Negative control: `violating` must yield >= 1 violation, `clean` none (`tests/check-repo-invariants.test.ts`).
    * `base` is the base tree both are compared with; without it every file is new.
    */
   readonly fixtures: {

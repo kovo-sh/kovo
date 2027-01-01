@@ -149,7 +149,7 @@ describe('REST action queries', () => {
       h[from]('POST /orders/:id?command=approve', 'POST /orders/:id?command=reject')
       assert.deepEqual(h.unsent(), [APPROVE, REJECT])
       h.send('POST /orders/7?command=approve&page=2')
-      assert.deepEqual(h.ops(), [`${APPROVE} sent`, `${REJECT} unsent`])
+      assert.deepEqual(h.ops(), [`${APPROVE} acted`, `${REJECT} unsent`])
       h.send('POST /orders/7?command=reject')
       h.judge('POST /orders/7?command=approve')
       const served = () => singlePersonaOps(h.adapter.coverage().open_operations)
@@ -165,7 +165,7 @@ describe('REST action queries', () => {
     h.register('POST /orders/:id?page=2')
     for (const q of ['', '?page=2&sort=asc', '?page=3', '?command=made-up', '?action=zz'])
       h.send(`POST /orders/7${q}`)
-    assert.deepEqual(h.ops(), ['POST /orders/:id sent'])
+    assert.deepEqual(h.ops(), ['POST /orders/:id acted'])
     h.judge('POST /orders/7?command=made-up')
     assert.deepEqual(h.openSource(), [])
   })
@@ -175,7 +175,7 @@ describe('REST action queries', () => {
     h.register('POST /orders/:id?page=2&sort=asc', 'POST /orders/:id?sort=desc')
     h.send('POST /orders/7?page=3&sort=asc')
     assert.deepEqual(h.ops(), [
-      'POST /orders/:id?sort=asc sent',
+      'POST /orders/:id?sort=asc acted',
       'POST /orders/:id?sort=desc unsent',
     ])
   })
@@ -217,7 +217,7 @@ describe('REST action queries', () => {
     const retired: string[] = []
     const settlement = new RouteLedgerSettlement(orders.origin, name => void retired.push(name))
     for (const { origin, operation: op } of [orders, resource])
-      assert.ok(settlement.admit('principal_split', { origin, route: op.key }))
+      assert.ok(settlement.admit('principal_split', { origin, route: op.key }, ['x1']))
     settlement.settle({
       kind: 'confirmed',
       operation,

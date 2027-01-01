@@ -80,6 +80,5 @@ export const EVENT_KIND_LABELS: Readonly<Record<string, string>> = {
   'oob.receipt_confirmed': 'Callback verified',
   'recovery.completed': 'Run recovered',
   'retention.pruned': 'Old records pruned',
-  'staging.teardown': 'Lab teardown',
   interrupted: 'Run interrupted',
 }
