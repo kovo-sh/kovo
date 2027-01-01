@@ -4,11 +4,10 @@
  * lab says.
  *
  * What a copy needs is kept in memory only, since it holds the lab's settings. So a gate that starts lets go on what an
- * earlier one left paused, removes all that one made, and knows no frozen data and no copy. It asks the engine whether that one
- * ran out of its memory, for the caller who got no answer.
+ * earlier one left paused, removes all that one made, and knows no frozen data and no copy. Whether that one ran out of its
+ * memory is in the journal, for the caller who got no answer (`watch.ts`).
  */
 import { randomBytes } from 'node:crypto'
-import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { isCopyId, isFrozenId, readLabCopyRequest } from '../../../domain/lab-copies.ts'
 import type {
@@ -83,24 +82,13 @@ export class LabCopyGate {
   recover(): Promise<void> {
     const work = this.#turn.then(async () => {
       await this.#shop.resume(this.#leftPaused())
-      await this.#lookBack()
+      const { work: left } = this.#journal
+      if (left?.end === 'out_of_memory') this.#ranOutOn = left.lab
+      this.#journal.idle()
       await this.#shop.removeEverything()
     })
     this.#turn = work.catch(() => {})
     return work
-  }
-
-  /** Finds out whether an earlier gate ran out of its memory. Without an answer of the engine nobody is told that it did. */
-  async #lookBack(): Promise<void> {
-    const { work } = this.#journal
-    if (work === null) return
-    try {
-      // Docker gives a container the start of its id as its name.
-      if (await this.#shop.engine.ranOutOfMemory(hostname(), work.since)) this.#ranOutOn = work.lab
-    } catch (err) {
-      this.#setup.log('end_not_known', err)
-    }
-    this.#journal.idle()
   }
 
   /** What an earlier gate may have left paused. Without a journal to say so, it may be any lab a gate could have frozen. */

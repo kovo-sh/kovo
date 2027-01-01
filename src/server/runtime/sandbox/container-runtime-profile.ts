@@ -31,7 +31,12 @@ export interface RuntimeProfileHost {
 }
 
 /** Why a daemon probe gave no document. Always transient knowledge: it never names an engine and is never cached. */
-export type ProbeUnansweredReason = 'timeout' | 'exit_failed' | 'spawn_error' | 'unparseable'
+export type ProbeUnansweredReason =
+  | 'timeout'
+  | 'exit_failed'
+  | 'spawn_error'
+  | 'unparseable'
+  | 'no_engine'
 
 /** One `info` / `version` probe: the engine's own JSON document, or why there is none. */
 export type ProbeDoc =
@@ -49,6 +54,9 @@ export function parseProbeDoc(raw: string): ProbeDoc {
       continue // not one whole document: try its first line, else the answer is `unparseable`
     }
     const doc = asRecord(Array.isArray(parsed) ? (parsed as unknown[])[0] : parsed)
+    // A Docker client that reaches no engine prints `info` all the same, each field empty or false; before version 29 it
+    // exits 0 too.
+    if (doc?.ServerVersion === '') return { kind: 'unanswered', reason: 'no_engine' }
     if (doc !== null) return { kind: 'answered', doc }
   }
   return { kind: 'unanswered', reason: 'unparseable' }

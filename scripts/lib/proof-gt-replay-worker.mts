@@ -221,7 +221,8 @@ export async function replayCassettesParallel(
   const runReplayProcess = (): Promise<void> =>
     new Promise((resolveProcess, reject) => {
       const child = fork(ENTRY, [JSON.stringify(select)], {
-        execArgv: [...process.execArgv, `--max-old-space-size=${heapMb}`],
+        // Only the heap limit: the flags of this process may be a test runner's, and then the child would run as a test.
+        execArgv: [`--max-old-space-size=${heapMb}`],
         serialization: 'advanced',
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
       })

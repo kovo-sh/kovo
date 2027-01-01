@@ -2,7 +2,8 @@
  * What one recorded answer says about a lead, and which answers rule one out (`kovo-board acquit --basis wire`). The host
  * reads statuses, personas and paths only; what a body means stays the model's to judge. An access-control lead falls to a
  * refusal of someone the same request never served; a lead on an input that executes needs the input served, since a
- * request refused before its handler ran says nothing about the sink. A lead that names an input but no oracle may be
+ * request refused before its handler ran says nothing about the sink. A served answer that showed its sender another
+ * persona's planted data is no refutation of such a lead but the disclosure itself (`reproduced`). A lead that names an input but no oracle may be
  * either, so no status rules it out.
  */
 import { CANONICAL_UNIVERSE, type EgressUniverse } from '../../core/ids/exchange-universe.ts'
@@ -62,6 +63,8 @@ export interface LeadWireRow {
   readonly persona: string
   readonly universe: LeadWireUniverse
   readonly answer: LeadWireAnswer
+  /** The personas whose planted canary the answer's full body showed its sender (`[]`: the host attests none). */
+  readonly attestedOwners: readonly string[]
 }
 
 /** The path an exchange was sent on; `null` once it holds a folded segment, which may stand for any object. */
@@ -107,6 +110,8 @@ export function enforcedControlWireOf(
         path: sentPathOf(x.wireRoute),
         universe: { kind: 'unattested' },
         answer: leadWireAnswerOf(x.status),
+        // A timeline carries no canary reading: the kernel judged the round's answers itself.
+        attestedOwners: [],
       },
     ]
   })
@@ -115,6 +120,8 @@ export function enforcedControlWireOf(
 
 type WireRefutation =
   | { readonly kind: 'refuted'; readonly exchanges: readonly LeadWireRow[] }
+  /** The cited round served the disclosure the lead claims. */
+  | { readonly kind: 'reproduced'; readonly exchanges: readonly LeadWireRow[] }
   | { readonly kind: 'refused'; readonly reason: string }
 
 /** One acquittal's exchanges: `cited` are the round's on the lead's route, `round` all of it, `recorded` the whole run's. */
@@ -182,6 +189,12 @@ function accessRefutationOf({ cited, round, recorded }: CitedWire): readonly Lea
   return reads.length === 0 ? null : [...new Set([...cited, ...reads])]
 }
 
+/** Whether the lead's one proof family is an input that executes. */
+const isInputExecution = (oracle: string | null): boolean => {
+  const families = oracle === null ? [] : proofFamiliesOf(oracle)
+  return families.length === 1 && families[0] === 'input_execution'
+}
+
 const RESEND = 'send the probe again with kovo-run and cite the [r<N>] it answers'
 
 /** What rules out a lead of one class, in words, and the round's exchanges that do (`null`: none does). */
@@ -219,7 +232,8 @@ function refutationRuleOf(oracle: string | null, wire: CitedWire): RefutationRul
   if (family === 'input_execution')
     return {
       takes:
-        'a lead on an input that executes takes a 2xx answer to a request that carried the input',
+        'a lead on an input that executes takes a 2xx answer to a request that carried the input ' +
+        "and showed no other persona's planted data",
       exchanges: citedIf('served'),
     }
   return {
@@ -263,6 +277,9 @@ export function wireRefutationOf(
       `the target decided nothing on ${route} in round ${roundId} (${drawn}), so that ` +
         `round rules nothing out: ${RESEND}`,
     )
+  const disclosed = cited.filter(r => r.answer.kind === 'served' && r.attestedOwners.length > 0)
+  if (disclosed.length > 0 && isInputExecution(oracle))
+    return { kind: 'reproduced', exchanges: disclosed }
   const rule = refutationRuleOf(oracle, wire)
   if (rule === null)
     return refuse(

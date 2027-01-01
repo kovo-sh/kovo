@@ -154,17 +154,6 @@ export class Engine {
     await this.#call({ method: 'POST', path: ['commit'], query, json: { Labels: labels }, signal })
   }
 
-  /**
-   * Whether `container` ran out of its memory since the time `since`, in seconds. The engine forgets the mark `OOMKilled` as soon as
-   * it starts the container again; the event it sets the mark by stays.
-   */
-  async ranOutOfMemory(container: string, since: number): Promise<boolean> {
-    const filters = JSON.stringify({ type: ['container'], container: [container], event: ['oom'] })
-    const query = { since: String(since), until: String(Date.now() / 1000), filters }
-    const events = await bodyOf(await this.#open({ method: 'GET', path: ['events'], query }))
-    return events.toString('utf8').trim() !== ''
-  }
-
   /** Settles once a container does not run, however long that takes. */
   async stopped(container: string, signal: AbortSignal): Promise<void> {
     const query = { condition: 'not-running' }

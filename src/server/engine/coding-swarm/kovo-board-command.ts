@@ -21,7 +21,6 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { anchorRoutesOf, leadRoutesOf } from './board-lead-key.ts'
 import {
-  leadStateLabel,
   unroutedLeadHint,
   type AcquittalOffer,
   type BoardLeadHost,
@@ -36,6 +35,7 @@ import {
 } from './board-frontier.ts'
 import { claimNameOf } from './board-claim-names.ts'
 import { factBasisTag, factFlagsOf } from './fact-evidence-basis.ts'
+import { leadStateLabel } from './lead-state-machine.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import {
   APP_PRELUDE_FILE,
@@ -332,7 +332,7 @@ function heldLeadLine(row: BoardLeadRow, board: SwarmBoard, wire: readonly LeadW
   return `held by you: [${leadStateLabel(state)}] ${observed} ${renderSwarmBoardEvent(lead)}${besideOf(row)}`
 }
 
-/** `kovo-board leads [--open]`: every area's leads, one per line; `--open` keeps the open ones and the caller's own claims. */
+/** `kovo-board leads [--open]`: every area's leads, one per line; `--open` keeps the open and reproduced ones and the caller's own claims. */
 function listBoardLeads(
   board: SwarmBoard,
   workerId: string,
@@ -346,7 +346,7 @@ function listBoardLeads(
     return { exitCode: 0, text: board.leads.rows().map(leadLine).join('\n') || 'no leads' }
   const isHeld = ({ state }: BoardLeadRow) =>
     state.kind === 'claimed' && state.workerId === workerId
-  const rows = board.leads.unsettledRows().filter(r => r.state.kind === 'open' || isHeld(r))
+  const rows = board.leads.unsettledRows().filter(r => r.state.kind !== 'claimed' || isHeld(r))
   const wire = rows.some(isHeld) ? host.readWire(0).rows : []
   const lines = rows.map(r => (isHeld(r) ? heldLeadLine(r, board, wire) : leadLine(r)))
   return { exitCode: 0, text: lines.join('\n') || 'no open leads' }
@@ -525,6 +525,11 @@ function acquitBoardLead(
   const out = board.leads.acquit(seq, workerId, offer, host)
   if (out.kind === 'refused')
     return boardUsageError(`kovo-board acquit: ${out.reason}; nothing was acquitted`)
+  if (out.kind === 'reproduced')
+    return boardUsageError(
+      `kovo-board acquit: nothing was acquitted; #${seq} is now ${leadStateLabel(out.state)}. ` +
+        'That answer is evidence for the lead, not against it: prove it with kovo-run --prove',
+    )
   const { route, oracle, scope } = out.acquittal
   const pair = [route ?? 'no route', oracle].filter(v => v !== null).join(' ')
   return {

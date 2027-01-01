@@ -217,13 +217,14 @@ test('the real consumer writes the row of a landing without one when it starts',
     ...{ ANTHROPIC_BASE_URL: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined },
   }
   const args = [DAEMON, '--daemon', '--no-push', '--repo', f.repo, '--remote-gate', 'local']
-  const { child } = startForTest(t, process.execPath, [...args, '--interval', '3600'], {
+  const { child, stop } = startForTest(t, process.execPath, [...args, '--interval', '3600'], {
     ...{ cwd: f.repo, env },
   })
   let err = ''
   child.stderr?.on('data', chunk => (err += String(chunk)))
   const rows = () => readLedger(f.ledger).records.slice(1)
   while (rows().length === 0 && child.exitCode === null) await delay(20)
+  await stop()
   const [r, ...more] = rows()
   assert.deepEqual(more, [], err)
   assert.ok(r?.kind === 'review_skipped', err)

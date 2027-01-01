@@ -737,6 +737,16 @@ function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boo
   return x !== null && x === strip(b)
 }
 
+const HTTP_ACCEPTED = 202 // RFC 9110 15.3.3: the work may still run after the answer.
+
+/**
+ * The whole answer `json` of a completed `DELETE` is its own zero row count, `{"deleted":0}`. Any other member may tell of
+ * a removed row (`{"deleted":0,"archived":true}`), and a count under another name or below another key may count other rows
+ * (`{"affectedComments":0}`, `{"comments":{"deleted":0}}`): those answers say nothing.
+ */
+const countsNoDeletedRow = (json: unknown, status: unknown): boolean =>
+  status !== HTTP_ACCEPTED && canonicalJson(json) === '{"deleted":0}'
+
 /**
  * `x` is an accepted write that provably names the credited object (credit polarity; doubt never excuses a changed value),
  * under selector headers the readback or the probe sent:
@@ -745,6 +755,7 @@ function sameBodyApartFrom(a: unknown, b: unknown, sentAt: readonly Path[]): boo
  *   - at a REST readback's own address, when no list holds the value there (a list's address names every row);
  *   - at the item address directly below a REST list readback, naming the own id of the row that holds the value.
  * A `POST` may add a sibling instead, so it counts only where the credited leaf already existed, outside any list.
+ * A `DELETE` whose whole answer is a zero count of deleted rows ({@link countsNoDeletedRow}) explains nothing (`c60-8ae9a310a5`).
  */
 function writesCreditedObject<X extends ProtocolStateSealExchange>(
   x: X,
@@ -757,6 +768,9 @@ function writesCreditedObject<X extends ProtocolStateSealExchange>(
   if (!t || !sent || !read || !H.isMutating(t) || t.origin !== read.origin) return false
   if (![after, probe].some(a => sameSelectors(a, x)) || !sealedWriteAccepted(x, av, 'credit'))
     return false
+  const answer = av.response(x)
+  if (t.method === 'DELETE' && answer.kind !== 'absent')
+    if (countsNoDeletedRow(answer.value.json, x.status)) return false
   const [was, now] = [readbackPayloadOf(before), readbackPayloadOf(after)]
   const rows = c.shownAt.map(at => rowAround(now, at))
   const single = rows.length > 0 && rows.every(r => r === null)
