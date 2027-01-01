@@ -72,6 +72,7 @@ const ex = (
 const canaryHit = (owner: string) => [
   {
     relation: 'foreign_canary' as const,
+    carrier: 'body' as const,
     source: 'round_mint' as const,
     persona: owner,
     offset: 3,

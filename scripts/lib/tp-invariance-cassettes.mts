@@ -519,7 +519,10 @@ export function cassetteFixtures(cassettes: readonly ProofGtCassetteV1[]): Casse
       id,
       side,
       family,
-      capture: () => ({ kind: 'kis', snapshot: replayed.snapshot }),
+      capture: () => ({
+        subject: { kind: 'kis', snapshot: replayed.snapshot },
+        causalProof: null,
+      }),
     })
   }
   const evaluate: Evaluate = view => {

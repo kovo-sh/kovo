@@ -70,7 +70,7 @@ export const evaluateFieldOf =
   }
 
 /** What a fake says happens to its one input or control, whatever document that is in. */
-interface FakeField {
+export interface FakeField {
   fill?(value: string): Promise<unknown>
   pressSequentially?(text: string): Promise<unknown>
   click?(options: { timeout: number }): Promise<unknown>

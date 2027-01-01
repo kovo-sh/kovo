@@ -92,7 +92,7 @@ function renderAttestor(
   return { createHostExecutionAttestor }
 }
 
-const ROOT_WINDOW = 'root'
+const ROOT_WINDOW = 'main'
 
 const unexpected = (what: string): never => {
   throw new Error(`rendered live page: unexpected ${what}`)

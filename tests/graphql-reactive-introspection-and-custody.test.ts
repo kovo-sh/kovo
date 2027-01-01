@@ -16,7 +16,6 @@ import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { createGraphqlIntrospectionProbe } from '../src/server/engine/coding-swarm/graphql-introspection-probe.ts'
-import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
@@ -28,6 +27,7 @@ import {
   type SeamScanPersonaWire,
 } from './helpers/seam-scan-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realRoundLedger } from './helpers/real-scan-seam.ts'
 
 const ALICE = 'sid-alice-7c1e93'
 const COOKIE_PERSONAS = {
@@ -151,16 +151,7 @@ async function run(
       adapter.recordHop(hop)
     }),
   )
-  type Deps = ConstructorParameters<typeof RunRoundLedger>[0]
-  const rounds = new RunRoundLedger({
-    ...{ srt: rt, routeLedger: adapter, wireIndexFile: () => null, counter },
-    spillRouteCoverage: async () => {},
-    ...{
-      liveness: { classifyProve: (o: unknown) => o },
-      refusedWrites: { settleProveHops: () => {} },
-    },
-    ...{ receiptCapsules: { recordReject: () => {} }, provesRun: { authz: 0, nonAuthz: 0 } },
-  } as unknown as Deps)
+  const { rounds } = realRoundLedger(rt, origin, counter, adapter)
   const { kernel } = rounds.runtimeFor('w1')
   let round = 0
   const ask = (path: string, query: string, as = "kovo.user('alice')") =>
