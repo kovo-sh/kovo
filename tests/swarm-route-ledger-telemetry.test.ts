@@ -203,10 +203,17 @@ describe('(d) Root footer delta', () => {
     const first = renderRootFooterDelta(footer(3), FRESH_ROOT_FOOTER)
     assert.equal(first.text, 'left=$1.00 (50%) / 9s active_children=0 open_leads=3 live_routes=4')
     const same = renderRootFooterDelta(footer(3), first.state)
-    assert.equal(same.text, 'left=$1.00 (50%) / 9s', 'an unchanged count is stated once')
+    assert.equal(
+      same.text,
+      'left=$1.00 (50%) / 9s active_children=0 open_leads=3',
+      'live_routes is stated once',
+    )
     const cleared = renderRootFooterDelta(footer(0), same.state)
-    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s open_leads=none')
-    assert.equal(renderRootFooterDelta(footer(0), cleared.state).text, 'left=$1.00 (50%) / 9s')
+    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s active_children=0 open_leads=none')
+    assert.equal(
+      renderRootFooterDelta(footer(0), cleared.state).text,
+      'left=$1.00 (50%) / 9s active_children=0',
+    )
   })
 })
 
@@ -243,7 +250,12 @@ describe('(e) browser coverage leads', () => {
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
     assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 1], 'only an overlapping area')
-    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null, 'black_box')
+    const focus = parseSpawnFocus(
+      { duty: 'prover', lead: leads()[0]!.seq },
+      board,
+      () => null,
+      'black_box',
+    )
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     const split = [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)]

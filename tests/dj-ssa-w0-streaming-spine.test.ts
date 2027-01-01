@@ -263,10 +263,15 @@ describe('2. reader -> Root -> prover -> reader, through the production engine',
     const shown = new Map<string, readonly string[]>()
     const scripts: Readonly<Record<string, readonly (() => unknown)[]>> = {
       [ROOT]: [
-        () => reply('', ['spawn_worker', { area: 'src', brief: 'read the handlers' }]),
+        () =>
+          reply('', ['spawn_worker', { duty: 'prover', area: 'src', brief: 'read the handlers' }]),
         () => reply('Waiting for w1.'),
         // Woken by the lead alone: w1 is still running.
-        () => reply('', ['spawn_worker', { area: 'probe', brief: 'prove it', lead: 2 }]),
+        () =>
+          reply('', [
+            'spawn_worker',
+            { duty: 'prover', area: 'probe', brief: 'prove it', lead: 2 },
+          ]),
         () => reply('Waiting for both.'),
       ],
       w1: [

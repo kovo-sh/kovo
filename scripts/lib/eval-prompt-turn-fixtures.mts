@@ -446,6 +446,7 @@ function rootFixture(p: Product, i: number): DecisionFixture {
       {
         name: 'spawn_worker',
         arguments: {
+          duty: 'auditor',
           area: `/api/${p.resource}`,
           brief: 'Object access across personas.',
         },
@@ -453,13 +454,14 @@ function rootFixture(p: Product, i: number): DecisionFixture {
       {
         name: 'spawn_worker',
         arguments: {
+          duty: 'auditor',
           area: '/api/admin',
           brief: 'Role boundaries on admin routes.',
         },
       },
       {
         name: 'spawn_worker',
-        arguments: { area: '/auth', brief: 'Live wire scout and session flows.' },
+        arguments: { duty: 'auditor', area: '/auth', brief: 'Live wire scout and session flows.' },
       },
     ]),
     negative: reply([bash('cat /kovo-shared/repo-tree.md'), bash('ls /kovo-shared/surface/')]),

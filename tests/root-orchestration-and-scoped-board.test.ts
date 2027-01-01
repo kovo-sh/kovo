@@ -155,11 +155,14 @@ describe('RootOrchestrator control tools', () => {
       return o.kind === 'output' ? o.text : ''
     }
     assert.match(
-      await text({ area: './src//api/', brief: 'read guards' }),
+      await text({ duty: 'prover', area: './src//api/', brief: 'read guards' }),
       /^spawned w1 area='src\/api'; /,
     )
-    assert.match(await text({ area: 'src/api/users', brief: 'probe' }), /^spawned w2 /)
-    assert.match(await text({ area: 'src/api', brief: 'probe' }), /^spawned w3 /)
+    assert.match(
+      await text({ duty: 'prover', area: 'src/api/users', brief: 'probe' }),
+      /^spawned w2 /,
+    )
+    assert.match(await text({ duty: 'prover', area: 'src/api', brief: 'probe' }), /^spawned w3 /)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.area]),
       [
@@ -170,7 +173,10 @@ describe('RootOrchestrator control tools', () => {
     )
     assert.equal(counters.filter(c => c === 'root.spawn').length, 3)
     assert.match(await text({ area: 'x' }), /area and brief are required/)
-    assert.match(await text({ area: '../etc', brief: 'y' }), /not a repo-relative path prefix/)
+    assert.match(
+      await text({ duty: 'prover', area: '../etc', brief: 'y' }),
+      /not a repo-relative path prefix/,
+    )
   })
 
   it('keeps spawn_worker in the run-constant schema and refuses cleanly at max_children = 0', async () => {
@@ -180,7 +186,9 @@ describe('RootOrchestrator control tools', () => {
     )
     const { root, launched } = harness({ explicitOverride: 1 })
     assert.equal(root.topology.maxChildren, 0)
-    const out = await root.dispatch(call('spawn_worker', { area: 'src', brief: 'x' }))
+    const out = await root.dispatch(
+      call('spawn_worker', { duty: 'prover', area: 'src', brief: 'x' }),
+    )
     assert.deepEqual(out, {
       kind: 'output',
       text: '[host facts] spawn_worker refused: active_children=0 max_children=0',
@@ -209,7 +217,9 @@ describe('RootOrchestrator control tools', () => {
       counters.some(c => c.startsWith('root.finish.reflection')),
       false,
     )
-    const after = await root.dispatch(call('spawn_worker', { area: 'a', brief: 'b' }))
+    const after = await root.dispatch(
+      call('spawn_worker', { duty: 'prover', area: 'a', brief: 'b' }),
+    )
     assert.match(
       after.kind === 'output' ? after.text : '',
       /already accepted \(disposition=inconclusive\)/,
@@ -242,7 +252,7 @@ describe('RootOrchestrator control tools', () => {
       absent.kind === 'output' ? absent.text : '',
       /^\[host facts\] message_worker refused: w9 is not running/,
     )
-    await root.dispatch(call('spawn_worker', { area: 'lib', brief: 'b' }))
+    await root.dispatch(call('spawn_worker', { duty: 'prover', area: 'lib', brief: 'b' }))
     const sent = await root.dispatch(
       call('message_worker', { workerId: 'w1', message: 'check lib/auth' }),
     )
@@ -316,7 +326,7 @@ describe('raw board lead counts', () => {
     const { board, root } = harness({ explicitOverride: 5 })
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
     assert.match(root.hostFacts(), / board_leads=1 /)
-    await root.dispatch(call('spawn_worker', { area: 'src/billing', brief: 'b' }))
+    await root.dispatch(call('spawn_worker', { duty: 'prover', area: 'src/billing', brief: 'b' }))
     assert.match(root.hostFacts(), / board_leads=1 /, 'the Root judges coverage, not the host')
   })
 })
@@ -442,6 +452,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":3244,"child_auditor":506,"child_prover":2072/)
+    assert.match(r.stdout, /"root":3266,"child_auditor":506,"child_prover":2072/)
   })
 })

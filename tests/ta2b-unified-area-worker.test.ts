@@ -85,9 +85,12 @@ describe('no auto-prover queue', () => {
     const h = rootHarness(3)
     for (let i = 0; i < 25; i++) h.post(`flaw ${i}`)
     for (const n of [1, 2])
-      assert.match(await h.call('spawn_worker', { area: `src/${n}`, brief: 'b' }), /^spawned w/)
+      assert.match(
+        await h.call('spawn_worker', { duty: 'prover', area: `src/${n}`, brief: 'b' }),
+        /^spawned w/,
+      )
     assert.match(
-      await h.call('spawn_worker', { area: 'src/3', brief: 'b' }),
+      await h.call('spawn_worker', { duty: 'prover', area: 'src/3', brief: 'b' }),
       /^\[host facts\] spawn_worker refused: active_children=2 max_children=2$/,
     )
     assert.deepEqual(
@@ -135,8 +138,8 @@ describe('the unified area worker', () => {
   it('opens every spawn on that brief, over a byte-identical messages[0..1]', async () => {
     const h = rootHarness()
     const { seq } = h.post('owner check skipped').event
-    await h.call('spawn_worker', { area: 'src/a', brief: 'sweep a' })
-    await h.call('spawn_worker', { area: 'src/b', brief: 'settle it', lead: seq })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/a', brief: 'sweep a' })
+    await h.call('spawn_worker', { duty: 'prover', area: 'src/b', brief: 'settle it', lead: seq })
     const [plain, onLead] = h.launched
     assert.equal(plain!.brief, `${PROVER_LINE}\nsweep a`)
     assert.ok(onLead!.brief.startsWith(`${PROVER_LINE}\n[lead] #${seq} lead`))

@@ -184,6 +184,8 @@ export interface RootFooterFacts {
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
   readonly activeChildren: number
+  /** The auditors among `activeChildren`; the others are provers. */
+  readonly activeAuditors: number
   /** Board leads in state `open`: not claimed, acquitted or confirmed (raw counts, never a gate). */
   readonly openLeads: OpenLeadSplit
   /** The open leads with a verified source line on an operation that served or carried out a request (`served_2xx`), every one. */
@@ -294,7 +296,8 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 
 /**
  * The footer's segments in render order. Elided segments (`open_leads`, `unsent_mutating_ops`, `get_only_paths`,
- * `unsent_allowed_methods`, `lab_copy`, `uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
+ * `unsent_allowed_methods`, `active_auditors`, `active_provers`, `lab_copy`, `uncollected_reports`,
+ * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is
  * elided before the first spill). `active_children`, `proves_run`, `anchored_dirs` (`0/0` on a black-box run),
  * `unsent_operations`, `live_routes`, `verbs_sent` and `declared_spec_ops` always render, zeros included.
@@ -310,6 +313,8 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
+    ...counted('active_auditors', f.activeAuditors),
+    ...counted('active_provers', f.activeChildren - f.activeAuditors),
     ...labCopySegment(f.labCopy),
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
@@ -360,9 +365,17 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/** The segments every delta repeats unchanged: a lab copy still being prepared, and the file behind the counts. */
+/**
+ * The segments every delta repeats unchanged: the live worker and open lead counts the Root spawns or waits by, a lab
+ * copy still being prepared, and the file behind the counts.
+ */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
+    case 'active_children':
+    case 'open_leads':
+    case 'idle_worker_slots':
+    case 'active_auditors':
+    case 'active_provers':
     case 'lab_copy':
     case 'route_coverage':
       return true
@@ -378,8 +391,8 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
  * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the
- * `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`); every other unchanged segment is stated
- * once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
+ * live worker and open lead counts, the `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`);
+ * every other unchanged segment is stated once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
 export function renderRootFooterDelta(
   segments: readonly RootFooterSegment[],

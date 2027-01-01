@@ -114,6 +114,8 @@ export interface RootSurfaceHost {
 export interface RootSurface {
   readonly host: RootSurfaceHost
   readonly board: SwarmBoard
+  /** Running auditors (`LiveWorkerSlots.activeAuditors`). */
+  readonly activeAuditors: number
   /** Live sub-worker ceiling (`LiveMaxSubWorkers.maxChildren`). */
   readonly maxChildren: number
   /** Seconds to the run deadline (`null`: no deadline). */
@@ -135,6 +137,7 @@ export function rootFooterFactsOf(
     spendUsd: host.spendUsd(),
     secondsLeft: s.secondsLeft,
     activeChildren,
+    activeAuditors: s.activeAuditors,
     openLeads: openLeadSplitOf(open.map(r => r.lead.oracle)),
     servedLeads: host.servedLeads(open),
     maxChildren: s.maxChildren,

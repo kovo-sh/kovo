@@ -128,7 +128,7 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number, openContainer
     now: () => NOW,
   })
   const spawn = async (): Promise<string> => {
-    const args = JSON.stringify({ area: 'src', brief: 'x' })
+    const args = JSON.stringify({ duty: 'prover', area: 'src', brief: 'x' })
     const out = await root.dispatch({
       id: 'c',
       type: 'function',

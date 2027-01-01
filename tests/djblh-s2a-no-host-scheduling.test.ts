@@ -5,7 +5,7 @@
  *       Root owns the full read / explore / prove loop: no Turn-0 blind fan-out imperative, no class-balance cue, no
  *       audit-vs-verify lane split in its brief, static head or opening tail;
  *   (b) `spawn_worker` offers no lens; its optional `mode` (C3-M5 sign-off) only frames the brief: a bare
- *       `{ area, brief }` spawn launches a full Script API worker;
+ *       `{ duty, area, brief }` spawn launches a full Script API worker;
  *   (c) every kernel-settled unconfirmed prove appends one `outcome: 'rejected'` raw fact line beside the
  *       `outcome: 'confirmed'` rows of `/kovo-shared/confirmed-findings.jsonl`.
  */
@@ -154,7 +154,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
       'fork_from',
       'lead',
     ])
-    assert.deepEqual(params.required, ['area', 'brief'])
+    assert.deepEqual(params.required, ['area', 'brief', 'duty'])
     const text = JSON.stringify(SPAWN_WORKER_PI_TOOL)
     for (const token of ['lens', 'mode=', 'cross_tenant', 'browser_client'])
       assert.equal(text.includes(token), false, token)
@@ -164,10 +164,10 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
     )
   })
 
-  it('a bare { area, brief } spawn launches a full Script API worker with no lens paragraph', async () => {
+  it('a bare { duty, area, brief } spawn launches a full Script API worker with no lens paragraph', async () => {
     const { root, launched, board } = orchestrator()
     const out = await root.dispatch(
-      call('spawn_worker', { area: 'src/api', brief: 'check owners' }),
+      call('spawn_worker', { duty: 'prover', area: 'src/api', brief: 'check owners' }),
     )
     assert.equal(out.kind, 'output')
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area='src\/api'; /)

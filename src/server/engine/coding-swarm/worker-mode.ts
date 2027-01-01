@@ -22,18 +22,6 @@ export type WorkerSource = 'mounted' | 'black_box'
 export const workerSourceOf = ({ kind }: LiveSourceDirs): WorkerSource =>
   kind === 'black_box' ? 'black_box' : 'mounted'
 
-/** The duty of an area worker spawned without a lead: an auditor, unless there is no source for it to read. */
-export function areaDutyOf(source: WorkerSource): SubWorkerDuty {
-  switch (source) {
-    case 'mounted':
-      return 'auditor'
-    case 'black_box':
-      return 'prover'
-    default:
-      return assertNever(source, 'WorkerSource')
-  }
-}
-
 const AUDITOR_REFUSAL =
   'Source Auditors are read-only; emit leads via kovo-board lead and keep reading.'
 
