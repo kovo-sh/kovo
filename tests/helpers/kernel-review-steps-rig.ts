@@ -40,6 +40,8 @@ export interface Act {
   /** Log lines (`<child>:<start|end>:<n>`) it waits for before it ends. */
   readonly after?: readonly string[]
   readonly sleepMs?: number
+  /** What a SIGTERM takes to end it, as on a busy machine. */
+  readonly diesInMs?: number
   readonly exit?: number
   /** Printed on stderr (fuzzer, guard) or as the session's final message. */
   readonly says?: string
@@ -91,9 +93,9 @@ const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\\n') : 
 export async function act(child) {
   const n = lines().filter(l => l.startsWith(child + ':start:')).length + 1
   const say = what => appendFileSync(log, child + ':' + what + ':' + n + '\\n')
-  process.on('SIGTERM', () => { say('killed'); process.exit(143) })
   const plan = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'plan.json'))}, 'utf8'))
   const a = (plan[child] ?? [])[n - 1] ?? {}
+  process.once('SIGTERM', () => { say('killed'); setTimeout(() => process.exit(143), a.diesInMs ?? 0) })
   if (a.writes) writeFileSync(a.writes, child + n + '\\n')
   appendFileSync(${JSON.stringify(join(dir, 'pids'))}, process.pid + '\\n')
   if (a.leases) {

@@ -26,6 +26,7 @@ const ex = (persona: string, method: string, path: string, status: number): Coll
   method,
   path,
   status,
+  exchangeId: `${method} ${path} ${status}`,
 })
 
 function watch(): {
@@ -120,6 +121,7 @@ describe('target surface collapse watchdog', () => {
       broker: {
         send: async (_p: string, req: { method: string; url: string }) => ({
           status: statuses.get(req.url) ?? 200,
+          headers: { 'x-kovo-exchange-id': `sent ${req.method}` },
         }),
         factLogCount: () => 0,
       },
@@ -155,6 +157,10 @@ describe('target surface collapse watchdog', () => {
     )
     assert.equal(mirrored.length, 1, 'ONE shared board fact every worker receives')
     assert.equal(mirrored[0]?.workerId, 'host')
+    assert.deepEqual(mirrored[0]?.basis, {
+      kind: 'wire',
+      exchangeIds: ['sent POST', '/a', '/b', '/c'],
+    })
     assert.ok(mirrored[0]?.text.includes(fact.trim()))
     assert.deepEqual(counts, ['target_collapse.detected'])
     binding.dispose()

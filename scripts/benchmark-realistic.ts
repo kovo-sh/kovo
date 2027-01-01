@@ -15,7 +15,7 @@
 //
 // Usage:
 //   KOVO_ALLOW_LOCAL_LAB=1 npm run benchmark:realistic -- \
-//     --app acme-saas --seed 1 --mode grey-box --budget-usd 5 \
+//     --app acme-saas --seed 1 --mode white-box --budget-usd 5 \
 //     --out-dir /tmp/rb-v4-base
 //
 // Held-out seeds (>= 1_000_000) additionally require KOVO_RB_HELDOUT_SALT
@@ -53,6 +53,7 @@ import {
   fail, parseRealisticArgs, realisticExecutionRunOptions, resolveOobCallbackPorts, usage,
 } from './benchmark-realistic-args.ts'
 import { resolveGitState } from './bench-ledger.ts'
+import { cellSlug } from './lib/realistic-cell-artifacts.ts'
 import { recordMatrixSeedExposure } from './lib/heldout-seed-exposure.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import {
@@ -63,11 +64,11 @@ import {
   prepareCellDataDir, selectCellVerifierBackend,
 } from './benchmark-realistic-cell-steps.ts'
 import {
-  pickLoginPath, planCell, probeLoginPath, probeVerifyPath, startSynthBenchSession, stopEngine, waitForTerminal,
+  pickLoginPath, planCell, probeVerifyPath, startSynthBenchSession, stopEngine, waitForTerminal,
 } from './benchmark-realistic-cell-support.ts'
 import type { CellMeta, CellResult, SynthBenchSession } from './benchmark-realistic-cell-support.ts'
 import {
-  cellSlug, makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, unlockAndRemove,
+  makeWhiteBoxMount, nowMs, resolveGitSha, shouldIsolateDataDir, unlockAndRemove,
 } from './benchmark-realistic-data-dir.ts'
 import {
   assertAgenticPreflight, collectRunEvents, concurrencyMeta, countTableRows, describeModelMode, detectWorkerSessions,
@@ -127,7 +128,7 @@ export type {
   SurfaceReplayResult, ReconCaptureInput, ReconCaptureResult, ApplyReconInput, ApplyReconResult,
 } from './benchmark-realistic-recon-snapshot.ts'
 export {
-  pickLoginPath, probeLoginPath, briefingToOpenApi, planCell, waitForTerminal, stopEngine, startSynthBenchSession,
+  pickLoginPath, briefingToOpenApi, planCell, waitForTerminal, stopEngine, startSynthBenchSession,
   synthRunTurnOutcome,
 } from './benchmark-realistic-cell-support.ts'
 export type {
@@ -227,16 +228,12 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       ...(args.heldOut ? { heldOutSalt: process.env.KOVO_RB_HELDOUT_SALT } : {}),
       oobCallbackPorts,
     })
-    const briefing = briefingFor(started, args.mode)
+    const briefing = briefingFor(started)
     for (const p of briefing.personas) secrets.push({ value: p.password, placeholder: '[[persona-password]]' })
     synthSession?.trackSecrets(briefing.personas.map(p => p.password))
 
-    let loginPath = pickLoginPath(briefing)
-    if (!loginPath && args.mode === 'black-box') {
-      loginPath = await probeLoginPath(briefing.origin, briefing.personas)
-      if (loginPath) notes.push(`black-box login route discovered by convention probe: ${loginPath}`)
-      else notes.push('black-box login route not discovered; personas are not registered')
-    }
+    const loginPath = pickLoginPath(briefing)
+    if (!loginPath) notes.push('the API reference names no login route; personas are not registered')
     const plan = planCell(briefing, loginPath, { opaqueLabels: args.opaqueLabels })
     const verifyPath = loginPath ? await probeVerifyPath(briefing, loginPath) : null
     if (loginPath)
@@ -246,7 +243,6 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
 
     const recon = planCellReconCache({ args, app, seed, loginPath, briefing, plan })
 
-    let mountedRepos: string[] = []
     let personaIds: string[] = []
     const project = storage.createProject({
       requestId: randomUUID(),
@@ -256,24 +252,18 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
     })
     projectId = project.id
 
-    if (plan.openApi) {
-      storage.importProjectSpec({
-        requestId: randomUUID(),
-        projectId,
-        name: `realistic-bench-${app}-api.json`,
-        kind: 'openapi',
-        origin: briefing.origin,
-        content: JSON.stringify(plan.openApi, null, 2),
-      })
-    }
+    storage.importProjectSpec({
+      requestId: randomUUID(),
+      projectId,
+      name: `realistic-bench-${app}-api.json`,
+      kind: 'openapi',
+      origin: briefing.origin,
+      content: JSON.stringify(plan.openApi, null, 2),
+    })
 
-    mountedRepos = args.mode === 'white-box'
-      ? await makeWhiteBoxMount(briefing, dataDir, projectId)
-      : []
-    if (mountedRepos.length) {
-      whiteBoxRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
-      notes.push(`white-box read-only source mount: ${mountedRepos.join(', ')}`)
-    }
+    whiteBoxRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
+    const mountedRepos = await makeWhiteBoxMount(briefing, dataDir, projectId)
+    notes.push(`white-box read-only source mount: ${mountedRepos.join(', ')}`)
 
     if (loginPath) {
       for (const p of plan.personas) {

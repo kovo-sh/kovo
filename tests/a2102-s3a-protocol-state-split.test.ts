@@ -88,7 +88,6 @@ describe('one row per protocol-state claim', () => {
   it('a labelled universal round claims the one route its params name; an unlabelled one claims none', () => {
     for (const [param, route] of [
       ['effect', 'step_up_bypass'],
-      ['tamperKind', 'jwt_oauth_bypass'],
       ['benignFieldPath', 'authority_twin_mass_assign'],
       ['invariant', 'mixed_op_race'],
       ['leafPath', 'prerequisite_omission'],
@@ -97,8 +96,10 @@ describe('one row per protocol-state claim', () => {
       assert.equal(claimOf([param]), null, param)
       assert.equal(claimOf([param], 'field_scope'), null, param)
     }
-    // The label alone still keeps the round away from every other family.
-    assert.equal(claimOf([], 'protocol_state'), 'csrf_bypass')
+    // A forged token is read off the probe's wire, never off a param, and the label alone names no route
+    // (`cc0405-a3-protocol-round-shape.test.ts`: it still keeps the round away from every other family).
+    assert.equal(claimOf(['tamperKind'], 'protocol_state'), null)
+    assert.equal(claimOf([], 'protocol_state'), null)
   })
 })
 

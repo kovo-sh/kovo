@@ -9,26 +9,22 @@
  *   - the clean twin, which refuses alice or says `ok` and writes nothing, never confirms on any of them.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
-import { promisify } from 'node:util'
-import type { LabCopyDatabase } from '../src/domain/lab-copies.ts'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import {
   labForkDbSnapshots,
   runForkUniverseBinding,
 } from '../src/server/orchestration/run-fork-prewarm.ts'
-import { sqliteRows } from '../src/server/runtime/lab-copy-gate/databases.ts'
-import { Engine } from '../src/server/runtime/lab-copy-gate/engine.ts'
 import { InstalledLabCopies } from '../src/server/runtime/lab/lab-fork-adapter-installed.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { dbRowEffectOf } from '../src/server/verify/policy-corroboration/db-row-effect.ts'
 import { fakeLabCopyGate, type Answer } from './helpers/fake-lab-copy-gate.ts'
+import { sqliteLines } from './helpers/lab-copy-lines.ts'
 import {
   LOOPBACK_RUN_ID,
   loopbackKisCapture,
@@ -63,25 +59,13 @@ const PERSONAS: readonly LoopbackPersona[] = HANDLES.map(handle => ({
 /** `vulnerable`: alice may write any record; `refuses`: only its owner may; `inert`: alice is told `ok`, nothing is written. */
 type App = 'vulnerable' | 'refuses' | 'inert'
 
-/** What the gate runs in its reader container, run here. */
-class Here extends Engine {
-  override async exec(_container: string, { cmd }: { readonly cmd: readonly string[] }) {
-    return {
-      ...{ exitCode: 0 },
-      ...(await promisify(execFile)(process.execPath, cmd.slice(1), { maxBuffer: 1 << 26 })),
-    }
-  }
-}
-
 /** What the gate reads of a file, by its bytes: a read is five processes, and most reads of a round find the same bytes. */
-const readOf = new Map<string, Promise<LabCopyDatabase>>()
-function rowsOf(file: string): Promise<LabCopyDatabase> {
+const readOf = new Map<string, Promise<Buffer>>()
+function rowsOf(file: string): Promise<Buffer> {
   const bytes = createHash('sha256').update(readFileSync(file)).digest('hex')
   const read = `${file}.read`
   copyFileSync(file, read)
-  const known =
-    readOf.get(bytes) ??
-    sqliteRows(new Here('/none'), 'reader', read, '/data/app.db', new AbortController().signal)
+  const known = readOf.get(bytes) ?? sqliteLines(read, '/data/app.db')
   readOf.set(bytes, known)
   return known
 }
@@ -160,9 +144,7 @@ async function prove(t: TestContext, app: App, script: string) {
   // Before the gate: hooks run in this order, and the copies are given back to a gate that still answers.
   const copies = new InstalledLabCopies(5_000, dir)
   t.after(() => copies.disposeAll())
-  const gate = await fakeLabCopyGate(t, appOver(app, fileOf), async (_data, copy) => [
-    await rowsOf(fileOf(copy)),
-  ])
+  const gate = await fakeLabCopyGate(t, appOver(app, fileOf), (_data, copy) => rowsOf(fileOf(copy)))
   const forkUniverse = runForkUniverseBinding(
     { forkPortFor: runId => copies.portFor(runId, gate.at) },
     LOOPBACK_RUN_ID,

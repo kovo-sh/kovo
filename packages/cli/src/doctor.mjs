@@ -3,8 +3,8 @@
 import { existsSync } from 'node:fs'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import {
-  buildxCheck, copyGateChecks, engineProcessChecks, localLabCheck, nodeCheck, parseJson, reusedNote, serverImageCheck, stackFilesCheck,
-  TITLES, wslKeeperChecks,
+  buildxCheck, copyGateChecks, engineProcessChecks, halfLabChecks, localLabCheck, nodeCheck, parseJson, reusedNote, serverImageCheck,
+  stackFilesCheck, TITLES, wslKeeperChecks,
 } from './doctor-checks.mjs'
 import { dockerApiHint, dockerDownCheck, behindDocker, hostNeeds, profileBehindDocker, refusalOf } from './doctor-engine-down.mjs'
 import { doctorRuntimeProfile, selinuxHoldsProxy } from './doctor-engine-profile.mjs'
@@ -317,7 +317,8 @@ export async function runDoctor(ctx, flags) {
   const engineRows = await timed(ctx, async () => ({
     rows: [...(await engineProcessChecks(ctx, probes)), ...(await containerLimitsChecks(ctx, probes)),
       ...(await wslKeeperChecks(ctx, keeper, await dockerOkP)), ...(await copyGateChecks(home, config, probes)),
-      ...(await foldersCheck(ctx, config)), ...keptDataChecks(await keptData(ctx))],
+      ...((await dockerOkP) ? await halfLabChecks(ctx, home, probes.docker) : []), ...(await foldersCheck(ctx, config)),
+      ...keptDataChecks(await keptData(ctx))],
   }))
   checks.push(...engineRows.rows.map(row => ({ ...row, durationMs: engineRows.durationMs })))
   const runtimeProfile = profileBehindDocker(await runtimeProfileP, await hostNeedsP)

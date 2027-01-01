@@ -20,6 +20,7 @@ import {
   TEST_LIVE_BASE_URL,
 } from './helpers/seam-test-factory.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 /** A seam that declares no plain deadline / signal pair. */
 const UNDECLARED = { deadlineMs: null, signal: null } as const
@@ -163,9 +164,9 @@ describe('exhaustive switching', () => {
     ])
     assert.deepEqual(seamContractCounters(createTestCodingSwarmSeam()), [
       'seam.horizon.unbounded_test',
-      'seam.target_mode.blackbox',
+      'seam.target_mode.whitebox',
       'seam.browser.unavailable.unit_test',
-      'seam.repo.absent_blackbox',
+      'seam.repo.mounted',
     ])
   })
 })
@@ -175,7 +176,11 @@ describe('createTestCodingSwarmSeam (canonical factory)', () => {
     const seam = createTestCodingSwarmSeam()
     assert.deepEqual(seam.horizon, { kind: 'unbounded_test', reason: 'unit_test' })
     assert.deepEqual(seam.browser, { kind: 'unavailable', reason: 'unit_test' })
-    assert.deepEqual(seam.repo, { kind: 'absent_blackbox' })
+    assert.deepEqual(seam.repo, {
+      kind: 'mounted',
+      repoRoot: SOURCE_REPO_DIR,
+      containerPath: '/repos',
+    })
     assert.deepEqual(seam.llm, { kind: 'live' })
   })
 

@@ -10,7 +10,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
-import { surelyBefore } from './grant-candidates.ts'
+import { surelyBefore } from './recorded-window.ts'
 import { isStateRead, readbackDeltaOf, sentScalarsOf } from './readback-delta.ts'
 import {
   carriesSameHeaders,

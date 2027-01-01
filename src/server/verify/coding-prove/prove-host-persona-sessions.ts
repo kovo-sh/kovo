@@ -80,7 +80,7 @@ export interface HostPersonaSession {
 
 /**
  * One host persona id's slot: `pending` = a round reserved the id synchronously before its handshake's first wire hop
- * (a concurrent same-id handshake fails with zero hops; nothing rides as it yet), `registered` = its live session,
+ * (a concurrent same-label handshake takes another id; nothing rides as it yet), `registered` = its live session,
  * `tombstone` = the round that registered it ended: the id is never sendable again (every host path fails closed
  * instead of reaching the transport as an unknown static persona); only a later round's fresh sign-in re-occupies it.
  * A tombstone holds no round state, jar or secret: only the ended incarnation's attribution metadata. A `pending`

@@ -28,6 +28,7 @@ import { ENDS_AT_LOGOUT, outliveLogin } from './linux-vm-session.mjs'
 import { guestLabs, guestLabsCommand, guestStopLine, powerOffFirst } from './linux-vm-shutdown.mjs'
 import { commandFailure, ensureKeypair, ssh, SSH_TIMEOUT_MS } from './linux-vm-ssh.mjs'
 import { humanMonitorCommand, openQmpSession } from './qmp.mjs'
+import { loggedLines } from './serial-log.mjs'
 import { holdRestart, NOT_RESTARTED, restarted } from './sick-vm.mjs'
 import { sayChanges, turnLine } from './stop-wait.mjs'
 
@@ -302,6 +303,7 @@ async function boot(ctx, p, artifacts, opts, disk) {
       '-smbios', `type=1,serial=ds=nocloud;s=http://${SLIRP_HOST_ADDR}:${seed.port}/`,
     ]
     await ctx.fs.rm(p.qmpSocket, { recursive: true, force: true })
+    const before = await readOrNull(ctx, p.serialLog)
     const launched = await ctx.exec(argv[0], argv.slice(1), { env: artifacts.qemu.env, timeoutMs: QEMU_LAUNCH_TIMEOUT_MS })
     if (launched.code !== 0) {
       // Its files can say that the disk is fine when it is not: only reading the disk tells, whatever stopped QEMU.
@@ -317,11 +319,14 @@ async function boot(ctx, p, artifacts, opts, disk) {
     const budget = { login: READY_ATTEMPTS.login[accel], docker: READY_ATTEMPTS[firstBoot ? 'firstBoot' : 'boot'][accel] }
     const ready = await waitForDocker(ctx, p, sshPort, budget)
     if (ready.kind !== 'ready') {
-      const tail = await logTail(ctx, p.serialLog)
+      const tail = loggedLines(((await readOrNull(ctx, p.serialLog)) ?? '').slice(before?.length ?? 0)).slice(-LOG_TAIL_LINES)
       const stopped = await stopInTurn(ctx, p)
       // Access to /dev/kvm can come with a login at this computer, and go with it.
       const slow = kvm.kind === 'no_kvm' ? ` It ran without KVM, about 12x slower. ${kvm.reason}` : ''
-      const why = `${notReadyText(ready)}.${slow} Serial log ${p.serialLog}:\n${tail}`
+      const log = tail.length === 0
+        ? `The serial log of this start has nothing more: ${p.serialLog}`
+        : `Serial log ${p.serialLog}:\n${tail.join('\n')}`
+      const why = `${notReadyText(ready)}.${slow} ${log}`
       // A disk with an unknown past that never lets Kovo in may hold data, and starting it again will not help. Any other
       // failure leaves the disk in place: it is new and empty, it is Kovo's (the login worked), or QEMU itself died.
       const unknown = disk.kind === 'unrecorded' && !instance.firstStart && ready.kind === 'no_login'
@@ -698,9 +703,4 @@ async function withQmp(ctx, p, fn) {
   } finally {
     opened.session.close()
   }
-}
-
-async function logTail(ctx, path) {
-  const text = await readOrNull(ctx, path)
-  return text === null ? '(no serial log)' : text.trimEnd().split('\n').slice(-LOG_TAIL_LINES).join('\n')
 }

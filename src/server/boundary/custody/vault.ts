@@ -5,7 +5,7 @@
  * `session-snapshot-*.ts` and `vault-scope-anchors.ts`; every symbol is re-exported here so importers keep using this module.
  */
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import type {
@@ -14,6 +14,7 @@ import type {
 } from '../../../domain.ts'
 import { canonicalPersonaLoginAdapter, type PersonaPlantedRow } from '../../../domain.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { writeFileDurable } from '../../core/fs/durable-file.ts'
 import { loadKeyring, type KeyringLoad } from '../../core/result/stage-result.ts'
 import { readPersonaExtraHeadersFile, writePersonaExtraHeadersFile } from './persona-extra-headers.ts'
 import {
@@ -179,8 +180,7 @@ export function createProjectPersona(
 
     const headerTemplates = input.authKind === 'login' ? loginHeaderTemplates(extraHeaders) : (extraHeaders ?? undefined)
     const routing = normalizePersonaRoutingHeaders(routingHeaders, input, headerTemplates)
-    writeFileSync(path, fileBody, { mode: 0o600, flag: 'wx' })
-    chmodSync(path, 0o600)
+    writeFileDurable(path, fileBody)
     writePersonaExtraHeadersFile(path, headerTemplates)
     writePersonaRoutingHeadersFile(path, routing)
     writePersonaPlantedRowsFile(path, plantedRows)
@@ -224,7 +224,7 @@ export function createProjectPersona(
       origins: input.originAllowlist,
     })
     return { id: personaId, handle: input.handle }
-  })
+  }, { durable: true })
 }
 
 /** Workspace- and project-scoped `personas` row lookup (custody owns every persona row read/write). */
@@ -374,8 +374,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     if (newFileBody !== null) {
       nextCredentialId = 'persona-' + randomUUID()
       rotatedPath = join(dir, nextCredentialId)
-      writeFileSync(rotatedPath, newFileBody, { mode: 0o600, flag: 'wx' })
-      chmodSync(rotatedPath, 0o600)
+      writeFileDurable(rotatedPath, newFileBody)
     }
     const nextBasePath = rotatedPath ?? oldBasePath
 
@@ -409,7 +408,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
     if (!retiredNeedles) removeRetiredPersonaNeedles(nextBasePath)
     // Invalidate any cached minted session when credentials or login config are updated; a rotation drops it with the
     // old credential, after the new one holds everything it keeps.
-    if (rotatedPath) discardCredentialFiles(oldBasePath)
+    if (rotatedPath) storage.afterCommit(() => void discardCredentialFiles(oldBasePath))
     else dropMintedSession(oldBasePath)
     if (nextCapture && rotatedPath) seedCapturedSession(rotatedPath, nextCapture, dedupedAllowlist)
 
@@ -423,7 +422,7 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
       credentialRotated: Boolean(rotatedPath),
     })
     return { id: existing.id, handle: existing.handle }
-  })
+  }, { durable: true })
 }
 
 export interface CreateBrowserSessionPersonaInput {

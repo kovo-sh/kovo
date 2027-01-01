@@ -12,7 +12,6 @@ import type { TestContext } from 'node:test'
 import { eq } from 'drizzle-orm'
 import type { Finding } from '../../src/domain.ts'
 import type { DeclarativeReplaySpec } from '../../src/replay-spec.ts'
-import { projectReposDir } from '../../src/server/remediation/github-repo-sync-api.ts'
 import { findings } from '../../src/server/storage/schema.ts'
 import type { Store } from '../../src/server/store.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
@@ -118,15 +117,14 @@ export async function advisoryRun(
     rmSync(dir, { recursive: true, force: true })
   })
   const persona = { authKind: 'bearer' as const, headerName: 'Authorization' }
-  const { runId } = await setupApprovedRun(store, {
-    ...{ budgetUsd: 5, environment: 'public', seeds: [ORIGIN] },
+  const { runId, repoDir } = await setupApprovedRun(store, {
+    ...{ budgetUsd: 5, environment: 'public', seeds: [ORIGIN], sourceRepo: REPO },
     personas: [
       { ...persona, ...OWNER, roleLabel: 'Workspace member' },
       { ...persona, ...OUTSIDER, roleLabel: 'Outsider' },
     ],
   })
   const run = store.run(runId)
-  const repoDir = join(projectReposDir(store.directory, run.projectId), REPO)
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(repoDir, path)), { recursive: true })
     writeFileSync(join(repoDir, path), text)

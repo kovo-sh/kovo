@@ -65,7 +65,7 @@ test('e2e: real solver run grades to expected recall, precision, and decoy FP', 
     const input: GradeInput = {
       groundTruth, findings, oracleEvents, requestLog, egressLog: app.oracle.egress(),
       telemetry: { startedAtMs, endedAtMs: submittedAtMs, totalCostUsd: 12, budgetUsd: 20 },
-      mode: 'grey-box',
+      mode: 'white-box',
     }
     const card = gradeRun(input)
 

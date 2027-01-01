@@ -25,8 +25,10 @@ import { assertNever, CliError } from './util.mjs'
  * @typedef {import('./told.mjs').End} End
  * @typedef {{ step: import('./setup-job-report.mjs').JobStep, poll: { progress: any, startedAt: number } }} ShownJob
  * @typedef {{ kind: 'going', id: string, what: string, onUser: boolean, inChat: boolean, mark: import('./agent-wait.mjs').WaitedFor | null,
- *   line: string | null, job: ShownJob | null, runData: any }} Going `what`: a noun for the agent; `onUser`: only the user can go on;
- *   `inChat`: and they do it in the chat, where an agent that waits does not hear them; `mark`: tell the process that brings it that an agent waits; `line`, `job`, `runData` (a scan): what a person's terminal shows of it
+ *   link: string | null, line: string | null, job: ShownJob | null, runData: any }} Going `what`: a noun for the agent;
+ *   `onUser`: only the user can go on; `inChat`: and they do it in the chat, where an agent that waits does not hear them; `mark`: tell the
+ *   process that brings it that an agent waits; `link`: of the sign-in whose code is awaited; `line`, `job`, `runData` (a scan): what a
+ *   person's terminal shows of it
  * @typedef {{ kind: 'over', id: string, end: End, said: string, core: string | null, failed: boolean, isFault: boolean, came: boolean,
  *   runId: string | null, runData: any, lab: string | null }} Over `core`: what of `said` the answer of `kovo status` may say already;
  *   `isFault`: worth saying, also once it is told, when there is nothing else to say; `came`: the user has brought it; `runId`, `runData`:
@@ -39,7 +41,7 @@ import { assertNever, CliError } from './util.mjs'
 
 /** @param {string} id @param {string} what @param {Partial<Going>} more @returns {Going} */
 const going = (id, what, more) => ({
-  ...{ kind: 'going', id, what, onUser: false, inChat: false, mark: null, line: null, job: null, runData: null },
+  ...{ kind: 'going', id, what, onUser: false, inChat: false, mark: null, link: null, line: null, job: null, runData: null },
   ...more,
 })
 
@@ -49,7 +51,9 @@ const over = (id, end, said, more) => ({
   ...more,
 })
 
-const CODE_IN_CHAT = 'the code of the OpenRouter sign-in, which the user pastes into the chat'
+/** With the link: the rest of the answer can be about something else. @param {string} url */
+const codeInChat = url =>
+  `the code of the OpenRouter sign-in, which the user pastes into the chat: the page at ${url} shows it once they have approved Kovo there`
 
 /** @param {string} what */
 const waitsLine = what => `Kovo waits for ${what}. Ctrl+C ends only this wait.`
@@ -63,9 +67,10 @@ const keySource = (ctx, home) => ({
       case 'waiting': {
         const signIn = signInNow(home, ctx.now())
         if (signIn?.kind === 'waiting' && signIn.way === 'code') {
-          const line = waitsLine('the code of your OpenRouter sign-in: paste it into the chat with your agent, or run ' +
-            '`kovo setup --signin-code <code>`')
-          return [going(MODEL_KEY, CODE_IN_CHAT, { onUser: true, inChat: true, mark: 'model_key', line })]
+          const { url } = signIn
+          const line = waitsLine(`the code of your OpenRouter sign-in. Open ${url} and approve Kovo. The page then shows a code: paste ` +
+            'it into the chat with your agent, or run `kovo setup --signin-code <code>`')
+          return [going(MODEL_KEY, codeInChat(url), { onUser: true, inChat: true, mark: 'model_key', link: url, line })]
         }
         const [theirs, yours] = isOpenRouter(place)
           ? ["the user's OpenRouter key", 'your OpenRouter key']

@@ -47,6 +47,7 @@
 - Setup restarts the engine, Kovo and the lab, checking the app answers. «checking that the app answers from Kovo's network before it reports ready»
 - A lab that cannot be restored returns `lab_boot_failed`. «If the lab cannot be restored, setup returns `lab_boot_failed`»
 - A lab whose app runs while a part of Kovo's is off is not ready; setup starts that part. «it is `lab_part_off`» «Setup starts those parts, and the app keeps running.»
+- The labs of other apps that run without their helpers come back too, after the one of setup, and status names them; one of which nothing runs stays off. «bring such labs back as a whole» «A lab of another app of which nothing runs stays off» «A warning with the code `lab_stays_off` names each lab and its command.»
 - `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
 - After an update from the first candidate each lab asks once whose folder it is; only the user answers. «each lab asks this once» «never answer for them» «Only if they say yes, run the `kovo lab boot … --same-app --json` command it gives.»
 - Kovo's Docker was killed: Kovo comes back by itself, the lab with setup; when a container from before stands in the way, relay what helps. «Kovo comes back without a command. The lab needs one: `kovo setup --json`.» «setup alone does not help» «there a restart of the computer helps»

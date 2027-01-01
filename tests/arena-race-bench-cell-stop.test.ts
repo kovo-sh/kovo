@@ -21,8 +21,12 @@ import { fileURLToPath } from 'node:url'
 import { sshArgv } from '../scripts/lib/arena-remote-argv.ts'
 import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const ARENA = resolve(dirname(fileURLToPath(import.meta.url)), '../scripts/arena-race.ts')
+
+/** The source checkout every raced target needs. */
+const repoOf = (target: string) => ['--repo-dirs', `${target}=${SOURCE_REPO_DIR}`]
 
 interface Race {
   readonly code: number | null
@@ -87,7 +91,15 @@ const benchOutPath = (dir: string): string => readFileSync(join(dir, 'out-path')
 describe('arena-race default-engine bench cell stop', { concurrency: true }, () => {
   test('--timeout-sec stops a hung bench child: stopReason wall_clock, temp out removed', async t => {
     const dir = benchShim(t, 'exec sleep 60')
-    const r = await race(t, dir, ['--engines', 'default', '--apps', 'hung', '--timeout-sec', '1'])
+    const r = await race(t, dir, [
+      '--engines',
+      'default',
+      '--apps',
+      'hung',
+      ...repoOf('hung'),
+      '--timeout-sec',
+      '1',
+    ])
     checkPerfBudget({
       file: import.meta.filename,
       name: 'timeout-sec-stop',
@@ -102,8 +114,11 @@ describe('arena-race default-engine bench cell stop', { concurrency: true }, () 
 
   test('SIGTERM reaches the race while the bench runs: stopReason signal, exit 1', async t => {
     const dir = benchShim(t, 'exec sleep 60')
-    const r = await race(t, dir, ['--engines', 'default', '--apps', 'hung'], signal =>
-      signal('SIGTERM'),
+    const r = await race(
+      t,
+      dir,
+      ['--engines', 'default', '--apps', 'hung', ...repoOf('hung')],
+      signal => signal('SIGTERM'),
     )
     checkPerfBudget({
       file: import.meta.filename,
@@ -129,7 +144,7 @@ describe('arena-race default-engine bench cell stop', { concurrency: true }, () 
     const dir = benchShim(t, `printf '%s' '${JSON.stringify(result)}' > "$OUT"`)
     const target = await listenDisposable(t, (_req, res) => res.end('ok'))
     const url = `${target.origin}/app/x`
-    const r = await race(t, dir, ['--engines', 'default', '--apps', url])
+    const r = await race(t, dir, ['--engines', 'default', '--apps', url, ...repoOf(url)])
     const outPath = benchOutPath(dir)
     assert.equal(dirname(outPath), '/tmp', `sanitized out path ${outPath}`)
     assert.ok(outPath.endsWith(`-default-http___127.0.0.1_${target.port}_app_x.json`), outPath)

@@ -172,3 +172,17 @@ export interface UnbornAddressGapFacts {
   readonly probeMethod: string
   readonly probePath: string
 }
+
+/** One recorded request that kept a round open, as the host saw it sent and answered. */
+interface UnlistedHop extends CitedExchange {
+  readonly status: number
+}
+
+/**
+ * A round the AuthZ effect core refused because these requests ran between the owner's create and the probe, and the sealed
+ * wire does not show that they changed nothing. In host send order; the host names them and judges none of them a grant.
+ */
+export type UnlistedHopRejectFacts = WireEffectStanding & {
+  readonly kind: 'unlisted_hop_reject'
+  readonly hops: readonly UnlistedHop[]
+}

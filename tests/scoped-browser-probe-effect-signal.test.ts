@@ -20,7 +20,6 @@ import { BROWSER_MESSAGE_HANDLER_PREVIEW_BUDGETS } from '../src/server/core/budg
 import type {
   BrowserExecutionAttestation,
   BrowserPostMessageHandlerPreview,
-  PlaywrightPage,
 } from '../src/server/boundary/browser/scoped-browser-types.ts'
 
 import { bindDocumentNavigation } from '../src/server/boundary/browser/browser-session-hydration.ts'
@@ -165,7 +164,7 @@ function resultInput(snapshot: ProbeSnapshot): ProbeVisitResultInput {
   const page = {
     url: () => `${ORIGIN}/inbox`,
     title: async () => 'Inbox',
-  } as unknown as PlaywrightPage
+  }
   return {
     page,
     snapshot,
@@ -258,7 +257,7 @@ describe('assembleProbeVisitResult redirect summary', () => {
     return assembleProbeVisitResult({
       ...input,
       exchanges,
-      page: page as unknown as PlaywrightPage,
+      page: page,
     })
   }
 

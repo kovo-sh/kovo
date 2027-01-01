@@ -15,7 +15,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import type { DbScopeRead, DbSnapshotPort } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { scopeRowsOf } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import type {
+  DbScopeRead,
+  DbScopeRows,
+  DbSnapshotPort,
+} from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import type { LabForkPort } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -211,11 +216,11 @@ function walletLab(t: TestContext, app: App, seen: (read: Complete) => DbScopeRe
   return boundForkUniverse(port, fork => {
     const lab = portOver(databasesOf(fork).connections)
     if (lab.kind !== 'bound') return lab
-    const captureScope = async (signal: AbortSignal): Promise<DbScopeRead> => {
+    const streamScope = async (signal: AbortSignal): Promise<DbScopeRows> => {
       const read = await lab.captureScope(signal)
-      return read.kind === 'complete' ? seen(read) : read
+      return scopeRowsOf(read.kind === 'complete' ? seen(read) : read)
     }
-    return { ...lab, captureScope }
+    return { ...lab, streamScope }
   })
 }
 

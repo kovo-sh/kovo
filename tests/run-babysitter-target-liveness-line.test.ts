@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { SOURCE_REPO_DIR } from './helpers/source-repo.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 /** Nothing listens on the discard port: every liveness probe of this target fails. */
@@ -74,6 +75,7 @@ describe('run-babysitter target liveness line', { concurrency: true }, () => {
       const report = await babysit(t, dir, [
         'scripts/arena-race.ts',
         ...['--local', '--skip-smoke', '--no-llm', '--engines', engine, '--apps', DEAD_TARGET],
+        ...['--repo-dirs', `${DEAD_TARGET}=${SOURCE_REPO_DIR}`],
         ...['--run-dir', join(dir, 'run'), '--out', join(dir, 'race.json')],
       ])
       const first = report.attempts[0]?.anomalies[0]

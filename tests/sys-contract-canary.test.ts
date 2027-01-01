@@ -293,12 +293,10 @@ test('the Root brief times initial spawns ahead of the first kovo-run, outside e
     })
     assert.match(brief, overlap)
     assert.match(brief, /give each worker one cohesive module or directory \(not a bundle of several\)/)
-    // Only a black-box run works from the operation rows; with source mounted its auditors' leads are the queue.
-    assert.equal(
-      /Warm workers pull their own next row from it once their area is covered: keep them running/.test(
-        brief,
-      ),
-      targetMode.kind === 'blackbox',
+    // One frontier in every mode: warm workers pull operation rows whether or not source is mounted.
+    assert.match(
+      brief,
+      /Warm workers pull their own next row from it once their area is covered: keep them running/,
     )
     // Conditional timing only: the model still decides whether to delegate.
     assert.doesNotMatch(brief, /\b(must|always|never probe|do not)\b[^.]*spawn_worker/i)
@@ -433,8 +431,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '33573c65ef4ca0e89eea60d075f1ea23d0294d466604ab4b9d7c0b5b165a24c8',
-    child_prover: '345a0306fe93fee603a0e04733f6db91c5395ce2d92820e4fc2b14a9a6ff4335',
+    root: '178eae8c00ef59063a4eed8177e282f917d5d4bf5932d3bd47864a5680dbac27',
+    child_prover: '5a61d02a454eda0833bfcb020cf4c606374185985bf8f2006714a0ad8afa22e1',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -461,7 +459,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     split(buildWorkerSystemPrompt(otherRuntime, 'https://second.test', 'child_auditor')).head,
     auditor,
   )
-  assert.equal(sha256(auditor), 'deddb190c4d76eb25225c22cf52534a995221c8644eab1f41e6f1fb62dfd8aea')
+  assert.equal(sha256(auditor), '5845a76f4b298b0386d05a1b2e6a56bf507f70fcca8cad95d2feb160bdaff98b')
   // Every live session role routes to its own head: every child of one duty shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),

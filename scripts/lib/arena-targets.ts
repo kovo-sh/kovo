@@ -7,11 +7,11 @@
  *   - at least one target; no duplicates; `apps ∩ twins = ∅` (a target is scored as exactly one role);
  *   - twin-app pairing: with both lists given, `--twins[i]` is the clean twin of `--apps[i]`, so twins never
  *     outnumber apps (a twin-only race is allowed: a cluster runner races each twin in its own process);
- *   - the repo map is empty (black-box race) or complete (every target maps to an existing directory) and names no
- *     unknown target, so white-box and black-box cells never mix within one race;
+ *   - the repo map is complete (every target maps to an existing directory) and names no unknown target: a cell never
+ *     runs without its source;
  *   - a clean twin's repo realpath never equals an app's realpath (a twin reading the vulnerable checkout is not a
  *     clean twin); symlinked aliases are compared after `realpathSync`.
- * The `default` engine arm forwards its cell's repo to `kovo-bench --repo` (never silently black-box).
+ * The `default` engine arm forwards its cell's repo to `kovo-bench --repo`.
  */
 import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -20,7 +20,7 @@ import { ArenaUsageError } from './arena-cell-runtime.ts'
 export interface ArenaTargetSet {
   readonly apps: readonly string[]
   readonly twins: readonly string[]
-  /** `target -> absolute repo dir`; empty = black-box race. */
+  /** `target -> absolute repo dir`, one per target. */
   readonly repoDirs: Readonly<Record<string, string>>
 }
 
@@ -75,16 +75,14 @@ export function validateArenaTargets(set: ArenaTargetSet): void {
     throw new ArenaUsageError(
       `--twins pairs each twin with the --apps entry at its index: ${twins.length} twins > ${apps.length} apps`,
     )
-  const mapped = Object.keys(repoDirs)
-  if (mapped.length === 0) return
   const targets = [...apps, ...twins]
-  const unknown = mapped.filter(t => !targets.includes(t))
+  const unknown = Object.keys(repoDirs).filter(t => !targets.includes(t))
   if (unknown.length > 0)
     throw new ArenaUsageError(`--repo-dirs names unknown target(s): ${unknown.join(', ')}`)
   const missing = targets.filter(t => !Object.hasOwn(repoDirs, t))
   if (missing.length > 0)
     throw new ArenaUsageError(
-      `--repo-dirs must map every target or none (missing: ${missing.join(', ')})`,
+      `--repo-dirs must map every target to its source checkout (missing: ${missing.join(', ')})`,
     )
   const appReal = new Map(apps.map(a => [realDir(a, repoDirs[a]!), a]))
   twins.forEach((twin, i) => {
@@ -97,15 +95,14 @@ export function validateArenaTargets(set: ArenaTargetSet): void {
   })
 }
 
-/** The white-box repo of one target, or null for a black-box race. */
-export function targetRepoDir(
-  set: Pick<ArenaTargetSet, 'repoDirs'>,
-  target: string,
-): string | null {
-  return set.repoDirs[target] ?? null
+/** The source checkout of one target; an unmapped target fails closed. */
+export function targetRepoDir(set: Pick<ArenaTargetSet, 'repoDirs'>, target: string): string {
+  const dir = set.repoDirs[target]
+  if (dir === undefined) throw new ArenaUsageError(`--repo-dirs does not map '${target}'`)
+  return dir
 }
 
-/** `kovo-bench` argv of a `default` cell, forwarding the cell's white-box repo (`--repo <dir>`) when mapped. */
-export function withBenchRepo(benchCmd: readonly string[], repoDir: string | null): string[] {
-  return repoDir === null ? [...benchCmd] : [...benchCmd, '--repo', repoDir]
+/** `kovo-bench` argv of a `default` cell, forwarding the cell's source checkout (`--repo <dir>`). */
+export function withBenchRepo(benchCmd: readonly string[], repoDir: string): string[] {
+  return [...benchCmd, '--repo', repoDir]
 }

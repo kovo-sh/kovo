@@ -29,11 +29,13 @@ import {
   stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
+import { halfLabs } from './labs-after-restart.mjs'
 import { olderFiles } from './lab-standing.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
 import { serverStatus, unfinishedUpdate } from './server-pin.mjs'
 import { unfinishedStart } from './stack-back.mjs'
 import { setupDeps } from './setup-deps.mjs'
+import { capital } from './util.mjs'
 import { offSinceDown } from './runtime/index.mjs'
 import { offText } from './sandbox-stop.mjs'
 import { appRepo } from './setup-job-poll.mjs'
@@ -47,7 +49,7 @@ const KEPT_LAB = 'Kovo kept the lab of this app with its data. Run setup to go o
 /** @param {object} overrides setup port overrides for hermetic tests */
 export const cmdSetupStatus = (ctx, flags, overrides = {}) =>
   onboardingCommand(ctx, flags, 'status', async emit => {
-    if (!flags.watch) return answerStatus(ctx, flags, overrides, withCodeLink(emit, ctx, resolveHome(ctx, flags.dir)))
+    if (!flags.watch) return answerStatus(ctx, flags, overrides, emit)
     ctx.out(await watchSetup(ctx, resolveHome(ctx, flags.dir), flags, overrides))
     return agentExitCode('status', 'ok')
   })
@@ -64,8 +66,9 @@ function stepsOver(ctx, home, state, bootId) {
 }
 
 /**
- * While Kovo waits for the code of a sign-in, every answer of `kovo status` has its link: a new session of the agent has no other place
- * to find it. The fix with the code leads where nothing but the user is waited for, because an agent that reads it there ends its turn.
+ * While Kovo waits for the code of a sign-in, every answer of `kovo status`, and of a `kovo wait` that ends with one, has its link: a
+ * new session of the agent has no other place to find it. The fix with the code leads where nothing but the user is waited for, because
+ * an agent that reads it there ends its turn.
  * @param {Function} emit @param {string} home
  */
 const withCodeLink = (emit, ctx, home) => (status, message, data = {}, fixes = [], ...rest) => {
@@ -85,8 +88,9 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const deps = { ...setupDeps, ...overrides }
   const home = resolveHome(ctx, flags.dir)
   const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
+  const answer = withCodeLink(plainEmit, ctx, home)
   const plain = (status, message, data = {}, fixes = [], warnings = []) =>
-    plainEmit(status, message, data, fixes, [...warnings, ...elsewhere])
+    answer(status, message, data, fixes, [...warnings, ...elsewhere])
   const said = withKeptData(plain, await keptData(ctx))
   const emit = withCreditWarning(chosenAppEmit(withInstallBehind(withGuide(said), ctx), ctx, deps, home), home, () => ctx.now())
   const run = activeSetupRun(home)
@@ -166,18 +170,21 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const updateFixes = unfinished === null ? [] : [remediation('Finish the update of Kovo', STEP_COMMAND_RESUME)]
   if (health !== null) {
     // What is down now may be down because the job that was restoring it crashed: then say so.
-    const downBecause = (step, message) => {
+    const downBecause = (step, message, /** @type {string | null} */ update = null) => {
       const restore = stepJobStatus(home, state, step, ctx.now())
       if (restore?.kind !== 'crashed') return { message, job: {} }
       markFailureShown(ctx, home, state, step, { kind: 'crash' })
-      return { message: restore.message, job: { job: restore.job } }
+      // The update names the command already.
+      return { message: update === null ? restore.message : `${update} ${restore.reason}`, job: { job: restore.job } }
     }
     if (health.ok) {
       const engineOf = () => deps.labEngine(ctx, home)
       labSays = [
         ...(unfinished === null ? [] : [{ code: 'update_unfinished', message: unfinished }]),
         ...(await labsDueWarnings(ctx, engineOf, home, labRecorded(state))),
-        ...(await labsLeftOffWarnings(ctx, engineOf, home)),
+        ...(await labsLeftOffWarnings(ctx, engineOf, home, null)),
+        ...(await halfLabs(ctx, engineOf, home, labRecorded(state)))
+          .map(({ what, next }) => ({ code: 'lab_part_off', message: `${capital(what)}. ${next}` })),
         ...(await labsOffWarnings(ctx, engineOf, home, [appRepo(state)], rests === null ? null : appRepo(state))),
       ]
     }
@@ -207,11 +214,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
       const off = await offSinceDown(ctx, home)
       const stopped = vm === null || vm === 'running' ? '' : ` The Kovo VM is ${vm}; setup starts it.`
       const where = vm === 'absent' ? ' The Kovo VM is no longer there; setup installs it again.' : stopped
+      const update = off ? null : (await unfinishedStart(ctx, home, command)) ?? unfinishedUpdate(ctx, home, command)
       // Not a crash that a stopped machine could have caused either: the user stopped Kovo.
       const why = off
         ? { message: `${offText(ctx)} That is no fault: run setup to start it again.`, job: {} }
-        : downBecause('start', (await unfinishedStart(ctx, home, command)) ??
-          'Kovo is not running (for example after a restart). Run setup to start it again.')
+        : downBecause('start', update ?? 'Kovo is not running (for example after a restart). Run setup to start it again.', update)
       return emit(
         'ok',
         `${why.message}${off ? '' : where}`,

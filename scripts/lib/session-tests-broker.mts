@@ -8,12 +8,17 @@
  *
  * Run (`serveRequest`):
  *   1. fetch the snapshot commit from the worker's worktree into a ref of its own, deleted at the end;
- *   2. lease one tests-only machine, once no merge gate and no pre-queue check waits for one (`machinesWanted`);
+ *   2. lease one tests-only machine, once no merge gate and no pre-queue check waits for one (`machinesWanted`). It looks
+ *      again when one is given back (tests-only-wake.mts), and on a timer;
  *   3. run the files there as the pre-queue check's test-only shard (tests-only-gate.mts `runOnMachine`), one batch of as
  *      many files as the machine has free cores after the other, last file first: the session starts with the first one.
  *      When a gate or a check waits by the next batch, the rest goes back to the session;
  *   4. tell the session what `openFiles` proves, and what it does not: of each batch as soon as it is done, by its own
  *      receipt, and at the end of the files no such receipt settled. A file gets one verdict, the first.
+ *
+ * A planted-fault request (`kind: 'fault'`, session-tests-fault.mts) differs in two ways: its session runs nothing until it
+ * hears from here, so the answer is open from the start; and it lets the ordinary requests and the earlier fault requests
+ * go first (session-tests-line.mts). Each request has a process and a machine of its own, however many a session has open.
  *
  * Trust: the machine gets what a pre-queue shard gets, a commit and a file list, and its text passes `untrustedText` and
  * `quoteUntrusted` before a word of it reaches the session. The job log is a worker's word, so a request names its node
@@ -45,6 +50,8 @@ import { SSH_KEEPALIVE_OPTS } from './pool-remote-ship.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { preEnqueuePoolLibs } from './pre-enqueue-shard-run.mts'
 import { spawnShardProcess } from './remote-sharded-gate.mts'
+import { redOnMachine } from './session-tests-fault.mts'
+import { joinSessionLine, type SessionLine, sessionLine } from './session-tests-line.mts'
 import {
   type AnswerLine,
   answerPath,
@@ -126,6 +133,7 @@ export function serveSessionTests(o: {
       `[kovo-dispatch] SESSION_TESTS_FAILED job=${stream} reason=${JSON.stringify(errText(err))}`,
     )
 
+  let lastAt = 0
   const start = (n: Extract<SessionTestsNotice, { state: 'asked' }>, logPath: string) => {
     const { request, worktree, stream } = n
     if (runs.has(request.id)) return
@@ -145,6 +153,11 @@ export function serveSessionTests(o: {
       child.on('exit', code => {
         if (code !== 0) fault(stream, `run of request ${request.id} exited ${code}`)
       })
+      if (child.pid !== undefined) {
+        lastAt = Math.max(Date.now(), lastAt + 1)
+        const at = { pid: child.pid, since: lastAt }
+        guarded(stream, () => joinSessionLine(o.env, request, at)) // else it runs without an order
+      }
       const job: BrokerJob = { repo: o.repo, host, worktree, request }
       stdin.write(`${JSON.stringify(job)}\n`)
       child.unref()
@@ -205,6 +218,7 @@ export function serveSessionTests(o: {
 // --- one request ----------------------------------------------------------------------------------------------
 
 const SSH_CONNECT_MS = 15_000
+const LINE_POLL_MS = 250
 const REFS = 'refs/kovo/session-tests/'
 
 const sshBin = (env: Env) => env.KOVO_SSH_BIN || 'ssh'
@@ -243,8 +257,8 @@ async function fetchSnapshot(job: BrokerJob, ref: string, env: Env): Promise<voi
 
 interface Answer {
   say(line: AnswerLine): void
-  /** Settles when nothing more can be written. */
-  readonly closed: Promise<void>
+  /** Aborted when nothing more can be written. */
+  readonly gone: AbortSignal
   end(): Promise<void>
 }
 
@@ -260,13 +274,14 @@ function openAnswer(job: BrokerJob, env: Env): Answer {
     host === null ? ['sh', ['-c', script]] : [sshBin(env), [...sshOpts, host, script]]
   // Its own process group: a signal to this process must not cut the last line off.
   const child = spawn(cmd, args, { env, detached: true, stdio: ['pipe', 'ignore', 'inherit'] })
-  child.stdin.on('error', () => {}) // the worker is gone: `closed` says so
+  child.stdin.on('error', () => {}) // the worker is gone: `gone` says so
+  const gone = new AbortController()
   const closed = new Promise<void>(resolve => {
     child.once('error', () => resolve())
     child.once('close', () => resolve())
-  })
+  }).then(() => gone.abort())
   return {
-    closed,
+    gone: gone.signal,
     say: line => void child.stdin.write(`${JSON.stringify(line)}\n`),
     end: () => (child.stdin.end(), closed),
   }
@@ -275,23 +290,43 @@ function openAnswer(job: BrokerJob, env: Env): Answer {
 /** One machine, as soon as one is free and nobody else waits for one; null: `stop` came first. */
 async function placeOne(
   side: TestsOnlySide,
+  line: SessionLine,
   env: Env,
   stop: AbortSignal,
 ): Promise<TestsOnlyNode | null> {
   const pollMs = (await preEnqueuePoolLibs()).placementTunables().pollSec * 1000
-  while (!stop.aborted) {
-    const [node] = machinesWanted(env) ? [] : await side.place([], 'one')
-    if (node && !stop.aborted) return node
-    await node?.release()
-    await delay(pollMs, undefined, { signal: stop }).catch((err: unknown) => {
-      if (!stop.aborted) throw err
+  const placed = new AbortController()
+  const over = AbortSignal.any([stop, placed.signal])
+  const timer = (ms: number) =>
+    delay(ms, undefined, { signal: over }).catch((err: unknown) => {
+      if (!over.aborted) throw err
     })
+  const wake = side.wake()
+  let due: Promise<void> | null = null
+  try {
+    wake.looks()
+    while (!stop.aborted) {
+      if (line.behind()) {
+        await timer(LINE_POLL_MS)
+        continue
+      }
+      const [node] = machinesWanted(env) ? [] : await side.place([], 'one')
+      if (node && !stop.aborted) return node
+      await node?.release()
+      due ??= timer(pollMs)
+      if ((await wake.wait(due)) === 'due') due = null
+    }
+    return null
+  } finally {
+    placed.abort()
+    wake.close()
   }
-  return null
 }
 
 async function runThere(
   job: BrokerJob,
+  answer: Answer,
+  line: SessionLine,
   side: TestsOnlySide,
   node: TestsOnlyNode,
   files: readonly string[],
@@ -300,15 +335,12 @@ async function runThere(
   say: Say,
 ): Promise<void> {
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-session-tests-run-'))
-  const answer = openAnswer(job, env)
-  const gone = new AbortController()
-  void answer.closed.then(() => gone.abort())
-  const stop = AbortSignal.any([withdrawn, gone.signal])
+  const stop = AbortSignal.any([withdrawn, answer.gone])
   const queue = [...files].reverse()
   const batch = () => queue.splice(0, Math.max(1, Math.floor(node.capacity)))
   const wanted = () => {
     try {
-      return machinesWanted(env)
+      return machinesWanted(env) || line.yields()
     } catch (err) {
       say(`the waiting gates and checks cannot be read (${errText(err)}): the machine goes back`)
       return true
@@ -326,11 +358,14 @@ async function runThere(
     if (stop.aborted) return // nobody waits for it: what was told stands, the rest gets no verdict
     const fresh = ran.filter(f => !told.has(f))
     for (const f of fresh) told.add(f)
-    const why = new Map(open.map(f => [f.file, `${f.why} on ${node.name}: ${f.reason}`]))
+    const why = new Map(open.map(f => [f.file, f]))
     const proven = fresh.filter(f => !why.has(f))
     const rest = fresh.flatMap(file => {
-      const reason = why.get(file)
-      return reason === undefined ? [] : [{ file, reason }]
+      const left = why.get(file)
+      if (left === undefined) return []
+      const red = left.why === 'failed' ? redOnMachine(file, left.reason) : null
+      const reason = `${left.why} on ${node.name}: ${left.reason}`
+      return [{ file, reason, ...(red ? { red } : {}) }]
     })
     if (proven.length > 0) answer.say({ kind: 'proven', files: proven })
     if (rest.length > 0) answer.say({ kind: 'open', files: rest })
@@ -363,26 +398,37 @@ async function runThere(
         `first_ms=${firstMs ?? '-'} wall_ms=${ms()}`,
     )
   } finally {
-    await answer.end()
     rmSync(tmp, { recursive: true, force: true })
   }
 }
 
-async function serveRequest(job: BrokerJob, env: Env, stop: AbortSignal, say: Say): Promise<void> {
+async function serveRequest(
+  job: BrokerJob,
+  env: Env,
+  withdrawn: AbortSignal,
+  say: Say,
+): Promise<void> {
   const { repo, request } = job
-  await dropDeadRefs(repo, env)
+  const line = sessionLine(env, request)
+  let answer = request.kind === 'fault' ? openAnswer(job, env) : null
+  const stop = answer ? AbortSignal.any([withdrawn, answer.gone]) : withdrawn
   const ref = `${REFS}${process.pid}-${request.id}`
   try {
+    await dropDeadRefs(repo, env)
     await fetchSnapshot(job, ref, env)
     const tests = request.files.filter(f => parseShardTestList(JSON.stringify([f])) !== null)
     const range = { repo, baseSha: request.base, tipSha: request.sha, baseRef: 'main' }
     const side = await openTestsOnlySide(range, { files: tests }, say)
     const files = side ? tests.filter(side.may) : []
     if (!side || files.length === 0) return say('no machine may run any of these files')
-    const node = await placeOne(side, env, stop)
+    const node = await placeOne(side, line, env, stop)
+    line.leave()
     if (!node) return say('withdrawn before a machine was free')
-    await runThere(job, side, node, files, env, stop, say)
+    answer ??= openAnswer(job, env)
+    await runThere(job, answer, line, side, node, files, env, stop, say)
   } finally {
+    line.leave()
+    await answer?.end()
     await git(repo, ['update-ref', '-d', ref], env)
   }
 }

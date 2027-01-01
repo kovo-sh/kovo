@@ -7,7 +7,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSyn
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import type { AppName, BenchMode, Briefing } from '../benchmarks/realistic-bench/lib/types.ts'
+import type { Briefing } from '../benchmarks/realistic-bench/lib/types.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
@@ -327,10 +327,6 @@ export function prepareIsolatedDataDir(input: {
   }
 }
 
-export function cellSlug(app: AppName, seed: number, mode: BenchMode): string {
-  return `${app}-seed${seed}-${mode}`
-}
-
 export function resolveGitSha(): string {
   try {
     return (
@@ -350,7 +346,6 @@ export async function makeWhiteBoxMount(
   dataDir: string,
   projectId: string,
 ): Promise<string[]> {
-  if (!briefing.sourceDir) return []
   const repoRoot = join(projectReposDir(dataDir, projectId), 'bench', briefing.app)
   mkdirSync(join(repoRoot, '..'), { recursive: true, mode: 0o700 })
   // A prior run with the same --data-dir may have left a read-only mount behind.

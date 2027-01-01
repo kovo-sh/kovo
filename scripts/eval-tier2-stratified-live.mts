@@ -11,6 +11,7 @@
  * when the production gate would have let the lead through).
  *
  * Two arms on identical cases (`lib/tier2-stratified-arms.mts`): `basis_enum` (production) and `enum_free`.
+ * `--arms basis_enum` runs production alone: half the conversations, and no enum ablation (`undecided`).
  *
  * Strata: `g4_open` (the 89 open-by-design decoys), `write_decoy` (that corpus's `write-decoys/` root),
  * `g4_violation`, and from `--real-corpus <root>` (a private corpus of the same `apps/` + `cases/` layout)
@@ -69,7 +70,7 @@ import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdic
 import { stageAppRepo } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
 import { CENSUS_SCHEMA, type CensusReport } from './eval-unified-3tier-census.mts'
 import { operatorModelCustody, seedScanStore } from './lib/flash-gauntlet/runner.mts'
-import { ARM_IDS, ARMS, briefOf, type ArmId } from './lib/tier2-stratified-arms.mts'
+import { ARM_IDS, ARMS, briefOf, parseArmIds, type ArmId } from './lib/tier2-stratified-arms.mts'
 import {
   censusLines,
   censusOf,
@@ -87,6 +88,7 @@ import {
   reportLines,
   STRATIFIED_FP_SCHEMA,
   stratifiedReportOf,
+  type SelectedArms,
   type StratifiedReport,
   type Trial,
   type TrialOutcome,
@@ -211,6 +213,7 @@ async function runTrial(
 export interface DryRunReport extends IdentityReadCounts {
   readonly schema: typeof STRATIFIED_FP_SCHEMA
   readonly mode: 'dry_run'
+  readonly arms: readonly ArmId[]
   readonly conversations: number
   readonly strata: Readonly<
     Record<StratumId, { readonly cases: number; readonly gatePassed: number }>
@@ -220,8 +223,11 @@ export interface DryRunReport extends IdentityReadCounts {
   readonly shortStrata: readonly string[]
 }
 
-/** Build every brief of both arms and prove each arm's verdict call decodes; throws on any structural defect. */
-export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
+/** Build every brief of the selected arms and prove each arm's verdict call decodes; throws on any structural defect. */
+export function dryRun(
+  cases: readonly ScreenCase[],
+  arms: readonly ArmId[] = ARM_IDS,
+): DryRunReport {
   const conviction = {
     violationCase: 'v',
     steelmanDefense: 's',
@@ -238,7 +244,7 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
     })),
   }
   for (const c of cases)
-    for (const arm of ARM_IDS) {
+    for (const arm of arms) {
       const brief = briefOf(c, arm)
       const args =
         arm === 'basis_enum'
@@ -276,7 +282,8 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
   return {
     schema: STRATIFIED_FP_SCHEMA,
     mode: 'dry_run',
-    conversations: cases.length * ARM_IDS.length,
+    arms,
+    conversations: cases.length * arms.length,
     ...identityReadCountsOf(cases),
     strata,
     wireWriteAcceptedNoReadback: cases.filter(c => c.noReadback).length,
@@ -292,6 +299,7 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
 
 interface LiveOptions {
   readonly cases: readonly ScreenCase[]
+  readonly arms: readonly ArmId[]
   readonly tier1Proved: ReadonlySet<string>
   readonly dataDir: string
   readonly outDir: string
@@ -346,7 +354,7 @@ function openSession(
   }
 }
 
-async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
+async function runLive(opts: LiveOptions): Promise<StratifiedReport<SelectedArms>> {
   const work = join(opts.outDir, 'work')
   mkdirSync(work, { recursive: true, mode: 0o700 })
   const custody = await operatorModelCustody(opts.dataDir, work)
@@ -390,8 +398,8 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
           throw new Error(`the reviewer cannot be bound: ${reviewer.reason}`)
         bound.set(appKey(c), { reviewer, repo })
       }
-      // Both arms of a case run side by side, so a spent budget or wall cuts them evenly.
-      const jobs = opts.cases.flatMap(c => ARM_IDS.map(arm => ({ c, arm })))
+      // The arms of a case run side by side, so a spent budget or wall cuts them evenly.
+      const jobs = opts.cases.flatMap(c => opts.arms.map(arm => ({ c, arm })))
       const trialsFile = join(opts.outDir, 'trials.jsonl')
       await runBoundedParallel(jobs, opts.concurrency, async ({ c, arm }) => {
         const { reviewer, repo } = bound.get(appKey(c))!
@@ -412,11 +420,12 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
     } finally {
       wall.end()
     }
-    const report = stratifiedReportOf(opts.cases, trials, {
+    const meta = {
       model: DEFAULT_PROVIDER.model,
       spendUsd: [...bound.values()].reduce((usd, b) => usd + b.reviewer.spendUsd(), 0),
       tier1Proved: opts.tier1Proved,
-    })
+    }
+    const report = stratifiedReportOf(opts.cases, trials, meta, opts.arms)
     writeFileSync(join(opts.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
     return report
   } finally {
@@ -446,11 +455,12 @@ function positive(flag: string, raw: string): number {
 }
 
 const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --census | --live [flags]
-  --dry-run              build and validate every brief of both arms ($0, offline)
+  --dry-run              build and validate every brief of the selected arms ($0, offline)
   --census               partition the create cases and recorded abstentions ($0, offline)
   --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
   --cases <id,id>        only these corpus case ids
+  --arms <id,id>         with --dry-run or --live: only these arms (default: ${ARM_IDS.join(',')})
   --trials <file>        with --census: trials.jsonl of an earlier live run, for its missingFact buckets
   --tier1-census <file>  Step 0 census JSON: its T1_already_fixed traces count as Tier 1 recall
   --data-dir <dir>       operator store holding the model profile (default: $KOVO_DATA_DIR or ~/guardian-data)
@@ -466,6 +476,7 @@ async function main(argv: readonly string[]): Promise<number> {
         live: { type: 'boolean', default: false },
         'real-corpus': { type: 'string' },
         cases: { type: 'string' },
+        arms: { type: 'string' },
         census: { type: 'boolean', default: false },
         trials: { type: 'string' },
         'tier1-census': { type: 'string' },
@@ -486,6 +497,9 @@ async function main(argv: readonly string[]): Promise<number> {
     if ([values['dry-run'], values.census, values.live].filter(Boolean).length !== 1)
       throw new Error(`pass one of --dry-run, --census or --live\n${USAGE}`)
     if (values.trials !== undefined && !values.census) throw new Error('--trials needs --census')
+    if (values.arms !== undefined && values.census)
+      throw new Error('--arms needs --dry-run or --live')
+    const arms = parseArmIds(values.arms)
     const all = loadScreenCases(
       values['real-corpus'] === undefined ? null : resolve(values['real-corpus']),
     )
@@ -494,12 +508,12 @@ async function main(argv: readonly string[]): Promise<number> {
     if (unknown.length > 0) throw new Error(`unknown case id(s): ${unknown.join(', ')}`)
     const cases = wanted === undefined ? all : all.filter(c => wanted.includes(c.item.id))
     if (values['dry-run']) {
-      const report = dryRun(cases)
+      const report = dryRun(cases, arms)
       console.log(
         values.json
           ? JSON.stringify(report, null, 2)
           : [
-              `dry run OK: ${report.conversations} conversations (${ARM_IDS.join(' + ')})`,
+              `dry run OK: ${report.conversations} conversations (${arms.join(' + ')})`,
               ...STRATA.map(
                 s =>
                   `  ${s}: ${report.strata[s].cases} cases, ${report.strata[s].gatePassed} pass the wire gate`,
@@ -529,6 +543,7 @@ async function main(argv: readonly string[]): Promise<number> {
     )
     const report = await runLive({
       cases,
+      arms,
       tier1Proved: tier1ProvedOf(values['tier1-census']),
       dataDir: resolve(
         values['data-dir'] ?? process.env.KOVO_DATA_DIR ?? join(homedir(), 'guardian-data'),
@@ -544,7 +559,7 @@ async function main(argv: readonly string[]): Promise<number> {
         ? JSON.stringify(report, null, 2)
         : [...reportLines(report), `artifacts: ${outDir}`].join('\n'),
     )
-    return ARM_IDS.some(a => report.arms[a].gateG1 === 'pass') ? 0 : 1
+    return arms.some(a => report.arms[a]?.gateG1 === 'pass') ? 0 : 1
   } catch (err) {
     console.error(
       `[eval-tier2-stratified-live] ${err instanceof Error ? err.message : String(err)}`,

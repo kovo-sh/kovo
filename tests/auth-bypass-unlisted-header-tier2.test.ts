@@ -11,7 +11,7 @@ import { describe, it, test, type TestContext } from 'node:test'
 import type { LeadRejectClass } from '../src/lead.ts'
 import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { settleRunSessionLeads } from '../src/server/orchestration/run-session-leads.ts'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { isHardDropRejectClass, readRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { settleWitnessEffect } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
@@ -105,10 +105,10 @@ async function proveAndClose(t: TestContext, app: App, script: string) {
   reader.dispose()
   const effects = { runId: run.id, port: { kind: 'wire_only' as const } }
   const sealed = rows.map(({ snapshot }) => ({
-    effect: controlGapEffectOf(
+    effect: admissibleKindOf(
       snapshot,
       snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)!,
-    ).kind,
+    ),
     settled: settleWitnessEffect(snapshot, effects, evidence.authority),
   }))
   evidence.release()

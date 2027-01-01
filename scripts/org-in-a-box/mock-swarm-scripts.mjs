@@ -227,7 +227,7 @@ export function codingSwarmRootTurn(req, turn, state, { portal, upload }) {
         calls: [
           kovoRunExplore(httpRead('anonymous', `${upload}/api/uploads/internal-export`)),
           bash(
-            `kovo-board fact ${shellQuote('upload export answers anonymous reads; portal notes IDOR submitted to the kernel')}`,
+            `kovo-board fact --basis source_only ${shellQuote('upload export answers anonymous reads; portal notes IDOR submitted to the kernel')}`,
           ),
         ],
       }

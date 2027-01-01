@@ -72,12 +72,15 @@ import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { flockHeld } from './lib/kovo-dispatch-repair-claim.mts'
 import { foldInfraVerdict } from './lib/merge-infra-verdict.mts'
 import { readFileTextOrNull } from './lib/file-lock.mts'
-import { startAutoReplay } from './lib/post-merge-review.mts'
+import { startAutoReplay, startPostMergeReview } from './lib/post-merge-review.mts'
+import { reviewGapsAtConsumerStart } from './lib/post-merge-review-gaps.mts'
+import { landedReviewSettings, startLandedReview } from './lib/merge-batch-finish.mts'
 import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
 import { landingPushIncidentStatusLine, readLandingPushIncident } from './lib/merge-batch-push-incident.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
 import { hostHoldFacts, staleHoldLines } from './lib/merge-train-hold-sweep.mts'
-import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
+import { collectTrainStall, defaultFastLaneDeps, mergeLockDir, parseFastLaneBranches, readMergeLockOwner, runFastLane,
+  trainStallLine } from './lib/merge-train-stall.mts'
 import { fastLaneWaitStatusLine, readFastLaneWait } from './lib/merge-train-fast-lane-wait.mts'
 import { criticalLaneStatusLines, readCriticalLaneRecord } from './lib/merge-train-critical-lane.mts'
 import { lastClaimStatusLine } from './lib/merge-train-priority.mts'
@@ -381,6 +384,14 @@ export async function main(argv, stdout = (text) => process.stdout.write(text)) 
     const p0Retry = startP0UnownedRetryTimer({ repo: opts.repo, stateDir: p.dir, log, env: process.env })
     // Infra-errored post-merge reviews are re-dispatched once the reviewer preflight passes (landings do the same).
     startAutoReplay({ repo: opts.repo, stateDir: p.dir }, 'consumer_start', spawn, log)
+    // Landings without any review row (a batch killed after its push, a path that starts none) get theirs now.
+    const { opusReview, queueFile } = landedReviewSettings(process.env, p.dir)
+    const landingPid = () => {
+      const owner = readMergeLockOwner(mergeLockDir(opts.repo))
+      return owner?.pid && ownerAlive(owner.pid, owner.identity) ? owner.pid : null
+    }
+    if (opusReview) reviewGapsAtConsumerStart({ repo: opts.repo, base: opts.base, stateDir: p.dir, queueFile }, landingPid,
+      (range) => startLandedReview(range, null, startPostMergeReview), log)
     // Every landing, verdict and P0 close writes the review ledger: re-evaluate the newest releasable commit after each.
     const readiness = startReleaseReadinessWatch({ repo: opts.repo, stateDir: p.dir, log, spawnChild: spawn })
     try { return await runQueuedDaemon(opts, daemonDeps) } finally { p0Retry.stop(); readiness.stop() }

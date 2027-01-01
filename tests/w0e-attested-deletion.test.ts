@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
-import { controlGapEffectOf } from '../src/server/verify/leads/lead-admission-control-gap.ts'
+import { admissibleKindOf } from './helpers/admissible-effect.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import {
@@ -91,7 +91,7 @@ function select(snapshot: KernelInputSnapshotV1) {
   const { leads } = selectWireLeads({ rows: [{ id: 'deletion', snapshot }], confirmed: [] })
   return {
     reach: wireReachabilityOf(probe, snapshot),
-    effect: controlGapEffectOf(snapshot, probe),
+    effect: admissibleKindOf(snapshot, probe),
     leads,
   }
 }
@@ -107,7 +107,7 @@ describe('advisory admission for an attested counterparty deletion', { concurren
       assert.deepEqual(reach, { kind: 'attested_deletion' })
       assert.equal(reachesClaim(reach, true), true)
       assert.equal(reachesClaim(reach, false), false)
-      assert.deepEqual(effect, { kind: 'state_delta' })
+      assert.equal(effect, 'state_delta')
       assert.equal(leads.length, 1)
       const [lead] = leads
       assert.ok(lead)
@@ -136,7 +136,7 @@ describe('advisory admission for an attested counterparty deletion', { concurren
       assert.equal(counters.has('coding_prove.rbac.attested_deletion'), false)
       const { reach, effect, leads } = select(snapshot)
       assert.equal(reach.kind, 'unreached')
-      assert.deepEqual(effect, { kind: 'none' })
+      assert.equal(effect, 'none')
       assert.equal(leads.length, 0)
     })
   }
@@ -157,7 +157,7 @@ describe('advisory admission for an attested counterparty deletion', { concurren
     )
     const { reach, effect, leads } = select({ ...snapshot, facts })
     assert.equal(reach.kind, 'unreached')
-    assert.deepEqual(effect, { kind: 'none' })
+    assert.equal(effect, 'none')
     assert.equal(leads.length, 0)
   })
 })

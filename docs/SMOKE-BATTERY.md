@@ -42,7 +42,7 @@ retired together with `benchmarks/realism-suite/` in Benchmarks v2 Phase 2b; its
 FP-trap corpus and zero-vuln trap now live in `tests/fixtures/fp-traps/`.
 
 The lift cell compares its run against
-`<snapshot-root>/baseline/<app>-seed<n>-grey-box.json` (override with
+`<snapshot-root>/baseline/<app>-seed<n>-white-box.json` (override with
 `--floor-scorecard`). Produce that baseline once with the deterministic floor:
 
 ```bash

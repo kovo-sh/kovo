@@ -38,7 +38,11 @@
  *                                                                       one is judged joined with it, at the identical
  *                                                                       tree. One git cannot place still blocks
  *                                                                       (unknown_ancestry), and so do review errors, pending
- *                                                                       reviews and unparsable lines.
+ *                                                                       reviews and unparsable lines. So does a commit
+ *                                                                       of <sha> that landed on main and that no review
+ *                                                                       row holds (UNREVIEWED, post-merge-review-
+ *                                                                       coverage.mts); commits never on main are named
+ *                                                                       (NOT_LANDED) and do not block.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
  *   A P0 that only the coordinator's backlog names blocks --fail-on-open too, with --commit for every release, until it is
  *   done and names its fix. After that it blocks with --commit alone, each release that does not hold the fix. A `recall`
@@ -152,6 +156,12 @@ import {
   judgeRelease,
   resolveCommit,
 } from './lib/post-merge-review-release-scope.mts'
+import {
+  coverageBlocks,
+  coverageLines,
+  type ReleaseCoverage,
+  releaseCoverage,
+} from './lib/post-merge-review-coverage.mts'
 import type { ReviewSpawnFailure, ScopeProbe } from './lib/post-merge-review-spawn.mts'
 import type { SpawnableReplay } from './lib/post-merge-review-replay-child.mts'
 import { replayStopNote, replayStops } from './lib/post-merge-review-replay-stop.mts'
@@ -227,6 +237,8 @@ export function scanLedger(
 
 type LedgerScan = ReturnType<typeof scanLedger>
 interface GateScan extends LedgerScan {
+  /** Present only with --commit: what landed in it without any review row. */
+  coverage?: ReleaseCoverage
   /** Present only with --commit. `blocking` also names the closed P0s whose fix the release lacks. */
   releaseScope?: {
     commit: string
@@ -293,9 +305,13 @@ function gateScan(o: Opts, env: NodeJS.ProcessEnv, read = readRequiredLedger(o.l
   const out = new Set([...excluded.map(f => f.id), ...shipped])
   const openP0 = scan.openP0.filter(f => !out.has(f.id))
   const { malformed, reviewErrors, pending } = scan
+  const coverage = releaseCoverage(o.root, o.commit, read.records)
   return {
     ...scan,
-    ok: blocking.length + malformed + reviewErrors.length + pending.length + backlogP0.length === 0,
+    coverage,
+    ok:
+      !coverageBlocks(coverage) &&
+      blocking.length + malformed + reviewErrors.length + pending.length + backlogP0.length === 0,
     openP0Count: openP0.length,
     openP0,
     backlogP0,
@@ -341,6 +357,7 @@ async function snapshotPendingScan(o: Opts, env: NodeJS.ProcessEnv) {
     const blocking =
       scan.openP0Count > 0 ||
       (scan.releaseScope?.closedBlockingCount ?? 0) > 0 ||
+      coverageBlocks(scan.coverage) ||
       scan.reviewErrors.length > 0 ||
       scan.backlogP0.length > 0 ||
       scan.malformed > 0
@@ -740,6 +757,7 @@ export async function main(
       )
     for (const e of scope?.excepted ?? []) out(exceptedLine(e))
     for (const e of scan.exceptionsElsewhere) out(elsewhereLine(e))
+    if (scan.coverage) for (const line of coverageLines(scan.coverage, o)) out(line)
     for (const line of backlogP0Lines(scan.backlogP0, scan.backlogMissedFindings)) out(line)
     for (const r of scan.reviewErrors)
       out(

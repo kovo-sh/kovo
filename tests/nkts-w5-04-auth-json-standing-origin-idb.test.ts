@@ -231,13 +231,9 @@ describe('the realistic benchmark names a page that proves its cookie logins', (
     assert.equal(await probeVerifyPath({ origin, personas, apiReference }, '/v9/in'), '/v9/me')
   })
 
-  it('finds it beside the login route in black-box mode', async t => {
-    const { origin } = await startLab(t, '/api/session')
-    assert.equal(await probeVerifyPath({ origin, personas }, '/api/auth/login'), '/api/session')
-  })
-
   it('names none when every page is the shared shell', async t => {
     const { origin } = await startLab(t, '/nowhere')
-    assert.equal(await probeVerifyPath({ origin, personas }, '/api/auth/login'), null)
+    const apiReference = [route('me', 'GET', '/v9/me'), route('session', 'GET', '/v9/session')]
+    assert.equal(await probeVerifyPath({ origin, personas, apiReference }, '/v9/in'), null)
   })
 })

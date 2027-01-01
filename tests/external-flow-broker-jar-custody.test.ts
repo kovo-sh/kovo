@@ -26,6 +26,7 @@ import { openRoundAuthHandshake } from '../src/server/verify/coding-prove/prove-
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { armQuietWindowAtRoundOpen } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { brokerSessionJarWire } from './helpers/broker-session-jar-wire.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -265,6 +266,8 @@ describe('HostPersonaSlot: synchronous same-label reservation', () => {
         PROOF_ROUND_IO,
         null,
       )
+      // Armed as a live proof round is: its sign-ins take no exclusive origin hold, so two rounds overlap.
+      armQuietWindowAtRoundOpen(core, state, 'auth_state_machine')
       return { state, api: openRoundAuthHandshake(core, state, {}) }
     }
     return { core, counters, hops, releaseFirst, openRound }
@@ -276,7 +279,7 @@ describe('HostPersonaSlot: synchronous same-label reservation', () => {
   const ID = 'auth-handshake:dup'
 
   for (const where of ['one round', 'two rounds'] as const) {
-    it(`a concurrent same-label handshake in ${where} fails with zero wire hops`, async () => {
+    it(`a concurrent same-label handshake in ${where} signs in under an id and jar of its own`, async () => {
       const h = roundHarness()
       const r1 = h.openRound()
       const r2 = where === 'one round' ? r1 : h.openRound()
@@ -286,13 +289,13 @@ describe('HostPersonaSlot: synchronous same-label reservation', () => {
         'pending',
         'reserved before the first await settles',
       )
-      const hopsBefore = h.hops.length
-      await assert.rejects(r2.api.loginAs(spec, r2.state.signal), /already registered/)
-      assert.equal(h.hops.length, hopsBefore, 'the duplicate sent nothing')
+      const second = await r2.api.loginAs(spec, r2.state.signal)
+      assert.equal(second.id, `${ID}#2`)
       assert.deepEqual(
-        h.counters.filter(c => c === 'coding_prove.auth_handshake.duplicate_label_rejected'),
-        ['coding_prove.auth_handshake.duplicate_label_rejected'],
+        h.counters.filter(c => c === 'coding_prove.auth_handshake.label_disambiguated'),
+        ['coding_prove.auth_handshake.label_disambiguated'],
       )
+      assert.equal(h.core.hostPersonaSessions.get(ID)?.kind, 'pending', 'never taken over')
       await assert.rejects(
         h.core.sendFn(
           ID,
@@ -311,6 +314,10 @@ describe('HostPersonaSlot: synchronous same-label reservation', () => {
       assert.equal(ok.id, ID, JSON.stringify(ok))
       const slot = h.core.hostPersonaSessions.get(ID)
       assert.ok(slot?.kind === 'registered' && slot.owner === r1.state)
+      const other = h.core.hostPersonaSessions.get(second.id)
+      assert.ok(other?.kind === 'registered' && other.owner === r2.state)
+      assert.notEqual(other.jarKey, slot.jarKey)
+      assert.notEqual(other.secrets, slot.secrets)
     })
   }
 

@@ -82,6 +82,7 @@ test('one engine run delivers the live route count and the file holding the path
   assert.deepEqual(facts, [
     `[host facts] unproved_served_claims=4 [${served}]`,
     '[host facts] unsent_mutating_ops=1 [POST /ctx/api/items/:id/share]',
+    '[host facts] unvisited_source_dirs=1 [src/]',
   ])
   const coverage = texts.find(c => c.includes('"operations": ['))
   assert.ok(coverage, 'the file the footer names reads back')

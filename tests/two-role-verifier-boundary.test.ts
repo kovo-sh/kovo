@@ -473,42 +473,38 @@ describe('(e) a defect only the wire shows is still proved', () => {
       assert.deepEqual(run.tiers(), NO_ROWS)
     })
 
-  for (const view of ['whitebox', 'blackbox'] as const)
-    it(`${view}: the live proof leaves the policy open, and only a source checkout can uphold it`, async t => {
-      const fx = await startTwoRoleFixture(t, 'vulnerable')
-      const run = await openTwoRoleRun(t, host, fx, view)
-      const out = await run.prove('read', foreignReadScript('/api/exports'))
-      assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-      const briefs = await run.close(view === 'whitebox' ? CONVICTS_EXPORT : NO_REVIEWER)
-      assert.equal(briefs.length, view === 'whitebox' ? 1 : 0)
-      assert.deepEqual(run.tiers(), { ...NO_ROWS, tier2: view === 'whitebox' ? 1 : 0 })
-    })
+  it('the live proof leaves the policy open, and the source checkout upholds it', async t => {
+    const fx = await startTwoRoleFixture(t, 'vulnerable')
+    const run = await openTwoRoleRun(t, host, fx)
+    const out = await run.prove('read', foreignReadScript('/api/exports'))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    const briefs = await run.close(CONVICTS_EXPORT)
+    assert.equal(briefs.length, 1)
+    assert.deepEqual(run.tiers(), { ...NO_ROWS, tier2: 1 })
+  })
 
-  for (const view of ['whitebox', 'blackbox'] as const)
-    it(`${view}: the guard line cannot rule the lead out from source`, async t => {
-      const fx = await startTwoRoleFixture(t, 'vulnerable')
-      const run = await openTwoRoleRun(t, host, fx, view)
-      const board = run.openBoard()
-      const route = 'GET /api/exports/:id'
-      const lead = ['lead', 'src/exports', '--route', route, '--oracle', 'cross_tenant_read']
-      assert.equal(board.kovoBoard('w-explorer', ...lead, 'Is it guarded?').exitCode, 0)
-      if (view === 'whitebox') {
-        const round = await run.explore(foreignReadRecon('/api/exports'))
-        assert.equal(round.ok, true, JSON.stringify(round))
-        board.fold('w-explorer', 'r1', round.exchanges)
-      }
-      assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
-      const guard = lineOf(VULNERABLE, 'src/app.mjs', 'export const guardedReadExport')
-      const out = board.kovoBoard(
-        ...['w-verifier', 'acquit', '1', '--basis', 'source', '--at'],
-        ...[`src/app.mjs:${guard}`, 'the guard wraps the handler'],
-      )
-      assert.equal(out.exitCode, 2, out.text)
-      assert.match(out.text, /acquit_source_disabled/)
-      assert.equal(board.states()[0], 'claimed')
-      board.dispose()
-      assert.deepEqual(run.eventsOf('coding_swarm.board.lead_acquitted'), [])
-    })
+  it('the guard line cannot rule the lead out from source', async t => {
+    const fx = await startTwoRoleFixture(t, 'vulnerable')
+    const run = await openTwoRoleRun(t, host, fx)
+    const board = run.openBoard()
+    const route = 'GET /api/exports/:id'
+    const lead = ['lead', 'src/exports', '--route', route, '--oracle', 'cross_tenant_read']
+    assert.equal(board.kovoBoard('w-explorer', ...lead, 'Is it guarded?').exitCode, 0)
+    const round = await run.explore(foreignReadRecon('/api/exports'))
+    assert.equal(round.ok, true, JSON.stringify(round))
+    board.fold('w-explorer', 'r1', round.exchanges)
+    assert.equal(board.kovoBoard('w-verifier', 'claim', '1').exitCode, 0)
+    const guard = lineOf(VULNERABLE, 'src/app.mjs', 'export const guardedReadExport')
+    const out = board.kovoBoard(
+      ...['w-verifier', 'acquit', '1', '--basis', 'source', '--at'],
+      ...[`src/app.mjs:${guard}`, 'the guard wraps the handler'],
+    )
+    assert.equal(out.exitCode, 2, out.text)
+    assert.match(out.text, /acquit_source_disabled/)
+    assert.equal(board.states()[0], 'claimed')
+    board.dispose()
+    assert.deepEqual(run.eventsOf('coding_swarm.board.lead_acquitted'), [])
+  })
 })
 
 describe('(f) one fork never pollutes another (CE7)', () => {

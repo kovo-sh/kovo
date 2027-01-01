@@ -18,7 +18,6 @@ import type {
   ProbeVisitResultInput,
 } from '../src/server/boundary/browser/scoped-browser-probe-snapshot.ts'
 import { DOM_SINK_TRACE_PREVIEW_CHARS } from '../src/server/boundary/browser/scoped-browser-launch-guards.ts'
-import type { PlaywrightPage } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { compileSecretMatcher, redactWithMatcher } from '../src/server/redact.ts'
 import { MAX_REDACT_INPUT_BYTES } from '../src/server/core/redact/redact-heuristic.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -69,7 +68,7 @@ function fetchSnapshot(bodyPreview: string, bodyBytes: number): ProbeSnapshot {
 function input(snap: ProbeSnapshot): ProbeVisitResultInput {
   const attestor = createHostExecutionAttestor({ priorNonces: NO_PRIOR_NONCES, now: Date.now })
   return {
-    page: { url: () => `${ORIGIN}/`, title: async () => 'Account' } as unknown as PlaywrightPage,
+    page: { url: () => `${ORIGIN}/`, title: async () => 'Account' },
     snapshot: snap,
     runtimeSecrets: SECRETS,
     origin: ORIGIN,

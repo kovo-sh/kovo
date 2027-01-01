@@ -5,7 +5,7 @@
 # KOVO_V9_BROWSER_DISCOVERY) until BOTH layers pass on the merged tree. This runner drives the existing harnesses
 # (it adds no new scan path) and folds their results into one structured JSON verdict:
 #
-#   --layer1  Hermetic Hostile Multi-Origin Black-Box + Playwright Workflow UI Durable Transcript E2E
+#   --layer1  Hermetic Hostile Multi-Origin (source mounted) + Playwright Workflow UI Durable Transcript E2E
 #             1. `npm run build` (the Workflow UI leg boots the production server bundle; --skip-build reuses it);
 #                runs ONCE as a shared prebuild before either layer forks
 #             2. hermetic unit suites: tests/v9-phase0-and-multi-origin.test.ts, tests/v9-durable-transcript.test.ts
@@ -281,7 +281,7 @@ layer1_leg() {
   for i in "${!pids[@]}"; do rc=0; wait "${pids[$i]}" || rc=$?; rcs+="unit$i=$rc "; done
   # The E2E runs after the unit suites: it asserts wall-clock bounds (v9 leg < 6s, run < 35s); if the concurrent
   # Layer-2 Docker leg starves it on a small host, re-run with --sequential.
-  log "layer1: hostile multi-origin black-box + Workflow UI durable transcript E2E ($L1_E2E_SUITE)..."
+  log "layer1: hostile multi-origin (source mounted) + Workflow UI durable transcript E2E ($L1_E2E_SUITE)..."
   rc=0; "${L1_E2E_CMD[@]}" >"$ART_DIR/layer1/e2e.tap" 2>&1 || rc=$?
   rcs+="e2e=$rc"
   printf 'L1_LEG_RCS=%s\n' "$rcs" >"$ART_DIR/layer1/leg.state"

@@ -1,15 +1,8 @@
 /** Local-session / bootstrap / pinned-origin persistence + authorization checks (split from `scripts/serve.ts`). */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import {
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeFileDurable } from '../../src/server/core/fs/durable-file.ts'
 
 export const bootstrapParam = 'bootstrap'
 
@@ -18,45 +11,41 @@ export function constantTimeEquals(a: string, b: string): boolean {
   return timingSafeEqual(Buffer.from(a), Buffer.from(b))
 }
 
+const sessionFilename = 'local-session'
+
 /**
  * The long-lived local session token lives in `<data>/local-session` (owner-only, mode 0600).
  * It is never handed to a request that arrives without an explicit bootstrap handshake.
  */
 export function readOrCreateSessionToken(directory: string): string {
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const file = join(directory, 'local-session')
-  try {
-    writeFileSync(file, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-  }
-  if ((statSync(file).mode & 0o077) !== 0)
-    throw new Error('The local session file must have owner-only permissions.')
-  const value = readFileSync(file, 'utf8')
-  if (!/^[a-f0-9]{64}$/.test(value)) throw new Error('Invalid local session file.')
-  return value
+  return readSessionToken(join(directory, sessionFilename)) ?? rotateSessionToken(directory)
 }
 
-/** Atomically (re)place `<directory>/<filename>` with mode 0600: the file is never empty, half-written or readable by others. */
-export function writeOwnerOnlyFile(directory: string, filename: string, content: string): void {
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const tmp = join(directory, `.${filename}.${randomBytes(8).toString('hex')}.tmp`)
-  writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 })
+/**
+ * Null: there is no session, or the file holds none, as after a power cut. Whoever was signed in then signs in again. A file that others
+ * can read is no accident of that kind and stays refused.
+ */
+function readSessionToken(file: string): string | null {
   try {
-    chmodSync(tmp, 0o600)
-    if ((statSync(tmp).mode & 0o077) !== 0)
-      throw new Error(`The ${filename} file must have owner-only permissions.`)
-    renameSync(tmp, join(directory, filename))
+    if ((statSync(file).mode & 0o077) !== 0)
+      throw new Error('The local session file must have owner-only permissions.')
+    const value = readFileSync(file, 'utf8')
+    if (/^[a-f0-9]{64}$/.test(value)) return value
   } catch (error) {
-    rmSync(tmp, { force: true })
-    throw error
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT') return null
+    if (code !== 'EACCES' && code !== 'EIO') throw error
   }
+  console.warn(
+    `[kovo] ${file} holds no session, as after a power cut. Kovo made a new one: sign in again.`,
+  )
+  return null
 }
 
-/** Atomically rotates the long-lived local session token in `<data>/local-session` (mode 0600). */
+/** Ends the long-lived local session: a new token takes its place in `<data>/local-session`. */
 export function rotateSessionToken(directory: string): string {
   const next = randomBytes(32).toString('hex')
-  writeOwnerOnlyFile(directory, 'local-session', next)
+  writeFileDurable(join(directory, sessionFilename), next)
   return next
 }
 
@@ -66,13 +55,8 @@ export function rotateSessionToken(directory: string): string {
  * successful handshake. A bare HTTP request from another local process does not obtain a session.
  */
 export function readOrCreateBootstrapSecret(directory: string): string {
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
   const secret = randomBytes(32).toString('hex')
-  const file = join(directory, 'bootstrap')
-  writeFileSync(file, secret, { mode: 0o600 })
-  chmodSync(file, 0o600)
-  if ((statSync(file).mode & 0o077) !== 0)
-    throw new Error('The bootstrap file must have owner-only permissions.')
+  writeFileDurable(join(directory, 'bootstrap'), secret)
   return secret
 }
 
@@ -107,7 +91,7 @@ export function writePinnedOrigin(directory: string, origin: string): void {
   if (parsed.protocol !== 'https:' || parsed.origin !== origin) {
     throw new Error('Pinned origin must be a single HTTPS origin.')
   }
-  writeOwnerOnlyFile(directory, pinnedOriginFilename, `${parsed.origin}\n`)
+  writeFileDurable(join(directory, pinnedOriginFilename), `${parsed.origin}\n`)
 }
 
 /** Who started this server, and so which command gives its owner a sign-in link: the `kovo` CLI, or Docker Compose alone. */

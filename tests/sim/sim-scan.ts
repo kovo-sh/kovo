@@ -432,16 +432,20 @@ function terminalOf(events: readonly SimEvent[]) {
   }
 }
 
-/** A fresh approved run over the world's documented routes. */
+/**
+ * A fresh approved run over the world's documented routes. Its checkout is taken away once the run exists: the session
+ * parses source on a worker thread, which the seed does not order, so a mounted scan has no repeatable schedule.
+ */
 async function approveRun(storage: Store, world: SimWorld, budgetUsd: number): Promise<string> {
   const { origin } = world.target
-  const { runId } = await setupApprovedRun(storage, {
+  const { runId, repoDir } = await setupApprovedRun(storage, {
     environment: 'local-lab',
     seeds: [origin],
     tier: 3,
     budgetUsd,
     personas: world.personas.map(toApprovedRunPersona),
   })
+  rmSync(repoDir, { recursive: true })
   for (const [method, pathTemplate] of world.routes)
     storage.upsertEndpoint({ runId, origin, method, pathTemplate, source: 'openapi' })
   return runId

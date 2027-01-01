@@ -389,10 +389,24 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await assertNoKeyInDom(page)
   })
 
-  it('rotates the provider key for every model; Remove stays disabled while models use it', async t => {
+  it('rotates the provider key for every model, also one a power cut emptied; Remove stays disabled while models use it', async t => {
     if (skipReason || !page || !booted) return t.skip(skipReason ?? 'browser setup unavailable')
-    await openSettings(page)
+    const [emptied] = providerRows(booted.dataDir)
+    assert.ok(emptied)
+    writeFileSync(join(booted.dataDir, 'credentials', emptied.credentialId), '')
     const row = page.getByRole('table', { name: 'Model providers' }).locator('tbody tr').first()
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await openSettings(page)
+      await row.getByText('Key missing').waitFor({ state: 'visible' })
+      await row
+        .getByText('Enter it again in Settings', { exact: false })
+        .waitFor({ state: 'visible' })
+      await capture(page, `key-missing-${width}`)
+    }
     const remove = row.getByRole('button', { name: /^Remove / })
     assert.equal(
       await remove.isDisabled(),
@@ -415,6 +429,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await page
       .getByText('API key rotated for 2 models.', { exact: false })
       .waitFor({ state: 'visible' })
+    await row.getByText('Key saved').waitFor({ state: 'visible' })
 
     const [provider] = providerRows(booted.dataDir)
     assert.ok(provider)

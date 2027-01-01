@@ -1,6 +1,14 @@
 // A computer with a fake QEMU and guest for the tests of Kovo's Linux VM: the real start code runs over a temp home.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -20,6 +28,7 @@ export function tempHome(t) {
  * A computer with a fake QEMU. A disk file starts with `qcow2`; what the guest on it did is kept in `guests`, by inode.
  * Like cloud-init, the guest provisions itself (packages, Kovo's ssh key) only for an instance id it has not seen.
  * `world.qemu`, `world.info`: what QEMU and `qemu-img info` answer instead, when set.
+ * `world.serial`: what the start writes to its serial log.
  * `world.installs`: the packages can be installed; `world.boots`: the guest gets as far as its ssh server.
  * `world.sick`: what is dead in the VM that runs, `docker` or `ssh`, for `world.sickChecks` checks; a new start heals it when
  * `world.heals`. `world.obeys`: the guest shuts down when it is asked to; `world.qmp`: QEMU's own socket answers.
@@ -32,6 +41,7 @@ export function computer(t, home = tempHome(t)) {
   const guests = new Map()
   const world = {
     boots: true,
+    serial: '',
     installs: true,
     qemuImg: true,
     creates: 0,
@@ -73,6 +83,7 @@ export function computer(t, home = tempHome(t)) {
     if (!readFileSync(p.disk, 'utf8').startsWith('qcow2'))
       return fail('qemu-system-x86_64: -drive file=disk.qcow2: Image is not in qcow2 format')
     world.launches++
+    if (world.serial !== '') appendFileSync(p.serialLog, world.serial)
     world.events.push('start')
     if (world.heals) world.sick = null
     const guest = guests.get(statSync(p.disk).ino) ?? {}

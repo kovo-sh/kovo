@@ -3,6 +3,7 @@
  * restart policy, so Docker brings it back after a restart of the computer, and the helpers have none.
  *
  * - `kovo setup` starts the helpers that are off, and the app keeps its container and its start time;
+ * - so it does for the lab of another app than the one it is for, one lab after the other;
  * - the stop script of Kovo's Docker writes the helpers down before the app, and its start brings them back in that order.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It pulls one pinned image. The script would
@@ -69,25 +70,34 @@ const LAB = `services:
     expose: ['3000']
 `
 
+function writeApp(repo: string, policy: string) {
+  mkdirSync(join(repo, '.kovo'), { recursive: true })
+  writeFileSync(join(repo, SHOWN), LAB.replace('POLICY', policy))
+  writeFileSync(join(repo, '.kovo/lab.json'), '{}')
+}
+
 /** A finished setup whose lab the real boot has started, with the app under this restart policy. */
 async function bootedLab(t: TestContext, policy: string) {
   const h = harness(t)
   const project = labProjectName(h.repo)
+  const projects = [project]
   const server = `kovo-helpers-server-${randomBytes(4).toString('hex')}`
   t.after(async () => {
-    const mine = async (...list: string[]) =>
-      (await docker([...list, '--filter', `label=${PROJECT_LABEL}=${project}`])).stdout
+    const mine = async (of: string, ...list: string[]) =>
+      (await docker([...list, '--filter', `label=${PROJECT_LABEL}=${of}`])).stdout
         .split(/\s+/)
         .filter(Boolean)
-    await docker(['rm', '-f', '-v', server, ...(await mine('ps', '-aq'))])
-    for (const kind of ['volume', 'network'])
-      for (const name of await mine(kind, 'ls', '-q')) await docker([kind, 'rm', name])
+    await docker(['rm', '-f', '-v', server])
+    for (const of of projects) {
+      const containers = await mine(of, 'ps', '-aq')
+      if (containers.length > 0) await docker(['rm', '-f', '-v', ...containers])
+      for (const kind of ['volume', 'network'])
+        for (const name of await mine(of, kind, 'ls', '-q')) await docker([kind, 'rm', name])
+    }
     await docker(['volume', 'rm', server])
     await docker(['rmi', server])
   })
-  mkdirSync(join(h.repo, '.kovo'), { recursive: true })
-  writeFileSync(join(h.repo, SHOWN), LAB.replace('POLICY', policy))
-  writeFileSync(join(h.repo, '.kovo/lab.json'), '{}')
+  writeApp(h.repo, policy)
   const image = `FROM ${GATE_IMAGE}\nRUN mkdir -p /app/scripts && echo '${EXT}' > /app/scripts/lab-ext.ts\n`
   await did(['build', '-t', server, '-'], { input: Buffer.from(image) })
   await did([
@@ -126,21 +136,28 @@ async function bootedLab(t: TestContext, policy: string) {
     labLive: (ctx: object, _engine: object, home: string, repo: string, deadline: number) =>
       labLive(ctx, engine, home, repo, async () => true, deadline),
   })
-  const call = (...args: string[]) =>
-    h.cli([...args, '--json'], {
-      runner: async (cmd: string) => ({ code: 1, stdout: '', stderr: `no ${cmd} here` }),
-    })
+  const runner = async (cmd: string) => ({ code: 1, stdout: '', stderr: `no ${cmd} here` })
+  const call = (...args: string[]) => h.cli([...args, '--json'], { runner })
   const done = await call('setup', '--skip-model-key', '--app-current')
   assert.equal(done.data.complete, true, done.stdout)
+  /** The lab of a second app, which setup is not for. */
+  const other = async () => {
+    const repo = join(h.repo, '..', 'other')
+    projects.push(labProjectName(repo))
+    writeApp(repo, policy)
+    const booted = await h.cli(['lab', 'boot', '--repo', repo], { runner })
+    assert.equal(booted.code, 0, booted.stdout + booted.stderr)
+    return { repo, container: (service: string) => `${labProjectName(repo)}-${service}-1` }
+  }
   const container = (service: string) => `${project}-${service}-1`
-  const stateOf = async (service: string) => {
+  const stateOf = async (service: string, of = container) => {
     const format = '{{.Id}} {{.State.StartedAt}} {{.State.Running}}'
     const [id, startedAt, running] = (
-      await did(['inspect', '--format', format, container(service)])
+      await did(['inspect', '--format', format, of(service)])
     ).split(' ')
     return { id, startedAt, running: running === 'true' }
   }
-  return { ...h, project, container, stateOf, call, restored: () => restores }
+  return { ...h, project, container, stateOf, call, other, restored: () => restores }
 }
 
 test('setup starts the helpers that are off, and the app runs on', it, async t => {
@@ -163,6 +180,36 @@ test('setup starts the helpers that are off, and the app runs on', it, async t =
   assert.equal((await lab.call('setup')).data.complete, true)
   assert.equal(lab.restored(), 1, 'a whole lab is not started again')
 })
+
+test(
+  'setup for one app starts the helpers of the other lab too, whose app runs on',
+  it,
+  async t => {
+    const lab = await bootedLab(t, 'always')
+    const other = await lab.other()
+    const before = await lab.stateOf('web', other.container)
+    // What a restart of Docker leaves of both.
+    await did(['stop', ...HELPERS.flatMap(name => [lab.container(name), other.container(name)])])
+
+    const status = await lab.call('status')
+    const named = status.envelope!.warnings.filter(
+      ({ code }: { code: string }) => code === 'lab_part_off',
+    )
+    assert.equal(named.length, 1, status.stdout)
+    assert.ok(named[0].message.includes(`\`kovo lab boot --repo ${other.repo} --json\``))
+
+    const setup = await lab.call('setup')
+    assert.equal(setup.data.complete, true, setup.stdout)
+    assert.equal(lab.restored(), 2)
+    for (const name of HELPERS) {
+      assert.equal((await lab.stateOf(name)).running, true, name)
+      assert.equal((await lab.stateOf(name, other.container)).running, true, name)
+    }
+    assert.deepEqual(await lab.stateOf('web', other.container), before)
+    assert.equal((await lab.call('setup')).data.complete, true)
+    assert.equal(lab.restored(), 2, 'whole labs are not started again')
+  },
+)
 
 test(
   'an orderly stop writes the helpers down, and the start brings them back first',
@@ -191,7 +238,7 @@ test(
     assert.equal((await lab.stateOf('web')).running, false)
 
     await script('start')
-    const states = await Promise.all(order.map(lab.stateOf))
+    const states = await Promise.all(order.map(name => lab.stateOf(name)))
     assert.ok(states.every(state => state.running))
     const web = states[2]!
     assert.ok(states.slice(0, 2).every(state => state.startedAt < web.startedAt))

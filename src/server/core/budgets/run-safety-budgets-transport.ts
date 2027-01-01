@@ -138,6 +138,16 @@ export const CSRF_SURFACE_WARM_BUDGETS = Object.freeze({
 } as const)
 
 /**
+ * Prove-host start-page visit (`verify/coding-prove/choreography/public-page-twins.ts`): same-origin redirects followed from
+ * `GET /` on a round's guest jar, so a chain that never settles terminates. Never silent: a walk stopped at the bound
+ * leaves the claim unjudged and emits `coding_prove.anon_control.start_page_redirect_walk_truncated`.
+ */
+// kovo-cap: physical:START_PAGE_WALK_BUDGETS (bounded same-origin redirect walk; truncation counted, claim unjudged)
+export const START_PAGE_WALK_BUDGETS = Object.freeze({
+  maxRedirects: 5,
+} as const)
+
+/**
  * Canary-broker HTTP callback capture (`boundary/transport/canary-broker-egress-capture.ts`). `maxWireBytes`: request
  * body bytes retained per callback (later bytes are drained and counted, never buffered); `maxDecodedBytes`: output
  * ceiling of EACH `Content-Encoding` layer (zlib `maxOutputLength`, so a decompression bomb is rejected before it can

@@ -229,8 +229,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.root.narration_only') ?? 0) >= 1)
     assert.equal(counters.get('coding_swarm.root.finish.reflection'), undefined)
     assert.equal(counters.get('coding_swarm.root.finish.reflection.no_proves'), undefined)
-    assert.equal(counters.get('coding_swarm.root.finish.verified'), 1)
-    assert.equal(terminalDispositionOf(Object.fromEntries(counters)), 'verified')
+    assert.equal(counters.get('coding_swarm.root.finish.inconclusive'), 1)
+    assert.equal(terminalDispositionOf(Object.fromEntries(counters)), 'inconclusive')
     // max_children === 0: spawn_worker stays in the schema and is refused with raw host facts.
     assert.ok(toolNames(rootTurns[0]!.req).includes('spawn_worker'))
     assert.deepEqual(

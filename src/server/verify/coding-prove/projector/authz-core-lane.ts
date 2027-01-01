@@ -14,8 +14,10 @@
  *  - the core refuses, the round is no claim of it, or its universe is unattested: the settlement stands verbatim.
  */
 import { EFFECT_POLICY_OPEN } from '../../../core/ports/reject-reason-codes.ts'
+import type { AttestedExchangeRef } from '../../../../shared/brands.ts'
 import type { AuthzEffectInput } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { UniverseIsolationRejectCode } from '../../../kernel/authz/types.ts'
+import { evaluateUniverseIsolation } from '../../../kernel/authz/universe-isolation.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
 import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
 import type {
@@ -52,7 +54,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../prove-round-state.ts'
-import { withRejectFacts } from '../prove-reject-facts-types.ts'
+import { withRejectFacts, type RoundRejectFacts } from '../prove-reject-facts-types.ts'
 import { machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import {
   settleWitnessEffect,
@@ -92,6 +94,14 @@ interface CoreJudge {
   readonly evaluate: (kernel: BoundKernel) => WitnessedAuthzOutcome
   /** Throws when a capsule cannot carry the round: the round then settles nothing. */
   readonly capture: (outcome: WitnessedAuthzOutcome) => KernelInputSnapshotV1
+  /** The sealed hops the core's closed round was refused on (empty: it was refused on none, or reads no such round). */
+  readonly openedBy: () => readonly AttestedExchangeRef[]
+}
+
+/** The hops `input`'s round was refused on, by the very isolation the effect core evaluates. */
+function openingHopsOf({ round, claim }: AuthzEffectInput): readonly AttestedExchangeRef[] {
+  const isolation = evaluateUniverseIsolation({ ...round, effect: claim.effect })
+  return 'openedBy' in isolation ? isolation.openedBy : []
 }
 
 /** One family's reading of the round: its build, to be judged by its core. */
@@ -109,6 +119,7 @@ function readingOf(
     build: AuthzCoreBuild<I>,
     judge: (kernel: BoundKernel, input: I) => WitnessedAuthzOutcome,
     snapshot: (i: I, o: WitnessedAuthzOutcome, meta: KisAuthzCaptureMeta) => KernelInputSnapshotV1,
+    openedBy: (input: I) => readonly AttestedExchangeRef[],
   ): AuthzCoreBuild<CoreJudge> => {
     if (build.kind !== 'input') return build
     const { input } = build
@@ -117,6 +128,7 @@ function readingOf(
       input: {
         claimKind: input.claim.kind,
         evaluate: k => judge(k, input),
+        openedBy: () => openedBy(input),
         capture: outcome => {
           const meta: KisAuthzCaptureMeta = {
             ...custody,
@@ -136,12 +148,14 @@ function readingOf(
         buildAuthzEffectInput(round, identity),
         (k, i) => k.settleAuthzEffect(i),
         captureAuthzEffectSnapshot,
+        openingHopsOf,
       )
     case 'wire_rbac':
       return judged(
         buildWireRbacInput(round),
         (k, i) => k.settleWireRbac(i),
         captureWireRbacSnapshot,
+        () => [],
       )
     default:
       return assertNever(family)
@@ -397,6 +411,44 @@ const policyOpen = (
     (lacksEffect(intake) ? readbackAdviceLines(readbackRecipe()) : ''),
 })
 
+/** The recorded facts behind a core's refusal (`null`: its code names none a settlement could carry). */
+function refusalFactsOf(
+  reason: string,
+  round: AttestedRound,
+  openedBy: CoreJudge['openedBy'],
+): RoundRejectFacts | null {
+  switch (reason) {
+    case 'address_atom_not_born_in_round' satisfies UniverseIsolationRejectCode: {
+      const { actorPersona, method, path } = round.probe.ex
+      return {
+        kind: 'unborn_address_gap',
+        probePersona: actorPersona,
+        probeMethod: method,
+        probePath: path,
+      }
+    }
+    case 'in_fork_intervening_mutation' satisfies UniverseIsolationRejectCode:
+    case 'canonical_unlisted_hop' satisfies UniverseIsolationRejectCode: {
+      const opening = new Set(openedBy())
+      const hops = round.hops
+        .filter(h => opening.has(h.at.ref))
+        .map(({ ex }) => ({
+          exchangeId: ex.exchangeId,
+          persona: ex.actorPersona,
+          method: ex.method,
+          path: foldHostMarkers(ex.pathAndQuery),
+          status: ex.status,
+        }))
+      // Whether the review admits the round's effect is read at round close (`prove-host-gap.ts`).
+      return hops.length === 0
+        ? null
+        : { kind: 'unlisted_hop_reject', hops, wireEffectSealed: false }
+    }
+    default:
+      return null
+  }
+}
+
 /**
  * The round as its family's AuthZ core settles it (see the module doc). `standing` is the family's own settlement, every
  * evaluation of which is on `pass`: a pass of its own, so the lane joins it to the round's `buffer` or drops it whole.
@@ -494,20 +546,10 @@ export function settleOnAuthzCore(
     count(`refused.${verdict.reason}`)
     const stood = stand()
     // The refusal words a settlement that carries no witness of its own; its code and stage never move.
-    const isUnborn =
-      verdict.reason === ('address_atom_not_born_in_round' satisfies UniverseIsolationRejectCode)
     const isWitnessed = stood.facts !== undefined && stood.facts.kind !== 'unwitnessed'
-    if (!isUnborn || isWitnessed) return buffer.adopt(held, stood)
-    const { actorPersona, method, path } = round.probe.ex
-    return buffer.adopt(
-      held,
-      withRejectFacts(stood, {
-        kind: 'unborn_address_gap',
-        probePersona: actorPersona,
-        probeMethod: method,
-        probePath: path,
-      }),
-    )
+    if (isWitnessed) return buffer.adopt(held, stood)
+    const facts = refusalFactsOf(verdict.reason, round, reading.input.openedBy)
+    return buffer.adopt(held, withRejectFacts(stood, facts))
   }
   // The preparation's evaluations join the pass beside the core's confirmation.
   keep()

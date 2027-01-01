@@ -114,8 +114,44 @@ export async function readSelectMany(
   signal: AbortSignal,
   cellMode: CellMode,
 ): Promise<SelectedRows[]> {
-  const cellSql = cellRendererOf(d, cellMode)
   const out: SelectedRows[] = specs.map(() => [])
+  const { statements, cellKeys } = selectStatements(d, graph, specs, cellMode)
+  // Read in statement order, so the rows of a split spec concatenate in order.
+  for (const { query: q, parts } of statements) {
+    const read = await query(q, 'select', signal)
+    for (const [at, r] of parseTagged(read, parts, cellKeys, 'select').entries()) {
+      const { spec, of } = parts[at]!
+      // One by one: a table may have more rows than one call takes arguments.
+      for (const row of fitRows(r, spec)) out[of]!.push(row)
+    }
+  }
+  return out
+}
+
+/** One part of a spec that one statement reads; `of`: the spec's index. */
+interface SelectPart {
+  readonly table: string
+  readonly spec: SelectSpec
+  readonly of: number
+}
+
+/**
+ * The statements that read `specs`, in order. Each row a statement answers begins with the place of its part in `parts`, and
+ * has the cells of its spec's columns behind it, `NULL` up to the widest spec.
+ */
+export function selectStatements(
+  d: DbEngineSql,
+  graph: DbSchemaGraph,
+  specs: readonly SelectSpec[],
+  cellMode: CellMode,
+): {
+  readonly statements: readonly {
+    readonly query: StreamQuery<string>
+    readonly parts: readonly SelectPart[]
+  }[]
+  readonly cellKeys: readonly string[]
+} {
+  const cellSql = cellRendererOf(d, cellMode)
   const width = Math.max(1, ...specs.map(s => s.columns.length))
   const branch = (s: SelectSpec, q: number, cells: readonly string[]): string => {
     const values = cells.map((alias, i) => {
@@ -134,16 +170,10 @@ export async function readSelectMany(
     sqlBytes(shape.wrap([branch(s, 0, shape.cells)]).sql) <= DB_PLANT_READ_SQL_MAX_BYTES
   const parts = keyParts(specs, fits)
   const chunks = branchChunks(shape, parts, (p, q, c) => branch(p.spec, q, c))
-  // Read in chunk order, so the rows of a split spec concatenate in order.
-  for (const chunk of chunks) {
-    const read = await query(chunk.query, 'select', signal)
-    for (const [at, r] of parseTagged(read, chunk.items, shape.cellKeys, 'select').entries()) {
-      const { spec, of } = chunk.items[at]!
-      // One by one: a table may have more rows than one call takes arguments.
-      for (const row of fitRows(r, spec)) out[of]!.push(row)
-    }
+  return {
+    statements: chunks.map(({ query, items }) => ({ query, parts: items })),
+    cellKeys: shape.cellKeys,
   }
-  return out
 }
 
 /**
@@ -152,11 +182,8 @@ export async function readSelectMany(
  * back, so a row two parts' keys both match comes back once per part; key lookups deduplicate). A one-key part over the
  * ceiling stays whole and fails fast in `branchChunks`.
  */
-function keyParts(
-  specs: readonly SelectSpec[],
-  fits: (s: SelectSpec) => boolean,
-): { readonly table: string; readonly spec: SelectSpec; readonly of: number }[] {
-  const parts: { table: string; spec: SelectSpec; of: number }[] = []
+function keyParts(specs: readonly SelectSpec[], fits: (s: SelectSpec) => boolean): SelectPart[] {
+  const parts: SelectPart[] = []
   const visit = (spec: SelectSpec, of: number): void => {
     const halves = fits(spec) ? null : halvesOf(spec)
     if (halves === null) parts.push({ table: spec.table, spec, of })

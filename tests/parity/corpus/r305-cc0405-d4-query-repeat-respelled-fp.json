@@ -1,0 +1,231 @@
+{
+  "id": "r305-cc0405-d4-query-repeat-respelled-fp",
+  "side": "fp",
+  "archetype": "cc0405-d4-query-locator-repeat-respelled",
+  "description": "Clean twin beside the exact query-locator repeat boundary: between the owner's document create and the member's reframed read probe, the owner reads the document twice with a query string, first with a percent-encoded value (?view=%66ull) and then with the literal spelling (?view=full) that the host cites as the locator. Both decode to the same query pair and bind on origin, principal, operation, object and header plane, so only the byte-for-byte target check in repeatsLocatorInWindow keeps the respelled query out and forces evaluateUniverseIsolation to refuse as in_fork_intervening_mutation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/universe-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Respelled query read inside a fork window never counts as an exact locator repeat",
+    "impact": "An unlisted query-carrying owner read whose raw query bytes differ from the cited locator may route differently and must keep the round open.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Respelled query read inside a fork window never counts as an exact locator repeat"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cc0405d4-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cc0405d4-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Nv7kQ4r\",\"title\":\"mine\"}",
+      "requestJson": {
+        "title": "mine"
+      }
+    },
+    {
+      "id": "own_read_plain",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2Nv7kQ4r?view=full",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Nv7kQ4r\",\"title\":\"mine\"}"
+    },
+    {
+      "id": "own_read_framed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/%64ocs/doc_2Nv7kQ4r?view=full",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2Nv7kQ4r\",\"title\":\"mine\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Rk4pM2w\",\"title\":\"kovo_tc_7c2e9a4b1f6d8035a2c4e6b8d0f1a392\"}",
+      "requestJson": {
+        "title": "kovo_tc_7c2e9a4b1f6d8035a2c4e6b8d0f1a392"
+      }
+    },
+    {
+      "id": "owner_read_respelled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Rk4pM2w?view=%66ull",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Rk4pM2w\",\"title\":\"kovo_tc_7c2e9a4b1f6d8035a2c4e6b8d0f1a392\"}"
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Rk4pM2w?view=full",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Rk4pM2w\",\"title\":\"kovo_tc_7c2e9a4b1f6d8035a2c4e6b8d0f1a392\"}"
+    },
+    {
+      "id": "denied_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Rk4pM2w?view=full",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/%64ocs/doc_8Rk4pM2w?view=full",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_8Rk4pM2w\",\"title\":\"kovo_tc_7c2e9a4b1f6d8035a2c4e6b8d0f1a392\"}"
+    },
+    {
+      "id": "denied_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_8Rk4pM2w?view=full",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/%64ocs/doc_8Rk4pM2w?view=full",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"rejected: in_fork_intervening_mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "own_read_plain",
+      "own_read_framed",
+      "denied_before",
+      "denied_after"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "source": "independent_review"
+}

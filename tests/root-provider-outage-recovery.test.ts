@@ -139,7 +139,7 @@ describe('the Root absorbs a transient provider outage within the run horizon', 
       'the shared circuit first-strike cooldown',
     )
     assert.equal(c('root.provider_outage.fail_closed'), undefined)
-    assert.equal(c('root.finish.verified'), 1, 'finished via finish_scan')
+    assert.equal(c('root.finish.inconclusive'), 1, 'finished via finish_scan (confirmed=0)')
     // The re-send is byte-identical (same conversation turn, same history): nothing was appended for the outage.
     assert.deepEqual(seen[1]?.conversation, seen[0]?.conversation)
     assert.deepEqual(seen[1]?.messages, seen[0]?.messages)

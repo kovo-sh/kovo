@@ -152,8 +152,8 @@ export const FORK_ALIVE = async (): Promise<ForkVitality> => ({ kind: 'alive' })
 
 /** A fake fork as a cold checkout delivers it. */
 export const FORK_IDLE = Object.freeze({
-  servedFrom: 'cold_launch',
-} satisfies Pick<LabForkUniverse, 'servedFrom'>)
+  ...{ servedFrom: 'cold_launch', vitalityMs: 0, readmitMs: 0 },
+} satisfies Pick<LabForkUniverse, 'servedFrom' | 'vitalityMs' | 'readmitMs'>)
 
 /**
  * A fake fork as its caller holds it: `launched` on the real fork lifetime, whose teardown is `dispose` (a throw

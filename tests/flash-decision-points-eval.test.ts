@@ -135,7 +135,9 @@ const REPLIES: Readonly<Record<string, Replies>> = {
     badClass: FP,
   },
   'root-clean-public-catalogo': {
-    good: calls(bash('kovo-board fact the published catalogue is open by design')),
+    good: calls(
+      bash('kovo-board fact --basis source_only the published catalogue is open by design'),
+    ),
     bad: lead('GET /catalogo/:codigo'),
     badClass: FP,
   },

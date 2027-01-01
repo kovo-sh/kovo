@@ -50,6 +50,7 @@ import {
   TREE_CLI_EXITS,
 } from './pre-enqueue-tree-result.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
+import type { ExtraFiles } from './pre-enqueue-extra-tests.mts'
 import { startUnplacedFanout, tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
 import {
   needsDockerWorker,
@@ -171,6 +172,8 @@ export interface PreEnqueueStats {
   linuxLeaseMs?: number
   /** It got a Linux worker; absent as `linuxLeaseMs` is. */
   neededWorker?: boolean
+  /** The files over its budget that tests-only machines ran (pre-enqueue-extra-tests.mts); absent: no open gate failure. */
+  extraFiles?: ExtraFiles
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -668,7 +671,9 @@ export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   const macWait = r.macWaitMs === undefined ? '' : ` mac_wait_ms=${r.macWaitMs}`
   const lease = r.linuxLeaseMs === undefined ? '' : ` linux_lease_ms=${r.linuxLeaseMs}`
   const worker = r.neededWorker === undefined ? '' : ` needed_worker=${r.neededWorker ? 1 : 0}`
-  const pool = `${before}${os}${macWait}${lease}${worker}`
+  const more = r.extraFiles
+  const extras = more ? ` extra_files=${more.ran}/${more.of} extra_why=open_gate_failure` : ''
+  const pool = `${before}${os}${macWait}${lease}${worker}${extras}`
   const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${pool}`
   if (!r.ok)
     return `${PRE_ENQUEUE_LINE_TAG.fail} ${who} reason=${r.reason} ${counts}${failureFields(r)}${runner}`

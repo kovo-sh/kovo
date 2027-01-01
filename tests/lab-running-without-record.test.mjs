@@ -316,8 +316,9 @@ for (const [command, make] of Object.entries(COMMANDS)) {
     namesNone(await pc.again())
     assert.deepEqual(pc.look(project), before)
     assert.deepEqual(
-      pc.asked.filter(cmd => cmd.includes(project)),
+      pc.asked.filter(cmd => cmd.includes(project) && !/^ps --filter .*compose\.service/.test(cmd)),
       [],
+      'it only asks which of its services run',
     )
     if (onLinux) assert.deepEqual(pc.list(), [`stopped-of-${project}`, 'stopped-of-other'])
     pc.restart()

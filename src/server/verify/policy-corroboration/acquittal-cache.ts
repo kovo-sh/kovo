@@ -7,6 +7,8 @@
  * actor identity reads with a digest of what each answered). It never covers the packet hash,
  * whose label order and neutral tokens are fresh host draws. A new commit, witness, shown denial or identity answer is a new key and earns
  * its own review, as does an effect whose acquittal now owes another kind of check (`AcquittalObligation`).
+ * A stored script on a declared page route is keyed on its write, the input that carried it and that route instead of its
+ * witnesses: every upload has a URL and a capsule of its own, and asks the same question of the same source (`storedSinkRouteOf`).
  * A denial the case file leaves out (another object, a repeat of a shown one) changes nothing. No other
  * abstain (insufficient evidence, an unverified span, a failed conversation) carries a key, and a lead the operator asked
  * to re-verify is always argued again.
@@ -36,19 +38,23 @@ function witnessIdsOf(lead: StoredVerificationLead): readonly string[] {
 /** The key of a sealed live effect argued for `question`. */
 export function sealedAcquittalKeyOf(
   intakeHeadSha: string,
-  { lead, question, shownDenials, acquittalObligation }: SealedReviewRef,
+  { lead, question, shownDenials, acquittalObligation, storedSink }: SealedReviewRef,
 ): string {
   const { contract, actor } = reviewTermsOf(question)
+  const [operation, witnesses] =
+    storedSink === 'none'
+      ? [lead.operationKey, witnessIdsOf(lead)]
+      : [[storedSink.writeOperation, storedSink.inputFields, storedSink.viewTemplate], []]
   return createHash('sha256')
     .update(
       JSON.stringify([
         intakeHeadSha,
         normalizeOrigin(lead.origin),
-        lead.operationKey,
+        operation,
         contract,
         actor,
         acquittalObligation,
-        [...witnessIdsOf(lead), ...shownDenials].toSorted(),
+        [...witnesses, ...shownDenials].toSorted(),
       ]),
     )
     .digest('hex')

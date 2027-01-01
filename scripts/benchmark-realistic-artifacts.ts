@@ -27,7 +27,6 @@ import { buildLedgerRow } from './score-primitives.ts'
 import type { RealisticArgs } from './benchmark-realistic-args.ts'
 import { synthRunTurnOutcome, waitForTerminal } from './benchmark-realistic-cell-support.ts'
 import type { CellMeta, CellResult, SynthBenchSession } from './benchmark-realistic-cell-support.ts'
-import { cellSlug } from './benchmark-realistic-data-dir.ts'
 import { collectRunEvents, runWorkerConcurrency } from './benchmark-realistic-diagnostics.ts'
 import type { ModelInfo, RequestBudgetMeta } from './benchmark-realistic-diagnostics.ts'
 import {
@@ -37,6 +36,7 @@ import {
   withScorecardVersion,
 } from './benchmark-realistic-findings.ts'
 import type { ReconCacheMeta } from './benchmark-realistic-recon-cache.ts'
+import { cellSlug, realisticArtifactPaths } from './lib/realistic-cell-artifacts.ts'
 
 /** Sentinel hash stamped on INVALID rows when an Execution-backed run emitted no `run.effective_config` event. */
 export const MISSING_OBSERVED_EFFECTIVE_CONFIG_HASH = createHash('sha256')
@@ -346,9 +346,7 @@ export function writeCellArtifacts(input: {
   })
   if (synthTelemetry) metaRec.synthTelemetry = synthTelemetry
 
-  const jsonPath = join(args.outDir, `${slug}.json`)
-  const mdPath = join(args.outDir, `${slug}.md`)
-  const metaPath = join(args.outDir, `${slug}.meta.json`)
+  const { jsonPath, mdPath, metaPath } = realisticArtifactPaths(args.outDir, slug)
   writeFileSync(
     jsonPath,
     `${JSON.stringify(

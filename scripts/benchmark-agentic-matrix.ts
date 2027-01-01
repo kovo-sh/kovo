@@ -13,7 +13,7 @@
  *
  * Usage:
  *   newgrp docker -c 'KOVO_ALLOW_LOCAL_LAB=1 node scripts/benchmark-agentic-matrix.ts \
- *     --apps acme-saas,shopflow,opsportal --seeds 1,1000042 --modes grey-box \
+ *     --apps acme-saas,shopflow,opsportal --seeds 1,1000042 --modes white-box \
  *     --data-dir "$HOME/guardian-data" --verifier docker \
  *     --budget-usd 5 --max-duration-ms 1200000 --concurrency 3 \
  *     --out-dir /tmp/agentic-matrix'

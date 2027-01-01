@@ -252,6 +252,30 @@ test('victim_anchor_public_or_shared is refuted unless a same-object anon 401/40
   assert.equal(classUnder(true), 'unseedable_custody')
 })
 
+test('a stored-execution refusal is a structural block only beside a sealed cross-principal execution', () => {
+  const classUnder = (code: string, crossPrincipalStoredExecution: boolean) =>
+    classifyKernelRejectCode(code, {
+      kind: 'sealed_capsule',
+      oracle: 'browser_exec',
+      anonDeniedOnSameObject: false,
+      bodyless204WriteNoReadback: false,
+      policyPremiseVerified: false,
+      anonymousWriteEffect: false,
+      crossPrincipalStoredExecution,
+    })
+  for (const [code, alone] of [
+    ['clean_twin_not_same_page', 'inconclusive'],
+    ['xss_stored_privileged_writer', 'refuted'],
+    ['xss_stored_writer_undeclared', 'flash_suppliable'],
+  ] as const) {
+    assert.equal(classifyKernelRejectCode(code), alone, code)
+    assert.equal(classUnder(code, false), alone, code)
+    assert.equal(classUnder(code, true), 'structural_block', code)
+  }
+  const fired = 'clean_twin_load_carries_payload'
+  assert.equal(classUnder(fired, true), classUnder(fired, false), 'no other twin defect is lifted')
+})
+
 // ------------------------------------------------------------------------------------------------
 // Fixtures: member-rotates-owner-only-key access-control attempt (parity TP with its premise removed)
 // ------------------------------------------------------------------------------------------------

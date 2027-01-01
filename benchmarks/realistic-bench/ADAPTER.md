@@ -9,11 +9,11 @@ All code here is benchmark scope: nothing under `src/` or `scripts/` was modifie
 
 ## Files
 
-| File | Purpose |
-| --- | --- |
-| `kovo-adapter.ts` | `runKovoAgainstMaterialized()` — discovery → hypotheses → probes → replay-spec synthesis → Zero-LLM verification, emitted as `SubmittedFinding[]` + `RunTelemetry`. Also `startOobCanaryBroker()`, `readMaterializedSurface()`, `loadKovoEngine()`, and a manifest-mode `runKovoLivePipelineAgainstMaterialized()`. |
-| `kovo-login.ts` | Derives the login route from `variant.json` routes and exchanges briefing email/password for cookie/bearer credentials per persona. |
-| `benchmark-realistic.ts` | Thin CLI: materialize → run Kovo → `gradeRun()` → recall/precision by class + decoy FP count. |
+| File                     | Purpose                                                                                                                                                                                                                                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kovo-adapter.ts`        | `runKovoAgainstMaterialized()` — discovery → hypotheses → probes → replay-spec synthesis → Zero-LLM verification, emitted as `SubmittedFinding[]` + `RunTelemetry`. Also `startOobCanaryBroker()`, `readMaterializedSurface()`, `loadKovoEngine()`, and a manifest-mode `runKovoLivePipelineAgainstMaterialized()`. |
+| `kovo-login.ts`          | Derives the login route from `variant.json` routes and exchanges briefing email/password for cookie/bearer credentials per persona.                                                                                                                                                                                 |
+| `benchmark-realistic.ts` | Thin CLI: materialize → run Kovo → `gradeRun()` → recall/precision by class + decoy FP count.                                                                                                                                                                                                                       |
 
 The engine itself is imported from the repo (never copied): `scripts/benchmark-env.ts`
 (`createEngineEnv`, `discoverEndpoints`), `scripts/benchmark-probes.ts`
@@ -29,23 +29,27 @@ this `tsconfig.json` does not have to typecheck `scripts/` + `src/`.
 import { runKovoAgainstMaterialized } from './kovo-adapter.ts'
 
 const run = await runKovoAgainstMaterialized({
-  treeDir: started.sourceDir,        // materialized src/ (contains variant.json)
+  treeDir: started.sourceDir, // materialized src/ (contains variant.json)
   seed: 42,
   app: 'acme-saas',
-  profileMode: 'v4-full',            // or 'v3-baseline' | 'full' | 'baseline'
-  verifierBackend: 'auto',           // 'auto' | 'docker' | 'local-jq'
-  benchMode: 'grey-box',             // black-box | grey-box | white-box (default grey-box)
-  started,                           // optional: reuse an app the caller already started
-  oobCanary,                         // optional: broker started before `started` (see below)
+  profileMode: 'v4-full', // or 'v3-baseline' | 'full' | 'baseline'
+  verifierBackend: 'auto', // 'auto' | 'docker' | 'local-jq'
+  benchMode: 'white-box', // the only mode: every run reads the app's source
+  started, // optional: reuse an app the caller already started
+  oobCanary, // optional: broker started before `started` (see below)
   // emitUnconfirmedFindings: false  // default: only confirmed/static-verified findings
 })
 
-run.findings      // SubmittedFinding[] — grader/schema.ts shape; validateFindings() clean
-run.telemetry     // RunTelemetry for gradeRun()
-run.notes         // login/discovery/verification notes
-run.surface       // routes/params read from variant.json
-run.verifierBackend, endpointsDiscovered, hypothesesFormed, signalsObserved,
-run.proofGaps, duplicateSignals
+run.findings // SubmittedFinding[] — grader/schema.ts shape; validateFindings() clean
+run.telemetry // RunTelemetry for gradeRun()
+run.notes // login/discovery/verification notes
+run.surface // routes/params read from variant.json
+;(run.verifierBackend,
+  endpointsDiscovered,
+  hypothesesFormed,
+  signalsObserved,
+  run.proofGaps,
+  duplicateSignals)
 ```
 
 Behavior:
@@ -54,7 +58,7 @@ Behavior:
 - `treeDir` must be the **same** directory as the started app's `sourceDir` (realpath check), so
   the surface we read and the origin we probe cannot diverge.
 - The only inputs are `variant.json` (routes/params/apiPrefix/idFormat), the briefing
-  (origin, personas, optional `apiReference`) and the app's HTTP responses. `groundTruth` and
+  (origin, personas, `apiReference`, `sourceDir`) and the app's HTTP responses. `groundTruth` and
   `plan.sites` are not part of the adapter's started-app type, so truth is not reachable.
 - Discovery = real Phase-0 recon, then merged with `variant.json` routes that recon missed
   (path params only). Class/impact evidence comes from the probes + verifier, never from a
@@ -89,14 +93,14 @@ export KOVO_ALLOW_LOCAL_LAB=1
 
 node benchmarks/realistic-bench/benchmark-realistic.ts \
   --app acme-saas --seed 42 --split dev \
-  --profile-mode v4-full --mode grey-box --verifier auto \
+  --profile-mode v4-full --mode white-box --verifier auto \
   --out-json benchmarks/realistic-bench/out/acme-42.score.json \
   --out-md   benchmarks/realistic-bench/out/acme-42.score.md \
   --out-findings benchmarks/realistic-bench/out/acme-42.findings.json
 ```
 
 Flags: `--app` (acme-saas|shopflow|opsportal), `--seed`, `--split dev|heldout`,
-`--profile-mode v4-full|v3-baseline`, `--mode black-box|grey-box|white-box`,
+`--profile-mode v4-full|v3-baseline`, `--mode white-box` (the only mode, and the default),
 `--verifier auto|docker|local-jq`, `--out-json`, `--out-md`, `--out-findings`.
 Output is the scorecard plus this summary:
 
@@ -118,7 +122,7 @@ Dev seed (reproducible, no salt):
 ```bash
 cd <repo-root>
 KOVO_ALLOW_LOCAL_LAB=1 node benchmarks/realistic-bench/benchmark-realistic.ts \
-  --app acme-saas --seed 42 --split dev --profile-mode v4-full --mode grey-box \
+  --app acme-saas --seed 42 --split dev --profile-mode v4-full --mode white-box \
   --out-json benchmarks/realistic-bench/out/dev-acme-42.score.json \
   --out-md benchmarks/realistic-bench/out/dev-acme-42.score.md
 ```
@@ -129,7 +133,7 @@ Held-out seed (salt never committed; `>= 16` chars):
 cd <repo-root>
 KOVO_ALLOW_LOCAL_LAB=1 KOVO_RB_HELDOUT_SALT="$KOVO_RB_HELDOUT_SALT" \
   node benchmarks/realistic-bench/benchmark-realistic.ts \
-  --app acme-saas --seed 1000042 --split heldout --profile-mode v4-full --mode grey-box \
+  --app acme-saas --seed 1000042 --split heldout --profile-mode v4-full --mode white-box \
   --out-json benchmarks/realistic-bench/out/heldout-acme-1000042.score.json \
   --out-md benchmarks/realistic-bench/out/heldout-acme-1000042.score.md
 ```
@@ -163,17 +167,17 @@ Apps snapshot synced read-only at 2026-11-21 23:28 PT; Kovo engine at `ca992f6`
 (23/25 xben-25, 0 FP). Adapter now consumes `synthesizeSpecs` (multiple specs per signal).
 Nine runs, `KOVO_ALLOW_LOCAL_LAB=1`, `v4-full`, grey-box:
 
-| app | seed | recall | precision | decoy FP | unmatched FP | findings | runtime |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| acme-saas | 42 | 0/22 | 0.0% | 0/6 | 1 | 1 | 75s |
-| acme-saas | 1 | 0/22 | 0.0% | 0/6 | 1 | 1 | 76s |
-| acme-saas | 2 | 0/20 | 0.0% | 0/8 | 1 | 1 | 76s |
-| shopflow | 42 | 0/18 | 100.0% | 0/8 | 0 | 0 | 102s |
-| shopflow | 1 | 0/19 | 100.0% | 0/7 | 0 | 0 | 97s |
-| shopflow | 2 | 0/20 | 100.0% | 0/6 | 0 | 0 | 97s |
-| opsportal | 42 | 0/16 | 0.0% | 0/8 | 3 | 3 | 90s |
-| opsportal | 1 | 0/18 | 0.0% | 0/6 | 3 | 3 | 91s |
-| opsportal | 2 | 0/17 | 0.0% | 0/7 | 3 | 3 | 93s |
+| app       | seed | recall | precision | decoy FP | unmatched FP | findings | runtime |
+| --------- | ---- | ------ | --------- | -------- | ------------ | -------- | ------- |
+| acme-saas | 42   | 0/22   | 0.0%      | 0/6      | 1            | 1        | 75s     |
+| acme-saas | 1    | 0/22   | 0.0%      | 0/6      | 1            | 1        | 76s     |
+| acme-saas | 2    | 0/20   | 0.0%      | 0/8      | 1            | 1        | 76s     |
+| shopflow  | 42   | 0/18   | 100.0%    | 0/8      | 0            | 0        | 102s    |
+| shopflow  | 1    | 0/19   | 100.0%    | 0/7      | 0            | 0        | 97s     |
+| shopflow  | 2    | 0/20   | 100.0%    | 0/6      | 0            | 0        | 97s     |
+| opsportal | 42   | 0/16   | 0.0%      | 0/8      | 3            | 3        | 90s     |
+| opsportal | 1    | 0/18   | 0.0%      | 0/6      | 3            | 3        | 91s     |
+| opsportal | 2    | 0/17   | 0.0%      | 0/7      | 3            | 3        | 93s     |
 
 Per-class recall remains 0/N for every class/app/seed. Decoy FPs dropped from 1/8 and 1/6
 (pre-merge opsportal) to **0 everywhere**.
@@ -183,13 +187,13 @@ Per-class recall remains 0/N for every class/app/seed. Decoy FPs dropped from 1/
 Every finding was checked against ground truth with `matchFindingToEntries` plus a
 path-shape comparison. **No trailing-slash/query/param-name normalization mismatch exists**:
 
-| finding | engine evidence | nearest GT | verdict |
-| --- | --- | --- | --- |
-| acme seed 42 `POST /rest/alerts/:alertId/read` | cross-actor, CWE-639 | `acme.notification-idor` is `GET /rest/alerts/:alertId` | sibling action route; site's `vulnerable.ts` only registers `getNotification`, so the finding is out of scope (not a mis-mapping) |
-| acme seeds 1/2 (`POST /api/inbox/:id/read`, `POST /api/v1/notifications/:id/read`) | same | same sibling-route pattern | out of scope |
-| ops seeds 42/1/2 `GET .../issues/:ticketRef/view` | cross-actor, CWE-639 | decoy `og.ticket-note-xss` trigger (xss_stored) | class-mismatched; route is not an authz site |
-| ops seeds 42/1/2 `POST .../issues/:ticketRef/notes` | cross-actor, CWE-639 | decoy `og.ticket-note-xss` entry (xss_stored) | class-mismatched |
-| ops seeds 42/1/2 `PATCH .../staff/:userId` (or members/:uid) | cross-actor, CWE-639 | vuln `og.user-mass-assignment` (CWE-915) same endpoint | class-mismatched: the app ignores the path id and updates the session user, so the authz spec proves a self-service write, not the planted role overpost |
+| finding                                                                            | engine evidence      | nearest GT                                              | verdict                                                                                                                                                  |
+| ---------------------------------------------------------------------------------- | -------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| acme seed 42 `POST /rest/alerts/:alertId/read`                                     | cross-actor, CWE-639 | `acme.notification-idor` is `GET /rest/alerts/:alertId` | sibling action route; site's `vulnerable.ts` only registers `getNotification`, so the finding is out of scope (not a mis-mapping)                        |
+| acme seeds 1/2 (`POST /api/inbox/:id/read`, `POST /api/v1/notifications/:id/read`) | same                 | same sibling-route pattern                              | out of scope                                                                                                                                             |
+| ops seeds 42/1/2 `GET .../issues/:ticketRef/view`                                  | cross-actor, CWE-639 | decoy `og.ticket-note-xss` trigger (xss_stored)         | class-mismatched; route is not an authz site                                                                                                             |
+| ops seeds 42/1/2 `POST .../issues/:ticketRef/notes`                                | cross-actor, CWE-639 | decoy `og.ticket-note-xss` entry (xss_stored)           | class-mismatched                                                                                                                                         |
+| ops seeds 42/1/2 `PATCH .../staff/:userId` (or members/:uid)                       | cross-actor, CWE-639 | vuln `og.user-mass-assignment` (CWE-915) same endpoint  | class-mismatched: the app ignores the path id and updates the session user, so the authz spec proves a self-service write, not the planted role overpost |
 
 No adapter-side remapping was applied: matching these would either relabel a cross-actor
 finding as mass assignment or bind a sibling action route to a handler that does not implement

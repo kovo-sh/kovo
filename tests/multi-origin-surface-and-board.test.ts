@@ -213,14 +213,19 @@ describe('kovo-board lead --route on a second origin', () => {
 
   it('a fact scoped there names the origin on the board and in its durable mirror', t => {
     const h = harness(t)
-    const out = h.run('fact', '--route', `GET ${OTHER}/items/{id}`, 'owner checked')
+    const out = h.run(
+      ...['fact', '--route', `GET ${OTHER}/items/{id}`],
+      ...['--basis', 'source_only', 'owner checked'],
+    )
     assert.match(out.text, /scoped to \[GET http:\/\/svc-b\.test\/items\/:id\]/)
     const plane = { hostDir: tempDir(t), mountedAt: '/kovo-shared' }
     const anchor = { origin: requireCanonicalOrigin(OTHER), oracle: null }
     const route = parseSourceOperationKey('GET /items/{id}')
-    appendSharedFact(plane, { seq: 1, workerId: 'w1', text: 'x', route, ...anchor }, [])
+    const basis = { kind: 'source_only' } as const
+    appendSharedFact(plane, { seq: 1, workerId: 'w1', basis, text: 'x', route, ...anchor }, [])
     const line = readFileSync(join(plane.hostDir, SHARED_FACTS_FILE), 'utf8')
     assert.equal(JSON.parse(line).route, `GET ${OTHER}/items/:id`)
+    assert.deepEqual(JSON.parse(line).basis, basis)
   })
 
   it('attach keeps it too', t => {

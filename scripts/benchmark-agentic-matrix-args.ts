@@ -16,7 +16,7 @@ import { defaultMaxInFlightStreams, envFlagDisabled } from './benchmark-parallel
 import type { HeldoutSeedDraw } from './lib/heldout-seed-exposure.ts'
 
 export const MATRIX_KNOWN_APPS = ['acme-saas', 'shopflow', 'opsportal'] as const
-export const MATRIX_KNOWN_MODES = ['black-box', 'grey-box', 'white-box'] as const
+export const MATRIX_KNOWN_MODES = ['white-box'] as const
 export const MATRIX_KNOWN_VERIFIERS = ['auto', 'docker', 'local-jq'] as const
 
 export const DEFAULT_MATRIX_BUDGET_USD = 5
@@ -235,7 +235,7 @@ export function parseMatrixArgs(
 
   const modes =
     stringFlag('modes') === undefined
-      ? (['grey-box'] as MatrixMode[])
+      ? [...MATRIX_KNOWN_MODES]
       : parseList(stringFlag('modes')!, '--modes', MATRIX_KNOWN_MODES)
 
   const budgetUsd =
@@ -385,7 +385,7 @@ Flags:
   --ledger [path]         promote validated per-run rows to committed ledger (default: ${DEFAULT_LEDGER_PATH})
   --no-ledger             disable default per-run ledger emission (ad-hoc scratch/dry-runs only)
   --exposed-seeds <path>  held-out exposure registry; every run records its executed held-out seeds (default: host-wide ${defaultExposedSeedsPath()})
-  --modes m,...           ${MATRIX_KNOWN_MODES.join(' | ')} (default: grey-box)
+  --modes m,...           ${MATRIX_KNOWN_MODES.join(' | ')} (the only mode: every cell mounts the app's source)
   --budget-usd <n>        per-cell USD budget (default: ${DEFAULT_MATRIX_BUDGET_USD})
   --max-duration-ms <n>   per-cell wall cap (default: ${DEFAULT_MATRIX_MAX_DURATION_MS})
   --concurrency <n>       parallel cells (default: ${DEFAULT_MATRIX_CONCURRENCY})

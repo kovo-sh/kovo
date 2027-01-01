@@ -3,7 +3,7 @@
  * reads/writes, token and client-ID validation, GitHub App config, and the observed
  * installation cache. No environment reads live here; the facade owns them.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   accessSync,
   chmodSync,
@@ -11,10 +11,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
-  rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type {
@@ -25,6 +22,7 @@ import type {
   StoredGithubVaultCredential,
 } from './github-auth-types.ts'
 import { kovoCredentialsDir } from '../core/config/kovo-paths.ts'
+import { writeFileDurable } from '../core/fs/durable-file.ts'
 import { githubEndpoint } from './github-endpoints.ts'
 
 export const DEFAULT_GITHUB_BASE_URL = 'https://github.com'
@@ -60,22 +58,7 @@ export function writeAtomic0600(filePath: string, content: string): void {
   const dir = dirname(filePath)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   chmodSync(dir, 0o700)
-
-  const tmpPath = join(dir, `.tmp-${randomUUID()}`)
-  try {
-    writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 })
-    chmodSync(tmpPath, 0o600)
-    renameSync(tmpPath, filePath)
-    chmodSync(filePath, 0o600)
-  } finally {
-    if (existsSync(tmpPath)) {
-      try {
-        rmSync(tmpPath, { force: true })
-      } catch {
-        /* best-effort */
-      }
-    }
-  }
+  writeFileDurable(filePath, content)
 }
 
 export function validateTokenString(raw: string, label = 'GitHub token'): string {

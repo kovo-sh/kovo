@@ -22,8 +22,10 @@ import type {
   PlaywrightPage,
 } from '../../src/server/boundary/browser/scoped-browser-types.ts'
 import { validateVisitActions } from '../../src/server/boundary/browser/scoped-browser-visit-validation.ts'
-import type { Grant } from '../../src/server/boundary/transport/broker.ts'
+import { realGrant } from '../helpers/real-grant.ts'
 import { assertLayoutGates } from './_gates.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const ORIGIN = 'http://127.0.0.1:13190'
 const MARKER = 'kovo-canary-set-input-files-7f3a'
@@ -43,16 +45,10 @@ function svgFile(encoding: BrowserInputFile['encoding']): BrowserInputFile {
   return { name: 'canary.svg', mimeType: 'image/svg+xml', content, encoding }
 }
 
-function recordingGrant(): { grant: Grant; denied: string[] } {
-  const denied: string[] = []
-  const grant = {
-    tier: 2,
-    canRead: (o: string) => o === ORIGIN,
-    audit: (kind: string, origin: string) => {
-      if (kind === 'denied') denied.push(origin)
-    },
-  } as unknown as Grant
-  return { grant, denied }
+/** The grant of a run on the app, and the origin of every refusal the run has stored. */
+function recordingGrant(t: TestContext) {
+  const { grant, stored } = realGrant(t, { origins: [ORIGIN], capabilityTier: 2 })
+  return { grant, denied: () => stored.events('broker.denied').map(({ detail }) => detail.origin) }
 }
 
 const neverDestructive = (): boolean => false
@@ -70,11 +66,12 @@ function ctx(): InteractiveActionContext {
 }
 
 function assertRejected(
+  t: TestContext,
   files: readonly BrowserInputFile[],
   reason: SetInputFilesRejectReason,
   hasDestructiveInput: (text: string) => boolean = neverDestructive,
 ): void {
-  const { grant, denied } = recordingGrant()
+  const { grant, denied } = recordingGrant(t)
   const actions: BrowserInteractiveAction[] = [
     { type: 'set_input_files', selector: '#upload', files },
   ]
@@ -82,11 +79,11 @@ function assertRejected(
     () => validateVisitActions(actions, ORIGIN, grant, hasDestructiveInput),
     (err: unknown) => err instanceof SetInputFilesRejectedError && err.reason === reason,
   )
-  assert.deepEqual(denied, [ORIGIN], `${reason} denial is audited`)
+  assert.deepEqual(denied(), [ORIGIN], `${reason} denial is audited`)
 }
 
 describe('set_input_files pre-flight validation fails closed', () => {
-  test('path-bearing file names are rejected', () => {
+  test('path-bearing file names are rejected', t => {
     for (const name of [
       '../../etc/passwd',
       'dir/canary.svg',
@@ -96,25 +93,26 @@ describe('set_input_files pre-flight validation fails closed', () => {
       '',
       'a\nb',
     ]) {
-      assertRejected([{ ...svgFile('utf8'), name }], 'invalid_file_name')
+      assertRejected(t, [{ ...svgFile('utf8'), name }], 'invalid_file_name')
     }
   })
 
-  test('an empty file list is rejected', () => {
-    assertRejected([], 'empty_files')
+  test('an empty file list is rejected', t => {
+    assertRejected(t, [], 'empty_files')
   })
 
-  test('non-canonical base64 and malformed media types are rejected', () => {
-    assertRejected([{ ...svgFile('base64'), content: 'not base64!' }], 'invalid_encoding')
-    assertRejected([{ ...svgFile('base64'), content: 'QUJD=' }], 'invalid_encoding')
-    assertRejected([{ ...svgFile('utf8'), mimeType: 'image' }], 'invalid_mime_type')
+  test('non-canonical base64 and malformed media types are rejected', t => {
+    assertRejected(t, [{ ...svgFile('base64'), content: 'not base64!' }], 'invalid_encoding')
+    assertRejected(t, [{ ...svgFile('base64'), content: 'QUJD=' }], 'invalid_encoding')
+    assertRejected(t, [{ ...svgFile('utf8'), mimeType: 'image' }], 'invalid_mime_type')
     assertRejected(
+      t,
       [{ ...svgFile('utf8'), mimeType: 'text/plain; charset=utf-8' }],
       'invalid_mime_type',
     )
   })
 
-  test('decoded totals above the registered codec window are rejected', () => {
+  test('decoded totals above the registered codec window are rejected', t => {
     const half = Math.floor(MAX_JSON_PARSE_CHARS / 2) + 1
     const big = (name: string): BrowserInputFile => ({
       name,
@@ -122,25 +120,26 @@ describe('set_input_files pre-flight validation fails closed', () => {
       content: Buffer.alloc(half, 0x61).toString('base64'),
       encoding: 'base64',
     })
-    assertRejected([big('a.txt'), big('b.txt')], 'byte_budget_exceeded')
+    assertRejected(t, [big('a.txt'), big('b.txt')], 'byte_budget_exceeded')
   })
 
-  test('denylisted decoded content is rejected (base64 is no bypass)', () => {
+  test('denylisted decoded content is rejected (base64 is no bypass)', t => {
     const shell = Buffer.from('<?php echo 1; ?>', 'utf8').toString('base64')
     assertRejected(
+      t,
       [{ name: 'x.php', mimeType: 'text/plain', content: shell, encoding: 'base64' }],
       'blocked_content',
     )
-    assertRejected([svgFile('base64')], 'blocked_content', text => text.includes(MARKER))
+    assertRejected(t, [svgFile('base64')], 'blocked_content', text => text.includes(MARKER))
   })
 
-  test('canonical in-budget files pass', () => {
-    const { grant, denied } = recordingGrant()
+  test('canonical in-budget files pass', t => {
+    const { grant, denied } = recordingGrant(t)
     const actions: BrowserInteractiveAction[] = [
       { type: 'set_input_files', selector: '#upload', files: [svgFile('utf8'), svgFile('base64')] },
     ]
     validateVisitActions(actions, ORIGIN, grant, neverDestructive)
-    assert.deepEqual(denied, [])
+    assert.deepEqual(denied(), [])
   })
 
   test('a rejecting setInputFiles fails the action closed (no DOM fallback)', async () => {

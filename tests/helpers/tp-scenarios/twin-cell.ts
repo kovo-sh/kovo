@@ -58,6 +58,7 @@ import { liveKisSink } from '../../../src/server/verify/replay/live-kis-sink.ts'
 import { provePersonasOfGrant } from '../../../src/server/verify/replay/replay-prove-retest.ts'
 import { carriesInterimArm } from '../kis-interim-arm-identity.ts'
 import { proveHostTestPorts } from '../prove-host-test-ports.ts'
+import { SOURCE_REPO_DIR } from '../source-repo.ts'
 import { SCRIPT_FAILURE_CODES, scriptedProveEngine } from '../quirk-kit/matrix-runner.ts'
 import { ANONYMOUS_PERSONA } from '../quirk-kit/neutral-tokens.ts'
 import {
@@ -432,7 +433,7 @@ export async function runTwinCellViaRunCell(
   try {
     result = await runCell({
       storage: pool.storage,
-      repo: { kind: 'blackbox' },
+      repo: { kind: 'whitebox', repoDir: SOURCE_REPO_DIR },
       llm: { kind: 'live' },
       services: pool.cellServices({ kind: 'tcp' }),
       engine: scriptedProveEngine(proofOf(recipe), sink),

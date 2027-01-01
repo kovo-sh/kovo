@@ -529,6 +529,9 @@ export async function letLabsGo(ctx, engine, home, ownEngine) {
 /** The background jobs that boot or restore a lab now. @param {string} home @param {number} now */
 export const runningLabJobs = (home, now) => runningJobs(home, now).filter(name => name.startsWith(LAB_JOB_PREFIX))
 
+/** @param {string} name of a lab's job */
+const projectOfJob = name => `${LAB_PROJECT_PREFIX}${name.slice(LAB_JOB_PREFIX.length)}`
+
 /** @type {Record<'running' | 'all', string[][]>} `all`: also a stopped lab, and one of which only the data is left */
 const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
 
@@ -539,7 +542,7 @@ const LISTINGS = { running: [['ps']], all: [['ps', '-a'], ['volume', 'ls']] }
  */
 async function findLabs(ctx, engine, home, which) {
   const jobs = runningLabJobs(home, ctx.now())
-  const projects = new Set(jobs.map(name => `${LAB_PROJECT_PREFIX}${name.slice(LAB_JOB_PREFIX.length)}`))
+  const projects = new Set(jobs.map(projectOfJob))
   for (const list of LISTINGS[which]) {
     for (const label of [PROJECT_LABEL, RELAY_LABEL]) {
       const listed = await engine.docker([...list, '--filter', `label=${label}`, '--format', `{{.Label "${label}"}}`])
@@ -589,14 +592,22 @@ export async function stopRunningLabs(ctx, engine, home, ownEngine) {
   if (running.kind === 'failed') return running
   /** @type {StoppedLab[]} */
   const labs = []
-  for (const project of running.projects) {
+  const stuck = new Set()
+  const stopOne = async (/** @type {string} */ project) => {
     const repo = labFolder(ctx, home, project)
-    if (!ownEngine && repo === null && readLabRecord(home, project) === null) continue
+    if (!ownEngine && repo === null && readLabRecord(home, project) === null) return
     const stop = await stopLab(ctx, engine, home, project, repo)
+    if (stop.kind === 'failed') stuck.add(project)
     const isMarked = labsToBringBack(home).some(lab => lab.project === project)
     const isKnown = repo !== null && !hasNoStartRecord(home, project) && isOwnFolder(home, project, repo)
-    labs.push({ name: repo ?? project, stop, returns: isMarked && isKnown })
+    const name = repo ?? project
+    const at = labs.findIndex(lab => lab.name === name)
+    labs.splice(at < 0 ? labs.length : at, 1, { name, stop, returns: isMarked && isKnown })
   }
+  for (const project of running.projects) await stopOne(project)
+  // A restore that ended meanwhile has started the next one (`startNextLab` in `setup-jobs.mjs`). One that was stopped starts none.
+  const started = () => runningLabJobs(home, ctx.now()).map(projectOfJob).filter(project => !stuck.has(project))
+  for (let more = started(); more.length > 0; more = started()) for (const project of more) await stopOne(project)
   await dropEndedStarts(ctx, home, null)
   return { kind: 'done', labs }
 }
