@@ -121,6 +121,8 @@ export interface SensitiveDisclosureBinding {
     { readonly dimension: 'intra_tenant_role' | 'cross_tenant' }
   >
   readonly disclosure: CitedDisclosure
+  /** The viewer's identities as the host attested them: the kernel's grant veto reads them, never a model claim. */
+  readonly proberIdentity: ProberIdentityAttestation
 }
 
 /** Why the third-tenant broker armed no `peer_denied` control of a cross-tenant disclosure. */
@@ -215,6 +217,7 @@ async function bindOrMiss(
   const viewer = probe.actorPersona
   if (viewer === ANONYMOUS_PERSONA || !personaInfoOf(core, viewer).authenticated)
     miss({ kind: 'viewer_anonymous' })
+  const proberIdentity = proberIdentityAttestationOf(evidenceFactLog(core.evidence), viewer)
   const anonAfter = (exposure: RecordedProveExchange, victim: RecordedProveExchange): string =>
     latestRecorded(
       state.exchanges,
@@ -277,7 +280,11 @@ async function bindOrMiss(
   if (!victimTenancy.ok)
     return miss({ kind: 'victim_tenancy_unattested', reason: victimTenancy.reason })
   if (victimTenancy.tenancy === 'cross_tenant')
-    return { boundary: await crossTenantBoundary(core, state, probe, victim, miss), disclosure }
+    return {
+      boundary: await crossTenantBoundary(core, state, probe, victim, proberIdentity, miss),
+      disclosure,
+      proberIdentity,
+    }
   const tenant = personaInfoOf(core, viewer).tenant
   const order = settlementPersonaOrder({
     roleWitnesses: roundRoleWitnessesOf(state.fork, core.roleWitnesses),
@@ -301,6 +308,7 @@ async function bindOrMiss(
       },
     },
     disclosure,
+    proberIdentity,
   }
 }
 
@@ -330,8 +338,8 @@ export function disclosureArmIds(d: CitedDisclosure): readonly string[] {
 }
 
 /**
- * Whether a write another persona committed before the probe names the viewer. The kernel reads the viewer's identities off
- * the round's own answers alone; the host also holds those its sign-in and account reads attested outside the round.
+ * Whether the request of a write another persona committed before the probe names the viewer by an identity the host
+ * attested. The kernel reads the same attestation off the request (`proberIdentity`), and the plant's answer with it.
  */
 function isNamedInForeignWrite(
   viewer: ProberIdentityAttestation,
@@ -359,12 +367,12 @@ async function crossTenantBoundary(
   state: RoundState,
   probe: RecordedProveExchange,
   victim: RecordedProveExchange,
+  viewer: ProberIdentityAttestation,
   miss: DisclosureMiss,
 ): Promise<SensitiveDisclosureBinding['boundary']> {
   const ownerTenantId = personaInfoOf(core, victim.actorPersona).tenant
   if (ownerTenantId === null || ownerTenantId === '')
     return miss({ kind: 'victim_tenancy_unattested', reason: 'missing_tenant' })
-  const viewer = proberIdentityAttestationOf(evidenceFactLog(core.evidence), probe.actorPersona)
   if (isNamedInForeignWrite(viewer, state.exchanges, probe))
     return miss({ kind: 'viewer_named_in_foreign_write' })
   const peer = await armThirdTenantDenialControl(core, state, {
@@ -441,5 +449,6 @@ export function buildSensitiveDisclosureCausalRequest(
     boundary: binding.boundary,
     disclosure: { ...binding.disclosure, otherWrites: otherLedgerWrites(ledger, named) },
     premises: [],
+    proberIdentity: binding.proberIdentity,
   }
 }

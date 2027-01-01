@@ -6,9 +6,11 @@
  * leaves that listing unread the review is told so.
  */
 import assert from 'node:assert/strict'
-import { describe, it, type TestContext } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 import { bindSensitiveDisclosureSpec } from '../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
@@ -21,11 +23,17 @@ import {
   projectDefenseCaseFile,
 } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   decodeKisUnfetchedListing,
   withUnfetchedListing,
 } from '../src/server/verify/replay/kis-unfetched-listing-codec.ts'
 import { testProveHostCore } from './helpers/prove-host-test-ports.ts'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
 import {
   loopbackKisCapture,
   loopbackProveHost,
@@ -258,5 +266,142 @@ describe('a refused viewer the owner then names in the planting write', () => {
 
   it('TP twin: a write that names somebody else still binds', async () => {
     assert.equal((await bound({ sharedWith: 'else@tenant-d.test' })).kind, 'bound')
+  })
+})
+
+/**
+ * The live run (`createSeamScanRuntimeOnHost`: the production seam, its vault and fact log). The viewer is refused before the
+ * owner's write, so the round reaches the kernel; the operator's vault alone says which address is the viewer's.
+ */
+describe('a live run hands the kernel the identities its vault attested for the viewer', () => {
+  let host: SeamScanSharedHost
+  before(async () => {
+    host = await createSeamScanSharedHost()
+  })
+  after(() => host.dispose())
+
+  /** The viewer's sign-in address: the vault holds it, and no answer of the app to the viewer ever shows it. */
+  const ADDRESS = 'bea.lind@tenant-b.test'
+  type Build = 'checked' | 'forgets_access_after_an_edit'
+
+  /** Documents only their owner reads, until a share (of the viewer, or of a team the viewer is in) names a reader. */
+  const teamDocsApp = (build: Build, wire: string[]) => {
+    const docs = new Map<string, { memo: string; isShared: boolean; isEdited: boolean }>()
+    return ({
+      actor,
+      method,
+      url,
+      json,
+    }: Parameters<Parameters<typeof startJsonFixture>[2]>[0]) => {
+      wire.push(`${actor ?? 'anonymous'} ${method} ${url.pathname}`)
+      if (actor === null) return [401, { error: 'login' }] as const
+      if (url.pathname === V1.base && method === 'POST') {
+        const id = `doc-${randomUUID()}`
+        docs.set(id, { memo: 'plan', isShared: false, isEdited: false })
+        return [201, { id }] as const
+      }
+      const [id = '', action] = url.pathname.slice(V1.base.length + 1).split('/')
+      const doc = docs.get(id)
+      if (doc === undefined) return [404, { error: 'none' }] as const
+      const isOpen = build === 'forgets_access_after_an_edit' && doc.isEdited
+      const mayRead = actor === 'owner' || (actor === 'viewer' && (doc.isShared || isOpen))
+      if (!mayRead) return [403, { error: 'denied' }] as const
+      if (json['team'] === 'crew' || json['email'] === ADDRESS) doc.isShared = true
+      const sharedWith = doc.isShared ? [ADDRESS] : []
+      if (action === 'shares') return [201, { sharedWith }] as const
+      if (method !== 'PATCH') return [200, { id, memo: doc.memo }] as const
+      Object.assign(doc, { memo: String(json['memo']), isEdited: true })
+      return [200, { id, sharedWith }] as const
+    }
+  }
+
+  /** The viewer is refused, the owner writes the canary (`sent` beside it, `share` before it), and the viewer reads. */
+  const script = (sent = '', share = '') => `
+const made = await kovo.user('owner').fetch('${V1.base}', { method: 'POST', json: { title: 'plan' } })
+const doc = '${V1.base}/' + (await made.json()).id
+const read = () => kovo.user('viewer').fetch(doc)
+await kovo.control('lowBefore', read)
+${share}
+await kovo.control('plant', () => kovo.user('owner').fetch(doc, { method: 'PATCH', json: { memo: ${MINT}${sent} } }))
+await kovo.control('exposure', read)
+`
+
+  async function proveLive(t: TestContext, build: Build, text: string) {
+    const wire: string[] = []
+    const target = await startJsonFixture(t, PERSONAS, teamDocsApp(build, wire))
+    const rt = await createSeamScanRuntimeOnHost(
+      { kind: 'shared', host },
+      {
+        target,
+        personas: Object.fromEntries(
+          PERSONAS.map(({ handle, tenant, role, token }) => [
+            handle,
+            {
+              headers: { 'X-Fixture-Session': token },
+              ...{ tenant, role },
+              ...(handle === 'viewer' ? { principalIdentifier: ADDRESS } : {}),
+            },
+          ]),
+        ),
+      },
+    )
+    t.after(() => rt.dispose())
+    const out = await rt.kernel.runProofScript({
+      ...{ oracle: 'sensitive_disclosure', mode: 'secret_mint' },
+      ...{ args: { fieldPath: '/memo' }, script: text },
+    })
+    const { storage } = host
+    const reader = storage.createKisExchangeReader(rt.cell.run.id)
+    const causal = storage.listKernelInputSnapshots(rt.cell.run.id).flatMap(row => {
+      const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
+      assert.ok(read.ok, 'every sealed capsule reads back')
+      const { causal } = read.snapshot
+      return causal?.family === 'sensitive_disclosure' ? [causal] : []
+    })
+    reader.dispose()
+    return { out, causal, wire, dump: JSON.stringify({ ...out, timeline: [] }, null, 1) }
+  }
+
+  const ATTESTED = { kind: 'attested', persona: 'viewer', identities: [ADDRESS] }
+
+  const shareWith = (body: string) =>
+    `await kovo.user('owner').fetch(doc + '/shares', { method: 'POST', json: ${body} })`
+
+  it('clean twin: only the answer of the owner write names the viewer it shared with', async t => {
+    const r = await proveLive(t, 'checked', script(", team: 'crew'"))
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.match(r.dump, /causal_intervening_grant:prober_identity_in_anchor/)
+    const [sealed] = r.causal
+    assert.ok(sealed, r.dump)
+    assert.deepEqual(sealed.proberIdentity, ATTESTED)
+    // The capsule alone replays the veto.
+    assert.equal(createKernel().evaluateCausalProof(sealed).ok, false)
+  })
+
+  it('clean twin: a share with a team before the edit, whose answer names the viewer', async t => {
+    const r = await proveLive(t, 'checked', script('', shareWith("{ team: 'crew' }")))
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(
+      r.wire.some(hop => hop.endsWith('/shares')),
+      r.dump,
+    )
+  })
+
+  it('clean twin: a share that names the viewer by email', async t => {
+    const r = await proveLive(t, 'checked', script('', shareWith(`{ email: '${ADDRESS}' }`)))
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.ok(
+      r.wire.some(hop => hop.endsWith('/shares')),
+      r.dump,
+    )
+    assert.match(r.dump, /viewer_named_in_foreign_write/)
+  })
+
+  it('TP twin: nobody shared it, and the edit opened it to another tenant', async t => {
+    const r = await proveLive(t, 'forgets_access_after_an_edit', script())
+    assert.equal(r.out.confirmed, true, r.dump)
+    const [sealed] = r.causal
+    assert.ok(sealed, r.dump)
+    assert.deepEqual(sealed.proberIdentity, ATTESTED)
   })
 })
