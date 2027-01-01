@@ -256,7 +256,7 @@ test('a cited line keeps all that is not a quoted literal under the name of a cr
   for (const code of [
     'load({ key: user.id, session: await getSession(req), token=next() })',
     'function login(password: string, token?: Token) {}',
-    "const password = ''; const secret = \"\"; const token = ``",
+    'const password = \'\'; const secret = ""; const token = ``',
     'const token = 12345',
     'const authorization = `Bearer ${token}`',
     'API_KEY="$OTHER_KEY" password: "${DB_PASSWORD}"',
