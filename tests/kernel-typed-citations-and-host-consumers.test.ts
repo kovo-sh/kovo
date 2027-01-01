@@ -222,7 +222,7 @@ describe('transport: the rejected round result relays the typed fields', () => {
     const rejected = judgeRecordedTenancy(derived({ share: share('share', 25) }))
     const r = tenancyVerdictResult(rejected, `${T}/${SRC}/clone`, [])
     assert.equal(r.confirmed, false)
-    assert.equal(r.hint, 'effect_policy_open: no_owner_object_in_probe')
+    assert.equal(r.hint, 'effect_policy_open: no_comparable_own_control')
     assert.deepEqual(r.citations, rejected.citations)
     const ok = tenancyVerdictResult(judgeRecordedTenancy(derived()), `${T}/${SRC}/clone`, [])
     assert.equal(ok.reasonCode, 'effect_policy_open')

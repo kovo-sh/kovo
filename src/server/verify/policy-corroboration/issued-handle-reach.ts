@@ -22,12 +22,12 @@ import { isWireCapabilityToken } from '../../kernel/support/wire-capability-toke
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
+import { isCredentialFree } from './credential-free.ts'
 import { requestSlotsOf, swappedValueOf } from './decoy-selector-control.ts'
 import { comparableReadWith, stateUniverseOf } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { jsonScalarsIn } from './json-scalars.ts'
 import {
-  isCredentialFree,
   outranksOwner,
   plantedOwnerOf,
   senderOf,
