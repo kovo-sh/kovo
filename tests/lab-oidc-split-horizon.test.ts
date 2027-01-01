@@ -318,9 +318,11 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         'oidc + smtp + http: one AF_UNIX + one loopback listener each',
       )
 
-      // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
+      // No lab booted under the run: the eBPF sensor reports an unmapped cgroup (off Linux, that there is none), never
+      // a fabricated watch.
       const ebpf = (await runner.releaseExternalServices('run-ext-a'))?.ebpf
-      assert.equal(ebpf?.kind === 'unavailable' ? ebpf.reason : ebpf?.kind, 'cgroup_unmapped')
+      const reason = process.platform === 'linux' ? 'cgroup_unmapped' : 'non_linux'
+      assert.equal(ebpf?.kind === 'unavailable' ? ebpf.reason : ebpf?.kind, reason)
       await runner.stopLabTarget('run-ext-a')
       assert.equal(closes, 1)
       assert.deepEqual([...runner.extResolverFor('run-ext-a').virtualUpstreams()], [])

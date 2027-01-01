@@ -1,7 +1,8 @@
 /**
  * The guest's own `agent.py` as a process of this host, and the sealed frames of its protocol. The build context comes
  * from the real recipe through a `docker` shim. What needs root or a guest is scripted: the RNG ioctls, entering a network
- * namespace and the witness `tmpfs` mount (each recorded), and fixed ports are free ones.
+ * namespace and the witness `tmpfs` mount (each recorded), and fixed ports are free ones. The network namespace of a
+ * process is a file of `state/netns` named by its pid, so that a host without `/proc` can play the guest too.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,9 +26,10 @@ def note(name, value):
     with open(state + "/" + name, "a") as f: f.write(json.dumps(value) + "\n")
 def ioctl(fd, request, arg=b""):
     if os.path.exists(state + "/refuse"): raise PermissionError("ioctl refused")
-    note("ioctls", [os.readlink("/proc/self/fd/%d" % fd.fileno()), request, arg.hex()])
+    note("ioctls", [fd.name, request, arg.hex()])
 fcntl.ioctl = ioctl
-os.setns = lambda fd, kind: note("setns", os.readlink("/proc/self/fd/%d" % fd))
+os.CLONE_NEWNET = 0x40000000
+os.setns = lambda fd, kind: note("setns", [os.fstat(fd).st_ino, kind])
 subprocess.run = lambda argv, check: note("mounts", argv)
 activate = socketserver.TCPServer.server_activate
 def announce(self):
@@ -37,6 +39,7 @@ open(state + "/docker.sock", "w").close()
 source = open(context + "/agent.py").read()
 for old, new in [
     ("/agent.key", context + "/agent.key"), ("/var/run/docker.sock", state + "/docker.sock"), ("/run/kovo-witness", state + "/witness"),
+    ("/proc/%d/ns/net", state + "/netns/%d"),
     ('"0.0.0.0", 7000', '"127.0.0.1", 0'), ('"0.0.0.0", 8080', '"127.0.0.1", 0'), ('"127.0.0.1", 27204', '"127.0.0.1", 0'),
     ("IO_TIMEOUT = 60\n", "IO_TIMEOUT = " + io_timeout + "\n"),
 ]:
@@ -69,7 +72,8 @@ export async function startGuestAgent(
 ): Promise<GuestAgentProcess> {
   const { context, key, home, env, ioTimeoutSec = 30 } = input
   const state = join(home, 'state')
-  mkdirSync(state)
+  mkdirSync(join(state, 'netns'), { recursive: true })
+  writeFileSync(join(state, 'netns', String(process.pid)), '')
   const argv = ['-c', AGENT_HARNESS, context, state, String(ioTimeoutSec)]
   const { child, output } = startForTest(t, 'python3', argv, { cwd: home, env })
   assert.ok(child.stdout)

@@ -3,6 +3,7 @@
  * substituted by a host directory: its two read-only mounts, and its own `/tmp`, `/dev/shm`, `/kovo-ipc` and `/proc`, so a
  * command that empties or inspects one never reaches the host's. The builtin relay's shims are played by copies whose
  * paths are substituted too, and reach its socket through a short link (`sun_path`). Output past the inline ceiling spills as in the worker.
+ * The container's GNU `find` is played by the host's, which on macOS has no `-writable`.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -16,6 +17,15 @@ import type {
 import { createShellExecRunner } from '../../worker/shell-exec.ts'
 import { storeScratchDir } from './store-scratch-root.ts'
 import { stubWorkerSession } from './worker-backend-stub.ts'
+
+/** `-writable` in words every `find` knows: both ask `access(2)`. */
+const FIND = `#!/bin/bash
+args=()
+for arg in "$@"; do
+  if [ "$arg" = -writable ]; then args+=(-exec test -w {} ';'); else args+=("$arg"); fi
+done
+exec /usr/bin/find "\${args[@]}"
+`
 
 export interface HostBashSession {
   readonly session: WorkerSession
@@ -60,6 +70,9 @@ export function hostBashSession(t: TestContext, options: WorkerSessionOptions): 
     const shim = readFileSync(join(relayBin, name), 'utf8').replaceAll('/kovo-shared', plane)
     writeFileSync(join(shims, name), shim, { mode: 0o755 })
   }
+  const tools = join(root, 'tools')
+  mkdirSync(tools)
+  writeFileSync(join(tools, 'find'), FIND, { mode: 0o755 })
   const shell = createShellExecRunner({ scratchDir: join(dirOf('/tmp'), 'kovo-scratch') })
   const commands: string[] = []
   let closed = false
@@ -67,7 +80,7 @@ export function hostBashSession(t: TestContext, options: WorkerSessionOptions): 
     shellExec: async ({ command, timeoutMs, maxInlineBytes }, signal) => {
       signal.throwIfAborted()
       commands.push(command)
-      const PATH = `${dirname(process.execPath)}:/usr/bin:/bin`
+      const PATH = `${tools}:${dirname(process.execPath)}:/usr/bin:/bin`
       const r = await shell({
         command: inHost(command),
         cwd: reposDir,

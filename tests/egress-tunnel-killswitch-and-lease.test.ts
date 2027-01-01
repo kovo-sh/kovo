@@ -71,7 +71,8 @@ async function openTunnel(
 ): Promise<{ socket: Socket; next: () => Promise<string>; closed: Promise<void> }> {
   const socket = netConnect({ host: '127.0.0.1', port: proxyPort })
   socket.on('error', () => undefined)
-  const closed = once(socket, 'close').then(() => undefined)
+  // Not `once(socket, 'close')`, which rejects on an `error`: a proxy that closes with bytes unread resets the client.
+  const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
   await once(socket, 'connect')
   socket.write(
     `CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\nProxy-Authorization: ${authHeader}\r\n\r\n`,
