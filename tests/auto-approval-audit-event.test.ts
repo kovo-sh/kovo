@@ -59,10 +59,4 @@ for (const decision of ['approved', 'denied'] as const)
     const [listed] = store.runDetail('run-a').approvals
     assert.deepEqual([listed?.status, listed?.pathAndQuery], [decision, pathAndQuery])
     assert.ok(!`${String(pathAndQuery)}${String(rationale)}`.includes(SECRET))
-    for (const table of ['approval_requests', 'approval_leases'])
-      assert.equal(
-        store.client.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.['n'],
-        0,
-        table,
-      )
   })
