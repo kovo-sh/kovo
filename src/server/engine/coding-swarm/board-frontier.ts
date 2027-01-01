@@ -350,8 +350,11 @@ function paramCells(params: ParamKnowledge): string[] {
   }
 }
 
+/** Whose a row is, as its reader sees it: nobody's, the reader's, or the named worker's. */
+export type FrontierRowState = 'open' | 'held_by_you' | `held_by:${string}`
+
 /** One row as tab-separated cells: `OP` or `GQL`, the name `claim` takes, whose it is, then its raw facts. */
-export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_you'): string {
+export function renderFrontierItem(item: FrontierItem, state: FrontierRowState): string {
   const name = claimNameOf(claimOf(item))
   switch (item.kind) {
     case 'operation': {

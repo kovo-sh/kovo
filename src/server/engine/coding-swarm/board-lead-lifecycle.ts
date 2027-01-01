@@ -1,6 +1,7 @@
 /**
  * The run's one compare-and-swap lease table, on its one `SwarmBoard`: every `kovo-board lead`, and every operation or
- * source directory of the open work (`board-frontier.ts`) a worker took. A frontier row has only the first two steps:
+ * GraphQL root field of the open work (`board-frontier.ts`) a worker is on. A frontier row has only the first two steps,
+ * and a worker is on one at a time (`active-frontier.ts`): claiming its next row reopens the last. Its leads stay its own:
  *
  *   open -> claimed                 `kovo-board claim`: exactly one worker holds a lead
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event), or gave
@@ -50,6 +51,12 @@ import {
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import { oracleRefSettles, parseOracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import {
+  ActiveFrontier,
+  notOnRowReason,
+  type FrontierClaimResult,
+  type FrontierLease,
+} from './active-frontier.ts'
 import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import { leadOnEachRoute, leadRoutesOf } from './board-lead-key.ts'
 import { confirmedRouteOf, withoutPageFilters } from './lead-page-filter.ts'
@@ -151,17 +158,6 @@ interface OpenLeadSnapshot {
 export type LeadClaimResult =
   | { readonly kind: 'claimed'; readonly row: BoardLeadRow; readonly wire: readonly LeadWireRow[] }
   | { readonly kind: 'refused'; readonly reason: string }
-
-export type FrontierClaimResult =
-  /** `wire`: what the run already recorded on a claimed operation (`[]` for a directory). */
-  | { readonly kind: 'claimed'; readonly wire: readonly LeadWireRow[] }
-  | { readonly kind: 'refused'; readonly reason: string }
-
-/** One operation or directory a worker holds. */
-export interface FrontierLease {
-  readonly claim: BoardClaimTarget
-  readonly workerId: string
-}
 
 type LeadAcquitResult =
   | { readonly kind: 'acquitted'; readonly acquittal: LeadAcquittal }
@@ -287,8 +283,7 @@ export function settleClaimedOracleAgnosticLead(
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
   private readonly leads = new RevisionedMap<number, BoardLeadRow>()
-  /** The held operations and GraphQL root fields by `claimNameOf`; a row nobody holds has no entry. */
-  private readonly frontier = new Map<string, FrontierLease>()
+  private readonly frontier = new ActiveFrontier()
   private readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
   private readonly rejectedRounds = new Set<string>()
@@ -502,7 +497,7 @@ export class BoardLeadLifecycle {
     return { kind: 'released' }
   }
 
-  /** Take one operation or GraphQL root field of the open work until its holder stops. */
+  /** Put a worker on one row of the open work; the row it was on before is open again. A refused claim changes nothing. */
   claimFrontier(
     claim: BoardClaimTarget,
     workerId: string,
@@ -514,12 +509,24 @@ export class BoardLeadLifecycle {
       this.count('board.frontier_claim_contended')
       return refused(`${name} is claimed by ${holder}`)
     }
-    if (!this.frontier.has(name)) {
-      this.frontier.set(name, { claim, workerId })
+    let released: string | null = null
+    if (this.frontier.holderOf(name) === null) {
+      released = this.frontier.take(claim, workerId)?.name ?? null
+      if (released !== null) this.count('board.frontier_claim_released')
       this.count(`board.frontier_claimed_${claim.kind}`)
     }
     const wire = claim.kind === 'operation' ? this.rowsOnRoute(host.readWire(0).rows, claim) : []
-    return { kind: 'claimed', wire }
+    return { kind: 'claimed', wire, released }
+  }
+
+  /** Give back the row a worker is on while it works on. A lead it claimed on the same operation stays claimed. */
+  releaseFrontier(claim: BoardClaimTarget, workerId: string): LeadReleaseResult {
+    const name = claimNameOf(claim)
+    if (this.frontier.holderOf(name) !== workerId)
+      return refused(notOnRowReason(name, this.frontierHolderOf(claim, workerId), workerId))
+    this.frontier.release(workerId)
+    this.count('board.frontier_claim_released')
+    return { kind: 'released' }
   }
 
   /**
@@ -527,8 +534,8 @@ export class BoardLeadLifecycle {
    * holder only when no other worker is one.
    */
   frontierHolderOf(claim: BoardClaimTarget, reader: string): string | null {
-    const lease = this.frontier.get(claimNameOf(claim))
-    if (lease !== undefined) return lease.workerId
+    const onRow = this.frontier.holderOf(claimNameOf(claim))
+    if (onRow !== null) return onRow
     if (claim.kind !== 'operation') return null
     const on = { origin: claim.origin, key: claim.route }
     const holders = this.rows().flatMap(({ lead, state }) =>
@@ -539,7 +546,7 @@ export class BoardLeadLifecycle {
 
   /** Every held operation and GraphQL root field, in claim order. */
   frontierLeases(): readonly FrontierLease[] {
-    return [...this.frontier.values()]
+    return this.frontier.leases()
   }
 
   /** Rule out a lead its caller holds; a refused offer leaves the claim as it was. */
@@ -756,11 +763,7 @@ export class BoardLeadLifecycle {
       this.apply(row, { kind: 'worker_stopped', workerId, revision })
       this.count('board.lead_claim_released')
     }
-    for (const [name, lease] of this.frontier) {
-      if (lease.workerId !== workerId) continue
-      this.frontier.delete(name)
-      this.count('board.frontier_claim_released')
-    }
+    if (this.frontier.release(workerId) !== null) this.count('board.frontier_claim_released')
   }
 
   private apply(row: BoardLeadRow, event: LeadLifecycleEvent): BoardLeadRow {
