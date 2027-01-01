@@ -1,7 +1,8 @@
 /**
  * GATE-NODE a node roles hold on every pre-enqueue placement path, not only inside pool-scheduler `selectNode`:
- *  - GATE-NODE-SHARE a: the merge_checks_first kovo-worker-3 takes a `pre-enqueue-check` while it runs no merge gate and
- *    no merge-train check, on the scheduler's pick and on the shard floor pick alike; while it runs one the check waits
+ *  - GATE-NODE-SHARE a: the merge_checks_first kovo-worker-3 takes a `pre-enqueue-check` while it runs no merge gate (a
+ *    merge-train check books one core and does not count: W3-DOCKER-SHARE a), on the scheduler's pick and on the shard
+ *    floor pick alike; while it runs one the check waits
  *    (`node_gate_running`, a transient capacity wait; still a late-join slot) and lands there once the lease ends;
  *  - every other class stays refused there, and a merge gate or train check still takes the node first beside a check;
  *  - the floor pick never leases a shard onto a `gateDisabled` node while a warm-farm scan holds a lock there, and
@@ -120,7 +121,7 @@ const hermetic = (rows: Row[], headroom: 'none' | 'real', leases: readonly Lease
   }) as unknown as Lib
 
 describe('pre-enqueue placement honours the merge_checks_first role of kovo-worker-3', () => {
-  it('floor picks lease kovo-worker-3 only while it runs no merge gate or train check, else keep it as a slot', async () => {
+  it('floor picks lease kovo-worker-3 only while it runs no merge gate, else keep it as a slot', async () => {
     const place = (leases: readonly Lease[]) => {
       const lib = hermetic([node(W(1)), node(W(2)), node(W(3))], 'none', leases)
       return placePreEnqueuePeers(
@@ -133,16 +134,14 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
         newJobWait('pre-enqueue-check', false),
       )
     }
-    for (const leases of [[], [lease(W(3), CHECK)]]) {
+    for (const leases of [[], [lease(W(3), CHECK)], [lease(W(3), 'merge-train-check')]]) {
       const idle = await place(leases)
       assert.deepEqual(idle.picks.map(p => p.node).sort(), [W(1), W(2), W(3)])
       assert.equal(idle.unplaced, 0)
     }
-    for (const kind of MERGE_KINDS) {
-      const busy = await place([lease(W(3), kind)])
-      assert.deepEqual(busy.picks.map(p => p.node).sort(), [W(1), W(2)], kind)
-      assert.equal(busy.unplaced, 1, kind)
-    }
+    const busy = await place([lease(W(3), 'merge-gate')])
+    assert.deepEqual(busy.picks.map(p => p.node).sort(), [W(1), W(2)])
+    assert.equal(busy.unplaced, 1)
   })
 
   it('floor picks skip a gateDisabled node while a scan runs there and keep it as a late-join slot', async () => {
@@ -175,12 +174,16 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
     const rows = [node(W(3))]
     const idle = headroomRetryPick(hermetic(rows, 'real'), rows, wait)
     assert.ok(idle.action === 'place' && idle.node === W(3), JSON.stringify(idle))
-    for (const kind of MERGE_KINDS)
-      assert.deepEqual(
-        headroomRetryPick(hermetic(rows, 'real', [lease(W(3), kind)]), rows, wait),
-        { action: 'wait', reason: HELD_BACK },
-        kind,
-      )
+    assert.deepEqual(
+      headroomRetryPick(hermetic(rows, 'real', [lease(W(3), 'merge-gate')]), rows, wait),
+      { action: 'wait', reason: HELD_BACK },
+    )
+    const beside = headroomRetryPick(
+      hermetic(rows, 'real', [lease(W(3), 'merge-train-check')]),
+      rows,
+      wait,
+    )
+    assert.ok(beside.action === 'place' && beside.node === W(3), JSON.stringify(beside))
   })
 
   it("a retry classifies the scheduler's permanent refuse as a refuse, never a wait", () => {
@@ -208,7 +211,7 @@ describe('pre-enqueue placement honours the merge_checks_first role of kovo-work
   })
 })
 
-describe('GATE-NODE-SHARE a: kovo-worker-3 takes pre-queue checks while no gate or train check runs there', () => {
+describe('GATE-NODE-SHARE a: kovo-worker-3 takes pre-queue checks while no merge gate runs there', () => {
   const quiet = <T>(fn: () => T): T => {
     const write = process.stderr.write
     process.stderr.write = (() => true) as typeof process.stderr.write
@@ -222,10 +225,10 @@ describe('GATE-NODE-SHARE a: kovo-worker-3 takes pre-queue checks while no gate 
   /** No free CPU at all, as a check bursting over every core leaves it. */
   const burst = (name: string) => ({ ...node(name), load1: 40, load5: 40 }) as Row
 
-  it('a check waits while a gate or a train check holds the node and lands there once the lease ends', () => {
+  it('a check waits while a gate holds the node and lands there once the lease ends, a train check never holds it', () => {
     assert.ok(CAPACITY_WAIT_REASONS.includes(HELD_BACK), 'every poller re-polls it')
     for (const kind of MERGE_KINDS)
-      // `critical` drops the gate-core fold and so does an idle train: neither may drop the rule.
+      // A train check books one core. `critical` drops the gate-core fold and so does an idle train: neither may drop the rule.
       for (const priority of ['normal', 'critical']) {
         const at = `${kind} ${priority}`
         const leaseOpts = { store: createMemoryLeaseStore() as object, env: {} }
@@ -234,6 +237,10 @@ describe('GATE-NODE-SHARE a: kovo-worker-3 takes pre-queue checks while no gate 
         const gate = pick(kind)
         assert.equal(gate.lease?.node, W(3), at)
         const held = pick(CHECK)
+        if (kind === 'merge-train-check') {
+          assert.equal(held.lease?.node, W(3), at)
+          continue
+        }
         assert.deepEqual([held.decision.action, held.decision.reason], ['wait', HELD_BACK], at)
         assert.equal(held.lease, null, at)
         assert.ok(releasePlacementLease(gate.lease!.id, leaseOpts), at)
